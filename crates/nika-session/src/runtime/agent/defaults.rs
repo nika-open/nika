@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
 //! A choice a proposal shows, settled with the default its candidate already carries, needs no

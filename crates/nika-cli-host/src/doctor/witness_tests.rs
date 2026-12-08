@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A runtime row says what told it the seat is signed in: the seat's own login command, or a
 //! sign-in file found under `$HOME`, never read. A file seat never reads as if a login command

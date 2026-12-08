@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The domain laws of a verified program (R4 A11): what it returns on sources other than the
 //! seat's own example. A source with no row, or with no row the program keeps, is a valid input

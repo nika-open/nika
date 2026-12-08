@@ -483,7 +483,7 @@ Prototype: `scripts/dev/render-trace.py` rendered this exact grammar from a
 trace NDJSON before the Rust existed (`--demo` included) — the design was
 runnable ahead of the build.
 
-🦋 Nika — workflow engine for AI, AGPL, SuperNovae Studio.
+🦋 Nika — workflow engine for AI, Apache-2.0, SuperNovae Studio.
 
 Compile incompleteness is structured authoring data, mapped by the CLI to the
 existing FILE/validation class (2). ENV (3) remains I/O/configuration failure.

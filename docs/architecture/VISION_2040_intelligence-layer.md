@@ -20,7 +20,7 @@
 ## §0 · The one-sentence vision
 
 Nika is the **sovereign workflow engine for AI** — 4 verbs (`infer · exec ·
-invoke · agent`), AGPL, local-first, multi-provider — and over the 2026→2040
+invoke · agent`), Apache-2.0, local-first, multi-provider — and over the 2026→2040
 horizon it grows an **intelligence layer** around that core: workflows you can
 *author with an LSP*, *generate from intent*, that any agent *understands
 perfectly*, backed by a *cognitive memory organism* (the Connectome), running
@@ -189,7 +189,7 @@ memory layer: 1 orchestrator (`nika-connectome`) + 9 L1 satellites (HNSW ·
 BM25 · RRF · FSRS · graph-algos · RDFS-reasoner · temporal · autodesc-minimal ·
 autodesc-full), 12 cognitive mechanisms, a **zero-LLM deterministic
 write-ingest path**, Oxigraph (RDF-star + W3C SPARQL 1.2) + bitemporal +
-provenance. Single binary. AGPL. Local.
+provenance. Single binary. Apache-2.0. Local.
 
 **Where it sits vs SOTA (2026 sweep · honest):**
 
@@ -199,7 +199,7 @@ provenance. Single binary. AGPL. Local.
 | Graph/RDF for structure + temporal reasoning | "better than pure vector for facts, change-over-time, multi-hop" | RDF-star + bitemporal native | **ahead** — bitemporal RDF-star locally is rare |
 | FSRS / spaced-repetition forgetting | "promising but not yet dominant" | `nika-fsrs` satellite (Anki's optimal forgetting scheduler) | **ahead** — almost nobody does principled memory-decay |
 | Deterministic / zero-LLM write path | "strong design direction" (provenance, auditability) | zero-LLM deterministic ingest + provenance-attached | **ahead** — the moat: memory survives without any LLM provider |
-| Sovereign / local-first | the local-agent trend (Ollama, LM Studio) | single AGPL binary, multi-provider, portable RDF dumps | **on / ahead** |
+| Sovereign / local-first | the local-agent trend (Ollama, LM Studio) | single Apache-2.0 binary, multi-provider, portable RDF dumps | **on / ahead** |
 
 **Honest gaps.** The 11 "frontier" dimensions in the Connectome blueprint
 (causal · multi-modal · GraphRAG · CRDT sync · cryptographic provenance ·

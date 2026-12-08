@@ -10,7 +10,7 @@
 | File cap | ≤2,500 LOC each (max `capture.rs` 446) |
 | Function cap | ≤100 lines each |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 |
 | Publish | `false` — internal L1 effect crate (not a standalone crates.io satellite) |
 | ADRs | ADR-003 (12-gate admission) · ADR-081 (7 L1 security guards forever · this crate owns guards 6 + 7) |

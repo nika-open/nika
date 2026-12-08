@@ -6,7 +6,7 @@
 | Layer | L1 — effect crate · the macOS impl of the L0.5 `nika_kernel::command_sandbox::CommandSandbox` seam |
 | Design | wraps a command in the OS-shipped `sandbox-exec` launcher with an SBPL profile generated from `SandboxSpec` (derived from `permits.fs/net`) · the wrapper model · NO unsafe · NO FFI · NO heavy deps |
 | LOC budget | well under the caps · only a profile-string builder + the launcher argv |
-| License | `AGPL-3.0-or-later` · Edition 2024 · Publish `false` |
+| License | `Apache-2.0` · Edition 2024 · Publish `false` |
 | NIKA codes | none — speaks the kernel `CommandSandboxError` (`Unavailable` · `Profile`) |
 
 ---

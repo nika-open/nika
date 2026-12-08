@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Foundry knowledge qualified by the selected decision seat before the author reads it (R3 · A1):
 //! a lexical recall never decides alone what the author is shown. A reference the seat finds

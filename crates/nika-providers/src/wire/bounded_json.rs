@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Bounded settlement cannot price a JSON object after duplicate fields vanished.
 //! Keep `serde_json`'s syntax/depth/number checks, but reject repeated decoded keys.

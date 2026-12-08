@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A live child retained across a fresh Run question. Dropping it cancels it.
 //! The same bounded reader folds the plain lane child ([`super::drive_child`]).

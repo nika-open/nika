@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A doubt only a trial run decides, when the room's data bound stopped the run of the bytes,
 //! through the document door and the public rehearsed entry. The author's first document builds

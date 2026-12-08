@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later AND MIT
+// SPDX-License-Identifier: Apache-2.0 AND MIT
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
 //! Windows over arbitrarily long text, measured in content rows, not terminal coordinates.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A computation the typed stages cannot state asks the seat for a program the compiler
 //! verifies before it binds it (treatment B of the mandate's A/B/C comparison): the seat's

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The money a host admitted is read before every strategy of the seated ladder (R4 B15 · F3):
 //! support, HOT, WARM, COLD and native all read the request with its admitted directives

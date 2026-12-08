@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The standing ledger counts a rule's Runs per window across restarts and
 //! fails closed when it cannot be read; the archive moves a cleared journal's

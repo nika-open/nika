@@ -9,7 +9,7 @@
 | File cap | ≤2,500 LOC each (max file here ~150 — well under) |
 | Function cap | ≤100 lines each |
 | Crate version | tracks workspace (`0.93.0` at admission) |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 |
 | Publish | `false` — foundation crate, never on crates.io (ADR-017), same as `nika-schema`, `nika-event` |
 | Extraction source | `crates/nika-schema/src/types/permits.rs` (171 LOC, moved) + the pure fragment of `crates/nika-schema/src/check/permits_fit.rs` (~120 LOC of the 828-LOC file, moved) |

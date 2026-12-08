@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The composition contract, pinned: exact canvas sizes, the pixels at the
 //! places the geometry puts them, golden sha256 per layout, and every gate

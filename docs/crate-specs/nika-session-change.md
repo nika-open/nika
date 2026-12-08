@@ -8,7 +8,7 @@
 | IMPL | measured by `scripts/crate-metrics.sh nika-session-change` at each freeze; the crate carries what `nika-session` held in `change.rs`, `review.rs`, `outcome.rs`, `consent.rs` and the `change_fs_tests` module on 2026-10-06 (the gate's own counter: 1,541 prod LOC at the split, 1,489 of them moved · 28 unit tests, all moved with their files) |
 | LOC budget | ≤15k crate · ≤1500/file · ≤100/fn |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 (workspace-inherited) |
 | Publish | `false` — member of the `nika-session` unit |
 | Dependencies | **read from `Cargo.toml`, which is authoritative** · lateral L4 `nika-cli-host` (`oracle::audit_source`, default features off), `nika-display` (`check_render::review`), `nika-onboard` (`compile::CompileOutcome` and the trigger it requested), `nika-trace` (`run_view::{RunFacts, live_again}`) · `nika-schema` (the strict parser) · `nika-fs` (`OwnedDir`) · `nika-source` (the canonical program name) · `blake3`, `serde`, `serde_json`, `thiserror` · dev: `tempfile` |

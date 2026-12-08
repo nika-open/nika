@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The real Session and deterministic compiler; only classification and Run observation
 //! are injected. No provider socket or model, and no claim of executing the workflow.

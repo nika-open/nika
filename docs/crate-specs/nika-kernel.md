@@ -10,7 +10,7 @@
 | Function cap | ≤100 lines each |
 | Source on `main` (reference) | `tools/nika-kernel/src/` (15 files, ~2,741 LOC) |
 | Crate version | tracks workspace (bumped to `0.90.0-alpha.1` at Phase 1 close) |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 |
 
 ---

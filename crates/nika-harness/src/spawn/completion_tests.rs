@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A spawned completion opened inside a call's deadline, against keyless scripted adapters: an
 //! expired deadline starts no process, a row whose identity is its handshake starts its adapter

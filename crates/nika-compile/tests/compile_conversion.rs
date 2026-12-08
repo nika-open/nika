@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A conversion between two structured files is the identity over the parsed records,
 //! written in the other format (sealed sv3-14 on the lane of 2026-09-22, gpt-5-mini: the

@@ -9,7 +9,7 @@
 | File cap | ≤2,500 LOC each (current max: `build.rs` 1,264) |
 | Function cap | ≤100 lines each |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 |
 
 ---

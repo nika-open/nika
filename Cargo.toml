@@ -17,7 +17,7 @@ exclude = [
 [workspace.package]
 version      = "0.126.1"
 edition      = "2024"
-license      = "AGPL-3.0-or-later"
+license      = "Apache-2.0"
 authors      = ["Thibaut Melen <thibaut@supernovae.studio>"]
 rust-version = "1.91"
 repository   = "https://github.com/nika-open/nika"

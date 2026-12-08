@@ -7,7 +7,7 @@
 | Design | consumes the L0.5 kernel `io::process` seam (`ShellRunDyn` injected · the wiring layer hands it `nika-exec-runner::TokioShell`) · zero subprocess code of its own · `pre_validated = false` ALWAYS (the s7 effect-layer blocklist is the floor · the verb never bypasses it) |
 | LOC budget | ≤2k src (brouillon reference ~600 LOC lib.rs + error) · caps ≤1500/file · ≤15k/crate |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 |
 | Publish | `false` — internal L2 verb crate |
 | NIKA codes | **NIKA_440–449** claimed inside the Verb range 430–479 (s9 took 430–439) · maps to spec `NIKA-EXEC-001/002` (`spec/05-errors.md:91-92`) |

@@ -9,7 +9,7 @@
 | File cap | ≤1,500 lines; W04 maximum 1,263 in `state/tests.rs`. |
 | Function cap | ≤100 lines. |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Publish | `false` — engine-internal interface library |
 | Dependencies | `nika-cadence` (pure schedule/ledger authority) · `nika-execution` (shared owned-byte admission/execution service) · `nika-fs` (`OwnedDir`) · `jiff` · `nix` · `serde_json`; dev: `tempfile`, `sha2`. |
 | NIKA codes | none allocated — failures are typed I/O results or the existing ARM process exit contract rendered by the calling interface. |

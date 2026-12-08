@@ -9,7 +9,7 @@
 | File cap | ≤2,500 LOC each (max at admission: `render.rs`) |
 | Function cap | ≤100 lines each |
 | Crate version | tracks workspace (`0.99.0` at admission) |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 |
 | Publish | `false` — internal L4 interface crate, same stance as `nika-cli` |
 | Extraction source | `crates/nika-cli/src/display/{mod→lib,state,render,theme,format,flow,shape,snippet,vocab}.rs` + `src/demo.rs` (git-mv, history preserved). `wires.rs` STAYS in `nika-cli` (its prod edge is `verbs::graph::GraphDoc` — the graph verb's renderer, relocated to `src/wires.rs`). `nika-cli` re-exports the whole surface at its old paths (`pub use nika_display as display;` + `pub use nika_display::demo;`) — zero call-site churn. Per D-2026-07-09-N1 the descent is ONE architectural unit in TWO members — this crate spec names the parentage; the unit stays `nika-cli`'s. Precedent: `nika-dap` (2026-07-09) · `nika-cap` (2026-07-07), the same wall. |

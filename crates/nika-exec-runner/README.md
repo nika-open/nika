@@ -81,4 +81,4 @@ Implements the `*Dyn` (`Send`-future) companions; the base traits +
 
 ---
 
-AGPL-3.0-or-later · SuperNovae Studio · 🦋
+Apache-2.0 · SuperNovae Studio · 🦋

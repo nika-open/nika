@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A format the rule itself states is carried by the compute task (sealed-v3 lane of
 //! 2026-09-22, sv3-21: the rule's own words and its ordering phrase blocked READY as silent

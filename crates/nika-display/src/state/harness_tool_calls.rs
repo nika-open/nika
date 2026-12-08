@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The tool calls a task's seat reported, as a bounded sample. Every call stays in its own
 //! journal frame (`agent_tool_call_observed`); the fold keeps the latest few rows, the number of

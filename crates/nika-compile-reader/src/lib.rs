@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The frozen deterministic reader of the Compile core and the typed semantic plan it
 //! produces. One free intent in, one [`lexicon::Reading`] out: a private [`plan::Plan`] of

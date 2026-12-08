@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A proposed read of records named by their owner is a lookup (eco-60 E16C on the binary
 //! of 2026-09-22, gpt-5-mini: « Lis mes disponibilités et celles des participants » was

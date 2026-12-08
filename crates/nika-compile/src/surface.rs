@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The deterministic contracts shared by members of the Compile unit (ADR-140).
 //! Seat orchestration lives above the core; replay and native record application stay here.

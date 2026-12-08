@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 [package]
 name          = "nika-models"
 description   = "The local-models unit — the ONE canonical models dir (store · by-id resolver), the Hugging Face Hub acquisition (pull · size-confirm · Range resume · gated-repo teach), and the candle sidecar launch glue (serve · ADR-091/093). Layer L4 — split from nika-cli's verbs/model 2026-07-12 (the crate-size cap · the nika-onboard/nika-display precedents): the downloader and the resolver share one root by construction, so the brouillon-era pull/load two-dir mismatch cannot re-happen."

@@ -8,7 +8,7 @@
 | IMPL | measured by `scripts/crate-metrics.sh nika-session-agent` at each freeze (1,763 prod LOC at its first commit, `scripts/ci/prod-loc.py`) |
 | LOC budget | ≤15k crate · ≤1500/file · ≤100/fn |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 (workspace-inherited) |
 | Publish | `false` — member of the `nika-session` unit |
 | Dependencies | **read from `Cargo.toml`, which is authoritative** · `nika-kernel` (`provider::{Message, ContentBlock, ToolDef, StopReason, TokenUsage}`, `CancelCtx`) · lateral L4 `nika-session-change` (`tools::SessionTools`, the one tool contract) · `blake3`, `serde`, `serde_json`, `thiserror` · dev: `proptest` |

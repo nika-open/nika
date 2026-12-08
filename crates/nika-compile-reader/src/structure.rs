@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Statements of a request that bind no operation. A context sentence describes the
 //! material (« Le fichier ./x.csv contient les colonnes a,b,c », « which has the columns … »,

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Restart through public doors, with counting cognition and the engine's own paused journals
 //! (the C7b `S1` and `T1` public runs) staged under `.nika/traces`, where a reopened session

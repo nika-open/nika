@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 # Battery S5 — TRUNCATION fast-fail (#268): a demanding schema under
 # max_tokens: 16 cuts at the token limit; re-asking at the same budget is
 # a paid call spent on a known failure, so the engine must fail FAST.

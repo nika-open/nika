@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Every recorded rule is bound to its words by the law that created it (R4 S0; the E14
 //! near-misses of rounds 1 to 5, whose requests and well-typed mutations these tests reuse):

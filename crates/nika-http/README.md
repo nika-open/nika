@@ -50,4 +50,4 @@ kernel `HttpError` (`SsrfBlocked` · `TooLarge` · `Timeout` ·
 
 ---
 
-AGPL-3.0-or-later · SuperNovae Studio · 🦋
+Apache-2.0 · SuperNovae Studio · 🦋

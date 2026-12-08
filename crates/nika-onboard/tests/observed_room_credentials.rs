@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A rehearsal room never copies in a project connection's credential file (ADR-157): an observed
 //! folder that holds one is refused before any room runs, and the key appears in no receipt.

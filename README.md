@@ -31,7 +31,7 @@
   <a href="https://github.com/nika-open/nika/actions/workflows/codeql.yml"><img src="https://github.com/nika-open/nika/actions/workflows/codeql.yml/badge.svg?branch=main" alt="CodeQL"></a>
   <a href="https://github.com/nika-open/nika/releases/latest"><img src="https://slsa.dev/images/gh-badge-level3.svg" alt="SLSA 3 provenance on every release"></a>
   <a href="https://archive.softwareheritage.org/browse/origin/?origin_url=https://github.com/nika-open/nika"><img src="https://archive.softwareheritage.org/badge/origin/https://github.com/nika-open/nika/" alt="Archived by Software Heritage"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg" alt="AGPL-3.0-or-later"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="Apache-2.0"></a>
 </p>
 
 ## What is Nika?
@@ -47,7 +47,7 @@ person first. You run it when you decide, with the model you choose, on
 your machine or through a provider's API, and every run leaves a
 tamper-evident record you can verify. One Rust binary with a terminal
 Session and a command line, plus a TypeScript SDK for your applications;
-local-first and fully open source (AGPL-3.0).
+local-first and fully open source (Apache-2.0).
 
 <p align="center">
   <a href="#see-it-in-four-steps">
@@ -700,8 +700,7 @@ repositories drive this engine without adding to its authority.
 
 Nika 0.126 is the current open-source release line, usable today and
 maintained. The engine is
-[AGPL-3.0-or-later](LICENSE); the specification and the TypeScript SDK are
-Apache-2.0.
+[Apache-2.0](LICENSE), like the specification and the TypeScript SDK.
 
 Created and maintained by Thibaut Mélen ([@ThibautMelen](https://github.com/ThibautMelen)) ·
 SuperNovae Studio.

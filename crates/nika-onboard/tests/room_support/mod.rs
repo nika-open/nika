@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! What the observed-room suites share: synthetic worlds, a decoy under the process working
 //! directory holding the same relative paths, one catalog of every fixture with what it is

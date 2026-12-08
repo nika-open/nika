@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 """precompact-notes — PreCompact: what must survive the compaction.
 
 A run waiting for the person's answer and a workflow half-written are

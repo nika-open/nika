@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! `nika serve` — LE TIREUR RÉSIDENT (W5) plus loopback HTTP (W06).
 //! Default: the SAME `fire` (D2), the wall clock in place of the OS.

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 [package]
 name          = "nika-dataflow"
 description   = "The run's dataflow — what a task record IS (spec 04 §task reference) and how a value referencing those records resolves (${{ }} islands · cel-subset/0.1 · jq output bindings). Descended from nika-runtime at the 15k prod-LOC wall; pure (zero I/O, zero async), so the executor keeps the effects and this keeps the evaluation."

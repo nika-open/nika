@@ -10,7 +10,7 @@
   },
   "homepage": "https://docs.nika.sh",
   "repository": "https://github.com/nika-open/nika",
-  "license": "AGPL-3.0-or-later",
+  "license": "Apache-2.0",
   "keywords": [
     "nika",
     "workflow",

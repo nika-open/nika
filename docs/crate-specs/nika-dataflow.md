@@ -8,7 +8,7 @@
 | LOC budget | ≤4,000 production LOC (actual 1,316 by `check-crate-size.sh`), ≤6,000 hard cap |
 | File cap | ≤1,500 LOC (largest: `expr.rs`, 1,176 lines) |
 | Function cap | ≤100 lines |
-| License | `AGPL-3.0-or-later` · Edition 2024 · `publish = false` |
+| License | `Apache-2.0` · Edition 2024 · `publish = false` |
 | Extraction source | `crates/nika-runtime/src/{expr.rs,jq.rs,record.rs}` + the four evaluation variants of `RuntimeError` |
 | NIKA codes | `NIKA_1712` (`ValueBound`: a value over a rehearsal room's bound, engine-internal and the same on the wire, never a Spec code) — `DataflowError` keeps the engine-internal `NIKA_1702`/`NIKA_1703` it always carried (the range names the CLASS, not the crate) and speaks the spec-plane `NIKA-VAR-001` · `-002` · `-004` · `-005` · `-006` on the wire |
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Text helpers the compiler and the onboarding surface share: the routing stopwords, the
 //! retrieval stopwords and the banner reader. Re-homed here at the member split so the member

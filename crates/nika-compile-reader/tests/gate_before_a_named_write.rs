@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A person's approval that a `before` closes holds the write of the file named after it, typed
 //! the way the live gauntlet's founder typed it (2026-10-15): « une validation humaine avant

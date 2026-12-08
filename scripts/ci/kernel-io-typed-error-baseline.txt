@@ -1,5 +1,5 @@
 # Kernel typed-error migration baseline (the ratchet floor).
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 #
 # THE CONVENTION (canonical · forward-compat-invariants.md FCI-023bis):
 # every kernel effect-trait — in BOTH nika-kernel-core/src/io/*.rs AND

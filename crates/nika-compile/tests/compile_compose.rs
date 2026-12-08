@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The composer: the finite candidate set, its feasibility verdicts, the seat's closed
 //! choice, and the anchoring laws over a proposal's evidence. All seats are injected

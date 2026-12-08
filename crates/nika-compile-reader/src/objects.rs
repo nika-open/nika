@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Object laws of the deterministic reader. A path literal settles an operation but not the
 //! rest of its clause: what the clause still says after the path re-enters the reader as its

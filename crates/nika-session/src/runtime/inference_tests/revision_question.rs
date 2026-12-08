@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A revision that asks: the change offers two new destinations, so the compiler asks which
 //! path the human means (`revision.path`). CREATE still uses plan, sketch, fills and judge;

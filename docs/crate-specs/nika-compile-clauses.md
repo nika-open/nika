@@ -8,7 +8,7 @@
 | IMPL | measured by `scripts/crate-metrics.sh nika-compile-clauses` at each freeze; the crate carries what the reader read in `structure.rs` (the prohibition reading) and `words.rs` (the merge's vocabulary), what the verifier read in `verify/parts.rs` and `verify/faithful.rs` (the part readings), and what the core's surface stated in `observed::stated_spellings` on 2026-10-07, moved with their tests |
 | LOC budget | ≤15k crate · ≤1500/file · ≤100/fn |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 (workspace-inherited) |
 | Publish | `false` — member of the `nika-onboard` unit |
 | Dependencies | **read from `Cargo.toml`, which is authoritative** · `nika-compile-reader` (the restriction, keep, exclusion and operation words, the heads, the fold, the structure laws) · `unicode-normalization` (canonical decomposition) |

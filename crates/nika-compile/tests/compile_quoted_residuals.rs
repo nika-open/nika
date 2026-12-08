@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Quoted content is content for every law that reads words by substring (R4 S0, the A3
 //! residuals): a waiver, an approval bypass or bound, a refund, an indecision, its companion

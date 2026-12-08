@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Public Session → real deterministic Compiler → Save → activation preview → project
 //! bytes → canonical cadence parser. No injected `CompileOutcome`, model, firer or clock.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The first positive: « Copy ./<prefix>/in/source.txt as is to ./<prefix>/out/copied.txt ».
 //! Its two programs are made once each by the real compiler, before any run: the text lowering

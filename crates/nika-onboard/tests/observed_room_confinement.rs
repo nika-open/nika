@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A rehearsal reads and writes its own room and nothing else. A decoy under the process working
 //! directory holds the same relative paths with other bytes: a read that resolves against the

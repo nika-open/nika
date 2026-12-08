@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! What one ACP authoring call received after writing its prompt, in closed categories only: how
 //! many inbound frames of each kind its driver completed reading, when it completed the last of

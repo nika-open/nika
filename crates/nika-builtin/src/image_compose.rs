@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! `nika:image_compose` — deterministic image composition (stdlib §Media
 //! graduate #5): an ordered PNG list becomes ONE PNG, laid out as a `grid`,

@@ -7,7 +7,7 @@
 | Design | the multi-turn agentic loop · consumes `nika-providers` (L1.5 · inference) **+ `nika-verb-invoke`** (L2 · tool dispatch · same-layer dep — layering-legal, §0.5) · drives infer → tool-calls → infer until a terminal condition |
 | LOC budget | ≤4k src (the most complex verb · brouillon agent loop was the largest verb) · caps ≤1500/file · ≤100/fn · ≤15k/crate |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 |
 | Publish | `false` — internal L2 verb crate |
 | NIKA codes | **NIKA_460–469** in the Verb range 430–479 (infer 430-439 · exec 440-449 · invoke 450-459) · wire mapping: budgets → spec `NIKA-AGENT-001/002` · whitelist → `NIKA-SEC-002` · chained provider/schema failures → the shared `NIKA-INFER-001/002` classes (#468 one-voice · `spec/05-errors.md`) |

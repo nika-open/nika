@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Two composer and merge laws measured on the sealed-v3 treatment lane (2026-09-22): a
 //! `draft` the reader guessed over a write clause is the write of a computed value, and a

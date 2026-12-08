@@ -717,7 +717,7 @@ if printf '%s\n' "$*" | grep -Fq '.Manifest.Digest'; then
 fi
 revision="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 [ "$state" = label-drift ] && revision=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-printf '{"org.opencontainers.image.revision":"%s","org.opencontainers.image.version":"9.9.9","org.opencontainers.image.source":"https://github.com/nika-open/nika","org.opencontainers.image.licenses":"AGPL-3.0-or-later"}\n' "$revision"
+printf '{"org.opencontainers.image.revision":"%s","org.opencontainers.image.version":"9.9.9","org.opencontainers.image.source":"https://github.com/nika-open/nika","org.opencontainers.image.licenses":"Apache-2.0"}\n' "$revision"
 EOF
 chmod +x "$BIN/docker"
 OCI_STATE="$TEST_ROOT/oci-state"

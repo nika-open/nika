@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A native candidate's `max_tokens` is never rewritten. Nothing in a candidate proves whether
 //! its cap was named by the human or chosen by the authoring seat, and a number inside the

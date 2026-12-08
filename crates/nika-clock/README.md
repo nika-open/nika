@@ -31,4 +31,4 @@ Infallible — no error enum. Satisfies `Clock` + the object-safe `ClockDyn`.
 
 ---
 
-AGPL-3.0-or-later · SuperNovae Studio · 🦋
+Apache-2.0 · SuperNovae Studio · 🦋

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 [package]
 name          = "nika-harness"
 description   = "The harness access class client (D-2026-08-04-N1 · P3 · Lane A) — a hand-rolled ACP wire-v1 JSON-lines client implementing the kernel AgentBackend seam. The official SDK is never linked (its serde_json/preserve_order requirement would flip the engine's byte-attested surfaces — spec §2bis); it judges this client from the quarantined conformance workspace instead."

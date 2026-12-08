@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! An unknown carried by an element that asks its own question is not unresolved work
 //! (sealed lane4 of 2026-09-22, gpt-5-mini: « in die übliche Datei schreiben » and « sorted

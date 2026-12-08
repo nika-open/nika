@@ -6,7 +6,7 @@
 | Layer | L1 — recall satellite (M13 · cross-encoder rerank · NEW · ratified 2026-06-11) |
 | LOC budget | ≤3,000 src |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 |
 | Publish | `false` initially · **publishable crates.io standalone** post-admission (per ADR-004 · external ecosystem value) |
 | NIKA codes | `NIKA-CNX-*` family · exact range allocated at ceremony via `nika_error::codes` registry (never invented here) |

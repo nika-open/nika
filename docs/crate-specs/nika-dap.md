@@ -9,7 +9,7 @@
 | File cap | ≤2,500 LOC each (max at admission: `replay.rs` ~490) |
 | Function cap | ≤100 lines each |
 | Crate version | tracks workspace (`0.98.0` at admission) |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 |
 | Publish | `false` — internal L4 interface crate, same stance as `nika-cli` |
 | Extraction source | `crates/nika-cli/src/verbs/dap/{mod,protocol,replay}.rs` (1,202 LOC · git-mv, history preserved) + `run/source_id.rs` (moved) + `run/resume.rs::recover_events` (moved) + `verbs/trace_verify.rs::{walk, Verdict}` (moved) — `nika-cli` re-exports every seam at its old path (zero call-site churn). **W0 trace descent (2026-07-09 · architecture review v2 §1)**: `verbs/trace_otel.rs` → `otel` · `verbs/trace_reproduce.rs` → `reproduce` · `verbs/trace/{store,retention}.rs` → `store` + `retention` — the compute descends, the render stays (the CLI keeps `export`/`reproduce` file plumbing, the report/line renderers, `fmt_age`/`fmt_bytes` display vocabulary and the `nika run` GC hook as shims). Per D-2026-07-09-N1 the descent is ONE architectural unit in TWO members — this crate spec names the parentage; the unit stays `nika-cli`'s. |

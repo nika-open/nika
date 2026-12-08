@@ -9,7 +9,7 @@
 | File cap | ≤2,500 LOC each (max 118 · well under) |
 | Function cap | ≤100 lines each (all small) |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 |
 | Publish | `false` — foundation crate (ADR-017) |
 | NIKA codes | NIKA-801..802 (`Category::Observability`) |

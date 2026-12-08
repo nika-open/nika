@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 # Exact admission bindings, separate from the models.dev pricing snapshot.
 # Peak rates; no time discount. USD/M tokens * 1000 = nano-USD/token.
 # 1M interpreted conservatively as 1,048,576; 384K is explicitly 393,216

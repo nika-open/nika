@@ -8,7 +8,7 @@
 | IMPL | measured by `scripts/crate-metrics.sh nika-onboard-knowledge` at each freeze; the crate carries what `nika-onboard` held in `knowledge.rs` and `knowledge/` on 2026-10-11, `knowledge::pin` aside (the gate's own counter: 3,934 prod LOC at the split · 64 tests, moved with their modules) |
 | LOC budget | ≤15k crate · ≤1500/file · ≤100/fn |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 (workspace-inherited) |
 | Publish | `false` — member of the `nika-onboard` unit |
 | Dependencies | **read from `Cargo.toml`, which is authoritative** · `nika-compile` · `nika-compile-seats` · `nika-event` · `include_dir`, `serde_json`, `rustix` (unix: the collection on held directory descriptors) |

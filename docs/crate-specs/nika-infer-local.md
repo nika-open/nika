@@ -189,4 +189,4 @@ layer (L3), not here — this crate stays the backend + the (thin) server.
 | 11 REVIEW | ✅ scaffold 3-lens (ce287e8c) + candle-backend adversarial review folded (2 P1 + 3 P2/P3: stop-tail window made conservative · OOM phrase-match not substring · tail-decode error propagated · device stored at load · bench black_box) · **final admission swarm 2026-06-16**: rust-security PASS no-blockers (network/model/permits SOUND · 0 production unwrap clippy-enforced on default+`server`) + spn-refuter (sole gap = Gate-9, now closed). Folded — **P2-1** wire `max_tokens` clamped to remaining context (pure `budget` module · 5 unit tests · no OOM / no past-window desync · honest doc) · **P2-3** token math saturating (local invariant) · **P2-2** Slowloris noted (Known Limitations §4bis · loopback-only, out of threat model). |
 | 12 ATOMIC | 1 admission = 1 commit |
 
-🦋 Nika — workflow engine for AI, AGPL, SuperNovae Studio.
+🦋 Nika — workflow engine for AI, Apache-2.0, SuperNovae Studio.

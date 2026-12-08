@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Writes whose targets name no file each keep one stable path question: a single such write
 //! is asked as `const.output_path`; several are numbered in plan order and keep their keys

@@ -16,7 +16,7 @@ status: Admitted
 | Function cap | ≤100 lines each |
 | Source on `main` (ex `nika-diamond` · renamed) (reference) | `crates/nika-catalog/build.rs` (1,386 LOC) + `crates/nika-catalog/build/capabilities.rs` (978 LOC) + `crates/nika-catalog/build/pricing.rs` (200 LOC) = **2,564 LOC** to migrate |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 |
 | Publish | `false` — foundation crate, never on crates.io (per ADR-017 + `feedback_publish_false_foundation_strategy.md`). Internal build-time tool only. |
 
@@ -518,7 +518,7 @@ Shrinks `crates/nika-catalog/build.rs` from 1,386 LOC to ~15 LOC:
 
 ```rust
 // crates/nika-catalog/build.rs (post-extraction)
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 fn main() -> Result<(), nika_catalog_codegen::CodegenError> {
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR")?;
     let out_dir = std::env::var("OUT_DIR")?;

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 # Battery S1 — the structured floor: nested object + enum + required +
 # closed objects. Expected: exit 0 · task success · usage > 0 · output
 # validates against the schema (the engine already enforced it).

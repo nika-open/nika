@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The copy family at the deterministic door: a copy of one file to another, or a read
 //! followed by « write it as is to … » in six languages, compiles READY as a read and a

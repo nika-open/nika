@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 # Battery S3 — the UNDERSPECIFIED schema ({type: object} · no properties):
 # strict wires would reject it, so the engine must take the ADR-098
 # fallback (provider JSON mode + local validation) and still succeed.

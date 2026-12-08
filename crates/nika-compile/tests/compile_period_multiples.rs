@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A period five cron fields cannot hold (R4 A5 · C1): « every other monday at 09:00 » was
 //! READY with a `weekly` requested trigger, a schedule the request never stated. It is now a

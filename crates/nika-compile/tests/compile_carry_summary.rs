@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A computed summary carried to a webhook is posted as its JSON text (measured on the
 //! sealed-v3 lane of 2026-09-22, sv3-42: `nika:notify` refused a message that was the

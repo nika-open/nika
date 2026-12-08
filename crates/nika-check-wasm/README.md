@@ -72,10 +72,8 @@ a bug, and a trapped instance is never reused.
 
 ## License
 
-[AGPL-3.0-or-later](https://www.gnu.org/licenses/agpl-3.0.html) — the
-engine's license; compiling to wasm changes nothing. Using it in your
-application makes the AGPL's terms apply to the combined work, including
-the network-use provision (section 13). Every published byte is built
+[Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) — the engine's
+license; compiling to wasm changes nothing. Every published byte is built
 from this crate and its workspace at the release tag, and the provenance
 attestation binds the npm artifact to that exact commit.
 

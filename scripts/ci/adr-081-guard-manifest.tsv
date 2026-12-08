@@ -1,5 +1,5 @@
 # ADR-081 guard impl-binding manifest.
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 #
 # The ADR-081 matrix (docs/adr/adr-081-l1-effect-crate-guard-contract.md) is
 # the CONTRACT: which Guard is owned by which crate, at which admission Mode.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A field question whose answer the observation already holds is not asked (F2-Q1, E39 PILOT14
 //! DEV rows). « Sum integer `amount_cents` of paid rows by customer » names the VALUE `paid`, never

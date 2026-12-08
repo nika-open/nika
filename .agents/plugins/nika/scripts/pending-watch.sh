@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 # pending-watch — a monitor: while a session is open, print ONE line each
 # time a Nika run in the working directory starts waiting for an answer.
 # Nothing waits → nothing is printed. It never answers and never resumes.

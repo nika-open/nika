@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The public creation entry's recovery controls: the attached knowledge reaches the first
 //! authoring call (the document door), an invalid bound is named under a supported policy, a

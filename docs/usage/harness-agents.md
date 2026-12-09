@@ -1315,7 +1315,8 @@ MCP server. So Nika looks for no sign-in on this seat: an installed
   use what it receives to improve it ([OpenCode's model
   page](https://opencode.ai/docs/console/models)). So Nika never picks this
   seat on its own: it runs only when you name it, with `run.access.via:
-  opencode`, `--access opencode` or an `opencode/…` model.
+  opencode` or `--access opencode`. `nika check` refuses an `opencode/…`
+  model, so name the seat and leave the model to OpenCode.
 - `--access harness` and a plan that names no seat skip it. When OpenCode is
   the only ready seat, `--access harness` is refused and names
   `--access opencode`. The seat escape line and the readiness ladder of

@@ -940,9 +940,11 @@ AGPL-3.0-or-later.
   a new `AuthProbe::NoAccount`, and its pin admits 2.x. Without an account
   OpenCode answers on a free model, whose provider may use what it receives
   to improve it ([OpenCode's model page](https://opencode.ai/docs/console/models)),
-  so no default picks this seat: it runs only when named (`via: opencode`,
-  `--access opencode`, an `opencode/…` model). `--access harness` with
-  OpenCode the only ready seat stays refused and names `--access opencode`;
+  so no default picks this seat: it runs only when named (`via: opencode` or
+  `--access opencode`). `nika check` refuses an `opencode/…` model,
+  so a workflow names the seat and leaves the model to OpenCode.
+  `--access harness` with OpenCode the only ready seat stays refused and
+  names `--access opencode`;
   the census, the doctor's ladder, the seat escape line and the seat `nika
   welcome` recommends leave it out.
   `nika doctor` says it "needs no account · used only when named".

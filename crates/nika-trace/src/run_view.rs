@@ -110,6 +110,10 @@ pub(crate) struct Reuse {
     pub(crate) record: String,
     /// Seconds the record had left; `None` for a record with no expiry.
     pub(crate) expires_in_seconds: Option<u64>,
+    /// Who started the run (`operator` · `agent` · `beat`), `None` in a trace that predates it.
+    pub(crate) started_by: Option<String>,
+    /// For a record that admits agents: the runs counted, and its number of runs.
+    pub(crate) runs: Option<(u64, u64)>,
 }
 
 /// The pause a run left (`workflow_paused`).
@@ -466,11 +470,18 @@ fn pause_approval(frame: &Value) -> Option<nika_runtime::approval::ApprovalTicke
 /// A gate a standing consent record let through: nobody was asked, and the line says which record,
 /// and how long it had left.
 fn standing_line(a: &Approval, french: bool) -> String {
-    let verdict = if french {
-        "approuvé par un consentement permanent · personne n'a été interrogé"
+    let mut verdict = if french {
+        "approuvé par un consentement permanent · personne n'a été interrogé".to_owned()
     } else {
-        "approved by a standing consent · nobody was asked"
+        "approved by a standing consent · nobody was asked".to_owned()
     };
+    if (a.standing.as_ref()).is_some_and(|reuse| reuse.started_by.as_deref() == Some("agent")) {
+        verdict.push_str(if french {
+            " · un agent a lancé ce run"
+        } else {
+            " · an agent started this run"
+        });
+    }
     let record = match &a.standing {
         None if french => "fiche non enregistrée".to_owned(),
         None => "record not recorded".to_owned(),
@@ -482,7 +493,14 @@ fn standing_line(a: &Approval, french: bool) -> String {
                 None => "no expiry".to_owned(),
             };
             let label = if french { "fiche" } else { "record" };
-            format!("{label} {} · {left}", short_id(&reuse.record))
+            let runs = match reuse.runs {
+                Some((used, limit)) if french => {
+                    format!(" · {used} runs sur {limit} ces dernières 24 heures")
+                }
+                Some((used, limit)) => format!(" · {used} of {limit} runs in the last 24 hours"),
+                None => String::new(),
+            };
+            format!("{label} {} · {left}{runs}", short_id(&reuse.record))
         }
     };
     format!("{verdict} · `{}` · {record}", a.task)
@@ -771,9 +789,12 @@ impl RunFacts {
                 let task = text(f, "task").unwrap_or_default();
                 let reused = |a: &&mut Approval| a.task == task && a.source == "standing";
                 if let Some(decided) = (self.approvals.iter_mut()).rfind(reused) {
+                    let runs = count(f, "runs_used").zip(count(f, "runs_limit"));
                     decided.standing = Some(Reuse {
                         record: text(f, "record").unwrap_or_default(),
                         expires_in_seconds: count(f, "expires_in_seconds"),
+                        started_by: text(f, "started_by"),
+                        runs,
                     });
                 }
             }

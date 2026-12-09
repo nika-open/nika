@@ -135,7 +135,12 @@ fn emit_approval(
             ("shown_hash", s(&attestation.shown_hash)),
             ("world_hash", s(&hit.world_hash)),
             ("effect_level", s(&hit.effect_level)),
+            ("started_by", s(&hit.started_by)),
         ];
+        if let Some((used, limit)) = hit.runs {
+            fields.push(("runs_used", i(i64::from(used))));
+            fields.push(("runs_limit", i(i64::from(limit))));
+        }
         // An absent field reads as unrecorded: a record with no expiry says so.
         match hit.expires_in_seconds {
             Some(seconds) => {

@@ -224,18 +224,19 @@ impl Counter {
     }
 }
 
-/// Say, after a completed run, the command that keeps each yes typed at its gates: only where
-/// the run took its world, so that a record could be granted from it. It keeps nothing.
-pub(super) fn say_how_to_keep(witness: Option<&Witness>, trace: Option<&Path>, typed: &[String]) {
+/// Ask, after a completed run, whether to keep each yes a person typed at its gates: only where
+/// the run took its world, so that a record could be granted from it. The question is the card
+/// `nika consent grant` shows, with its defaults, and is asked only where that command would ask
+/// it: a person at this terminal, no agent host declared.
+pub(super) fn offer_to_keep(witness: Option<&Witness>, trace: Option<&Path>, typed: &[String]) {
     let bound = witness.is_some_and(|witness| witness.world.is_some());
     let Some(trace) = trace.filter(|_| bound) else {
         return;
     };
     for gate in typed {
-        eprintln!(
-            "to keep this yes for later runs of the unchanged workflow: nika consent grant --from '{}' --gate {gate}",
-            trace.display()
-        );
+        if let Some(said) = crate::verbs::consent::keep_after_the_run(trace, gate) {
+            eprintln!("{said}");
+        }
     }
 }
 

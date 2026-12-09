@@ -143,6 +143,28 @@ fn a_kept_yes_lets_later_runs_of_the_unchanged_workflow_through() {
     assert_eq!(unattended(&scratch, &[], None).0, PAUSED, "revoked");
 }
 
+/// The question a completed run asks at its end keeps the yes typed at its gate, as the grant
+/// command does: a later run with nobody at the terminal passes on it.
+#[test]
+fn a_yes_kept_at_the_end_of_the_run_lets_later_runs_through() {
+    let scratch = ship();
+    let (_, said) = scratch.run_choosing("w");
+    let kept = said
+        .split("kept · record ")
+        .nth(1)
+        .expect("kept at the end of the run");
+    let id: String = kept.chars().take_while(char::is_ascii_hexdigit).collect();
+    assert_eq!(id.len(), 64, "{said}");
+    let listed = list(&scratch);
+    assert!(
+        listed.contains(&id) && listed.contains("agents: no"),
+        "{listed}"
+    );
+    let (code, journal) = unattended(&scratch, &[], None);
+    assert_eq!(code, Some(0), "{journal}");
+    assert!(journal.contains(&id), "the journal names the record");
+}
+
 /// Everything a finished command said, on either stream.
 fn said(out: &std::process::Output) -> String {
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();

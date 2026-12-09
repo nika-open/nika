@@ -92,23 +92,43 @@ impl Scratch {
         session
     }
 
-    /// Run the workflow and answer its gate yes at the terminal; the trace of the leg that
-    /// completed.
+    /// Run the workflow and answer its gate yes at the terminal, then keep nothing at the
+    /// question the run asks at its end; the trace of the leg that completed.
     pub(crate) fn run_answered(&self) -> PathBuf {
+        let (trace, said) = self.run_choosing("");
+        assert!(said.contains("nothing kept"), "{said}");
+        trace
+    }
+
+    /// Run the workflow, answer its gate yes at the terminal, and type `choice` at the card the
+    /// run shows at its end (`w`, `k`, or nothing); the trace of the leg that completed, and
+    /// what the run said after the choice.
+    pub(crate) fn run_choosing(&self, choice: &str) -> (PathBuf, String) {
         let before = self.traces();
         let mut args = vec!["run", self.file, "--no-gc", "--max-cost-usd", "1"];
         args.extend(self.flags);
         let mut p = self.pty(&args);
         p.expect("[y/N]").expect("the gate asks");
         p.send_line("y").expect("the person answers");
-        p.expect(Eof).expect("the run ends");
+        p.expect("keep this yes for later runs of the unchanged workflow?")
+            .expect("the completed run asks to keep the yes");
+        p.expect("Only a person answers this. An AI agent presses Enter.")
+            .expect("the card says who answers it");
+        p.expect("Enter  do not keep")
+            .expect("the card offers the choice");
+        p.send_line(choice).expect("the person chooses");
+        let ended = p.expect(Eof).expect("the run ends");
+        // What came before the end and the end's own match: expectrl keeps the rest there.
+        let mut said = String::from_utf8_lossy(ended.before()).into_owned();
+        said.push_str(&String::from_utf8_lossy(ended.get(0).unwrap_or_default()));
         assert_eq!(exit_code(&mut p), 0, "the answered run completes");
-        (self.traces().into_iter())
+        let trace = (self.traces().into_iter())
             .filter(|trace| !before.contains(trace))
             .find(|trace| {
                 std::fs::read_to_string(trace).is_ok_and(|body| body.contains("workflow_completed"))
             })
-            .expect("the completed leg's trace")
+            .expect("the completed leg's trace");
+        (trace, said)
     }
 
     pub(crate) fn traces(&self) -> Vec<PathBuf> {

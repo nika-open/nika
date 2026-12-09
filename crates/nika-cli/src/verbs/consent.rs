@@ -128,6 +128,22 @@ pub(crate) enum Keep {
     Nothing,
 }
 
+/// The question at the end of a run whose gate `gate` a person answered yes at this terminal:
+/// what `nika consent grant --from <trace> --gate <gate>` asks, with its defaults (31 days, 20
+/// runs a day for agents), and what came of it. `None` where no person is there to ask.
+pub(crate) fn keep_after_the_run(trace: &Path, gate: &str) -> Option<String> {
+    TerminalPerson.present().ok()?;
+    let root = std::env::current_dir()
+        .and_then(std::fs::canonicalize)
+        .ok()?;
+    let home = GuardHome::from_env()?;
+    let asked = "keep this yes for later runs of the unchanged workflow?";
+    let _ = writeln!(std::io::stderr(), "\n{asked}");
+    let keep = (Expiry::Default, DEFAULT_AGENT_RUNS);
+    let said = grant(&root, &home, (trace, gate), keep, &mut TerminalPerson);
+    Some(said.text)
+}
+
 pub(crate) trait Person {
     /// Whether a person is there to ask: why not, when not.
     fn present(&self) -> Result<(), &'static str>;

@@ -187,7 +187,9 @@ impl fmt::Display for AgentsWithheld {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Seat => "a task runs on a seat, an application with tools of its own",
-            Self::EnvUnknown => "the run did not name the environment values a record binds",
+            Self::EnvUnknown => {
+                "the run did not name every environment value a record binds (a secret or a credential that does not come from the environment, or a task on a seat, is never bound)"
+            }
             Self::StateWithPrograms => "the workflow launches programs and the run wrote files",
             Self::Unconfined => "the workflow launches programs this machine does not confine",
             Self::StateInReach => "a file the run wrote lies inside what the workflow reads",

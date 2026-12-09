@@ -11,7 +11,10 @@
 //! key ladder of each provider the run's models resolve to and of each provider a media built-in
 //! it may call reads, each name `permits.env` grants, and `HOME`. The program search path is not
 //! bound. A workflow with a task on a seat is never opened to agents, so what a seat's
-//! application is passed is not listed here.
+//! application is passed is not listed here. A run with a secret or a connection credential
+//! that does not come from the environment, or with a task that runs on a seat, names nothing: a
+//! record cannot bind those, so agents are not offered, and a record that admits agents never
+//! applies to that run, judged on the run at hand (spec 10, standing consent (l)).
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -19,6 +22,7 @@ use std::ffi::OsString;
 use nika_providers::{ExecutionAccessPlan, LaneVerdict};
 use nika_schema::raw::RawWorkflow;
 use nika_schema::types::SecretSource;
+use nika_types::access::AccessClass;
 use nika_vocab::project::ConnectionCredential;
 
 /// The operator's home folder: bound for every record that admits agents.
@@ -55,6 +59,9 @@ pub(crate) fn bound_names(
     plan: &ExecutionAccessPlan,
     connections: &nika_check::ConnectionMap,
 ) -> Vec<String> {
+    if unbindable(wf, plan, connections) {
+        return Vec::new();
+    }
     let mut names = BTreeSet::from([HOME.to_owned()]);
     for (_, secret) in &wf.secrets {
         if secret.value.source == SecretSource::Env {
@@ -93,6 +100,26 @@ pub(crate) fn bound_names(
     }
     names.remove(SEARCH_PATH);
     names.into_iter().collect()
+}
+
+/// Whether a record that admits agents cannot bind this run: a secret the workflow declares or a
+/// connection credential the project names that does not come from the environment, or a task
+/// whose route runs on a seat.
+fn unbindable(
+    wf: &RawWorkflow,
+    plan: &ExecutionAccessPlan,
+    connections: &nika_check::ConnectionMap,
+) -> bool {
+    let secret = (wf.secrets.iter()).any(|(_, secret)| secret.value.source != SecretSource::Env);
+    let connection = (connections.names().into_iter()).any(|name| {
+        connections
+            .get(name)
+            .is_some_and(|c| !matches!(c.credential, ConnectionCredential::Env { .. }))
+    });
+    let seat = (plan.lanes.values()).any(|verdict| {
+        matches!(verdict, LaneVerdict::Admitted(lane) if lane.plan.chosen == AccessClass::Harness)
+    });
+    secret || connection || seat
 }
 
 /// The values `names` hold in `lookup`, as bytes, `None` for an unset one.
@@ -139,14 +166,13 @@ mod tests {
     }
 
     /// The secrets read from the environment, the names `permits.env` grants, the media
-    /// built-ins' key ladders and `HOME` are bound; a file secret and `PATH` are not.
+    /// built-ins' key ladders and `HOME` are bound; `PATH` is not.
     #[test]
     fn the_bound_names_are_what_the_run_can_read_or_pass_on() {
         let wf = parsed(concat!(
             "nika: e\n",
             "secrets:\n",
             "  hook: { source: env, key: REPORT_HOOK }\n",
-            "  token: { source: file, path: ./token.txt }\n",
             "permits:\n",
             "  tools: [\"nika:prompt\", \"nika:image_generate\"]\n",
             "  env: [\"LANG\", \"PATH\"]\n",
@@ -208,10 +234,6 @@ mod tests {
             "    base_url: \"https://api.example.com/v1\"\n",
             "    credential: { source: env, key: API_TOKEN }\n",
             "    http: { header: \"X-Api-Token\" }\n",
-            "  files:\n",
-            "    base_url: \"https://files.example.com\"\n",
-            "    credential: { source: file, path: ./keys/files }\n",
-            "    http: { header: \"X-Api-Token\" }\n",
         ))
         .expect("project parses");
         let connections = nika_check::ConnectionMap::from_project("nika.yaml", &project);
@@ -256,6 +278,85 @@ mod tests {
                 "NIKA_MOCK_API_KEY",
             ]
         );
+    }
+
+    /// A run that reads a secret or a connection's credential from a file names nothing: a record
+    /// cannot bind those bytes, so no record that admits agents applies to it.
+    #[test]
+    fn a_secret_or_credential_read_from_a_file_names_nothing() {
+        let plan = ExecutionAccessPlan::new(std::collections::BTreeMap::new(), None, None, None);
+        let gated = concat!(
+            "permits: { tools: [\"nika:prompt\"] }\n",
+            "tasks:\n",
+            "  ask:\n",
+            "    invoke: { tool: \"nika:prompt\", args: { mode: confirm, message: \"go?\" } }\n",
+        );
+        let none = nika_check::ConnectionMap::from_project(
+            "nika.yaml",
+            &nika_vocab::project::parse("nika: p\n").expect("project parses"),
+        );
+        let from_env = parsed(&format!("nika: plain\n{gated}"));
+        assert_eq!(bound_names(&from_env, &plan, &none), ["HOME"]);
+        let from_file = parsed(&format!(
+            "nika: secret\nsecrets:\n  hook: {{ source: file, path: ./keys/hook }}\n{gated}"
+        ));
+        assert!(bound_names(&from_file, &plan, &none).is_empty());
+        let project = nika_vocab::project::parse(concat!(
+            "nika: p\n",
+            "connections:\n",
+            "  files:\n",
+            "    base_url: \"https://files.example.com\"\n",
+            "    credential: { source: file, path: ./keys/files }\n",
+            "    http: { header: \"X-Api-Token\" }\n",
+        ))
+        .expect("project parses");
+        let filed = nika_check::ConnectionMap::from_project("nika.yaml", &project);
+        assert!(bound_names(&from_env, &plan, &filed).is_empty());
+        let vaulted = parsed(&format!(
+            "nika: vault\nsecrets:\n  hook: {{ source: vault, key: hooks/report }}\n{gated}"
+        ));
+        assert!(bound_names(&vaulted, &plan, &none).is_empty());
+    }
+
+    /// A run whose route takes a task onto a seat names nothing: a record that admits agents
+    /// never applies to it, whatever its file says of the route.
+    #[test]
+    fn a_task_on_a_seat_names_nothing() {
+        use nika_providers::{LaneVerdict, ResolvedLane};
+        use nika_types::access::{AccessPlan, BillingClass};
+        let lane = |class: AccessClass| {
+            let plan = AccessPlan::new(
+                "codex/gpt",
+                "codex",
+                "codex",
+                class,
+                BillingClass::Unknown,
+                false,
+                Vec::new(),
+            );
+            LaneVerdict::Admitted(ResolvedLane::new(plan, 1))
+        };
+        let plan = |class: AccessClass| {
+            ExecutionAccessPlan::new(
+                std::collections::BTreeMap::from([("codex/gpt".to_owned(), lane(class))]),
+                None,
+                None,
+                None,
+            )
+        };
+        let none = nika_check::ConnectionMap::from_project(
+            "nika.yaml",
+            &nika_vocab::project::parse("nika: p\n").expect("project parses"),
+        );
+        let wf = parsed(concat!(
+            "nika: seat\n",
+            "permits: { tools: [\"nika:prompt\"] }\n",
+            "tasks:\n",
+            "  ask:\n",
+            "    invoke: { tool: \"nika:prompt\", args: { mode: confirm, message: \"go?\" } }\n",
+        ));
+        assert!(bound_names(&wf, &plan(AccessClass::Harness), &none).is_empty());
+        assert!(bound_names(&wf, &plan(AccessClass::Api), &none).contains(&"HOME".to_owned()));
     }
 
     /// The values are read by name through the lookup; an unset one is absent, an empty one is

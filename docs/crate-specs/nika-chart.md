@@ -9,7 +9,7 @@
 | File cap | ≤2,500 LOC each (max file ~450) |
 | Function cap | ≤100 lines each (max ~80) |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 (workspace-inherited) |
 | Publish | `false` — foundation crate, never on crates.io |
 | Dependencies | **ZERO** (operator lock 2026-07-09 · CHT G-gates): sha256 (FIPS 180-4), PNG/deflate (RFC 1950/1951 + W3C PNG-3), base64 (RFC 4648), palettes (Okabe-Ito · viridis · Moreland), tick labeling (Talbot-Lin-Hanrahan 2010, density erratum `2−max` per the R reference) — all implemented in-crate from primary sources |

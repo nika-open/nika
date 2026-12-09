@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A copy's files are their exact literals. A quoted or capitalized multiword name is taken
 //! whole; a copy that names no destination, names its source again, or leaves a lowercase

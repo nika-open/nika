@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Explicit cognition contracts: a whole reading is checked by the selected judge before READY,
 //! WARM asks a bounded seat, COLD asks one generative provider. All seats are injected hermetic

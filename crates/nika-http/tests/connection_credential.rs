@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A project connection's credential on the wire (ADR-157). The transport adds it itself, per
 //! hop, to the requests of its origin only; it never sits in the request's header map, an author

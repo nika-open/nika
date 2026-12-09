@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Vector 10: LICENSE file present and is AGPL-3.0-or-later.
+# Vector 10: LICENSE file present and is Apache-2.0.
 #
 # Renamed 2026-04-16 from check-citation.sh — the name was misleading.
 # The script never checked CITATION.cff (which doesn't exist in this repo);
@@ -21,9 +21,11 @@ cd "$SCRIPT_DIR/../.." || exit 2
   echo "RED: LICENSE missing"
   exit 2
 }
-grep -qi 'AFFERO' < <(head -1 LICENSE) || {
-  echo "RED: LICENSE is not AGPL (first line: $(head -1 LICENSE))"
+# The Apache text opens with a blank line, then its title and its version.
+head_lines="$(head -3 LICENSE)"
+if ! grep -q 'Apache License' <<<"$head_lines" || ! grep -q 'Version 2.0, January 2004' <<<"$head_lines"; then
+  echo "RED: LICENSE is not Apache-2.0 (first lines: $(tr -s ' \n' ' ' <<<"$head_lines"))"
   exit 2
-}
-echo "OK (AGPL-3.0-or-later confirmed)"
+fi
+echo "OK (Apache-2.0 confirmed)"
 exit 0

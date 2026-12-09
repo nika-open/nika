@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A number the request spells beyond ten (« duzentos », « cien », « twenty ») is a literal
 //! of the request, never an invented one (sealed-v3 treatment lane, 2026-09-22: sv3-57).

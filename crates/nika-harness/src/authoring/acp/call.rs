@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! One ACP authoring call's bounds and the closed facts its receipt keeps: the call's own
 //! deadline, the door that opens its completion stream inside it, where the call stood when it

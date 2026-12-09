@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The seats' doors of the Compile core (ADR-140): a model proposes a private semantic plan
 //! (the COLD door: decoded, merged, composed, assembled), writes the `.nika` itself (the native

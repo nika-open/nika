@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! What a host observed below a file's records reaches the seat, and the question gate claims no
 //! more than that observation holds. The world is built as the CLI host builds it (the records'

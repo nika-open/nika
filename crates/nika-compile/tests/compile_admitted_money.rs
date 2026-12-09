@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A monetary directive the caller admitted is its ceiling, never a business clause (R4 A6 ·
 //! D6-S2/S3). « … write them to ./open.csv. Budget: $0. » was an unresolved clause, and

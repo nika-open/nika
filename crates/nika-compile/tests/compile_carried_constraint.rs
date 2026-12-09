@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Read on the eco-60 lane of nika-58f0e347 against nika-5d7ed9dc (gpt-5-mini): E04B lost
 //! its only "carrier" when the validate over the dedup constraint folded — the constraint

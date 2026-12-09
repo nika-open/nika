@@ -9,7 +9,7 @@
   },
   "homepage": "https://docs.nika.sh",
   "repository": "https://github.com/nika-open/nika-plugins",
-  "license": "AGPL-3.0-or-later",
+  "license": "Apache-2.0",
   "logo": "./assets/nika-logo.png",
   "keywords": [
     "nika",

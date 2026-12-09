@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The probe deadline: a probe that does not answer inside it is unanswered, NIKA-1804 and
 //! transient (a loaded machine), never the absent adapter a retry cannot heal; a program that

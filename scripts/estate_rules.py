@@ -150,7 +150,7 @@ PATTERNS = [
     {
         "glob": "crates/**/src/**",
         "class": "authored",
-        "evidence": "the code — SPDX AGPL-3.0-or-later headers · 12-gate admission (ADR-003) · zero-unwrap discipline; spot-checked file heads carry no generation marker (grep hits for 'generated' are prose mentions, not markers)",
+        "evidence": "the code — SPDX Apache-2.0 headers · 12-gate admission (ADR-003) · zero-unwrap discipline; spot-checked file heads carry no generation marker (grep hits for 'generated' are prose mentions, not markers)",
     },
     {
         "glob": "crates/**/tests/**",

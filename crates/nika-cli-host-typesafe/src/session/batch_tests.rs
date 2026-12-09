@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A batch through the session's journaling seat, its transport the real shared adapter on a
 //! loopback System One peer: ONE journaled attempt per physical request, written before it can

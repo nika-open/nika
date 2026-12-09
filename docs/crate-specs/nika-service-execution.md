@@ -9,7 +9,7 @@
 | File cap | ≤1,500 lines. |
 | Function cap | ≤100 lines. |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Publish | `false` — engine-internal driver |
 | Dependencies | `nika-runtime` · `nika-execution` · `nika-check` · `nika-event` · `nika-schema` · `nika-types` · `nika-providers` · `nika-harness` · `nika-verb-infer` · `serde_json`; dev: `nika-fs` · `tempfile` · `tokio`. |
 | NIKA codes | none allocated — child refusals reuse the spec-plane `NIKA-COMP-001` and the runtime's own typed codes; no new registry range. |

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A citation two characters away from a unique span of the request names that span (sealed
 //! sv3-26 on the lane of 2026-09-22, gpt-5-mini: the seat cited « pregúntame y espere mi

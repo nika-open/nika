@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! An answered path completes the empty placeholder a native candidate declared, and nothing
 //! else. A seat that asks where a file goes can only declare `fs.write: [""]` while the path

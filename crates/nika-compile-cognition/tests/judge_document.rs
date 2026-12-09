@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The judge of a document an intelligence wrote in a Session's conversation: a selection the
 //! author states is admitted on the person's own words, one the Session verified itself (an offer

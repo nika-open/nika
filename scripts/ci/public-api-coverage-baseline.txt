@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 # Public Rust API coverage floor: one source for hygiene, surface diff and semver.
 # Monotonic: never remove a covered library. Binary-only packages have no surface.
 # Add a library here only with its generated crates/<name>/public-api.txt.

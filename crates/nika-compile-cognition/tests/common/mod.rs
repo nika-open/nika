@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The verifier's closed choices as the judge doubles of these suites answer them (R4 A11, R6):
 //! which closed choices are the verifier's, and the option that approves or refuses each. The

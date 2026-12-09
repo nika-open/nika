@@ -8,7 +8,7 @@
 | LOC budget | well under the ≤1500/file + ≤15k/crate caps (enforced live by vectors 12+24) · doc + security-contract heavy · live count · `scripts/crate-metrics.sh nika-http` |
 | Function cap | ≤100 lines each |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 |
 | Publish | `false` — internal L1 effect crate |
 | NIKA codes | none — the kernel http contract speaks `HttpError` (kernel-side enum: `SsrfBlocked` · `HostNotAllowed` (declared `permits.net.http` escape · the builtin maps it to spec `NIKA-SEC-004`) · `TooLarge` · `Timeout` · `Connection` · `Unsupported` · `Other`) |

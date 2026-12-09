@@ -1014,7 +1014,7 @@ jobs:
             org.opencontainers.image.url=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ needs.release-draft.outputs.sha }}
             org.opencontainers.image.version=${{ needs.release-draft.outputs.version }}
-            org.opencontainers.image.licenses=AGPL-3.0-or-later
+            org.opencontainers.image.licenses=Apache-2.0
       - name: Select and prove the exact digest payload
         id: digest
         env:

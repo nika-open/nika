@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A value the request alludes to without stating it is a slot the compiler asks for (sealed
 //! lane4 of 2026-09-22, gpt-5-mini: « les capteurs dont la température dépasse le seuil

@@ -12,7 +12,7 @@
 | Layer | L4; production edges to core, Reader and Fidelity, never a core-to-cognition edge |
 | Design | Explicit seat orchestration: COLD proposals, bounded decisions, native/revision/sketch authoring, verified transforms and knowledge recall |
 | LOC budget | ≤15k production lines per crate; ≤1500/file; existing function-length ratchets follow their moved functions |
-| Version / edition / license | Workspace version / 2024 / AGPL-3.0-or-later |
+| Version / edition / license | Workspace version / 2024 / Apache-2.0 |
 | Publish | `false`; member of the same architectural unit |
 | Diagnostics | Existing `CompileOutcome` and `CompileError` contracts; no new NIKA codes |
 

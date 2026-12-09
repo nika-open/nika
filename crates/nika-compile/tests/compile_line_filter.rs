@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A line filter over a text source is a computation the compiler writes (sealed sv3-04 on
 //! the lanes of 2026-09-22: an `extract` and a `draft`, two model calls, where the corpus

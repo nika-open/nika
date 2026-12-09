@@ -8,7 +8,7 @@
 | IMPL | measured by `scripts/crate-metrics.sh nika-cli-host-typesafe` at each freeze; the crate carries what `nika-cli-host` held in `compile/typesafe.rs` and `compile/typesafe/` on 2026-10-11 (the gate's own counter: 935 prod LOC at the split · 48 tests, moved with their modules) |
 | LOC budget | ≤15k crate · ≤1500/file · ≤100/fn |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 (workspace-inherited) |
 | Publish | `false` — member of the `nika-cli` unit |
 | Dependencies | **read from `Cargo.toml`, which is authoritative** · `nika-http` · `nika-kernel` · `nika-onboard` · `nika-providers` · `bytes`, `serde_json`, `url` · dev: `sha2`, `tokio` |

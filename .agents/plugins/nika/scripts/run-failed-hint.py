@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 """run-failed-hint — PostToolUseFailure: read the trace before a second run.
 
 A `nika run` that stopped (exit 1, or 130 when it was cancelled) already

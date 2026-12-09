@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 # session-status — SessionStart: the two things a person must hear FIRST.
 #
 #   1. The Nika program is missing. The plugin's guard then refuses every

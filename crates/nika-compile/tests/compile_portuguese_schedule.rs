@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A Portuguese schedule (sealed lane9 on nika-5d7ed9dc, gpt-5-mini, sv3-56): « todas as
 //! manhãs às 7h, lê ./coworking/reservas.csv … » never became the trigger — the reader's

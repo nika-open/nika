@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The sketch door judges a graph's paths with the compile's observation: a request naming
 //! `orders.csv` and `customers.csv` bare, over a project that keeps them in `./data/`, is READY

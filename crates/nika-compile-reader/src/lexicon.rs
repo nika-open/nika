@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 // LOC-EXEMPT: lookup-table [compile · the deterministic reader is FROZEN 2026-09-21 (HOT is a safety floor, every new law lives in the typed plan) · its head, cue and marker tables are the bulk · split scheduled with the season-2 debt wave]
 

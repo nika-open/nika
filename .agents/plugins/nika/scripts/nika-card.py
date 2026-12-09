@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 """nika-card — what a workflow touches, how deep it is, what a run costs.
 
 One page for the plan gate, the reviewer and the hand-over. Every line is

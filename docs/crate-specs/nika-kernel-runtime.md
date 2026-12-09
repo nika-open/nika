@@ -6,7 +6,7 @@
 | Layer | L0.5 (TRAITS ONLY · zero I/O · zero impl) |
 | Design | Runtime sibling — tool execution · agent loop · checkpoint |
 | LOC budget | ≤4,000 src |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 
 ## 1. Purpose
 

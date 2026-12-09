@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! One clause is one step: a seat that lists the same clause under seven operations states
 //! one thing seven times (measured on the sealed-v3 lane of 2026-09-22, gpt-5-mini over

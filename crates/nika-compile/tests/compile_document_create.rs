@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A fresh CREATE through the compile door reaches the complete document (R5 · C13): the FIRST
 //! authoring call of a new intent asks for the whole document in the whole language, under every

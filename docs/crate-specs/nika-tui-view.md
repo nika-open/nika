@@ -8,7 +8,7 @@
 | IMPL | measured by `scripts/crate-metrics.sh nika-tui-view` at each freeze; the crate carries what `nika-tui` held under `src/view` on 2026-09-30 (the gate's own counter: 6,185 prod LOC at the split, 6,143 of them moved · 85 unit tests: the 83 that moved with their files and the two parity tests of the copied role mapping) |
 | LOC budget | ≤15k crate · ≤1500/file · ≤100/fn |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 (workspace-inherited) |
 | Publish | `false` — member of the `nika-tui` unit |
 | Dependencies | **read from `Cargo.toml`, which is authoritative** · `ratatui` 0.30 (the styled lines) · `unicode-width` · lateral L4 `nika-session` (the review's run order and gates, for the plan face) and `nika-display` (the theme roles, the wires of the graph face, the check layers, the JSON shape) · dev: `nika-cli-host` (the faces tests stand in for the owner of the check facts) |

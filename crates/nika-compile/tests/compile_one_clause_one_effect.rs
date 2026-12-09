@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! One clause is one effect (eco-60 on nika-5d7ed9dc, gpt-5-mini): E09B assembled a `send`
 //! beside the `publish` over « Poste ensuite la réponse dans le fil Slack » — the citations

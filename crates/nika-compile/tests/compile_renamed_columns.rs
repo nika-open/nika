@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A renamed column keeps its place in the written CSV (sealed sv3-41 on the lane of
 //! 2026-09-22: « benenne die Spalte `kwh` in `energie_kwh` um (sonst nichts ändern) » wrote

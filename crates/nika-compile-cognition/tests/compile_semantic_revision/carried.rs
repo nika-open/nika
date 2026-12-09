@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A revision whose revised bytes the judge rejected in an earlier round of the conversation
 //! (R6): the host carries that verdict (`with_declined`), the round fills the very same bytes

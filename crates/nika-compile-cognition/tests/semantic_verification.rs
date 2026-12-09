@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! What a candidate a model wrote must be before it is READY, against the whole request (R4
 //! A11). The seats here are injected doubles, named as such: they script what a provider

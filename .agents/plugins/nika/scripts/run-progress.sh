@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 # run-progress — a monitor: while a run started in this session is going,
 # print one line when a task fails, is recovered or pauses, and one line
 # when metered spend passes half, then nine tenths, of the run's ceiling.

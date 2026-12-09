@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A session offer read from a real adapter process (a keyless scripted one): the process
 //! receives the handshake, `session/new` and the model selection and nothing else, the session

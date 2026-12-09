@@ -8,7 +8,7 @@
 | IMPL | measured by `scripts/crate-metrics.sh nika-providers-access` at each freeze; the crate carries what `nika-providers` held in `resolve_access.rs`, `route_identity.rs` and the data half of `probe.rs` and `probe/model_list.rs` on 2026-10-10 (the gate's own counter: 2,225 prod LOC at the split · 33 unit tests and the resolve_access property suite, moved with their module) |
 | LOC budget | ≤15k crate · ≤1500/file · ≤100/fn |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 (workspace-inherited) |
 | Publish | `false` — member of the `nika-providers` unit |
 | Dependencies | **read from `Cargo.toml`, which is authoritative** · `nika-types` · `nika-catalog` (`providers`, `pricing`) · `nika-harness` (optional, `access-harness`) · `serde`, `serde_json`, `url` · dev: `proptest` |

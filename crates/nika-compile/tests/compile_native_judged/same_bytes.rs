@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Bytes a judge declined are never asked of it again (R6), end to end through the sketch door.
 //! The judge declines candidate X with a located defect (its filter keeps the closed tickets,

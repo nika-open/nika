@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 # Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 #
 # Vector 34: supply-chain policy via `cargo deny check`.
@@ -8,7 +8,7 @@
 # This vector enforces the full deny.toml POLICY:
 #   · advisories  — RustSec advisory DB (vulns, yanked, unmaintained)
 #   · bans        — banned crates + duplicate-version policy (deny.toml [bans])
-#   · licenses    — SPDX allowlist (AGPL-compatible only, deny.toml [licenses])
+#   · licenses    — SPDX allowlist (compatible with Apache-2.0, deny.toml [licenses])
 #   · sources     — only trusted registries/git sources (deny.toml [sources])
 #
 # Rationale (sovereignty Rule 1 + supply-chain SLSA posture): a forever-v0.x

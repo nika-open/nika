@@ -6,7 +6,7 @@
 | Dependencies | **ZERO** runtime deps (the determinism + supply-chain contract) |
 | LOC budget | ≤25,000/crate · ≤2,500/file · ≤100/fn (Gate 4; ADR-154) — ~4.3k src today |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 |
 | Publish | `true` — publishable on crates.io (nika-bm25 class · pure-algo external value) |
 | Errors | `NIKA-BUILTIN-IMAGE_FX-001..006` and `NIKA-BUILTIN-IMAGE_COMPOSE-001..006` (assigned by the `nika-builtin` wiring · the crate's own `FxError` is the typed source) |

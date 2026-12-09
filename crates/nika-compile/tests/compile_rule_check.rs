@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! An answered rule is emitted as the literal program of its task, where the Check ladder's
 //! static jq compile-check (NIKA-VAR-005) judges it. The morning audit of 2026-09-22 (§4.3):

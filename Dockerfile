@@ -28,6 +28,6 @@ FROM ubuntu:24.04@sha256:4fbb8e6a8395de5a7550b33509421a2bafbc0aab6c06ba2cef9ebff
 ARG TARGETARCH
 LABEL org.opencontainers.image.source="https://github.com/nika-open/nika" \
       org.opencontainers.image.description="Nika — say it once, keep it as a file. Checked before it runs, run with the model you choose, proven afterwards." \
-      org.opencontainers.image.licenses="AGPL-3.0-or-later"
+      org.opencontainers.image.licenses="Apache-2.0"
 COPY dist/linux/${TARGETARCH}/nika /usr/local/bin/nika
 ENTRYPOINT ["nika"]

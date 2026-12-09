@@ -7,7 +7,7 @@
 | Design | `include_dir!` snapshot of the spec pack + total accessor functions |
 | LOC budget | workspace crate and file ratchets apply |
 | Crate version | tracks workspace · embedded `pack_version()` tracks the SPEC (`0.1.0-draft`) |
-| License | `AGPL-3.0-or-later` (the embedded pack files are Apache-2.0 · spec repo) |
+| License | `Apache-2.0` (the embedded pack files are Apache-2.0 · spec repo) |
 | Publish | `false` |
 | NIKA codes | none — accessors return `Option`/defaults · integrity is enforced by tests |
 

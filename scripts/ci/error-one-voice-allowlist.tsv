@@ -1,5 +1,5 @@
 # Error one-voice exemption allowlist.
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 #
 # Doctrine (the "error one-voice" arc): every workspace error enum speaks the
 # single canonical NikaErrorCode trait (nika_error / nika_kernel::prelude),

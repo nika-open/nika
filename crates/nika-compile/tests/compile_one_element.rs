@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! One clause is one element (eco-60 on the binary of 2026-09-22 04:10Z, gpt-5-mini: three
 //! requests were assembled with operations and effects the seat had double-listed): a step

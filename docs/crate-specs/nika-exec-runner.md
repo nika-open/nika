@@ -9,7 +9,7 @@
 | LOC (live) | ~7621 LOC src (live · `scripts/crate-metrics.sh nika-exec-runner`) |
 | Function cap | ≤100 lines each |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 |
 | Publish | `false` — internal L1 effect crate |
 | NIKA codes | none — speaks the kernel `ShellError` (`NotFound` · `Timeout` · `Cancelled` · `Blocked` · `Other`) |

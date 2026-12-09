@@ -7,7 +7,7 @@
 | Design | consumes `nika-providers` (L1.5 · s8.5 · per D-N17 the shared layer so `verb-infer` + `verb-agent` never grow a sideways verb→verb dep) + the L0.5 `nika_kernel_ai` DTOs · zero transport of its own |
 | LOC budget | ≤3k src (brouillon reference was ~1k lib.rs + emit + error) · caps ≤1500/file · ≤15k/crate (vectors 12+24) |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 |
 | Publish | `false` — internal L2 verb crate |
 | NIKA codes | **NIKA_430–439** claimed inside the reserved Verb range 430–479 (`nika-error/src/codes.rs:61` · `Category::Verb`) · maps to the spec-level `NIKA-INFER-001..004` rows (`nika-spec spec/05-errors.md`) |

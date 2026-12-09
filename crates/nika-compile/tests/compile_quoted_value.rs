@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Three small laws measured on the sealed lane6 (nika-6b394e81, gpt-5-mini): the quotes a
 //! request wears around a value are not the value (« no » compared as the six characters kept

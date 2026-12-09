@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A cadence stated at the end of a request (« … chaque lundi », « … tous les matins », « …
 //! every Monday ») is the request's schedule: before this law the reader read only heads, the

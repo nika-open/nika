@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A destination the candidate reads too is its own state (a journal it appends to): the room
 //! holds it as the project has it, or as the absence of the first day, and the run is rehearsed

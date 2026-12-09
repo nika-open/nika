@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The answer rounds of a COLD record (R4 A11, C3): the recorded plan replays the same
 //! candidate with no authoring call, and a model's plan is READY only once the round's own

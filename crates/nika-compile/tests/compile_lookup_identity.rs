@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! One requested record by identifier (R4 A7). Root's public counterexample (carrier 79657c7b):
 //! « Read ./tickets.json, find ticket 42 and write it to ./ticket-42.json » compiled READY, and

@@ -8,7 +8,7 @@
 | LOC budget | ≤200 src (actual ~62) |
 | Function cap | ≤100 lines each (all trivial wrappers) |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 |
 | Publish | `false` — internal L1 effect crate |
 | NIKA codes | none — `SystemClock` is infallible (no error enum) |

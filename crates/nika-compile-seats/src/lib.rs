@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The two capabilities a host lends a preparation of the Compile core, and the reasoning
 //! record their calls share. Neither grants authority: a seat answers one closed choice the

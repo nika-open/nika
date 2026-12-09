@@ -9,7 +9,7 @@
 | File cap | ≤2,500 LOC each (max at admission: `pull.rs`) |
 | Function cap | ≤100 lines each |
 | Crate version | tracks workspace (`0.99.0` at admission) |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 |
 | Publish | `false` — internal L4 interface crate, same stance as `nika-cli` |
 | Extraction source | `crates/nika-cli/src/verbs/model/{store,pull,mod→serve}.rs` (git-mv, history preserved). `nika-cli` keeps thin `VerbOutput` adapters at the OLD public paths (`verbs::model::{serve, store::{resolve_serve_model,list,rm}, pull::run}` + `DEFAULT_PORT`) — the public-api baseline lines stay true verbatim. Per D-2026-07-09-N1 the descent is ONE architectural unit in TWO members — this crate spec names the parentage; the unit stays `nika-cli`'s. Precedent: `nika-onboard` (2026-07-12) · `nika-display` (2026-07-10) · `nika-dap` (2026-07-09), the same wall. |

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The session an agent session announces (spec 17 §Harness sessions): once, right when the
 //! application answers `session/new` with the session's id and before the prompt is written;

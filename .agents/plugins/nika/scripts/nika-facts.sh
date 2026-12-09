@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 # nika-facts — the names an author needs, read from the binary just now.
 #
 # A skill written last month names last month's builtins and model routes.

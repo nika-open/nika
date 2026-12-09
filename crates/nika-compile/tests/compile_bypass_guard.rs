@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A bypass phrase inside a prohibition is a gate, not an approval bypass (sealed-v3
 //! treatment lane, 2026-09-22: sv3-03 « rien ne doit partir sans mon accord »).

@@ -61,7 +61,7 @@ Rust 1.91+ (matches `[workspace.package].rust-version`).
 
 ## License
 
-AGPL-3.0-or-later. Co-author trailer `Nika 🦋 <nika@supernovae.studio>`.
+Apache-2.0. Co-author trailer `Nika 🦋 <nika@supernovae.studio>`.
 
 ## Related
 

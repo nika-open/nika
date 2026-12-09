@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Label requests through the real verb/registry with the existing test HTTP seam.
 //! No live provider or model-quality claim follows from this fixture.

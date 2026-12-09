@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A draft of the computed number alone, or one that composes the CSV body of extracted
 //! rows, only serializes what a computation produces (sealed lane5 on nika-e02d0aac,

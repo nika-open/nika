@@ -191,8 +191,8 @@ Full rules: [`.claude/rules/commit-granularity.md`](.claude/rules/commit-granula
 
 Every PR commit carries a `Signed-off-by` trailer matching the commit
 author ([DCO 1.1](https://developercertificate.org) — the Linux-kernel
-convention, the lightweight alternative to a CLA). Signing off certifies
-you have the right to submit the change under AGPL-3.0-or-later.
+convention). Signing off certifies
+you have the right to submit the change under Apache-2.0.
 
 Since 7 December 2026 the same sign-off also accepts [CLA.md](CLA.md), whose
 one right beyond the DCO is **relicensing**: it lets a later review move the

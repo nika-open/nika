@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The nested structure of observed records (pure, bounded): below each record's keys, the key
 //! paths of its arrays and objects (`stock[]`, `stock[].on_hand`, `meta.owner`), each with the raw

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 [package]
 name          = "nika-secret"
 description   = "Workflow secret RESOLUTION (spec 01 §secrets) — the store-reference seam the composer injects. Descended from nika-runtime at the 15k prod-LOC wall; pure (zero runtime types), so the dynamic scrub stays behind with the EventSink it implements."

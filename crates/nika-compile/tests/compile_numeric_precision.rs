@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Stated numbers stay exact through generated workflows (R4 A8). Root's public counterexample
 //! (`a5-decimal-order-root`): « keep the top 2 rows by points » over the texts

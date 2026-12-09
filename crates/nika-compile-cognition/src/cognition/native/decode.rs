@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Syntax feedback consumes the existing native repair budget, never a transport retry.
 //! Every refused answer is journaled with its class (`failure_class`).

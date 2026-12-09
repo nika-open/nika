@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A revision check over a search reruns the search just before the action (eco-60 E09B on
 //! the binary of 2026-09-22: « retrouve les passages pertinents du guide interne … Vérifie

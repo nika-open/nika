@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Session routing truth on the real Session → registry → HTTP path, the selected route's
 //! cost unknown (the black-box audit's live seat, 2026-09-27): a slash typo (BUG-U6) and the

@@ -8,7 +8,7 @@
 | Normative source | `nika-spec stdlib/builtins-v0.1.md` (contracts · error codes) + `stdlib/extract-modes-v0.1.md` (fetch modes) + `spec/05-errors.md` (4-segment code grammar) — **this doc never restates a contract, it cites** |
 | LOC budget | ≤15k crate · ≤1500/file · ≤100/fn (Diamond caps) — one module per builtin family |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Publish | `false` — internal L1.5 |
 | NIKA codes | spec-form 4-segment strings (`NIKA-BUILTIN-<NAME>-NNN`) carried in `ToolResult.content` — see §3 |
 
@@ -243,7 +243,7 @@ MCP half (`mcp:server/*` via live `tools/list`) arrives with `nika-mcp`
 | 11 REVIEW SWARM | ✅ 3 parallel sliced reviewers — **rust-security** (file + net + permits · VERDICT **SOUND** · no bypass · the runtime fs boundary is structurally unbypassable · SSRF correctly delegated to L1) · **feature-dev** (the 8 data builtins · correct · 1 message fix) · **spn-nika** (dispatcher + conventions). Convergent findings RESOLVED: the 22↔23 count drift · the model-facing `nika:compose` whitespace · the `EventSinkDyn`→`Emitter` spec mislabel · the `json_merge_patch` RFC-subset message. |
 | 12 ATOMIC COMMIT | ⏳ this admission commit removes `nika-builtin` from `workspace.metadata.diamond.wip`. |
 
-🦋 Nika — workflow engine for AI, AGPL, SuperNovae Studio.
+🦋 Nika — workflow engine for AI, Apache-2.0, SuperNovae Studio.
 
 The version-1 tools projection includes additive `legal_contexts` and `standalone_invoke` fields. These derive from the same capability law as Check: `compose` and `done` are agent-tool-only; the remaining catalog builtins also support standalone invoke. Context eligibility does not grant permits or validate arguments.
 

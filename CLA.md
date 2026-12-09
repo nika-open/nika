@@ -4,9 +4,10 @@ Version 1, 7 December 2026.
 
 This agreement exists for one reason: so the project can change its licence
 later without hunting down every past contributor. The engine ships under
-AGPL-3.0-or-later today, and a review point can move it. Under the DCO alone
-that move needs the individual consent of every copyright holder; under this
-agreement it needs none.
+Apache-2.0, and a release published before that move keeps the licence it
+shipped with. Under the DCO alone a later change of licence can need the
+individual consent of every copyright holder; under this agreement it needs
+none.
 
 You keep your copyright. You grant rights, you do not assign ownership.
 

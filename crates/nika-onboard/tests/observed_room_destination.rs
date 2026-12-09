@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A stated path the candidate only writes is its destination, never an input to copy: a reader
 //! that took « save ./out/r.json as a list … » for a source must not leave a correct candidate

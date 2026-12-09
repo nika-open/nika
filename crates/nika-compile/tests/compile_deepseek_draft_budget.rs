@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The catalog's thinking declaration must reach the emitted draft, not only a model picker: the
 //! reasoning room in its cap, and the documented low effort for a draft read whole.

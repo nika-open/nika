@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! ONE bounded live comparison against the operator's own System One seat (ignored by default:
 //! it sends paid requests). The seat is the operator's selection (`NIKA_SESSION_DECISION_MODEL`)

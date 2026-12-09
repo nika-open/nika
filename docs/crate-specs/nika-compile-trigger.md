@@ -8,7 +8,7 @@
 | IMPL | measured by `scripts/crate-metrics.sh nika-compile-trigger` at each freeze; the crate carries what `nika-compile` read in `trigger.rs`, `trigger/multiple.rs` and `trigger/schedule.rs` on 2026-09-30 and the eleven word tables of `nika_compile_reader::trigger_words` the reader never read, moved with their unit tests |
 | LOC budget | ≤15k crate · ≤1500/file · ≤100/fn |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 |
 | Publish | `false` — member of the `nika-onboard` unit |
 | NIKA codes | none minted here — the reading returns words, labels and proposals; `nika-compile` speaks through `CompileOutcome` |

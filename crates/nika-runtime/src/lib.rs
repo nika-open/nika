@@ -297,6 +297,10 @@ pub struct Runtime<S, T, H, P, D, C> {
     /// The credential stores no workflow of this run reaches (ADR-157): the project's, set with
     /// the connections, or the root's for a child ([`Self::with_withheld`]).
     withheld: connections::WithheldStores,
+    /// The caller's effective boundary, on a child run ([`Self::with_parent_permits`]): the
+    /// child's own block is intersected with it before any dispatch, for every effect (spec 14
+    /// law 4). `None` on a root run, where the file's own block is the whole boundary.
+    parent_permits: Option<nika_schema::types::Permits>,
     /// The project and MCP files no run may change ([`Self::with_guarded_roots`]): set on a
     /// door's root run only. `None` guards nothing.
     guard: Option<guard::GuardedFiles>,
@@ -485,6 +489,7 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
             secrets: Arc::new(nika_secret::NoSecrets),
             connections: connections::ConnectionMap::not_read(),
             withheld: connections::WithheldStores::default(),
+            parent_permits: None,
             guard: None,
             guard_home: None,
             var_overrides: BTreeMap::new(),
@@ -740,6 +745,27 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
     pub fn with_withheld(mut self, stores: connections::WithheldStores) -> Self {
         self.withheld = stores;
         self
+    }
+
+    /// The caller's effective boundary, on a child run: what [`Self::run`] intersects the
+    /// child's own block with before any task dispatches. A child that declares nothing inherits
+    /// nothing but the intersection, which is the empty authority (F-O8). Set by the composed
+    /// call at every depth, so a run meets the boundary of every workflow above it.
+    #[must_use]
+    pub fn with_parent_permits(mut self, permits: Option<nika_schema::types::Permits>) -> Self {
+        self.parent_permits = permits;
+        self
+    }
+
+    /// This run's effective boundary: its own `permits:` met with the caller's. A run with no
+    /// caller keeps the file's own block, or none. On a child run an absent block on either side
+    /// is the empty authority (F-O8).
+    fn effective_permits(&self, wf: &RawWorkflow) -> Option<nika_schema::types::Permits> {
+        let own = wf.permits.as_ref().map(|spanned| &spanned.value);
+        self.parent_permits.as_ref().map_or_else(
+            || own.cloned(),
+            |parent| Some(own.cloned().unwrap_or_default().intersect(parent)),
+        )
     }
 
     /// The roots whose project and MCP files no run may change: the project file (`nika.yaml`)
@@ -1143,8 +1169,11 @@ where
     /// standing consent (b)): whether every judged read agreed, and the writes that landed.
     fn closing_snapshot(&self, run_ledger: &ledger::RunLedger) -> ledger::LedgerSnapshot {
         let mut snapshot = run_ledger.snapshot_at(self.clock.now());
-        snapshot.standing =
-            (self.config.standing_world.as_ref()).map(|world| ledger::StandingEnd {
+        // Only a witnessed run says how its reads and writes met its world: a run held to a
+        // record is never the run another one is granted from.
+        snapshot.standing = (self.config.standing_world.as_ref())
+            .filter(|world| !world.holds_a_record())
+            .map(|world| ledger::StandingEnd {
                 reads_matched: world.reads_matched(),
                 written: world.written(),
             });
@@ -1347,8 +1376,10 @@ where
         let sink: &mut dyn EventSink = &mut cost_choice::ObservedSink(&mut scrub, admission);
         // Resume identities and leak guards are derived once per run.
         let resume_ctx = self.resume_context(wf, &guarded);
-        // The declared capability boundary flows to every dispatch scope.
-        let permits = wf.permits.as_ref().map(|spanned| &spanned.value);
+        // The effective boundary flows to every dispatch scope and to every child: the file's own
+        // block met with the caller's. A root with no block has none, and every gate denies.
+        let effective_permits = self.effective_permits(wf);
+        let permits = effective_permits.as_ref();
         // Type expressions are self-contained; the name environment is empty.
         let types = std::collections::BTreeMap::new();
         // The run opens: one stamp, the run's facts, the prologue, the inspect seed.

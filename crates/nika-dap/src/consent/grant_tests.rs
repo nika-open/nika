@@ -307,6 +307,36 @@ fn every_world_rule_refuses_on_its_own() {
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 }
 
+/// A run held to a record is never the source of another: a leg where a gate passed on one,
+/// or a leg that took no world, refuses the grant of every other gate.
+#[test]
+fn a_run_held_to_a_record_grants_no_other() {
+    let (dir, sha, _) = traces("held");
+    let refused = |legs: Vec<GrantLeg>| prepare(&ask(&legs, &dir)).err();
+    for leg in 0..2 {
+        let mut passed = chain(&sha, "{}");
+        let frame = event(
+            EventKind::ConsentReused,
+            NOW - 6_000,
+            &[("task", s("review")), ("record", s("kept"))],
+        );
+        passed[leg].events.insert(1, frame);
+        assert_eq!(
+            refused(passed),
+            Some(GrantRefused::UnderARecord),
+            "leg {leg}"
+        );
+        let mut worldless = chain(&sha, "{}");
+        set(&mut worldless, (leg, 0), "standing_world", None);
+        assert_eq!(
+            refused(worldless),
+            Some(GrantRefused::NoWorld("none".to_owned())),
+            "leg {leg}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
 /// A model reached anywhere but on this machine raises the level to *sends out*.
 #[test]
 fn a_remote_model_sends_out() {

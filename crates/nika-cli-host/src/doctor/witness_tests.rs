@@ -83,8 +83,51 @@ fn an_unstated_witness_names_no_mechanism() {
     );
 }
 
-/// The map the doctor reads its witnesses from, over the shipped table: the seven seats whose
-/// sign-in is a file and the two whose sign-in is a login command, and no seat it cannot tell.
+/// gemini-cli's sign-in file cannot say whether Google still serves the account: the row says
+/// what it saw and what it did not judge, warns instead of calling it ready, and names what
+/// serves, Antigravity for a personal account (#2165).
+#[test]
+fn a_gemini_cli_sign_in_file_is_not_called_ready() {
+    let seen = harness_finding_witnessed(
+        "gemini-cli",
+        Some((0, 68)),
+        Some(true),
+        PACKAGE,
+        true,
+        None,
+        SignInWitness::HomeFile,
+    );
+    assert_eq!(seen.level, Level::Warn, "{}", seen.detail);
+    assert_eq!(
+        seen.detail,
+        "gemini-cli — Gemini CLI · detected (v0.68) · its sign-in file is present (never \
+         read) · whether its service still serves that account is not judged · \
+         `--access gemini-cli`"
+    );
+    let fix = seen.fix.expect("what serves");
+    assert!(
+        fix.contains("company licence") && fix.contains("API key"),
+        "{fix}"
+    );
+    assert!(fix.contains("`--access antigravity`"), "{fix}");
+}
+
+/// A seat that needs no account says so, and that it is used only when named.
+#[test]
+fn a_seat_that_needs_no_account_says_so() {
+    let ready = row(SignInWitness::NoAccount, Some(true));
+    assert_eq!(ready.level, Level::Ok, "{}", ready.detail);
+    assert_eq!(
+        ready.detail,
+        "kimi-code — Kimi Code · detected (v1.5) · needs no account · used only when named · \
+         `--access kimi-code`"
+    );
+    assert_eq!(ready.fix, None);
+}
+
+/// The map the doctor reads its witnesses from, over the shipped table: the six seats whose
+/// sign-in is a file, the two whose sign-in is a login command, the one that needs no account,
+/// and no seat it cannot tell.
 /// A row added to the table, or a new auth surface, changes this list on purpose.
 #[test]
 fn the_witness_map_covers_every_shipped_row() {
@@ -106,11 +149,11 @@ fn the_witness_map_covers_every_shipped_row() {
             "gemini-cli",
             "grok-build",
             "kimi-code",
-            "opencode",
             "qwen-code"
         ]
     );
     assert_eq!(of(SignInWitness::LoginCommand), ["claude-code", "codex"]);
+    assert_eq!(of(SignInWitness::NoAccount), ["opencode"]);
     assert_eq!(of(SignInWitness::Unstated), Vec::<&str>::new());
     assert_eq!(map.len(), rows.len(), "one witness per shipped row");
 }

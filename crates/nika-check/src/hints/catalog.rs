@@ -19,7 +19,6 @@ mod tests {
         ("invoke", include_str!("invoke.rs")),
         ("jq_as_map", include_str!("jq_as_map.rs")),
         ("jq_status_word", include_str!("jq_status_word.rs")),
-        ("quarantine", include_str!("quarantine.rs")),
     ];
 
     /// The submodules of `hints.rs` that print none: this catalog, the jq

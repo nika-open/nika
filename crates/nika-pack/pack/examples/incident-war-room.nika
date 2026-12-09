@@ -7,7 +7,7 @@
 # status history and the runbook are gathered in parallel, the timeline is
 # reconstructed as TYPED events, the service is re-polled after a settle
 # window, and the postmortem draft is REFUSED unless recovery is proven.
-# The record of the run lands either way.
+# An approved run is recorded whether or not its draft lands.
 #
 # Demonstrates ·
 #   - 3-way parallel gather · exec + fetch + read, one wave, three verbs
@@ -15,7 +15,7 @@
 #   - `nika:wait` · the settle window before the confirmation re-poll
 #   - `nika:assert` · refuse to draft « resolved » while prod may still burn
 #   - the always-pattern · `after: {save: terminal}` + a `.status` observation
-#     binding, so the record lands on the REFUSED path too
+#     binding, so an approved run is recorded even when its draft is not
 #
 # Needs · a git repo (the deploy leg reads YOUR history; anywhere else it
 # recovers to a labelled stand-in and the timeline is told so). The runbook
@@ -257,7 +257,9 @@ tasks:
 
   save:
     with:
+      go: ${{ tasks.approve.output }}   # every effect reads the decision
       postmortem: ${{ tasks.postmortem.output }}
+    when: ${{ with.go == true }}
     invoke:
       tool: "nika:write"
       args:
@@ -265,11 +267,12 @@ tasks:
         content: "${{ with.postmortem }}"
         create_dirs: true
 
-  # ── the record · lands on EVERY outcome, including the refused one ──
+  # ── the record · one per approved run ──
   #
-  # `after: {save: terminal}` admits all four settled states, so this task runs
-  # when the draft lands AND when `confirmed` refused it and `save` was
-  # cancelled — which is precisely the outcome on-call needs to hear about.
+  # `after: {save: terminal}` admits all four settled states: this task runs when
+  # the draft lands AND when `confirmed` refused it and `save` was cancelled,
+  # which is the outcome on-call needs to hear about. The edge says WHEN to look;
+  # `go` reads the answer and says WHETHER: a « no » sends nothing.
   # It rides `terminal`, not `unwind`: cleanup errors are LOGGED and DO
   # NOT PROPAGATE (03 §unwind · best-effort lane), so a webhook that dies
   # on that edge dies in silence — measured, the run stays green with nothing
@@ -279,8 +282,9 @@ tasks:
       save: terminal
     with:
       armed: ${{ inputs.alert }}
+      go: ${{ tasks.approve.output }}
       outcome: ${{ tasks.save.status }}   # observe WHAT happened · same pass-set as the after edge
-    when: ${{ with.armed == true }}       # OFF by default · a rehearsal touches no webhook
+    when: ${{ with.armed == true && with.go == true }}   # OFF by default · a rehearsal touches no webhook
     invoke:
       tool: "nika:notify"
       args:

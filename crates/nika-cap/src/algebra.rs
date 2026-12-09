@@ -8,10 +8,10 @@
 //!
 //! The two halves ship at different maturities. `intersect` is WIRED and
 //! load-bearing on BOTH surfaces of the composition laws (spec 14 laws 3/4):
-//! `nika-check`'s `composition.rs` meets parent ∩ child-declared to judge a
-//! child's boundary statically, and `nika-service-execution`'s child runner
-//! (`effective_permits`) computes the same meet, child ∩ parent, to cap a
-//! child's file and fetch boundaries at run. `union` is the half still unwired
+//! `nika-check`'s `composition.rs` meets caller ∩ child-declared at every depth
+//! to judge a composed boundary statically, and the runtime computes the same
+//! meet before any dispatch, so every effect category narrows the same way.
+//! `union` is the half still unwired
 //! (tests only) — the FCI-001 "traits upfront, impls deferred" reservation
 //! this codebase already carries for `InferRequest`/`CatalogEntry`.
 //!

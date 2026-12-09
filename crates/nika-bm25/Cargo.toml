@@ -52,7 +52,6 @@ trait-variant  = { workspace = true, optional = true }
 proptest    = { workspace = true }
 criterion   = { workspace = true }
 insta       = { workspace = true }
-rstest      = { workspace = true }
 
 [[bench]]
 name = "bm25_bench"
@@ -66,5 +65,5 @@ workspace = true
 # consumed (Gate 3 GREEN + Gate 6 proptest + Gate 7 criterion lands them).
 ignored = [
   "nika-types", "nika-error", "nika-kernel", "thiserror", "tokio", "trait-variant",
-  "criterion", "insta", "proptest", "rstest",
+  "criterion", "insta", "proptest",
 ]

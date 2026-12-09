@@ -162,6 +162,15 @@ impl AdapterProbeRow {
     pub fn usable(&self) -> bool {
         self.version.is_some()
     }
+
+    /// Whether the adapter is installed and answered, but with a release outside its pin: it
+    /// is there, only not measured by this nika. Both version paths (`--version` and the
+    /// handshake) word that case the same way in [`Self::note`], so this reads it there; an
+    /// adapter that is absent or printed no version is not outside the pin.
+    #[must_use]
+    pub fn outside_pin(&self) -> bool {
+        self.version.is_none() && self.note.contains("is outside the pin")
+    }
 }
 
 /// Probe every registry row (B6) — version BEFORE dialect (spec §4),
@@ -207,7 +216,8 @@ pub struct PresenceFact {
     pub acp_present: bool,
     /// [`AuthProbe::HomeFile`] witness, or the login command's exit
     /// code for Command auth — SIGNED IN, never merely installed. A row the host switch
-    /// hides is `false` without its home being read: it was not looked for.
+    /// hides is `false` without its home being read: it was not looked for. A
+    /// [`AuthProbe::NoAccount`] row needs no sign-in: it is `true` once its product is present.
     pub configured: bool,
     /// What the login command answered, when one ran (a Command-auth row whose
     /// product is present): `configured` is true only for
@@ -270,7 +280,9 @@ fn presence_facts_under(
                     AuthProbe::Command { .. } if product_present => {
                         Some(probe(&row.auth, &row.adapter.passthrough_env))
                     }
-                    AuthProbe::Command { .. } | AuthProbe::HomeFile(_) => None,
+                    AuthProbe::Command { .. } | AuthProbe::HomeFile(_) | AuthProbe::NoAccount => {
+                        None
+                    }
                 })
             })
             .collect();
@@ -291,6 +303,9 @@ fn presence_facts_under(
                 // failed to run) does not admit the seat: fail closed, while
                 // `login` keeps it unknown, never signed out.
                 AuthProbe::Command { .. } => login == Some(LoginCheck::SignedIn),
+                // Nothing to sign in to: the installed product is the readiness (the host
+                // switch already keeps a hidden product absent).
+                AuthProbe::NoAccount => product_present,
             };
             PresenceFact {
                 id: row.adapter.id.clone(),
@@ -353,7 +368,7 @@ fn probe_auth_home_sync(
     #[allow(clippy::disallowed_methods)] // sanctioned adapter-home boundary
     let override_home = directory_auth.and_then(|probe| std::env::var_os(probe.override_env));
     match surface {
-        AuthProbe::Command { .. } => None,
+        AuthProbe::Command { .. } | AuthProbe::NoAccount => None,
         AuthProbe::HomeFile(rel) => {
             if let Some(probe) = directory_auth {
                 let path = match override_home.as_deref() {
@@ -407,7 +422,7 @@ async fn probe_one(row: AdapterRow) -> AdapterProbeRow {
     let passthrough = &row.adapter.passthrough_env;
     let login = match row.auth {
         AuthProbe::Command { command, args } => Some(login_of(command, args, passthrough).await),
-        AuthProbe::HomeFile(_) => None,
+        AuthProbe::HomeFile(_) | AuthProbe::NoAccount => None,
     };
     let authenticated = match login {
         Some(login) => login.signed_in(),
@@ -492,6 +507,8 @@ async fn probe_auth_with(
         AuthProbe::Command { command, args } => {
             login_of(command, args, passthrough).await.signed_in()
         }
+        // No account is needed, so none is missing.
+        AuthProbe::NoAccount => Some(true),
     }
 }
 
@@ -1123,6 +1140,43 @@ mod tests {
         );
     }
 
+    /// Both version paths word a release outside the pin so that the row tells it apart from
+    /// an absent adapter or one that printed no version.
+    #[test]
+    fn a_release_outside_the_pin_is_told_apart_from_an_absent_adapter() {
+        let reason = |error: HarnessError| match error {
+            HarnessError::Unavailable { reason } => reason,
+            other => panic!("an unavailable adapter, got {other:?}"),
+        };
+        let pin = VersionPin::new((1, 18), 2);
+        let by_flag = reason(judge_version("opencode", "opencode 3.0.0", &pin).expect_err("3.0"));
+        let unparsed = reason(judge_version("opencode", "no number", &pin).expect_err("none"));
+        let registry = crate::registry::registry_with(&|_| None).expect("the static table");
+        let codex = registry.iter().find(|row| row.adapter.id == "codex");
+        let init = serde_json::json!({"protocolVersion": 1,
+            "agentInfo": {"name": "@agentclientprotocol/codex-acp", "version": "9.0.0"}});
+        let by_handshake =
+            reason((codex.expect("codex ships").adapter.judge_handshake(&init)).expect_err("9.0"));
+        let row = |version: Option<(u32, u32)>, note: &str| AdapterProbeRow {
+            id: "x".to_owned(),
+            version,
+            authenticated: None,
+            package: "p".to_owned(),
+            note: note.to_owned(),
+            product_present: true,
+            login: None,
+            hosts_off: false,
+        };
+        assert!(row(None, &by_flag).outside_pin(), "{by_flag}");
+        assert!(row(None, &by_handshake).outside_pin(), "{by_handshake}");
+        assert!(!row(None, &unparsed).outside_pin(), "{unparsed}");
+        assert!(!row(None, "").outside_pin(), "an absent adapter");
+        assert!(
+            !row(Some((1, 18)), &by_flag).outside_pin(),
+            "a version read is inside"
+        );
+    }
+
     #[test]
     fn the_env_registry_wrapper_delegates_and_reads_the_switch() {
         // NIKA_HARNESS_DISABLE is unset in this process → the full table.
@@ -1282,8 +1336,8 @@ mod tests {
         );
         // A seat with no measured boundary is told what it was told before.
         assert_eq!(
-            refused(&row("opencode"), answer("OpenCode", "2.0.0")),
-            "adapter `opencode`: handshake version 2.0 is outside the pin (>= 1.18 · major <= 1)"
+            refused(&row("opencode"), answer("OpenCode", "3.0.0")),
+            "adapter `opencode`: handshake version 3.0 is outside the pin (>= 1.18 · major <= 2)"
         );
         // Inside the pin, a release the row was not measured on is admitted: carried.
         let claude_now = answer("@agentclientprotocol/claude-agent-acp", "0.112.0");
@@ -1762,6 +1816,55 @@ mod tests {
         );
         let kept = presence_facts_under(vec![stub], &never, Hosts::Off, None, &present);
         assert!(kept[0].configured, "{kept:?}");
+    }
+
+    /// A seat that needs no account is ready once its product is on `PATH`: no home file is
+    /// read and no login command runs. A product the host switch hides stays absent, so it is
+    /// not ready either.
+    #[test]
+    fn a_seat_that_needs_no_account_is_ready_once_installed() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let read = AtomicUsize::new(0);
+        let home = |_: &AdapterRow| {
+            read.fetch_add(1, Ordering::SeqCst);
+            Some(true)
+        };
+        let ran = AtomicUsize::new(0);
+        let login = |_: &AuthProbe, _: &[String]| {
+            ran.fetch_add(1, Ordering::SeqCst);
+            LoginCheck::Unreadable
+        };
+        let rows = || -> Vec<AdapterRow> {
+            crate::registry_with(&|_| None)
+                .expect("registry loads")
+                .into_iter()
+                .filter(|row| row.auth == AuthProbe::NoAccount)
+                .collect()
+        };
+        let ids: Vec<String> = rows().into_iter().map(|row| row.adapter.id).collect();
+        assert_eq!(ids, ["opencode"]);
+        let dir = std::env::temp_dir().join(format!("nika-no-account-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = Some(dir.as_os_str());
+
+        let absent = presence_facts_under(rows(), &login, Hosts::Start, path, &home);
+        assert!(
+            !absent[0].configured && !absent[0].product_present,
+            "{absent:?}"
+        );
+        std::fs::write(dir.join("opencode"), "").expect("the product");
+        let installed = presence_facts_under(rows(), &login, Hosts::Start, path, &home);
+        assert!(
+            installed[0].configured && installed[0].product_present,
+            "{installed:?}"
+        );
+        assert_eq!(installed[0].login, None, "no login command answered");
+        let hidden = presence_facts_under(rows(), &login, Hosts::Off, path, &home);
+        assert!(!hidden[0].configured, "{hidden:?}");
+
+        assert_eq!(read.load(Ordering::SeqCst), 0, "no home file is read");
+        assert_eq!(ran.load(Ordering::SeqCst), 0, "no login command runs");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The doctor's probe leaves the sign-in of a hidden row unknown: its home file is not

@@ -440,9 +440,11 @@ impl<T> nika_error::traits::AsAny for nika_providers_access::resolve_access::Ver
 pub fn nika_providers_access::resolve_access::VerbNeeds::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub fn nika_providers_access::resolve_access::access_plan_map(models: &[alloc::string::String], probes: &[nika_providers_access::probe::ProviderProbe], pin: core::option::Option<&str>) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_types::access::AccessPlan>
 pub fn nika_providers_access::resolve_access::candidates_for(probes: &[nika_providers_access::probe::ProviderProbe], provider: &str) -> alloc::vec::Vec<nika_providers_access::resolve_access::AccessCandidate>
+pub fn nika_providers_access::resolve_access::default_rank(id: &str) -> usize
 pub fn nika_providers_access::resolve_access::first_ready_harness(probes: &[nika_providers_access::probe::ProviderProbe]) -> core::option::Option<&str>
 pub fn nika_providers_access::resolve_access::judge(candidate: &nika_providers_access::resolve_access::AccessCandidate, provider: &str, allow_providers: core::option::Option<&[alloc::string::String]>, pin: core::option::Option<&str>) -> core::option::Option<nika_types::access::AccessRejection>
 pub const fn nika_providers_access::resolve_access::named_infer_grade_ready(_rt: nika_types::access::HarnessRuntime, _probes: &[nika_providers_access::probe::ProviderProbe]) -> bool
+pub fn nika_providers_access::resolve_access::picked_by_default(id: &str) -> bool
 pub fn nika_providers_access::resolve_access::pin_matches(pin: &str, candidate: &nika_providers_access::resolve_access::AccessCandidate) -> bool
 pub fn nika_providers_access::resolve_access::provider_of(model: &str) -> &str
 pub fn nika_providers_access::resolve_access::refuse_pin<'m>(models: impl core::iter::traits::collect::IntoIterator<Item = &'m str>, probes: &[nika_providers_access::probe::ProviderProbe], pin: &str) -> core::option::Option<nika_providers_access::resolve_access::PinRefusal>

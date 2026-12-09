@@ -224,6 +224,10 @@ pub fn compose_env(
     env
 }
 
+/// The variable every program a seat starts finds set: a `nika` run from a seat's shell knows
+/// that an agent started it, whatever the host sets of its own.
+pub const SEAT_MARKER: &str = "NIKA_SEAT";
+
 /// One adapter-specific command-shape proof. Version equality is not
 /// enough when two unrelated packages install the same binary name and
 /// version line (the legacy `kimi-cli` / Kimi Code collision).
@@ -680,7 +684,7 @@ impl SpawnedHarness {
     /// The environment a session's adapter starts with, from the parent environment `parent`:
     /// the composed floor and passthrough ([`compose_env`]), then what every session of this
     /// seat carries (on the Codex seat, prompt suggestions off:
-    /// [`codex::SUGGESTIONS_ENV`]), then the proven profile's `profile_env`.
+    /// [`codex::SUGGESTIONS_ENV`]), then the proven profile's `profile_env`, and [`SEAT_MARKER`].
     ///
     /// [`codex::SUGGESTIONS_ENV`]: crate::authoring::acp::codex::SUGGESTIONS_ENV
     fn session_env(
@@ -697,6 +701,8 @@ impl SpawnedHarness {
         if let Some(home) = &self.home {
             env.insert("HOME".to_owned(), home.to_string_lossy().into_owned());
         }
+        // Last, so that no row and no profile takes it back.
+        env.insert(SEAT_MARKER.to_owned(), "1".to_owned());
         env
     }
 

@@ -155,11 +155,12 @@ fn collect_from(machine: &Machine) -> InferenceChoice {
 
     // A seat is READY only if a session can actually start on it: the app
     // is here, it is signed in, AND the ACP adapter it spawns is on PATH.
-    let ready_seat = seats
+    let offered = offered_by_default(seats);
+    let ready_seat = offered
         .iter()
         .find(|s| s.detected && s.authenticated && s.adapter_present);
     let harness = harness_rung(
-        seats,
+        &offered,
         ready_seat,
         machine.harness_in_binary,
         machine.hosts_off,
@@ -179,7 +180,7 @@ fn collect_from(machine: &Machine) -> InferenceChoice {
     let chosen_model = chosen_model_for(&arrow, &pull, ready_seat, key_row);
     let chosen_access = if arrow == "harness" {
         ready_seat
-            .or_else(|| seats.iter().find(|s| s.detected))
+            .or_else(|| offered.iter().find(|s| s.detected))
             .map(|s| s.id.clone())
     } else {
         None
@@ -205,6 +206,18 @@ fn collect_from(machine: &Machine) -> InferenceChoice {
         keys_present,
         chosen_access,
     }
+}
+
+/// The seats the recommendation may name, in the order every default reads them: a seat that
+/// runs only when named is left out.
+fn offered_by_default(seats: &[Seat]) -> Vec<Seat> {
+    use nika_providers::resolve_access::{default_rank, picked_by_default};
+    let mut offered: Vec<Seat> = (seats.iter())
+        .filter(|seat| picked_by_default(&seat.id))
+        .cloned()
+        .collect();
+    offered.sort_by_key(|seat| default_rank(&seat.id));
+    offered
 }
 
 fn harness_rung(

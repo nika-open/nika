@@ -1261,6 +1261,7 @@ impl nika_builtin::StandingWorld
 pub fn nika_builtin::StandingWorld::changed(&self) -> core::option::Option<alloc::string::String>
 pub fn nika_builtin::StandingWorld::enforce(root: std::path::PathBuf, reach: &[alloc::string::String], inventory: nika_builtin::Inventory, state: impl core::iter::traits::collect::IntoIterator<Item = alloc::string::String>) -> core::result::Result<Self, nika_builtin::ReachRefused>
 pub fn nika_builtin::StandingWorld::has_changed(&self) -> bool
+pub fn nika_builtin::StandingWorld::holds_a_record(&self) -> bool
 pub fn nika_builtin::StandingWorld::reads_matched(&self) -> bool
 pub fn nika_builtin::StandingWorld::stop_with(&self, run: nika_types::cancel::CancelCtx)
 pub fn nika_builtin::StandingWorld::try_pass(&self) -> bool

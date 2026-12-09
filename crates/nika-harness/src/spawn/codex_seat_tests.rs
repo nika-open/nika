@@ -366,6 +366,7 @@ fn every_codex_session_kind_carries_prompt_suggestions_off() {
             .into_iter()
             .collect();
             expected.extend(profile);
+            expected.extend([pair(super::SEAT_MARKER, "1")]);
             let passes = &codex_seat.adapter.passthrough_env;
             assert_eq!(env, expected, "{kind} · passthrough {passes:?}");
             assert_eq!(
@@ -379,6 +380,6 @@ fn every_codex_session_kind_carries_prompt_suggestions_off() {
     let env = claude.session_env(&parent, &one_shot);
     assert_eq!(
         env.keys().map(String::as_str).collect::<Vec<_>>(),
-        ["CODEX_CONFIG", "CODEX_PATH", "HOME", "PATH"]
+        ["CODEX_CONFIG", "CODEX_PATH", "HOME", "NIKA_SEAT", "PATH"]
     );
 }

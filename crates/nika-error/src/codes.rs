@@ -382,7 +382,7 @@ fn access_code_help(num: u16) -> &'static str {
             "The `--access` token is neither an access class (local · api · harness · oauth · mock) nor a known agentic CLI (antigravity · claude-code · codex · copilot · gemini-cli · grok-build · kimi-code · opencode · qwen-code). `nika doctor` lists every path."
         }
         1803 => {
-            "That agentic CLI is not installed (or this nika was built without adapters), or the app reported that its sign-in expired or was revoked, or refused the account for a reason a new sign-in does not heal (a plan that does not include the app, or a client the service no longer serves). Install Antigravity, Claude Code, Codex, GitHub Copilot CLI, Gemini CLI, Grok Build, Kimi Code, OpenCode or Qwen Code, or sign in again in the app itself (nika never holds its credential), or check in the app that the account's plan includes it, or choose an API key or a local engine instead (`nika doctor --verbose` lists them). A probe of the CLI that started but did not answer in time (a loaded machine) is not this code: it is NIKA-1804, transient, and a task's `retry:` covers it; `NIKA_HARNESS_PROBE_SECS` raises the 30 s probe deadline. A run refused before its first task carries this code, and so does a task that calls a child workflow refused that way. A task that meets it at run fails `NIKA-INFER-001`, the code `retry.on_codes` and `on_error.on_codes` can name: there this number is a diagnostic, and under a declared `run.access` the task's record keeps it at `error.details.access.diagnostic`, beside the class `unavailable`."
+            "That agentic CLI is not installed (or this nika was built without adapters), or the app reported that its sign-in expired or was revoked, or refused the account for a reason a new sign-in does not heal (a plan that does not include the app, or a client the service no longer serves). Gemini CLI is no longer served to a personal Google account (Google, 2026-06-18): it runs on a company licence (Gemini Code Assist Standard or Enterprise) or an API key in its own home, and a personal account works on Antigravity instead (`--access antigravity`). Install Antigravity, Claude Code, Codex, GitHub Copilot CLI, Gemini CLI, Grok Build, Kimi Code, OpenCode or Qwen Code, or sign in again in the app itself (nika never holds its credential), or check in the app that the account's plan includes it, or choose an API key or a local engine instead (`nika doctor --verbose` lists them). A probe of the CLI that started but did not answer in time (a loaded machine) is not this code: it is NIKA-1804, transient, and a task's `retry:` covers it; `NIKA_HARNESS_PROBE_SECS` raises the 30 s probe deadline. A run refused before its first task carries this code, and so does a task that calls a child workflow refused that way. A task that meets it at run fails `NIKA-INFER-001`, the code `retry.on_codes` and `on_error.on_codes` can name: there this number is a diagnostic, and under a declared `run.access` the task's record keeps it at `error.details.access.diagnostic`, beside the class `unavailable`."
         }
         1804 => {
             "The harness session died mid-run (process exit or wire breakdown), a probe of the CLI started but did not answer in time (a loaded machine: its `--version`, its profile listings or its `initialize`), or the harness reported a failed turn it offers to retry (a 429 rate limit or retry limit, a lost connection, an overloaded service, a provider error it cannot name). Transient: a task's `retry:` replays it, and if it repeats read the adapter's own message and logs; on a machine that stays loaded, `NIKA_HARNESS_PROBE_SECS` raises the 30 s probe deadline. A rejected model arrives as such a provider error, and a retry cannot heal it: choose a model the harness serves. This number is a diagnostic, never a task's code: the task fails `NIKA-INFER-001`, the code `retry.on_codes` and `on_error.on_codes` can name, and under a declared `run.access` its record keeps this number at `error.details.access.diagnostic`, beside the class (`session`, or `turn_failed` for a turn the harness reported as failed)."
@@ -1225,6 +1225,20 @@ mod tests {
         assert!(
             refused.contains("a limit it reached, which it does not tell apart"),
             "{refused}"
+        );
+    }
+
+    /// #2165 · a refused Gemini CLI account: the help names what Google still serves on it and
+    /// where a personal Google account goes instead.
+    #[test]
+    fn a_refused_gemini_cli_account_is_taught_what_still_serves() {
+        let unavailable = access_code_help(1803);
+        assert!(
+            unavailable.contains("Gemini CLI is no longer served to a personal Google account")
+                && unavailable.contains("a company licence")
+                && unavailable.contains("an API key in its own home")
+                && unavailable.contains("(`--access antigravity`)"),
+            "{unavailable}"
         );
     }
 

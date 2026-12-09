@@ -1779,3 +1779,88 @@ fn the_sandbox_root_is_where_the_file_builtins_resolve() -> TestResult<()> {
     assert_eq!(driver.sandbox_root(), directory.path());
     Ok(())
 }
+
+/// The composed boundary holds at run too: the files grant the leaf's effect at
+/// every level, so the check admits them, and the boundary the caller hands down
+/// is the one the leaf meets. A caller with no block hands the empty one.
+#[tokio::test]
+async fn a_grandchild_runs_inside_the_boundary_it_was_handed() -> TestResult<()> {
+    let root = r#"nika: root
+permits:
+  exec: [echo]
+  tools: ["nika:read", "nika:write", "nika:fetch"]
+  fs: { read: ["./in/**"], write: ["./out/**"] }
+  net: { http: ["a.example", "b.example"] }
+tasks:
+  call:
+    invoke: { workflow: ./mid.nika }
+"#;
+    let mid = r#"nika: mid
+permits:
+  exec: [echo]
+  tools: ["nika:read", "nika:write", "nika:fetch"]
+  fs: { read: ["./in/**"], write: ["./out/**"] }
+  net: { http: ["a.example", "b.example"] }
+tasks:
+  call:
+    invoke: { workflow: ./leaf.nika }
+"#;
+    let write = r#"nika: leaf
+permits:
+  tools: ["nika:write"]
+  fs: { write: ["./out/**"] }
+tasks:
+  put:
+    invoke:
+      tool: "nika:write"
+      args: { path: "./out/x.md", content: "x" }
+"#;
+    let fetch = r#"nika: leaf
+permits:
+  tools: ["nika:fetch"]
+  net: { http: ["b.example"] }
+tasks:
+  look:
+    invoke:
+      tool: "nika:fetch"
+      args: { url: "https://b.example" }
+"#;
+
+    let echo = "nika: leaf\npermits: { exec: [echo] }\ntasks:\n  say:\n    exec: { command: [echo, hi] }\n";
+
+    let tools = |ids: &[&str]| {
+        let mut narrow = Permits::new();
+        narrow.tools = Some(ids.iter().map(|id| (*id).to_owned()).collect());
+        narrow
+    };
+    let mut reads_only = tools(&["nika:write"]);
+    reads_only.fs = Some(nika_schema::types::FsPermits::new(
+        vec!["./in/**".to_owned()],
+        Vec::new(),
+    ));
+    let mut one_host = tools(&["nika:fetch"]);
+    one_host.net = Some(nika_schema::types::NetPermits::new(vec![
+        "a.example".to_owned(),
+    ]));
+    for (refused, leaf, handed) in [
+        ("permits.tools", write, Some(tools(&["nika:read"]))),
+        ("x.md", write, Some(reads_only)),
+        ("b.example", fetch, Some(one_host)),
+        ("exec is not permitted", echo, Some(tools(&["nika:read"]))),
+        ("exec is not permitted", echo, None),
+    ] {
+        let directory = tempfile::tempdir()?;
+        let driver = project_driver(
+            &directory,
+            &[("root.nika", root), ("mid.nika", mid), ("leaf.nika", leaf)],
+        )?;
+        let outcome = driver
+            .run_child(ChildCall::new("./mid.nika", BTreeMap::new(), 1).with_parent_permits(handed))
+            .await
+            .map_err(|refusal| std::io::Error::other(refusal.message))?;
+        let (code, message) = outcome.failure.ok_or("the leaf's effect is refused")?;
+        assert_eq!(code, "NIKA-SEC-004", "{refused}: {message}");
+        assert!(message.contains(refused), "{refused}: {message}");
+    }
+    Ok(())
+}

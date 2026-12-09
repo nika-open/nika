@@ -42,9 +42,11 @@ send({"jsonrpc": "2.0", "id": new["id"], "result": {"sessionId": "s-e2e"}})
 prompt = recv()
 assert prompt["method"] == "session/prompt", prompt
 
+# The seat marker says who started the child, and holds no secret.
 leaked = sorted(
     k for k in os.environ
-    if k.startswith("NIKA_") or k.endswith("_API_KEY")
+    if (k.startswith("NIKA_") and (k, os.environ[k]) != ("NIKA_SEAT", "1"))
+    or k.endswith("_API_KEY")
     or k.endswith("_TOKEN") or k.endswith("_SECRET")
 )
 report = "leaked:" + (",".join(leaked) if leaked else "none")

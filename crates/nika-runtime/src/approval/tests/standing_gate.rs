@@ -68,9 +68,21 @@ fn affirmed() -> ToolResult {
     ToolResult::success("tc", "true").with_structured(Value::Bool(true))
 }
 
+/// The reads of a run held to a record whose inventory is empty.
+fn held_world() -> nika_builtin::StandingWorld {
+    nika_builtin::StandingWorld::enforce(
+        std::env::temp_dir(),
+        &["./never/**".to_owned()],
+        nika_builtin::Inventory::new(),
+        Vec::<String>::new(),
+    )
+    .expect("a reach this build judges")
+}
+
 fn with_standing(consent: &StandingConsent) -> Composed {
     Composed {
         standing: Some(consent.clone()),
+        world: Some(held_world()),
         ..Composed::default()
     }
 }
@@ -572,13 +584,7 @@ async fn a_record_whose_reads_differed_before_the_gate_never_decides_it() {
 #[tokio::test]
 async fn a_record_whose_reads_agree_decides_the_gate_and_holds_the_rest_of_the_run() {
     let lookup = recorded(Some(record_hit(Some(86_400))));
-    let world = nika_builtin::StandingWorld::enforce(
-        std::env::temp_dir(),
-        &["./never/**".to_owned()],
-        nika_builtin::Inventory::new(),
-        Vec::<String>::new(),
-    )
-    .expect("a reach this build judges");
+    let world = held_world();
     let composed = Composed {
         world: Some(world.clone()),
         ..with_standing(&lookup.consent)
@@ -591,4 +597,59 @@ async fn a_record_whose_reads_agree_decides_the_gate_and_holds_the_rest_of_the_r
     );
     assert_eq!(reuses(&sink).len(), 1);
     assert!(world.try_pass(), "passed: a later difference stops the run");
+    // No record is ever granted from a run held to one: its end says nothing of its world.
+    let end = (sink.events().iter())
+        .find(|event| event.kind == EventKind::WorkflowCompleted)
+        .expect("the run completed");
+    assert!(
+        (end.fields.iter()).all(|kv| kv.key != "reads_matched" && kv.key != "written_paths"),
+        "{:?}",
+        end.fields
+    );
+}
+
+/// A gate with a cleanup attached is always asked: a record would settle it without the
+/// cleanup its task owes.
+#[tokio::test]
+async fn a_record_decides_no_gate_that_has_a_cleanup() {
+    let lookup = recorded(Some(record_hit(Some(86_400))));
+    let cleaned = "nika: cleaned\npermits: { tools: [\"nika:prompt\", \"nika:uuid\"] }\ntasks:\n  ask:\n    invoke:\n      tool: \"nika:prompt\"\n      args: { mode: \"confirm\", message: \"go?\" }\n  tidy:\n    after: { ask: unwind }\n    invoke: { tool: \"nika:uuid\" }\n";
+    let (outcome, sink, _) = run_composed(
+        cleaned,
+        seams(vec![blocked_prompt()], BTreeMap::new()),
+        with_standing(&lookup.consent),
+    )
+    .await;
+    assert!(outcome.paused.is_some(), "the gate asks");
+    assert!(reuses(&sink).is_empty());
+    assert_eq!(lookup.calls.load(Ordering::SeqCst), 0, "no record is asked");
+}
+
+/// A record with no reads held to it, or with reads only witnessed, never decides a gate.
+#[tokio::test]
+async fn a_record_decides_no_gate_of_a_run_whose_reads_are_not_held_to_it() {
+    let witness = nika_builtin::StandingWorld::witness(
+        std::env::temp_dir(),
+        &["./never/**".to_owned()],
+        nika_builtin::Inventory::new(),
+        |checksum| *checksum,
+    )
+    .expect("a reach this build judges");
+    for world in [None, Some(witness)] {
+        let witnessed = world.is_some();
+        let lookup = recorded(Some(record_hit(Some(86_400))));
+        let composed = Composed {
+            world,
+            ..with_standing(&lookup.consent)
+        };
+        let (outcome, sink, _) = run_composed(
+            ASK_WF,
+            seams(vec![blocked_prompt()], BTreeMap::new()),
+            composed,
+        )
+        .await;
+        assert!(outcome.paused.is_some(), "witnessed: {witnessed}");
+        assert!(reuses(&sink).is_empty(), "witnessed: {witnessed}");
+        assert!(decisions(&sink).iter().all(|d| d.source != "standing"));
+    }
 }

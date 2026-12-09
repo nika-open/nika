@@ -26,6 +26,7 @@
 mod ask;
 mod child_runner;
 pub(crate) mod inputs;
+mod pictures;
 mod sink;
 mod standing_door;
 
@@ -320,7 +321,7 @@ fn execute_and_ask(
         theme,
         mode,
         resumed,
-        trace_sink(no_trace_file, world.execution_id, world.trace_id),
+        first_sink(no_trace_file, world, cancel),
         (world.execution_id, &world.snapshot_digest),
         &world.write_origins,
         !no_outputs,
@@ -331,6 +332,7 @@ fn execute_and_ask(
     );
     let mut verdict = thread::block_on_run(&rt, future, cancel);
     let mut legs = 0usize;
+    let mut typed: Vec<String> = Vec::new();
     while verdict.code == exit::PAUSED && !json && !output_json && legs <= wf.tasks.len() {
         let Some(leg) = verdict.paused.take() else {
             break;
@@ -338,13 +340,17 @@ fn execute_and_ask(
         if !ask::tty_present() {
             break;
         }
-        let ask::Asked::Answer(value) = ask::ask_on_tty(&leg.pause, theme) else {
+        let strip = pictures::choice_strip(&leg.pause, &leg.trace, theme);
+        let ask::Asked::Answer(value) = ask::ask_on_tty(&leg.pause, theme, strip.as_deref()) else {
             break;
         };
         // Spec 10, standing consent (a): an answer read here, after the question showed, on a
         // terminal no agent host marks, is the only one a standing consent may keep.
         let terminal =
             ask::tty_present() && nika_cli_host::agent_host::agent_host_marker().is_none();
+        if terminal && leg.pause.mode == "confirm" && value == "true" {
+            typed.push(leg.pause.task.clone());
+        }
         legs += 1;
         // The continuation runs under what the paused leg's ceiling leaves, never the whole
         // ceiling again (live gauntlet r04 B8): its spend before the gate counts.
@@ -377,6 +383,9 @@ fn execute_and_ask(
             cancel,
             (world, terminal),
         );
+    }
+    if verdict.code == exit::OK && mode != RenderMode::Quiet && max_cost_usd.is_some() {
+        standing_door::say_how_to_keep(world.standing.as_ref(), verdict.trace.as_deref(), &typed);
     }
     verdict
 }
@@ -627,6 +636,7 @@ fn composed_runtime(
                 // F-P13 · the input origins (NEP-0014 law 2), journaled on the boot manifest.
                 .with_input_origins(origins)
                 .with_max_cost_usd(max_cost_usd)
+                .with_standing(world.held.as_ref().map(standing_door::Held::consent))
                 // #1575 · the MCP plane: `mcp:<server>/<tool>` resolves against the project
                 // registry + approved pins (run lane only) at the ONE root, each server reached
                 // only while its approval is on record under the home the run holds under.
@@ -704,7 +714,11 @@ fn run_config(
     let config = cost_config
         .unwrap_or_else(|| nika_runtime::RuntimeConfig::new(None, seed))
         .with_write_origins(std::sync::Arc::clone(&world.write_origins));
-    // Spec 10, standing consent (b): the world at admission and the witnessed reads.
+    // Spec 10, standing consent (b): the reads held to the records the run may pass on.
+    if let Some(held) = &world.held {
+        return config.with_standing_world(held.world.clone());
+    }
+    // Or the world at admission and the witnessed reads.
     match &world.standing {
         Some(witness) => {
             let config = config.with_standing_admission(witness.admission.clone());
@@ -1315,7 +1329,8 @@ async fn execute_fold_lane(
         (wf, report, origins),
         &outcome,
         trace,
-        mode,
+        // #2164 · the card's pictures are read and drawn once the run is sealed.
+        (mode, (mode == RenderMode::Live).then_some(theme)),
         (file, carry),
         resumed,
         code,
@@ -1332,7 +1347,7 @@ fn fold_lane_verdict(
     (wf, report, origins): (&RawWorkflow, &CheckReport, &nika_runtime::WriteOrigins),
     outcome: &nika_runtime::RunOutcome,
     trace: TraceFileSink,
-    mode: RenderMode,
+    (mode, draw): (RenderMode, Option<Theme>),
     (file, carry): (&str, &str),
     resumed: bool,
     code: u8,
@@ -1377,6 +1392,14 @@ fn fold_lane_verdict(
         Ok(surface) => surface.path,
         Err(verdict) => return *verdict,
     };
+    // #2164 · read and drawn after the seal: a terminal that stalls on megabytes of image text,
+    // or a slow read, can no longer cost the run its seal, and a failed write never panics.
+    let rehearsal = example::try_rehearsal_slug(file).is_some();
+    if let Some(strip) = draw.and_then(|theme| {
+        pictures::card_strip(sink.view(), theme, rehearsal, trace_path.as_deref())
+    }) {
+        pictures::write_strip(&mut std::io::stdout().lock(), &strip);
+    }
     // A paused HUMAN run teaches its exact resume command too (the same
     // line the machine lanes print on stderr — a text-mode pause with no
     // next move taught was the first-run killer, 2026-07-31). Quiet keeps
@@ -1608,6 +1631,16 @@ fn map_run_result(result: Result<RunOutcome, RuntimeError>) -> (u8, RunOutcome) 
             )
         }
     }
+}
+
+/// The first leg's journal, watched when the run is held to standing consent records.
+fn first_sink(
+    no_trace_file: bool,
+    world: &AdmittedWorld,
+    cancel: &nika_types::cancel::CancelCtx,
+) -> TraceFileSink {
+    let watch = (world.held.as_ref()).map(|held| held.journal_watch(cancel));
+    trace_sink(no_trace_file, world.execution_id, world.trace_id).watched(watch)
 }
 
 /// The run journal (spec §3.3) — composed like the other seams;

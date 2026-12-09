@@ -18,8 +18,8 @@ pub const SOURCE: &str = "standing";
 
 /// Whether `wf` holds a gate a standing consent record could stand for (spec 10, standing
 /// consent): a direct `nika:prompt` whose mode is `confirm` or known only at run, outside a
-/// `for_each`, with no `default:`. A workflow with none can never be granted a record, so no
-/// door walks its world or journals it.
+/// `for_each`, with no `default:` and no cleanup attached (`after: { <gate>: unwind }`). A
+/// workflow with none can never be granted a record, so no door walks its world or journals it.
 #[must_use]
 pub fn has_standing_gate(wf: &nika_schema::raw::RawWorkflow) -> bool {
     wf.tasks.iter().any(|task| {
@@ -35,6 +35,7 @@ pub fn has_standing_gate(wf: &nika_schema::raw::RawWorkflow) -> bool {
         });
         super::is_prompt_task(task)
             && task.for_each.is_none()
+            && crate::task::unwind_tasks_of(wf, &task.id.value).is_empty()
             && args.and_then(|args| args.get("default")).is_none()
             && confirm
     })

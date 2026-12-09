@@ -28,6 +28,9 @@ pub(super) struct AdmittedWorld {
     /// The leg's witness of its world, when a standing consent record could be granted from
     /// it (spec 10, standing consent (b)), taken fresh on every leg.
     pub(super) standing: Option<super::standing_door::Witness>,
+    /// The standing consent records a fresh run may pass its gates on: the first leg only,
+    /// never one that continues a run (spec 10, standing consent (k)).
+    pub(super) held: Option<super::standing_door::Held>,
 }
 
 impl AdmittedWorld {
@@ -74,10 +77,41 @@ impl AdmittedWorld {
             write_origins: std::sync::Arc::new(nika_runtime::WriteOrigins::new(staging)),
             door: nika_cli_host::lane::RunDoor::Embedded,
             standing: None,
+            held: None,
         })
     }
 
-    /// The first leg of a run: the door that started it, and its world taken fresh.
+    /// The records the fresh run `request` may pass its gates on. None for a run that continues
+    /// a trace or runs part of the workflow, for one whose cost cap a person waived
+    /// (`uncapped`), and for one an agent host started: a record stands for the runs its
+    /// operator starts (spec 10, standing consent (f) and (k)).
+    fn holding_records(
+        mut self,
+        request: &CliExecutionRequest<'_>,
+        wf: &nika_schema::raw::RawWorkflow,
+        inputs: &std::collections::BTreeMap<String, serde_json::Value>,
+        plan: &nika_providers::ExecutionAccessPlan,
+        uncapped: bool,
+    ) -> Self {
+        self.door = request.door;
+        let continues = request.resume.is_some_and(|resume| resume.trace.is_some());
+        if continues
+            || uncapped
+            || request.task_filter.is_some()
+            || nika_cli_host::agent_host::agent_host_marker().is_some()
+        {
+            return self;
+        }
+        let operator = nika_runtime::compose::operator_identity();
+        let journaled = !request.no_trace_file;
+        self.held = self.at_the_door(request.file, journaled, wf, (inputs, plan), |leg| {
+            super::standing_door::held(leg, &operator)
+        });
+        self
+    }
+
+    /// The first leg of a run: the door that started it, and its world taken fresh. A run held
+    /// to a record takes no witness: no other record is granted from it.
     fn witnessed(
         mut self,
         request: &CliExecutionRequest<'_>,
@@ -86,8 +120,10 @@ impl AdmittedWorld {
         plan: &nika_providers::ExecutionAccessPlan,
     ) -> Self {
         self.door = request.door;
-        self.standing =
-            self.standing_witness(request.file, !request.no_trace_file, wf, inputs, plan);
+        if self.held.is_none() {
+            self.standing =
+                self.standing_witness(request.file, !request.no_trace_file, wf, inputs, plan);
+        }
         self
     }
 
@@ -107,6 +143,40 @@ impl AdmittedWorld {
         inputs: &std::collections::BTreeMap<String, serde_json::Value>,
         plan: &nika_providers::ExecutionAccessPlan,
     ) -> Option<super::standing_door::Witness> {
+        self.at_the_door(
+            file,
+            journaled,
+            wf,
+            (inputs, plan),
+            super::standing_door::witness,
+        )
+    }
+
+    /// The project files the run's connections were read from: the one that governs the
+    /// workflow, and every one that declares a connection.
+    fn project_files(&self) -> Vec<std::path::PathBuf> {
+        let absolute = |path: &std::path::Path| {
+            std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+        };
+        (self.connections.project_file())
+            .map(|file| absolute(std::path::Path::new(file)))
+            .into_iter()
+            .chain((self.driver.withheld().projects().iter()).map(|file| absolute(file.path())))
+            .collect()
+    }
+
+    /// `judge` over this leg as the standing consent door sees it.
+    fn at_the_door<T>(
+        &self,
+        file: &str,
+        journaled: bool,
+        wf: &nika_schema::raw::RawWorkflow,
+        (inputs, plan): (
+            &std::collections::BTreeMap<String, serde_json::Value>,
+            &nika_providers::ExecutionAccessPlan,
+        ),
+        judge: impl FnOnce(&super::standing_door::Leg<'_>) -> Option<T>,
+    ) -> Option<T> {
         let withheld = self.driver.withheld().files();
         // The root the run's file builtins resolve against, so the witness judges their reads.
         let root = self.driver.sandbox_root();
@@ -122,8 +192,9 @@ impl AdmittedWorld {
             inputs,
             plan,
             withheld: &withheld,
+            projects: &self.project_files(),
         };
-        super::standing_door::witness(&leg)
+        judge(&leg)
     }
 
     fn with_task_scope(
@@ -170,6 +241,7 @@ impl AdmittedWorld {
     }
 }
 
+#[derive(Clone, Copy)]
 #[allow(clippy::struct_excessive_bools)]
 struct CliExecutionRequest<'a> {
     file: &'a str,
@@ -267,6 +339,29 @@ impl CliExecutionRequest<'_> {
             self.theme,
             self.output_json,
         )
+    }
+
+    /// This request under the lowest ceiling of the records the run is held to, which never
+    /// raises the cap it was given (spec 10, standing consent (f)). Said on the human surfaces.
+    fn under(&self, held: Option<&super::standing_door::Held>) -> Self {
+        let Some(held) = held else {
+            return *self;
+        };
+        let cap = (self.max_cost_usd).map_or(held.ceiling_usd, |cap| cap.min(held.ceiling_usd));
+        if !(self.json || self.output_json || self.mode == RenderMode::Quiet) {
+            for (gate, left) in &held.gates {
+                let left = left.map_or_else(
+                    || "no expiry".to_owned(),
+                    |left| format!("{} h left", left.div_ceil(3600)),
+                );
+                eprintln!("standing consent: gate `{gate}` may pass on the yes you kept ({left})");
+            }
+            eprintln!("standing consent: this run is capped at ${cap}");
+        }
+        Self {
+            max_cost_usd: Some(cap),
+            ..*self
+        }
     }
 }
 
@@ -531,6 +626,9 @@ fn run_admitted_context_over(
     };
     // Only a fresh unknown-cost choice replaces the Run's budget gate and cap.
     let unknown = matches!(&cost, Some(c) if !c.account.observes_declared_free_only());
+    // The records' ceiling enters before the budget gate: it caps the run from its start.
+    let world = world.holding_records(request, &wf, &inputs.values, &plan, unknown);
+    let request = &request.under(world.held.as_ref());
     if !unknown
         && let Err(code) = budget_gate(
             (&wf, &report),
@@ -593,7 +691,7 @@ fn execute_request(
     cancel: &nika_types::cancel::CancelCtx,
     world: &AdmittedWorld,
 ) -> RunVerdict {
-    execute_and_ask(
+    let verdict = execute_and_ask(
         runtime,
         request.file,
         (world.driver.workflow(), world.driver.report()),
@@ -613,7 +711,19 @@ fn execute_request(
         ),
         cancel,
         world,
-    )
+    );
+    if !(world.held.as_ref()).is_some_and(super::standing_door::Held::lost_a_reuse) {
+        return verdict;
+    }
+    epilogue::emit_diagnostic(
+        "nika run: the journal could not record that a gate passed on a standing consent: the \
+         run stopped there",
+        request.json || request.output_json,
+    );
+    RunVerdict {
+        code: exit::ENV,
+        ..verdict
+    }
 }
 
 fn admitted_root_refusal(output_json: bool) -> RunVerdict {

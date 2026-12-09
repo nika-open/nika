@@ -1205,6 +1205,16 @@ fn run_verb(
     // interactive surface only, and the motion opt-out wins (the same
     // env the replay honours).
     theme.animate = theme.accents && !env_flag("NIKA_REDUCED_MOTION");
+    // #2164 · the run's pictures: the interactive surface only, never under an agent host, the
+    // terminal's own variables deciding here at the door.
+    let drawn = mode == verbs::run::RenderMode::Live
+        && nika_cli_host::agent_host::agent_host_marker().is_none();
+    theme.pictures = drawn
+        .then(|| {
+            let dumb = color_env().term_dumb;
+            nika_cli::display::picture::choose(&env_value, true, dumb, ascii || plain)
+        })
+        .flatten();
     let file = args.file.as_deref().unwrap_or_default();
     let repair_target =
         repair_target.unwrap_or_else(|| nika_cli::registry::repair_target_for_path(file));

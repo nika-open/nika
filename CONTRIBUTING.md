@@ -51,8 +51,9 @@ If you are unsure whether something is in scope, open an issue first.
 
 ### Prerequisites
 
-- Rust 1.91 (`rust-toolchain.toml` pins the toolchain; the 2024 edition
-  comes from `Cargo.toml`).
+- Rust, at the version `rust-toolchain.toml` pins (rustup reads that
+  file). The minimum supported version (`rust-version`) and the 2024
+  edition come from `Cargo.toml`.
 - macOS, Linux, or Windows (WSL). Primary dev on macOS.
 
 ### Core commands

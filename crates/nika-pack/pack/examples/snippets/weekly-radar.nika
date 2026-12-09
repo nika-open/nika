@@ -97,9 +97,11 @@ tasks:
 
   digest:
     with:
+      go: ${{ tasks.approve.output }}
       news: ${{ tasks.fetch_news.output }}
       log: ${{ tasks.repo_log.output }}
       notes: ${{ tasks.read_notes.output }}
+    when: ${{ with.go == true }}
     retry:
       max_attempts: 3
       backoff_ms: 1000
@@ -110,7 +112,9 @@ tasks:
 
   save:
     with:
+      go: ${{ tasks.approve.output }}
       brief: ${{ tasks.digest.output }}
+    when: ${{ with.go == true }}
     invoke:
       tool: "nika:write"
       args:

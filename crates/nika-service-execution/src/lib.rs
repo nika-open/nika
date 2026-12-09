@@ -844,6 +844,16 @@ impl AuthorizedRuntime {
         self
     }
 
+    /// Hand the run the standing consent its gates may pass on (spec 10, standing consent).
+    #[must_use]
+    pub fn with_standing(
+        mut self,
+        standing: Option<nika_runtime::approval::standing::StandingConsent>,
+    ) -> Self {
+        self.runtime = self.runtime.with_standing(standing);
+        self
+    }
+
     /// Say that the answer bound to the paused ticket was typed at the terminal ask.
     #[must_use]
     pub fn with_terminal_answer(mut self, terminal: bool) -> Self {
@@ -1436,6 +1446,7 @@ impl ChildRunner for ServiceExecutionDriver {
                 // A child binds no connection (ADR-157): checked with no map, a child runs with
                 // none, so check and run judge it alike.
                 .with_connections(nika_check::ConnectionMap::for_child())
+                .with_parent_permits(Some(call.parent_permits.clone().unwrap_or_default()))
                 .with_withheld(self.withheld.clone())
                 .with_var_overrides(call.args.clone().into_iter().collect())
                 .with_max_cost_usd(call.remaining_budget_usd)

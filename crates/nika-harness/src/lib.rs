@@ -67,4 +67,4 @@ pub use probe::{
 };
 pub use registry::{AdapterRow, AuthProbe, DISABLE_ENV, registry, registry_with};
 pub use run_acp::{AcpOneShot, AcpOneShotRefused, meet_acp_one_shot};
-pub use spawn::{HarnessAdapter, SpawnedHarness, compose_env};
+pub use spawn::{HarnessAdapter, SEAT_MARKER, SpawnedHarness, compose_env};

@@ -159,6 +159,14 @@ impl StandingWorld {
         }
     }
 
+    /// Whether these reads hold a run to a record ([`Self::enforce`]). A run held to one is
+    /// never the run another record is granted from: the record's state paths are read
+    /// unjudged, so its reads establish no world.
+    #[must_use]
+    pub fn holds_a_record(&self) -> bool {
+        self.reads.enforces()
+    }
+
     /// Let a gate pass on the record: `true` unless a read before it already found the world
     /// changed, in which case the record does not apply and the gate asks.
     #[must_use]

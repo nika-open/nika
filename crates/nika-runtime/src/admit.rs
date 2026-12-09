@@ -455,9 +455,18 @@ pub fn budget_floor_refusal_remaining(
     if !seated_on_harness && let Some(message) = cost.zero_budget_refusal(budget) {
         return Some(RuntimeError::BudgetFloor { message });
     }
-    let floor = cost.min_path_total_usd
-        + priced_builtin_floor(&unsettled(wf, settled))
-        + mcp_floor(report, settled);
+    // Seated on a harness, every model the run names rides a seat whose subscription bounds
+    // it, and the cap meters the priced builtins only: the API price of those models is not
+    // this run's floor. A composed child keeps its floor here; its own launch judges it.
+    let models_floor = if seated_on_harness {
+        (cost.composed.iter())
+            .map(|call| call.min_path_total_usd)
+            .sum::<f64>()
+    } else {
+        cost.min_path_total_usd
+    };
+    let floor =
+        models_floor + priced_builtin_floor(&unsettled(wf, settled)) + mcp_floor(report, settled);
     let message = floor_refusal(floor, budget)?;
     Some(RuntimeError::BudgetFloor { message })
 }
@@ -586,8 +595,9 @@ fn models_refusal(
 /// multiplicity cleared and its gate open, every other field kept) with the
 /// launch gates' own laws, and returns the refusal's code and words: the
 /// MODELS rung (NIKA-INFER-004 when the finding names it, the reasoning
-/// seat's cap floor, else NIKA-INFER-001), then, under a cap, an unpriced
-/// cloud seat off a harness or a floor above `remaining` (NIKA-1704).
+/// seat's cap floor, else NIKA-INFER-001), then, under a cap and off a
+/// harness, an unpriced cloud seat or a floor above `remaining` (NIKA-1704).
+/// A call a harness seat serves is its subscription's to bound (#2180).
 /// `remaining` is the ledger read at call time, the cap minus KNOWN spend:
 /// a snapshot, never a reservation. Unknown charges make it an upper bound,
 /// so a refusal is certain while a pass proves no fit, and siblings in flight
@@ -641,7 +651,12 @@ pub(crate) fn run_decided_refusal(
         return Some((code, format!("{before}: {}", why.join(" · "))));
     }
     let remaining = remaining?;
-    if !on_harness && unpriced_cloud_seat(seat) {
+    // On a harness the seat's subscription bounds the call and the cap meters the priced
+    // builtins only: neither an unpriced id nor the model's API price refuses it.
+    if on_harness {
+        return None;
+    }
+    if unpriced_cloud_seat(seat) {
         let why = format!("{before}: cloud model `{seat}` is unpriced, so the cap cannot bound it");
         return Some(("NIKA-1704", why));
     }

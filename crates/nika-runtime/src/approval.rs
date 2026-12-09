@@ -1292,7 +1292,7 @@ where
     /// Apply the bounded approval gate before a prompt runs.
     pub(crate) fn approval_gate(
         &self,
-        task: &RawTask,
+        (task, wf): (&RawTask, &nika_schema::raw::RawWorkflow),
         records: &BTreeMap<String, TaskRecord>,
         inputs: &BTreeMap<String, Value>,
         consts: &BTreeMap<String, Value>,
@@ -1319,18 +1319,23 @@ where
                     .is_some()
         );
         // A standing consent record is asked only where a person would be:
-        // a confirm gate with no supplied answer and no `default:`, in a run
-        // that is not resumed. A supplied answer, a refusal included, wins.
+        // a confirm gate with no supplied answer, no `default:` and no cleanup
+        // of its own, in a run that is not resumed. A supplied answer, a
+        // refusal included, wins.
         let held = match (&self.standing, supplied, defaulted) {
             (Some(standing), None, false)
-                if mode == "confirm" && task.for_each.is_none() && !self.is_resumed_run() =>
+                if mode == "confirm"
+                    && task.for_each.is_none()
+                    && crate::task::unwind_tasks_of(wf, step).is_empty()
+                    && !self.is_resumed_run() =>
             {
-                // A record applies only while every read so far agreed with its inventory: a
-                // difference before this gate drops it, and the gate asks. Offering the record
-                // to the gate passes it, so a difference found later stops the run.
+                // A record applies only to a run whose reads are held to it, and only while every
+                // read so far agreed with its inventory: a difference before this gate drops it,
+                // and the gate asks. Offering the record to the gate passes it, so a difference
+                // found later stops the run.
                 standing.hit(step, &shown_hash).filter(|_| {
                     (self.config.standing_world.as_ref())
-                        .is_none_or(nika_builtin::StandingWorld::try_pass)
+                        .is_some_and(|world| world.holds_a_record() && world.try_pass())
                 })
             }
             _ => None,

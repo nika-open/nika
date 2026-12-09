@@ -32,6 +32,10 @@
 //! the assert fails. So does a writer a passing assert cancels through the
 //! tasks it reads (it reads a task that reads that `.error`): it is never
 //! told to wait for the assert's success either.
+//!
+//! It descended from `nika-check` (`hints/quarantine.rs`) at the 25k prod-LOC
+//! wall (ADR-154): the rule reads the AST and the derived edges alone, and the
+//! parent ladder wraps each row into its `assert-quarantine` hint.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -39,12 +43,13 @@ use std::fmt::Write as _;
 use nika_schema::raw::{RawAction, RawTask, RawWorkflow};
 use nika_schema::types::AfterPredicate;
 
-use crate::analyzer::edges::{EdgeKind, SettledState, derive_edges};
+use crate::edges::{EdgeKind, SettledState, derive_edges};
 
-use super::{Hint, hint};
-
-/// One hint per `nika:assert` that leaves a quarantined writer ungated.
-pub(super) fn push_assert_quarantine_hint(hints: &mut Vec<Hint>, wf: &RawWorkflow) {
+/// One `(task id, advice)` row per `nika:assert` that leaves a quarantined writer ungated, in
+/// declaration order.
+#[must_use]
+pub fn scan(wf: &RawWorkflow) -> Vec<(String, String)> {
+    let mut rows = Vec::new();
     let writers: Vec<&str> = wf
         .tasks
         .iter()
@@ -53,7 +58,7 @@ pub(super) fn push_assert_quarantine_hint(hints: &mut Vec<Hint>, wf: &RawWorkflo
         .map(|t| t.id.value.as_str())
         .collect();
     if writers.is_empty() {
-        return;
+        return rows;
     }
     let graph = Graph::of(wf);
     for task in &wf.tasks {
@@ -116,8 +121,9 @@ pub(super) fn push_assert_quarantine_hint(hints: &mut Vec<Hint>, wf: &RawWorkflo
             );
         }
         advice.pop();
-        hints.push(hint("assert-quarantine", id, advice));
+        rows.push((id.to_owned(), advice));
     }
+    rows
 }
 
 /// `a` · `b`, each in backticks.

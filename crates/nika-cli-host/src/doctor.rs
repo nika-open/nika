@@ -1516,7 +1516,8 @@ fn sign_in_witnesses(
 }
 
 /// What tells the doctor a seat is signed in: the seat's own login command, read from its exit
-/// code, or a sign-in file found under `$HOME`, whose content is never read.
+/// code, or a sign-in file found under `$HOME`, whose content is never read. A seat that needs
+/// no account has nothing to tell: it is ready once installed.
 #[cfg(feature = "access-harness")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SignInWitness {
@@ -1524,6 +1525,8 @@ enum SignInWitness {
     LoginCommand,
     /// A sign-in file was found, or no usable one was; its content is never read.
     HomeFile,
+    /// The seat needs no account: nothing is looked for, and no default picks it.
+    NoAccount,
     /// An auth surface this doctor does not know: its words claim no mechanism.
     Unstated,
 }
@@ -1538,6 +1541,7 @@ impl SignInWitness {
         match auth {
             nika_harness::AuthProbe::HomeFile(_) => Self::HomeFile,
             nika_harness::AuthProbe::Command { .. } => Self::LoginCommand,
+            nika_harness::AuthProbe::NoAccount => Self::NoAccount,
             _ => Self::Unstated,
         }
     }
@@ -1548,13 +1552,14 @@ impl SignInWitness {
             Self::LoginCommand => "its login command reports signed in",
             Self::Unstated => "signed in",
             Self::HomeFile => "its sign-in file is present (never read)",
+            Self::NoAccount => "needs no account · used only when named",
         }
     }
 
     /// The words of a seat that is not signed in.
     const fn signed_out(self) -> &'static str {
         match self {
-            Self::LoginCommand | Self::Unstated => "not signed in",
+            Self::LoginCommand | Self::Unstated | Self::NoAccount => "not signed in",
             Self::HomeFile => "not signed in (no usable sign-in file found)",
         }
     }
@@ -1564,6 +1569,9 @@ impl SignInWitness {
 fn harness_finding(row: &nika_harness::AdapterProbeRow, witness: SignInWitness) -> Finding {
     if row.hosts_off && row.version.is_none() {
         return hosts_off_finding(&row.id);
+    }
+    if row.outside_pin() {
+        return outside_pin_finding(&row.id, &row.note, &row.package);
     }
     let unknown = row.login.and_then(nika_harness::LoginCheck::unknown_words);
     harness_finding_witnessed(
@@ -1575,6 +1583,27 @@ fn harness_finding(row: &nika_harness::AdapterProbeRow, witness: SignInWitness) 
         unknown.as_deref(),
         witness,
     )
+}
+
+/// A seat whose adapter is installed and answered, but with a release outside the range this
+/// nika measured. It was told « installed, ACP speaker missing » and to install what it already
+/// had. The probe's own words name the version, the range and, on a seat with a measured
+/// boundary, the release to install; the fix names the adapter's package (the registry row's
+/// line), which is the product itself on a seat that speaks ACP on its own.
+#[cfg(feature = "access-harness")]
+fn outside_pin_finding(id: &str, note: &str, package: &str) -> Finding {
+    let display = nika_types::access::HarnessRuntime::lookup(id).map_or(id, |rt| rt.display);
+    Finding {
+        level: Level::Warn,
+        label: "runtime".to_owned(),
+        detail: format!(
+            "{id} — {display} · installed, but its release is outside what this nika measured: \
+             {note} · `--access {id}`"
+        ),
+        fix: Some(format!(
+            "install a release inside that range: {package} · or a nika that measured this one"
+        )),
+    }
 }
 
 /// A runtime the host switch kept absent: not looked for, which says nothing about whether it
@@ -1629,7 +1658,11 @@ fn harness_finding_witnessed(
     unknown: Option<&str>,
     witness: SignInWitness,
 ) -> Finding {
-    let display = nika_types::access::HarnessRuntime::lookup(id).map_or(id, |rt| rt.display);
+    let runtime = nika_types::access::HarnessRuntime::lookup(id);
+    let display = runtime.map_or(id, |rt| rt.display);
+    // A sign-in file that cannot say whether its service still serves the account (gemini-cli):
+    // what was seen, what was not judged and what serves, never « ready » (#2165).
+    let unjudged = runtime.and_then(|rt| rt.sign_in_unjudged);
     if id == "codex" && product_present && version.is_none() {
         return Finding {
             level: Level::Warn,
@@ -1641,6 +1674,18 @@ fn harness_finding_witnessed(
                  speaker · `--access {id}`"
             ),
             fix: Some(format!("install: {package} (only required for agent:)")),
+        };
+    }
+    if let (Some((major, minor)), Some(true), Some(serves)) = (version, authenticated, unjudged) {
+        return Finding {
+            level: Level::Warn,
+            label: "runtime".to_owned(),
+            detail: format!(
+                "{id} — {display} · detected (v{major}.{minor}) · {} · whether its service \
+                 still serves that account is not judged · `--access {id}`",
+                witness.signed_in()
+            ),
+            fix: Some(serves.to_owned()),
         };
     }
     match (product_present, version, authenticated) {

@@ -38,6 +38,7 @@ pub mod front_door;
 pub mod fruit;
 mod item_pages;
 pub mod model_scope;
+pub mod picture;
 pub mod project_render;
 pub mod render;
 /// Passive repair-ledger presentation, without applying or judging repairs.

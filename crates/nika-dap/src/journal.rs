@@ -25,7 +25,7 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-use nika_event::Event;
+use nika_event::{Event, EventKind};
 use nika_runtime::EventSink;
 use nika_types::id::{EventId, ExecutionId, TraceId};
 use nika_types::timestamp::Timestamp;
@@ -236,6 +236,56 @@ pub struct TraceFileSink {
     /// one that did not keeps the file, and the kernel releases the lock —
     /// the reader says `dead`.
     saw_terminal: bool,
+    /// Who needs to know that the journal holds what it was given.
+    watch: Option<JournalWatch>,
+}
+
+/// What a run held to a standing consent record asks of its journal (spec 10, standing consent
+/// (i)): a gate passes on a record only while the journal is open and every frame landed, and a
+/// reuse that does not land stops the run.
+#[derive(Clone)]
+pub struct JournalWatch {
+    health: std::sync::Arc<JournalHealth>,
+    stop: nika_types::cancel::CancelCtx,
+}
+
+/// What a watched journal says of itself.
+#[derive(Debug, Default)]
+pub struct JournalHealth {
+    holds: std::sync::atomic::AtomicBool,
+    lost: std::sync::atomic::AtomicBool,
+}
+
+impl JournalHealth {
+    /// Whether the journal is open and holds every frame it was given.
+    #[must_use]
+    pub fn holds(&self) -> bool {
+        self.holds.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Whether it lost the frame that attests a reuse, which stopped the run.
+    #[must_use]
+    pub fn lost_a_reuse(&self) -> bool {
+        self.lost.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+impl JournalWatch {
+    /// Keep `health` current after each frame, and cancel `stop` when the frame that attests a
+    /// reuse does not land.
+    #[must_use]
+    pub fn new(health: std::sync::Arc<JournalHealth>, stop: nika_types::cancel::CancelCtx) -> Self {
+        Self { health, stop }
+    }
+
+    fn after(&self, kind: EventKind, landed: bool) {
+        let set = std::sync::atomic::Ordering::Release;
+        self.health.holds.store(landed, set);
+        if !landed && kind == EventKind::ConsentReused {
+            self.health.lost.store(true, set);
+            self.stop.cancel();
+        }
+    }
 }
 
 impl TraceFileSink {
@@ -253,7 +303,15 @@ impl TraceFileSink {
             written_bytes: 0,
             lease: None,
             saw_terminal: false,
+            watch: None,
         }
+    }
+
+    /// Tell `watch` after each frame whether the journal holds it.
+    #[must_use]
+    pub fn watched(mut self, watch: Option<JournalWatch>) -> Self {
+        self.watch = watch;
+        self
     }
 
     /// A permanently-silent journal (`emit` = no-op · zero fs effects) —
@@ -272,6 +330,7 @@ impl TraceFileSink {
             written_bytes: 0,
             lease: None,
             saw_terminal: false,
+            watch: None,
         }
     }
 
@@ -603,7 +662,18 @@ impl TraceFileSink {
 }
 
 impl EventSink for TraceFileSink {
-    fn emit(&mut self, mut event: Event) {
+    fn emit(&mut self, event: Event) {
+        let kind = event.kind;
+        self.write_event(event);
+        if let Some(watch) = &self.watch {
+            let landed = self.error.is_none() && matches!(self.lane, Lane::Open(_));
+            watch.after(kind, landed);
+        }
+    }
+}
+
+impl TraceFileSink {
+    fn write_event(&mut self, mut event: Event) {
         if let Some(execution) = self.execution {
             event.execution = Some(execution);
         }
@@ -842,9 +912,45 @@ mod tests {
 
     use super::*;
     use nika_display::demo;
+    use nika_types::cancel::CancelCtx;
     use nika_types::id::{ExecutionId, RunId};
     use std::cell::RefCell;
     use std::rc::Rc;
+
+    /// A watched journal says after each frame whether it holds it; the frame that attests a
+    /// reuse stops the run when it does not land, and no other frame does.
+    #[test]
+    fn a_watched_journal_stops_the_run_whose_reuse_it_loses() {
+        use std::sync::Arc;
+        let frame = |kind| {
+            Event::new(
+                nika_types::id::EventId::new(uuid::Uuid::nil()),
+                Timestamp::from_unix_ms(1),
+                kind,
+            )
+        };
+        let dir = std::env::temp_dir().join(format!("nika-watch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let watched = |at: &std::path::Path| {
+            let (health, stop) = (Arc::new(JournalHealth::default()), CancelCtx::new());
+            let watch = JournalWatch::new(Arc::clone(&health), stop.clone());
+            (TraceFileSink::new(at).watched(Some(watch)), health, stop)
+        };
+        let (mut sink, health, stop) = watched(&dir.join("open"));
+        assert!(!health.holds(), "not open yet");
+        sink.emit(frame(EventKind::WorkflowStarted));
+        sink.emit(frame(EventKind::ConsentReused));
+        assert!(health.holds() && !health.lost_a_reuse() && !stop.is_cancelled());
+
+        // A file stands where the journal's folder should be: nothing opens.
+        std::fs::write(dir.join("taken"), b"x").expect("a file");
+        let (mut sink, health, stop) = watched(&dir.join("taken"));
+        sink.emit(frame(EventKind::WorkflowStarted));
+        assert!(!health.holds() && !health.lost_a_reuse() && !stop.is_cancelled());
+        sink.emit(frame(EventKind::ConsentReused));
+        assert!(health.lost_a_reuse() && stop.is_cancelled());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     struct BrokenWriter;
 

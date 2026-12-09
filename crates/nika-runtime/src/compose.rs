@@ -438,6 +438,13 @@ fn image_keys_from_env() -> ImageKeys {
     keys
 }
 
+/// The address of each local media server a run may call, as the composition reads it: part
+/// of the world a standing consent record binds (spec 10, standing consent (b)).
+#[must_use]
+pub fn media_endpoints() -> [(&'static str, Option<String>); 2] {
+    ["NIKA_IMAGE_LOCAL_URL", "NIKA_TTS_LOCAL_URL"].map(|name| (name, env_lookup(name)))
+}
+
 /// The TTS plane's composition-root env resolution — the exact sibling of
 /// [`image_keys_from_env`] (same sanctioned boundary · same laddering).
 fn tts_keys_from_env() -> TtsKeys {

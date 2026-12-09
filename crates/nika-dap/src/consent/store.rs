@@ -12,7 +12,7 @@ use nika_fs::OwnedDir;
 use nika_runtime::guard_ledger::{GuardFolder, GuardHome, LedgerError};
 use serde::{Deserialize, Serialize};
 
-use super::record::{RECORD_FORMAT, StandingRecord};
+use super::record::{CLOCK_SKEW_MS, RECORD_FORMAT, StandingRecord};
 
 /// The project folder that holds the project's copies.
 const PROJECT_FOLDER: [&str; 2] = [".nika", "standing-consents"];
@@ -26,6 +26,9 @@ const COPY_CAP: u64 = 256 * 1024;
 struct OperatorCopy {
     records: Vec<StandingRecord>,
     revoked: Vec<String>,
+    /// The latest time a grant or a run held to a record read on the clock.
+    #[serde(default)]
+    seen_ms: u64,
 }
 
 /// Why the stores cannot be used.
@@ -76,6 +79,8 @@ pub enum Standing {
     Revoked,
     /// Its expiry has passed.
     Expired,
+    /// It was granted later than the clock says it is.
+    AheadOfClock,
     /// The project's copy is missing or differs from the operator's.
     CopiesDiffer,
     /// A format this engine does not read: it never applies.
@@ -181,8 +186,12 @@ impl StandingStores {
         }
         self.write_project_copy(&id, &record)?;
         let granted_at = record.granted_at_ms;
+        // What had expired at the latest time read stays expired, even when the clock went back;
+        // the person granting reads the new card's dates, so the clock is believed from here.
+        let latest = copy.seen_ms.max(granted_at);
+        let expired = prune(&mut copy, latest);
+        copy.seen_ms = granted_at;
         copy.records.push(record);
-        let expired = prune(&mut copy, granted_at);
         self.guard.write_standing(&copy)?;
         // A leftover copy carries no authority: its removal is best-effort.
         for id in expired {
@@ -208,6 +217,25 @@ impl StandingStores {
         Ok(true)
     }
 
+    /// Whether the clock may be believed at `now_ms`: it never went back past a time a grant or
+    /// a run already read. The latest time read is kept, so a clock set back revives nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] when the operator's copy cannot be read or written.
+    pub fn clock_holds(&self, now_ms: u64) -> Result<bool, StoreError> {
+        let _lock = self.guard.lock()?;
+        let mut copy = self.operator_copy()?;
+        if now_ms.saturating_add(CLOCK_SKEW_MS) < copy.seen_ms {
+            return Ok(false);
+        }
+        if now_ms > copy.seen_ms {
+            copy.seen_ms = now_ms;
+            self.guard.write_standing(&copy)?;
+        }
+        Ok(true)
+    }
+
     /// Every record the operator's copy holds, with its digest and where it stands at `now_ms`.
     ///
     /// # Errors
@@ -224,6 +252,8 @@ impl StandingStores {
                 Standing::Revoked
             } else if record.expired(now_ms) {
                 Standing::Expired
+            } else if record.ahead_of(now_ms) {
+                Standing::AheadOfClock
             } else if self.project_copy(&id)?.as_ref() != Some(&record) {
                 Standing::CopiesDiffer
             } else {

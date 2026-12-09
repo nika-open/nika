@@ -313,6 +313,38 @@ metadata. Resolution order: `--color=never|always` → `NO_COLOR` → TTY
 detect → `TERM=dumb`. Glyphs survive colour loss; meaning never lives in
 colour alone (a11y).
 
+### 3.4b Pictures (#2164)
+
+On a terminal that draws images, the rich TTY card of a green run is followed, once the run is
+sealed, by a strip of thumbnails of the images the run and the runs it called saved, read after
+the seal. A `choice` question whose choices name such images draws them, numbered as it lists
+them, before the typed-ahead input is drained and the question asked; a question among plain
+words reads nothing.
+
+What is read: the fruit fold (`nika:write`, the image builtins' outputs, an `agent:` task's saved
+images) of the run itself (from its fold in hand, so a journal past the cap still shows its
+files), then of each child journal it cites (`nika_dap::store::cited_children`: a call's
+`child` row, a fan-out item's `child`) whose run succeeded, from the same folder, breadth first,
+at most 32 journals and 3 levels deep. An earlier failed attempt's journal is cited too and is
+skipped by its verdict, with the runs it called. Each journal is read as the
+file itself, a regular file (`O_NOFOLLOW | O_NONBLOCK`, the handle checked), at most 8 MiB, the
+whole tree at most 32 MiB, its spilled values never loaded; no journal the run does not cite is
+read. Each image is a name ending in `.png`, `.jpg`, `.jpeg` or `.webp`, read the same way, at most
+6 MiB, at most 4 pictures and 16 MiB a strip counted on every read, and drawn only when its header
+reads as an image the protocol takes, of at most 40 million pixels. A seat's reported path is
+never read; what is drawn is what is at the named path when it is read.
+
+The CLI door picks the protocol from the terminal's own variables, `TERM` before `TERM_PROGRAM`:
+the kitty graphics protocol for kitty and Ghostty (PNG only), the `iTerm2` inline images for
+`iTerm2` and `WezTerm` (PNG, JPEG, WebP). `NIKA_IMAGES=off` turns it off, and
+`NIKA_IMAGES=kitty|iterm2` names the protocol of a terminal those variables do not tell, ssh
+included. Nothing is drawn off the rich surface (`--quiet`, `--no-progress`, `--plain`, a pipe),
+under `TERM=dumb` or `--ascii`, behind tmux, screen or zellij, over ssh, under an agent host, or
+in a `nika try` rehearsal. Each picture is drawn between `ESC 7` and `ESC 8` and its label placed
+at its own column. A write that fails is closed with `ESC \`, retried for at most a second while
+the terminal is not ready, and never panics. The terminal is not queried: the door reads its
+variables.
+
 ### 3.5 Reduced surfaces
 
 | Mode | Trigger | Renders |

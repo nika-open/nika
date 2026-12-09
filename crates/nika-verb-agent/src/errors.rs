@@ -325,17 +325,15 @@ pub enum VerbAgentError {
         spend: Box<SpendOnFailure>,
     },
 
-    /// Under a cost cap, the model asked for an `mcp:` call that reads unpriced
+    /// Under a cost cap, the model asked for an `mcp:` call whose price is not usable
     /// (NIKA-473 · wire `NIKA-AGENT-008` · spec 02 §The cost of an MCP call): the
     /// cap cannot bound it, so the loop fails before any call of that turn is
     /// sent. A `budget_error`, as an exhausted turn or token budget is, never fed
     /// back to the model; the last assistant text rides `partial_output`.
     #[error(
-        "agent's call to `{tool}` was refused before its request: it reads unpriced (the \
-         engine neither runs its server local, jailed with no network grant, nor holds a \
-         price for it), so the cost cap cannot bound it — narrow the agent's tools: to mcp: \
-         tools the engine prices, has declared free or runs local, run with no cap, or \
-         recover the partial output through on_error:"
+        "agent's call to `{tool}` was refused before its request: the price given for it is \
+         not usable, so the cost cap cannot bound it — drop the tool from the agent's tools:, \
+         run with no cap, or recover the partial output through on_error:"
     )]
     #[diagnostic(code(nika::verb::agent_mcp_cost_cap))]
     McpCostCapped {
@@ -1010,11 +1008,11 @@ mod tests {
         );
     }
 
-    /// Spec 02 §The cost of an MCP call: an unpriced `mcp:` call a cap refused is
+    /// Spec 02 §The cost of an MCP call: an `mcp:` call a cap refused is
     /// `NIKA-AGENT-008` on the wire (473 inside), a verdict, its message naming the
     /// tool and the remedy, the last assistant text at `partial_output`.
     #[test]
-    fn an_unpriced_mcp_call_under_a_cap_is_agent_008_with_its_partial_output() {
+    fn an_mcp_call_a_cap_refused_is_agent_008_with_its_partial_output() {
         let err = VerbAgentError::McpCostCapped {
             tool: "mcp:remote/search".to_owned(),
             partial_output: "Let me look that up.".to_owned(),
@@ -1025,8 +1023,14 @@ mod tests {
         assert!(!err.is_transient(), "the same call meets the same cap");
         let message = err.to_string();
         assert!(message.contains("`mcp:remote/search`"), "{message}");
-        assert!(message.contains("reads unpriced"), "{message}");
-        assert!(message.contains("narrow the agent's tools:"), "{message}");
+        assert!(
+            message.contains("price given for it is not usable"),
+            "{message}"
+        );
+        assert!(
+            message.contains("drop the tool from the agent's tools:"),
+            "{message}"
+        );
         assert!(message.contains("on_error:"), "{message}");
         assert_eq!(
             VerbAgentError::details_of(&err),

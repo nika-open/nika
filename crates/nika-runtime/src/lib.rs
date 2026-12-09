@@ -1354,8 +1354,8 @@ where
             ),
             self.access_plan.is_none() && self.harness_seat_id.is_some(),
         )?;
-        // Spec 02 §The cost of an MCP call: under a cap, a literal `mcp:` call the
-        // plane reads unpriced refuses the run here too, before the prologue.
+        // Spec 02 §The cost of an MCP call: under a cap, a literal `mcp:` call whose
+        // price cannot hold refuses the run here too, before the prologue.
         if let Some(err) =
             admit::unpriced_mcp_cap_refusal(wf, self.config.max_cost_usd, &settled, &|tool| {
                 self.invoke.mcp_reading(tool)

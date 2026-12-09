@@ -104,8 +104,8 @@ plane (`McpPlane::with_readings`) and answers `McpReading`: `Local`,
 `Priced`, `DeclaredFree`, `Unpriced`, or `Unread` with an `McpUnread` saying
 why the server could not be read (no plane, a plane with no readings, a
 server the registry does not name, a registry or lockfile that could not be
-read). A cap refuses every reading but `Local` and a price its reading holds
-(`refused_under_a_cap`); a price that is not finite and above zero for
+read). A cap refuses a price its reading cannot hold, and no other reading
+until MCP prices ship (`refused_under_a_cap`); a price that is not finite and above zero for
 `Priced`, or not zero for `DeclaredFree`, reads unpriced.
 `VerbInvokeError::never_sent` tells a call that certainly reached no tool
 (an unresolved id, a refusal its tool judged before writing the request

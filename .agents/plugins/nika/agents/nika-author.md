@@ -48,7 +48,8 @@ The gate rule, in short: at most one gate, where `nika check` requires one,
 before a send or before an effect that cannot be undone, and never for
 cost. Its grounds are in `references/job-anatomy.md` under « Approve once,
 then let it run », where that file is installed. Say when a scheduled job
-keeps a gate, since it then pauses at every fire.
+keeps a gate, since it then pauses at every fire unless the person kept
+their yes.
 
 ## Build by phase
 

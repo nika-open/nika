@@ -49,7 +49,7 @@ pub(crate) fn scan_unknown_entries(
             let advice = format!(
                 "MCP server `{server}` binds catalog entry `{}` for its price, and the engine's \
                  catalog holds no such entry: a call to it reads unpriced unless the engine runs \
-                 it local, and a cost cap refuses such a call (NIKA-1709). Bind it to an entry \
+                 it local, and a cost cap does not count such a call. Bind it to an entry \
                  `nika catalog --mcp` lists, or remove its `catalog`",
                 id.escape_debug()
             );
@@ -100,7 +100,7 @@ mod tests {
     fn a_stdio_server_bound_to_an_unknown_entry_is_advised_once_per_task() {
         let words = "MCP server `local` binds catalog entry `no-such-entry` for its price, and the \
                      engine's catalog holds no such entry: a call to it reads unpriced unless the \
-                     engine runs it local, and a cost cap refuses such a call (NIKA-1709). Bind \
+                     engine runs it local, and a cost cap does not count such a call. Bind \
                      it to an entry `nika catalog --mcp` lists, or remove its `catalog`";
         let hint = |task: &str| ("mcp-catalog".to_owned(), task.to_owned(), words.to_owned());
         assert_eq!(

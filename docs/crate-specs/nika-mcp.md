@@ -287,8 +287,8 @@ unread (unreadable).
   started only when the run opened a session; a session a call still holds is waited for at most 3
   s, then left to that call; a plane dropped with sessions left hands them to a blocking thread of
   the executor. `connect_verified`, which pins on first contact, refuses a remote server: only `nika
-  mcp approve` pins one. Under a cost cap a remote call reads unpriced: a literal call refuses the
-  run before any task (`NIKA-1709`), any other call is refused before its request (`NIKA-1704`).
+  mcp approve` pins one. Under a cost cap a remote call no price is held for is sent
+  and counts outside the total, until MCP prices ship.
 - **Check** · `nika-check` reads each entry's `url`. A call that reaches a remote server (an
   `invoke:` of one of its tools, an `agent:` whose whitelist may admit one) is a
   `permits.net.http` effect on its host, judged as a literal fetch to that host is

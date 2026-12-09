@@ -2,10 +2,8 @@ name: Layer discipline
 
 # Two hygiene vectors decide whether a crate may depend on another crate
 # (21, check-layering) and whether a layer may pull a third-party crate at
-# all (33, check-layer-deps). Until this job existed both ran only in the
-# nightly dashboard, which opens an issue the morning after: a pull request
-# from a fork, or from anyone who never installed the pre-push hook, met no
-# layer check at all and could merge an upward edge green (NIK-588).
+# all (33, check-layer-deps). Both run here on every pull request that touches
+# a manifest, and in the nightly dashboard.
 #
 # Both scripts read [workspace.metadata.diamond] from the root Cargo.toml, so
 # a crate that adds an edge must touch a manifest: the paths filter follows

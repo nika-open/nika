@@ -548,7 +548,9 @@ silent).
   dispatch, and its commit counts that
   reading; a leaf with several unpriced reasons names the first a USD cap
   meters (`UnpricedReason::named`). Under a cap
-  a call that reads unpriced is refused three times over: a literal
+  a call no price is known for is admitted and counted outside the total
+  (0.127.0, until MCP prices ship), and a call whose price its reading
+  cannot hold is refused three times over: a literal
   `invoke:` at the run door before any task
   (`admit::unpriced_mcp_cap_refusal` · NIKA-1709), any call before its
   request (`Runtime::cost_hold` · NIKA-1704), and an `agent:` turn that

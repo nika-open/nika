@@ -3,15 +3,15 @@
 
 //! Spec 02 §The cost of an MCP call, as a cost cap meets it. Each `mcp:` call
 //! takes the reading the MCP plane gives it ([`McpReading`]: local, priced,
-//! declared free or unpriced), and a cap refuses every call but a local one
-//! and one whose price its reading holds, since it cannot bound it: a literal
+//! declared free or unpriced), and a cap refuses the call whose price its
+//! reading cannot hold ([`McpReading::refused_under_a_cap`]): a literal
 //! `invoke:` refuses the run before any task ([`unpriced_mcp_cap_refusal`] ·
 //! NIKA-1709, zero events, zero spend), and a call the run door did not judge
 //! (a child run's, an embedder's) is refused before its request
-//! ([`mcp_dispatch_refusal`] · NIKA-1704, nothing sent). A local and a
-//! declared free call are admitted, a local one counted unpriced; a priced one
-//! is admitted and counted at its price. The `agent:` loop's own refusal is
-//! `NIKA-AGENT-008` (its verb).
+//! ([`mcp_dispatch_refusal`] · NIKA-1704, nothing sent). A local call and a
+//! call no price is known for are admitted and counted unpriced; a declared
+//! free and a priced one are admitted and counted at their price. The `agent:`
+//! loop's own refusal is `NIKA-AGENT-008` (its verb).
 
 use std::collections::BTreeSet;
 
@@ -28,6 +28,10 @@ use crate::errors::RuntimeError;
 /// or lockfile that could not be read each name their own remedy.
 fn unpriced_words(reading: &McpReading) -> (&'static str, &'static str) {
     match reading {
+        McpReading::Priced(_) | McpReading::DeclaredFree(_) => (
+            "the price given for this call is not usable",
+            "Correct the price, or run without a cost cap",
+        ),
         McpReading::Unread(McpUnread::NoPlane) => (
             "this run has no MCP plane to read its server (a child workflow's run, or an \
              embedder that installed none)",
@@ -63,7 +67,7 @@ fn unpriced_words(reading: &McpReading) -> (&'static str, &'static str) {
 }
 
 /// Under a cost cap (`budget` · `None`: no cap), the literal `mcp:` calls of
-/// `wf` that read unpriced (`reading`: the plane's reading of a tool, `None`
+/// `wf` the cap refuses (`reading`: the plane's reading of a tool, `None`
 /// for a tool that is not an `mcp:` one) refuse the run before any task, one
 /// line per call with why and its remedy. The tasks in `settled` (a resumed
 /// journal's successes) run nothing and are not judged.
@@ -103,7 +107,7 @@ pub(crate) fn unpriced_mcp_cap_refusal(
 
 /// The same law before one `mcp:` call's request (`reading`: `None` for any
 /// other tool), under the cap that leaves `left` now (`None`: no cap): the
-/// refusal's words when the call reads unpriced.
+/// refusal's words when the cap refuses the call.
 pub(crate) fn mcp_dispatch_refusal(
     tool: &str,
     reading: Option<&McpReading>,
@@ -133,27 +137,37 @@ mod tests {
 
     const TWO_SERVERS: &str = "nika: w\npermits:\n  tools: [\"mcp:remote/t\", \"mcp:jailed/t\"]\ntasks:\n  far:\n    invoke: { tool: \"mcp:remote/t\" }\n  near:\n    invoke: { tool: \"mcp:jailed/t\" }\n  data:\n    invoke: { tool: \"nika:jq\", args: { input: 1, expression: \".\" } }\n";
 
+    /// A price its reading cannot hold: the one reading a cap refuses.
+    fn unsound() -> McpReading {
+        McpReading::Priced(nika_verb_invoke::McpPrice::new(
+            -1.0,
+            "https://example.test",
+            "2026-12-04",
+        ))
+    }
+
     /// The plane of the fixtures: `jailed` runs local, every other server
-    /// reads unpriced.
+    /// carries a price its reading cannot hold.
     fn plane(tool: &str) -> Option<McpReading> {
         tool.starts_with("mcp:").then(|| {
             if tool.starts_with("mcp:jailed/") {
                 McpReading::Local
             } else {
-                McpReading::Unpriced
+                unsound()
             }
         })
     }
 
-    /// Under a cap the run door refuses a literal `mcp:` call that reads
-    /// unpriced, naming its task and tool, and only that one; with no cap, or
-    /// once a resumed journal settled the task, nothing is refused.
+    /// Under a cap the run door refuses a literal `mcp:` call whose price its
+    /// reading cannot hold, naming its task and tool, and only that one; with
+    /// no cap, or once a resumed journal settled the task, nothing is refused.
+    /// A call no price is known for is admitted, whatever the cap.
     #[test]
-    fn a_literal_unpriced_mcp_call_refuses_the_run_under_a_cap() {
+    fn a_literal_call_with_an_unsound_price_refuses_the_run_under_a_cap() {
         let wf = workflow(TWO_SERVERS);
         let none = BTreeSet::new();
         let refusal = unpriced_mcp_cap_refusal(&wf, Some(1.0), &none, &plane)
-            .expect("an unpriced call under a cap refuses");
+            .expect("an unsound price under a cap refuses");
         let RuntimeError::BudgetFloor { message } = &refusal else {
             panic!("the budget refusal (NIKA-1709), not {refusal:?}");
         };
@@ -163,50 +177,62 @@ mod tests {
             "a local call is admitted: {message}"
         );
         assert!(message.contains("$1.000000"), "{message}");
-        assert!(message.contains("`network` grant"), "the remedy: {message}");
+        assert!(
+            message.contains("Correct the price"),
+            "the remedy: {message}"
+        );
         assert!(unpriced_mcp_cap_refusal(&wf, None, &none, &plane).is_none());
         let settled = BTreeSet::from(["far".to_owned()]);
         assert!(unpriced_mcp_cap_refusal(&wf, Some(1.0), &settled, &plane).is_none());
-        // A plane that reads every server local or priced admits the run.
-        let local = |tool: &str| tool.starts_with("mcp:").then_some(McpReading::Local);
-        assert!(unpriced_mcp_cap_refusal(&wf, Some(0.0), &none, &local).is_none());
+        for known in [
+            McpReading::Local,
+            McpReading::Unpriced,
+            McpReading::UnpricedRemote,
+            McpReading::Unread(McpUnread::NoPlane),
+        ] {
+            let read = |tool: &str| tool.starts_with("mcp:").then(|| known.clone());
+            assert!(
+                unpriced_mcp_cap_refusal(&wf, Some(0.0), &none, &read).is_none(),
+                "{known:?}"
+            );
+        }
     }
 
-    /// At dispatch, an unpriced `mcp:` call under a cap is refused with what
-    /// the cap leaves; a local, priced or declared free call, any other tool
-    /// and a run with no cap pass.
+    /// At dispatch, an `mcp:` call whose price its reading cannot hold is
+    /// refused under a cap with what the cap leaves; every other reading, any
+    /// other tool and a run with no cap pass.
     #[test]
-    fn an_unpriced_mcp_call_is_refused_before_its_request_under_a_cap() {
-        let why = mcp_dispatch_refusal("mcp:remote/t", Some(&McpReading::Unpriced), Some(0.25))
-            .expect("refused");
-        assert!(why.contains("`mcp:remote/t` reads unpriced"), "{why}");
-        assert!(why.contains("$0.250000 left"), "{why}");
-        assert!(why.contains("Nothing was sent"), "{why}");
+    fn an_unsound_price_is_refused_before_its_request_under_a_cap() {
+        let why =
+            mcp_dispatch_refusal("mcp:remote/t", Some(&unsound()), Some(0.25)).expect("refused");
+        assert_eq!(
+            why,
+            "refused before the MCP request: `mcp:remote/t` reads unpriced (the price given for \
+             this call is not usable), so --max-cost-usd ($0.250000 left) cannot bound its \
+             spend. Correct the price, or run without a cost cap. Nothing was sent."
+        );
         let price =
             |usd| nika_verb_invoke::McpPrice::new(usd, "https://example.test", "2026-12-04");
         for reading in [
             McpReading::Local,
             McpReading::DeclaredFree(price(0.0)),
             McpReading::Priced(price(0.1)),
+            McpReading::Unpriced,
+            McpReading::UnpricedRemote,
+            McpReading::Unread(McpUnread::Unreadable),
         ] {
-            assert!(mcp_dispatch_refusal("mcp:s/t", Some(&reading), Some(0.25)).is_none());
+            assert!(
+                mcp_dispatch_refusal("mcp:s/t", Some(&reading), Some(0.25)).is_none(),
+                "{reading:?}"
+            );
         }
         assert!(mcp_dispatch_refusal("nika:jq", None, Some(0.25)).is_none());
-        assert!(mcp_dispatch_refusal("mcp:remote/t", Some(&McpReading::Unpriced), None).is_none());
-        // A price its reading cannot hold is refused as unpriced.
-        assert!(
-            mcp_dispatch_refusal(
-                "mcp:s/t",
-                Some(&McpReading::Priced(price(-1.0))),
-                Some(0.25)
-            )
-            .is_some()
-        );
+        assert!(mcp_dispatch_refusal("mcp:remote/t", Some(&unsound()), None).is_none());
     }
 
-    /// A call the engine could not read is refused with why and its own
-    /// remedy, never the advice to run its server local; only a server it
-    /// read and could not price gets that advice.
+    /// A call the engine could not read has its own words and remedy, never
+    /// the advice to run its server local; only a server it read and could not
+    /// price gets that advice.
     #[test]
     fn an_unread_call_names_its_own_remedy() {
         let cases = [
@@ -224,44 +250,16 @@ mod tests {
             (McpUnread::Unreadable, "could not be read", "mcp_pins.json"),
         ];
         for (unread, why, remedy) in cases {
-            let words =
-                mcp_dispatch_refusal("mcp:s/t", Some(&McpReading::Unread(unread)), Some(1.0))
-                    .expect("an unread call is refused under a cap");
-            assert!(words.contains(why), "{unread:?}: {words}");
-            assert!(words.contains(remedy), "{unread:?}: {words}");
-            assert!(!words.contains("run it local"), "{unread:?}: {words}");
-            assert!(!words.contains("catalog entry"), "{unread:?}: {words}");
+            let words = unpriced_words(&McpReading::Unread(unread));
+            assert!(words.0.contains(why), "{unread:?}: {words:?}");
+            assert!(words.1.contains(remedy), "{unread:?}: {words:?}");
+            assert!(!words.1.contains("run it local"), "{unread:?}: {words:?}");
+            assert!(!words.1.contains("catalog entry"), "{unread:?}: {words:?}");
         }
-        let stdio = mcp_dispatch_refusal("mcp:s/t", Some(&McpReading::Unpriced), Some(1.0))
-            .expect("refused");
         assert_eq!(
-            stdio,
-            format!(
-                "refused before the MCP request: `mcp:s/t` reads unpriced ({STDIO_WHY}), so \
-                 --max-cost-usd ($1.000000 left) cannot bound its spend. {STDIO_REMEDY}. \
-                 Nothing was sent."
-            )
+            unpriced_words(&McpReading::Unpriced),
+            (STDIO_WHY, STDIO_REMEDY)
         );
-        let wf = workflow(TWO_SERVERS);
-        let unread = |tool: &str| {
-            tool.starts_with("mcp:")
-                .then_some(McpReading::Unread(McpUnread::NoPlane))
-        };
-        let refusal =
-            unpriced_mcp_cap_refusal(&wf, Some(1.0), &BTreeSet::new(), &unread).expect("refused");
-        let RuntimeError::BudgetFloor { message } = &refusal else {
-            panic!("the budget refusal (NIKA-1709), not {refusal:?}");
-        };
-        assert!(
-            message
-                .contains("task `far` (`mcp:remote/t`) reads unpriced: this run has no MCP plane"),
-            "{message}"
-        );
-        assert!(
-            message.contains("task `near` (`mcp:jailed/t`)"),
-            "{message}"
-        );
-        assert!(!message.contains("run it local"), "{message}");
     }
 
     /// Why a stdio server the engine read reads unpriced.
@@ -282,52 +280,15 @@ mod tests {
                                  URL and that prices this tool, or run without a cost cap";
 
     /// A remote server that reads unpriced is advised a catalog binding that
-    /// names its URL, never a local run, before its request and at the run
-    /// door alike; a stdio server keeps its own advice.
+    /// names its URL, never a local run.
     #[test]
     fn a_remote_server_is_advised_a_binding_never_a_local_run() {
-        let at_dispatch =
-            mcp_dispatch_refusal("mcp:hosted/t", Some(&McpReading::UnpricedRemote), Some(1.0))
-                .expect("an unpriced remote call is refused under a cap");
         assert_eq!(
-            at_dispatch,
-            format!(
-                "refused before the MCP request: `mcp:hosted/t` reads unpriced (its server is a \
-                 remote one, and the engine holds no price for the tool), so --max-cost-usd \
-                 ($1.000000 left) cannot bound its spend. {REMOTE_REMEDY}. Nothing was sent."
+            unpriced_words(&McpReading::UnpricedRemote),
+            (
+                "its server is a remote one, and the engine holds no price for the tool",
+                REMOTE_REMEDY
             )
-        );
-        let wf = workflow(TWO_SERVERS);
-        let remote = |tool: &str| {
-            tool.starts_with("mcp:").then(|| {
-                if tool.starts_with("mcp:remote/") {
-                    McpReading::UnpricedRemote
-                } else {
-                    McpReading::Unpriced
-                }
-            })
-        };
-        let refusal =
-            unpriced_mcp_cap_refusal(&wf, Some(1.0), &BTreeSet::new(), &remote).expect("refused");
-        let RuntimeError::BudgetFloor { message } = &refusal else {
-            panic!("the budget refusal (NIKA-1709), not {refusal:?}");
-        };
-        let far = (message.lines())
-            .find(|line| line.contains("task `far`"))
-            .expect("the remote task's line");
-        assert_eq!(
-            far,
-            format!(
-                "  task `far` (`mcp:remote/t`) reads unpriced: its server is a remote one, and \
-                 the engine holds no price for the tool. {REMOTE_REMEDY}."
-            )
-        );
-        let near = (message.lines())
-            .find(|line| line.contains("task `near`"))
-            .expect("the stdio task's line");
-        assert_eq!(
-            near,
-            format!("  task `near` (`mcp:jailed/t`) reads unpriced: {STDIO_WHY}. {STDIO_REMEDY}.")
         );
     }
 }

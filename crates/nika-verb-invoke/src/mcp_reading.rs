@@ -79,9 +79,8 @@ pub enum McpReading {
     /// local run.
     UnpricedRemote,
     /// The engine could not read its facts about the server ([`McpUnread`]
-    /// says why). Unpriced in every respect: no figure, refused under a cap,
-    /// counted outside the total. It only lets a refusal name the right
-    /// remedy.
+    /// says why). Unpriced in every respect: no figure, counted outside the
+    /// total. It only lets a refusal name the right remedy.
     Unread(McpUnread),
 }
 
@@ -153,12 +152,13 @@ impl McpReading {
         !failure.never_sent()
     }
 
-    /// Whether a cost cap refuses this call: every call but a local one and
-    /// one whose price its reading holds ([`Self::spend_usd`]), so a reading
-    /// added later is refused until it says otherwise.
+    /// Whether a cost cap refuses this call: one that carries a price its
+    /// reading cannot hold ([`Self::spend_usd`]). A call no price is known for
+    /// is admitted and counted outside the total, until the engine ships MCP
+    /// prices (ADR-159 §6).
     #[must_use]
     pub fn refused_under_a_cap(&self) -> bool {
-        !(self.is_local() || self.spend_usd().is_some())
+        matches!(self, Self::Priced(_) | Self::DeclaredFree(_)) && self.spend_usd().is_none()
     }
 
     /// The reading's name in the spec's words; a price its reading cannot
@@ -215,8 +215,8 @@ mod tests {
         }
     }
 
-    /// Only a priced or a declared free call has a figure; a cap refuses an
-    /// unpriced call alone; local compute names itself.
+    /// Only a priced or a declared free call has a figure; a cap refuses
+    /// neither, nor an unpriced call; local compute names itself.
     #[test]
     fn each_reading_spends_and_meets_a_cap_as_the_spec_says() {
         let cases = [
@@ -235,12 +235,12 @@ mod tests {
                 false,
                 "declared free",
             ),
-            (McpReading::Unpriced, None, true, false, "unpriced"),
-            (McpReading::UnpricedRemote, None, true, false, "unpriced"),
+            (McpReading::Unpriced, None, false, false, "unpriced"),
+            (McpReading::UnpricedRemote, None, false, false, "unpriced"),
             (
                 McpReading::Unread(McpUnread::Unreadable),
                 None,
-                true,
+                false,
                 false,
                 "unpriced",
             ),

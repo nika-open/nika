@@ -379,7 +379,8 @@ impl RunLedger {
 /// it returned (a `fail_fast` sibling · a `timeout:`), it debits the known
 /// cost of every tool call the dispatch received, once: a billed media
 /// builtin's own figure ([`nika_verb_invoke::reported_spend`]) or the part
-/// a failed call had already billed. A returned dispatch carries that
+/// a failed call had already billed. Each `mcp:` call that may have reached
+/// its server counts one unpriced call. A returned dispatch carries that
 /// spend in its own outcome and disarms it.
 pub(crate) struct UnreturnedSpend<'l> {
     armed: Option<(
@@ -410,10 +411,16 @@ impl<'l> UnreturnedSpend<'l> {
 
 impl Drop for UnreturnedSpend<'_> {
     fn drop(&mut self) {
-        if let Some((ledger, receipts, source)) = self.armed.take()
-            && let Some(cost) = receipts.reported_cost_usd()
-        {
+        let Some((ledger, receipts, source)) = self.armed.take() else {
+            return;
+        };
+        if let Some(cost) = receipts.reported_cost_usd() {
             ledger.debit(source.as_deref(), Some(cost), false);
+        }
+        for call in receipts.snapshot() {
+            if call.outcome != nika_kernel::runtime::tool_executor::StopOutcome::NotSent {
+                ledger.debit(None, None, true);
+            }
         }
     }
 }

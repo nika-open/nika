@@ -77,8 +77,8 @@ and showing a plan with `nika run <file> --dry-run` never wait for them.
    own initiative, and permission to run is not an answer.
    The gate rule is stated once, in the `nika-authoring` skill's
    `references/job-anatomy.md` under « Approve once, then let it run ». A
-   scheduled workflow that keeps a gate pauses at every fire on 0.125.0
-   (exit 4); say so, and offer to design the gate out where the risk
+   scheduled workflow that keeps a gate pauses at every fire (exit 4) unless
+   the person kept their yes, and a run you start still asks; say so, and offer to design the gate out where the risk
    allows.
 5. **Two files, not thirty.** A new project is a workflow and `nika.yaml`.
    Run the full `nika init` only when asked, and say how many files it

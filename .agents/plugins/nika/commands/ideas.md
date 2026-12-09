@@ -76,7 +76,8 @@ one, before a send (a delivery to a person or an outside destination; the
 model the user chose is not one) or before an effect that cannot be undone
 (a deletion, a deploy, a payment), and never for cost. Say for each idea
 whether it would keep a gate: a scheduled workflow that does pauses at
-every fire (exit 4) on 0.125.0.
+every fire (exit 4) unless the person kept their yes, as `job-anatomy.md`
+explains.
 
 **4 · Write nothing until they pick.** End with one question: which one to
 build, if any. On a pick, pass the idea's one-sentence description to

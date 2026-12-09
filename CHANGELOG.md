@@ -16,6 +16,1202 @@ section below at tag time (`bash scripts/release/changelog-assemble.sh --fold
 pull requests collided on 2026-08-24 with no source overlap between them, and
 `--check` refuses a hand-written bullet in this section.
 
+## [0.127.0](https://github.com/nika-open/nika/compare/v0.126.1..v0.127.0) - 2026-12-09
+
+With Nika 0.127.0, a workflow can call remote MCP servers, and a project connection keeps an API
+credential in the transport, never as a workflow value. An `agent:` task can run on Google
+Antigravity and save the images it draws, send reference images to an agent application, and on
+Claude Code use an image tool Nika serves. A person can keep the yes they typed at a gate with
+`nika consent grant`: later runs of the unchanged workflow pass that gate while it shows the same
+thing, and runs an agent host starts still ask.
+To upgrade, approve each MCP server once more (`nika mcp approve <server>`) and review the globs in
+`permits.tools`: a `*` stops at `/` and at the namespace colon, so `mcp:*` becomes `mcp:**`.
+A cost cap does not count an MCP call with no known price: `nika run` names these calls before it
+starts, and what the service bills comes on top.
+Nika's engine is under Apache-2.0 from this release on; versions already published stay under
+AGPL-3.0-or-later.
+
+### Added
+
+- **An Antigravity seat's images reach the task.** Antigravity sends no
+  image bytes on the session: measured on 1.5.22, it writes each image it
+  draws in a folder that holds that session's files alone
+  (`~/.gemini/antigravity-cli/brain/<session id>/`). For an `agent:` task
+  that declares `images:` on the seat, Nika now reads that folder once the
+  turns ran and before the session closes, never the answer's text: only
+  files new to the turn by name and by time, through real directories (a
+  symbolic link anywhere below the home refuses the read, so a `.gemini`
+  kept as a link fails closed), no subfolder, link or file with a second
+  link, and only a whole PNG, JPEG or WebP of at most 6 MiB, its bytes kept
+  as read. A turn that did not run reads nothing and keeps its own code.
+  Under `save:`, a session id that is not one plain path component fails
+  `NIKA-AGENT-007` before the prompt, as do a fifth image and turns that ran
+  and left no image, whose message now says why the folder gave none.
+  Without `save:`, every image the session delivered is listed; a folder
+  read keeps four and counts the rest as not examined. Each attempt whose
+  session opened journals one `agent_image_folder_read` frame (its state,
+  counts and first 16 skipped entries, never a path, the session id or the
+  home), and an image read from the folder has `source: seat_session_folder`
+  on its `agent_image_observed` frame. The seat draws JPEG and the bytes are
+  never converted, so declare `.jpg` on this seat: a save under another
+  extension fails `NIKA-INFER-006` before any write. On Codex, the shared
+  folder of generated images is still never opened. Measured on 1.5.23:
+  image generation has a quota of its own that `agy usage` does not show,
+  reset at the five-hour window's boundary; a draw it refuses fails the task
+  with Antigravity's own message, and nothing is written. The seat reports
+  the cached context it reads as input tokens, so the guide's example gives
+  a draw a `max_tokens_total` of 200,000.
+- **A workflow can run an Antigravity custom agent.** `run.access.profile:
+  draw` names a profile the agent application itself defines. On the
+  Antigravity seat, Nika starts its ACP server as `agy acp --agent draw`, so
+  the whole session runs that agent instead of the default one when
+  Antigravity finds a definition whose `name:` is `draw`. Measured on
+  Antigravity 1.5.23, a one-line prompt took about 600 input tokens under a
+  custom agent and about 23,000 under the default agent. The name is a
+  kebab-case literal. With `protocol` omitted it selects `acp`, and beside
+  `protocol: api` it is refused at check. Any route other than Antigravity
+  refuses a declared profile before the first task (`NIKA-1800`), and so does
+  an `infer:` task beside a profile, whose one-shot runs none. The API loop
+  and a direct one-shot refuse it before any request: Nika never drops the
+  name. A profile is configuration, never a permission: `permits:` and
+  `tools:` bound the session exactly as before. The task's `access_selection`
+  record keeps the name requested and the name sent under `profile`, and never
+  claims it was applied, because the session reports no agent. Antigravity
+  (1.5.23 and 1.5.24) does not refuse an unknown name: with no definition
+  whose header says `name: draw`, it runs the default agent without an error,
+  so check the run's input-token count if in doubt. The profile is part of a
+  task's identity: a resume under another profile runs the task again.
+- **`nika doctor --seats` lists what each signed-in agent seat offers.** It
+  opens one session per detected, signed-in seat and ends it before any
+  prompt, so no turn is spent, though the application may keep the empty
+  session in its history. Each row names the seat's adapter, its models with
+  the current one marked, and the efforts and service tiers of that model;
+  every list is bounded (`+N more`), and every control or invisible character
+  of adapter text, variation selectors included, becomes U+FFFD
+  (`nika_kernel_ai::text::shown`). `nika doctor --seats antigravity` reads one
+  seat, and exits 3 when that seat is unknown, not ready or its session fails;
+  without a name, a seat that does not answer is a warning row. `--json`
+  prints the `nika/seat-offers@1` document, with each failed seat's `error`
+  code and reason, or one `error` object when the command refuses. `--seats`
+  refuses beside `--ping` and `--verbose`, and a build without agent seats
+  refuses it.
+- **`nika check` says when a declared Antigravity profile has no
+  definition in the project.** `run.access.profile: <name>` starts
+  `agy acp --agent <name>`. Antigravity does not refuse a name it does not
+  define: it runs its default agent with no error, and only the
+  input-token count shows it. `nika check <file>` now adds an
+  `agent-profile` hint when no `.agents/agents/<file>.md` or
+  `.agents/agents/<folder>/agent.md` in the file's project has that
+  `name:` in its header. The hint lists the profile names the project does
+  define and says that the Antigravity home folder was not looked for. A
+  definitions folder the check cannot read is reported as unread. The
+  hint is advisory, and the run is unchanged.
+- **Each seat session an attempt opens is journaled.** On every harness
+  seat, an attempt of an `agent:` task now writes one
+  `agent_session_opened` frame per session it opens, when the application
+  answers the opening with the session's id and before the first prompt.
+  Its `harness_session` holds exactly two keys, `schema`
+  (`nika/harness-session@1`) and `session_id`: the id under the receive
+  bound of a tool call's id (256 bytes, a longer one cut and marked `…`),
+  each run secret in it masked by the same id rule. An attempt refused
+  before its session opened writes none. The frame names the session in
+  the application's own records; Nika opens none of them for it.
+- **An `agent:` task on a seat can send reference images with
+  `vision:`.** Each entry is `{ source: file, path: <path> }`, 1 to 8
+  of them. The engine reads each file inside `permits.fs.read`, one
+  `permit_checked` frame per read, before the session opens, and sends
+  the bytes unchanged as image content after the prompt's text, with
+  the session's first prompt only (a repair prompt does not send them
+  again). Each image sent writes one `agent_vision_sent` frame: its
+  digest, size, type and dimensions, and a path relative to the project
+  (the file name alone for a file outside it), never its bytes.
+  `nika check` judges the entries as reads (`NIKA-AUTH-006`,
+  `NIKA-SEC-004`), as part of what the task sends (`NIKA-SEC-006`), and
+  as the agent's own private read for `NIKA-SEC-009`.
+- **`NIKA-INFER-006` refuses what the route cannot carry, before any
+  prompt and never as transient:** `vision:` on the engine's own loop,
+  a `source: url` entry on a seat (Nika never fetches the image), a
+  file past 6 MiB or files past 8 MiB together (per item under
+  `for_each`), and bytes that are not PNG, JPEG, GIF or WebP whatever
+  the extension. A file past 6 MiB is refused by its size before its
+  bytes are read, and the read never takes more than 6 MiB and one
+  byte. `check` refuses the first two when the file declares its
+  route. A path outside `permits.fs.read` fails `NIKA-SEC-004` first;
+  for a path the grant admits, a symbolic link at any component on the
+  way to the file fails `NIKA-FILE-001` before any byte is read, and
+  only a regular file is read (a FIFO is refused, never waited on). A
+  seat whose application does not advertise image prompts refuses the
+  task at `initialize` with `NIKA-INFER-001`, and writes no
+  `agent_vision_sent` frame.
+- **Google Antigravity is a harness seat.** `run: { access: { via:
+  antigravity, protocol: acp } }` or `--access antigravity` runs an
+  `agent:` task on Antigravity through its own ACP server (`agy acp`), on
+  the application's own sign-in; `nika doctor` lists it as a ninth runtime.
+  Antigravity has no local command that states its sign-in, so Nika looks
+  only for the file its ACP server keeps once a sign-in method was used,
+  never opens it, and calls no service; a sign-in that expired is reported
+  by Antigravity when the session opens. Nika accepts Antigravity 1.5
+  through every 1.x release (measured on 1.5.22); an older
+  `agy` has no `acp` subcommand and is refused before any session. The seat
+  is reached by the pin alone: the model keeps its provider's name
+  (`gemini/<id>`), and a `gemini/…` model is never routed to it without
+  the pin, so the Gemini CLI seat and the API keep the routes they had.
+  Measured on 1.5.22: the model and the reasoning effort a file asks for
+  are selected on the session and confirmed by it. No mode is measured: Nika
+  selects none, judges only what Antigravity asks, and refuses a session
+  whose current mode approves on its own (`accept-edits`, `auto`). It is an
+  `agent:` seat only.
+  Antigravity does not report a turn it could not run: without a licence,
+  on an exhausted quota (429) and on an overloaded model (503) it ended the
+  turn as finished, with no error, after one message that is its own
+  notice. Nika reads that turn from its result, never from its text: on
+  this seat a turn that ends `end_turn` and counts no token did not run
+  (every measured turn that ran reported its counts), and the task fails
+  `NIKA-INFER-001` with the turn's text quoted, instead of returning the
+  notice as its output. Under a declared access its record holds `class:
+  turn_failed`, `category: unknown` and `retry_offered: false`, so a plain
+  `retry:` does not replay it and `retry.on_codes: [NIKA-INFER-001]` does.
+  Not measured: a turn that fails after it produced text or called a tool.
+  The `NIKA-1802` and `NIKA-1803` explanations name the seat.
+- **`nika doctor` tells the `infer:` route of the Codex seat.** The
+  seat's runtime row tells its ACP speaker, another program at another
+  version than the `codex exec` an `infer:` task rides, so a machine
+  could read `detected` there and have every `infer:` task on the seat
+  refused. Under that row, doctor now makes the attestation a run makes
+  before its prompt, with no request behind it: the route reads open on
+  the codex-cli minor it was read on, refused in the run's own words, or
+  not read. A seat detected by its ACP speaker alone is told the route
+  has no `codex` to ride. Nothing is sent to a model.
+- **A project file a refused run changed stays held.** When a run is
+  refused with `NIKA-1713` and a project file (`nika.yaml`) it guards
+  holds content at its terminal (created, rewritten, replaced or given
+  another hard link), `nika run` and `nika serve` record that file under
+  `~/.nika/guard/`. While it still holds that content, every run that
+  guards it is refused with `NIKA-1713` (cause `refused`) before any
+  event. Other content lifts the hold only in a plain file of its own:
+  while the file is a symbolic link or has another name, it stays held.
+  A removed file is not held. When the hold cannot be recorded, the
+  refusal says why. While the guard folder cannot be read, a run whose
+  project file holds content is refused, and the refusal names the
+  folder and what is wrong with it (`~/.nika` is not a folder). A
+  symbolic link at `~/.nika` is followed when it names its folder
+  directly; none below it is, nor one further on its way. `Runtime`
+  gains `with_guard_home`, the home its exec jail and its write grants
+  are judged against too; `ServiceExecutionDriver` reads `HOME` as it
+  is built, and its `with_guard_home` sets another home or none.
+- **An MCP server binds the catalog entry whose price its calls read.** A
+  `.nika/mcp_servers.json` entry, stdio or remote, takes an additive `catalog`
+  field naming an entry of the engine's MCP catalog by id or alias (ADR-159);
+  a value that is not a string refuses the registry (`NIKA-MCP-004`). A price
+  binds to that entry, never to the server's name. The binding is not pinned:
+  changing it refuses that server alone (`NIKA-MCP-006`) until `nika mcp
+  approve` records its entry again. A remote entry whose bound entry the
+  catalog does not hold, or whose remote URLs do not include its `url` in
+  normal form, is refused before any request (`NIKA-MCP-007`) by `nika check`,
+  `nika mcp approve` and the run alike, so a paid server never reads as a free
+  one; a stdio entry bound to an id the catalog does not hold gets an
+  `mcp-catalog` hint. A catalog price row now holds its rate in nano-USD per
+  call, a `declared_free` flag (a zero rate holds only with it), its `https`
+  source, the date it was read and, optionally, the one remote URL it holds
+  for; a row that breaks these rules is never read as a price. The engine
+  ships no MCP price yet, so a bound server reads unpriced too. New public
+  items: `McpServerConfig::{catalog, with_catalog}`,
+  `nika_catalog::{MCP_PRICING_SCHEMA, mcp_price_row_refusal,
+  mcp_pricing_record, find_mcp_tool_price_at}`, `McpToolPrice::{priced, free,
+  at_remote, priced_usd}`, `nika_vocab::project::{mcp_catalog_refusal,
+  mcp_catalog_remote}` and `McpReach::{catalog_refusal,
+  with_catalog_refusal}`; `find_mcp_tool_price_at` takes the remote URL a call
+  reaches, and `McpToolPrice::new`, `usd_per_call` and `find_mcp_tool_price`
+  keep their meaning.
+- **`nika check` reads what each `mcp:` call costs before the run.** When the
+  check reads the project's `.nika/mcp_servers.json`, the cost envelope lists
+  every call a task makes to a server the registry names, each priced,
+  declared free, unpriced, or granted no network: local where the sandbox
+  leaves no network, else read by its price, so it adds nothing to the floor.
+  An `invoke:` makes one call and a literal `for_each` as many as its list
+  holds (an empty list, none; a list longer than its cap, refused whole, none
+  for the floor); a `for_each` over an expression makes one per item, an empty
+  default included, and an `agent:` as many as its loop decides. The calls stay
+  outside the token totals, as paid media does: the launch floor, a resumed
+  run's included, adds each priced call's price times the calls it counts
+  (none behind a `when:` gate) beside the cheapest-path total, also under
+  `--model`. The audited line prints it as `+ mcp ≥ $F` beside `est out`, and
+  the COST rung names `exec` alone unpriced and adds an `mcp` row, such as
+  `mcp ≥ $0.0150 · 3 priced calls · as of 2026-12-03`, that names every other
+  call once, as `search/query (task fetch)`; an unpriced call never reads `$0`.
+  A composed child's `mcp:` calls are not priced: beside a child, the rung
+  keeps naming `mcp` unpriced. The rows ride the plan's `cost.mcp` in JSON. The
+  engine ships no MCP price yet, so today a call reads local or unpriced. The
+  run's plane reads prices through the same lookup. New public items:
+  `CostCeiling::mcp`, `McpCost`, `McpCostClass`, `McpCalls`, `McpPriceData`,
+  `McpCatalogLookup`, `McpRegistryEntry`, `mcp_costs` and `iteration_count`.
+- **Project connections keep an API credential in the transport.**
+  - **A connection.** A `nika.yaml` may declare `connections:`: a literal
+    `https` base URL, the `env` or `file` store a credential is read from, and
+    how HTTP and MCP present it. A `nika:fetch` names one with `connection:`
+    and `path:`. The run resolves the credential at start, only for the tasks
+    the check listed. `nika check`, `nika run` and `nika arm` find the project
+    file the same way, from the workflow file's own directory up.
+  - **The credential stays the operator's.** It is never a workflow value: no
+    expression can name it (a secret under the `connection:` prefix is
+    refused), and no workflow of the project declares its store, passes its
+    env key through `permits.env`, or reads or writes its file. This is judged
+    at check by spelling, with the operator's home and in any letter case, and
+    at run by file identity, again on the file each read actually opened,
+    under no `permits.fs` block too and at each symlink hop it follows; a
+    prompt or skill file read at check is judged by identity too. The stores
+    withheld are the union of those of every `nika.yaml` above each root a
+    surface uses (the workflow file's folder, the folder the builtins and the
+    exec jail resolve against, the root serve holds), so a nested project file
+    does not hide its parent's; binding still follows the governing project
+    file only. A project file above a root that does not parse refuses the run
+    (`NIKA-AUTH-012`). While a connection reads the environment, a read that
+    opens a file on procfs is refused. A project file that declares a
+    connection is never written by a run: a `permits.fs.write` grant or an
+    `exec:` jail that would write it is refused (`NIKA-AUTH-012`), and while
+    the project declares connections a file builtin writes or creates no file
+    named as a project file, in any letter case. The stores are withheld on
+    the CLI with a file, stdin, serve, the scheduler, cost review, `nika
+    test`, and the compile and onboarding rooms, and a rehearsal room never
+    copies in a credential store. An `exec:` whose jail binds a credential
+    file, and a stdio MCP server or a harness seat beside a `file` credential,
+    are refused. While a connection reads the environment, every process
+    environment path is withheld, and an `exec:` whose jail prefix is `/proc`,
+    an ancestor of it or a folder under it is refused.
+  - **The transport.** It attaches the credential per hop, to the connection's
+    origin only. A request that would leave that origin is refused before any
+    contact, without naming the host. A value inserted into `path:` is one
+    encoded segment. The headers the transport keeps (`Host`, the forwarding
+    and client-address headers, `Via`, the target and method overrides,
+    `Accept-Encoding`, the hop-by-hop headers) are refused, and an author
+    header never overrides the connection's own.
+  - **The echo scan and the check.** The response, its object keys and a
+    failure's text are scanned for the credential (raw, JSON-escaped,
+    percent-encoded, hex and base64, the raw, hex and base64 forms also when
+    wrapped across lines, and partial encodings found by decoding the whole
+    text) before the workflow sees it; each echo is masked, or refused under
+    `on_echo: fail`. `nika check` binds each key to an equal
+    `permits.net.http` entry, shows where every key goes, counts a connection
+    fetch as private data for the lethal trifecta unless the operator declares
+    `reads_private: false`, and offers a connection first when a secret sent
+    in a fetch header taints its response. New codes: `NIKA-PARSE-029`,
+    `NIKA-SEC-017`, `NIKA-SEC-018`, `NIKA-SEC-019`, `NIKA-AUTH-012` and
+    `NIKA-BUILTIN-FETCH-002`.
+  - **Before the run.** `nika check` prints the origin each connection
+    reaches. A harness seat runs as the user, outside Nika's sandbox (spec
+    10).
+- **`nika mcp approve` reaches a remote MCP server.** A registry entry may
+  name a server by `url`. Approval talks to it over MCP Streamable HTTP at
+  protocol revision 2025-11-25, through the same HTTP client and network
+  floor as `nika:fetch`, follows no redirect, and pins each tool's full
+  definition under the server's URL. An entry that is not https (plain http
+  only on an exact loopback host), carries userinfo, a query or a fragment,
+  or names a connection that does not fit is refused before any request
+  (`NIKA-MCP-007`). Before contacting a server on a loopback host, approval
+  asks on a terminal, or needs `--yes`. Listing a server's tools now follows
+  `nextCursor` pages, for stdio servers too, and refuses a listing past 64
+  pages, 16 MiB or 1024 tools, or a tool name the name rule refuses (see the
+  entry on one Unicode set for a tool name). A tool name read
+  from a server or a lockfile is printed with its control and invisible
+  characters masked in the approve receipt, the drift diff, the
+  `NIKA-MCP-006` and lockfile refusals, an unknown-tool approval error, and
+  the pinned names the compile door shows.
+- **`nika check` judges a remote MCP server bound to a connection.** A
+  registry entry may name a project connection beside its `url`. The check now
+  judges that entry as the run will: the project file must declare the
+  connection, with an `mcp` presentation, none of the headers the MCP
+  transport sets (`Accept`, `Content-Type`, `MCP-Protocol-Version`,
+  `Mcp-Session-Id`), and the server URL's origin (`NIKA-MCP-007`). The
+  workflow's `permits.net.http` needs an entry equal to the connection's host,
+  where the bare `*` does not count (`NIKA-AUTH-012`). The URL rules judge
+  every remote entry, bound to a connection or not: a `url` that does not
+  parse, or that carries userinfo, a query or a fragment, is refused at check
+  as the run refuses it before any request (`NIKA-MCP-007`), and the refusal
+  of the connection the entry names is reported beside it. An agent that may
+  reach a server whose entry is refused fails check. The CONNECTIONS panel
+  shows the binding with the server after it: `secret api (env API_TOKEN,
+  ./nika.yaml) → https://mcp.example.com (Authorization) · mcp:search`.
+  JOURNEY names each remote MCP server a task reaches, its endpoint, and its
+  binding or `no credential`, or which part of its entry is refused, its `url`
+  or its connection. A tool on such a server with no role declared at approve
+  counts as a private read, unless the connection says `reads_private: false`;
+  a declared role wins, the empty list included. The rule that refuses a stdio
+  MCP server beside a file credential counts no remote server, at check and at
+  run; it counts an `agent:` tool entry that may admit any `mcp:` tool (`**`)
+  when its whole list may still admit one (`["**", "!mcp:**"]` admits none),
+  and every server of a registry holding an entry the transport or id rule
+  refuses. A run that seats an `agent:` on a harness is refused when it binds
+  a connection whose credential is a file, a connection bound to a remote MCP
+  server included (`NIKA-AUTH-012`).
+- **A run calls a remote MCP server bound to a connection.** A registry entry
+  that names a project connection beside its `url` now gets the connection's
+  credential on every request of its session, the `mcp` presentation's header
+  and scheme applied. The transport attaches it on a hop to the connection's
+  origin only, beside the connection's literal headers. A run sends only the
+  credential its check bound to that server, and one that does not resolve
+  fails the call before any request (`NIKA-VAR-001`), naming the connection
+  and its store. A `401` or `403` names the connection, its header and the
+  challenge's scheme; no challenge is followed. Every text the server sends is
+  scanned for the credential before the engine reads it: an echo in its
+  `initialize` answer or its tool definitions refuses the server whatever
+  `on_echo` says (`NIKA-SEC-019`), at approve and at every connect; an echo in
+  a call's answer becomes `***` with a warning, or fails the call under
+  `on_echo: fail` (`NIKA-SEC-019`). A session id of 8 characters or more
+  becomes `***` in any text the server sends, as written and with `\"`, `\\`
+  and `\/`, longest first. `nika mcp approve` names the binding before any
+  request (the connection, its store, its origin and its header, never the
+  value), asks on a terminal or needs `--yes`, and only then reads the
+  credential; its receipt reads `remote <url> · connection api (env API_TOKEN)
+  · Authorization`. TRIFECTA names what armed its private-read leg: a
+  connection's default or a role declared at approve. Only the root workflow
+  binds a connection: a child workflow that reaches a server bound to a
+  connection is refused at check (`NIKA-AUTH-012`), and so is a child's
+  connection fetch; both name the connection. A `permits.fs.write` grant over
+  the MCP files (`.nika/mcp_servers.json`, `.nika/mcp_pins.json`) beside a
+  project file that declares a connection is refused at check and withheld at
+  run, as one over the project file is. The run also withholds them at its
+  root.
+- **A run calls a remote MCP server.** A registry entry that names a server by
+  `url` and no `connection` is now reached by `nika run`, over MCP Streamable
+  HTTP at protocol revision 2025-11-25, once `nika mcp approve` pinned its
+  tools. The workflow's `permits.net.http` must cover the server's host, as a
+  fetch to that host would: `nika check` refuses a host outside it
+  (`NIKA-SEC-004`, `NIKA-AUTH-006` with no `permits:` block, `NIKA-SEC-005`
+  for a loopback host not declared exactly), `nika check --infer-permits`
+  writes the grant (never for a loopback host, whose exception stays the
+  owner's act: a note says so), and the run judges the same boundary on every
+  request, before any is sent. Each session keeps the SSRF floor, sends each
+  request once, follows no redirect and reads at most 16 MiB per answer. A run
+  opens one session per server, verifies the served tools against the pins
+  within 60 s before any call (a stopped run abandons that connect), and lets
+  calls to one server, a `for_each` fan-out included, reach it one at a time.
+  When the server ends the session, that call fails `NIKA-MCP-002`, never
+  transient, and the next call opens a new session. The run ends each session
+  it opened with one `DELETE` of at most 2 s when it ends, after a stop or a
+  failure too, and the session id never reaches an event, the trace or an
+  error. A call's JSON-RPC error reaches the model and the trace cut at 1024
+  characters, its control and invisible characters shown as U+FFFD, and a
+  registry or lockfile refusal names the file within the project, never the
+  project's absolute path. The trifecta counts every remote tool as egress,
+  whatever role was declared for it at approve. Under `--max-cost-usd` a
+  remote call with no known price runs and is not counted. A server that
+  answers another revision, a redirect, or `400`, `404` or `405` at
+  `initialize` is now refused for good (`NIKA-MCP-001`, never transient), and
+  a call that never left the machine is recorded as not sent.
+- **A run fails with `NIKA-1713` when its project or MCP state files changed
+  while it ran.** As it starts, a run reads the project file (`nika.yaml`) in
+  every folder up from each root it reads against (the workflow file's folder,
+  the working directory, the project `nika serve` holds), the MCP state files
+  (`.nika/mcp_servers.json`, `.nika/mcp_pins.json`) at each root and beside
+  each project file found, and the project file and the MCP state files at the
+  top of each folder its `permits.fs.write` grants bind. It reads them again
+  at its terminal (its close, a pause, a budget stop or an operator's stop),
+  once its MCP sessions have ended. A file created, removed, rewritten,
+  replaced, given another hard link or no longer readable in between fails the
+  run: its one terminal frame settles `failed` with cause `refused` and
+  `NIKA-1713` instead of any other verdict, naming each file (from the run's
+  root when it sits under it) and how it changed. `nika run` exits 3. A run
+  whose terminal frame settled `NIKA-1713` does not resume: `--resume` exits 3
+  before any task runs or any file comes back from quarantine, and `nika
+  explain` offers a new run. Within 16 MiB, a new modification time alone is
+  no change, nor the same bytes saved again under the name; a larger file is
+  also judged by its size and by when its status last changed. Review the
+  change, then start a new run. `Runtime` gains `with_guarded_roots`; a
+  child's change to a file the root run guards fails the root run.
+- **`nika run` draws the images a run saved, on a terminal that draws images.** Once a green run
+  is sealed, its card is followed by a strip of thumbnails of the images it saved, itself or
+  through the workflows it called, each labelled with its file name. A `choice` question whose
+  choices name such images shows them numbered as it lists them, before what was typed ahead is
+  drained and the question asked. The child runs are those the run's journal cites (a call's
+  `child` row, a fan-out item's `child`) that succeeded, read by file name from the same folder:
+  at most 32 journals of 8 MiB, 32 MiB in all, never through a link. kitty and Ghostty get the kitty
+  graphics protocol (PNG), `iTerm2` and `WezTerm` the `iTerm2` inline images (PNG, JPEG, WebP),
+  chosen from the terminal's own variables at the CLI door; `NIKA_IMAGES=off` turns it off and
+  `NIKA_IMAGES=kitty|iterm2` names the protocol, ssh included. Every sober register (`--quiet`,
+  `--no-progress`, `--plain`, a pipe, `TERM=dumb`, `--ascii`, a multiplexer, ssh, an agent host)
+  keeps its bytes. Only image file names are read, each a regular file opened never through a
+  link, within 6 MiB a file and four pictures and 16 MiB a strip, and a seat's reported path is
+  never read. `Theme` gains `pictures`, and `nika_display::picture` holds the pure strip.
+- **An agent on a seat can declare the image tool Nika serves it.**
+  `images.draw: { model: "<provider>/<model>", max: 1..4 }` on an `agent:`
+  task names the model the tool draws with, a literal whose provider is one
+  `nika:image_generate` takes (`local`, `openai`, `gemini`, `xai`, `mock`),
+  and the most images it draws on one attempt, 1 when absent. Another key, a
+  missing model, a templated one, another provider or a `max` outside 1 to 4
+  is refused at parse (`NIKA-PARSE-005`, `NIKA-PARSE-018`, `NIKA-PARSE-019`).
+  Each call of the tool runs `nika:image_generate`, so `permits.tools` must
+  admit that id, a glob included (`NIKA-AUTH-006` with no `permits:` block,
+  `NIKA-SEC-004` outside a declared one); `nika check --infer-permits` writes
+  the grant and the drift advice counts it as used. A seat whose application
+  brings an image channel of its own (`codex`, its image bytes on the session;
+  `antigravity`, its session folder) keeps that one path: a draw on a declared
+  `run.access.via` naming one is refused at check (`NIKA-INFER-006`), and on a
+  seat the launch resolves the check is not RUN READY. The cost envelope
+  prices a draw as an `invoke:` of the builtin asking `max` images of its
+  model, in a `cost.media` row marked `draw_max`: a local or mock model brings
+  no row, and a paid model the catalog does not price reads unpriced, which a
+  cost cap refuses at launch (`NIKA-1709`). A draw is never a launch floor:
+  the agent may draw none. The engine serves the tool itself: each attempt of
+  an `agent:` task declaring `images.draw` on the `claude-code` seat opens one
+  MCP server on the loopback interface, behind a key drawn for that attempt
+  alone, serving one tool, `draw_image` (`prompt`; an optional `size`, `WxH`
+  or `auto`; 1 to 8 `references`), and stops it when the attempt ends. An ask
+  about that tool is allowed, and the trace records the decision as one
+  `permit_checked` frame (`images.draw serves the tool`) before the call's
+  row. Each call runs `nika:image_generate` once (`n: 1`, `edit` with
+  references) on the declared model, under the run's cost ceiling, within ten
+  minutes, and writes no file but the task's `save:`. A call past `max`, a
+  reference that is no session path, one outside `permits.fs.read`, one past 6
+  MiB (8 MiB together) or not PNG, JPEG or WebP (the edit mode takes no GIF),
+  and a call the ceiling cannot admit are each a tool error that states the
+  rule, and nothing is drawn. Each answered call writes one `nika.draw`
+  request record (`engine_served`, schema
+  `nika/harness-image-request-observation@3`), and each image drawn joins the
+  task's `images` in delivery order as an `engine_draw` image naming its
+  model, counted by `save:`. When nothing was drawn, the task's
+  `NIKA-AGENT-007` names each rule that answered a call, how many calls it
+  answered, and the builtin's code for a call its provider failed, never the
+  provider's own text. On a seat whose application brings an image channel of
+  its own, the attempt is refused `NIKA-INFER-006` before any prompt.
+- **The trace keeps what a seat said it asked its image tool.** A seat's image
+  tool does not receive the task's prompt: Codex's image service rewrites it,
+  and Antigravity's agent writes a brief for its image subagent. For each call
+  that made an image, as one closed recognizer per seat reads it (on `codex`,
+  the call titled `Image generation` and its `revisedPrompt`, read from
+  codex-acp's source and not yet measured; on `antigravity`, the call whose
+  raw input names `TypeName: "image-generator"` and its `Prompt`, measured on
+  1.5.22, or, in a session opened with an agent profile, its own call titled
+  `Run generate_image`, measured on 1.5.24), Nika journals one
+  `agent_image_request_observed` frame right after the call's row. Its
+  `harness_image_request` holds the text up to 32 KiB as received, never
+  folded or digested, each run secret in it masked whatever its length and the
+  head of one the bound cut from 4 bytes, its size, whether it was cut, and
+  `in_sent_prompt`, whether the whole text appears unchanged in a prompt Nika
+  sent on the session. `verbatim` says whether the text is whole lines of a
+  sent prompt, trailing whitespace aside, and `matched_prefix_bytes` how much
+  of it a sent prompt holds from a line's start. `references` lists the
+  reference images the call names inside the session's working directory,
+  relative to it, at most 16 of at most 512 bytes each, every run secret in
+  them masked. `references_more` counts those left out and
+  `references_outside` the ones that are not in that directory or could not be
+  judged; all three are `null` when the recognizer reads no references. A
+  reference is judged by its path, without following a link, and never opened.
+  The record is the seat's own report, never proof of what the image model
+  received, and it never enters `.output`. Every other call keeps its row
+  alone, its raw input never kept. A call with no row has no request, and a
+  record the run's sink cannot read is written as `***`. An image read from
+  Antigravity's session folder now names the request in `request_tool_call_id`
+  when the attempt made exactly one, and an image observation's ids are masked
+  by the tool-call id rule, so the request, its row and its image still join
+  under a short secret. A Codex call that gets its `Image generation` title
+  only on a later update has its request journaled too. A recorded request is
+  an effect, as an image is: no `retry:` replays the task after one,
+  `on_codes:` included, and the failure keeps its own code.
+- **A person can keep the yes they typed at a gate, and later runs of the
+  unchanged workflow pass that gate on it.**
+  - **Keep it.** After a yes typed at the terminal, `nika run` says the
+    command that keeps it: `nika consent grant --from <trace> --gate <task>`.
+    It refuses when no terminal is attached or when an agent host is detected,
+    shows the record's card and asks for the word `keep`. The run must be
+    sealed, of this project, completed in an unchanged world, with a
+    `permits:` block and a finite cost ceiling, and the gate's last decision
+    must be a yes typed at the terminal ask, never an `--answer` or a manual
+    resume. A workflow that calls a child workflow, or whose model is an
+    expression, keeps no record. To keep the yes of two gates, answer both in
+    one run, then keep each from that run.
+  - **What a record binds.** The workflow, the gate, what the gate showed, the
+    files the workflow can read and the operator who granted it. It expires
+    within 31 days. It is kept twice, with the project and by the operator,
+    and applies only where both copies agree. A new grant for the same gate
+    revokes the one before it. `nika consent list` shows the project's records
+    and their state, and `nika consent revoke <id>` takes one back.
+  - **Use it.** A fresh `nika run` or an armed beat passes a confirm gate on
+    the record. The files it can read are compared again at the gate, and the
+    lowest ceiling of the records in use caps the run. A refusal always wins.
+    A supplied answer, a `default:`, a `choice` or `input` gate, a gate under
+    `for_each:` or with a cleanup attached, a resumed run, a `--task` run, a
+    run with no journal and a run where an agent host is detected never use a
+    record. A reuse counts toward the five approvals a run may hold.
+  - **If something changes after the gate, the run stops.** Once a read finds
+    a file changed, missing, unreadable or not held by the record, no new
+    task, attempt, item or cleanup starts and every builtin call is refused.
+    An `mcp:` call under way is stopped; other work under way completes and is
+    counted. A started task the change or the stop refused fails
+    `NIKA-SEC-010`, the tasks that had not started settle `cancelled` with the
+    cause `world_changed`, and the run settles failed. Such a run is not
+    resumed: review the change, then start a new run.
+  - **What the journal says.** A gate passed on a record is journaled with the
+    source `standing` and a `consent_reused` frame that names the record, and
+    the run receipt says nobody was asked. A run a record could be kept from
+    writes a keyed inventory of its read reach under
+    `.nika/standing-inventory/`; any other run journals nothing new.
+  - **For an embedder:** `Runtime::with_standing`,
+    `RuntimeConfig::with_standing_world`,
+    `BuiltinDispatcher::with_standing_world`, `nika_builtin::{Inventory,
+    StandingWorld}` and `nika_dap::consent`.
+- **`nika test` answers model steps from a case file beside the workflow.**
+  `<file>.case.json`, or `<file>.<name>.case.json` under `--case`, holds
+  `{"nika_case": 1, "samples": {"<task>": {"answer": …, "items": {"<n>":
+  …}}}}`, data and never a program. A sample answers an `infer:` or
+  `agent:` step in place of the mock model; `items` answers one `for_each`
+  item by its zero-based index; a step with no sample keeps the mock
+  default. So a branch the mock default never takes can be tested offline.
+  An `agent:` sample is the loop's final result: no turn is played and no
+  tool runs. Before any task runs, each sample is checked against its
+  task's schema (`schema:`, else `returns:`, else text) by the structured
+  output validator. A sample that breaks it (`NIKA-INFER-002`, naming the
+  task, the item and the JSON pointer), a sample for a task that does not
+  exist or asks no model, an item the task never has, another key or
+  another `nika_case` exits 2 and no task runs. A served step calls no
+  provider, and `nika test` writes no journal. Every verdict has a second
+  line, for example `simulated · 2 of 3 model steps answered from samples ·
+  1 by the mock default · no model was called · not judged: what a real
+  model answers`, and each sample the run did not serve is named on
+  stderr, as `nika run` names an unused `--answer`. Without a case file
+  the run and its golden are unchanged. `nika run` never reads a case file.
+
+### Changed
+
+- **Every seat judges a saved image by its bytes.** A fifth image delivered
+  to an `agent:` task's `images.save` now fails `NIKA-AGENT-007` on every
+  seat. On Codex it failed `NIKA-INFER-001`, so a `retry.on_codes` or
+  `on_error` that names `NIKA-INFER-001` no longer matches it. Without
+  `save:` there is no count: every image the session delivered is listed,
+  where Codex refused a fifth. On every seat, a save whose extension names
+  another type than the bytes (a PNG under `./out/a.jpg`) fails
+  `NIKA-INFER-006` before any write; Codex wrote it before. The bytes are
+  never converted: name the file after the type the seat draws. Each image's
+  `mime_type`, in the task's value and on its `agent_image_observed` frame,
+  is read from its bytes on every seat, and its width and height from a
+  JPEG, GIF or WebP header too.
+- **`nika check` says when the Codex seat would refuse the project.** A
+  file with an `agent:` task on the Codex seat, checked in a folder whose
+  path up to its repository root holds a `.codex` entry, now gets the
+  `codex-project` hint naming that entry before any run. The refusal
+  itself leads with moving the entry out of the project, and says
+  `nika run` opens the session in the folder it started in.
+- **Local inference moves to candle 0.11.** With `--features local-infer`,
+  `zip` moves from 7.2 to 9.x and `tokenizers` to 0.23, with one copy of each
+  in the tree, and the eight `zip` advisory exceptions leave `deny.toml` and
+  `.cargo/audit.toml`.
+- **The embedded model pricing snapshot is refreshed from models.dev as of
+  2026-12-07.** 663 priced rows replace 681: 74 added (among them four
+  GPT-6 healthcare models and Z.ai's GLM 5.4 on Mistral), 92 removed
+  because models.dev no longer lists them (among them OpenAI's
+  `gpt-image-1.5` and `chatgpt-image-latest` and Google's two Lyria 3
+  previews), and 17 status changes from models.dev recorded. Among them,
+  `gemini-4-argon` is now `deprecated` (Google routes it to Gemini 4
+  Carbon from 2026-12-15), so model choices stop offering it. `gpt-5.6`
+  and `gpt-daybreak-blue-latest` move to $5 input and $30 output per
+  million tokens, as GPT-5.6 Sol does.
+  The four DeepSeek names no admission tariff covers, all served by Flash
+  (`deepseek-v4-flash`, its vision preview and the retired `deepseek-chat`
+  and `deepseek-reasoner`), are priced at Flash's peak rate, $0.30 input
+  and $1.20 output, read from its tariff, where they carried the off-peak
+  half; `deepseek-flash` and `deepseek-v4-pro` keep their tariffs' peak
+  rates. Four measured energy figures were dropped with their rows. A
+  trace that pinned the 2026-11-24 table (`sha256_16 32e77823e43dd1d5`)
+  now refuses its cost replay on this engine: an unknown table version is
+  never re-priced silently.
+- **`ChildCall` is built with its constructor, and a child run stops with its
+  caller.** `ChildCall` is `#[non_exhaustive]`: an embedder builds it with
+  `ChildCall::new` and its `with_*` builders, so a later field breaks no
+  caller. It carries a `ChildStop`, a child of the caller's run token and the
+  reads of a caller held to a standing consent record, which the runner hands
+  to the child runtime: the operator's Stop and a changed world stop a child
+  run with its caller.
+- **Contributions now carry a relicensing grant.** A new [CLA.md](CLA.md)
+  accepts on top of the DCO one right the DCO does not give: relicensing, so a
+  later licence review can move the engine without collecting the consent of
+  every past contributor one by one. There is no form and no bot: the existing
+  `git commit -s` sign-off accepts both at once, contributions merged before
+  7 December 2026 keep their DCO-only status, and the author keeps copyright.
+- **The `nika` binary evaluates a run's jq programs in separate helper
+  processes.** Output bindings (`extract:`), the `nika:jq` builtin and the
+  `mode: jq` extraction of `nika:fetch` send each evaluation to a helper,
+  which is the same binary and evaluates it with the same evaluator: values,
+  errors and their words are unchanged. An evaluation that gets no answer
+  fails with `NIKA-VAR-004` for a binding and `NIKA-BUILTIN-JQ-001` for the
+  builtin, saying "jq helper: no answer came back". When a task's timeout or
+  a cancellation abandons a `nika:jq` or `mode: jq` evaluation, its helper is
+  closed. Helpers start on the first evaluation, up to four wait between
+  evaluations, and one that waits a minute is closed. At most 16 helpers of
+  `nika:jq` and `mode: jq` evaluations live at once: past that, such an
+  evaluation waits for a free helper, and its task's timeout or cancellation
+  releases that wait too. An `extract:` binding never waits: past that cap it
+  starts a helper of its own. A helper names the engine's version and build
+  when it starts; one that names another, or that is not ready within 10
+  seconds, is closed and the evaluation fails as not started. A helper exits
+  within about 200 ms of its parent changing. On Linux the helpers are
+  started from `/proc/self/exe` when it reads, so a binary upgraded in place
+  while `nika serve` runs keeps starting its own helpers, and they show as
+  `exe` in `ps`; on macOS such a server's evaluations fail as not started
+  until it restarts. A library use of the SDK, which registers no pool,
+  evaluates in process as before. New public items: `nika_cap::JqNoAnswer`,
+  the isolation seam in `nika_dataflow::jq` (`JqIsolation`, `isolate`,
+  `eval_run_binding`, `JqCancel`, `JQ_HELPER_PROTOCOL`, `jq_helper_ready`,
+  the frame helpers), `nika_exec_runner::{JqPool, MAX_LIVE_HELPERS,
+  exit_when_parent_changes}` and `nika_builtin::data::{JQ_POOL_WORD,
+  jq_serve_pool}`.
+- **Every pull request that touches a manifest is checked for crate
+  layering.** The `Layer discipline` workflow runs `check-layering` and
+  `check-layer-deps`, fails on the first forbidden edge, and runs their
+  mutation proof in the same job. `CONTRIBUTING.md` names where the rule is
+  verified and when.
+- **`nika run` reaches an MCP server only while its approval is on record for
+  the project.** `nika mcp approve <server>` now records, under
+  `~/.nika/guard/` (owner-only, one folder per project root), the server's
+  entries in `.nika/mcp_servers.json` and `.nika/mcp_pins.json`, the rest of
+  both files, and each file as it left it, and only while
+  `.nika/mcp_servers.json` still holds the text it read before asking or
+  contacting anything. A run calls a server's tool only while all of these
+  still match; otherwise the call is refused with `NIKA-MCP-006` before any
+  process starts or any request leaves, and the server's tools are not
+  offered. A change to the server's entry refuses that server; any other
+  change to either file, or to the file itself (replaced, linked elsewhere,
+  given another hard link), refuses every server, as does a guard folder that
+  cannot be read, named with what is wrong with it. `nika check`, the compile
+  door and a Session's check read the same record: a server whose tool the
+  pins approve but whose approval is not on record gets an `mcp-pins` hint,
+  and is held at compile, with `nika mcp approve <server>` as the repair. A
+  Session reads a workflow's project files at its project root. A project
+  approved before this release approves each server once more: `nika mcp
+  approve <server>`. `nika mcp approve` contacts nothing when `HOME` is not
+  known or the record cannot be written. `run_plane` takes the operator's
+  home, `McpToolPlane`, `StdioConnector` and `StdioMcpClient` gain
+  `with_guard_home`, and `ServerRegistry` reads the registry once: an embedder
+  hands its plane the home so that the record is judged. New public items:
+  `nika_mcp::approvals::unrecorded`, `nika_check::Hint::mcp_pins`,
+  `nika_cli_host::oracle::{ApprovalLookup, install_approval_lookup,
+  approval_hints}` and `AuditOptions::{project_root, with_project_root}`.
+- **Under a cost cap, `nika run` names the MCP calls the cap does not count.**
+  The engine ships no MCP price yet, so `--max-cost-usd`, the project
+  `ceiling:` and a beat's `plafond:` bound what Nika can price: an MCP call
+  with no known price runs, counts as unpriced, and what the service bills
+  comes on top. The run names these calls before it starts, a server granted
+  no network aside, and a total beside them reads as a floor (`≥`). A sent
+  call that a `timeout:` or a Stop cuts counts as unpriced too. Bound a fan-out
+  over a billed tool with `for_each.max_items`. A call whose price its reading
+  cannot hold is refused (`NIKA-1709` before any task, `NIKA-1704` before a
+  request, `NIKA-AGENT-008` in an `agent:` loop). New public items:
+  `nika_verb_invoke::{McpReading, McpPrice, McpUnread}` (re-exported by
+  `nika_runtime`), `McpPlane::{with_readings, reading}`,
+  `nika_verb_invoke::mcp::McpReadingsFn`, `InvokeVerb::mcp_reading`,
+  `McpReading::counts_failure`, `VerbInvokeError::never_sent`,
+  `McpToolPlane::reading`, `McpConnectDyn::jails_offline`,
+  `nika_catalog::{McpToolPrice, MCP_TOOL_PRICES, find_mcp_tool_price}`,
+  `UnpricedReason::{LocalTool, usd_metered, named}`, the internal code
+  `NIKA_473` and `VerbAgentError::McpCostCapped`.
+- **The record of an MCP call now names the basis, the date and the
+  catalog entry of its price, and a call that certainly never left counts
+  nothing.** When the `mcp:` call of an `invoke:` task reads priced or
+  declared free, the task's terminal frame carries, beside its `cost_usd`,
+  `cost_basis: catalog_price_x_calls`, `cost_as_of` (the date the price was
+  read) and `mcp_catalog` (the id of the catalog entry the server is bound
+  to), a `for_each:` task's frame included. A local or unpriced call still
+  names only why its spend is unknown, and an `agent:` loop's frame carries
+  none of the three fields. A failed call none of whose requests was sent
+  counts nothing, whatever its reading: a server the project has not
+  approved, or whose entry changed since it was approved, tools that drifted
+  from their pins and a server that could not be started or reached are
+  refused before the tool request is written. No MCP tool price ships yet, so a
+  run of the shipped engine writes none of these fields today. New public
+  items: `McpPrice::catalog`, `McpPrice::with_catalog`,
+  `ToolErrorMeta::not_sent` and `ToolErrorMeta::with_not_sent`.
+- **A run that calls a remote or unjailed MCP server now reports its total as
+  partially priced, never as a proven figure.** Each `mcp:` call takes the
+  reading spec 02 §The cost of an MCP call gives it, read once when it is
+  dispatched. A stdio server with no `network` grant, spawned in a jail the
+  engine selected itself that leaves it no network at all, is local: unpriced,
+  the operator's compute, and its task names `cost_unpriced: local_tool`.
+  Today only bubblewrap on Linux is such a jail; the macOS seatbelt keeps
+  loopback reachable under its network deny, so on macOS every MCP server
+  reads unpriced, and a sandbox an embedder injects is never trusted with it.
+  Any other server reads unpriced: its task names `missing_catalog_price` and
+  the settlement counts the call outside the total. A failed call that
+  certainly reached no server (an unknown server, a refusal before its request
+  was written, a call stopped before it was sent) counts nothing, whatever its
+  reading. When a task's spend has several unpriced reasons, its frame names
+  the first a USD cap meters, whatever the order of the calls. A priced or
+  declared free reading needs a sourced price for the tool on the catalog
+  entry the registry's `catalog` field binds the server to; the engine ships
+  no such price yet, so no MCP call reads priced today. Once the run's cap is
+  crossed, a cleanup that calls an MCP server which does not read local no
+  longer starts.
+- **An MCP tool name outside `[A-Za-z0-9_.-]` is refused at parse.** The tool
+  name of an `mcp:` reference holds only `A-Z a-z 0-9 _ - .`, the characters
+  MCP recommends for a tool name, and no `/`. A dotted name is a name:
+  `mcp:files/files.read` calls the tool `files.read`, and `mcp:files/*` or
+  `mcp:files/files.*` in an `agent:` whitelist admits it. A reference such as
+  `mcp:files/café`, `mcp:files/search~v2` or `mcp:files/a/b` is refused at
+  parse, naming the reference and the set. A server may still list such a
+  tool, and `nika mcp approve` pins it and says that no workflow can name it
+  and the engine offers it to no agent. An `agent:` offers such a tool to no
+  model, even when its whitelist admits it, and the task's warning says so,
+  one clause per tool: "tool `mcp:files/café` offered to no model: its name is
+  outside the MCP tool-name set".
+- **An MCP tool name is judged by one exact set, at Unicode 16.0.** Listing a
+  server's tools, stdio or remote, at `nika mcp approve` and on every connect,
+  refuses with `NIKA-MCP-002` an empty tool name, a name longer than 128 code
+  points (Unicode scalar values), and a name holding a code point of general
+  category `Cc` or `Cf`, of the `White_Space` property or of the
+  `Default_Ignorable_Code_Point` property at Unicode 16.0, and refuses no
+  other name for its characters or its length: a letter of any script is a
+  name's. The engine judges with its own Unicode 16.0 tables
+  (`nika_kernel_ai::text::refused_in_a_name`), never with the Unicode version
+  of the Rust toolchain that built it. The characters the engine masks or
+  drops when it shows received words (`nika_kernel_ai::text::invisible`, used
+  by `nika doctor --seats`, the approve receipt and the one-line fold of a
+  provider's or a harness's words) are exactly `Cf` and
+  `Default_Ignorable_Code_Point` at Unicode 16.0. An approved server whose
+  listing holds a name the set refuses now fails to connect with
+  `NIKA-MCP-002` until the server renames that tool; its pins are not
+  rewritten. New public item: `nika_kernel_ai::text::refused_in_a_name`.
+- **`nika:chart`'s `data.path`, `nika:image_fx`'s input and `nika:image_generate`'s
+  edit inputs are read the way `nika:read` reads.** The path is judged again
+  against `permits.fs.read` when the file is opened, the file is read through
+  the backend's pin (a symbolic link as the last component is resolved and its
+  target judged), and a withheld credential store is refused. A refusal keeps
+  its code (`NIKA-SEC-004`, `NIKA-AUTH-012`) instead of reading as the tool's
+  own read failure. Under a declared boundary, a backend with no pinned read
+  (a virtual fs, an embedder's own) now refuses these reads as it already
+  refused `nika:read`'s, naming the missing pin. Writing an output and reading
+  back the output a call names are unchanged.
+- **A `*` in a `permits.tools` entry matches inside one segment, wherever it
+  sits.** As spec 02 says, `*` matches any characters except `/` and the
+  namespace colon, and `**` matches any characters. `nika:*` admits
+  single-segment builtins; a grouped tool needs `nika:connectome/*` or `**`.
+  For the tools of an MCP server, write `mcp:browser/*` or `mcp:browser/**`;
+  for every MCP tool, `mcp:*/*` or `mcp:**`. `nika*` and `mcp*` admit no tool,
+  `mcp:*` no MCP tool, and `mcp:browser*` no tool of the `browser` server. An
+  agent's `tools:` entry fits `permits.tools` only when one grant admits every
+  tool the entry may admit.
+- **Releases are immutable and every published file carries provenance.**
+  A published release's tag and assets cannot change, and GitHub's release
+  attestation covers every asset (`gh release verify`). `SHA256SUMS`, the
+  new `BINARY-SHA256SUMS` (the digest of the `nika` executable each archive
+  installs), each of those executables and the `ghcr.io/nika-open/nika`
+  image carry GitHub build provenance. The release notes name the image by
+  digest and give the command that verifies each.
+- **The engine is distributed under Apache-2.0 from this release.**
+  Versions already published stay under AGPL-3.0-or-later.
+- **A seat's working folder is readable by its owner only.** The folder
+  a seat's one-shot, ACP `infer:` turn, authoring call, offer listing or
+  conversation works in, and the one that holds what a profile hands the
+  seat, is created open to its owner alone and removed when the call ends.
+- **Nika is built and tested with Rust 1.94.** The release binaries and
+  CI move from Rust 1.91 to 1.94. The minimum Rust for a default build
+  from source stays 1.91 (`rust-version`, checked on its own in CI).
+
+### Fixed
+
+- **The live view of `nika run` keeps time while a task runs.** A task's
+  frames reach the view only when it settles, so during a long task (a seat
+  turn, a 20 s wait) the screen stood at `elapsed 0.0s` with the task drawn
+  pending, then everything landed at once. The elapsed readout now moves while
+  the run is open, and the task the runtime dispatched first among the
+  unsettled tasks of the current wave is drawn running with its own timer, in
+  the rows and in the map above them. The runtime delivers a wave's frames in
+  plan order, so a later task of the same wave may already be done, waiting
+  behind it: it stays pending. A `nika:prompt` task is never drawn running:
+  with nothing to bind, it parks the run at the end of its wave while its
+  siblings run. A task whose `on_error` recovery is parked can still be drawn
+  running while a sibling runs, and so can an `agent:` task stopped at its
+  harness gate: both wait without a frame. Under reduced motion
+  (`NIKA_REDUCED_MOTION`) the clock repaints once a second instead of ten
+  times. It does not repaint on its own when `TERM` is `dumb`, empty or unset,
+  in a window narrower than 80 columns or than the frame's widest line (a tmux
+  split, an IDE panel), in one no taller than the frame, or once Ctrl-C asked
+  to cancel. A tick judges the frame it is about to paint, counting an emoji
+  presentation sequence (`⚠️`) as two cells and a ZWJ or skin-tone sequence as
+  the sum of its parts. After Ctrl-C, the cancel notice stays on screen, and
+  every repaint until the cancelled card ends on `cancelling · Ctrl-C again to
+  abort`. A workflow declaring `run.entropy: none` or `seeded` stamps its
+  events 10 ms apart whatever the time, so its clock moves only with its
+  events. Display only: nothing reaches the trace, and a finished run, like a
+  replayed trace, renders as before. The plain lane's `still running · <task>`
+  line now names only that same task, where it used to name every unsettled
+  task of the wave, including ones that had finished in milliseconds.
+  `RunView` gains `set_live_now`, `in_flight` and `set_prompt_tasks`;
+  `nika_tui::terminal` gains `window_size` and `painted_width`.
+- **A reason `nika serve` writes is cut on a character boundary.** The
+  240-byte bound on a public reason (an error, a job record, an access
+  offer) drops whole a character the bound would split.
+- **An access offer's reason carries no control or invisible character.** When
+  `nika serve` cannot read a seat, each such character in the reason of its
+  access offer (`nika/access-offer@1`) becomes U+FFFD, through the same fold
+  `nika doctor --seats` applies, within the 240-byte bound. (#2023)
+- **The closing card of `nika run` names the images a run saved.** The card,
+  and `nika trace`'s replay of it, now say `wrote <path> (<size>)` for each
+  image Nika stored for an `agent:` task under `images: { save: }`, and name
+  the files `nika:image_generate`, `nika:image_compose` and `nika:image_fx`
+  wrote, or `kept` when the same bytes were already there. They never name the
+  path a seat reported, a task that failed or an attempt that was retried. `+N
+  more files` counts every file past the first three. A `for_each` over an
+  image builtin is not read yet.
+- **A live run view redraw clears the rows a wrapped frame took.** The view
+  redraws in place by moving the cursor up over the previous frame. It
+  counted that frame's lines, so when a line was wider than the window and
+  wrapped, the redraw came up one row short and left the frame's first
+  line behind. It now counts the rows each line took at the window's width
+  when it was painted. When the window size is unknown, it counts lines as
+  before.
+- **The `nika trace` card counts the files it does not name.** It listed
+  every file a past run wrote or saved, one line each, and dropped the
+  saved images past the run view's bound of 1,024 without a word. It now
+  names three and adds `… +N more files`, as the `nika run` card does,
+  with N counting both.
+- **Text a run produced is printed with its control characters escaped.** The
+  live view, plain narration, the `said` line, the run, failure, cancelled and
+  trace cards, `nika trace` replay and `nika trace peek` write every control
+  or format character as its code point (`\u{1b}`) and keep the rest; so does
+  a task's note wherever it is printed, `nika trace outputs` included. Line
+  breaks in a value fold to spaces; a failure's detail keeps its lines. A
+  summary or a label cut short keeps no part of an escape. A file keeps its
+  own name, and `nika trace peek --raw` prints the exact bytes. The JSON
+  failure line of `nika run --output json` writes DEL, C1 controls and format
+  characters as `\uXXXX`, so it parses to the same message.
+- **On macOS, a run's liveness survives a renamed host.** macOS renames a Mac
+  that has no fixed host name when it changes networks. The lease beside a
+  journal now also records the running kernel's boot identity, and on macOS a
+  lease that names this boot is judged on this machine whatever the host is
+  called now. `nika trace ls`, `nika trace verify`, the serve attempts view,
+  `nika run --resume`, quarantine and retention read it, and the cost
+  journal's lease is judged the same way. Linux judges a run's lease by its
+  host. A lease from a host of another name and another boot reads `unknown`.
+  (#2061)
+- **A session's blocking file reads are awaited within its idle deadline.** An
+  agent session reads the seat's session folder and walks the paths the agent
+  names (a permission ask's paths, an image request's references). Each read
+  runs on a thread of its own. One that does not answer in time counts as
+  failed, the session starts no other read of that kind, and the other kind
+  reads on, so a session waits two deadlines at most. A process runs at most
+  16 folder reads and 48 walks at once; past that, a read is not started and
+  counts as failed. A failed folder read reports `unreadable`. An ask whose
+  walk failed or was not started pauses, and the marker of each of its paths
+  says why.
+- **A Codex version the engine refuses comes with its ACP route.** When
+  this machine's `codex` answers a codex-cli minor the engine has not
+  measured, the intelligence choice says so beside the app and refuses
+  that native choice with the same app over ACP as the way on, and a turn
+  refused on the native route offers `/intelligence 1 acp:codex` first on
+  its recovery card, when the ACP speaker is on PATH and the seat admits
+  ACP. The choice reads the version alone; the run still judges
+  everything before its prompt, and an unmeasured minor still sends no
+  prompt.
+- **A turn the agent reports failed is a refusal in a Session led over
+  ACP, never a reply.** The conversation now tells the adapter it reads a
+  turn's typed failure (Air `sessionFailure`), so a model the sign-in
+  cannot use (codex-acp's 400 `model_not_found`) ends the turn as a
+  refusal in the adapter's words, naming the models the session offers
+  (at most 64, the rest counted), instead of raw error text shown as the
+  agent's answer. A turn the person stopped stays a stop. Nika never
+  picks a model for the person; the next line opens a new agent session
+  with what was said.
+- **`nika session` has a help page, and `nika --help` lists it.** `nika
+  --help` names the machine door on its own row ("Open the Session as
+  NDJSON on stdio, for an app that drives it"). `nika session --help` and
+  `-h` print its usage, its `--json` and `--intelligence <WORDS>` flags
+  and its exit codes, then exit 0 without opening a Session. The door
+  still opens on the same command line as before, `nika session --json`
+  with at most one `--intelligence` and the display flags; any other
+  `session` line, help aside, opens nothing and exits 2. (#2121)
+- **The card of a question an ACP agent asks shows that question.** In a
+  Session led over ACP, the card of a turn that waits on `ask` is the
+  ask's question; the agent's words of that turn (its progress, the
+  question said again) no longer stand before it. They stay in the
+  conversation, and a new agent session reads them. Nika's own loop
+  keeps the words beside its call.
+- **The form taught for a scalar `invoke:` names the arguments the tool
+  requires.** `invoke: nika:date` (`NIKA-PARSE-019`) and a builtin written as
+  a task key are taught the same call, with the keys the builtin requires
+  unconditionally (`args: { op: … }`, `args: { input: …, from: …, to: … }`). A
+  key that another argument makes necessary is not named. A builtin that
+  requires none, an `mcp:` tool and an unknown name keep `args: { … }`.
+  `nika:compose` and `nika:done` are taught as running only inside an `agent:`
+  loop, listed in its tools. (#2126)
+- **OpenCode is a seat once it is installed, with no account and on 2.x, used
+  only when named.** A workflow declaring `run.access.via: opencode` was
+  refused as "installed but not signed in" on OpenCode 2.x, which keeps no
+  `auth.json`, and a 2.x handshake fell outside the row's pin even past that.
+  OpenCode needs no account: on 2.4.4, with an empty home and no key, a
+  session answered on its own model (`opencode/big-pickle`, at a cost of 0)
+  and called a tool of an HTTP MCP server. The row now looks for no sign-in,
+  a new `AuthProbe::NoAccount`, and its pin admits 2.x. Without an account
+  OpenCode answers on a free model, whose provider may use what it receives
+  to improve it ([OpenCode's model page](https://opencode.ai/docs/console/models)),
+  so no default picks this seat: it runs only when named (`via: opencode`,
+  `--access opencode`, an `opencode/…` model). `--access harness` with
+  OpenCode the only ready seat stays refused and names `--access opencode`;
+  the census, the doctor's ladder, the seat escape line and the seat `nika
+  welcome` recommends leave it out.
+  `nika doctor` says it "needs no account · used only when named".
+  `HarnessRuntime` gains `needs_account`, and `resolve_access` gains
+  `picked_by_default`.
+- **A Gemini CLI sign-in file no longer reads as a ready seat, nor leads every
+  default.** Google stopped serving Gemini CLI to personal accounts on
+  2026-06-18; a company licence and an API key in its own home are still
+  served, and the sign-in file does not say which kind the account is. `nika
+  doctor` now says what it saw (the sign-in file), what it did not judge
+  (whether that account is still served) and what serves, Antigravity for a
+  personal account (`--access antigravity`), as a warning instead of "ready".
+  A gemini-cli seat now ranks after every other ready seat, Antigravity
+  included, wherever a default reads the seat order: `--access harness`, the
+  census's ready seats and `best` path, the doctor's ladder, the seat escape
+  line and the seat `nika welcome` recommends. Alone, it is still picked, and
+  a named `--access gemini-cli` runs as before. The NIKA-1803 help says the
+  same. `HarnessRuntime` gains `sign_in_unjudged`, and `resolve_access` gains
+  `default_rank`, the one order those places read.
+- **A run seated on a harness is no longer refused by the API price of its own model.** A
+  workflow whose every model rides a seat (`run.access.via: antigravity`, `--access codex`) was
+  refused under `--max-cost-usd` or the project's `ceiling:` with `NIKA-1709` when the catalog
+  priced its model, although the run states that on a seat the cap meters the priced builtins
+  only. The launch floor of a seated run now counts the priced builtins, `mcp:` calls, paid media
+  and composed children, never the seated model tasks. A run that sends any model to a key keeps
+  the full floor (#2180).
+- **A Session question that waits for one already answered is asked.** A
+  question whose `after` names a question the Session answers itself
+  (settled, dropped, left to the author, or with a default) is asked at
+  once, and the card shows it. Before, it waited for a question nobody
+  would ask, and the card said nothing was asked. Questions caught in a
+  loop of `after`, or waiting on one, are refused, each with why.
+- **A builtin write refuses a project file under any name, in every
+  project.** `nika:write` and `nika:edit` refuse, before any write, a
+  file named `nika.yaml`, `.nika/mcp_servers.json` or
+  `.nika/mcp_pins.json`, in any letter case and with trailing dots and
+  spaces left out. The write then lands in its folder's canonical path,
+  and the file it lands on is judged by its device and inode: against
+  the project file of that folder and, in a `.nika` folder, its MCP
+  files, in every project, and, while the project declares connections,
+  against its project file, the MCP files beside it and its
+  connections' credential files. A name that opens one of them is
+  refused with `NIKA-AUTH-012` before the write, and a file such a write
+  created is removed while its path still opens it.
+- **`nika check` judges agents and child workflow calls under the order law
+  (`NIKA-SEC-015`), and refuses an agent that holds the three trifecta legs by
+  itself (`NIKA-SEC-009`).** Three shapes are refused. An `exec:` task
+  downstream of an `agent:` whose `tools:` admit `nika:fetch`, `nika:notify`
+  or an `mcp:` server: rewrite the step with a builtin (`nika:jq`,
+  `nika:grep`) instead of a shell, or cut the edge. A child workflow call,
+  when the check reads the child (as `nika check` does): a call whose closure
+  holds an `exec:` downstream of a fetch, a shell downstream of a call whose
+  closure reaches the network, and a call whose child breaks the law by itself
+  are refused, and a child the check cannot resolve counts as both ends.
+  Repair the child, whose own `nika check` names the route. An `agent:` whose
+  own `tools:` admit `nika:fetch`, a private read (`nika:read`, `nika:grep`,
+  `nika:glob`, `nika:edit`) and egress, under a declared `fs.read`. Place a
+  blocking `nika:prompt` (`mode: confirm`, no `default:`) upstream of the
+  agent, bind its answer with `with:` and test it in the agent's `when:` (`${{
+  with.go == true }}`); the refusal names this fix. Both laws, the
+  content-taint pass and the runtime's integrity label read an agent's
+  `tools:` with the matcher the agent's calls are admitted through
+  (`nika_cap::ToolWhitelist`, spec 02): `["nika:f*"]` and `["nika:**"]` reach
+  `nika:fetch`, while `["nika:*", "!nika:fetch", "!nika:notify"]` and a bare
+  `["*"]` do not reach the network, since the last matching rule decides and a
+  bare `*` admits no namespaced tool. A refusal that stands for a child the
+  check cannot resolve says the call may run a shell or may have fetched,
+  never that it does, and a child whose own violation the check knows is named
+  by that violation, not by a grandchild it cannot resolve. For the order law,
+  a `nika:notify` whose `channel:` is not a literal (a string that holds `${{
+  }}` anywhere) counts as the webhook, so a shell after it is refused.
+  `ComposedCall` gains three public fields, `net`, `shell` and
+  `shell_after_net`, each skipped from JSON when absent.
+- **`nika check` judges a child workflow's `permits.fs` against the root
+  project's connection files, as it judges the root's.** A child's grant
+  over a connection's credential file, its `permits.fs.write` grant over a
+  project file that declares connections or over the project's MCP files,
+  and, while a connection reads the environment, the grant of a child that
+  runs an `exec:` whose jail would bind `/proc` are refused
+  (`NIKA-AUTH-012`) at `permits.fs.read of <child>` or
+  `permits.fs.write of <child>`.
+- **`infer:` on the Codex seat answers on codex-cli 0.174.** The seat
+  refused every codex-cli newer than 0.162: its tool-free profile is
+  admitted only on the minors where it was measured. On 0.174 a model's
+  own catalog entry decides what it is shown, so the feature flags are
+  no longer the whole profile. The seat is now handed its own model
+  catalog with those settings neutral, the catalog in effect is read
+  back before any prompt is sent, and the run refuses when it did not
+  take, when an entry carries a key the profile was not measured with,
+  or when the model it was asked for is not in it. A minor that was
+  never measured still refuses and names the measured ones.
+- **The Codex seat's install lines name the release to install.** The
+  `codex-acp` package now publishes a 2.x major, which the seat does not
+  accept, so `npm i -g @agentclientprotocol/codex-acp` gave an adapter
+  that was refused at the handshake. The message for Codex installed
+  without its adapter and the install pointer of `nika doctor` now say
+  `npm i -g @agentclientprotocol/codex-acp@1.13.1`: the release the seat
+  was measured on, which that refusal already named. The accepted range
+  is unchanged.
+- **A composed workflow runs inside the boundary of every workflow above it.**
+  A child's `permits:` are met with its caller's effective boundary before any
+  task dispatches, for `exec:`, `tools:`, `fs:`, `net:` and `env:` alike, and
+  that boundary is what a further child receives. A program a child starts
+  sees only the files and variables that every caller also grants. A workflow
+  that declares no `permits:` has none. `nika check` judges each nested call
+  the same way and reports it on the root's own call.
+- **The chat composer counts its rows the way `ratatui-textarea` 0.9.5
+  wraps.** That release keeps the blank after a word on the word's row
+  instead of starting the next row with it. A build that resolved it
+  gave a draft more rows than it painted when a word ended at the right
+  edge. The composer follows the new rule, and the workspace now asks
+  for 0.9.5 or later, so the count and the painted rows cannot part.
+- **`nika check` refuses a call graph past its file cap.** A workflow
+  whose static call graph reaches more than 64 files is refused
+  `NIKA-COMP-001` at each call the walk could not verify whole.
+- **`nika doctor` says when an installed seat's release is outside the measured range.** An agent
+  application whose adapter is installed and answers, with a release outside the range this nika
+  measured (a Codex adapter 2.x today), was told « installed, ACP speaker missing » and to
+  install what it already had. The row now says the release is outside what this nika measured,
+  in the probe's own words (the version, the range and, on a seat with a measured boundary, the
+  release to install), and its fix names the adapter's package. `AdapterProbeRow` gains
+  `outside_pin()`.
+- **The `permits.net.http` entry a remote MCP server needs is never drift.**
+  `NIKA-DRIFT-001` counts the host of each remote MCP server a task reaches as
+  a host the body reaches (02 §Remote MCP servers), so `nika check` asks for
+  that entry once and never advises removing it. A door that reads no project
+  file makes no `permits.net.http` claim for a workflow with an `mcp:` call.
+- **No workflow writes the engine's own folder in the home.** A
+  `permits.fs.write` grant whose folder is `~/.nika`, holds it or lies
+  inside it is refused with `NIKA-AUTH-012`, by `nika check` and again
+  at run. A stdio MCP server whose project folder holds `~/.nika` or
+  lies inside it is not started (`NIKA-MCP-005`). At run, the folder a
+  symbolic link at `~/.nika` names counts as `~/.nika` too; while that
+  link names its folder through a further link, every write grant and
+  every stdio MCP server is refused.
+- **`nika trace evidence` says whether the seal stands on the journal's
+  chain.** In the seal block, `verifies` is the signature and the new
+  `covers_chain` is the chain: true only when the walking chain reaches the
+  head the seal signs. On a broken chain, VERIFY.md says that the seal does
+  not stand on this journal and the command exits 2, as `nika trace verify`
+  does. The pack is still exported.
+- **An `exec:` task's file grants are judged at the folder its jail
+  binds.** Beside a project connection, each `permits.fs.read` and
+  `permits.fs.write` grant is joined under the run root before its
+  prefix is taken: a grant with no prefix of its own (`**`, `*.txt`)
+  binds the root, and one that climbs out of it (`../x/**`) binds the
+  folder it lands on. A run whose bound folder holds a connection's
+  credential file, or for a write grant the project file that declares
+  the connections, is refused with `NIKA-AUTH-012` before anything
+  spawns. Narrow the grant to a folder beside them.
+- **The gated examples act only on a yes.** Every effect of the weekly radar,
+  the incident war room and the Monday brief reads the gate's answer.
+- **The gate question `nika run` asks prints as plain text.** Control and format
+  characters in the question, its choices and the `nika consent` card are written
+  as code points, and each later line of the text sits behind a bar.
+- **GPT-5.6 Sol is priced at OpenAI's current rates.** Its admission
+  tariff still read the model page of 2026-10-16: $4 input, $20 output
+  and $0.40 cached input per million tokens. The page now lists $5, $30
+  and $0.50, and $6.25 per million tokens written to the cache. A run,
+  its ceiling and `nika check` price GPT-5.6 Sol at these rates, where
+  they under-stated its cost by a fifth on input and a third on output,
+  and a call that writes to its cache is priced instead of left unknown.
+- **Exec and MCP jails hold the project file and the MCP state files.**
+  Whatever its write grants cover, an `exec:` task or a stdio MCP server is
+  denied the run root's `nika.yaml`, its `.nika` folder and the MCP state
+  files in it (`.nika/mcp_servers.json`, `.nika/mcp_pins.json`); an `exec:`
+  task is denied the same entries at the top of each write grant and in each
+  folder above the run root that a write grant covers, and each folder between
+  them and the grant stays in place. This holds for the files and folders that
+  exist when the task or server starts. A run whose project or MCP state files
+  changed while it ran fails with `NIKA-1713`.
+- **`nika check` names what a keyed fetch passes on.** A refusal two or more
+  records past a `nika:fetch` that sent a secret in its header offers the same
+  connection repair as the first one, and names the task that received the
+  secret beside the record the refused task reads. A refused `outputs:` entry
+  names that task the same way. The JOURNEY rung and a sanctioned SECRETS row
+  say that a result obtained with the secret flows to a host only such a
+  record reaches, instead of saying the secret flows there. A task given the
+  secret itself is said to receive it, even when a record carrying it also
+  reaches that task by a shorter chain.
+- **A tool's own figure is spend only for the media builtins the engine
+  bills.** `nika:image_generate` and `nika:tts_generate`, which bill their
+  calls from the engine's dated media table, count their own `cost_usd`. A
+  `cost_usd` in any other tool's output (an MCP tool's, or one a data builtin
+  such as `nika:jq` passed on) stays in the task output unchanged and is not
+  spend: not in the run's total, not against `--max-cost-usd`, not in an
+  `agent:` loop's remaining cap. The new public function
+  `nika_verb_invoke::reported_spend` is the one reading the invoke path, the
+  agent loop and the call receipts share.
+- **`nika check registry:…` and `nika run registry:…` resolve again.** The
+  public registry publishes its index at `index_schema: 2`, and every released
+  engine refused it with `NIKA-REG-005`. The engine now reads schemas 1 and 2
+  and still refuses any other value. Schema 2 changed only the certificate
+  summary (an unanalysed capability is `null` instead of `false` or `0`),
+  which the engine does not read. The URLs are still built from the coordinate, and the
+  entry and the bytes are verified exactly as before. An `invoke:` child named
+  by a `registry:` ref is still refused at check (`NIKA-COMP-001`): this
+  engine does not resolve registry children.
+- **A refused account is no longer worded only as a lost sign-in.**
+  ACP's `auth_required` (`-32000`) also comes back when the account's plan
+  does not include the app, or when the service no longer serves that client.
+  Signing in again heals neither. Such a failure used to read « the app's
+  sign-in has expired or was revoked ». It now reads « the app refused this
+  account: its sign-in has expired or was revoked, or its plan or client is
+  not served ». The failure is still final and never retried, the engine
+  still never repeats the adapter's own words, and the `cause` field stays
+  `sign_in_expired`.
+- **An error quotes a seat's words without a key or a token.** What an agent
+  application printed or sent that an error names (a version line, a feature
+  listing, an event, the error of a failed turn, the message of a JSON-RPC
+  error, the text of a turn that counted no token) is quoted on one bounded
+  line, with no path, no control character and no run of characters that could
+  be a key or a token. A JSON-RPC code follows the words, whole. A model or
+  key name read from a catalog's own fields is shown whole, with no path and
+  no control character.
+- **`nika doctor` and `nika check` say what told them a seat is signed
+  in.** A seat whose sign-in is read from a file under `$HOME`, such as
+  Kimi Code or GitHub Copilot CLI, read "its login command reports signed
+  in", though no login command ran for it. The doctor now prints "its
+  sign-in file is present (never read)" for such a seat, and "not signed
+  in (no usable sign-in file found)" when the file is absent, empty or
+  refused, or `$HOME` is unset; a seat whose own login command answered
+  keeps its words. The `check` line of a seat reads "seat signed in (by
+  its login command or its sign-in file)".
+- **`serde_json` moves to 1.0.157** in the workspace, `nika-acp` and `fuzz`
+  lock files (RUSTSEC-2026-0649).
+- **`nika session --json` runs a turn on the stack the terminal session has.** Its worker thread
+  reserves 8 MiB instead of the platform's default.
+- **A trace stays readable after a frame of a kind this build does not
+  read.** The tolerant journal reader behind `nika trace`, `--resume`, the
+  trace store and the replays used to take such a frame for a torn tail,
+  and stopped reading there. A whole frame whose kind is a well-formed name
+  this build does not know is now skipped and counted by kind (sixteen
+  kinds by name, the rest together), and every frame after it is read. A
+  line that is not a whole frame, or whose kind is not a well-formed name,
+  still ends the readable prefix. `nika trace show` and `nika run --resume`
+  say what was skipped, a journal comparison warns about it, and the trace
+  store records it as a doubt on that journal, which a lineage it belongs
+  to then cannot settle. The debugger's replay and the forecast read past
+  such frames without saying so. `nika serve` still refuses to serve a
+  journal it could not read whole.
+- **The terminal view names every agent application seat.** Antigravity, GitHub Copilot CLI,
+  Gemini CLI, Grok Build, Kimi Code, OpenCode and Qwen Code read as their names, as `nika
+  doctor` writes them, where they read as their ids.
+- **An unwind task that already ran is no longer reported cancelled when the
+  run stops.** At the operator's Stop or the budget's, every task with no
+  record used to settle `cancelled`, unwind tasks included, even one whose
+  cleanup had already run. A stop now settles only the tasks that had not
+  started: an unwind task gets a record only when a changed world kept it
+  from starting (`cancelled` · `world_changed`), and otherwise keeps none, as
+  in a run that ends without a stop.
+- **`nika wire` fills a settings file that holds nothing.** A host can
+  leave its settings file empty: no byte, or blanks only. `nika wire`
+  refused such a JSON file as malformed, so `nika wire detected` ended
+  on the environment exit code on a machine with nothing to repair, and
+  it handed a Zed, Amp or Hermes one back as a snippet to paste. Every
+  writer now fills the file and reports an update, as the Codex and Grok
+  writers already did. A file holding text `nika wire` cannot parse is
+  still left as it is, with its reason.
+- **`nika wire detected` leaves a host its nika plugin already serves.**
+  Claude Code and Codex start the MCP server the nika plugin declares
+  with no line in the file `nika wire` writes. Reading that file alone,
+  `nika wire detected` planned a second declaration of the same server
+  and `nika doctor` reported the host as not wired. Both now read the
+  host's own record of the plugin: with the plugin installed and enabled
+  and no `nika` entry in the host's file, the host is current, and the
+  line names the file where the plugin declares the server. `nika wire
+  claude` and `nika wire codex` still write the entry when asked, and say
+  that the plugin already serves it.
 ## [0.126.1](https://github.com/nika-open/nika/compare/v0.126.0..v0.126.1) - 2026-12-03
 
 Nika 0.126.1 is a security release. On a redirect to another origin, `nika:fetch` and

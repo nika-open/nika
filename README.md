@@ -289,20 +289,20 @@ curl -LsSf https://nika.sh/install.sh | sh
   `node_modules/.bin`). The package bundles the engine of its own version:
   check `nika --version`.
 - **A container** (Linux, amd64 and arm64), built from the same release
-  binaries: `docker run --rm ghcr.io/nika-open/nika:0.126.1 --version`.
+  binaries: `docker run --rm ghcr.io/nika-open/nika:0.127.0 --version`.
   Mount a project to check or run its files, for example
-  `docker run --rm -v "$PWD:/work" -w /work ghcr.io/nika-open/nika:0.126.1 check hello.nika`.
+  `docker run --rm -v "$PWD:/work" -w /work ghcr.io/nika-open/nika:0.127.0 check hello.nika`.
   Images up to 0.124.4 stay at `ghcr.io/supernovae-st/nika`.
 - **A release archive:** download one from the
   [latest release](https://github.com/nika-open/nika/releases/latest).
   Every release ships a checksum manifest, a GitHub attestation and SLSA
   provenance; [RELEASING.md](RELEASING.md#what-a-user-can-prove) gives the
   three verification commands, for example
-  `gh attestation verify nika-macos-arm64-0.126.1.tar.gz --repo nika-open/nika`.
+  `gh attestation verify nika-macos-arm64-0.127.0.tar.gz --repo nika-open/nika`.
   Releases up to 0.124.4 were built in `supernovae-st/nika`, and that
   organization serves their attestations: verify one of them with
   `--owner supernovae-st --signer-repo supernovae-st/nika` instead of `--repo`.
-- **Nix:** `nix profile install github:nika-open/nika/v0.126.1` builds
+- **Nix:** `nix profile install github:nika-open/nika/v0.127.0` builds
   the release from the repository's flake. Without the tag, the flake builds
   the default branch, which can be ahead of the latest release.
 - **Windows:** use WSL2 and the Linux binary. Native Windows binaries are
@@ -564,12 +564,12 @@ sizing, an upgrade that keeps a way back and a support retry.
 
 ## Know the limits
 
-- **0.126 is the current release line.** Work stays focused on
+- **0.127 is the current release line.** Work stays focused on
   maintenance, security and the media capabilities workflows need; native
-  video is planned for a later release. The 0.125.x line is the previous
+  video is planned for a later release. The 0.126.x line is the previous
   one, and there is no hosted service. The known limits are listed in plain words,
   each with a way around it:
-  [Known limits in 0.126](https://docs.nika.sh/changelog/known-limits).
+  [Known limits in 0.127](https://docs.nika.sh/changelog/known-limits).
 - **Some requests cannot be expressed.** Nika then says what stopped it
   and writes nothing.
 - **A clean check is not a true answer.** It describes a file's structure
@@ -578,9 +578,9 @@ sizing, an upgrade that keeps a way back and a support retry.
   read a page or a model's answer for injected instructions, and a person
   who answers yes approves what follows. On a harness seat, what `permits:`
   covers is listed per seat ([harness agents](docs/usage/harness-agents.md)).
-- **This README describes the released 0.126.1.** Compare `nika --version`
+- **This README describes the released 0.127.0.** Compare `nika --version`
   with the [changelog](CHANGELOG.md), which lists what each release
-  changed. Until the next release, each change merged after 0.126.1 is
+  changed. Until the next release, each change merged after 0.127.0 is
   described in its own file under [`changelog.d/`](changelog.d/README.md),
   and the release folds those files into the changelog.
 
@@ -692,13 +692,13 @@ repositories drive this engine without adding to its authority.
 [Examples](examples/README.md) ·
 [Documentation](https://docs.nika.sh) ·
 [TypeScript SDK](https://www.npmjs.com/package/@nika-open/nika) ·
-[Editor extension (0.120, not qualified with 0.126)](https://marketplace.visualstudio.com/items?itemName=supernovae.nika) ·
+[Editor extension (0.120, not qualified with 0.127)](https://marketplace.visualstudio.com/items?itemName=supernovae.nika) ·
 [Open specification](https://github.com/nika-open/nika-spec) ·
 [Registry](https://github.com/nika-open/nika-registry) ·
 [Planning archive](https://github.com/orgs/supernovae-st/projects/3) ·
 [Website](https://nika.sh)
 
-Nika 0.126 is the current open-source release line, usable today and
+Nika 0.127 is the current open-source release line, usable today and
 maintained. The engine is
 [Apache-2.0](LICENSE), like the specification and the TypeScript SDK.
 

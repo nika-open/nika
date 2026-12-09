@@ -11,12 +11,12 @@ homepage.workspace     = true
 publish                = false  # Internal L1.5 tool layer.
 
 [dependencies]
-nika-kernel = { path = "../nika-kernel", version = "0.126.1" }   # the 3 tool seams + fs/http/clock/event effect seams
-nika-extract = { path = "../nika-extract", version = "0.126.1" }  # nika:fetch — the extract modes + page digest (L1.5→L1.5 same-layer)
-nika-fx      = { path = "../nika-fx", version = "0.126.1" }  # nika:image_fx — deterministic artistic effects (L1 pure-algo · zero-dep)
-nika-types   = { path = "../nika-types", version = "0.126.1" }    # fetch traverse bound — ONE definition with the static checker
-nika-chart   = { path = "../nika-chart", version = "0.126.1" }    # nika:chart — deterministic artifacts (zero-dep · byte-identical SVG · sha256 → trace chain)
-nika-vocab    = { path = "../nika-vocab", version = "0.126.1" } # resolve_under + is_kept_header: a connection fetch is judged at run by the rule the check applies (ADR-157)
+nika-kernel = { path = "../nika-kernel", version = "0.127.0" }   # the 3 tool seams + fs/http/clock/event effect seams
+nika-extract = { path = "../nika-extract", version = "0.127.0" }  # nika:fetch — the extract modes + page digest (L1.5→L1.5 same-layer)
+nika-fx      = { path = "../nika-fx", version = "0.127.0" }  # nika:image_fx — deterministic artistic effects (L1 pure-algo · zero-dep)
+nika-types   = { path = "../nika-types", version = "0.127.0" }    # fetch traverse bound — ONE definition with the static checker
+nika-chart   = { path = "../nika-chart", version = "0.127.0" }    # nika:chart — deterministic artifacts (zero-dep · byte-identical SVG · sha256 → trace chain)
+nika-vocab    = { path = "../nika-vocab", version = "0.127.0" } # resolve_under + is_kept_header: a connection fetch is judged at run by the rule the check applies (ADR-157)
 url           = { workspace = true }   # traverse — same-origin math + normalization (the WHATWG parse the transport uses)
 # data wave
 jaq-core      = { workspace = true }   # nika:jq — THE data language
@@ -48,30 +48,30 @@ tokio         = { workspace = true }   # spawn_blocking — jq's sync CPU eval o
 # required) — the SAME vocabulary the in-test drift guards pin to the
 # ToolDef schemas (one source, no drift). Minimal features: the builtin
 # catalog only, no provider/pricing data. L1.5→L0 downward (layering-clean).
-nika-catalog  = { path = "../nika-catalog", version = "0.126.1", default-features = false, features = ["builtins-transforms"] }
+nika-catalog  = { path = "../nika-catalog", version = "0.127.0", default-features = false, features = ["builtins-transforms"] }
 # THE fs boundary predicate (`fit::glob_admits`), shared with the static check
 # so the two verdicts cannot drift. Was dev-only, backing a differential test
 # between "two independent implementations" — they drifted, in the permissive
 # direction, and the differential was scoped away from the forms that broke.
 # One implementation, like `nika_types::net` already is for hosts.
-nika-cap = { path = "../nika-cap", version = "0.126.1" }
+nika-cap = { path = "../nika-cap", version = "0.127.0" }
 # THE guarded stack one jq evaluation runs on (`jq::guarded`), shared with the
 # `output:` bindings and the compiler's verifier: a program whose terms recurse
 # past it is a typed failure in every evaluator, where it used to end the
 # process. L1.5→L0 downward (layering-clean).
-nika-dataflow = { path = "../nika-dataflow", version = "0.126.1" }
+nika-dataflow = { path = "../nika-dataflow", version = "0.127.0" }
 # The standing consent inventory walks the read reach through descriptor-rooted owned
 # folders (never through a link); the tests also use the REAL filesystem (TokioFs).
 # L1.5→L1 downward (layering-clean).
-nika-fs          = { path = "../nika-fs", version = "0.126.1" }
+nika-fs          = { path = "../nika-fs", version = "0.127.0" }
 
 [dev-dependencies]
-nika-kernel-mock = { path = "../nika-kernel-mock", version = "0.126.1" }
+nika-kernel-mock = { path = "../nika-kernel-mock", version = "0.127.0" }
 # test-only: the REAL exec runner (TokioShell) — the `system` voice's stubbed
 # synthesizer binaries are spawned through the production spawn path
 # (composed env · concurrent stdin · kill on drop), not a fake. dev-only ·
 # L1.5→L1 downward (layering-clean).
-nika-exec-runner = { path = "../nika-exec-runner", version = "0.126.1" }
+nika-exec-runner = { path = "../nika-exec-runner", version = "0.127.0" }
 # test-only: an INDEPENDENT PNG decoder proving the mock image provider's
 # hand-rolled stored-deflate encoder emits spec-valid files (not just bytes
 # our own sniffer accepts).
@@ -81,7 +81,7 @@ proptest         = { workspace = true }
 # another origin is judged where it is decided, over two loopback servers
 # (`net` + `io-util` serve them). dev-only · L1.5→L1 downward
 # (layering-clean).
-nika-http        = { path = "../nika-http", version = "0.126.1" }
+nika-http        = { path = "../nika-http", version = "0.127.0" }
 tokio            = { workspace = true, features = ["sync", "net", "io-util"] }
 
 [package.metadata.lore]

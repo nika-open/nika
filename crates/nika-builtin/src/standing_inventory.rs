@@ -251,8 +251,10 @@ impl Walk<'_> {
             } else {
                 format!("{rel}/{name}")
             };
-            // The engine's own folder is its state, never a part of the world.
-            if is_engine_folder(&child) {
+            // The engine's own folder is its state, never a part of the world: at the root, and
+            // wherever a folder of that name sits (the operator's `~/.nika` under a wide root),
+            // in any ASCII letter case.
+            if is_engine_folder(&child) || name.eq_ignore_ascii_case(".nika") {
                 continue;
             }
             // A folder opens without following a link. A file, another node or a link is judged

@@ -233,6 +233,20 @@ fn a_reach_that_starts_in_the_engines_folder_holds_nothing_there() {
         assert_eq!(inventory.files().count(), 0, "{reach:?}");
         assert_eq!(inventory.folders().count(), 0, "{reach:?}");
     }
+    // A folder of that name deeper down, as the operator's `~/.nika` under a wide root, is never
+    // walked either, in any letter case.
+    std::fs::create_dir_all(root.join("home/.Nika/keys")).unwrap();
+    std::fs::write(root.join("home/.Nika/keys/k"), b"k\n").unwrap();
+    std::fs::write(root.join("home/readme.md"), b"hi\n").unwrap();
+    let wide = walk(&root, &["./home/**"], LeftOut::default()).unwrap();
+    let files: Vec<&str> = wide.files().map(|(path, _, _)| path).collect();
+    assert_eq!(files, ["home/readme.md"]);
+    assert!(
+        !wide
+            .folders()
+            .any(|folder| folder.eq_ignore_ascii_case("home/.nika")),
+        "the folder itself is not held"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 

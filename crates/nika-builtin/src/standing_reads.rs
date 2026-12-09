@@ -116,6 +116,26 @@ pub(crate) struct StandingReads {
     keyer: Option<Keyer>,
 }
 
+/// Whether the read reach `reach` (the effective `permits.fs.read` globs, project-relative) holds
+/// `path` (project-relative), matched as the run's reads are, a letter-case spelling included, so
+/// it errs towards holding. `None` when a reach glob does not compile. A record that admits agents
+/// is not offered where a file the granting run wrote lies inside the reach (spec 10 (l)).
+#[must_use]
+pub fn reach_holds(reach: &[String], path: &str) -> Option<bool> {
+    let mut builder = GlobSetBuilder::new();
+    for glob in reach {
+        let spelled = glob.strip_prefix("./").unwrap_or(glob);
+        let built = GlobBuilder::new(spelled)
+            .literal_separator(true)
+            .case_insensitive(true)
+            .build()
+            .ok()?;
+        builder.add(built);
+    }
+    let set = builder.build().ok()?;
+    Some(set.is_match(path.strip_prefix("./").unwrap_or(path)))
+}
+
 impl StandingReads {
     /// The reads of a run rooted at `root` whose read reach is `reach` (the effective
     /// `permits.fs.read` globs, project-relative), holding `files` (project-relative paths), and

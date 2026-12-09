@@ -393,3 +393,19 @@ fn a_spelled_path_makes_no_folder_state() {
     assert!(!r.is_state("new"));
     assert_eq!(r.written().get("new/../data/x.txt"), Some(&None));
 }
+
+#[test]
+fn the_read_reach_holds_a_path_as_the_reads_match_it() {
+    let reach = |globs: &[&str]| globs.iter().map(|&g| g.to_owned()).collect::<Vec<_>>();
+    let data = reach(&["./data/**"]);
+    assert_eq!(super::reach_holds(&data, "data/a.txt"), Some(true));
+    assert_eq!(super::reach_holds(&data, "data/x/b.md"), Some(true));
+    assert_eq!(super::reach_holds(&data, "out/a.txt"), Some(false));
+    // A spelling in another letter case is held too: the reach errs towards holding.
+    assert_eq!(super::reach_holds(&data, "Data/a.txt"), Some(true));
+    // A star never crosses a separator.
+    assert_eq!(super::reach_holds(&reach(&["*.md"]), "a/b.md"), Some(false));
+    assert_eq!(super::reach_holds(&reach(&["*.md"]), "b.md"), Some(true));
+    assert_eq!(super::reach_holds(&reach(&[]), "data/a.txt"), Some(false));
+    assert_eq!(super::reach_holds(&reach(&["data/[a"]), "data/a.txt"), None);
+}

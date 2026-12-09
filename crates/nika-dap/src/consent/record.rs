@@ -23,8 +23,41 @@ pub const NOT_COVERED: [&str; 5] = [
     "secret values",
 ];
 
+/// How a person's yes was proved when a record names no proof (spec 10, standing consent (a)).
+pub const PROOF_TERMINAL: &str = "terminal";
+/// The runs a record that admits agents lets through in any 24 hours, unless the person chose
+/// another number (spec 10, standing consent (l)).
+pub const DEFAULT_AGENT_RUNS: u32 = 20;
+/// The most runs a record that admits agents lets through in any 24 hours.
+pub const MOST_AGENT_RUNS: u32 = 100;
+
 /// How far a clock may lag behind a time already recorded and still be believed.
 pub(super) const CLOCK_SKEW_MS: u64 = 60 * 1000;
+
+/// What a record that admits agents adds (spec 10, standing consent (b) and (l)).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct Agents {
+    /// The runs it lets through in any 24 hours, whoever starts them, a beat aside.
+    pub runs: u32,
+    /// The names of the environment values it binds, sorted.
+    pub env: Vec<String>,
+    /// The keyed digest of those values, taken in the granting person's own process.
+    pub env_digest: String,
+}
+
+impl Agents {
+    /// A record that admits agents for `runs` runs a day, binding the values `env` names.
+    #[must_use]
+    pub fn new(runs: u32, env: Vec<String>, env_digest: impl Into<String>) -> Self {
+        Self {
+            runs,
+            env,
+            env_digest: env_digest.into(),
+        }
+    }
+}
 
 /// How long a person asks a record to last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +105,13 @@ pub struct StandingRecord {
     pub granted_at_ms: u64,
     /// When it stops applying, `None` when it does not expire.
     pub expires_at_ms: Option<u64>,
+    /// How the person's yes was proved; absent means at a terminal (spec 10 (a)). Absent fields
+    /// are not written, so a record granted before them keeps its bytes and its digest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof: Option<String>,
+    /// What it adds for the runs an agent starts; absent when it admits none (spec 10 (l)).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agents: Option<Agents>,
 }
 
 /// Why a record is not granted.
@@ -84,6 +124,8 @@ pub enum RecordRefused {
     NoCeiling,
     /// An expiry the level does not allow (spec 10 (d)).
     Expiry(String),
+    /// Agents asked for outside what a record may admit (spec 10 (l)).
+    Agents(String),
 }
 
 impl std::fmt::Display for RecordRefused {
@@ -97,7 +139,7 @@ impl std::fmt::Display for RecordRefused {
                 f,
                 "a record needs a finite cost ceiling: run with a cost cap"
             ),
-            Self::Expiry(why) => write!(f, "{why}"),
+            Self::Expiry(why) | Self::Agents(why) => write!(f, "{why}"),
         }
     }
 }
@@ -124,6 +166,8 @@ pub struct Grant {
     pub effect_level: Option<EffectLevel>,
     /// The granting run's cost cap, `None` when it had none.
     pub ceiling_usd: Option<f64>,
+    /// What it adds for the runs an agent starts, `None` when it admits none.
+    pub agents: Option<Agents>,
 }
 
 impl Grant {
@@ -145,7 +189,15 @@ impl Grant {
             state_paths: Vec::new(),
             effect_level: None,
             ceiling_usd: None,
+            agents: None,
         }
+    }
+
+    /// Opened to the runs an agent starts, as the person chose at the offer (spec 10 (l)).
+    #[must_use]
+    pub fn with_agents(mut self, agents: Option<Agents>) -> Self {
+        self.agents = agents;
+        self
     }
 
     /// With the files the granting run wrote.
@@ -177,6 +229,9 @@ impl Grant {
     /// does not allow.
     pub fn record(self, now_ms: u64, expiry: Expiry) -> Result<StandingRecord, RecordRefused> {
         let level = self.effect_level.ok_or(RecordRefused::NoPermits)?;
+        if let Some(agents) = &self.agents {
+            agents_admitted(agents)?;
+        }
         let ceiling = (self.ceiling_usd)
             .filter(|cap| cap.is_finite() && *cap > 0.0)
             .ok_or(RecordRefused::NoCeiling)?;
@@ -219,8 +274,26 @@ impl Grant {
             ceiling_usd: ceiling,
             granted_at_ms: now_ms,
             expires_at_ms,
+            proof: None,
+            agents: self.agents,
         })
     }
+}
+
+/// Whether `agents` is what a record may admit: 1 to 100 runs, and its environment bound.
+fn agents_admitted(agents: &Agents) -> Result<(), RecordRefused> {
+    if !(1..=MOST_AGENT_RUNS).contains(&agents.runs) {
+        return Err(RecordRefused::Agents(format!(
+            "a record admits agents for 1 to {MOST_AGENT_RUNS} runs a day, not {}",
+            agents.runs
+        )));
+    }
+    if agents.env_digest.is_empty() {
+        return Err(RecordRefused::Agents(
+            "a record that admits agents binds the digest of its environment values".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 impl StandingRecord {
@@ -242,6 +315,21 @@ impl StandingRecord {
     #[must_use]
     pub fn ahead_of(&self, now_ms: u64) -> bool {
         now_ms.saturating_add(CLOCK_SKEW_MS) < self.granted_at_ms
+    }
+
+    /// Whether this engine knows how its yes was proved: no proof named, or a terminal. A record
+    /// with any other proof does not apply here; the others still do (spec 10 (a)).
+    #[must_use]
+    pub fn proof_known(&self) -> bool {
+        self.proof
+            .as_deref()
+            .is_none_or(|proof| proof == PROOF_TERMINAL)
+    }
+
+    /// The runs an agent starts that it lets through in any 24 hours, `None` when it admits none.
+    #[must_use]
+    pub fn agent_runs(&self) -> Option<u32> {
+        self.agents.as_ref().map(|agents| agents.runs)
     }
 
     /// The seconds it has left at `now_ms`, `None` when it does not expire.

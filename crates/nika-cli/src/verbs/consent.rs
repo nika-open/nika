@@ -369,6 +369,7 @@ fn list(root: &Path, home: &GuardHome) -> VerbOutput {
             Standing::AheadOfClock => "granted later than the clock says (applies nowhere)",
             Standing::Expired => "expired",
             Standing::CopiesDiffer => "copies differ (applies nowhere)",
+            Standing::UnknownProof => "proved in a way this engine does not know (applies nowhere)",
             _ => "unknown format (applies nowhere)",
         };
         let _ = writeln!(

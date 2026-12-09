@@ -560,3 +560,160 @@ fn a_workflow_is_named_by_its_path_from_the_root() {
         Err("workflow_name")
     );
 }
+
+#[test]
+fn a_record_with_no_proof_and_no_agents_keeps_the_bytes_and_digest_it_had() {
+    let record = record("approve", 1_000);
+    let bytes = serde_json::to_vec(&record).unwrap();
+    let text = String::from_utf8(bytes.clone()).unwrap();
+    assert!(
+        !text.contains("\"proof\"") && !text.contains("\"agents\""),
+        "{text}"
+    );
+    assert!(text.ends_with(r#""expires_at_ms":2678401000}"#), "{text}");
+    let read: StandingRecord = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(serde_json::to_vec(&read).unwrap(), bytes);
+    assert_eq!(
+        read.id(),
+        format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&bytes))
+    );
+    assert!(read.proof_known());
+    assert_eq!(read.agent_runs(), None);
+}
+
+#[test]
+fn a_record_that_admits_agents_carries_its_runs_and_environment() {
+    let agents = Agents::new(20, vec!["HOME".to_owned(), "HOOK_URL".to_owned()], "abc");
+    let record = grant(Some(EffectLevel::SendsOut), Some(0.5))
+        .with_agents(Some(agents.clone()))
+        .record(1_000, Expiry::Default)
+        .unwrap();
+    assert_eq!(record.agents, Some(agents));
+    assert_eq!(record.agent_runs(), Some(20));
+    let text = serde_json::to_string(&record).unwrap();
+    assert!(
+        text.ends_with(r#""agents":{"runs":20,"env":["HOME","HOOK_URL"],"env_digest":"abc"}}"#),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_record_admits_agents_for_one_to_a_hundred_runs_and_a_bound_environment() {
+    let with = |runs: u32, digest: &str| {
+        grant(Some(EffectLevel::SendsOut), Some(0.5))
+            .with_agents(Some(Agents::new(runs, vec!["HOME".to_owned()], digest)))
+            .record(1_000, Expiry::Default)
+    };
+    for runs in [1, MOST_AGENT_RUNS] {
+        assert!(with(runs, "abc").is_ok(), "{runs}");
+    }
+    for runs in [0, MOST_AGENT_RUNS + 1] {
+        assert!(
+            matches!(with(runs, "abc"), Err(RecordRefused::Agents(_))),
+            "{runs}"
+        );
+    }
+    assert!(matches!(with(20, ""), Err(RecordRefused::Agents(_))));
+}
+
+#[test]
+fn a_record_with_an_unknown_proof_applies_nowhere_and_the_others_still_do() {
+    let (home, project) = scratch("proof");
+    let stores = StandingStores::open(&project, &GuardHome::at(&home).unwrap()).unwrap();
+    let mut clicked = record("approve", 1_000);
+    clicked.proof = Some("click".to_owned());
+    let mut terminal = record("publish", 1_000);
+    terminal.proof = Some(PROOF_TERMINAL.to_owned());
+    stores.grant(clicked).unwrap();
+    stores.grant(terminal).unwrap();
+    let states: Vec<Standing> = (stores.list(1_000).unwrap().into_iter())
+        .map(|(_, _, standing)| standing)
+        .collect();
+    assert_eq!(states, vec![Standing::UnknownProof, Standing::Live]);
+    let approve = ("flows/report.nika", "approve", "shown");
+    let publish = ("flows/report.nika", "publish", "shown");
+    assert!(stores.applying(approve, "op", 1_000).unwrap().is_none());
+    assert!(stores.applying(publish, "op", 1_000).unwrap().is_some());
+    let _ = std::fs::remove_dir_all(home.parent().unwrap());
+}
+
+#[test]
+fn a_count_holds_its_limit_in_any_twenty_four_hours() {
+    let (home, project) = scratch("count");
+    let stores = StandingStores::open(&project, &GuardHome::at(&home).unwrap()).unwrap();
+    let t = 10_000;
+    let id = stores.grant(record("approve", t)).unwrap();
+    let enter = |at: u64| stores.enter_count(&id, 2, at, || true).unwrap();
+    assert_eq!(enter(t), Count::Entered(1));
+    assert_eq!(enter(t + 1_000), Count::Entered(2));
+    assert_eq!(enter(t + 2_000), Count::Full(2));
+    assert_eq!(enter(t + DAY_MS - 1), Count::Full(2));
+    assert_eq!(stores.counted(&id, t + DAY_MS - 1).unwrap(), 2);
+    // The first run leaves the count twenty-four hours after it entered it.
+    assert_eq!(enter(t + DAY_MS), Count::Entered(2));
+    assert_eq!(stores.counted(&id, t + DAY_MS).unwrap(), 2);
+    let _ = std::fs::remove_dir_all(home.parent().unwrap());
+}
+
+#[test]
+fn a_gate_that_does_not_pass_is_not_counted_and_a_revoked_record_counts_nothing() {
+    let (home, project) = scratch("count-pass");
+    let stores = StandingStores::open(&project, &GuardHome::at(&home).unwrap()).unwrap();
+    let id = stores.grant(record("approve", 1_000)).unwrap();
+    assert_eq!(
+        stores.enter_count(&id, 2, 1_000, || false).unwrap(),
+        Count::NotPassed
+    );
+    assert_eq!(stores.counted(&id, 1_000).unwrap(), 0);
+    assert!(stores.revoke(&id).unwrap());
+    let mut passed = false;
+    let gone = stores.enter_count(&id, 2, 1_000, || {
+        passed = true;
+        true
+    });
+    assert_eq!(gone.unwrap(), Count::Gone);
+    assert!(!passed, "a revoked record never lets its gate pass");
+    let _ = std::fs::remove_dir_all(home.parent().unwrap());
+}
+
+#[test]
+fn the_count_lives_only_in_the_operators_copy() {
+    let (home, project) = scratch("count-copy");
+    let stores = StandingStores::open(&project, &GuardHome::at(&home).unwrap()).unwrap();
+    let id = stores.grant(record("approve", 1_000)).unwrap();
+    let copies = project.join(".nika").join("standing-consents");
+    let before: Vec<Vec<u8>> = (std::fs::read_dir(&copies).unwrap())
+        .map(|entry| std::fs::read(entry.unwrap().path()).unwrap())
+        .collect();
+    assert_eq!(
+        stores.enter_count(&id, 3, 1_000, || true).unwrap(),
+        Count::Entered(1)
+    );
+    let after: Vec<Vec<u8>> = (std::fs::read_dir(&copies).unwrap())
+        .map(|entry| std::fs::read(entry.unwrap().path()).unwrap())
+        .collect();
+    assert_eq!(before, after, "the project's copy never carries the count");
+    assert_eq!(stores.list(1_000).unwrap()[0].2, Standing::Live);
+    let gate = ("flows/report.nika", "approve", "shown");
+    assert!(stores.applying(gate, "op", 1_000).unwrap().is_some());
+    let _ = std::fs::remove_dir_all(home.parent().unwrap());
+}
+
+#[test]
+fn two_runs_judged_at_once_never_both_take_the_last_place() {
+    let (home, project) = scratch("count-race");
+    let opened = || StandingStores::open(&project, &GuardHome::at(&home).unwrap()).unwrap();
+    let id = opened().grant(record("approve", 1_000)).unwrap();
+    let counts: Vec<Count> = std::thread::scope(|scope| {
+        let runs: Vec<_> = (0..2)
+            .map(|_| {
+                let (stores, id) = (opened(), id.clone());
+                scope.spawn(move || stores.enter_count(&id, 1, 1_000, || true).unwrap())
+            })
+            .collect();
+        runs.into_iter().map(|run| run.join().unwrap()).collect()
+    });
+    assert!(counts.contains(&Count::Entered(1)), "{counts:?}");
+    assert!(counts.contains(&Count::Full(1)), "{counts:?}");
+    let _ = std::fs::remove_dir_all(home.parent().unwrap());
+}

@@ -6,18 +6,21 @@
 //! project's guard folder). A record applies only where both copies agree in every field;
 //! a revocation is written in the operator's copy, which a copy of the project never carries.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use nika_fs::OwnedDir;
 use nika_runtime::guard_ledger::{GuardFolder, GuardHome, LedgerError};
 use serde::{Deserialize, Serialize};
 
-use super::record::{CLOCK_SKEW_MS, RECORD_FORMAT, StandingRecord};
+use super::record::{CLOCK_SKEW_MS, MOST_AGENT_RUNS, RECORD_FORMAT, StandingRecord};
 
 /// The project folder that holds the project's copies.
 const PROJECT_FOLDER: [&str; 2] = [".nika", "standing-consents"];
 /// The largest copy read: a copy over it is refused.
 const COPY_CAP: u64 = 256 * 1024;
+/// How long a run stays in the count of a record that admits agents (spec 10 (l)).
+pub const COUNT_WINDOW_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// The operator's copy: the records granted for this project, and every record revoked (a
 /// revoked or expired record's body is pruned at the next write; its digest stays revoked).
@@ -29,6 +32,24 @@ struct OperatorCopy {
     /// The latest time a grant or a run held to a record read on the clock.
     #[serde(default)]
     seen_ms: u64,
+    /// When each run counted on a record that admits agents entered its count, by the record's
+    /// digest (spec 10 (l)). Only this copy holds it: it is not a field the copies compare.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    counted: BTreeMap<String, Vec<u64>>,
+}
+
+/// Where a run stands against the count of a record that admits agents (spec 10 (l)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Count {
+    /// The run entered the count; this many runs are counted in the window, it included.
+    Entered(u32),
+    /// The count is full at this many runs: the gate asks again.
+    Full(u32),
+    /// The record is no longer live in the operator's copy.
+    Gone,
+    /// The gate did not pass, so the run was not counted.
+    NotPassed,
 }
 
 /// Why the stores cannot be used.
@@ -85,6 +106,9 @@ pub enum Standing {
     CopiesDiffer,
     /// A format this engine does not read: it never applies.
     UnknownFormat,
+    /// A proof of the person's yes this engine does not know: it never applies here, and the
+    /// other records still do (spec 10, standing consent (a)).
+    UnknownProof,
 }
 
 /// The two stores of one project, for one operator.
@@ -217,6 +241,56 @@ impl StandingStores {
         Ok(true)
     }
 
+    /// Enter a run in the count of the record `id` at `now_ms`, under the guard folder's lock:
+    /// runs older than the window leave it; at `limit` the count is full and nothing is written;
+    /// otherwise `pass` runs, and only when it passes is the run written, before the gate passes
+    /// (spec 10, standing consent (l)).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] when the operator's copy cannot be read or written: the gate asks.
+    pub fn enter_count(
+        &self,
+        id: &str,
+        limit: u32,
+        now_ms: u64,
+        pass: impl FnOnce() -> bool,
+    ) -> Result<Count, StoreError> {
+        let _lock = self.guard.lock()?;
+        let mut copy = self.operator_copy()?;
+        let live = copy.records.iter().any(|record| record.id() == id)
+            && !copy.revoked.iter().any(|revoked| revoked == id);
+        if !live {
+            return Ok(Count::Gone);
+        }
+        let times = copy.counted.entry(id.to_owned()).or_default();
+        times.retain(|&at| now_ms < at.saturating_add(COUNT_WINDOW_MS));
+        let used = u32::try_from(times.len()).unwrap_or(u32::MAX);
+        if used >= limit {
+            return Ok(Count::Full(used));
+        }
+        if !pass() {
+            return Ok(Count::NotPassed);
+        }
+        times.push(now_ms);
+        self.guard.write_standing(&copy)?;
+        Ok(Count::Entered(used.saturating_add(1)))
+    }
+
+    /// The runs counted on the record `id` in the window ending at `now_ms`; nothing is written.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] when the operator's copy cannot be read.
+    pub fn counted(&self, id: &str, now_ms: u64) -> Result<u32, StoreError> {
+        let _lock = self.guard.lock()?;
+        let copy = self.operator_copy()?;
+        let within = (copy.counted.get(id).into_iter().flatten())
+            .filter(|&&at| now_ms < at.saturating_add(COUNT_WINDOW_MS))
+            .count();
+        Ok(u32::try_from(within).unwrap_or(u32::MAX))
+    }
+
     /// Whether the clock may be believed at `now_ms`: it never went back past a time a grant or
     /// a run already read. The latest time read is kept, so a clock set back revives nothing.
     ///
@@ -246,8 +320,12 @@ impl StandingStores {
         let mut listed = Vec::new();
         for record in copy.records {
             let id = record.id();
-            let standing = if record.record_format != RECORD_FORMAT {
+            let runs_read =
+                (record.agent_runs()).is_none_or(|runs| (1..=MOST_AGENT_RUNS).contains(&runs));
+            let standing = if record.record_format != RECORD_FORMAT || !runs_read {
                 Standing::UnknownFormat
+            } else if !record.proof_known() {
+                Standing::UnknownProof
             } else if copy.revoked.contains(&id) {
                 Standing::Revoked
             } else if record.expired(now_ms) {
@@ -377,6 +455,8 @@ fn prune(copy: &mut OperatorCopy, now_ms: u64) -> Vec<String> {
         kept.push(record);
     }
     copy.records = kept;
+    let live: BTreeSet<String> = copy.records.iter().map(StandingRecord::id).collect();
+    copy.counted.retain(|id, _| live.contains(id));
     expired
 }
 

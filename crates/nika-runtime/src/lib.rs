@@ -1207,7 +1207,12 @@ where
             self.config.max_cost_usd,
             self.model_override.as_deref(),
             self.boot_access_fields.clone(),
-            self.harness_seat_id.as_deref(),
+            // The seat the run may spawn: the declared one, or the one its attached plan pins.
+            (self.harness_seat_id.as_deref()).or_else(|| {
+                self.access_plan
+                    .as_ref()
+                    .and_then(|plan| plan.seat.as_deref())
+            }),
             (self.config.standing_admission.as_ref())
                 .map(crate::approval::standing::StandingAdmission::fields)
                 .unwrap_or_default(),

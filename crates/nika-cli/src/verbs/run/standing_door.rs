@@ -455,6 +455,10 @@ fn parts_of(leg: &Leg<'_>) -> Result<WorldParts, &'static str> {
     for (name, url) in nika_runtime::compose::media_endpoints() {
         parts = parts.with_model(name, "media", url.unwrap_or_default());
     }
+    // A seat the plan pins serves a task that names no model: moving onto or off it is a change.
+    if let Some(seat) = &leg.plan.seat {
+        parts = parts.with_model("\0seat".to_owned(), format!("seat:{seat}"), String::new());
+    }
     Ok(parts.with_project_file(project_files(leg)?))
 }
 

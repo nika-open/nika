@@ -116,9 +116,10 @@ fn unbindable(
             .get(name)
             .is_some_and(|c| !matches!(c.credential, ConnectionCredential::Env { .. }))
     });
-    let seat = (plan.lanes.values()).any(|verdict| {
-        matches!(verdict, LaneVerdict::Admitted(lane) if lane.plan.chosen == AccessClass::Harness)
-    });
+    let seat = plan.seat.is_some()
+        || (plan.lanes.values()).any(|verdict| {
+            matches!(verdict, LaneVerdict::Admitted(lane) if lane.plan.chosen == AccessClass::Harness)
+        });
     secret || connection || seat
 }
 
@@ -357,6 +358,14 @@ mod tests {
         ));
         assert!(bound_names(&wf, &plan(AccessClass::Harness), &none).is_empty());
         assert!(bound_names(&wf, &plan(AccessClass::Api), &none).contains(&"HOME".to_owned()));
+        // A seat the plan pins serves a task that names no model: no lane shows it.
+        let pinned = ExecutionAccessPlan::new(
+            std::collections::BTreeMap::new(),
+            Some("codex".to_owned()),
+            Some("codex".to_owned()),
+            None,
+        );
+        assert!(bound_names(&wf, &pinned, &none).is_empty());
     }
 
     /// The values are read by name through the lookup; an unset one is absent, an empty one is

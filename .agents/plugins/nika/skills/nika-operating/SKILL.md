@@ -294,8 +294,11 @@ it has to live, and they put it there.
 | Their own `nika serve` | a machine that stays up; `nika serve` resident, firing the beats, or taking jobs by name over HTTP with a token file (`--bind`, `--workflows`, `--token-file`). It listens on loopback unless told otherwise and does not terminate TLS, so a reverse proxy goes in front before another machine reaches it | on that machine | the model calls, plus the machine |
 
 Say three things whatever they pick. A human gate still pauses the run
-until someone answers: on 0.125.0 a scheduled workflow that keeps a gate
-pauses at every fire. The record of each run stays where the run happened,
+until someone answers, so a scheduled workflow that keeps a gate pauses at
+every fire. From 0.127.0 a person can keep the yes they typed at their
+terminal with `nika consent grant`, and later beats of the unchanged workflow
+pass on it while the gate shows the same thing. A run an agent host starts
+still asks. The record of each run stays where the run happened,
 so say how they will read it (`nika trace ls` there, or an export). And a
 ceiling is part of every unattended run: the beat's `plafond:`, the project
 `ceiling:` or `--max-cost-usd` on the run line.

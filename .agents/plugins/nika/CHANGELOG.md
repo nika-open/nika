@@ -81,7 +81,8 @@ self-audit. The kit teaches « approve once, then let it run », stated once
 in the job anatomy and linked from every other page: a gate only where
 `nika check` requires one, before a send or before an effect that cannot
 be undone, cost bounded by an assertion and the ceiling, and a scheduled
-workflow that keeps a gate is said to pause at every fire. A craft addition
+workflow that keeps a gate is said to pause at every fire unless the person
+kept their yes. A craft addition
 that would bring a gate (a new read grant or a new program in a job that
 fetches or calls an MCP tool) is offered, not added. `/nika:ideas` reads the project and proposes
 five workflows; `/nika:capture` turns the conversation's recent work into

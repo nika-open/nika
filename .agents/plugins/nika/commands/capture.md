@@ -71,7 +71,8 @@ model the user chose is not one) or before an effect that cannot be undone
 conversation that sent something or undid something is kept only if the
 user confirms it belongs in every run, and it keeps its gate unless they
 say it runs unattended. A scheduled workflow that keeps a gate pauses at
-every fire (exit 4) on 0.125.0: say so.
+every fire (exit 4) unless the person kept their yes, as `job-anatomy.md`
+explains: say so.
 
 **4 · Write and check, never run.** Write `workflows/<kebab-name>.nika`, or
 the path the user names, then run

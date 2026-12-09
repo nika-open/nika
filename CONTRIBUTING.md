@@ -1,7 +1,8 @@
 # Contributing to Nika
 
-Welcome. Nika is a Rust workflow engine for AI. **0.124 is its current
-release line.** Work stays focused on maintenance, security and the media
+Welcome. Nika is a Rust workflow engine for AI.
+[GitHub Releases](https://github.com/nika-open/nika/releases) names its current
+release. Work stays focused on maintenance, security and the media
 capabilities workflows need, so security fixes, bug fixes and compatibility
 fixes help most; native video is planned for a later release. The engine is a
 workspace of layered crates (the count is projected, never a gate — ADR-037

@@ -1001,7 +1001,7 @@ the historical `v0.8X.Y` layer-phase scheme is retired).
   ADR-037 count horizon (50-90 · cap 100) · 4-verb 2036 stress-test · 11/10 amplifiers ·
   ADR queue 050-056 + 060/062/064/066/070/071/072/073
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — 12-gate admission · contributor process
-- [`SECURITY.md`](SECURITY.md) — supported versions · vulnerability disclosure · the defense layers 0.124 enforces
+- [`SECURITY.md`](SECURITY.md) — supported versions · vulnerability disclosure · the defense layers the current release enforces
 - [`CHANGELOG.md`](CHANGELOG.md) — release log · per-crate semver entries
 - [`docs/adr/`](docs/adr/) — 38+ ADRs · architectural decisions canonical
 - **Release-candidate labels were reserved for the design-partner track**

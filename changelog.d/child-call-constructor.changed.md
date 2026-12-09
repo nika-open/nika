@@ -3,5 +3,5 @@
   `ChildCall::new` and its `with_*` builders, so a later field breaks no
   caller. It carries a `ChildStop`, a child of the caller's run token and the
   reads of a caller held to a standing consent record, which the runner hands
-  to the child runtime: a child run now obeys the operator's Stop, and a
-  changed world stops it too.
+  to the child runtime: the operator's Stop and a changed world stop a child
+  run with its caller.

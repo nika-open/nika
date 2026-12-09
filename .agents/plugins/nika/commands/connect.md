@@ -87,13 +87,22 @@ dropping a read, splitting the job or a gate; do not add a gate on your
 own (the authoring skill's `references/job-anatomy.md`, « Approve once,
 then let it run »).
 
-**8 · Say what the spending ceiling does not cover.** On 0.125.0 a call to
-an MCP tool is not priced by the engine, so `--max-cost-usd` does not bound
-it: if the service bills per call, that bill is outside the ceiling. Bound
-a fan-out over a billed tool yourself (`for_each.max_items`, a small
-`max_parallel`). Say this once, in one line, before the first run.
+**8 · Say what a cost cap does to an MCP call.** From 0.127.0 a cost cap
+(`--max-cost-usd`, the project's `ceiling:`, a beat's `plafond:`) refuses an
+MCP call the engine cannot price. An `invoke:` that names the tool refuses
+the run before any task (`NIKA-1709`); a call an `agent:` loop makes fails
+its task before it is sent (`NIKA-AGENT-008`). 0.127.0 ships no MCP price,
+so only a server with no `network` grant passes under a cap, and only on
+Linux with bubblewrap, where the sandbox leaves it no network at all.
+Without a cap the run goes, and a service that bills per call bills outside
+Nika's total: bound the fan-out yourself (`for_each.max_items`, a small
+`max_parallel`). A beat always has a `plafond:`, so a schedule refuses such
+a call too. The guard lets you start a workflow whose model has a catalog
+price only with a cap: when it also makes such a call, the person runs it
+themselves, at their own terminal, in a project with no `ceiling:`. Say this
+in two lines before the first run, and never drop a cap on your own.
 
 **9 · Hand over.** The server and how it starts, the hosts and tools
-granted, how the key reaches it, what the ceiling does not cover, what the
+granted, how the key reaches it, what a cost cap does to its calls, what the
 person still has to run (`nika mcp approve`), then the verdict of
 `nika check` on the file, quoted.

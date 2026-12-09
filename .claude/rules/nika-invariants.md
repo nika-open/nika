@@ -129,13 +129,11 @@ From main CLAUDE.md + deletion-first.md + honest-assessment.md :
 
 And 17+ more from rust-analyzer adapted invariants in RUST_ENFORCEMENT.md §6.
 
-## Timeline (the 0.125 line · no hard per-phase deadlines)
+## Timeline (no hard per-phase deadlines)
 
-0.126 is the current release line: work stays focused on maintenance, security
-and the media capabilities workflows need, and native video is planned for
-a later release. `main` is the only maintenance branch and ships the next release. The
-engine's current release is whatever the CHANGELOG top names (never quote a
-number here · it rots). Until 0.123 the plan was real semver toward a **1.0**
+`main` is the only maintenance branch and ships the next release. The
+engine's current release is whatever the CHANGELOG top names, and `ROADMAP.md`
+gives the status of its line (never quote a number here · it rots). Until 0.123 the plan was real semver toward a **1.0**
 public launch (amended D-2026-06-20-N1 · was "forever-v0.x — no v1.0 target"),
 gated by the 7 shadow zones, with the remaining crates landing across 1.x
 minors under the ADR-037 count horizon (50-90 · cap 100 · projected, never a

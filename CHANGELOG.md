@@ -2,7 +2,7 @@
 
 All notable changes to **Nika** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
-Nika follows [semantic versioning](https://semver.org); 0.126 is the current release line, focused on maintenance, security and the media capabilities workflows need, with native video planned for a later release ([ROADMAP.md](ROADMAP.md)).
+Nika follows [semantic versioning](https://semver.org); 0.127 is the current release line, focused on maintenance, security and the media capabilities workflows need, with native video planned for a later release ([ROADMAP.md](ROADMAP.md)).
 
 Nika Diamond is the ground-up rewrite developed on `main`, beginning at
 v0.80.0. The legacy v0.79.3 tree remains on the read-only `brouillon` branch.
@@ -940,9 +940,11 @@ AGPL-3.0-or-later.
   a new `AuthProbe::NoAccount`, and its pin admits 2.x. Without an account
   OpenCode answers on a free model, whose provider may use what it receives
   to improve it ([OpenCode's model page](https://opencode.ai/docs/console/models)),
-  so no default picks this seat: it runs only when named (`via: opencode`,
-  `--access opencode`, an `opencode/…` model). `--access harness` with
-  OpenCode the only ready seat stays refused and names `--access opencode`;
+  so no default picks this seat: it runs only when named (`via: opencode` or
+  `--access opencode`). `nika check` refuses an `opencode/…` model,
+  so a workflow names the seat and leaves the model to OpenCode.
+  `--access harness` with OpenCode the only ready seat stays refused and
+  names `--access opencode`;
   the census, the doctor's ladder, the seat escape line and the seat `nika
   welcome` recommends leave it out.
   `nika doctor` says it "needs no account · used only when named".
@@ -1132,9 +1134,10 @@ AGPL-3.0-or-later.
   `agent:` loop's remaining cap. The new public function
   `nika_verb_invoke::reported_spend` is the one reading the invoke path, the
   agent loop and the call receipts share.
-- **`nika check registry:…` and `nika run registry:…` resolve again.** The
-  public registry publishes its index at `index_schema: 2`, and every released
-  engine refused it with `NIKA-REG-005`. The engine now reads schemas 1 and 2
+- **The engine reads a registry index at schema 1 or 2.** The public registry
+  served its index at `index_schema: 2`, which released engines refused with
+  `NIKA-REG-005`; since 6 December 2026 it serves `index.json` at schema 1
+  again and schema 2 at `index.v2.json`. The engine now reads schemas 1 and 2
   and still refuses any other value. Schema 2 changed only the certificate
   summary (an unanalysed capability is `null` instead of `false` or `0`),
   which the engine does not read. The URLs are still built from the coordinate, and the

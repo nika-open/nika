@@ -2075,6 +2075,7 @@ pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_inspect(self, cell: alloc::
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_max_cost_usd(self, budget: core::option::Option<f64>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_mcp_plane(self, plane: nika_verb_invoke::mcp::McpPlane) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_model_override(self, model: core::option::Option<alloc::string::String>) -> Self
+pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_parent_permits(self, permits: core::option::Option<nika_cap::permits::Permits>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_paused_approval(self, paused: core::option::Option<nika_runtime::approval::PausedApproval>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_prompt_answers(self, answers: alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_prompt_pause(self, pause: bool) -> Self

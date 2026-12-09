@@ -1,4 +1,6 @@
 pub mod nika_check_analyzer
+pub mod nika_check_analyzer::assert_quarantine
+pub fn nika_check_analyzer::assert_quarantine::scan(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
 pub mod nika_check_analyzer::authored_schema
 #[non_exhaustive] pub struct nika_check_analyzer::authored_schema::SchemaLintFinding
 pub nika_check_analyzer::authored_schema::SchemaLintFinding::detail: alloc::string::String

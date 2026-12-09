@@ -40,6 +40,7 @@
     )
 )]
 
+pub mod assert_quarantine;
 pub mod authored_schema;
 mod builtin_floor;
 mod builtin_shape;

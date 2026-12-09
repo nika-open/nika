@@ -338,3 +338,170 @@ fn the_public_finding_retains_the_same_repair_and_source_anchor() {
     assert_eq!(public.span, Some(report.composition[0].span));
     assert_eq!(public.task.as_deref(), Some("work"));
 }
+
+// ── the composed boundary at every depth ────────────────────────────────────
+//
+// A root calls a middle file, which calls a leaf. The leaf is judged against
+// everything above it, and the refusal sits on the root's own call.
+
+const ROOT_DEEP: &str = "workflows/root.nika";
+const MID_DEEP: &str = "workflows/mid.nika";
+const LEAF_DEEP: &str = "workflows/deep/leaf.nika";
+
+fn root_source(permits: &str) -> String {
+    format!("nika: root\n{permits}tasks:\n  top:\n    invoke: {{ workflow: './mid.nika' }}\n")
+}
+
+/// Three levels: `root` calls `mid`, `mid` calls `leaf`, `leaf` acts.
+fn depth(root: &str, mid: &str, leaf: &str, action: &str) -> CheckReport {
+    let root_src = root_source(root);
+    let mid_src = format!(
+        "nika: mid\n{mid}tasks:\n  work:\n    invoke: {{ workflow: './deep/leaf.nika' }}\n"
+    );
+    let leaf_src = format!("nika: leaf\n{leaf}tasks:\n  work:\n    {action}\n");
+    let workflow = parse(&root_src, FileId::new(0), ParseMode::Strict).expect("valid root");
+    check_composed(&workflow, ROOT_DEEP, &mut |path| match path {
+        MID_DEEP => Ok(mid_src.clone()),
+        LEAF_DEEP => Ok(leaf_src.clone()),
+        other => Err(format!("no fixture for {other}")),
+    })
+}
+
+/// The one refusal of the leaf: it names the files composed above it, and it
+/// points at the root's call, the only line the checked file has for it.
+fn depth_refusal(root: &str, mid: &str, leaf: &str, action: &str) -> String {
+    let report = depth(root, mid, leaf, action);
+    assert_eq!(report.composition.len(), 1, "{:?}", report.composition);
+    let finding = &report.composition[0];
+    assert_eq!(finding.code, "NIKA-COMP-002");
+    assert_eq!(
+        (finding.task.as_str(), finding.target.as_str()),
+        ("top", "./mid.nika")
+    );
+    let source = root_source(root);
+    let at = source.get(finding.span.start as usize..);
+    assert!(
+        at.is_some_and(|at| at.starts_with("'./mid.nika'")),
+        "{at:?}"
+    );
+    let detail = finding.detail.clone();
+    assert!(
+        detail.contains(&format!("along `{ROOT_DEEP} -> {MID_DEEP}`")),
+        "{detail}"
+    );
+    detail
+}
+
+const WRITE: &str =
+    "invoke:\n      tool: 'nika:write'\n      args: { path: './out/x.md', content: x }";
+
+#[test]
+fn a_leaf_is_judged_against_every_boundary_above_it() {
+    for (family, root, mid, leaf, action) in [
+        (
+            "exec",
+            "permits: { exec: [echo] }\n",
+            "permits: { exec: [echo, cat] }\n",
+            "permits: { exec: [echo, cat] }\n",
+            "exec: { command: [cat, x] }",
+        ),
+        (
+            "tools",
+            "permits: { tools: ['nika:read'], fs: { write: ['./out/**'] } }\n",
+            "permits: { tools: ['nika:read', 'nika:write'], fs: { write: ['./out/**'] } }\n",
+            "permits: { tools: ['nika:write'], fs: { write: ['./out/**'] } }\n",
+            WRITE,
+        ),
+        (
+            "net",
+            "permits: { tools: ['nika:fetch'], net: { http: ['a.example'] } }\n",
+            "permits: { tools: ['nika:fetch'], net: { http: ['a.example', 'b.example'] } }\n",
+            "permits: { tools: ['nika:fetch'], net: { http: ['a.example', 'b.example'] } }\n",
+            "invoke:\n      tool: 'nika:fetch'\n      args: { url: 'https://b.example' }",
+        ),
+    ] {
+        let detail = depth_refusal(root, mid, leaf, action);
+        assert!(
+            detail.contains("does not admit it; add the intended grant in each of those files"),
+            "{family}: {detail}"
+        );
+    }
+}
+
+#[test]
+fn an_absent_root_block_is_the_empty_boundary_at_every_depth() {
+    let echo = "permits: { exec: [echo] }\n";
+    for root in ["", "permits: {}\n"] {
+        let detail = depth_refusal(root, echo, echo, "exec: { command: [echo, hi] }");
+        assert!(detail.contains("exec program `echo`"), "{root:?}: {detail}");
+    }
+}
+
+/// A middle file may hold more than the root for nothing: the leaf is judged on
+/// what it does, and inside every boundary above it nothing is refused.
+#[test]
+fn a_leaf_inside_every_boundary_is_admitted() {
+    let report = depth(
+        "permits: { exec: [echo] }\n",
+        "permits: { exec: [echo, cat] }\n",
+        "permits: { exec: [echo] }\n",
+        "exec: { command: [echo, hi] }",
+    );
+    assert!(report.composition.is_empty(), "{:?}", report.composition);
+}
+
+/// Two calls of one leaf are two calls: the second one's `args:` are judged too.
+#[test]
+fn every_call_below_the_root_is_judged_on_its_own_args() {
+    let mid = "nika: mid\ntasks:\n  first:\n    invoke: { workflow: './deep/leaf.nika' }\n  second:\n    invoke: { workflow: './deep/leaf.nika', args: { nope: 1 } }\n";
+    let leaf = "nika: leaf\ntasks:\n  work:\n    invoke: { tool: 'nika:uuid' }\n";
+    let workflow = parse(&root_source(""), FileId::new(0), ParseMode::Strict).expect("valid root");
+    let report = check_composed(&workflow, ROOT_DEEP, &mut |path| match path {
+        MID_DEEP => Ok(mid.to_owned()),
+        LEAF_DEEP => Ok(leaf.to_owned()),
+        other => Err(format!("no fixture for {other}")),
+    });
+    let typed: Vec<&str> = (report.composition.iter())
+        .filter(|finding| finding.code == "NIKA-COMP-004")
+        .map(|finding| finding.detail.as_str())
+        .collect();
+    assert_eq!(typed.len(), 1, "{:?}", report.composition);
+    assert!(typed[0].contains("nope"), "{typed:?}");
+}
+
+/// A file reached by a long route and by a short one is judged to the end of the short one,
+/// whichever the root calls first: the long route stops at the nesting limit.
+#[test]
+fn a_shorter_route_judges_what_the_depth_limit_left_out() {
+    // f1 -> f2 -> … -> f8 -> f9, and f9 alone needs `cat`, which no file above it grants.
+    let file = |path: &str| {
+        let number = path.strip_prefix("f").and_then(|p| p.strip_suffix(".nika"));
+        match number.and_then(|n| n.parse::<usize>().ok()) {
+            Some(9) => Ok("nika: f9\npermits: { exec: [echo, cat] }\ntasks:\n  leaf:\n    exec: { command: [cat, x] }\n".to_owned()),
+            Some(n) => Ok(format!(
+                "nika: f{n}\npermits: {{ exec: [echo] }}\ntasks:\n  next:\n    invoke: {{ workflow: './f{}.nika' }}\n",
+                n + 1
+            )),
+            None => Err(format!("no fixture for {path}")),
+        }
+    };
+    let refused_tasks = |calls: &[(&str, usize)]| {
+        let tasks: Vec<String> = (calls.iter())
+            .map(|(id, n)| format!("  {id}:\n    invoke: {{ workflow: './f{n}.nika' }}\n"))
+            .collect();
+        let root = format!(
+            "nika: f0\npermits: {{ exec: [echo] }}\ntasks:\n{}",
+            tasks.concat()
+        );
+        let workflow = parse(&root, FileId::new(0), ParseMode::Strict).expect("valid root");
+        let report = check_composed(&workflow, "f0.nika", &mut |path| file(path));
+        (report.composition.iter())
+            .map(|finding| (finding.code.to_owned(), finding.task.clone()))
+            .collect::<Vec<_>>()
+    };
+    let near = [("NIKA-COMP-002".to_owned(), "near".to_owned())];
+    assert_eq!(refused_tasks(&[("far", 1)]), [], "past the nesting limit");
+    assert_eq!(refused_tasks(&[("near", 7)]), near);
+    assert_eq!(refused_tasks(&[("far", 1), ("near", 7)]), near);
+    assert_eq!(refused_tasks(&[("near", 7), ("far", 1)]), near);
+}

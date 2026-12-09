@@ -168,6 +168,9 @@ pub(crate) fn grant(
     };
     let project = nika_runtime::config::project_root_fingerprint(root).unwrap_or_default();
     let operator = nika_runtime::compose::operator_identity();
+    // A workflow that launches programs is opened to agents only where this machine confines
+    // them (spec 10, standing consent (l)); every run checks it again.
+    let confined = nika_runtime::sandbox_select::select_command_sandbox().is_confined();
     let asked = |now_ms| {
         let ask = GrantAsk::new(
             (&legs, tip),
@@ -175,7 +178,8 @@ pub(crate) fn grant(
             (&traces, key),
             (&project, &operator),
             now_ms,
-        );
+        )
+        .with_confined(confined);
         prepare(&ask)
     };
     // The card shows the record that would be kept: a record refused is refused before it.

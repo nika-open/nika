@@ -60,6 +60,9 @@ pub struct GrantAsk<'a> {
     pub operator: &'a str,
     /// Now, in Unix milliseconds.
     pub now_ms: u64,
+    /// Whether this machine confines every program a run launches to the folders its workflow
+    /// declares: a workflow that launches programs is opened to agents only then.
+    pub confined: bool,
 }
 
 impl<'a> GrantAsk<'a> {
@@ -83,7 +86,15 @@ impl<'a> GrantAsk<'a> {
             project,
             operator,
             now_ms,
+            confined: false,
         }
+    }
+
+    /// Asked where this machine does (`true`) or does not confine every program a run launches.
+    #[must_use]
+    pub fn with_confined(mut self, confined: bool) -> Self {
+        self.confined = confined;
+        self
     }
 }
 
@@ -95,6 +106,7 @@ impl fmt::Debug for GrantAsk<'_> {
             .field("tip", &self.tip)
             .field("gate", &self.gate)
             .field("now_ms", &self.now_ms)
+            .field("confined", &self.confined)
             .finish_non_exhaustive()
     }
 }
@@ -115,6 +127,49 @@ pub struct GrantCard {
     pub ceiling_usd: f64,
     /// The files the run wrote, left out of the world.
     pub state_paths: Vec<String>,
+    /// Whether the run launches programs or may call an MCP server: what those do, like what the
+    /// run fetches, may change between runs.
+    pub programs: bool,
+    /// Whether the record may be opened to the runs an agent starts.
+    pub agents: AgentsOffer,
+}
+
+/// Whether a record may admit agents (spec 10, standing consent (l)).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AgentsOffer {
+    /// It may: the names of the environment values it would bind, sorted.
+    Offered(Vec<String>),
+    /// It may not, and why.
+    NotOffered(AgentsWithheld),
+}
+
+/// Why a record is not opened to agents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AgentsWithheld {
+    /// A task runs on a seat: an application that brings tools of its own.
+    Seat,
+    /// The run did not name the environment values a record would bind.
+    EnvUnknown,
+    /// The workflow launches programs and the run wrote a file.
+    StateWithPrograms,
+    /// The workflow launches programs, and this machine does not confine them.
+    Unconfined,
+    /// A file the run wrote lies inside the read reach.
+    StateInReach,
+}
+
+impl fmt::Display for AgentsWithheld {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Seat => "a task runs on a seat, an application with tools of its own",
+            Self::EnvUnknown => "the run did not name the environment values a record binds",
+            Self::StateWithPrograms => "the workflow launches programs and the run wrote files",
+            Self::Unconfined => "the workflow launches programs this machine does not confine",
+            Self::StateInReach => "a file the run wrote lies inside what the workflow reads",
+        })
+    }
 }
 
 /// Why a grant is refused: each the rule it applies, said once.
@@ -242,6 +297,7 @@ pub fn prepare(ask: &GrantAsk<'_>) -> Result<(Grant, GrantCard), GrantRefused> {
     let world = one_world(ask, &state)?;
     let ceiling = ceiling(ask.legs)?;
     let level = level_of(started)?;
+    let permits = permits_of(started);
     let grant = Grant::new(
         ask.operator,
         (path.to_owned(), ask.gate.to_owned()),
@@ -251,6 +307,14 @@ pub fn prepare(ask: &GrantAsk<'_>) -> Result<(Grant, GrantCard), GrantRefused> {
     .with_state_paths(state.clone())
     .with_effect_level(Some(level))
     .with_ceiling(Some(ceiling));
+    let launches = level >= EffectLevel::LaunchesPrograms;
+    let servers = (permits
+        .as_ref()
+        .and_then(|p| p.tools.as_deref())
+        .unwrap_or_default())
+    .iter()
+    .any(|tool| nika_cap::tool_grant_may_reach_mcp(tool));
+    let agents = agents_offer(ask, (launches, permits.as_ref()), &state);
     let card = GrantCard {
         workflow: path.to_owned(),
         step: ask.gate.to_owned(),
@@ -258,8 +322,43 @@ pub fn prepare(ask: &GrantAsk<'_>) -> Result<(Grant, GrantCard), GrantRefused> {
         level,
         ceiling_usd: ceiling,
         state_paths: state,
+        programs: launches || servers,
+        agents,
     };
     Ok((grant, card))
+}
+
+/// Whether the record may admit agents: never on a seat, nor where the run wrote a file and the
+/// workflow launches programs, nor where a file it wrote lies inside the read reach, nor for
+/// programs this machine does not confine, nor where the legs did not all name the same
+/// environment values (spec 10, standing consent (l)).
+fn agents_offer(
+    ask: &GrantAsk<'_>,
+    (launches, permits): (bool, Option<&nika_cap::Permits>),
+    state: &[String],
+) -> AgentsOffer {
+    let openings = || ask.legs.iter().filter_map(opening_of);
+    let reach = (permits.and_then(|p| p.fs.as_ref())).map_or(&[][..], |fs| fs.read.as_slice());
+    let withheld = if openings().any(|started| field(started, "harness_seat").is_some()) {
+        Some(AgentsWithheld::Seat)
+    } else if launches && !state.is_empty() {
+        Some(AgentsWithheld::StateWithPrograms)
+    } else if (state.iter()).any(|path| nika_builtin::reach_holds(reach, path) != Some(false)) {
+        Some(AgentsWithheld::StateInReach)
+    } else if launches && !ask.confined {
+        Some(AgentsWithheld::Unconfined)
+    } else {
+        None
+    };
+    if let Some(why) = withheld {
+        return AgentsOffer::NotOffered(why);
+    }
+    let mut named = openings().map(|started| field(started, "standing_env"));
+    let first = named.next().flatten();
+    match first.filter(|env| named.all(|other| other == Some(*env))) {
+        Some(env) => AgentsOffer::Offered(env.split(',').map(str::to_owned).collect()),
+        None => AgentsOffer::NotOffered(AgentsWithheld::EnvUnknown),
+    }
 }
 
 /// One leg's own rules: verified, this project's, not resumed unverified, nothing ahead of
@@ -416,8 +515,7 @@ fn ceiling(legs: &[GrantLeg]) -> Result<f64, GrantRefused> {
 /// a seat's), so it cannot show that none sends out. A plan that does not read refuses the
 /// grant: the journal was altered.
 fn level_of(started: &Event) -> Result<EffectLevel, GrantRefused> {
-    let permits = field(started, "permits_json")
-        .and_then(|json| serde_json::from_str::<nika_cap::Permits>(json).ok());
+    let permits = permits_of(started);
     let seat = field(started, "harness_seat").is_some();
     let level = effect_level(permits.as_ref(), seat).ok_or(GrantRefused::NoPermits)?;
     if let Some(text) = field(started, "access_plan") {
@@ -425,6 +523,11 @@ fn level_of(started: &Event) -> Result<EffectLevel, GrantRefused> {
             .map_err(|_| GrantRefused::NoWorld("access_plan".to_owned()))?;
     }
     Ok(level.max(EffectLevel::SendsOut))
+}
+
+/// The `permits:` block a leg's opening frame carries, `None` when it carries none that reads.
+fn permits_of(started: &Event) -> Option<nika_cap::Permits> {
+    field(started, "permits_json").and_then(|json| serde_json::from_str(json).ok())
 }
 
 /// A leg's opening frame.

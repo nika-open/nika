@@ -7,7 +7,7 @@
 #![allow(clippy::disallowed_types)]
 
 //! A standing consent end to end, on the real binary and a real pseudo-terminal: a run whose
-//! gate a person answers yes at the terminal, a grant the person keeps by typing `keep`, the
+//! gate a person answers yes at the terminal, a grant the person keeps by typing `w`, the
 //! record listed, a second grant on the same gate replacing the first, and a revocation.
 //! Everything lives in a scratch folder: its own HOME, its own run key in files, no keychain,
 //! no agent-host marker.
@@ -60,6 +60,7 @@ fn a_standing_consent_is_kept_listed_replaced_and_revoked() {
         "by tester",
         "sends out",
         "expires 20",
+        "agents: no",
         "· live",
     ] {
         assert!(line.contains(part), "{part:?} in {line}");

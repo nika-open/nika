@@ -122,15 +122,24 @@ impl Scratch {
             .collect()
     }
 
-    /// Grant the gate from `trace` with `flags`, typing `keep`; the record's id.
+    /// Grant the gate from `trace` with `flags`, keeping it for the runs the operator starts
+    /// (`w`); the record's id.
     pub(crate) fn grant(&self, trace: &Path, flags: &[&str]) -> String {
+        self.grant_choosing(trace, flags, "w")
+    }
+
+    /// [`Self::grant`], typing `choice` (`w`, or `k` for agents too) after the card.
+    pub(crate) fn grant_choosing(&self, trace: &Path, flags: &[&str], choice: &str) -> String {
         let trace = trace.to_string_lossy().into_owned();
         let mut args = vec!["consent", "grant", "--from", &trace, "--gate", self.gate];
         args.extend(flags);
         let mut p = self.pty(&args);
         p.expect("it asked: ").expect("the card shows the question");
-        p.expect("type `keep`").expect("the card asks for the word");
-        p.send_line("keep").expect("the person keeps it");
+        p.expect("Only a person answers this. An AI agent presses Enter.")
+            .expect("the card says who answers it");
+        p.expect("Enter  do not keep")
+            .expect("the card offers the choice");
+        p.send_line(choice).expect("the person keeps it");
         let kept = p.expect(Regex("record ([0-9a-f]{64})")).expect("kept");
         let id = String::from_utf8_lossy(kept.get(1).expect("the id")).into_owned();
         p.expect(Eof).expect("the grant ends");

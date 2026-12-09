@@ -5,19 +5,38 @@
 //! consent). A record is kept only by a person, at a terminal, after reading its card: only
 //! a yes typed at the terminal ask to a confirm gate, in a run that completed in an unchanged
 //! world, can be kept. An agent host in the environment, or no terminal, refuses the grant.
+//! The person keeps it for the runs they start (`w`), or for those and the runs an agent
+//! starts (`k`), where the record may admit agents.
 
 use std::io::{BufRead, IsTerminal as _, Write};
 use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
-use nika_dap::consent::grant::{GrantAsk, GrantCard, GrantLeg, prepare};
-use nika_dap::consent::{Expiry, NOT_COVERED, Standing, StandingStores};
+use nika_dap::consent::grant::{AgentsOffer, GrantAsk, GrantCard, GrantLeg, prepare};
+use nika_dap::consent::{
+    Agents, DEFAULT_AGENT_RUNS, Expiry, MOST_AGENT_RUNS, NOT_COVERED, Standing, StandingStores,
+};
 use nika_runtime::guard_ledger::GuardHome;
 
 use super::VerbOutput;
 
-/// The word a person types to keep a record.
-const KEEP: &str = "keep";
+/// What `nika consent --help` adds: the declarations who started a run is read from, what the
+/// engine does with values it loads itself, and what an older engine does with a newer record.
+pub const HELP: &str = "\
+Who started a run is read from the declarations agent hosts make in its environment:
+CLAUDECODE, CLAUDE_CODE_CHILD_SESSION, CODEX_THREAD_ID, CODEX_CI, CODEX_SANDBOX, GEMINI_CLI,
+OPENCODE, AI_AGENT, COPILOT_CLI, CLINE_ACTIVE and CURSOR_AGENT name an agent; NIKA_SEAT names a
+seat a run drives, and CI continuous integration unless CURSOR_AGENT is set beside it: no record
+lets those runs through. Nika does not check a declaration. An env file that names one of them
+is refused before anything fires, and a beat fired with --now takes no record.
+
+After a downgrade to an engine that does not know a field of a record, every record stops
+applying, and `nika consent list` and `nika consent revoke` fail until the newer engine is back.";
+
+/// The key that keeps a record for the runs the operator starts.
+const KEEP_OPERATOR: &str = "w";
+/// The key that keeps a record for those and the runs an agent starts.
+const KEEP_AGENTS: &str = "k";
 
 #[derive(Clone, Subcommand)]
 pub enum ConsentAction {
@@ -36,6 +55,15 @@ pub enum ConsentAction {
         /// A record that never expires (refused from writes outside the project up).
         #[arg(long)]
         no_expiry: bool,
+        /// Where you keep it for agents too (`k`), the runs it lets through in any 24 hours
+        /// without asking you, from 1 to 100.
+        #[arg(
+            long,
+            value_name = "N",
+            default_value_t = DEFAULT_AGENT_RUNS,
+            value_parser = clap::value_parser!(u32).range(1..=i64::from(MOST_AGENT_RUNS))
+        )]
+        runs_per_day: u32,
     },
     /// List this project's records and their state.
     List,
@@ -67,6 +95,7 @@ pub fn run(action: ConsentAction) -> VerbOutput {
             gate,
             expires_in,
             no_expiry,
+            runs_per_day,
         } => {
             let expiry = match (expires_in, no_expiry) {
                 (_, true) => Expiry::Never,
@@ -80,18 +109,30 @@ pub fn run(action: ConsentAction) -> VerbOutput {
                 },
                 (None, false) => Expiry::Default,
             };
-            grant(&root, &home, (&from, &gate), expiry, &mut TerminalPerson)
+            let keep = (expiry, runs_per_day);
+            grant(&root, &home, (&from, &gate), keep, &mut TerminalPerson)
         }
         ConsentAction::List => list(&root, &home),
         ConsentAction::Revoke { id } => revoke(&root, &home, &id),
     }
 }
 
+/// What the person chose at the card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Keep {
+    /// Keep it for the runs the operator starts.
+    Operator,
+    /// Keep it for those and the runs an agent starts.
+    Agents,
+    /// Keep nothing.
+    Nothing,
+}
+
 pub(crate) trait Person {
     /// Whether a person is there to ask: why not, when not.
     fn present(&self) -> Result<(), &'static str>;
-    /// Show `card` and read the answer; `true` only for the word typed after it.
-    fn keeps(&mut self, card: &str) -> bool;
+    /// Show `card` and read the choice typed after it; `agents` says whether `k` is offered.
+    fn choose(&mut self, card: &str, agents: bool) -> Keep;
 }
 
 /// The person at this process's terminal.
@@ -108,41 +149,59 @@ impl Person for TerminalPerson {
         Ok(())
     }
 
-    fn keeps(&mut self, card: &str) -> bool {
+    fn choose(&mut self, card: &str, agents: bool) -> Keep {
         let mut out = std::io::stderr().lock();
-        if writeln!(out, "{card}").is_err() {
-            return false;
+        // Attributes the run's own output left set are reset before the card.
+        if write!(out, "\x1b[0m")
+            .and_then(|()| writeln!(out, "{card}"))
+            .is_err()
+        {
+            return Keep::Nothing;
         }
-        // Only a word typed after the card shows counts: typeahead is discarded first.
+        // Only a key typed after the card shows counts: typeahead is discarded first.
         if nika_cli_host::lines::fresh_terminal(&mut out).is_err() {
-            return false;
+            return Keep::Nothing;
         }
         let stdin = std::io::stdin();
         let mut input = stdin.lock();
-        typed_keep(&mut input, &mut out)
+        typed_choice(&mut input, &mut out, agents)
     }
 }
 
-/// Ask for the word on `out`, read one line from `input`: `true` only for `keep`.
-pub(crate) fn typed_keep(input: &mut dyn BufRead, out: &mut dyn Write) -> bool {
-    let asked = write!(
-        out,
-        "\n  type `{KEEP}` to keep this record, anything else to leave: "
-    )
-    .and_then(|()| out.flush());
-    if asked.is_err() {
-        return false;
+/// Ask for the choice on `out`, read one line from `input`: `w` keeps the record for the runs
+/// the operator starts, `k` for those and the runs an agent starts where `agents` offers it;
+/// anything else keeps nothing.
+pub(crate) fn typed_choice(input: &mut dyn BufRead, out: &mut dyn Write, agents: bool) -> Keep {
+    let offer = if agents {
+        "k keep, agents included   w keep, without agents Nika recognizes   Enter  do not keep"
+    } else {
+        "w keep, without agents Nika recognizes   Enter  do not keep"
+    };
+    if write!(out, "\n  {offer}: ")
+        .and_then(|()| out.flush())
+        .is_err()
+    {
+        return Keep::Nothing;
     }
     let mut line = String::new();
-    input.read_line(&mut line).is_ok() && line.trim() == KEEP
+    if input.read_line(&mut line).is_err() {
+        return Keep::Nothing;
+    }
+    match line.trim() {
+        KEEP_OPERATOR => Keep::Operator,
+        KEEP_AGENTS if agents => Keep::Agents,
+        _ => Keep::Nothing,
+    }
 }
 
-/// Keep the record `gate` of the run whose last leg is `from`, when `person` says so.
+/// Keep the record `gate` of the run whose last leg is `from` with `expiry`, when `person` says
+/// so, for the runs the operator starts or, where the person chooses agents, for those and at
+/// most `runs` runs a day an agent starts.
 pub(crate) fn grant(
     root: &Path,
     home: &GuardHome,
     (from, gate): (&Path, &str),
-    expiry: Expiry,
+    (expiry, runs): (Expiry, u32),
     person: &mut dyn Person,
 ) -> VerbOutput {
     let refused =
@@ -192,7 +251,9 @@ pub(crate) fn grant(
         Ok(record) => record.expires_at_ms,
         Err(why) => return refused(&why),
     };
-    if !person.keeps(&card_text(&shown, expires)) {
+    let offered = matches!(shown.agents, AgentsOffer::Offered(_));
+    let choice = person.choose(&card_text(&shown, expires, runs), offered);
+    if choice == Keep::Nothing {
         return VerbOutput::ok("nothing kept".to_owned());
     }
     // The time the person took counts: the decision's day and the expiry run from now.
@@ -204,6 +265,14 @@ pub(crate) fn grant(
     if card != shown {
         return refused(&"the run's journal changed while its card was shown");
     }
+    // The environment is read here, in the person's own process, after the choice.
+    let grant = match (choice, &card.agents) {
+        (Keep::Agents, AgentsOffer::Offered(names)) => {
+            let digest = super::run::standing_env::digest(&key, names);
+            grant.with_agents(Some(Agents::new(runs, names.clone(), digest)))
+        }
+        _ => grant,
+    };
     let record = match grant.record(now, expiry) {
         Ok(record) => record,
         Err(why) => return refused(&why),
@@ -229,9 +298,10 @@ pub(crate) fn shown(text: &str) -> String {
 const STATE_SHOWN: usize = 20;
 
 /// The card: the step and what it asked, the effect level, the expiry, the ceiling, the files
-/// later runs do not check, what the record does not cover, and the plain sentences the level
-/// calls for.
-fn card_text(card: &GrantCard, expires_at_ms: Option<u64>) -> String {
+/// later runs do not check, what the record does not cover, the plain sentences the level calls
+/// for, that only a person answers it, and last what keeping it for agents means, for at most
+/// `runs` runs a day, or why it cannot be kept for them.
+fn card_text(card: &GrantCard, expires_at_ms: Option<u64>, runs: u32) -> String {
     use std::fmt::Write as _;
     let mut text = String::new();
     let _ = writeln!(
@@ -274,7 +344,35 @@ fn card_text(card: &GrantCard, expires_at_ms: Option<u64>) -> String {
             "  if the run reads private data, takes in outside content and can send it out, later runs do all three without anyone looking"
         );
     }
-    let _ = write!(text, "  keep a record only for a run you watched");
+    if card.programs {
+        let _ = writeln!(
+            text,
+            "  it holds for the unchanged workflow; programs and fetched content may change"
+        );
+    }
+    let _ = writeln!(text, "  keep a record only for a run you watched");
+    let _ = write!(
+        text,
+        "  Only a person answers this. An AI agent presses Enter."
+    );
+    match &card.agents {
+        AgentsOffer::Offered(names) => {
+            let ceiling = card.ceiling_usd;
+            let _ = write!(
+                text,
+                "\n  with k, an agent may start this workflow too, without anyone looking:\n    \
+                 at most {runs} runs in any 24 hours pass without asking you, each capped at \
+                 {ceiling} USD\n    past {runs}, every run you or an agent starts asks again, \
+                 and Nika cannot check whether you or the agent answers\n    a run where one \
+                 of these differs asks again: {}; PATH is not bound",
+                shown(&names.join(", "))
+            );
+        }
+        AgentsOffer::NotOffered(why) => {
+            let _ = write!(text, "\n  agents: not offered ({why})");
+        }
+        _ => {}
+    }
     text
 }
 
@@ -364,7 +462,15 @@ fn list(root: &Path, home: &GuardHome) -> VerbOutput {
         return VerbOutput::ok("no standing consent record".to_owned());
     }
     let mut text = String::new();
+    let now = now_ms();
     for (id, record, state) in kept {
+        let agents = match record.agent_runs() {
+            None => "agents: no".to_owned(),
+            Some(limit) => match stores.counted(&id, now) {
+                Ok(used) => format!("agents: yes, {used} of {limit} runs in the last 24 hours"),
+                Err(_) => format!("agents: yes, at most {limit} runs a day"),
+            },
+        };
         let state = match state {
             Standing::Live if ends_soon(&record) => {
                 "live, ends within three days: revoke it, run again and keep the new yes to renew it"
@@ -378,7 +484,7 @@ fn list(root: &Path, home: &GuardHome) -> VerbOutput {
         };
         let _ = writeln!(
             text,
-            "{id} · {} · gate `{}` · by {} · {} · ceiling {} USD · expires {} · {state}",
+            "{id} · {} · gate `{}` · by {} · {} · ceiling {} USD · expires {} · {agents} · {state}",
             shown(&record.workflow),
             record.step,
             record.operator,
@@ -447,17 +553,92 @@ pub(crate) fn now_ms() -> u64 {
 mod tests {
     use super::*;
 
+    /// `w` keeps a record for the operator's runs, `k` for agents too where it is offered, and
+    /// anything else keeps nothing.
     #[test]
-    fn only_the_word_typed_after_the_card_keeps_a_record() {
-        let mut out = Vec::new();
-        assert!(typed_keep(&mut "keep\n".as_bytes(), &mut out));
-        assert!(String::from_utf8(out).unwrap().contains("type `keep`"));
-        for answer in ["y\n", "yes\n", "KEEP\n", "\n", ""] {
-            assert!(
-                !typed_keep(&mut answer.as_bytes(), &mut Vec::new()),
-                "{answer:?}"
-            );
+    fn only_a_choice_the_offer_names_keeps_a_record() {
+        let choose = |answer: &str, agents: bool| {
+            let mut out = Vec::new();
+            let keep = typed_choice(&mut answer.as_bytes(), &mut out, agents);
+            (keep, String::from_utf8(out).unwrap())
+        };
+        let (keep, asked) = choose("k\n", true);
+        assert_eq!(keep, Keep::Agents);
+        assert_eq!(
+            asked,
+            "\n  k keep, agents included   w keep, without agents Nika recognizes   Enter  do not keep: "
+        );
+        let (keep, asked) = choose("w\n", false);
+        assert_eq!(keep, Keep::Operator);
+        assert_eq!(
+            asked,
+            "\n  w keep, without agents Nika recognizes   Enter  do not keep: "
+        );
+        assert_eq!(choose("w\n", true).0, Keep::Operator);
+        assert_eq!(choose("k\n", false).0, Keep::Nothing, "k is not offered");
+        for answer in ["\n", "", "y\n", "keep\n", "K\n", "W\n", "kw\n"] {
+            assert_eq!(choose(answer, true).0, Keep::Nothing, "{answer:?}");
         }
+    }
+
+    fn card(agents: AgentsOffer, programs: bool) -> GrantCard {
+        let level = nika_dap::consent::EffectLevel::SendsOut;
+        let mut card = GrantCard::new("flows/report.nika", "send", level, 0.5);
+        card.question = Some("send it?\u{1b}[8m".to_owned());
+        card.programs = programs;
+        card.agents = agents;
+        card
+    }
+
+    /// The card escapes the workflow's text, says only a person answers it, and ends on what
+    /// keeping it for agents means: the number, the ceiling, past it every run asks again, that
+    /// Nika cannot check who answers, and what it binds but `PATH`.
+    #[test]
+    fn the_card_ends_on_what_agents_may_do() {
+        let names = vec!["HOME".to_owned(), "REPORT_HOOK".to_owned()];
+        let text = card_text(&card(AgentsOffer::Offered(names), true), None, 20);
+        assert!(text.contains("  it asked: send it?\\u{1b}[8m\n"), "{text}");
+        assert!(!text.contains('\u{1b}'), "{text}");
+        let tail = text
+            .split_once("  it holds for the unchanged workflow")
+            .unwrap()
+            .1;
+        assert_eq!(
+            tail,
+            "; programs and fetched content may change\n  \
+             keep a record only for a run you watched\n  \
+             Only a person answers this. An AI agent presses Enter.\n  \
+             with k, an agent may start this workflow too, without anyone looking:\n    \
+             at most 20 runs in any 24 hours pass without asking you, each capped at 0.5 USD\n    \
+             past 20, every run you or an agent starts asks again, and Nika cannot check \
+             whether you or the agent answers\n    \
+             a run where one of these differs asks again: HOME, REPORT_HOOK; PATH is not bound"
+        );
+    }
+
+    /// Where agents are not offered the card says why, last, and says nothing of programs a
+    /// workflow does not launch.
+    #[test]
+    fn the_card_says_why_agents_are_not_offered() {
+        let why = nika_dap::consent::grant::AgentsWithheld::StateInReach;
+        let text = card_text(&card(AgentsOffer::NotOffered(why), false), None, 20);
+        assert!(!text.contains("programs and fetched content"), "{text}");
+        assert!(
+            text.ends_with(
+                "  Only a person answers this. An AI agent presses Enter.\n  \
+                 agents: not offered (a file the run wrote lies inside what the workflow reads)"
+            ),
+            "{text}"
+        );
+    }
+
+    /// The help names every declaration the engine reads.
+    #[test]
+    fn the_help_names_every_agent_host_declaration() {
+        for marker in nika_cli_host::agent_host::AGENT_HOST_MARKERS {
+            assert!(HELP.contains(marker), "{marker}");
+        }
+        assert!(HELP.contains("every record stops"));
     }
 
     #[test]
@@ -488,8 +669,8 @@ mod tests {
             fn present(&self) -> Result<(), &'static str> {
                 Err(self.0)
             }
-            fn keeps(&mut self, _: &str) -> bool {
-                false
+            fn choose(&mut self, _: &str, _: bool) -> Keep {
+                Keep::Nothing
             }
         }
         let home = std::env::temp_dir();
@@ -498,7 +679,7 @@ mod tests {
             Path::new("/nonexistent"),
             &home,
             (Path::new("/nonexistent/t.ndjson"), "ship"),
-            Expiry::Default,
+            (Expiry::Default, DEFAULT_AGENT_RUNS),
             &mut Absent("a standing consent is kept only at a terminal"),
         );
         assert!(out.text.contains("only at a terminal"), "{}", out.text);

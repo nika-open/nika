@@ -134,6 +134,29 @@ pub struct GrantCard {
     pub agents: AgentsOffer,
 }
 
+impl GrantCard {
+    /// The card of `workflow`'s gate `step` at `level`, capped at `ceiling_usd`: no question, no
+    /// state file, no program, and not offered to agents until set otherwise.
+    #[must_use]
+    pub fn new(
+        workflow: impl Into<String>,
+        step: impl Into<String>,
+        level: EffectLevel,
+        ceiling_usd: f64,
+    ) -> Self {
+        Self {
+            workflow: workflow.into(),
+            step: step.into(),
+            question: None,
+            level,
+            ceiling_usd,
+            state_paths: Vec::new(),
+            programs: false,
+            agents: AgentsOffer::NotOffered(AgentsWithheld::EnvUnknown),
+        }
+    }
+}
+
 /// Whether a record may admit agents (spec 10, standing consent (l)).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]

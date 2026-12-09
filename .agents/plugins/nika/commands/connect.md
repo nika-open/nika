@@ -87,13 +87,16 @@ dropping a read, splitting the job or a gate; do not add a gate on your
 own (the authoring skill's `references/job-anatomy.md`, « Approve once,
 then let it run »).
 
-**8 · Say what the spending ceiling does not cover.** On 0.125.0 a call to
-an MCP tool is not priced by the engine, so `--max-cost-usd` does not bound
-it: if the service bills per call, that bill is outside the ceiling. Bound
-a fan-out over a billed tool yourself (`for_each.max_items`, a small
-`max_parallel`). Say this once, in one line, before the first run.
+**8 · Say what a cost cap does to an MCP call.** 0.127.0 ships no MCP price,
+so a cost cap (`--max-cost-usd`, the project's `ceiling:`, a beat's
+`plafond:`) does not count these calls. `nika run` names them before it
+starts (not those of a server granted no network), and a service that bills
+per call bills on top of the cap. Keep the
+cap for the models, and bound a fan-out over a billed tool yourself
+(`for_each.max_items`, a small `max_parallel`). Say this once, in one line,
+before the first run.
 
 **9 · Hand over.** The server and how it starts, the hosts and tools
-granted, how the key reaches it, what the ceiling does not cover, what the
+granted, how the key reaches it, what a cost cap does to its calls, what the
 person still has to run (`nika mcp approve`), then the verdict of
 `nika check` on the file, quoted.

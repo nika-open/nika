@@ -138,8 +138,9 @@ another tool, and say how many files it adds.
 **12 · A schedule is read, not switched on.** "Every Monday at 9" becomes a
 cron line in the reading, but arming is a separate step (a beat in
 `nika.yaml`). Say so, and arm only if the user asks. A scheduled
-workflow that keeps a gate pauses at every fire on 0.125.0 (exit 4)
-until someone answers: say so before arming, and design the gate out where
+workflow that keeps a gate pauses at every fire (exit 4) until someone
+answers, unless the person kept their yes (the authoring skill's
+`references/job-anatomy.md`): say so before arming, and design the gate out where
 the risk allows.
 
 **13 · Hand over.** Two lines on what now exists; one line per craft

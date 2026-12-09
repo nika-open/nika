@@ -583,7 +583,9 @@ struct RunArgs {
     /// public catalog — private/proxy/negotiated pricing is not
     /// reflected; local · mock work is never blocked (the budget bounds
     /// what the catalog can meter — an unmeterable cloud seat under a cap
-    /// refuses, the UNCATALOGED bullet below).
+    /// refuses, the UNCATALOGED bullet below). An MCP call no price is known
+    /// for runs and is not counted: the run names it before it starts, unless
+    /// its server is granted no network.
     ///
     /// KNOW THREE LIMITS (the budget is a floor-refusal + between-admission
     /// meter, not a per-token cap):

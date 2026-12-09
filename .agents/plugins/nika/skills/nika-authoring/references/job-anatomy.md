@@ -449,8 +449,14 @@ it now runs without asking. Around the rule:
 - Reading, validating, and writing a new file in the folder the person named
   are never gated.
 - A scheduled workflow (an `arm:` beat) that keeps a gate pauses at every
-  fire on 0.125.0 (exit 4) until a person answers. Say so before it is
-  armed, and design the gate out where the risk allows: keep state on local
+  fire (exit 4) until a person answers. From 0.127.0 a person can keep the
+  yes they typed at their own terminal: after that yes, `nika run` prints the
+  `nika consent grant` command, and only they run it. A later beat passes the
+  gate on the kept yes, for at most 31 days, while the workflow, the files it
+  can read and what the gate shows are unchanged: a gate that shows new
+  content each time still asks. A run you start from an agent host still
+  asks. Say so before it is armed, and
+  design the gate out where the risk allows: keep state on local
   sources, drop a send the job does not need, or write a draft for the
   person instead of sending it.
 - Never answer a gate for the person and never pass `--answer` on your own
@@ -675,7 +681,7 @@ apply:
 - [ ] At most one gate, on a ground « Approve once, then let it run » names:
       check requires it, a send, or an effect that cannot be undone. None on
       cost. A scheduled job that keeps its gate is said to pause at every
-      fire.
+      fire, unless the person kept their yes.
 - [ ] No effect the person did not ask for: a new send, host, paid model,
       seat route, program (`exec:`), MCP server or write outside their
       folder is proposed in one line instead. So is a craft addition that

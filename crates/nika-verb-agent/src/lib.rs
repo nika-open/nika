@@ -482,6 +482,8 @@ where
                 .and_then(|spend| spend.tools_cost_usd)
                 .unwrap_or(0.0);
             let tools_cost_usd = tools.usd + reported_tools;
+            let mut unpriced = tools.unpriced;
+            unpriced.extend(e.spend().into_iter().flat_map(|s| s.tools_unpriced.clone()));
             e.with_spend(
                 SpendOnFailure::new(
                     usage_total,
@@ -489,7 +491,7 @@ where
                     Some(model),
                 )
                 .with_inference_calls(inference_calls)
-                .with_tools_unpriced(tools.unpriced),
+                .with_tools_unpriced(unpriced),
             )
         })
     }
@@ -899,8 +901,8 @@ where
         last_text: &str,
         control: (&AgentInput, Option<ToolRunStart>, &MediaAllowance),
     ) -> Result<(String, ToolSpend), VerbAgentError> {
-        // Spec 02 §The cost of an MCP call · under a cap, an `mcp:` call that
-        // reads unpriced fails the loop before any call of this turn is sent
+        // Spec 02 §The cost of an MCP call · under a cap, an `mcp:` call whose
+        // price cannot hold fails the loop before any call of this turn is sent
         // (NIKA-AGENT-008), never fed back to the model.
         let names = tool_uses.iter().map(|u| u.name.as_str());
         if let Some(tool) = control
@@ -1028,11 +1030,11 @@ where
         // The collection scope has ended: pending siblings have already
         // dropped and committed any available handoff facts before this read.
         let resolved = collected.map_err(|error| {
-            error.with_spend(SpendOnFailure::new(
-                TokenUsage::default(),
-                receipts.reported_cost_usd(),
-                None,
-            ))
+            let known = receipts.reported_cost_usd();
+            error.with_spend(
+                SpendOnFailure::new(TokenUsage::default(), known, None)
+                    .with_tools_unpriced(stopped_unpriced(&receipts)),
+            )
         })?;
 
         let mut fold = BatchFold::new(resolved.len());
@@ -1376,6 +1378,19 @@ impl CallSpend {
             }
         }
     }
+}
+
+/// One unpriced reason per `mcp:` call of a stopped batch that may have reached its server.
+fn stopped_unpriced(
+    receipts: &nika_verb_invoke::StoppedCallSlot,
+) -> Vec<nika_types::cost::UnpricedReason> {
+    let sent = |call: &nika_kernel::runtime::tool_executor::StoppedCall| {
+        call.outcome != nika_kernel::runtime::tool_executor::StopOutcome::NotSent
+    };
+    let calls = receipts.snapshot().into_iter().filter(sent);
+    calls
+        .map(|_| nika_types::cost::UnpricedReason::MissingCatalogPrice)
+        .collect()
 }
 
 /// Read the loop's current limits without advancing its state or spending a repair.

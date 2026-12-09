@@ -182,7 +182,7 @@ fn a_stdio_binding_is_advised_never_refused() {
             "t".to_owned(),
             "MCP server `s` binds catalog entry `no-such-entry` for its price, and the engine's \
              catalog holds no such entry: a call to it reads unpriced unless the engine runs it \
-             local, and a cost cap refuses such a call (NIKA-1709). Bind it to an entry `nika \
+             local, and a cost cap does not count such a call. Bind it to an entry `nika \
              catalog --mcp` lists, or remove its `catalog`"
                 .to_owned()
         )]

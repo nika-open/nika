@@ -52,3 +52,7 @@
     every record stops applying, and `nika consent list` and `nika consent
     revoke` fail until the newer engine is back. A record kept with `w` keeps
     the bytes and the digest it had before.
+  - **Upgrade.** A record now binds the seat a run's access plan pins, so a
+    record kept for such a run, one kept with an earlier engine included,
+    stops applying: its gate asks once, and the person can keep the yes
+    again.

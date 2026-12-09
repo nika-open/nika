@@ -380,7 +380,8 @@ fn card_text(card: &GrantCard, expires_at_ms: Option<u64>, runs: u32) -> String 
                  at most {runs} runs in any 24 hours pass without asking you, each capped at \
                  {ceiling} USD\n    past {runs}, every run you or an agent starts asks again, \
                  and Nika cannot check whether you or the agent answers\n    a run where one \
-                 of these differs asks again: {}; PATH is not bound",
+                 of these differs asks again: {}; PATH, and the TMPDIR, LANG, LC_ALL, TZ, USER \
+                 and LOGNAME Nika passes to programs, are not bound",
                 shown(&names.join(", "))
             );
         }
@@ -608,7 +609,7 @@ mod tests {
 
     /// The card escapes the workflow's text, says only a person answers it, and ends on what
     /// keeping it for agents means: the number, the ceiling, past it every run asks again, that
-    /// Nika cannot check who answers, and what it binds but `PATH`.
+    /// Nika cannot check who answers, and what it binds but `PATH` and the programs' floor.
     #[test]
     fn the_card_ends_on_what_agents_may_do() {
         let names = vec!["HOME".to_owned(), "REPORT_HOOK".to_owned()];
@@ -628,7 +629,8 @@ mod tests {
              at most 20 runs in any 24 hours pass without asking you, each capped at 0.5 USD\n    \
              past 20, every run you or an agent starts asks again, and Nika cannot check \
              whether you or the agent answers\n    \
-             a run where one of these differs asks again: HOME, REPORT_HOOK; PATH is not bound"
+             a run where one of these differs asks again: HOME, REPORT_HOOK; PATH, and the \
+             TMPDIR, LANG, LC_ALL, TZ, USER and LOGNAME Nika passes to programs, are not bound"
         );
     }
 

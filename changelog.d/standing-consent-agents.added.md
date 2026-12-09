@@ -22,11 +22,16 @@
     environment values the run can read or pass on (secrets and connection
     credentials read from the environment, model provider keys, the names
     `permits.env` grants, `HOME`), taken in the person's own process, and a
-    run where one differs asks; `PATH` is not bound. `k` is not offered for a
-    workflow with a task on a seat, where a file the run wrote lies inside
-    what it reads, where a workflow that launches programs wrote any file,
-    or where this machine does not confine the programs it launches, which
-    each run checks again.
+    run where one differs asks; `PATH`, and the `TMPDIR`, `LANG`, `LC_ALL`,
+    `TZ`, `USER` and `LOGNAME` Nika passes to programs, are not bound. `k` is
+    offered only where every secret and connection credential the run uses
+    comes from the environment, and never for a workflow with a task that
+    runs on a seat, a seat its access pins included; a record that admits
+    agents does not apply to a run that fails either, judged on that run.
+    Nor is `k` offered where a file the run wrote lies inside what it reads,
+    where a workflow that launches programs wrote any file, or where this
+    machine does not confine the programs it launches, which each run
+    checks again.
   - **Who started a run.** Nika reads the declarations agent hosts make:
     `CLAUDECODE`, `CLAUDE_CODE_CHILD_SESSION`, `CODEX_THREAD_ID`, `CODEX_CI`,
     `CODEX_SANDBOX`, `GEMINI_CLI`, `OPENCODE`, `AI_AGENT`, `COPILOT_CLI`,

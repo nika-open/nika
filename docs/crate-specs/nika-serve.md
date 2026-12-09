@@ -9,7 +9,7 @@
 | File cap | ≤1,500 lines. |
 | Function cap | ≤100 lines. |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Publish | `false` — engine-internal interface crate |
 | Dependencies | `nika-execution` · `nika-runtime` identity · `nika-fs` · Hyper/Tokio · `http-body-util` · SHA-256 + `subtle` · `zeroize` · `nix` · Serde · `thiserror` · `uuid` |
 | NIKA codes | **none** — `JobStoreError` is an L4 transport-surface error, never a workflow/verb error; the HTTP adapter maps it to bounded response classes. |

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Slice B: a composed request keeps every occurrence, branch, named result and guard it states.
 //! Synthetic sentinels only (two sources, two destinations, one approval before both writes);

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 # intent-hint — UserPromptSubmit: notice a REPEATABLE request (a schedule,
 # a batch, "do it again") or a job a workflow does best (a fan-out over many
 # items, media, a model comparison, a watcher, a reconciliation) and hand the

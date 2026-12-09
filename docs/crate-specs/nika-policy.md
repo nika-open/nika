@@ -7,7 +7,7 @@
 | Design | `PolicyEnforcer` impl of a NEW L0.5 `nika_kernel::policy::PolicyChecker` trait (operator-locked 2026-06-10) · **compose-only** — owns what the effects don't |
 | LOC budget | well under the ≤1500/file + ≤15k/crate caps (enforced live by vectors 12+24) · live count · `scripts/crate-metrics.sh nika-policy` |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 |
 | Publish | `false` |
 | NIKA codes | TBD at impl — kernel-side `PolicyError` per session-B "Pattern A" (typed error at the kernel) |

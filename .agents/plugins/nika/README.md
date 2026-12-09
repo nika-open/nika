@@ -249,7 +249,7 @@ callable is a tool under `invoke:`, and the engine ships its own
 ## Links
 
 Docs: <https://docs.nika.sh> · Spec: <https://github.com/nika-open/nika-spec>
-· Site: <https://nika.sh> · Engine (AGPL-3.0-or-later):
+· Site: <https://nika.sh> · Engine (Apache-2.0):
 <https://github.com/nika-open/nika>
 
 Created and maintained by Thibaut Mélen ([@ThibautMelen](https://github.com/ThibautMelen)) ·

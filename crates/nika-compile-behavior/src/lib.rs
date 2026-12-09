@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The behavioural contract a request states, independent of any candidate, and its typed
 //! judgment over what a round of rehearsals consumed and wrote. Pure over the request's reading

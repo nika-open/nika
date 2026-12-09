@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! What the generic transport bound actually measures, at its production scale in paused
 //! virtual time: one frame (a newline-terminated line) or one write, never a single byte.

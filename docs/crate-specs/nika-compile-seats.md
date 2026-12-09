@@ -8,7 +8,7 @@
 | IMPL | measured by `scripts/crate-metrics.sh nika-compile-seats` at each freeze; the crate carries what `nika-compile-cognition` held in `decide.rs`, `rehearse.rs`, `rehearse/{judged, observed}.rs` and the two reasoning helpers of `cognition/receipt.rs` on 2026-10-07, with their tests (the gate's own counter: 1,523 prod LOC at the split) |
 | LOC budget | ≤15k crate · ≤1500/file · ≤100/fn |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 (workspace-inherited) |
 | Publish | `false` — member of the `nika-onboard` unit |
 | Dependencies | **read from `Cargo.toml`, which is authoritative** · `nika-compile` (`AuthoringReasoning`, `NativeMode`) · `nika-kernel` (the provider seam) · `nika-pack` (the skeletons and stdlib page of the shelf) · `nika-compile-fidelity` (`behavior`, the judge's run) · `nika-check` (`infer_permits`: what each task of a judged candidate touches, `judge::Effects`) · `nika-providers` (`Envelope`, `Seat`, `Wire`: the request counters the authority resolves, ADR-152) · `serde`, `serde_json`, `thiserror`, `tokio` |

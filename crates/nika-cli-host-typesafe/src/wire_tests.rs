@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The production [`TypesafeSeat::exchange`] against a scripted loopback System One peer: no
 //! key, no DNS, no paid endpoint. Every script queues a valid answer AFTER the failure under

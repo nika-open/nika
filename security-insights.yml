@@ -23,7 +23,7 @@ project:
   repositories:
     - name: nika
       url: https://github.com/nika-open/nika
-      comment: Reference engine (Rust · AGPL-3.0-or-later).
+      comment: Reference engine (Rust · Apache-2.0).
     - name: nika-spec
       url: https://github.com/nika-open/nika-spec
       comment: Language specification + public conformance suite (Apache-2.0).
@@ -52,7 +52,7 @@ repository:
       primary: true
   license:
     url: https://github.com/nika-open/nika/blob/main/LICENSE
-    expression: AGPL-3.0-or-later
+    expression: Apache-2.0
   security:
     assessments:
       self:

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Fresh CREATE at the shared entry: under `escalate` and `only` the first authoring call asks
 //! for the complete document (the document door, R5 · C13); the private plan (`off`) and the

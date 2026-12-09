@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The private Plan door reads the context the compiler was given: the attached pack's
 //! references and the callables they name, the observed world and the answers, beside the

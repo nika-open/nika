@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! S0 clause closure (R4 95): a material clause of the request never disappears.
 //! - A contradiction between a requested effect and a prohibition of it stays unresolved until

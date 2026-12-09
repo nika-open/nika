@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A candidate kept only for its judge: no proposal, invented question or execution authority.
 use super::{SessionRuntime, TurnOutcome};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A rule the request states in words is the code the workflow runs: a filter ("keep only
 //! the tickets whose status is open", "ne garde que les lignes dont amount dépasse 200") or

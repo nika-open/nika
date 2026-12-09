@@ -61,7 +61,7 @@ Rust 1.91+.
 
 ## License
 
-AGPL-3.0-or-later. Co-author `Nika 🦋 <nika@supernovae.studio>`.
+Apache-2.0. Co-author `Nika 🦋 <nika@supernovae.studio>`.
 
 ## Related
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The wave boundary's abort — a changed world's (NIKA-SEC-010, a run held to
 //! a standing consent record), the budget's (NIKA-1704) and the operator's

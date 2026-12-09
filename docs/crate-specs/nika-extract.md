@@ -8,7 +8,7 @@
 | Normative source | `nika-spec stdlib/extract-modes-v0.1.md` (the 9 canonical modes + implicit `raw`) — **this doc cites, never restates** |
 | LOC budget | ≤4k src (legacy reference was 1,364 LOC) · ≤1500/file · ≤100/fn |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Publish | `false` — internal L1.5 |
 | Error type | `ExtractError` (`thiserror` · `#[non_exhaustive]`) — `nika-builtin` maps it onto `NIKA-BUILTIN-FETCH-001` |
 
@@ -105,4 +105,4 @@ DEAD — spec v0.1 closed set wins).
 | 11 REVIEW SWARM | ✅ 3-agent swarm (Nika-conventions · bug/logic · adversarial-refuter) · refuter SURVIVED (totality holds) · P1 og-URL absolutization fixed · 1 finding verify-before-fix rejected as W3C-correct |
 | 12 ATOMIC | ✅ this admission commit |
 
-🦋 Nika — workflow engine for AI, AGPL, SuperNovae Studio.
+🦋 Nika — workflow engine for AI, Apache-2.0, SuperNovae Studio.

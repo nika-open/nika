@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A task's declared turn limit on an agent session: sent as the Claude Code session's
 //! `maxTurns` beside its closed options, or refused before `session/new`. Duplex ACP peers; no

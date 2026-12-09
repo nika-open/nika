@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Sketch emission integrity: a value a seat proposes can neither vanish silently nor redirect
 //! the inputs, destinations, bindings or permissions the accepted graph owns. Every refusal

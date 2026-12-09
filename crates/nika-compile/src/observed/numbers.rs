@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Every value a bound rule reads as a number is read under the reader's one number law (R4 A5
 //! · C3/C4): a finite JSON number or a decimal text, anything else stopping the run with the field

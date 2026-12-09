@@ -9,7 +9,7 @@
 | File cap | ≤2,500 LOC each (`ledger.rs` remains below 1,500 after W04 identity wiring; execution-link and projection codecs are split into focused submodules; `firing.rs` 1,372) |
 | Function cap | ≤100 lines each (max ~60) |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 (workspace-inherited at admission) |
 | Publish | `false` — foundation crate, never on crates.io |
 | Dependencies | `serde` · `serde_json` (W7 ledger wire fold) · `serde_yaml_bw` (the panic-free YAML plane) · `thiserror` · `jiff` · `jiff-tzdb` (the embedded IANA tzdb) · `sha2` (W7 domain-separated `SlotId` + `ArmGeneration`) — dev: `proptest` |

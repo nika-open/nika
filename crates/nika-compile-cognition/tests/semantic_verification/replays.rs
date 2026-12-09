@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The answer rounds of a record (R4 A11, Q2, C3): what a replay asks its round's judge, and
 //! what settles it. A record replays its same bytes with no plan, transform or repair call, and

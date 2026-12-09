@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Question identities over real Session → Compiler clarifications: the deterministic
 //! compiler's `model` question (zero calls), and a semantic destination question through the

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A stated rule stands for a seat's paraphrased detail (measured on the sealed-v3
 //! treatment lane, 2026-09-22: five seeds with the right rule recorded still asked

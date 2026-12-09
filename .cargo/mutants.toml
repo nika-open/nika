@@ -1,5 +1,5 @@
 # cargo-mutants workspace config.
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 #
 # Cross-platform mutation calibration (ADR-090 follow-up). The L1 computer-use
 # crates carry OS-specific backends behind #[cfg(target_os = ...)]. On a macOS

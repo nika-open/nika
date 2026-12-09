@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The stateless Compile core: one intent in, one [`CompileOutcome`] out. The deterministic
 //! assembler, exact skeletons, edit door, record replay and Check preview live here.

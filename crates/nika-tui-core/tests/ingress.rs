@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 // A timeless step is 0.0 by a LITERAL in the fold (`if timeless { 0.0 }`),

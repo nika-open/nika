@@ -8,7 +8,7 @@
 | IMPL | measured by `scripts/crate-metrics.sh nika-session-intelligence` at each freeze; the crate carries what `nika-session` held in `intelligence.rs`, `reasoner.rs`, `turn.rs` and `authoring.rs` with its `context`, `decision` and `harness` modules on 2026-10-09 (the gate's own counter: 3,110 prod LOC at the split, 2,885 of them moved · 61 unit tests, all moved with their files) |
 | LOC budget | ≤15k crate · ≤1500/file · ≤100/fn |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 (workspace-inherited) |
 | Publish | `false` — member of the `nika-session` unit |
 | Dependencies | **read from `Cargo.toml`, which is authoritative** · lateral L4 `nika-onboard`, `nika-cli-host` (default features off), `nika-compile-cognition`, `nika-compile-seats`, `nika-display`, `nika-session-change` · `nika-runtime` (`compose::config_from_env`, the ONE env boundary) · `nika-providers`, `nika-verb-infer`, `nika-http`, `nika-kernel`, `nika-types` · `nika-harness` and lateral L4 `nika-mcp` (optional, `access-harness`: the conversation's tool server) · `blake3`, `serde`, `serde_json`, `thiserror`, `tokio` · dev: `nika-catalog`, `nika-error`, `nika-event`, `tempfile` |

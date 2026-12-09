@@ -8,7 +8,7 @@
 | IMPL | measured by `scripts/crate-metrics.sh nika-compile-behavior` at each freeze; the crate carries what `nika-compile-fidelity` held in `behavior.rs`, `behavior/` and the classifier of `fidelity/instants.rs` on 2026-10-09, with their tests (6,962 prod LOC at the split, `scripts/ci/prod-loc.py` over the gate's file set: the moved 6,866, the classifier module's 61 and the crate root's 35 · 110 unit tests moved with their 13 files and the classifier's 2) |
 | LOC budget | ≤15k crate · ≤1500/file · ≤100/fn |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 (workspace-inherited) |
 | Publish | `false` — member of the `nika-onboard` unit |
 | Dependencies | **read from `Cargo.toml`, which is authoritative** · `nika-compile-reader` (the plan, its rules and aggregates, the shape and structure laws, the HOT door, the gates, the paths and the lexicon a contract is stated from) · `serde_json` (a rule's JSON record) · `csv` (the reading `nika:convert` uses) · `sha2` (every reading bound to the sha256 of its bytes) · dev: `proptest` |

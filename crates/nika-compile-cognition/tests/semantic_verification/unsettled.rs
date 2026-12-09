@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Verdicts no repair starts from or ends on (R4 A11, R6): a judge that abstains, a
 //! whole-request verdict its parts disagree with, a judge whose call fails, and a defect set a

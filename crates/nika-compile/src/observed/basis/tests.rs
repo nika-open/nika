@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The source basis law (C9 · F4) on the decisions of real, deterministic compiles over worlds
 //! built as the host observer builds them (the same pure half, its row envelope, its kinds beside

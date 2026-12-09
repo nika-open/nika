@@ -68,5 +68,5 @@ cargo run --release --example parity         # cross-arch hashes (run native + w
 
 ## License
 
-AGPL-3.0-or-later · © SuperNovae Studio. Embedded font8x8 data is Public
+Apache-2.0 · © SuperNovae Studio. Embedded font8x8 data is Public
 Domain (Daniel Hepper / Marcel Sondaar-IBM lineage).

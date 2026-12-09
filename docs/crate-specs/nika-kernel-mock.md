@@ -10,7 +10,7 @@
 | Function cap | <=100 lines each |
 | Source on `main` (reference) | `tools/nika-kernel-mock/src/` (12 files, ~2,267 LOC) |
 | Crate version | tracks workspace (bumped to `0.90.0-alpha.1` at Phase 1 close) |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 |
 
 ---

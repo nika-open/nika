@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A workflow the person already has, named in a change, is revised over its complete document
 //! through the Session door: public turns, real loopback inference (one revision call, then the

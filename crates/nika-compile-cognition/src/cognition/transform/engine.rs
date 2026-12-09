@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The verifier's one jq language: the runtime mirror of `nika:jq` (jaq core, the
 //! capability-filtered std, jaq-json, the runtime's std shadows `nika_cap::JQ_STD_SHADOWS`, the

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A draft that only prepares, formats or serializes the rows a computation produced is no
 //! language work: the write takes the computed rows as they are (measured on the sealed-v3

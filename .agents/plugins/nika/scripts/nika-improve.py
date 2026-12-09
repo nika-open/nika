@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 """nika-improve — what the recorded runs of a workflow prove could be better.
 
 Reads the workflow's own traces and prints observations a script can prove,

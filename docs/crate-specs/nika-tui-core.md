@@ -9,7 +9,7 @@
 | File cap | ≤2,500 LOC each |
 | Function cap | ≤100 lines each |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 (workspace-inherited) |
 | Publish | `false` — interface crate, jamais sur crates.io (le WASM part vers npm `@nika-open`, le précédent check-wasm) |
 | Dependencies | **mesurées sur `Cargo.toml`, pas déclarées ici** · `serde` · `serde_json` (feature `float_roundtrip` — la parité compare des BITS) · `thiserror` · `wasm-bindgen` (**optionnel** · feature `wasm` · son impl blanket `Upcast` atterrissait sinon sur chaque type public en AVAL) · dev: `proptest`. **ZÉRO dépendance interne** — ce tableau annonçait `nika-event` et `nika-graph`, la crate n'en a jamais eu aucune : `ingress.rs` porte un miroir typé de `graph_format: 3`, sans lien à la compilation. Corrigé après qu'une lentille Gate-11 ait lu les deux fichiers. |

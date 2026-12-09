@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A count the request states over the rows it filters keeps both operations (R4 F1, V9 A10).
 //! « count the rows where status is paid » compiled READY into a filter that wrote the rows: the

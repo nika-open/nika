@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The first pass writes a candidate before the workflow's model is known; the model answer
 //! later replays it with zero calls. A cap nobody named is absent from that candidate, so the

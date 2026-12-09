@@ -18,5 +18,5 @@
     "clip": "node render.mjs clip",
     "clip-stills": "node render.mjs clip-stills"
   },
-  "license": "AGPL-3.0-or-later"
+  "license": "Apache-2.0"
 }

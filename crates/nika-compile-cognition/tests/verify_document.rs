@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A document a Session's conversation wrote is verified as a native door verifies its own
 //! candidate before anything is proposed: the laws over the world the host observed, the core's

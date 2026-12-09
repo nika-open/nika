@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A field answer across a source change that renames a column (R4 A6 · D6-S1). « whose
 //! quantity is below 5 » over `units` asked which field `quantity` means; the file then renamed

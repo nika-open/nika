@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Three composer and merge laws measured on eco-60 under gpt-5-mini (2026-09-22): a
 //! restated clause is not a free constraint, `search` and `lookup` are one retrieval

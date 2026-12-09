@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Golden-BYTE pins (CHT §3bis) — the attestation property as a test.
 //! If a toolchain bump or refactor changes ONE byte, this fails loudly.

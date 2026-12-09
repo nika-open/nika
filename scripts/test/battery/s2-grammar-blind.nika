@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 # Battery S2 — the LOCAL-validation floor: `uniqueItems` + `not` are
 # grammar-BLIND on every provider's constrained-decoding engine, so the
 # run only passes if the ENGINE validates locally after extraction.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Scope a reply's footer separately from retained Run facts. Facts can contain
 //! an incomplete preparation: presentation must not infer success from that variant.

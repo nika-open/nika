@@ -8,7 +8,7 @@
   },
   "repository": "https://github.com/nika-open/nika",
   "homepage": "https://nika.sh",
-  "license": "AGPL-3.0-or-later",
+  "license": "Apache-2.0",
   "skills": "./skills/",
   "commands": "./commands/",
   "mcpServers": "./.mcp.json",

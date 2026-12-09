@@ -7,7 +7,7 @@
 | Design | consumes the L0.5 kernel `runtime::ToolExecuteDyn` seam (injected · the wiring layer hands it the engine's builtin+MCP dispatcher) · zero tool implementation of its own · validates the closed `nika:`/`mcp:` tool-ref grammar BEFORE dispatch |
 | LOC budget | ≤1.5k src · caps ≤1500/file · ≤15k/crate |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 |
 | Publish | `false` — internal L2 verb crate |
 | NIKA codes | **NIKA_450–459** claimed inside the Verb range 430–479 (s9 infer 430-439 · s10 exec 440-449) · maps to spec `NIKA-INVOKE-001/002` (`spec/05-errors.md:93-94`) |

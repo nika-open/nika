@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Law 24: a path read on one record names a field the observed records carry. A key of the jq
 //! input document read inside the iteration over its records reads null there: a window compared

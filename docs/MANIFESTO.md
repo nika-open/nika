@@ -32,6 +32,6 @@ on v0.90 emergence — June 2026 — when the chrysalis opened and the first
 public binaries flew. The craft did not stop there; it never does. You
 are welcome to watch it sharpen, release by release, cell by cell.
 
-Rust. AGPL. Paris. SuperNovae.
+Rust. Apache-2.0. Paris. SuperNovae.
 
 The chrysalis opened. Welcome to the flight. 🦋

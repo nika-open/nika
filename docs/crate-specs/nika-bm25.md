@@ -10,7 +10,7 @@
 | File cap | ≤2,500 LOC each (none expected near cap) |
 | Function cap | ≤100 lines each |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 |
 | Publish | `true` — publishable on crates.io per ADR-004 « 10 satellites publishable standalone » external open-source value |
 | Reference | [Robertson & Walker 1994 · Okapi BM25](https://en.wikipedia.org/wiki/Okapi_BM25) · Manning Raghavan Schütze 2008 ch. 11 |

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The observed spelling of a literal a clause states, held by a program a seat writes (R4 A11).
 //! « …status is livré » (precomposed) over a status the host observed spelled e + U+0301: the

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 # Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 #
 # `nix run github:nika-open/nika` — the zero-gatekeeper install path
@@ -55,7 +55,7 @@
           meta = {
             description = "The sovereign workflow engine for AI";
             homepage = "https://nika.sh";
-            license = nixpkgs.lib.licenses.agpl3Plus;
+            license = nixpkgs.lib.licenses.asl20;
             mainProgram = "nika";
           };
         };

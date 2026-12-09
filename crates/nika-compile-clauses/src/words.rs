@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The word tables of the proposal merge and their classifiers: the key a clause is folded by,
 //! the verbs and nouns a seat uses for a draft that is no language work (a serialization of

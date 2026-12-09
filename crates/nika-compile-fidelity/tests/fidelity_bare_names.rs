@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A bare file name the request states (`orders.csv`) is realized where the host's observation
 //! places it (`./data/orders.csv`): exactly one observed file of that name, covered by

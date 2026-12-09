@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The deterministic doors of the Compile core (ADR-140): the HOT admission over the reader's
 //! own vocabulary, the record replay — an answer round replays the plan or the native

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The day-part compounds, the numbered days of a month and the recurrences a request names
 //! (`day_part_compound`, `day_of_month`, `recurrence`), read by the reader, the compiler and

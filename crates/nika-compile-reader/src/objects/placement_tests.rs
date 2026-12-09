@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Where a request places an unnamed file: a destination, somewhere it denies or where material
 //! already is, or a place the words leave unclear (asked, never guessed).

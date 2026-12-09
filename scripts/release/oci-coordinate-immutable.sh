@@ -73,7 +73,7 @@ verify_identity() {
       '."org.opencontainers.image.revision" == $revision and
        ."org.opencontainers.image.version" == $version and
        ."org.opencontainers.image.source" == $source and
-       ."org.opencontainers.image.licenses" == "AGPL-3.0-or-later"' \
+       ."org.opencontainers.image.licenses" == "Apache-2.0"' \
       <<<"$config" >/dev/null || {
       echo "oci barrier: label drift on ${platform}" >&2
       return 73

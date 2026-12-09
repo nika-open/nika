@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 # nika-kit — which nika binary the kit's helpers use, and why.
 #
 # A machine can hold several: a release on the PATH, a pinned candidate, the

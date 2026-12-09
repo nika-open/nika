@@ -102,7 +102,6 @@ Without a code `nika explain` resolves:
 - **`cargo deny check`** on every PR ([deny.toml](deny.toml)): RustSec
   advisories, licenses, bans and sources
 - **`cargo audit`** in the nightly hygiene run
-- **AGPL-3.0-or-later** — share-alike on hosted forks
 - **`#[non_exhaustive]` everywhere** + `pub fn new()` — additive evolution
 - **Sealed kernel traits** ([ADR-014](docs/adr/adr-014-sealed-kernel-traits.md)) — external impl-bypass blocked
 

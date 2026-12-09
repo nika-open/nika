@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A language step over the trigger clause and a step inside a safeguard's words are folded
 //! whatever their details name (eco-60 on nika-e02d0aac, gpt-5-mini, another seat sample:

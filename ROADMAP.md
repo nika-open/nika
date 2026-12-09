@@ -930,7 +930,6 @@ are listed as the directions the plan once named (no commitment):
 
 - ~~**Hosted cloud runner** (`nika.sh` as optional SaaS)~~ — not planned (2026-10-23):
   Nika stays a local, self-hosted engine
-- **Commercial relicense** (AGPL → commercial for enterprise customers)
 - **Mobile SDK** (iOS/Android bindings to local Nika runtime)
 - **RAG as composable primitive** (distinct from agent memory)
 - **Enterprise features**: SSO, audit log retention, compliance dashboards
@@ -957,7 +956,6 @@ outright or reclassified as a future layer-phase deliverable (no version tag).
 | WASM host (wasmtime + extism) | **Built during L3** | Sandbox-3 triplet ships alongside |
 | Keys subsystem (Keychain/OAuth) | **Built during L1 phases 1a-1b** | `nika-keys-env` + `nika-keys-keychain` |
 | Hosted cloud runner | Not planned (2026-10-23) | Nika stays a local, self-hosted engine |
-| Commercial relicense (AGPL → commercial) | Polish forever (post-1.0) | Only when enterprise pull warrants legal setup |
 
 ## What this roadmap deliberately excludes (never)
 
@@ -969,10 +967,9 @@ Nothing is forbidden forever. Items are re-evaluated each phase.
 
 ## Governance
 
-Nika is open source under AGPL-3.0-or-later with commercial relicense
-available. **Benevolent dictator model**: Thibaut Melen (SuperNovae Studio) is
-the final arbiter on architecture, scope, and release. Community contributes
-via pull request.
+Nika is open source under Apache-2.0. **Benevolent dictator model**: Thibaut
+Melen (SuperNovae Studio) is the final arbiter on architecture, scope, and
+release. Community contributes via pull request.
 
 Trusted reviewers may be delegated as the community grows. No DAO, no voting.
 

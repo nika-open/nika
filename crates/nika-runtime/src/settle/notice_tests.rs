@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A seat's notices on the terminal frame of every settled shape: a skip, the recovery
 //! backstop, an operator's stop, retried attempts and a fan-out, each row naming its attempt and

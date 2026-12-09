@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A base no semantic record binds, read from its complete parsed document (slice F, pure): the
 //! paths it writes, the parsed slots that carry one written destination, the destination a typed

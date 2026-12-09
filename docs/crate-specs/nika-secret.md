@@ -8,7 +8,7 @@
 | LOC budget | ≤600 src (actual ~160), ≤800 hard cap |
 | File cap | ≤1,500 LOC (single file, ~160) |
 | Function cap | ≤100 lines |
-| License | `AGPL-3.0-or-later` · Edition 2024 · `publish = false` |
+| License | `Apache-2.0` · Edition 2024 · `publish = false` |
 | Extraction source | `crates/nika-runtime/src/secret.rs` (the head of the file, above the `RedactingSink` doc block) |
 | NIKA codes | **none** — `SecretResolveError` is a store-supplied message the composer wraps; it never allocates its own range |
 

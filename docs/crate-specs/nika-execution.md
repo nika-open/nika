@@ -9,7 +9,7 @@
 | File cap | ≤1,500 lines. |
 | Function cap | ≤100 lines. |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Publish | `false` — engine-internal service |
 | Dependencies | `nika-types` · `nika-fs` · `nika-schema` · `nika-check` · `sha2`; dev: `tempfile` · `proptest`. |
 | NIKA codes | none allocated — capture/admission defects are an internal typed boundary; interface adapters project checker findings or transport errors. |

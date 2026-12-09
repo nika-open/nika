@@ -9,7 +9,7 @@
 | File cap | ≤2,500 LOC each |
 | Function cap | ≤100 lines each |
 | Crate version | tracks workspace (`0.99.0` at admission) |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 |
 | Publish | `false` — internal L2 service crate, same stance as `nika-verb-*` |
 | Extraction source | `crates/nika-cli/src/registry_args.rs`'s resolution half (git-mv, history preserved). `nika-cli` keeps the thin arg-routing seam (`registry_args::{check_verb, registry_then_run}`) — the L4 edge the descent killed was `nika-cli` reaching the network directly. Per D-2026-07-09-N1 the descent is ONE architectural unit in TWO members. Precedent: `nika-models` · `nika-onboard` (2026-07-12) · `nika-display` (2026-07-10), the same wall. |

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Conversational revisions of a base no semantic record binds preserve the full base. One
 //! destination is replaced in place: the seat states the typed link (the original clause that

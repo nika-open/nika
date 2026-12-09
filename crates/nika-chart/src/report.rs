@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Run report · the W3 flagship consumer as a PURE function — trace-shaped
 //! data in, one self-contained HTML out (inline SVGs · zero JS · printable ·

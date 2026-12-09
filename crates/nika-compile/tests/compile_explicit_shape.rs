@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! An output shape the request states is a typed part of the plan (E38 V2). « write the sum as a
 //! bare JSON number to ./out/result.json » had no typed carrier: a total the engine computes is

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! A file the request asks for without naming it is a write whose exact path is asked, never a
 //! READY draft that writes nothing. Witness (S98 J02, 53f8c640): « Résume mes notes dans un

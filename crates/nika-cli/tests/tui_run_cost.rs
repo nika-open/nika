@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Real PTY → Live → retained child → host review → injected HTTP/account.
 //! Hermetic mechanics only: no provider socket and no model qualification.

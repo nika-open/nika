@@ -54,7 +54,7 @@ else:
     print(json.dumps({"org.opencontainers.image.revision": "a" * 40,
       "org.opencontainers.image.version": "9.9.9",
       "org.opencontainers.image.source": "https://github.com/nika-open/nika",
-      "org.opencontainers.image.licenses": "AGPL-3.0-or-later"}))
+      "org.opencontainers.image.licenses": "Apache-2.0"}))
 ''')
             fake.chmod(0o755)
             result = subprocess.run(

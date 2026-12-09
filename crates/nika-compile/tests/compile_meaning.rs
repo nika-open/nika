@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Requested meaning survives the deterministic door, and a computation is stated as typed
 //! stages: the product-convergence repros, their paraphrases and negatives, the typed

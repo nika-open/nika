@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 """author-stop-gate — SubagentStop: nika-author does not return an unchecked file.
 
 The author's last step is `nika check`. This gate holds it to that: when

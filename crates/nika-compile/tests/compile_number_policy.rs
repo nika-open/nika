@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! What a rule does with a value that is not a number (R4 A5 · C3/C4). A numeric filter over
 //! observed null, true, « n-a » and [2] was READY and failed at run on jq's `tonumber`; a top 2

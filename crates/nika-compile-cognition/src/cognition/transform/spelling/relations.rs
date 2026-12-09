@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The relation-canonical probe: a private copy of the seat's program in which every string
 //! RELATION compares the canonical (NFC) forms of its operands while every VALUE operation keeps

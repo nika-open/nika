@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 """nika-verdict — the audit in plain words.
 
 `nika check --json` is the source of truth; this script only re-tells it

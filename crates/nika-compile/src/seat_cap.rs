@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Output caps and the seat's catalog row. A reasoning model may think before it answers, and
 //! a route may count that thinking inside `max_tokens`; the compiler cannot know which route a

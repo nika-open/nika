@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! E39 10C N5 (case F6-A12): an approval is single-use for the RUN, wherever the resuming process
 //! lives. A paused gate approved once from one HOME and resumed again, from the same project,

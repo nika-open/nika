@@ -8,7 +8,7 @@
 | IMPL | 5688 LOC src · max file 1169 · 142 unit tests (2026-08-18 live · `scripts/crate-metrics.sh nika-check-analyzer`) |
 | LOC budget | ≤15k crate · ≤1500/file · ≤100/fn (Diamond caps) |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 |
 | Publish | `false` — internal member of the `nika-check` unit |
 | NIKA codes | none minted here — the analyzer speaks `SchemaError` in the spec's own voice (`NIKA-DAG-*` · `NIKA-VAR-*` · `NIKA-TYPE-*`) |

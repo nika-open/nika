@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! An interval of weeks is bound once its start date is stated: the words become the
 //! cadence grammar's anchored form on `requested_trigger`, and the cadence question is not

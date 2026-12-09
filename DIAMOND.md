@@ -196,9 +196,7 @@ launch is not planned; 0.126 is the current release line.
 
 ## License
 
-AGPL-3.0-or-later — see [`LICENSE`](LICENSE). Commercial relicense
-(Grafana model) available for enterprise consumers. Contact:
-`contact@supernovae.studio`.
+Apache-2.0 — see [`LICENSE`](LICENSE).
 
 © 2024-2026 [SuperNovae Studio](https://supernovae.studio)
 

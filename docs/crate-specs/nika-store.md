@@ -10,7 +10,7 @@
 | File cap | ≤2,500 LOC each |
 | Function cap | ≤100 lines each |
 | Crate version | tracks workspace |
-| License | `AGPL-3.0-or-later` |
+| License | `Apache-2.0` |
 | Edition | 2024 |
 | Publish | `true` — publishable per ADR-004 |
 | Reference | SMSR [arXiv:2606.12703](https://arxiv.org/abs/2606.12703) (no-provenance-free-filter theorem) · TMA-NM [arXiv:2606.24322](https://arxiv.org/abs/2606.24322) · MemLineage [arXiv:2605.14421](https://arxiv.org/abs/2605.14421) · ADR-030 (trust fail-safe) · ADR-031 (tenant scope) · ADR-078 (sealed memory traits) |

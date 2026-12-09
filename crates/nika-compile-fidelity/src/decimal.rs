@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Exact decimal laws emitted by the compiler; pure jq text, never evaluated here.
 //! The same laws guard source transport, ordering and arithmetic in the assembled workflow.

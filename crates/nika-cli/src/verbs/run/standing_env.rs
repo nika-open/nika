@@ -14,6 +14,7 @@
 //! application is passed is not listed here.
 
 use std::collections::BTreeSet;
+use std::ffi::OsString;
 
 use nika_providers::{ExecutionAccessPlan, LaneVerdict};
 use nika_schema::raw::RawWorkflow;
@@ -92,6 +93,29 @@ pub(crate) fn bound_names(
     }
     names.remove(SEARCH_PATH);
     names.into_iter().collect()
+}
+
+/// The values `names` hold in `lookup`, as bytes, `None` for an unset one.
+pub(crate) fn values_in(
+    names: &[String],
+    lookup: impl Fn(&str) -> Option<OsString>,
+) -> Vec<(String, Option<Vec<u8>>)> {
+    (names.iter())
+        .map(|name| {
+            let value = lookup(name).map(|value| value.as_encoded_bytes().to_vec());
+            (name.clone(), value)
+        })
+        .collect()
+}
+
+/// The keyed digest of `names` as this process's environment holds them (the values are read by
+/// name, hashed under `key` and dropped; none is printed).
+pub(crate) fn digest(key: &[u8; 32], names: &[String]) -> String {
+    #[allow(clippy::disallowed_methods)] // read by name, keyed, never printed
+    fn lookup(name: &str) -> Option<OsString> {
+        std::env::var_os(name)
+    }
+    nika_dap::consent::env_digest(key, &values_in(names, lookup))
 }
 
 /// Whether `names` can be written as the opening frame's `standing_env`: comma-joined, so no
@@ -232,6 +256,41 @@ mod tests {
                 "NIKA_MOCK_API_KEY",
             ]
         );
+    }
+
+    /// The values are read by name through the lookup; an unset one is absent, an empty one is
+    /// not, and the digest follows each.
+    #[test]
+    fn the_values_are_read_by_name_and_their_digest_follows_them() {
+        let names = vec!["HOME".to_owned(), "REPORT_HOOK".to_owned()];
+        let env = |hook: Option<&'static str>| {
+            move |name: &str| match name {
+                "HOME" => Some(OsString::from("/home/a")),
+                "REPORT_HOOK" => hook.map(OsString::from),
+                _ => None,
+            }
+        };
+        let set = values_in(&names, env(Some("https://hooks.example/a")));
+        assert_eq!(
+            set,
+            [
+                ("HOME".to_owned(), Some(b"/home/a".to_vec())),
+                (
+                    "REPORT_HOOK".to_owned(),
+                    Some(b"https://hooks.example/a".to_vec())
+                ),
+            ]
+        );
+        let unset = values_in(&names, env(None));
+        assert_eq!(unset[1], ("REPORT_HOOK".to_owned(), None));
+        let empty = values_in(&names, env(Some("")));
+        assert_eq!(empty[1], ("REPORT_HOOK".to_owned(), Some(Vec::new())));
+        let key = [3; 32];
+        let digests: BTreeSet<String> = [&set, &unset, &empty]
+            .into_iter()
+            .map(|values| nika_dap::consent::env_digest(&key, values))
+            .collect();
+        assert_eq!(digests.len(), 3, "each environment its own digest");
     }
 
     #[test]

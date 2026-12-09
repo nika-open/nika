@@ -3,6 +3,8 @@
 
 use super::*;
 
+use nika_cli_host::agent_host::Starter;
+
 const GATED: &str = "nika: g\npermits: { fs: { read: [\"./data/**\"] }, tools: [\"nika:prompt\"] }\ntasks:\n  ask:\n    invoke:\n      tool: \"nika:prompt\"\n      args: { mode: \"confirm\", message: \"go?\" }\n";
 const UNGATED: &str = "nika: u\npermits: { fs: { read: [\"./data/**\"] }, exec: [\"echo\"] }\ntasks:\n  t:\n    exec: { command: [\"echo\", \"x\"] }\n";
 
@@ -136,8 +138,19 @@ fn a_leg_no_record_could_be_granted_from_walks_nothing() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// The leg [`witness_of`] judges, handed to `judge`.
+/// The leg [`witness_of`] judges, started by the operator, held to the records that apply.
 fn held_at(base: &Path, yaml: &str, door: RunDoor) -> Option<Held> {
+    let operator = Door::new(Starter::Operator, true, false);
+    held_by(base, (yaml, door), operator, &[])
+}
+
+/// [`held_at`], started through `starting`, the run binding the environment names `env`.
+fn held_by(
+    base: &Path,
+    (yaml, door): (&str, RunDoor),
+    starting: Door,
+    env: &[String],
+) -> Option<Held> {
     let wf = parsed(yaml);
     let (inputs, plan) = (
         BTreeMap::new(),
@@ -158,9 +171,10 @@ fn held_at(base: &Path, yaml: &str, door: RunDoor) -> Option<Held> {
             plan: &plan,
             withheld: &[],
             projects: &[],
-            env_names: &[],
+            env_names: env,
         },
         "alice",
+        starting,
     )
 }
 
@@ -201,6 +215,57 @@ fn kept_at(
         .record(granted, expiry)
         .unwrap();
     stores.grant(record).unwrap()
+}
+
+/// Keep a record of the world the project holds now for the gate `ask`, at `level`, as `grant`
+/// shapes it under the project's key; its digest.
+fn kept_with(
+    base: &Path,
+    level: consent::EffectLevel,
+    grant: impl FnOnce(consent::Grant, &[u8; 32]) -> consent::Grant,
+) -> String {
+    let witness = witness_of(base, &parsed(GATED), RunDoor::Cli, true).unwrap();
+    let StandingAdmission::Bound {
+        world, inventory, ..
+    } = &witness.admission
+    else {
+        panic!("a world: {:?}", witness.admission);
+    };
+    let keyed = consent::sidecar::read_inventory(&base.join("traces"), inventory).unwrap();
+    let stores = stores(base);
+    let key = stores.existing_key().unwrap().unwrap();
+    let bound = consent::bound_world(&key, world, &keyed, &[]);
+    let gate = ("sub/wf.nika".to_owned(), "ask".to_owned());
+    let record = grant(consent::Grant::new("alice", gate, "shown", bound), &key)
+        .with_effect_level(Some(level))
+        .with_ceiling(Some(1.0))
+        .record(crate::verbs::consent::now_ms(), consent::Expiry::Default)
+        .unwrap();
+    stores.grant(record).unwrap()
+}
+
+/// Keep a record that admits agents for `runs` runs, binding `HOME` as this process holds it.
+fn kept_for_agents(base: &Path, runs: u32, level: consent::EffectLevel) -> String {
+    kept_with(base, level, |grant, key| {
+        let names = vec!["HOME".to_owned()];
+        let digest = super::super::standing_env::digest(key, &names);
+        grant.with_agents(Some(consent::Agents::new(runs, names, digest)))
+    })
+}
+
+/// Open `held`'s journal under `base`, so its gates may pass on a record; the open journal.
+fn opened(base: &Path, held: &Held, name: &str) -> nika_dap::journal::TraceFileSink {
+    let watch = held.journal_watch(&CancelCtx::new());
+    let mut journal = nika_dap::journal::TraceFileSink::new(base.join(name)).watched(Some(watch));
+    nika_runtime::EventSink::emit(
+        &mut journal,
+        nika_event::Event::new(
+            nika_types::id::EventId::new(uuid::Uuid::nil()),
+            nika_types::timestamp::Timestamp::from_unix_ms(1),
+            nika_event::EventKind::WorkflowStarted,
+        ),
+    );
+    journal
 }
 
 fn stores(base: &Path) -> StandingStores {
@@ -412,5 +477,115 @@ fn a_world_that_cannot_be_established_is_said_unavailable() {
         &witness.admission,
         StandingAdmission::Unavailable(why) if why == "child_workflow"
     ));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The names this run binds: the home folder.
+fn home() -> Vec<String> {
+    vec!["HOME".to_owned()]
+}
+
+/// One run started through `starting` asks its gate once: who started it and the count, or
+/// `None` where the gate asks a person.
+fn one_run(base: &Path, starting: Door, name: &str) -> Option<(String, Option<(u32, u32)>)> {
+    let held = held_by(base, (GATED, RunDoor::Cli), starting, &home())?;
+    let _journal = opened(base, &held, name);
+    let hit = (held.lookup)(&StandingQuery::new("ask", "shown"))?;
+    Some((hit.started_by, hit.runs))
+}
+
+/// An agent's run passes only on a record that admits agents, and counts: once per run, before
+/// its gate passes, up to the record's number; past it every run but a beat asks again.
+#[test]
+fn an_agents_run_passes_on_a_record_that_admits_agents_and_is_counted() {
+    let base = scratch("agents");
+    let agent = Door::new(Starter::Agent, true, false);
+    let plain = kept(&base, "ask", &[], 1.0);
+    assert!(
+        held_by(&base, (GATED, RunDoor::Cli), agent, &home()).is_none(),
+        "a record without agents never lets an agent's run through"
+    );
+    assert!(stores(&base).revoke(&plain).unwrap());
+    let id = kept_for_agents(&base, 2, consent::EffectLevel::SendsOut);
+    let now = crate::verbs::consent::now_ms;
+    let held = held_by(&base, (GATED, RunDoor::Cli), agent, &home()).expect("held");
+    let _journal = opened(&base, &held, "run-1");
+    let ask = || (held.lookup)(&StandingQuery::new("ask", "shown"));
+    let first = ask().expect("the gate passes");
+    assert_eq!(
+        (first.record.as_str(), first.started_by.as_str(), first.runs),
+        (id.as_str(), "agent", Some((1, 2)))
+    );
+    assert_eq!(
+        ask().map(|hit| hit.runs),
+        Some(Some((1, 2))),
+        "a later gate of a counted run passes without a new count"
+    );
+    assert_eq!(stores(&base).counted(&id, now()).unwrap(), 1);
+    assert_eq!(
+        one_run(&base, Door::new(Starter::Operator, true, false), "run-2"),
+        Some(("operator".to_owned(), Some((2, 2)))),
+        "the operator's run counts too"
+    );
+    assert_eq!(one_run(&base, agent, "run-3"), None, "the count is full");
+    assert_eq!(
+        one_run(&base, Door::new(Starter::Operator, true, false), "run-4"),
+        None,
+        "past the number the operator's run asks too"
+    );
+    assert_eq!(
+        one_run(&base, Door::new(Starter::Beat, true, false), "run-5"),
+        Some(("beat".to_owned(), Some((2, 2)))),
+        "a beat is never counted, and its schedule bounds it"
+    );
+    assert_eq!(stores(&base).counted(&id, now()).unwrap(), 2);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A record that admits agents binds the environment's names and values: another value or
+/// another name list lets no run through, whoever starts it.
+#[test]
+fn a_record_that_admits_agents_binds_the_environment() {
+    let base = scratch("agents-env");
+    let operator = Door::new(Starter::Operator, true, false);
+    let agent = Door::new(Starter::Agent, true, false);
+    let other = kept_with(&base, consent::EffectLevel::SendsOut, |grant, _| {
+        let names = home();
+        grant.with_agents(Some(consent::Agents::new(5, names, "0".repeat(64))))
+    });
+    for starting in [operator, agent] {
+        assert!(
+            held_by(&base, (GATED, RunDoor::Cli), starting, &home()).is_none(),
+            "another value"
+        );
+    }
+    assert!(stores(&base).revoke(&other).unwrap());
+    kept_for_agents(&base, 5, consent::EffectLevel::SendsOut);
+    let more = vec!["HOME".to_owned(), "REPORT_HOOK".to_owned()];
+    assert!(
+        held_by(&base, (GATED, RunDoor::Cli), agent, &more).is_none(),
+        "the run binds names the record does not"
+    );
+    assert!(held_by(&base, (GATED, RunDoor::Cli), agent, &home()).is_some());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// No record lets a seat's or a continuous-integration run through; an agent's run of a
+/// workflow that launches programs passes only where this machine confines them.
+#[test]
+fn neither_a_seat_nor_unconfined_programs_pass_for_agents() {
+    let base = scratch("agents-confined");
+    kept_for_agents(&base, 5, consent::EffectLevel::LaunchesPrograms);
+    let neither = Door::new(Starter::Neither, true, false);
+    assert!(held_by(&base, (GATED, RunDoor::Cli), neither, &home()).is_none());
+    let unconfined = Door::new(Starter::Agent, false, false);
+    assert!(held_by(&base, (GATED, RunDoor::Cli), unconfined, &home()).is_none());
+    let confined = Door::new(Starter::Agent, true, false);
+    assert!(held_by(&base, (GATED, RunDoor::Cli), confined, &home()).is_some());
+    let operator = Door::new(Starter::Operator, false, false);
+    assert!(
+        held_by(&base, (GATED, RunDoor::Cli), operator, &home()).is_some(),
+        "the operator's run is not an agent's"
+    );
     let _ = std::fs::remove_dir_all(&base);
 }

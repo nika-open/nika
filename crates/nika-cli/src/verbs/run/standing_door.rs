@@ -18,14 +18,18 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use nika_builtin::{Inventory, InventoryBounds, InventoryRefused, LeftOut, StandingWorld};
+use nika_cli_host::agent_host::Starter;
 use nika_cli_host::lane::RunDoor;
-use nika_dap::consent::{self, Standing, StandingRecord, StandingStores, WorldParts};
+use nika_dap::consent::{
+    self, Count, EffectLevel, Standing, StandingRecord, StandingStores, WorldParts,
+};
 use nika_dap::journal::{JournalHealth, JournalWatch};
 use nika_runtime::approval::standing::{
-    StandingAdmission, StandingConsent, StandingLookup, StandingQuery, has_standing_gate,
+    StandingAdmission, StandingConsent, StandingHit, StandingLookup, StandingQuery,
+    has_standing_gate,
 };
 use nika_runtime::guard_ledger::GuardHome;
 use nika_schema::raw::{RawAction, RawWorkflow};
@@ -125,6 +129,101 @@ impl Bound {
     }
 }
 
+/// Who started a run and what this machine confines: what lets a record through it (spec 10,
+/// standing consent (k) and (l)).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Door {
+    /// Who started the run; `Neither` is let through by no record.
+    starter: Starter,
+    /// Whether this machine confines every program a run launches to the declared folders.
+    confined: bool,
+    /// Whether the run speaks on the human surfaces: a full count says so there.
+    say: bool,
+}
+
+impl Door {
+    pub(super) fn new(starter: Starter, confined: bool, say: bool) -> Self {
+        Self {
+            starter,
+            confined,
+            say,
+        }
+    }
+
+    /// Whether `record` may let this run through, the run binding the environment `names`
+    /// whose keyed digest in this process `digest` takes: a record that admits no agents never
+    /// lets an agent's run through; one that does binds the environment, and lets an agent's run
+    /// that launches programs through only where this machine confines them, checked at each run.
+    fn admits(
+        self,
+        record: &StandingRecord,
+        names: &[String],
+        digest: impl Fn(&[String]) -> String,
+    ) -> bool {
+        let agent = self.starter == Starter::Agent;
+        let Some(agents) = &record.agents else {
+            return !agent;
+        };
+        let launches = record.effect_level >= EffectLevel::LaunchesPrograms;
+        agents.env == names
+            && digest(&agents.env) == agents.env_digest
+            && !(agent && launches && !self.confined)
+    }
+}
+
+/// The count of the runs a record that admits agents lets through, as one run reads and enters it
+/// (spec 10, standing consent (l)): a beat is never counted, a run counts once per record, at
+/// the first gate that would pass on it, before it passes.
+struct Counter {
+    door: Door,
+    /// The run's reads: a gate passes on a record only where they still agree with it.
+    world: StandingWorld,
+    /// The records this run entered the count of.
+    entered: Mutex<BTreeSet<String>>,
+}
+
+impl Counter {
+    /// The hit `hit` of the record `id`, as the count lets it through at `now_ms`, or `None`
+    /// where the gate asks: the count is full, cannot be read or written, or the run's reads no
+    /// longer agree with the record.
+    fn answer(
+        &self,
+        stores: &StandingStores,
+        (id, record): (&str, &StandingRecord),
+        now_ms: u64,
+        hit: StandingHit,
+    ) -> Option<StandingHit> {
+        let hit = hit.with_started_by(self.door.starter.as_str());
+        let Some(limit) = record.agent_runs() else {
+            return Some(hit);
+        };
+        let mut entered = self.entered.lock().ok()?;
+        if self.door.starter == Starter::Beat || entered.contains(id) {
+            let used = stores.counted(id, now_ms).ok()?;
+            return Some(hit.with_runs(used, limit));
+        }
+        match stores
+            .enter_count(id, limit, now_ms, || self.world.try_pass())
+            .ok()?
+        {
+            Count::Entered(used) => {
+                entered.insert(id.to_owned());
+                Some(hit.with_runs(used, limit))
+            }
+            Count::Full(used) => {
+                if self.door.say {
+                    eprintln!(
+                        "standing consent: gate `{}` asks you again: {used} of {limit} runs in the last 24 hours passed on the yes you kept",
+                        record.step
+                    );
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+}
+
 /// Say, after a completed run, the command that keeps each yes typed at its gates: only where
 /// the run took its world, so that a record could be granted from it. It keeps nothing.
 pub(super) fn say_how_to_keep(witness: Option<&Witness>, trace: Option<&Path>, typed: &[String]) {
@@ -145,9 +244,9 @@ pub(super) fn say_how_to_keep(witness: Option<&Witness>, trace: Option<&Path>, t
 /// leave out different state files (one run is held to one world). Where the engine cannot
 /// tell, none applies and the gates ask. Nothing is made, and nothing is walked unless a live
 /// record names this workflow.
-pub(super) fn held(leg: &Leg<'_>, operator: &str) -> Option<Held> {
+pub(super) fn held(leg: &Leg<'_>, operator: &str, door: Door) -> Option<Held> {
     let reach = standing_reach(leg)?;
-    if calls_a_child(leg.wf) {
+    if calls_a_child(leg.wf) || door.starter == Starter::Neither {
         return None;
     }
     let workflow = consent::workflow_path(leg.root, Path::new(leg.file)).ok()?;
@@ -161,8 +260,11 @@ pub(super) fn held(leg: &Leg<'_>, operator: &str) -> Option<Held> {
     if mine.is_empty() || !stores.clock_holds(now).ok()? {
         return None;
     }
+    let digest = |names: &[String]| super::standing_env::digest(&key, names);
     let mut live: Vec<(String, StandingRecord)> = (mine.into_iter())
-        .filter(|(_, _, standing)| *standing == Standing::Live)
+        .filter(|(_, record, standing)| {
+            *standing == Standing::Live && door.admits(record, leg.env_names, digest)
+        })
         .map(|(id, record, _)| (id, record))
         .collect();
     if live.is_empty() {
@@ -189,9 +291,14 @@ pub(super) fn held(leg: &Leg<'_>, operator: &str) -> Option<Held> {
     let world = StandingWorld::enforce(bound.root.clone(), &bound.reach, files, state).ok()?;
     let journal = Arc::new(JournalHealth::default());
     let named = (workflow, operator.to_owned());
+    let counter = Counter {
+        door,
+        world: world.clone(),
+        entered: Mutex::default(),
+    };
     Some(Held {
         world,
-        lookup: lookup(stores, named, live, bound, Arc::clone(&journal)),
+        lookup: lookup(stores, named, live, (bound, counter), Arc::clone(&journal)),
         ceiling_usd,
         gates,
         journal,
@@ -201,12 +308,12 @@ pub(super) fn held(leg: &Leg<'_>, operator: &str) -> Option<Held> {
 /// What a gate of the run asks. At each gate the clock, the stores and the world are read
 /// again: a revocation or an expiry holds from the next gate, a file that changed since the
 /// start leaves the gate to a person, and only a record the run was admitted with answers,
-/// while the journal holds.
+/// while the journal holds and its count lets the run through.
 fn lookup(
     stores: StandingStores,
     (workflow, operator): (String, String),
     admitted: Vec<(String, StandingRecord)>,
-    bound: Bound,
+    (bound, counter): (Bound, Counter),
     journal: Arc<JournalHealth>,
 ) -> StandingLookup {
     Arc::new(move |gate: &StandingQuery| {
@@ -224,7 +331,11 @@ fn lookup(
         let (id, record) = stores.applying(shown, &operator, now).ok()??;
         let known = (admitted.iter()).any(|(held, at)| *held == id && *at == record);
         let unchanged = record.world_hash == bound.hash(&inventory, &record.state_paths);
-        (known && unchanged).then(|| consent::hit(&id, &record, now))
+        if !(known && unchanged) {
+            return None;
+        }
+        let hit = consent::hit(&id, &record, now);
+        counter.answer(&stores, (&id, &record), now, hit)
     })
 }
 

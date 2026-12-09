@@ -83,8 +83,9 @@ impl AdmittedWorld {
 
     /// The records the fresh run `request` may pass its gates on. None for a run that continues
     /// a trace or runs part of the workflow, for one whose cost cap a person waived
-    /// (`uncapped`), and for one an agent host started: a record stands for the runs its
-    /// operator starts (spec 10, standing consent (f) and (k)).
+    /// (`uncapped`), for a beat fired at a slot its requester chose, and for a seat's or a
+    /// continuous-integration run; an agent's run only on a record that admits agents (spec 10,
+    /// standing consent (f), (k) and (l)).
     fn holding_records(
         mut self,
         request: &CliExecutionRequest<'_>,
@@ -93,20 +94,26 @@ impl AdmittedWorld {
         plan: &nika_providers::ExecutionAccessPlan,
         uncapped: bool,
     ) -> Self {
+        use nika_cli_host::agent_host::{Starter, starter};
+        use nika_cli_host::lane::RunDoor;
         self.door = request.door;
         let continues = request.resume.is_some_and(|resume| resume.trace.is_some());
+        let started_by = starter(request.door == RunDoor::Arm);
         if continues
             || uncapped
             || request.task_filter.is_some()
-            || request.door == nika_cli_host::lane::RunDoor::ArmChosen
-            || nika_cli_host::agent_host::agent_host_marker().is_some()
+            || request.door == RunDoor::ArmChosen
+            || started_by == Starter::Neither
         {
             return self;
         }
+        let confined = nika_runtime::sandbox_select::select_command_sandbox().is_confined();
+        let say = !(request.json || request.output_json || request.mode == RenderMode::Quiet);
+        let door = super::standing_door::Door::new(started_by, confined, say);
         let operator = nika_runtime::compose::operator_identity();
         let journaled = !request.no_trace_file;
         self.held = self.at_the_door(request.file, journaled, wf, (inputs, plan), |leg| {
-            super::standing_door::held(leg, &operator)
+            super::standing_door::held(leg, &operator, door)
         });
         self
     }

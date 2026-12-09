@@ -634,7 +634,7 @@ fn a_contract_rejected_mcp_success_is_never_debited() {
 }
 
 #[test]
-fn an_unresolved_call_stays_unknown_and_costs_nothing() {
+fn an_unresolved_call_stays_unknown_and_counts_one_unpriced_call() {
     let ran = run(
         TIMED_INVOKE,
         Timer::OnceBegun,
@@ -659,6 +659,7 @@ fn an_unresolved_call_stays_unknown_and_costs_nothing() {
     for spend in [&ran.spend, &ran.ledger.snapshot()] {
         assert!(!spend.any_priced);
         assert_eq!(spend.priced_calls, 0);
+        assert_eq!(spend.unpriced_calls, 1, "sent, so never counted free");
         assert!(spend.spent_usd.abs() < 1e-12);
     }
 }

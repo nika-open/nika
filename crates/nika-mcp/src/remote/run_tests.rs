@@ -316,35 +316,21 @@ async fn a_host_outside_the_runs_boundary_is_refused_at_run_before_any_request()
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Under a cost cap, a remote call reads unpriced (no price is held for
-/// it), so the run is refused before any task (NIKA-1709), naming a catalog
-/// binding that prices it as the remedy, never a local run: no event, and
-/// nothing reaches the server.
+/// Under a cost cap, a remote call no price is held for is sent, and counts
+/// outside the total: the cap bounds what the engine can price.
 #[tokio::test]
-async fn under_a_cost_cap_a_remote_call_refuses_the_run_before_any_request() {
-    let server = scripted(listing);
+async fn under_a_cost_cap_a_remote_call_with_no_price_runs_and_counts_unpriced() {
+    let server = scripted(|seen| match seen.rpc_method() {
+        Some("tools/list") => listing(seen),
+        _ => json_reply(200, &text_result(seen, "3 hits")),
+    });
     let dir = approved_project("cap", &server);
-    let before = server.seen().len();
     let wf = parsed(SEARCH);
-    let (outcome, sink) = run(&dir, &wf, &composed_report(&dir, &wf), Some(1.0)).await;
-    let message = match outcome {
-        Err(RuntimeError::BudgetFloor { message, .. }) => message,
-        other => panic!("the cap refusal (NIKA-1709), not ok={}", other.is_ok()),
-    };
-    assert!(
-        message.contains("task `search` (`mcp:hosted/search`) reads unpriced"),
-        "{message}"
-    );
-    assert!(
-        message.contains(
-            "Bind the server to a catalog entry whose remotes include its URL and that prices \
-             this tool, or run without a cost cap."
-        ),
-        "a remote server's remedy: {message}"
-    );
-    assert!(!message.contains("run it local"), "{message}");
-    assert!(sink.events().is_empty(), "refused before any event");
-    assert_eq!(server.seen().len(), before, "nothing reached the server");
+    let (outcome, _sink) = run(&dir, &wf, &composed_report(&dir, &wf), Some(1.0)).await;
+    let outcome = outcome.expect("the run");
+    assert!(outcome.ok, "{:#?}", outcome.records["search"].error);
+    assert_eq!(outcome.total_cost_usd, None);
+    assert_eq!(outcome.unpriced_calls, 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

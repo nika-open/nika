@@ -186,12 +186,13 @@ is masked as `***` with a warning, or fails the call under `on_echo: fail`
 origin, header) before any request, asks on a terminal or needs `--yes`, and
 reads the credential only then. A call's JSON-RPC error reaches the model and the trace cut at
 1024 characters, its control and invisible characters shown as U+FFFD.
-Under `--max-cost-usd` a remote call reads unpriced (no price is held for
-it), so the run is refused before it starts (`NIKA-1709`); the refusal
-advises a binding to a catalog entry whose remotes include its URL and that
-prices the tool, or a run without a cost cap. A stdio server that reads
-unpriced is advised the same binding, a local run (no `network` grant, on a
-host whose sandbox leaves no network at all), or a run without a cost cap.
+The engine ships no MCP price yet. Under `--max-cost-usd`, a project
+`ceiling:` or a beat's `plafond:`, an MCP call therefore runs and is not
+counted: the cap bounds what Nika can price. `nika run` names these calls
+before it starts, except those of a server granted no network, and a total
+beside them reads as a floor (`≥`). What the service
+bills comes on top, so bound a fan-out over a billed tool yourself
+(`for_each.max_items`).
 
 A tool's `structuredContent` becomes the task's typed output
 (`${{ tasks.X.output }}` navigates it); the text blocks are the model-facing

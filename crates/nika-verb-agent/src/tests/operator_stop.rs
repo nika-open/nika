@@ -63,6 +63,11 @@ async fn a_genuine_stopped_mcp_call_ends_the_loop_without_another_request() {
     assert_eq!(spend.usage.input_tokens, 10);
     assert_eq!(spend.usage.output_tokens, 5);
     assert_eq!(
+        spend.tools_unpriced,
+        vec![nika_types::cost::UnpricedReason::MissingCatalogPrice],
+        "the stopped call was sent, so it is never counted free"
+    );
+    assert_eq!(
         parent.snapshot(),
         vec![StoppedCall::new(
             "mcp:s/slow",

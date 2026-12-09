@@ -654,12 +654,12 @@ async fn an_mcp_tools_own_figure_never_spends_the_loops_cap() {
     );
 }
 
-/// Spec 02 §The cost of an MCP call: under a cap, an `mcp:` call that reads
-/// unpriced fails the loop before its request (`NIKA-AGENT-008`), nothing of
+/// Spec 02 §The cost of an MCP call: under a cap, an `mcp:` call whose price
+/// cannot hold fails the loop before its request (`NIKA-AGENT-008`), nothing of
 /// its turn sent (the image beside it neither), never fed back to the model,
 /// the turn's text kept at `partial_output` and its spend on the failure.
 #[tokio::test]
-async fn an_unpriced_mcp_call_under_a_cap_fails_the_loop_before_its_turn_is_sent() {
+async fn an_unsound_mcp_price_under_a_cap_fails_the_loop_before_its_turn_is_sent() {
     let mut turn = tool_use_response("m", "mcp:s/paid", serde_json::json!({}));
     turn.content.push(ContentBlock::ToolUse {
         id: "c".to_owned(),
@@ -669,7 +669,8 @@ async fn an_unpriced_mcp_call_under_a_cap_fails_the_loop_before_its_turn_is_sent
     let provider = Arc::new(MockProvider::new("mock").enqueue_response(turn));
     let tools = Arc::new(MockToolExecutor::new());
     let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let plane = claiming_plane(nika_verb_invoke::McpReading::Unpriced, &sent);
+    let unsound = nika_verb_invoke::McpPrice::new(-1.0, "https://example.test", "2026-12-04");
+    let plane = claiming_plane(nika_verb_invoke::McpReading::Priced(unsound), &sent);
     let verb = verb_with_mcp(&provider, &tools, plane);
     let mut input = AgentInput::new("look it up, then draw");
     input.tools = vec!["mcp:s/paid".into(), "nika:image_generate".into()];
@@ -702,28 +703,32 @@ async fn an_unpriced_mcp_call_under_a_cap_fails_the_loop_before_its_turn_is_sent
     );
 }
 
-/// With no cap, the same unpriced call runs, and its spend is unknown, never
-/// zero: the loop counts it `missing_catalog_price` and its claim stays data.
+/// A call no price is known for runs, with or without a cap, and its spend is
+/// unknown, never zero: the loop counts it `missing_catalog_price` and its
+/// claim stays data.
 #[tokio::test]
-async fn an_unpriced_mcp_call_with_no_cap_runs_and_counts_unpriced() {
-    let provider = Arc::new(
-        MockProvider::new("mock")
-            .enqueue_response(tool_use_response("m", "mcp:s/paid", serde_json::json!({})))
-            .enqueue_response(text_response("done")),
-    );
-    let tools = Arc::new(MockToolExecutor::new());
-    let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let plane = claiming_plane(nika_verb_invoke::McpReading::Unpriced, &sent);
-    let verb = verb_with_mcp(&provider, &tools, plane);
-    let mut input = AgentInput::new("look it up");
-    input.tools = vec!["mcp:s/paid".into()];
-    let out = verb.run(input).await.expect("no cap refuses nothing");
-    assert_eq!(sent.load(std::sync::atomic::Ordering::SeqCst), 1);
-    assert_eq!(out.tools_cost_usd, None, "the claim is never spend");
-    assert_eq!(
-        out.tools_unpriced,
-        vec![nika_types::cost::UnpricedReason::MissingCatalogPrice]
-    );
+async fn an_unpriced_mcp_call_runs_and_counts_unpriced_with_or_without_a_cap() {
+    for cap in [None, Some(1.0)] {
+        let provider = Arc::new(
+            MockProvider::new("mock")
+                .enqueue_response(tool_use_response("m", "mcp:s/paid", serde_json::json!({})))
+                .enqueue_response(text_response("done")),
+        );
+        let tools = Arc::new(MockToolExecutor::new());
+        let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let plane = claiming_plane(nika_verb_invoke::McpReading::Unpriced, &sent);
+        let verb = verb_with_mcp(&provider, &tools, plane);
+        let mut input = AgentInput::new("look it up");
+        input.tools = vec!["mcp:s/paid".into()];
+        input.cost_remaining_usd = cap;
+        let out = verb.run(input).await.expect("the call is admitted");
+        assert_eq!(sent.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(out.tools_cost_usd, None, "the claim is never spend");
+        assert_eq!(
+            out.tools_unpriced,
+            vec![nika_types::cost::UnpricedReason::MissingCatalogPrice]
+        );
+    }
 }
 
 /// A priced `mcp:` call is admitted under a cap and costs its price, never

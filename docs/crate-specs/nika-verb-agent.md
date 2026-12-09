@@ -126,11 +126,12 @@ invoke, feed results back as tool-result messages → repeat. Terminates on:
    preserved at `error.details.partial_output`.
 4. **`max_tokens_total` exhausted** → `TokensLimit` · failure · `NIKA_461`
    (spec NIKA-AGENT-002).
-5. **An unpriced `mcp:` call under a cost cap** (spec 02 §The cost of an
+5. **An `mcp:` call whose price cannot hold, under a cost cap** (spec 02 §The cost of an
    MCP call · 2026-12-04) → failure · `NIKA_473` (spec NIKA-AGENT-008 ·
    budget_error) · last assistant message at `error.details.partial_output`.
-   The whole turn is judged before any of its calls is sent: one call that
-   reads unpriced fails the loop and none of that turn's calls leaves.
+   The whole turn is judged before any of its calls is sent: one such call
+   fails the loop and none of that turn's calls leaves. A call no price is
+   known for is sent and counts unpriced, until MCP prices ship.
 
 **Tool errors are fed back, not fatal** (the agentic convention): a failing
 tool call returns its typed error to the model as the tool result; the loop
@@ -159,7 +160,7 @@ ONLY inside an agent whitelist (the loop sentinel).
 | NIKA_464 | `SchemaValidation` (final message vs schema) | NIKA-INFER-002 (shared schema class · #468) | `false` |
 | NIKA_465 | `InvalidParam` (empty prompt · temp range) | — | `false` |
 | NIKA_470 | `FinalCut { partial_output, stop_reason }` (final message stopped at the output cap) | NIKA-AGENT-006 | `false` |
-| NIKA_473 | `McpCostCapped { tool, partial_output }` (an `mcp:` call that reads unpriced under a cost cap) | NIKA-AGENT-008 | `false` |
+| NIKA_473 | `McpCostCapped { tool, partial_output }` (an `mcp:` call whose price is not usable under a cost cap) | NIKA-AGENT-008 | `false` |
 
 The agent block 460-469 is full; `FinalCut` takes 470 in the Verb range. An
 agent turn runs under the provider's own output cap (the agent declares no

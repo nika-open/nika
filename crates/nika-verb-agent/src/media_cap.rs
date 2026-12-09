@@ -17,7 +17,7 @@
 //! flight do.
 //!
 //! An `mcp:` call meets the cap by its reading (spec 02 §The cost of an MCP
-//! call): one that reads unpriced fails the loop before any call of its turn
+//! call): one whose price is not usable fails the loop before any call of its turn
 //! is sent ([`MediaAllowance::unpriced_mcp_call`] · `NIKA-AGENT-008`), never
 //! fed back; a priced one is charged its price when it returns. Each call of
 //! a turn is read once, and its dispatch counts that reading
@@ -110,8 +110,8 @@ impl MediaAllowance {
     /// Read each of one turn's tool calls (`names`) once (`reading`: `None`
     /// for a tool that is not an `mcp:` one), keeping the readings for their
     /// dispatches, and name the first the cap refuses before any of them is
-    /// sent: an `mcp:` call that reads unpriced. `None` with no cap, or when
-    /// every call of the turn reads local, priced or declared free.
+    /// sent: an `mcp:` call whose price its reading cannot hold. `None` with
+    /// no cap, or when the turn holds no such call.
     pub(crate) fn unpriced_mcp_call<'n>(
         &self,
         names: impl IntoIterator<Item = &'n str>,
@@ -207,11 +207,11 @@ mod tests {
         assert!(allowance.admit(IMAGE, &low()).expect("fits").is_some());
     }
 
-    /// Under a cap, the first `mcp:` call of a turn that reads unpriced is the
-    /// refused one, whatever its place; local, priced and declared free calls,
-    /// builtins and a loop with no cap are never refused.
+    /// Under a cap, the first `mcp:` call of a turn whose price cannot hold is
+    /// the refused one, whatever its place; every other call, one no price is
+    /// known for included, and a loop with no cap are never refused.
     #[test]
-    fn an_unpriced_mcp_call_is_refused_under_a_cap_only() {
+    fn an_unsound_mcp_price_is_refused_under_a_cap_only() {
         let price =
             |usd| nika_verb_invoke::McpPrice::new(usd, "https://example.test", "2026-12-04");
         let plane = |name: &str| {
@@ -220,6 +220,7 @@ mod tests {
                 "jailed" => McpReading::Local,
                 "priced" => McpReading::Priced(price(0.01)),
                 "free" => McpReading::DeclaredFree(price(0.0)),
+                "unsound" | "other" => McpReading::Priced(price(-1.0)),
                 _ => McpReading::Unpriced,
             })
         };
@@ -229,12 +230,13 @@ mod tests {
             "mcp:priced/t",
             "mcp:free/t",
             "mcp:remote/t",
+            "mcp:unsound/t",
             "mcp:other/t",
         ];
         let capped = MediaAllowance::new(Some(1.0));
-        assert_eq!(capped.unpriced_mcp_call(turn, plane), Some("mcp:remote/t"));
+        assert_eq!(capped.unpriced_mcp_call(turn, plane), Some("mcp:unsound/t"));
         assert_eq!(
-            capped.unpriced_mcp_call(turn[..4].iter().copied(), plane),
+            capped.unpriced_mcp_call(turn[..5].iter().copied(), plane),
             None
         );
         let uncapped = MediaAllowance::new(None);

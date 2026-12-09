@@ -941,7 +941,7 @@ where
 
     /// Under a cap, the words that refuse one tool call before its request,
     /// or the floor it holds until it returns. Spec 02 §The cost of an MCP
-    /// call refuses an `mcp:` call the plane reads unpriced (`reading`, the
+    /// call refuses an `mcp:` call whose price cannot hold (`reading`, the
     /// call's one reading, `None` for any other tool): the run door
     /// refused a literal one already, so this judges a call the door did not
     /// see (a child run's, an embedder's). Then C-D3 judges every paid media
@@ -1463,7 +1463,7 @@ pub(crate) fn system_with_skills(system: Option<String>, docs: &[nika_schema::Sk
 
 /// The call's project connection (ADR-157: a credential that did not resolve fails the task
 /// before its request, `NIKA-VAR-001`), then its cost hold, which `hold` takes (the runtime's
-/// cost cap: an unpriced MCP call under a cap is refused, and every paid media call is judged on
+/// cost cap: an MCP call whose price cannot hold is refused, and every paid media call is judged on
 /// its rendered arguments and holds its own floor until it returns · NIKA-1704). Taken last:
 /// nothing returns between the hold and the call.
 fn bound_and_held<'a>(

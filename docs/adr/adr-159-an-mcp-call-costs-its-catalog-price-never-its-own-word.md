@@ -124,6 +124,11 @@ it did before a row could hold for one remote URL.
 
 ### 6. The remedies under a cap
 
+In 0.127.0 the price table is empty, so a cap admits a call no price is known for, counts it
+outside the total and names it before the run starts, a server granted no network aside. Only a
+price its reading cannot hold is refused. The refusal of an unpriced call comes on with the first
+prices and a way for the operator to declare a server's cost when approving it.
+
 A refusal under a cap names a remedy that stays true while the table is empty:
 
 - a stdio server: "Bind the server to a catalog entry that prices this tool (`"catalog": "<id>"`
@@ -163,9 +168,10 @@ is still named when a retry never left. The spend stays keyed by its tool id in
 `cost_by_source`. An `agent:` loop's priced and declared free calls join its spend, and its frame
 carries none of the three markers.
 
-The cap's admission of a price lands after the record. Under a cost cap, a call an `agent:` loop
-makes that reads unpriced, or whose price the cap cannot admit, is refused before its request is
-sent and fails the task with `NIKA-AGENT-008`, a `budget_error`, never fed back to the model. A
+The cap's admission of a price lands after the record. Under a cost cap, and once the refusal of
+§6 is on, a call an `agent:` loop makes that reads unpriced, or whose price the cap cannot admit,
+is refused before its request is sent and fails the task with `NIKA-AGENT-008`, a `budget_error`,
+never fed back to the model. A
 literal `invoke:` whose price the cap cannot admit when its turn comes is not sent: its task
 fails with a `budget_error`, and the run stops as when its spend reaches the cap.
 
@@ -200,8 +206,8 @@ child.
 
 ### Negative
 
-- With the table empty, no MCP call reads priced or declared free yet: a cap still refuses every
-  call it does not run local.
+- With the table empty, no MCP call reads priced or declared free yet: a cap counts none of them
+  (§6).
 - A binding to an id the catalog does not hold is advice on a stdio entry, a refusal on a remote
   one. The asymmetry follows the risk: only a remote server can be paid behind a URL the catalog
   does not name.

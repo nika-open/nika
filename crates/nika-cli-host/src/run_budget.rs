@@ -158,7 +158,30 @@ fn preflight_remaining(
             nika_runtime::unbounded_breakdown(&cost)
         );
     }
+    let uncounted = uncounted_mcp_calls(&report.cost.mcp, settled);
+    if !uncounted.is_empty() {
+        eprintln!(
+            "⚠ --max-cost-usd {budget}: the cap does not count {}: no price is known for these \
+             MCP calls, and what the service bills comes on top",
+            uncounted.join(", ")
+        );
+    }
     Ok(())
+}
+
+/// The `mcp:` calls a cap does not count, each named once as `<tool> (task
+/// <id>)`: those no price is known for, of the tasks still to run. A server
+/// the registry grants no network is not named.
+fn uncounted_mcp_calls(rows: &[nika_check::McpCost], settled: &BTreeSet<String>) -> Vec<String> {
+    let mut named: Vec<String> = Vec::new();
+    for row in rows {
+        let call = format!("{} (task {})", row.tool, row.task);
+        let unpriced = row.class == nika_check::McpCostClass::Unpriced;
+        if unpriced && !settled.contains(&row.task) && !named.contains(&call) {
+            named.push(call);
+        }
+    }
+    named
 }
 
 /// The cost envelope of the workflow as the run seats it: the CLI `--model`
@@ -188,7 +211,37 @@ mod tests {
     use nika_schema::{FileId, ParseMode, parse};
     use serde_json::{Value, json};
 
-    use super::{effective_cost, plan_gate, preflight, preflight_bound};
+    use super::{effective_cost, plan_gate, preflight, preflight_bound, uncounted_mcp_calls};
+
+    /// Under a cap the run names each MCP call no price is known for, once,
+    /// and only those of the tasks still to run; a priced call is counted, and
+    /// a server granted no network is not named.
+    #[test]
+    fn the_mcp_calls_a_cap_does_not_count_are_named_once() {
+        use nika_check::{McpCalls, McpCost, McpCostClass};
+        let row = |task: &str, tool: &str, class| {
+            McpCost::new(
+                task.to_owned(),
+                tool.to_owned(),
+                class,
+                McpCalls::Literal(1),
+            )
+        };
+        let mut priced = row("pay", "mcp:paid/t", McpCostClass::Priced);
+        priced.nano_usd_per_call = Some(2_000_000);
+        let rows = [
+            row("far", "mcp:remote/t", McpCostClass::Unpriced),
+            row("far", "mcp:remote/t", McpCostClass::Unpriced),
+            row("near", "mcp:files/read", McpCostClass::Local),
+            row("done", "mcp:remote/t", McpCostClass::Unpriced),
+            priced,
+        ];
+        let settled = BTreeSet::from(["done".to_owned()]);
+        assert_eq!(
+            uncounted_mcp_calls(&rows, &settled),
+            ["mcp:remote/t (task far)"]
+        );
+    }
 
     #[test]
     fn a_run_seated_on_a_harness_passes_the_cap_with_an_unpriced_cloud_model() {

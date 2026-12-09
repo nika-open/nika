@@ -131,7 +131,7 @@ fn a_call_reads_local_then_its_bound_price_then_unpriced() {
         assert_eq!(read("status"), free, "{server}");
         assert_eq!(read("absent"), unpriced, "{server}");
         assert_eq!(read("broken"), unpriced, "{server}: a refused row");
-        assert!(read("absent").refused_under_a_cap(), "{server}");
+        assert!(!read("absent").refused_under_a_cap(), "{server}");
     }
     assert_eq!(
         plane.reading("mcp:remote/deep"),

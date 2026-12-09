@@ -181,6 +181,7 @@ impl AdmittedWorld {
         let withheld = self.driver.withheld().files();
         // The root the run's file builtins resolve against, so the witness judges their reads.
         let root = self.driver.sandbox_root();
+        let env_names = super::standing_env::bound_names(wf, plan, &self.connections);
         let leg = super::standing_door::Leg {
             door: self.door,
             journaled,
@@ -194,6 +195,7 @@ impl AdmittedWorld {
             plan,
             withheld: &withheld,
             projects: &self.project_files(),
+            env_names: &env_names,
         };
         judge(&leg)
     }

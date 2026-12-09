@@ -228,6 +228,39 @@ fn the_world_hash_binds_every_part_and_keys_every_value() {
     );
 }
 
+/// The environment digest names each value and keys it: a changed, emptied or removed value, a
+/// renamed one or another key gives another digest, and no value shows in it.
+#[test]
+fn the_environment_digest_binds_each_named_value_and_keys_it() {
+    let env = |pairs: &[(&str, Option<&str>)]| -> Vec<(String, Option<Vec<u8>>)> {
+        (pairs.iter())
+            .map(|(name, value)| ((*name).to_owned(), value.map(|v| v.as_bytes().to_vec())))
+            .collect()
+    };
+    let base = env(&[("HOME", Some("/home/a")), ("NIKA_HOOK", Some("secret-a"))]);
+    let digest = env_digest(&KEY, &base);
+    assert_eq!(digest.len(), 64);
+    assert_eq!(
+        digest,
+        env_digest(&KEY, &base),
+        "one environment, one digest"
+    );
+    for other in [
+        env(&[("HOME", Some("/home/a")), ("NIKA_HOOK", Some("secret-b"))]),
+        env(&[("HOME", Some("/home/a")), ("NIKA_HOOK", Some(""))]),
+        env(&[("HOME", Some("/home/a")), ("NIKA_HOOK", None)]),
+        env(&[("HOME", Some("/home/a")), ("NIKA_HOOX", Some("secret-a"))]),
+        env(&[("HOME", Some("/home/a"))]),
+    ] {
+        assert_ne!(env_digest(&KEY, &other), digest, "{other:?}");
+    }
+    assert_ne!(env_digest(&[8; 32], &base), digest, "another key");
+    let empty = env(&[("NIKA_HOOK", Some(""))]);
+    let absent = env(&[("NIKA_HOOK", None)]);
+    assert_ne!(env_digest(&KEY, &empty), env_digest(&KEY, &absent));
+    assert!(!digest.contains("secret") && !digest.contains("home"));
+}
+
 /// A home and a project under the temp dir, at their canonical places.
 fn scratch(name: &str) -> (PathBuf, PathBuf) {
     let base = std::env::temp_dir().join(format!("nika-consent-{name}-{}", std::process::id()));

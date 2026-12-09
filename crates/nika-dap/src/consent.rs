@@ -23,7 +23,8 @@ pub use record::{
 };
 pub use store::{COUNT_WINDOW_MS, Count, Standing, StandingStores, StoreError};
 pub use world::{
-    WorldParts, bound_world, fresh_key, keyed, keyed_checksum, workflow_path, world_hash,
+    WorldParts, bound_world, env_digest, fresh_key, keyed, keyed_checksum, workflow_path,
+    world_hash,
 };
 
 use nika_runtime::approval::standing::StandingHit;

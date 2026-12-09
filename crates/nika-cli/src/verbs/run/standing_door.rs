@@ -59,6 +59,8 @@ pub(super) struct Leg<'a> {
     pub(super) withheld: &'a [nika_builtin::WithheldFile],
     /// The project files the run's connections were read from.
     pub(super) projects: &'a [PathBuf],
+    /// The names of the environment values a record that admits agents binds (spec 10 (b)).
+    pub(super) env_names: &'a [String],
 }
 
 /// The records a fresh run may pass its gates on, and what they hold it to.
@@ -242,10 +244,20 @@ fn standing_reach(leg: &Leg<'_>) -> Option<Vec<String>> {
 pub(super) fn witness(leg: &Leg<'_>) -> Option<Witness> {
     let reach = standing_reach(leg)?;
     Some(match world_of(leg, &reach) {
-        Ok((world, static_digest, sidecar, workflow)) => Witness {
-            world: Some(world),
-            admission: StandingAdmission::bound(static_digest, sidecar, workflow),
-        },
+        Ok((world, static_digest, sidecar, workflow)) => {
+            let admission = StandingAdmission::bound(static_digest, sidecar, workflow);
+            // Names that cannot be written comma-joined are not written: no grant reads them,
+            // so no record opens to agents.
+            let named = super::standing_env::writable(leg.env_names);
+            Witness {
+                world: Some(world),
+                admission: if named {
+                    admission.with_env(leg.env_names.to_vec())
+                } else {
+                    admission
+                },
+            }
+        }
         Err(why) => Witness {
             world: None,
             admission: StandingAdmission::unavailable(why),
@@ -446,6 +458,7 @@ mod tests {
             plan: &plan,
             withheld: &[],
             projects: &[],
+            env_names: &["HOME".to_owned()],
         };
         witness(&leg)
     }
@@ -461,12 +474,14 @@ mod tests {
             world,
             inventory,
             workflow,
+            env,
             ..
         } = &witness.admission
         else {
             panic!("a world established: {:?}", witness.admission);
         };
         assert_eq!(world.len(), 64);
+        assert_eq!(env, &["HOME"], "the names a record with agents would bind");
         assert_eq!(
             workflow, "sub/wf.nika",
             "its path from the root, as the run was given it"
@@ -548,6 +563,7 @@ mod tests {
                 plan: &plan,
                 withheld: &[],
                 projects: &[],
+                env_names: &[],
             },
             "alice",
         )
@@ -693,6 +709,7 @@ mod tests {
                 plan: &plan,
                 withheld: &[],
                 projects: &files,
+                env_names: &[],
             };
             parts_of(&leg).map(|parts| parts.static_digest(&[7; 32]))
         };

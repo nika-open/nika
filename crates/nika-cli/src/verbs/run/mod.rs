@@ -29,6 +29,7 @@ pub(crate) mod inputs;
 mod pictures;
 mod sink;
 mod standing_door;
+pub(crate) mod standing_env;
 
 pub use nika_dap::recover::{RecoveredTrace, recover_events};
 pub use sink::{FoldSink, RenderMode};

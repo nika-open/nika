@@ -64,10 +64,10 @@ pub struct ChildCall {
     /// caller: the child future is dropped at the deadline); the runner
     /// may additionally hand it to the child for graceful bounding.
     pub deadline: Option<Duration>,
-    /// The parent run's declared capability boundary — the runner MUST
-    /// compose the child's effective boundary as `child ⊆ parent ∩
-    /// declared` (law 3/4 · the check-time `NIKA-COMP-002` proof made
-    /// structural at run).
+    /// The caller's effective boundary. The child's own `permits:` are met with
+    /// it before any dispatch, and the result is what a further child receives
+    /// (law 3/4 · the check-time `NIKA-COMP-002` proof made structural at run). `None`: the
+    /// caller declares no block, and the runner hands its child the empty boundary.
     pub parent_permits: Option<Permits>,
     /// The calling run's facts (spec 04 §`run` · law 6): the child serves its
     /// caller's instant and covers its silence. The runner tells them to the
@@ -122,7 +122,7 @@ impl ChildCall {
         self
     }
 
-    /// The parent run's declared capability boundary.
+    /// The caller's effective boundary (see [`crate::Runtime::with_parent_permits`]).
     #[must_use]
     pub fn with_parent_permits(mut self, permits: Option<Permits>) -> Self {
         self.parent_permits = permits;

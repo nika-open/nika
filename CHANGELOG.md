@@ -1134,9 +1134,10 @@ AGPL-3.0-or-later.
   `agent:` loop's remaining cap. The new public function
   `nika_verb_invoke::reported_spend` is the one reading the invoke path, the
   agent loop and the call receipts share.
-- **`nika check registry:…` and `nika run registry:…` resolve again.** The
-  public registry publishes its index at `index_schema: 2`, and every released
-  engine refused it with `NIKA-REG-005`. The engine now reads schemas 1 and 2
+- **The engine reads a registry index at schema 1 or 2.** The public registry
+  served its index at `index_schema: 2`, which released engines refused with
+  `NIKA-REG-005`; since 6 December 2026 it serves `index.json` at schema 1
+  again and schema 2 at `index.v2.json`. The engine now reads schemas 1 and 2
   and still refuses any other value. Schema 2 changed only the certificate
   summary (an unanalysed capability is `null` instead of `false` or `0`),
   which the engine does not read. The URLs are still built from the coordinate, and the

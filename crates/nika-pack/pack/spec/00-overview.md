@@ -58,6 +58,16 @@ These 5 pillars are **locked forever** at v1. Everything else (providers · buil
 
 ## Pre-1.0 stability contract
 
+> **Amended 2026-12-09 · the current release line.**
+> Engine 0.127.0 (2026-12-09) embeds this spec at commit `cf296b9`. 0.127
+> is the current release line, and 0.126.x is the previous one; engines
+> 0.126.1 and 0.126.0 (2026-12-03) embed this spec at `93188b7`.
+> Work stays focused on maintenance, security and the media capabilities
+> workflows need; native video is planned for a later release. No engine
+> 1.0.0 is scheduled, so the freeze this section waits for is still not
+> planned, and each change to the grammar lands with its conformance
+> fixtures and its [CHANGELOG.md](../CHANGELOG.md) entry, as below.
+
 > **Amended 2026-12-03 · the current release line.**
 > Engines 0.126.1 and 0.126.0 (2026-12-03) embed this spec at commit
 > `93188b7`. 0.126 is the current release line, and 0.125.x is the

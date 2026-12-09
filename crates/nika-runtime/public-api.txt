@@ -42,6 +42,7 @@ pub mod nika_runtime::approval
 pub mod nika_runtime::approval::standing
 #[non_exhaustive] pub enum nika_runtime::approval::standing::StandingAdmission
 #[non_exhaustive] pub nika_runtime::approval::standing::StandingAdmission::Bound
+pub nika_runtime::approval::standing::StandingAdmission::Bound::env: alloc::vec::Vec<alloc::string::String>
 pub nika_runtime::approval::standing::StandingAdmission::Bound::inventory: alloc::string::String
 pub nika_runtime::approval::standing::StandingAdmission::Bound::workflow: alloc::string::String
 pub nika_runtime::approval::standing::StandingAdmission::Bound::world: alloc::string::String
@@ -49,6 +50,7 @@ pub nika_runtime::approval::standing::StandingAdmission::Unavailable(alloc::stri
 impl nika_runtime::approval::standing::StandingAdmission
 pub fn nika_runtime::approval::standing::StandingAdmission::bound(world: impl core::convert::Into<alloc::string::String>, inventory: impl core::convert::Into<alloc::string::String>, workflow: impl core::convert::Into<alloc::string::String>) -> Self
 pub fn nika_runtime::approval::standing::StandingAdmission::unavailable(why: impl core::convert::Into<alloc::string::String>) -> Self
+pub fn nika_runtime::approval::standing::StandingAdmission::with_env(self, names: alloc::vec::Vec<alloc::string::String>) -> Self
 impl core::clone::Clone for nika_runtime::approval::standing::StandingAdmission
 pub fn nika_runtime::approval::standing::StandingAdmission::clone(&self) -> nika_runtime::approval::standing::StandingAdmission
 impl core::cmp::Eq for nika_runtime::approval::standing::StandingAdmission
@@ -140,9 +142,13 @@ pub type nika_runtime::approval::standing::StandingConsent::Output = T
 pub nika_runtime::approval::standing::StandingHit::effect_level: alloc::string::String
 pub nika_runtime::approval::standing::StandingHit::expires_in_seconds: core::option::Option<u64>
 pub nika_runtime::approval::standing::StandingHit::record: alloc::string::String
+pub nika_runtime::approval::standing::StandingHit::runs: core::option::Option<(u32, u32)>
+pub nika_runtime::approval::standing::StandingHit::started_by: alloc::string::String
 pub nika_runtime::approval::standing::StandingHit::world_hash: alloc::string::String
 impl nika_runtime::approval::standing::StandingHit
 pub fn nika_runtime::approval::standing::StandingHit::new(record: impl core::convert::Into<alloc::string::String>, world_hash: impl core::convert::Into<alloc::string::String>, expires_in_seconds: core::option::Option<u64>, effect_level: impl core::convert::Into<alloc::string::String>) -> Self
+pub fn nika_runtime::approval::standing::StandingHit::with_runs(self, used: u32, limit: u32) -> Self
+pub fn nika_runtime::approval::standing::StandingHit::with_started_by(self, who: &str) -> Self
 impl core::clone::Clone for nika_runtime::approval::standing::StandingHit
 pub fn nika_runtime::approval::standing::StandingHit::clone(&self) -> nika_runtime::approval::standing::StandingHit
 impl core::cmp::Eq for nika_runtime::approval::standing::StandingHit

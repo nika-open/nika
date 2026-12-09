@@ -202,6 +202,14 @@ impl Walk<'_> {
     /// Walk one start: a folder walked whole, or one exact path.
     fn start(&mut self, project: &OwnedDir, start: &Start) -> Result<(), InventoryRefused> {
         let parts: Vec<&str> = start.path.split('/').filter(|p| !p.is_empty()).collect();
+        // A reach that starts inside the engine's own folder holds nothing there, whatever its
+        // spelling's letter case (spec 10, standing consent (b)): a read of it never passes.
+        if parts
+            .first()
+            .is_some_and(|first| first.eq_ignore_ascii_case(".nika"))
+        {
+            return Ok(());
+        }
         if !start.exact {
             // A start that does not open (absent, a link, another node) holds nothing.
             let Ok(folder) = project.open_below(&parts) else {

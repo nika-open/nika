@@ -275,3 +275,8 @@ fn a_full_count_asks() {
 fn an_operators_start_on_a_record_that_admits_agents_is_counted() {
     holds("023-standing-agents-operator-start-counted");
 }
+
+#[test]
+fn a_wide_read_reach_reuses_an_unchanged_world() {
+    holds("024-standing-wide-read-reach-reuses");
+}

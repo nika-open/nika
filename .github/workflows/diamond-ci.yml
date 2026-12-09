@@ -503,10 +503,30 @@ jobs:
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # master
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
+      # A rust-toolchain.toml in the checkout takes precedence over the default
+      # toolchain the action above sets, so the cache key and cargo both name
+      # the rust-version toolchain (the miri job does it on its cargo step).
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.msrv.outputs.version }}
         with:
           shared-key: msrv
       # No --all-features: some features are platform-gated (the Apple-only
       # objc2 path breaks on a Linux runner); the floor is what a default
       # `cargo install --locked` consumer actually compiles.
-      - run: cargo check --workspace --locked
+      - name: cargo check on the rust-version toolchain
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.msrv.outputs.version }}
+        run: |
+          # The floor is only proven when rustc is that toolchain: say which
+          # one runs, and stop if it is another.
+          active="$(rustc --version)"
+          echo "$active"
+          case "$active" in
+            "rustc ${RUSTUP_TOOLCHAIN}."* | "rustc ${RUSTUP_TOOLCHAIN} "*) ;;
+            *)
+              echo "::error::rustc is not the rust-version toolchain (${RUSTUP_TOOLCHAIN})"
+              exit 1
+              ;;
+          esac
+          cargo check --workspace --locked

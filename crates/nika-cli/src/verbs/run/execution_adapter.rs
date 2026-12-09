@@ -98,6 +98,7 @@ impl AdmittedWorld {
         if continues
             || uncapped
             || request.task_filter.is_some()
+            || request.door == nika_cli_host::lane::RunDoor::ArmChosen
             || nika_cli_host::agent_host::agent_host_marker().is_some()
         {
             return self;
@@ -371,6 +372,7 @@ impl CliExecutionRequest<'_> {
 pub(crate) fn run_arm_context(
     context: nika_execution::ExecutionContext<'_>,
     shot: &nika_arm::fire::RunShot,
+    door: nika_cli_host::lane::RunDoor,
 ) -> RunVerdict {
     run_start_gc(false, false, None);
     let vars: Vec<String> = shot.input_vars().collect();
@@ -393,7 +395,7 @@ pub(crate) fn run_arm_context(
         review_channel: nika_cli_host::run_cost::ReviewChannel::Unavailable,
         invocation_cost: Some(shot.ceiling()),
         run_facts: arm_run_facts(shot),
-        door: nika_cli_host::lane::RunDoor::Arm,
+        door,
     };
     run_admitted_context(context, &request, shot.root().to_path_buf())
 }

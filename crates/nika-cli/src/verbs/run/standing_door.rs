@@ -229,7 +229,7 @@ fn lookup(
 /// The read reach of a leg a record could stand for, or `None` for another one: another door,
 /// no journal, no `permits:` block, or no gate a record could stand for.
 fn standing_reach(leg: &Leg<'_>) -> Option<Vec<String>> {
-    if !matches!(leg.door, RunDoor::Cli | RunDoor::Arm) || !leg.journaled {
+    if !matches!(leg.door, RunDoor::Cli | RunDoor::Arm | RunDoor::ArmChosen) || !leg.journaled {
         return None;
     }
     let permits = leg.wf.permits.as_ref()?;

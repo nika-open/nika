@@ -14,11 +14,11 @@ description  = "Runtime sibling of the split kernel — tool execution + agent l
 workspace = true
 
 [dependencies]
-nika-error    = { path = "../nika-error", version = "0.126.1" }
+nika-error    = { path = "../nika-error", version = "0.127.0" }
 # the base sibling: a ToolCall carries the run's RequestSecrets to the
 # builtin that puts them on its HTTP requests (runtime → core, the census's
 # « base types tomorrow »).
-nika-kernel-core = { path = "../nika-kernel-core", version = "0.126.1" }
+nika-kernel-core = { path = "../nika-kernel-core", version = "0.127.0" }
 trait-variant = { workspace = true }
 thiserror     = { workspace = true }
 miette        = { workspace = true }

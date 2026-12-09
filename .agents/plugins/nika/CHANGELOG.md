@@ -181,6 +181,10 @@ JPEGs, prompts that asked for a PNG included. The recipe's
 it reads as input. A fifth image delivered to a save fails `NIKA-AGENT-007`
 on every seat.
 
+## 0.127.0 — 2026-12-09
+
+Lockstep on the engine wave.
+
 ## 0.126.1 — 2026-12-03
 
 Lockstep on the engine wave.

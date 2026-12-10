@@ -27,7 +27,6 @@ mod operator;
 /// The operator a run attributes its decisions to: `NIKA_OPERATOR`, else `user@host`.
 pub use operator::identity as operator_identity;
 mod seams;
-mod secret_resolver;
 
 pub use seams::RunSeams;
 
@@ -47,6 +46,7 @@ use nika_kernel::ai::provider::ProviderInferDyn;
 use nika_kernel::provider::{InferRequest, InferResponse, ProviderError};
 use nika_kernel::secret::Secret;
 use nika_providers::{ProviderRegistry, ProvidersConfig};
+pub(crate) use nika_runtime_guard::secret_resolver::EnvFileSecretResolver;
 use nika_schema::types::RunDecl;
 #[cfg(test)]
 use nika_schema::types::{SecretRef, SecretSource};
@@ -54,7 +54,6 @@ use nika_verb_agent::AgentVerb;
 use nika_verb_exec::ExecVerb;
 use nika_verb_infer::InferVerb;
 use nika_verb_invoke::{InvokeVerb, McpRunScope};
-pub(crate) use secret_resolver::EnvFileSecretResolver;
 
 /// Surfaces `nika:log` / `nika:emit` onto STDERR (the operator's
 /// diagnostic channel · NEVER stdout, which carries the `--json` event

@@ -471,8 +471,8 @@ New or amended, as the spec change (S1) records them:
 - `crates/nika-kernel-core/src/io/http.rs:58-78,239,285,428` · `HttpRequest`, `RequestCredential`,
   `CallConnection`, `HttpStreamResponse`.
 - `crates/nika-builtin/src/net_echo.rs:1-49` · the echo scan.
-- `crates/nika-runtime/src/connections.rs:79-113,119-158,362-383` · credential resolution, the
-  fetch-only binding, the stdio rule beside a `file` credential.
+- `crates/nika-runtime-guard/src/connections.rs:79-113,119-158,362-383` · credential resolution,
+  the fetch-only binding, the stdio rule beside a `file` credential.
 - `crates/nika-runtime/src/compose.rs` (`net_boundary_of_permits`, `mcp_scope_of`,
   `provider_http`, `fetch_http`) · the net boundary, what a run lends its MCP plane, the provider
   client and the fetch client.

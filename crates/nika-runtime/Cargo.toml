@@ -12,13 +12,14 @@ publish                = false  # Internal L3 orchestration crate.
 
 [dependencies]
 nika-runtime-laws = { path = "../nika-runtime-laws", version = "0.127.0" }  # ADR-127 · the run's laws (the unit's second member)
+nika-runtime-guard = { path = "../nika-runtime-guard", version = "0.127.0" }  # ADR-160 · the run's tool connections and their guard ledger
 nika-types       = { path = "../nika-types", version = "0.127.0" }        # EventId · Timestamp · KeyValue · Value
 nika-error       = { path = "../nika-error", version = "0.127.0" }        # NIKA_1700..1703 registry constants
 nika-event       = { path = "../nika-event", version = "0.127.0" }        # Event · EventKind (the stream this crate emits)
 nika-schema      = { path = "../nika-schema", version = "0.127.0" }       # RawWorkflow · RawAction (the run input)
 nika-secret      = { path = "../nika-secret", version = "0.127.0" }       # the secret resolution half (descended at the 15k wall)
 nika-dataflow    = { path = "../nika-dataflow", version = "0.127.0" }     # TaskRecord + the ${{ }}/CEL/jq evaluation half (descended at the 15k wall)
-nika-vocab       = { path = "../nika-vocab", version = "0.127.0" }        # connections: the one discovery of a workflow's nika.yaml (ADR-157)
+nika-vocab       = { path = "../nika-vocab", version = "0.127.0" }        # ConnectionCredential: a file credential refuses a harness seat (admit · ADR-157)
 nika-check       = { path = "../nika-check", version = "0.127.0" }        # CheckReport · the audit-before-run gate (the admit/trust planes)
 nika-proof       = { path = "../nika-proof", version = "0.127.0" }        # the proof layer's hash primitives + the one receipt (spec 15 · the crate-size split)
 nika-tmpl        = { path = "../nika-tmpl", version = "0.127.0" }         # the ONE ${{ }} island lexer · shared with the checker (check⇄run parity)

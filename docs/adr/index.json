@@ -1203,7 +1203,7 @@
       "affects_layers": ["L4"],
       "supersedes": [],
       "superseded_by": [],
-      "related": ["ADR-022","ADR-023","ADR-024","ADR-135"],
+      "related": ["ADR-022","ADR-023","ADR-024","ADR-135","ADR-160"],
       "requires": [],
       "enables": [],
       "amends": []
@@ -1492,7 +1492,7 @@
       "affects_layers": ["L3"],
       "supersedes": [],
       "superseded_by": [],
-      "related": ["ADR-022","ADR-024","ADR-110","ADR-125","ADR-126","ADR-128","ADR-130"],
+      "related": ["ADR-022","ADR-024","ADR-110","ADR-125","ADR-126","ADR-128","ADR-130","ADR-160"],
       "requires": ["ADR-110"],
       "enables": [],
       "amends": []
@@ -1934,7 +1934,7 @@
       "affects_layers": ["L0","L0.5","L1","L2","L3","L4"],
       "supersedes": [],
       "superseded_by": [],
-      "related": [],
+      "related": ["ADR-160"],
       "requires": [],
       "enables": [],
       "amends": ["ADR-004","ADR-023","ADR-143"]
@@ -2021,6 +2021,23 @@
       "superseded_by": [],
       "related": ["ADR-158"],
       "requires": ["ADR-158"],
+      "enables": [],
+      "amends": []
+    }
+    ,
+    {
+      "id": "ADR-160",
+      "title": "nika-runtime member split: the run's tool connections and their guard ledger descend to nika-runtime-guard",
+      "status": "accepted",
+      "date": "2026-12-10",
+      "filename": "adr-160-nika-runtime-guard-member-split.md",
+      "tags": ["architecture","crates","split","size-cap","runtime"],
+      "affects_crates": ["nika-runtime","nika-runtime-guard"],
+      "affects_layers": ["L3"],
+      "supersedes": [],
+      "superseded_by": [],
+      "related": ["ADR-127","ADR-154","ADR-110"],
+      "requires": ["ADR-110"],
       "enables": [],
       "amends": []
     }

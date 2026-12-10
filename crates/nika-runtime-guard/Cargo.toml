@@ -1,0 +1,32 @@
+[package]
+name          = "nika-runtime-guard"
+description   = "The run's tool connections and their guard ledger — a member of the nika-runtime unit (ADR-160): the one discovery of a workflow's project connections, the credential stores a run withholds, the project and MCP files a run guards, the ledger that holds them, the env and file secret resolver."
+version.workspace      = true
+edition.workspace      = true
+license.workspace      = true
+authors.workspace      = true
+rust-version.workspace = true
+repository.workspace   = true
+homepage.workspace     = true
+publish                = false  # A member of the nika-runtime unit, never a crate of its own.
+
+[dependencies]
+nika-runtime-laws = { path = "../nika-runtime-laws", version = "0.127.0" }  # RuntimeError · the one voice the refusals speak in
+nika-event       = { path = "../nika-event", version = "0.127.0" }        # source_id::sha256_hex — a project's guard folder name
+nika-schema      = { path = "../nika-schema", version = "0.127.0" }       # RawWorkflow · the secret references the resolver reads
+nika-secret      = { path = "../nika-secret", version = "0.127.0" }       # WorkflowSecretResolver · the seam the resolver implements
+nika-dataflow    = { path = "../nika-dataflow", version = "0.127.0" }     # the expression scope a connection path renders in
+nika-vocab       = { path = "../nika-vocab", version = "0.127.0" }        # connections: the one discovery of a workflow's nika.yaml (ADR-157)
+nika-check       = { path = "../nika-check", version = "0.127.0" }        # ConnectionMap · CheckReport · the connection bindings the check listed
+nika-cap         = { path = "../nika-cap", version = "0.127.0" }          # the jail prefix of a grant, as the exec jail reads it
+nika-kernel      = { path = "../nika-kernel", version = "0.127.0" }       # Secret · CallConnection · RequestCredential
+nika-verb-invoke = { path = "../nika-verb-invoke", version = "0.127.0" }  # McpConnection — what the MCP plane is lent per server
+nika-builtin     = { path = "../nika-builtin", version = "0.127.0" }      # WithheldFile — a credential store judged by file identity
+nika-fs          = { path = "../nika-fs", version = "0.127.0" }           # OwnedDir · handle_identity — the guard folder and the judged file store
+nika-exec-runner = { path = "../nika-exec-runner", version = "0.127.0" }  # sandbox_spec::jail_glob — each grant as the exec jail lists it
+serde            = { workspace = true }   # the guard records' wire form
+serde_json       = { workspace = true }
+blake3           = { workspace = true }   # the digest a seal keeps of a guarded file
+
+[lints]
+workspace = true

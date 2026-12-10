@@ -65,6 +65,33 @@ base "$ws"
 printf '\n[dev-dependencies]\nnika-runtime-laws.workspace = true\n' >>"$ws/crates/nika-cli/Cargo.toml"
 expect "a dev-dependency on a member is refused too" 1 "$ws"
 
+ws="$WORK/renamed"
+mkdir -p "$ws"
+base "$ws"
+crate "$ws" nika-cli 'nika-runtime = { path = "../nika-runtime" }' \
+  'guard = { package = "nika-runtime-guard", path = "../nika-runtime-guard" }'
+expect "a renamed dependency on a member is refused" 1 "$ws"
+
+ws="$WORK/quoted"
+mkdir -p "$ws"
+base "$ws"
+crate "$ws" nika-cli 'nika-runtime = { path = "../nika-runtime" }' \
+  '"nika-runtime-laws" = { path = "../nika-runtime-laws" }'
+expect "a quoted key naming a member is refused" 1 "$ws"
+
+ws="$WORK/root"
+mkdir -p "$ws"
+base "$ws"
+printf '\n[workspace.dependencies]\nguard = { package = "nika-runtime-guard", path = "crates/nika-runtime-guard" }\n' >>"$ws/Cargo.toml"
+expect "a workspace dependency on a member, renamed, is refused" 1 "$ws"
+
+ws="$WORK/bin-name"
+mkdir -p "$ws"
+base "$ws"
+mkdir -p "$ws/crates/nika-tool"
+printf '[[bin]]\nname = "nika-runtime"\npath = "src/main.rs"\n\n[package]\nname = "nika-tool"\n\n[dependencies]\nnika-runtime-guard = { path = "../nika-runtime-guard" }\n' >"$ws/crates/nika-tool/Cargo.toml"
+expect "a crate is named by its [package], never by a [[bin]]" 1 "$ws"
+
 ws="$WORK/missing"
 mkdir -p "$ws"
 base "$ws"

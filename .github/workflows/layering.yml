@@ -19,6 +19,7 @@ on:
     paths:
       - 'Cargo.toml'
       - 'crates/*/Cargo.toml'
+      - 'fuzz/Cargo.toml'
       - 'scripts/ci/check-layering.sh'
       - 'scripts/hygiene/check-layer-deps.sh'
       - 'scripts/hygiene/tests/layer-discipline.test.sh'

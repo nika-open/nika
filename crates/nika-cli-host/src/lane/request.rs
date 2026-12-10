@@ -10,8 +10,11 @@ use nika_display::check_render::RepairTarget;
 pub enum RunDoor {
     /// `nika run`, typed by a person or a script.
     Cli,
-    /// A beat `nika arm` fires.
+    /// A beat `nika arm` fires at a slot its schedule reached.
     Arm,
+    /// A beat fired at a slot chosen by hand (`nika arm fire --now`, a rehearsal's scripted clock):
+    /// it journals like [`RunDoor::Arm`], but no standing consent record applies (spec 10 (k)).
+    ArmChosen,
     /// `nika try`: an example staged to a temporary file.
     Try,
     /// A run a Session requested.

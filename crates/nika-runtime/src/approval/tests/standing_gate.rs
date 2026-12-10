@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
-use crate::approval::standing::{StandingConsent, StandingHit, StandingQuery};
+use crate::approval::standing::{StandingAdmission, StandingConsent, StandingHit, StandingQuery};
 
 /// A confirm gate after a task the resume replays, and an effect the answer
 /// unleashes (tested affirmatively, as the consent law asks).
@@ -174,6 +174,58 @@ async fn a_record_with_no_expiry_says_so() {
     assert_eq!(found.len(), 1);
     assert_eq!(str_field(found[0], "expiry"), Some("none"));
     assert_eq!(int_field(found[0], "expires_in_seconds"), None);
+}
+
+#[tokio::test]
+async fn the_reuse_names_who_started_the_run_and_the_count_of_an_agents_record() {
+    let lookup = recorded(Some(
+        record_hit(None).with_started_by("agent").with_runs(3, 20),
+    ));
+    let (outcome, sink, _calls) = run_composed(
+        ASK_WF,
+        seams(vec![affirmed()], BTreeMap::new()),
+        with_standing(&lookup.consent),
+    )
+    .await;
+    assert!(outcome.ok);
+    let found = reuses(&sink);
+    assert_eq!(found.len(), 1);
+    assert_eq!(str_field(found[0], "started_by"), Some("agent"));
+    assert_eq!(int_field(found[0], "runs_used"), Some(3));
+    assert_eq!(int_field(found[0], "runs_limit"), Some(20));
+
+    // A record that admits no agents writes who started the run and no count.
+    let plain = recorded(Some(record_hit(None)));
+    let (_, sink, _) = run_composed(
+        ASK_WF,
+        seams(vec![affirmed()], BTreeMap::new()),
+        with_standing(&plain.consent),
+    )
+    .await;
+    let found = reuses(&sink);
+    assert_eq!(str_field(found[0], "started_by"), Some("operator"));
+    assert_eq!(int_field(found[0], "runs_used"), None);
+    assert_eq!(int_field(found[0], "runs_limit"), None);
+}
+
+#[test]
+fn an_opening_frame_names_the_environment_an_agents_record_would_bind() {
+    let fields = |admission: StandingAdmission| -> Vec<(&'static str, String)> {
+        (admission.fields().into_iter())
+            .map(|(key, value)| match value {
+                FieldValue::String(text) => (key, text),
+                other => (key, format!("{other:?}")),
+            })
+            .collect()
+    };
+    let bound = StandingAdmission::bound("w", "i", "flow.nika");
+    assert!(
+        !fields(bound.clone())
+            .iter()
+            .any(|(key, _)| *key == "standing_env")
+    );
+    let named = bound.with_env(vec!["HOME".to_owned(), "NIKA_X".to_owned()]);
+    assert!(fields(named).contains(&("standing_env", "HOME,NIKA_X".to_owned())));
 }
 
 #[tokio::test]

@@ -1475,6 +1475,7 @@ pub fn nika_builtin::live::LiveInspect::records(&self) -> serde_json::value::Val
 pub fn nika_builtin::live::LiveInspect::threads(&self) -> serde_json::value::Value
 pub fn nika_builtin::is_proc_device(dev: u64) -> bool
 pub fn nika_builtin::is_process_environment(path: &std::path::Path) -> bool
+pub fn nika_builtin::reach_holds(reach: &[alloc::string::String], path: &str) -> core::option::Option<bool>
 pub fn nika_builtin::tool_defs() -> alloc::vec::Vec<nika_kernel_ai::provider::ToolDef>
 pub fn nika_builtin::tools_json() -> serde_json::value::Value
 pub type nika_builtin::BuiltinOutcome = core::result::Result<nika_builtin::BuiltinValue, nika_builtin::BuiltinFailure>

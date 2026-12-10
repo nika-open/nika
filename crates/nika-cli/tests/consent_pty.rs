@@ -7,7 +7,7 @@
 #![allow(clippy::disallowed_types)]
 
 //! A standing consent end to end, on the real binary and a real pseudo-terminal: a run whose
-//! gate a person answers yes at the terminal, a grant the person keeps by typing `keep`, the
+//! gate a person answers yes at the terminal, a grant the person keeps by typing `w`, the
 //! record listed, a second grant on the same gate replacing the first, and a revocation.
 //! Everything lives in a scratch folder: its own HOME, its own run key in files, no keychain,
 //! no agent-host marker.
@@ -60,6 +60,7 @@ fn a_standing_consent_is_kept_listed_replaced_and_revoked() {
         "by tester",
         "sends out",
         "expires 20",
+        "agents: no",
         "· live",
     ] {
         assert!(line.contains(part), "{part:?} in {line}");
@@ -140,6 +141,28 @@ fn a_kept_yes_lets_later_runs_of_the_unchanged_workflow_through() {
     let revoked = scratch.command(&["consent", "revoke", &id]).status();
     assert!(revoked.expect("revoke").success());
     assert_eq!(unattended(&scratch, &[], None).0, PAUSED, "revoked");
+}
+
+/// The question a completed run asks at its end keeps the yes typed at its gate, as the grant
+/// command does: a later run with nobody at the terminal passes on it.
+#[test]
+fn a_yes_kept_at_the_end_of_the_run_lets_later_runs_through() {
+    let scratch = ship();
+    let (_, said) = scratch.run_choosing("w");
+    let kept = said
+        .split("kept · record ")
+        .nth(1)
+        .expect("kept at the end of the run");
+    let id: String = kept.chars().take_while(char::is_ascii_hexdigit).collect();
+    assert_eq!(id.len(), 64, "{said}");
+    let listed = list(&scratch);
+    assert!(
+        listed.contains(&id) && listed.contains("agents: no"),
+        "{listed}"
+    );
+    let (code, journal) = unattended(&scratch, &[], None);
+    assert_eq!(code, Some(0), "{journal}");
+    assert!(journal.contains(&id), "the journal names the record");
 }
 
 /// Everything a finished command said, on either stream.

@@ -800,11 +800,10 @@ frame, as a draw's do. A local or unpriced call an `agent:` loop makes
 leaves the task's spend unpriced, its frame naming `cost_unpriced`
 (`missing_catalog_price` before `local_tool`); an `agent:` frame carries
 none of the three markers.
-*(Measured residual, 2026-12-03 · `nika 0.126.1` — the reference engine
-gives no MCP call a reading: it prices none and names no local tool. It
-counts the top-level `cost_usd` of any tool's output as spend, an MCP
-tool's or a data builtin's alike, in an `invoke:` task and in an `agent:`
-loop, and it admits an `unpriced` MCP call under `--max-cost-usd`. The
+*(Residual, 2026-12-09 · `nika 0.127.0` — the reference engine ships no
+MCP price, so no call reads priced or declared free. It admits an
+`unpriced` MCP call under a cost cap, counts it outside the total, and
+names it before the run starts when its server is granted a network. The
 law is the target.)*
 
 ### Fields

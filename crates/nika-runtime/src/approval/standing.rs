@@ -57,6 +57,8 @@ pub enum StandingAdmission {
         inventory: String,
         /// The workflow, by its path from the root the world was taken at.
         workflow: String,
+        /// The names of the environment values a record that admits agents would bind.
+        env: Vec<String>,
     },
     /// Why it could not be.
     Unavailable(String),
@@ -74,7 +76,18 @@ impl StandingAdmission {
             world: world.into(),
             inventory: inventory.into(),
             workflow: workflow.into(),
+            env: Vec::new(),
         }
+    }
+
+    /// With the names of the environment values a record that admits agents would bind
+    /// (spec 10, standing consent (b)), written `standing_env`, comma-joined.
+    #[must_use]
+    pub fn with_env(mut self, names: Vec<String>) -> Self {
+        if let Self::Bound { env, .. } = &mut self {
+            *env = names;
+        }
+        self
     }
 
     /// A world that could not be established, and why.
@@ -91,12 +104,18 @@ impl StandingAdmission {
                 world,
                 inventory,
                 workflow,
-                ..
-            } => vec![
-                ("standing_world", crate::s(world)),
-                ("standing_inventory", crate::s(inventory)),
-                ("standing_workflow", crate::s(workflow)),
-            ],
+                env,
+            } => {
+                let mut fields = vec![
+                    ("standing_world", crate::s(world)),
+                    ("standing_inventory", crate::s(inventory)),
+                    ("standing_workflow", crate::s(workflow)),
+                ];
+                if !env.is_empty() {
+                    fields.push(("standing_env", crate::s(&env.join(","))));
+                }
+                fields
+            }
             Self::Unavailable(why) => vec![("standing_unavailable", crate::s(why))],
         }
     }
@@ -115,6 +134,11 @@ pub struct StandingHit {
     /// The effect level the record lets through (`reads_only` · `writes_inside` ·
     /// `writes_outside` · `sends_out` · `launches_programs`).
     pub effect_level: String,
+    /// Who started the run (`operator` · `agent` · `beat`, spec 10 (k)).
+    pub started_by: String,
+    /// For a record that admits agents, the runs counted in the window, this one included where
+    /// it counts, and the record's number of runs (spec 10 (l)).
+    pub runs: Option<(u32, u32)>,
 }
 
 impl StandingHit {
@@ -131,7 +155,23 @@ impl StandingHit {
             world_hash: world_hash.into(),
             expires_in_seconds,
             effect_level: effect_level.into(),
+            started_by: "operator".to_owned(),
+            runs: None,
         }
+    }
+
+    /// Started by `who` (`operator` · `agent` · `beat`).
+    #[must_use]
+    pub fn with_started_by(mut self, who: &str) -> Self {
+        who.clone_into(&mut self.started_by);
+        self
+    }
+
+    /// With `used` runs counted of the record's `limit`.
+    #[must_use]
+    pub fn with_runs(mut self, used: u32, limit: u32) -> Self {
+        self.runs = Some((used, limit));
+        self
     }
 }
 

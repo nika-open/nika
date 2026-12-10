@@ -18,14 +18,18 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use nika_builtin::{Inventory, InventoryBounds, InventoryRefused, LeftOut, StandingWorld};
+use nika_cli_host::agent_host::Starter;
 use nika_cli_host::lane::RunDoor;
-use nika_dap::consent::{self, Standing, StandingRecord, StandingStores, WorldParts};
+use nika_dap::consent::{
+    self, Count, EffectLevel, Standing, StandingRecord, StandingStores, WorldParts,
+};
 use nika_dap::journal::{JournalHealth, JournalWatch};
 use nika_runtime::approval::standing::{
-    StandingAdmission, StandingConsent, StandingLookup, StandingQuery, has_standing_gate,
+    StandingAdmission, StandingConsent, StandingHit, StandingLookup, StandingQuery,
+    has_standing_gate,
 };
 use nika_runtime::guard_ledger::GuardHome;
 use nika_schema::raw::{RawAction, RawWorkflow};
@@ -59,6 +63,8 @@ pub(super) struct Leg<'a> {
     pub(super) withheld: &'a [nika_builtin::WithheldFile],
     /// The project files the run's connections were read from.
     pub(super) projects: &'a [PathBuf],
+    /// The names of the environment values a record that admits agents binds (spec 10 (b)).
+    pub(super) env_names: &'a [String],
 }
 
 /// The records a fresh run may pass its gates on, and what they hold it to.
@@ -123,18 +129,114 @@ impl Bound {
     }
 }
 
-/// Say, after a completed run, the command that keeps each yes typed at its gates: only where
-/// the run took its world, so that a record could be granted from it. It keeps nothing.
-pub(super) fn say_how_to_keep(witness: Option<&Witness>, trace: Option<&Path>, typed: &[String]) {
+/// Who started a run and what this machine confines: what lets a record through it (spec 10,
+/// standing consent (k) and (l)).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Door {
+    /// Who started the run; `Neither` is let through by no record.
+    starter: Starter,
+    /// Whether this machine confines every program a run launches to the declared folders.
+    confined: bool,
+    /// Whether the run speaks on the human surfaces: a full count says so there.
+    say: bool,
+}
+
+impl Door {
+    pub(super) fn new(starter: Starter, confined: bool, say: bool) -> Self {
+        Self {
+            starter,
+            confined,
+            say,
+        }
+    }
+
+    /// Whether `record` may let this run through, the run binding the environment `names`
+    /// whose keyed digest in this process `digest` takes: a record that admits no agents never
+    /// lets an agent's run through; one that does binds the environment, and lets an agent's run
+    /// that launches programs through only where this machine confines them, checked at each run.
+    fn admits(
+        self,
+        record: &StandingRecord,
+        names: &[String],
+        digest: impl Fn(&[String]) -> String,
+    ) -> bool {
+        let agent = self.starter == Starter::Agent;
+        let Some(agents) = &record.agents else {
+            return !agent;
+        };
+        let launches = record.effect_level >= EffectLevel::LaunchesPrograms;
+        agents.env == names
+            && digest(&agents.env) == agents.env_digest
+            && !(agent && launches && !self.confined)
+    }
+}
+
+/// The count of the runs a record that admits agents lets through, as one run reads and enters it
+/// (spec 10, standing consent (l)): a beat is never counted, a run counts once per record, at
+/// the first gate that would pass on it, before it passes.
+struct Counter {
+    door: Door,
+    /// The run's reads: a gate passes on a record only where they still agree with it.
+    world: StandingWorld,
+    /// The records this run entered the count of.
+    entered: Mutex<BTreeSet<String>>,
+}
+
+impl Counter {
+    /// The hit `hit` of the record `id`, as the count lets it through at `now_ms`, or `None`
+    /// where the gate asks: the count is full, cannot be read or written, or the run's reads no
+    /// longer agree with the record.
+    fn answer(
+        &self,
+        stores: &StandingStores,
+        (id, record): (&str, &StandingRecord),
+        now_ms: u64,
+        hit: StandingHit,
+    ) -> Option<StandingHit> {
+        let hit = hit.with_started_by(self.door.starter.as_str());
+        let Some(limit) = record.agent_runs() else {
+            return Some(hit);
+        };
+        let mut entered = self.entered.lock().ok()?;
+        if self.door.starter == Starter::Beat || entered.contains(id) {
+            let used = stores.counted(id, now_ms).ok()?;
+            return Some(hit.with_runs(used, limit));
+        }
+        match stores
+            .enter_count(id, limit, now_ms, || self.world.try_pass())
+            .ok()?
+        {
+            Count::Entered(used) => {
+                entered.insert(id.to_owned());
+                Some(hit.with_runs(used, limit))
+            }
+            Count::Full(used) => {
+                if self.door.say {
+                    eprintln!(
+                        "standing consent: gate `{}` asks you again: {used} of {limit} runs in the last 24 hours passed on the yes you kept",
+                        record.step
+                    );
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Ask, after a completed run, whether to keep each yes a person typed at its gates: only where
+/// the run took its world, so that a record could be granted from it. The question is the card
+/// `nika consent grant` shows, with its defaults, and is asked only where that command would ask
+/// it: a person at this terminal, no agent host declared.
+pub(super) fn offer_to_keep(witness: Option<&Witness>, trace: Option<&Path>, typed: &[String]) {
     let bound = witness.is_some_and(|witness| witness.world.is_some());
     let Some(trace) = trace.filter(|_| bound) else {
         return;
     };
     for gate in typed {
-        eprintln!(
-            "to keep this yes for later runs of the unchanged workflow: nika consent grant --from '{}' --gate {gate}",
-            trace.display()
-        );
+        if let Some(said) = crate::verbs::consent::keep_after_the_run(trace, gate) {
+            eprintln!("{said}");
+        }
     }
 }
 
@@ -143,9 +245,9 @@ pub(super) fn say_how_to_keep(witness: Option<&Witness>, trace: Option<&Path>, t
 /// leave out different state files (one run is held to one world). Where the engine cannot
 /// tell, none applies and the gates ask. Nothing is made, and nothing is walked unless a live
 /// record names this workflow.
-pub(super) fn held(leg: &Leg<'_>, operator: &str) -> Option<Held> {
+pub(super) fn held(leg: &Leg<'_>, operator: &str, door: Door) -> Option<Held> {
     let reach = standing_reach(leg)?;
-    if calls_a_child(leg.wf) {
+    if calls_a_child(leg.wf) || door.starter == Starter::Neither {
         return None;
     }
     let workflow = consent::workflow_path(leg.root, Path::new(leg.file)).ok()?;
@@ -159,8 +261,11 @@ pub(super) fn held(leg: &Leg<'_>, operator: &str) -> Option<Held> {
     if mine.is_empty() || !stores.clock_holds(now).ok()? {
         return None;
     }
+    let digest = |names: &[String]| super::standing_env::digest(&key, names);
     let mut live: Vec<(String, StandingRecord)> = (mine.into_iter())
-        .filter(|(_, _, standing)| *standing == Standing::Live)
+        .filter(|(_, record, standing)| {
+            *standing == Standing::Live && door.admits(record, leg.env_names, digest)
+        })
         .map(|(id, record, _)| (id, record))
         .collect();
     if live.is_empty() {
@@ -187,9 +292,14 @@ pub(super) fn held(leg: &Leg<'_>, operator: &str) -> Option<Held> {
     let world = StandingWorld::enforce(bound.root.clone(), &bound.reach, files, state).ok()?;
     let journal = Arc::new(JournalHealth::default());
     let named = (workflow, operator.to_owned());
+    let counter = Counter {
+        door,
+        world: world.clone(),
+        entered: Mutex::default(),
+    };
     Some(Held {
         world,
-        lookup: lookup(stores, named, live, bound, Arc::clone(&journal)),
+        lookup: lookup(stores, named, live, (bound, counter), Arc::clone(&journal)),
         ceiling_usd,
         gates,
         journal,
@@ -199,12 +309,12 @@ pub(super) fn held(leg: &Leg<'_>, operator: &str) -> Option<Held> {
 /// What a gate of the run asks. At each gate the clock, the stores and the world are read
 /// again: a revocation or an expiry holds from the next gate, a file that changed since the
 /// start leaves the gate to a person, and only a record the run was admitted with answers,
-/// while the journal holds.
+/// while the journal holds and its count lets the run through.
 fn lookup(
     stores: StandingStores,
     (workflow, operator): (String, String),
     admitted: Vec<(String, StandingRecord)>,
-    bound: Bound,
+    (bound, counter): (Bound, Counter),
     journal: Arc<JournalHealth>,
 ) -> StandingLookup {
     Arc::new(move |gate: &StandingQuery| {
@@ -222,14 +332,18 @@ fn lookup(
         let (id, record) = stores.applying(shown, &operator, now).ok()??;
         let known = (admitted.iter()).any(|(held, at)| *held == id && *at == record);
         let unchanged = record.world_hash == bound.hash(&inventory, &record.state_paths);
-        (known && unchanged).then(|| consent::hit(&id, &record, now))
+        if !(known && unchanged) {
+            return None;
+        }
+        let hit = consent::hit(&id, &record, now);
+        counter.answer(&stores, (&id, &record), now, hit)
     })
 }
 
 /// The read reach of a leg a record could stand for, or `None` for another one: another door,
 /// no journal, no `permits:` block, or no gate a record could stand for.
 fn standing_reach(leg: &Leg<'_>) -> Option<Vec<String>> {
-    if !matches!(leg.door, RunDoor::Cli | RunDoor::Arm) || !leg.journaled {
+    if !matches!(leg.door, RunDoor::Cli | RunDoor::Arm | RunDoor::ArmChosen) || !leg.journaled {
         return None;
     }
     let permits = leg.wf.permits.as_ref()?;
@@ -242,10 +356,20 @@ fn standing_reach(leg: &Leg<'_>) -> Option<Vec<String>> {
 pub(super) fn witness(leg: &Leg<'_>) -> Option<Witness> {
     let reach = standing_reach(leg)?;
     Some(match world_of(leg, &reach) {
-        Ok((world, static_digest, sidecar, workflow)) => Witness {
-            world: Some(world),
-            admission: StandingAdmission::bound(static_digest, sidecar, workflow),
-        },
+        Ok((world, static_digest, sidecar, workflow)) => {
+            let admission = StandingAdmission::bound(static_digest, sidecar, workflow);
+            // Names that cannot be written comma-joined are not written: no grant reads them,
+            // so no record opens to agents.
+            let named = super::standing_env::writable(leg.env_names);
+            Witness {
+                world: Some(world),
+                admission: if named {
+                    admission.with_env(leg.env_names.to_vec())
+                } else {
+                    admission
+                },
+            }
+        }
         Err(why) => Witness {
             world: None,
             admission: StandingAdmission::unavailable(why),
@@ -331,6 +455,10 @@ fn parts_of(leg: &Leg<'_>) -> Result<WorldParts, &'static str> {
     for (name, url) in nika_runtime::compose::media_endpoints() {
         parts = parts.with_model(name, "media", url.unwrap_or_default());
     }
+    // A seat the plan pins serves a task that names no model: moving onto or off it is a change.
+    if let Some(seat) = &leg.plan.seat {
+        parts = parts.with_model("\0seat".to_owned(), format!("seat:{seat}"), String::new());
+    }
     Ok(parts.with_project_file(project_files(leg)?))
 }
 
@@ -388,419 +516,4 @@ fn calls_a_child(wf: &RawWorkflow) -> bool {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod tests {
-    use super::*;
-
-    const GATED: &str = "nika: g\npermits: { fs: { read: [\"./data/**\"] }, tools: [\"nika:prompt\"] }\ntasks:\n  ask:\n    invoke:\n      tool: \"nika:prompt\"\n      args: { mode: \"confirm\", message: \"go?\" }\n";
-    const UNGATED: &str = "nika: u\npermits: { fs: { read: [\"./data/**\"] }, exec: [\"echo\"] }\ntasks:\n  t:\n    exec: { command: [\"echo\", \"x\"] }\n";
-
-    fn parsed(yaml: &str) -> RawWorkflow {
-        nika_schema::parse(
-            yaml,
-            nika_schema::FileId::new(0),
-            nika_schema::ParseMode::Strict,
-        )
-        .expect("fixture parses")
-    }
-
-    /// A home, a project with one file in its reach, and a traces folder, under the temp dir.
-    fn scratch(name: &str) -> std::path::PathBuf {
-        let base = std::env::temp_dir().join(format!("nika-door-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(base.join("project/data")).unwrap();
-        std::fs::create_dir_all(base.join("home")).unwrap();
-        let base = base.canonicalize().unwrap();
-        std::fs::write(base.join("project/data/notes.txt"), b"alpha\n").unwrap();
-        base
-    }
-
-    fn witness_of(
-        base: &Path,
-        wf: &RawWorkflow,
-        door: RunDoor,
-        journaled: bool,
-    ) -> Option<Witness> {
-        witness_at(base, wf, (door, journaled), "sub/wf.nika")
-    }
-
-    fn witness_at(
-        base: &Path,
-        wf: &RawWorkflow,
-        (door, journaled): (RunDoor, bool),
-        file: &str,
-    ) -> Option<Witness> {
-        let inputs = BTreeMap::new();
-        let plan = nika_providers::ExecutionAccessPlan::default();
-        let root = base.join("project");
-        let traces = base.join("traces");
-        let leg = Leg {
-            door,
-            journaled,
-            wf,
-            snapshot: "snapshot-digest",
-            root: &root,
-            file,
-            home: GuardHome::at(&base.join("home")),
-            traces: &traces,
-            inputs: &inputs,
-            plan: &plan,
-            withheld: &[],
-            projects: &[],
-        };
-        witness(&leg)
-    }
-
-    /// A `nika run` leg of a gated workflow takes its world: a static digest, a sidecar under
-    /// the traces folder the opening frame names, the standing key, and witnessed reads.
-    #[test]
-    fn a_gated_run_leg_takes_its_world() {
-        let base = scratch("gated");
-        let wf = parsed(GATED);
-        let witness = witness_of(&base, &wf, RunDoor::Cli, true).expect("a grantable leg");
-        let StandingAdmission::Bound {
-            world,
-            inventory,
-            workflow,
-            ..
-        } = &witness.admission
-        else {
-            panic!("a world established: {:?}", witness.admission);
-        };
-        assert_eq!(world.len(), 64);
-        assert_eq!(
-            workflow, "sub/wf.nika",
-            "its path from the root, as the run was given it"
-        );
-        let held = consent::sidecar::read_inventory(&base.join("traces"), inventory).unwrap();
-        let files: Vec<String> = held.files().map(|(path, _, _)| path.to_owned()).collect();
-        assert_eq!(files, ["data/notes.txt"]);
-        let plain = Inventory::walk(
-            &base.join("project"),
-            &["./data/**".to_owned()],
-            LeftOut::default(),
-            InventoryBounds::default(),
-        )
-        .unwrap();
-        assert_ne!(
-            held.files().next().map(|(_, _, sum)| sum),
-            plain.files().next().map(|(_, _, sum)| sum),
-            "the sidecar holds keyed checksums, never the plain ones"
-        );
-        assert!(witness.world.is_some_and(|reads| reads.reads_matched()));
-        let again = witness_of(&base, &wf, RunDoor::Arm, true).expect("an armed leg too");
-        assert_eq!(
-            again.admission, witness.admission,
-            "one world, one digest, one sidecar"
-        );
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    /// Another door, no journal, no gate a record could stand for, no `permits:` block: the
-    /// leg walks nothing, makes no key and writes no sidecar.
-    #[test]
-    fn a_leg_no_record_could_be_granted_from_walks_nothing() {
-        let base = scratch("none");
-        let gated = parsed(GATED);
-        assert!(witness_of(&base, &gated, RunDoor::Try, true).is_none());
-        assert!(witness_of(&base, &gated, RunDoor::Session, true).is_none());
-        assert!(witness_of(&base, &gated, RunDoor::Embedded, true).is_none());
-        assert!(
-            witness_of(&base, &gated, RunDoor::Cli, false).is_none(),
-            "no journal"
-        );
-        assert!(
-            witness_of(&base, &parsed(UNGATED), RunDoor::Cli, true).is_none(),
-            "no gate"
-        );
-        let ungoverned = "nika: b\ntasks:\n  ask:\n    invoke:\n      tool: \"nika:prompt\"\n      args: { mode: \"confirm\", message: \"go?\" }\n";
-        assert!(
-            witness_of(&base, &parsed(ungoverned), RunDoor::Cli, true).is_none(),
-            "no permits"
-        );
-        assert!(
-            !base.join("standing-inventory").exists(),
-            "no sidecar written"
-        );
-        let home: Vec<_> = std::fs::read_dir(base.join("home")).unwrap().collect();
-        assert!(home.is_empty(), "no guard folder, no key");
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    /// The leg [`witness_of`] judges, handed to `judge`.
-    fn held_at(base: &Path, yaml: &str, door: RunDoor) -> Option<Held> {
-        let wf = parsed(yaml);
-        let (inputs, plan) = (
-            BTreeMap::new(),
-            nika_providers::ExecutionAccessPlan::default(),
-        );
-        let (root, traces) = (base.join("project"), base.join("traces"));
-        held(
-            &Leg {
-                door,
-                journaled: true,
-                wf: &wf,
-                snapshot: "snapshot-digest",
-                root: &root,
-                file: "sub/wf.nika",
-                home: GuardHome::at(&base.join("home")),
-                traces: &traces,
-                inputs: &inputs,
-                plan: &plan,
-                withheld: &[],
-                projects: &[],
-            },
-            "alice",
-        )
-    }
-
-    /// Keep a record of the world the project holds now for the gate `step`, leaving out
-    /// `state`, capped at `ceiling`; its digest.
-    fn kept(base: &Path, step: &str, state: &[&str], ceiling: f64) -> String {
-        let now = crate::verbs::consent::now_ms();
-        kept_at(
-            base,
-            (step, state, ceiling),
-            (now, consent::Expiry::Default),
-        )
-    }
-
-    /// [`kept`], granted at another time with another expiry.
-    fn kept_at(
-        base: &Path,
-        (step, state, ceiling): (&str, &[&str], f64),
-        (granted, expiry): (u64, consent::Expiry),
-    ) -> String {
-        let witness = witness_of(base, &parsed(GATED), RunDoor::Cli, true).unwrap();
-        let StandingAdmission::Bound {
-            world, inventory, ..
-        } = &witness.admission
-        else {
-            panic!("a world: {:?}", witness.admission);
-        };
-        let keyed = consent::sidecar::read_inventory(&base.join("traces"), inventory).unwrap();
-        let state: Vec<String> = state.iter().map(|&path| path.to_owned()).collect();
-        let stores = stores(base);
-        let key = stores.existing_key().unwrap().unwrap();
-        let bound = consent::bound_world(&key, world, &keyed, &state);
-        let gate = ("sub/wf.nika".to_owned(), step.to_owned());
-        let record = consent::Grant::new("alice", gate, "shown", bound)
-            .with_state_paths(state)
-            .with_effect_level(Some(consent::EffectLevel::SendsOut))
-            .with_ceiling(Some(ceiling))
-            .record(granted, expiry)
-            .unwrap();
-        stores.grant(record).unwrap()
-    }
-
-    fn stores(base: &Path) -> StandingStores {
-        let home = GuardHome::at(&base.join("home")).unwrap();
-        StandingStores::existing(&base.join("project"), &home)
-            .unwrap()
-            .unwrap()
-    }
-
-    /// A fresh run of the world a record binds is held to it, under the lowest ceiling, its
-    /// state files left out; its gate passes on the record until the record is revoked, and
-    /// only where it shows what the record's gate showed.
-    #[test]
-    fn a_run_of_the_bound_world_is_held_to_its_records() {
-        let base = scratch("held");
-        std::fs::write(base.join("project/data/state.json"), b"1").unwrap();
-        assert!(held_at(&base, GATED, RunDoor::Cli).is_none(), "no record");
-        let id = kept(&base, "ask", &["data/state.json"], 2.0);
-        kept(&base, "later", &["data/state.json"], 0.5);
-        std::fs::write(base.join("project/data/state.json"), b"2").unwrap();
-        let held = held_at(&base, GATED, RunDoor::Arm).expect("held");
-        assert!(held.world.holds_a_record());
-        assert!((held.ceiling_usd - 0.5).abs() < f64::EPSILON);
-        assert_eq!(held.gates.len(), 2);
-        let ask = |shown: &str| (held.lookup)(&StandingQuery::new("ask", shown));
-        assert!(ask("shown").is_none(), "its journal is not open yet");
-        let watch = held.journal_watch(&CancelCtx::new());
-        let mut journal =
-            nika_dap::journal::TraceFileSink::new(base.join("run")).watched(Some(watch));
-        nika_runtime::EventSink::emit(
-            &mut journal,
-            nika_event::Event::new(
-                nika_types::id::EventId::new(uuid::Uuid::nil()),
-                nika_types::timestamp::Timestamp::from_unix_ms(1),
-                nika_event::EventKind::WorkflowStarted,
-            ),
-        );
-        assert_eq!(ask("shown").map(|hit| hit.record), Some(id.clone()));
-        assert!(ask("another question").is_none());
-        let notes = base.join("project/data/notes.txt");
-        std::fs::write(&notes, b"beta\n").unwrap();
-        assert!(ask("shown").is_none(), "a file changed since the start");
-        std::fs::write(&notes, b"alpha\n").unwrap();
-        assert!(ask("shown").is_some(), "as it was");
-        let replaced = kept(&base, "ask", &["data/state.json"], 1.0);
-        assert_ne!(replaced, id);
-        assert!(
-            ask("shown").is_none(),
-            "a record kept after the start never answers this run"
-        );
-        assert!(stores(&base).revoke(&replaced).unwrap());
-        let after = held_at(&base, GATED, RunDoor::Cli).expect("the other gate's record");
-        assert_eq!(after.gates.len(), 1);
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    /// A run that finds its record expired keeps the time it read: a clock set back before the
-    /// expiry is not believed, so the record does not come back.
-    #[test]
-    fn an_expired_record_stays_expired_when_the_clock_goes_back() {
-        const DAY_MS: u64 = 24 * 3_600_000;
-        let base = scratch("expired");
-        let granted = crate::verbs::consent::now_ms() - 40 * DAY_MS;
-        let life = consent::Expiry::In(30 * DAY_MS);
-        kept_at(&base, ("ask", &[], 1.0), (granted, life));
-        assert!(held_at(&base, GATED, RunDoor::Cli).is_none(), "expired");
-        let set_back = granted + 15 * DAY_MS;
-        let stores = stores(&base);
-        assert_eq!(stores.list(set_back).unwrap()[0].2, Standing::Live);
-        assert!(
-            !stores.clock_holds(set_back).unwrap(),
-            "the run above read a later time"
-        );
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    /// A project file that changes, appears or goes away changes the world; one that is there
-    /// and cannot be read binds none.
-    #[test]
-    fn the_project_files_are_part_of_the_world() {
-        let base = scratch("projects");
-        let wf = parsed(GATED);
-        let (root, traces) = (base.join("project"), base.join("traces"));
-        let files = [base.join("nika.yaml"), root.join(".nika/mcp_pins.json")];
-        std::fs::create_dir_all(root.join(".nika")).unwrap();
-        let (inputs, plan) = (
-            BTreeMap::new(),
-            nika_providers::ExecutionAccessPlan::default(),
-        );
-        let digest = || {
-            let leg = Leg {
-                door: RunDoor::Cli,
-                journaled: true,
-                wf: &wf,
-                snapshot: "snapshot-digest",
-                root: &root,
-                file: "sub/wf.nika",
-                home: None,
-                traces: &traces,
-                inputs: &inputs,
-                plan: &plan,
-                withheld: &[],
-                projects: &files,
-            };
-            parts_of(&leg).map(|parts| parts.static_digest(&[7; 32]))
-        };
-        let absent = digest().expect("absent files bind as absent");
-        std::fs::write(&files[0], b"").unwrap();
-        let empty = digest().unwrap();
-        assert_ne!(empty, absent, "an empty file is not an absent one");
-        std::fs::write(&files[0], b"nika: p\n").unwrap();
-        let written = digest().unwrap();
-        assert_ne!(written, empty);
-        std::fs::write(&files[1], b"{}").unwrap();
-        assert_ne!(digest().unwrap(), written);
-        std::fs::remove_file(&files[1]).unwrap();
-        assert_eq!(digest().unwrap(), written, "as it was");
-        std::fs::create_dir(&files[1]).unwrap();
-        assert_eq!(digest(), Err("unreadable"), "there, and not a file");
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    /// A model known only while the run runs binds no world, wherever it is written.
-    #[test]
-    fn a_rendered_model_binds_no_world() {
-        let base = scratch("model");
-        let gate = "  ask:\n    invoke:\n      tool: \"nika:prompt\"\n      args: { mode: \"confirm\", message: \"go?\" }\n";
-        let head = "permits: { tools: [\"nika:prompt\", \"nika:image_generate\"] }\n";
-        for (name, yaml) in [
-            (
-                "envelope",
-                format!(
-                    "nika: m\nmodel: \"${{{{ inputs.m }}}}\"\ninputs:\n  m: {{ type: string, required: true }}\n{head}tasks:\n{gate}"
-                ),
-            ),
-            (
-                "task",
-                format!(
-                    "nika: m\ninputs:\n  m: {{ type: string, required: true }}\n{head}tasks:\n{gate}  t:\n    infer: {{ prompt: \"x\", model: \"${{{{ inputs.m }}}}\" }}\n"
-                ),
-            ),
-            (
-                "media",
-                format!(
-                    "nika: m\ninputs:\n  m: {{ type: string, required: true }}\n{head}tasks:\n{gate}  t:\n    invoke:\n      tool: \"nika:image_generate\"\n      args: {{ prompt: \"x\", model: \"${{{{ inputs.m }}}}\" }}\n"
-                ),
-            ),
-        ] {
-            let witness = witness_of(&base, &parsed(&yaml), RunDoor::Cli, true).expect(name);
-            assert_eq!(
-                witness.admission,
-                StandingAdmission::unavailable("model"),
-                "{name}"
-            );
-        }
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    /// Another world, another door, or two records that leave out different state files: none
-    /// applies.
-    #[test]
-    fn a_run_of_another_world_is_held_to_nothing() {
-        let base = scratch("unheld");
-        kept(&base, "ask", &[], 1.0);
-        assert!(held_at(&base, GATED, RunDoor::Cli).is_some());
-        for door in [RunDoor::Try, RunDoor::Session, RunDoor::Embedded] {
-            assert!(held_at(&base, GATED, door).is_none(), "{door:?}");
-        }
-        let notes = base.join("project/data/notes.txt");
-        std::fs::write(&notes, b"beta\n").unwrap();
-        assert!(held_at(&base, GATED, RunDoor::Cli).is_none(), "changed");
-        std::fs::write(&notes, b"alpha\n").unwrap();
-        let added = base.join("project/data/added.txt");
-        std::fs::write(&added, b"x").unwrap();
-        assert!(held_at(&base, GATED, RunDoor::Cli).is_none(), "added");
-        std::fs::remove_file(&added).unwrap();
-        assert!(held_at(&base, GATED, RunDoor::Cli).is_some(), "as it was");
-        kept(&base, "later", &["data/notes.txt"], 1.0);
-        assert!(
-            held_at(&base, GATED, RunDoor::Cli).is_none(),
-            "two state sets"
-        );
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    /// A workflow given from outside the root names no path a record could bind.
-    #[test]
-    fn a_workflow_outside_the_root_is_said_unavailable() {
-        let base = scratch("outside");
-        let witness = witness_at(&base, &parsed(GATED), (RunDoor::Cli, true), "../wf.nika")
-            .expect("grantable");
-        assert!(witness.world.is_none());
-        assert_eq!(
-            witness.admission,
-            StandingAdmission::unavailable("workflow_outside")
-        );
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    /// A reach over its bounds or a child workflow: the world is said unavailable, and no
-    /// witness holds the run.
-    #[test]
-    fn a_world_that_cannot_be_established_is_said_unavailable() {
-        let base = scratch("child");
-        let child = "nika: c\npermits: { fs: { read: [\"./data/**\"] }, tools: [\"nika:prompt\"] }\ntasks:\n  sub:\n    invoke: { workflow: \"./other.nika\" }\n  ask:\n    after: { sub: success }\n    invoke:\n      tool: \"nika:prompt\"\n      args: { mode: \"confirm\", message: \"go?\" }\n";
-        let witness = witness_of(&base, &parsed(child), RunDoor::Cli, true).expect("grantable");
-        assert!(witness.world.is_none());
-        assert!(matches!(
-            &witness.admission,
-            StandingAdmission::Unavailable(why) if why == "child_workflow"
-        ));
-        let _ = std::fs::remove_dir_all(&base);
-    }
-}
+mod tests;

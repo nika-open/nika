@@ -29,6 +29,7 @@ pub(crate) mod inputs;
 mod pictures;
 mod sink;
 mod standing_door;
+pub(crate) mod standing_env;
 
 pub use nika_dap::recover::{RecoveredTrace, recover_events};
 pub use sink::{FoldSink, RenderMode};
@@ -385,7 +386,7 @@ fn execute_and_ask(
         );
     }
     if verdict.code == exit::OK && mode != RenderMode::Quiet && max_cost_usd.is_some() {
-        standing_door::say_how_to_keep(world.standing.as_ref(), verdict.trace.as_deref(), &typed);
+        standing_door::offer_to_keep(world.standing.as_ref(), verdict.trace.as_deref(), &typed);
     }
     verdict
 }

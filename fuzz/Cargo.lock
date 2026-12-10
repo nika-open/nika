@@ -2758,6 +2758,7 @@ dependencies = [
  "nika-kernel",
  "nika-proof",
  "nika-providers",
+ "nika-runtime-guard",
  "nika-runtime-laws",
  "nika-sandbox-landlock",
  "nika-sandbox-seatbelt",
@@ -2774,6 +2775,28 @@ dependencies = [
  "serde_json",
  "serde_json_canonicalizer",
  "url",
+]
+
+[[package]]
+name = "nika-runtime-guard"
+version = "0.127.0"
+dependencies = [
+ "blake3",
+ "nika-builtin",
+ "nika-cap",
+ "nika-check",
+ "nika-dataflow",
+ "nika-event",
+ "nika-exec-runner",
+ "nika-fs",
+ "nika-kernel",
+ "nika-runtime-laws",
+ "nika-schema",
+ "nika-secret",
+ "nika-verb-invoke",
+ "nika-vocab",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

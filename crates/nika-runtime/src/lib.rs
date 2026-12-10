@@ -56,13 +56,33 @@ mod bags;
 pub mod child;
 pub mod compose;
 pub mod config;
-pub mod connections;
+/// The one discovery of a workflow's project connections (ADR-157) and the credential stores a
+/// run withholds, re-exported from the `nika-runtime-guard` member (ADR-160) so every
+/// `nika_runtime::connections::…` path holds. The seams only the run calls stay crate-private.
+pub mod connections {
+    pub use nika_runtime_guard::connections::{
+        ConnectionMap, WithheldStores, approve_connection, discover_for, discover_for_workflow,
+    };
+    pub(crate) use nika_runtime_guard::connections::{
+        call_connection, encoded_path, fetch_connections, mcp_connections,
+        refuse_engine_folder_write, refuse_jail_reach, refuse_mcp_beside_file,
+        refuse_store_secrets, refuse_unread_projects, resolve_credentials,
+        resolve_secrets_withholding,
+    };
+}
 pub mod cost_choice;
 mod dispatch;
 mod emit_items;
 mod emit_task;
-mod guard;
-pub mod guard_ledger;
+/// What a project's guarded files are approved or held as, kept outside the project, re-exported
+/// from the `nika-runtime-guard` member (ADR-160) so every `nika_runtime::guard_ledger::…` path
+/// holds. The run's hold and the check against it stay crate-private.
+pub mod guard_ledger {
+    pub use nika_runtime_guard::guard_ledger::{
+        GuardFolder, GuardHome, GuardLock, LedgerError, SealKind, SealRecord,
+    };
+    pub(crate) use nika_runtime_guard::guard_ledger::{held_refusal, hold};
+}
 pub(crate) mod harness_seat;
 mod ledger;
 #[cfg(test)]
@@ -135,6 +155,9 @@ use serde_json::Value;
 // path holds through these re-exports.
 pub(crate) use nika_runtime_laws::{contract, errors, integrity, origins, secret, stamp, witness};
 pub use nika_runtime_laws::{identity, sandbox_select};
+// ADR-160 · the run's tool connections and their guard ledger live in the unit's third member;
+// the guard has no public path, and the `connections` and `guard_ledger` modules above keep theirs.
+pub(crate) use nika_runtime_guard::guard;
 
 use bags::ValueBags;
 

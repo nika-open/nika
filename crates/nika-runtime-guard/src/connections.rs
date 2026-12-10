@@ -104,7 +104,8 @@ fn credential_name(name: &str) -> String {
 /// directory. A credential that does not resolve stays unbound, and the call that needs it fails
 /// before its request. The map is the run's credentials, apart from its secrets: the masker and
 /// the transport see both, a template only the secrets.
-pub(crate) fn resolve_credentials(
+#[must_use]
+pub fn resolve_credentials(
     resolver: &dyn nika_secret::WorkflowSecretResolver,
     map: &ConnectionMap,
     report: &nika_check::CheckReport,
@@ -161,7 +162,7 @@ pub fn approve_connection(map: &ConnectionMap, name: &str) -> Result<McpConnecti
             "the project declares no connection `{name}` with an `mcp` presentation"
         ));
     };
-    let resolver = crate::compose::EnvFileSecretResolver;
+    let resolver = crate::secret_resolver::EnvFileSecretResolver;
     let credentials: BTreeMap<String, Value> = resolve_one(&resolver, map, name)
         .map(|value| (name.to_owned(), value))
         .into_iter()
@@ -175,7 +176,11 @@ pub fn approve_connection(map: &ConnectionMap, name: &str) -> Result<McpConnecti
 /// echo policy. `Ok(None)` when the call names no connection this run can bind (the builtin then
 /// refuses it); `Err` naming the connection and its store, never a value, when its credential did
 /// not resolve.
-pub(crate) fn call_connection(
+///
+/// # Errors
+///
+/// The connection and its store, never a value, when its credential did not resolve.
+pub fn call_connection(
     map: &ConnectionMap,
     (task, tool, args): (Option<&str>, &str, &Value),
     (credentials, tasks): (&BTreeMap<String, Value>, &BTreeMap<String, String>),
@@ -234,7 +239,8 @@ fn bound_call(
 /// or why its credential did not resolve (that server's call then fails before any request,
 /// `NIKA-VAR-001`). Only the servers the report's bindings name; a server the check did not list
 /// gets no credential.
-pub(crate) fn mcp_connections(
+#[must_use]
+pub fn mcp_connections(
     map: &ConnectionMap,
     credentials: &BTreeMap<String, Value>,
     bindings: &[nika_check::ConnectionBinding],
@@ -265,7 +271,11 @@ pub(crate) fn mcp_connections(
 /// another request inside the API; the literal parts stay as written. A value that is `.` or
 /// `..` would move the path, which no encoding prevents (the URL parser reads `%2e` as `.`), and
 /// is refused. Any other call's arguments pass unchanged.
-pub(crate) fn encoded_path(
+///
+/// # Errors
+///
+/// Why the path cannot be sent: its text did not render, or a value it inserts is `.` or `..`.
+pub fn encoded_path(
     tool: &str,
     raw: Option<&Value>,
     mut args: Value,
@@ -532,7 +542,12 @@ impl WithheldStores {
 /// run with an `exec:` task whose jail would bind a credential file is refused before any
 /// spawn (`NIKA-AUTH-012`). The bound folder is judged at its canonical path (a `/tmp` grant
 /// binds `/private/tmp` on macOS) and in any letter case.
-pub(crate) fn refuse_jail_reach(
+///
+/// # Errors
+///
+/// `CredentialStoreReached` (`NIKA-AUTH-012`), naming the grant whose jail binds a credential
+/// file, a project file writable, or `/proc` while a connection reads the environment.
+pub fn refuse_jail_reach(
     wf: &nika_schema::raw::RawWorkflow,
     stores: &WithheldStores,
     root: &Path,
@@ -603,7 +618,12 @@ pub(crate) fn refuse_jail_reach(
 /// ([`crate::guard_ledger::GuardHome::engine_places`]): `~/.nika` itself, and the folder a link
 /// there names. A `~/.nika` whose places cannot be told (a link that leads through a further
 /// link) refuses every write grant. Without a home, nothing is judged.
-pub(crate) fn refuse_engine_folder_write(
+///
+/// # Errors
+///
+/// `CredentialStoreReached` (`NIKA-AUTH-012`), naming the write grant that reaches `~/.nika`, or
+/// the first write grant when the places of `~/.nika` cannot be told.
+pub fn refuse_engine_folder_write(
     wf: &nika_schema::raw::RawWorkflow,
     root: &Path,
     home: Option<&crate::guard_ledger::GuardHome>,
@@ -674,9 +694,8 @@ fn covers(bound: &str, file: &nika_builtin::WithheldFile) -> bool {
 /// bindings. A remote MCP server's binding stays out: the plane holds it, keyed by server
 /// ([`mcp_connections`]), and a task that fetches through one connection while it reaches a
 /// server bound to another keeps its fetch's.
-pub(crate) fn fetch_connections(
-    bindings: &[nika_check::ConnectionBinding],
-) -> BTreeMap<String, String> {
+#[must_use]
+pub fn fetch_connections(bindings: &[nika_check::ConnectionBinding]) -> BTreeMap<String, String> {
     (bindings.iter())
         .filter(|binding| binding.server.is_none())
         .map(|binding| (binding.task.clone(), binding.connection.clone()))
@@ -688,7 +707,12 @@ pub(crate) fn fetch_connections(
 /// refused before any server starts (`NIKA-AUTH-012`). A remote server runs in no local jail
 /// (ADR-158 §6): a server `remote` names as one (its registry entry's `url`) does not count. A
 /// server part that holds a glob (`mcp:*`) may reach a stdio server and still counts.
-pub(crate) fn refuse_mcp_beside_file(
+///
+/// # Errors
+///
+/// `CredentialStoreReached` (`NIKA-AUTH-012`), naming the task and the MCP server it would start
+/// beside a credential file.
+pub fn refuse_mcp_beside_file(
     wf: &nika_schema::raw::RawWorkflow,
     stores: &WithheldStores,
     remote: &dyn Fn(&str) -> bool,
@@ -714,7 +738,12 @@ pub(crate) fn refuse_mcp_beside_file(
 /// its handle (ADR-157): a store whose open landed on a credential file refuses the run
 /// (`NIKA-AUTH-012`) instead of staying unbound. Otherwise as `nika_secret::resolve_secrets`: a
 /// miss leaves the secret unbound, and its reference fails closed.
-pub(crate) fn resolve_secrets_withholding(
+///
+/// # Errors
+///
+/// `CredentialStoreReached` (`NIKA-AUTH-012`), naming the secret whose open landed on a
+/// credential file.
+pub fn resolve_secrets_withholding(
     resolver: &dyn nika_secret::WorkflowSecretResolver,
     declared: &[(
         nika_schema::Spanned<String>,
@@ -766,7 +795,12 @@ fn read_project_file(file: &Path) -> Result<Option<String>, String> {
 /// Refuse a run above which a project file exists but cannot be read or parsed (ADR-157): the
 /// stores it declares are unknown, and the union of withheld stores fails closed. The refusal names
 /// the file and why it was not read.
-pub(crate) fn refuse_unread_projects(stores: &WithheldStores) -> Result<(), crate::RuntimeError> {
+///
+/// # Errors
+///
+/// `CredentialStoreReached` (`NIKA-AUTH-012`), naming the first project file above the run that
+/// cannot be read, and why.
+pub fn refuse_unread_projects(stores: &WithheldStores) -> Result<(), crate::RuntimeError> {
     let Some((file, why)) = stores.unread.first() else {
         return Ok(());
     };
@@ -783,7 +817,12 @@ pub(crate) fn refuse_unread_projects(stores: &WithheldStores) -> Result<(), crat
 /// store: its env variable, or its credential file by FILE IDENTITY as the resolver will read it
 /// (a `..` spelling, a symlinked parent or another working directory reach the same file), or a
 /// process environment while a connection reads its credential from one (`NIKA-AUTH-012`).
-pub(crate) fn refuse_store_secrets(
+///
+/// # Errors
+///
+/// `CredentialStoreReached` (`NIKA-AUTH-012`), naming the declared secret that reads a
+/// connection's credential store.
+pub fn refuse_store_secrets(
     secrets: &[(
         nika_schema::Spanned<String>,
         nika_schema::Spanned<SecretRef>,

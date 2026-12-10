@@ -19,9 +19,12 @@ on:
     paths:
       - 'Cargo.toml'
       - 'crates/*/Cargo.toml'
+      - 'fuzz/Cargo.toml'
       - 'scripts/ci/check-layering.sh'
       - 'scripts/hygiene/check-layer-deps.sh'
       - 'scripts/hygiene/tests/layer-discipline.test.sh'
+      - 'scripts/ci/check-unit-members.sh'
+      - 'scripts/hygiene/tests/unit-members.test.sh'
       - '.github/workflows/layering.yml'
   workflow_dispatch:
 
@@ -52,3 +55,8 @@ jobs:
       # layer job never means "the scripts exit 0 for another reason".
       - name: The two gates are proven to go red
         run: bash scripts/hygiene/tests/layer-discipline.test.sh
+      # A member of the runtime unit is a dependency of the runtime alone.
+      - name: Runtime unit members
+        run: bash scripts/ci/check-unit-members.sh
+      - name: The member gate is proven to go red
+        run: bash scripts/hygiene/tests/unit-members.test.sh

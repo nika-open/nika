@@ -71,6 +71,7 @@ nika-providers
 nika-providers-access
 nika-registry-client
 nika-runtime
+nika-runtime-guard
 nika-runtime-laws
 nika-sandbox-landlock
 nika-sandbox-seatbelt

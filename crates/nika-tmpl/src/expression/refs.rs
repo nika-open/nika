@@ -47,6 +47,26 @@ pub fn task_output_paths(expr: &Expr) -> Vec<(String, Vec<String>)> {
     out
 }
 
+/// Every `tasks.<id>.error.<path…>` access chain with its full path after `error`: a bare
+/// `tasks.x.error` yields an empty path, `tasks.x.error.code` yields `["code"]`. A closed
+/// workflow (spec 10 §The state folder) reads no task's error but its `.error.code`, so a path
+/// other than exactly `["code"]` is a read of more. An index hop that is not a name is not a
+/// segment, so `tasks.x.error[0]` yields an empty path.
+#[must_use]
+pub fn task_error_paths(expr: &Expr) -> Vec<(String, Vec<String>)> {
+    let mut out = Vec::new();
+    walk_chains(expr, &mut |root, path| {
+        if root == "tasks"
+            && path.len() >= 2
+            && path[1] == "error"
+            && let Some(id) = path.first()
+        {
+            out.push((id.clone(), path[2..].to_vec()));
+        }
+    });
+    out
+}
+
 /// Every task referenced as a BARE envelope — `tasks.<id>` with no
 /// field hop at all. The envelope (status · timestamps · output) is
 /// legitimate plumbing in gates; bound into `outputs:` it is the
@@ -269,6 +289,38 @@ mod tests {
 
     fn out_paths(src: &str) -> Vec<(String, Vec<String>)> {
         task_output_paths(&parse_expression(src).expect("parse"))
+    }
+
+    fn error_paths(src: &str) -> Vec<(String, Vec<String>)> {
+        task_error_paths(&parse_expression(src).expect("parse"))
+    }
+
+    #[test]
+    fn task_error_paths_carry_every_segment_after_error() {
+        assert_eq!(error_paths("tasks.a.error.code"), vec![hop("a", &["code"])]);
+        assert_eq!(
+            error_paths("tasks.a.error.message"),
+            vec![hop("a", &["message"])]
+        );
+        assert_eq!(error_paths("tasks.a.error"), vec![hop("a", &[])]);
+        assert_eq!(
+            error_paths("tasks['a'].error['message']"),
+            vec![hop("a", &["message"])]
+        );
+        assert_eq!(error_paths("tasks.a.error[0]"), vec![hop("a", &[])]);
+        assert_eq!(
+            error_paths("tasks.a.error.code == 'X' && tasks.b.error.details.y"),
+            vec![hop("a", &["code"]), hop("b", &["details", "y"])]
+        );
+    }
+
+    #[test]
+    fn task_error_paths_ignore_every_other_shape() {
+        assert!(error_paths("tasks.a.output.error").is_empty());
+        assert!(error_paths("tasks.a.status").is_empty());
+        assert!(error_paths("tasks.a").is_empty());
+        assert!(error_paths("with.a.error.message").is_empty());
+        assert!(error_paths("42 > 0").is_empty());
     }
 
     fn alias_paths(src: &str) -> Vec<(String, Vec<String>)> {

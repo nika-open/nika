@@ -28,7 +28,7 @@ impl crate::task::RunResult {
             value,
             tokens: None,
             recovered_from: Some(original),
-            recover_identity: identity,
+            recover_identity: identity.map(String::into_boxed_str),
             warning: None,
             child,
             cost_usd,

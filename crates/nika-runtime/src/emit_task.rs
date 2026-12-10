@@ -202,18 +202,18 @@ pub(crate) fn push_resume_fields(
 ) {
     fields.push((resume::fields::DEF_HASH, s(&stamp.def_hash)));
     fields.push((resume::fields::INPUT_HASH, s(&stamp.input_hash)));
-    if stamp.output_kept {
+    if stamp.output_kept() {
         fields.push((resume::fields::OUTPUT, s(output)));
     }
     if let Some(hash) = &stamp.approval {
         fields.push((resume::fields::APPROVAL_SHOWN_HASH, s(hash)));
     }
-    if recovered && let Some(core) = &stamp.def_hash_core {
+    if recovered && let Some(core) = stamp.def_hash_core() {
         fields.push((resume::fields::DEF_HASH_CORE, s(core)));
     }
     if recovered
-        && stamp.output_kept
-        && let Some(identity) = &stamp.recover_identity
+        && stamp.output_kept()
+        && let Some(identity) = stamp.recover_identity()
     {
         fields.push((resume::fields::RECOVER_IDENTITY, s(identity)));
     }

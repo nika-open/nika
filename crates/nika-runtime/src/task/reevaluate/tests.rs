@@ -21,14 +21,7 @@ fn boom() -> TaskErrorRecord {
 }
 
 fn stamp(core: Option<&str>) -> ResumeStamp {
-    ResumeStamp {
-        def_hash: "d".repeat(64),
-        input_hash: "i".repeat(64),
-        approval: None,
-        def_hash_core: core.map(str::to_owned),
-        recover_identity: None,
-        output_kept: true,
-    }
+    ResumeStamp::new("d".repeat(64), "i".repeat(64), core.map(str::to_owned))
 }
 
 fn prior(output: Value, mark: PriorRecovery) -> PriorSuccess {
@@ -183,8 +176,8 @@ fn a_recovered_value_that_carries_a_secret_keeps_the_hashes_and_the_mark() {
         &ctx,
     )
     .expect("the hashes stay");
-    assert!(!kept.output_kept);
-    assert_eq!(kept.recover_identity, None);
+    assert!(!kept.output_kept());
+    assert_eq!(kept.recover_identity(), None);
     let again = SettleAs::Reevaluated(Box::new(Reevaluated {
         settled: Ok(leaking.clone()),
         identity: Some("a".repeat(64)),
@@ -194,12 +187,12 @@ fn a_recovered_value_that_carries_a_secret_keeps_the_hashes_and_the_mark() {
         awaits: None,
     }));
     let kept_again = super::super::filter_leaky_resume(stamped.clone(), &again, &ctx);
-    assert!(kept_again.is_some_and(|stamp| !stamp.output_kept));
+    assert!(kept_again.is_some_and(|stamp| !stamp.output_kept()));
 
     // A fan-out whose every row a recovery gave keeps it too.
     let every_row = ran(json!(["s3cr3t-value"]), true, true);
     let kept_rows = super::super::filter_leaky_resume(stamped.clone(), &every_row, &ctx);
-    assert!(kept_rows.is_some_and(|stamp| !stamp.output_kept));
+    assert!(kept_rows.is_some_and(|stamp| !stamp.output_kept()));
 
     for settle in [ran(leaking.clone(), false, false), ran(leaking, true, true)] {
         assert_eq!(
@@ -215,7 +208,7 @@ fn a_recovered_value_that_carries_a_secret_keeps_the_hashes_and_the_mark() {
     // The frame keeps the hashes and the core, never the value or the identity.
     let mut fields_of = Vec::new();
     let identified = kept.with_recover_identity(Some("a".repeat(64)));
-    assert_eq!(identified.recover_identity, None);
+    assert_eq!(identified.recover_identity(), None);
     crate::emit_task::push_resume_fields(&mut fields_of, &identified, "\"v\"", true);
     let keys: Vec<&str> = fields_of.iter().map(|(key, _)| *key).collect();
     assert_eq!(

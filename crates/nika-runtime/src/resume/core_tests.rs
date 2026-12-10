@@ -69,11 +69,11 @@ fn editing_only_recover_keeps_the_core() {
     let read = stamp_of(&workflow(&recovering(READ, "NIKA-EXEC-001")));
     let constant = stamp_of(&workflow(&recovering("\"fallback\"", "NIKA-EXEC-001")));
     let core = read
-        .def_hash_core
-        .clone()
-        .expect("a recovering task has a core");
+        .def_hash_core()
+        .expect("a recovering task has a core")
+        .to_owned();
     assert_eq!(core.len(), 64, "blake3 hex");
-    assert_eq!(constant.def_hash_core, Some(core.clone()));
+    assert_eq!(constant.def_hash_core(), Some(core.as_str()));
     assert_ne!(
         read.def_hash, constant.def_hash,
         "`def_hash` still covers the value of `recover:`"
@@ -86,9 +86,9 @@ fn editing_on_codes_changes_the_core() {
     let one = stamp_of(&workflow(&recovering(READ, "NIKA-EXEC-001")));
     let other = stamp_of(&workflow(&recovering(READ, "NIKA-EXEC-002")));
     let both = stamp_of(&workflow(&recovering(READ, "NIKA-EXEC-001, NIKA-EXEC-002")));
-    let core = one.def_hash_core.expect("a core");
-    assert_ne!(other.def_hash_core.expect("a core"), core);
-    assert_ne!(both.def_hash_core.expect("a core"), core);
+    let core = one.def_hash_core().expect("a core");
+    assert_ne!(other.def_hash_core().expect("a core"), core);
+    assert_ne!(both.def_hash_core().expect("a core"), core);
 }
 
 #[test]
@@ -96,9 +96,9 @@ fn removing_on_error_or_recover_leaves_no_core() {
     let recovered = stamp_of(&workflow(&recovering(READ, "NIKA-EXEC-001")));
     let bare = stamp_of(&workflow(""));
     let skipping = stamp_of(&workflow("    on_error: { skip: true }\n"));
-    assert!(recovered.def_hash_core.is_some());
-    assert_eq!(bare.def_hash_core, None, "no `on_error`: no core");
-    assert_eq!(skipping.def_hash_core, None, "a skip has no `recover:`");
+    assert!(recovered.def_hash_core().is_some());
+    assert_eq!(bare.def_hash_core(), None, "no `on_error`: no core");
+    assert_eq!(skipping.def_hash_core(), None, "a skip has no `recover:`");
     assert_ne!(bare.def_hash, recovered.def_hash);
 }
 
@@ -108,8 +108,8 @@ fn the_core_covers_the_rest_of_the_definition() {
     let edited = yaml.replace("[\"boom\"]", "[\"boom\", \"louder\"]");
     assert_ne!(yaml, edited);
     assert_ne!(
-        stamp_of(&yaml).def_hash_core,
-        stamp_of(&edited).def_hash_core,
+        stamp_of(&yaml).def_hash_core(),
+        stamp_of(&edited).def_hash_core(),
         "an edited action changes the core"
     );
 }
@@ -171,7 +171,7 @@ fn completed(record: &TaskRecord, stamp: &ResumeStamp) -> nika_event::Event {
 #[test]
 fn only_a_recovered_completion_carries_the_core() {
     let stamp = stamp_of(&workflow(&recovering(READ, "NIKA-EXEC-001")));
-    let core = stamp.def_hash_core.clone().expect("a core");
+    let core = stamp.def_hash_core().expect("a core").to_owned();
 
     let original = TaskErrorRecord::new("NIKA-EXEC-001", "boom", false);
     let mut recovered = TaskRecord::unran(TaskStatus::Success, TerminalCause::Recovered);

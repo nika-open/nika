@@ -307,35 +307,106 @@ pub(crate) struct ResumeStamp {
     pub input_hash: String,
     /// A gate's approval content hash (`approval_shown_hash` on the record).
     pub approval: Option<String>,
+    /// What only a recovery's frame journals, boxed so that the stamp every
+    /// settled task carries through its future keeps its three hashes'
+    /// width. `None` stands for no core hash, no identity and a journaled
+    /// value.
+    recovery: Option<Box<RecoveryStamp>>,
+}
+
+/// The part of a [`ResumeStamp`] only a recovery's frame journals.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RecoveryStamp {
     /// The definition hash without the value of `recover:`
     /// ([`fields::DEF_HASH_CORE`]): `Some` only when the task's `on_error`
     /// holds `recover:`. Only a recovered task's frame carries it.
-    pub def_hash_core: Option<String>,
+    def_hash_core: Option<String>,
     /// The identity of the value `recover:` gave ([`recover_identity`]),
     /// once the task settled recovered. Only a recovered task's frame
     /// carries it.
-    pub recover_identity: Option<String>,
+    recover_identity: Option<String>,
     /// Whether the frame journals the task's value ([`fields::OUTPUT`]).
     /// `false` for a recovered value that carries a secret: the frame keeps
     /// the hashes and the recovered mark, never that value or its identity.
-    pub output_kept: bool,
+    output_kept: bool,
+}
+
+impl RecoveryStamp {
+    /// The part a stamp holds when it holds none.
+    const PLAIN: Self = Self {
+        def_hash_core: None,
+        recover_identity: None,
+        output_kept: true,
+    };
 }
 
 impl ResumeStamp {
+    /// The stamp of a task keyed by `def_hash` and `input_hash`, with the
+    /// definition hash without the value of `recover:` where its `on_error`
+    /// holds `recover:`.
+    pub(crate) fn new(def_hash: String, input_hash: String, def_hash_core: Option<String>) -> Self {
+        let recovery = def_hash_core.map(|core| {
+            Box::new(RecoveryStamp {
+                def_hash_core: Some(core),
+                ..RecoveryStamp::PLAIN
+            })
+        });
+        Self {
+            def_hash,
+            input_hash,
+            approval: None,
+            recovery,
+        }
+    }
+
+    /// The definition hash without the value of `recover:`
+    /// ([`fields::DEF_HASH_CORE`]), where the task's `on_error` holds it.
+    pub(crate) fn def_hash_core(&self) -> Option<&str> {
+        self.recovery.as_ref()?.def_hash_core.as_deref()
+    }
+
+    /// The identity of the value `recover:` gave, once the task settled
+    /// recovered and its frame journals that value.
+    pub(crate) fn recover_identity(&self) -> Option<&str> {
+        self.recovery.as_ref()?.recover_identity.as_deref()
+    }
+
+    /// Whether the frame journals the task's value ([`fields::OUTPUT`]).
+    pub(crate) fn output_kept(&self) -> bool {
+        self.recovery
+            .as_ref()
+            .is_none_or(|recovery| recovery.output_kept)
+    }
+
     /// This stamp with `identity` as its recovery's identity; none where the
     /// frame does not journal the value.
     pub(crate) fn with_recover_identity(&self, identity: Option<String>) -> Self {
-        Self {
-            recover_identity: identity.filter(|_| self.output_kept),
-            ..self.clone()
-        }
+        let mut stamp = self.clone();
+        let identity = identity.filter(|_| self.output_kept());
+        stamp.recovery_mut().recover_identity = identity;
+        stamp.tidy()
     }
 
     /// This stamp for a recovered value that carries a secret: the hashes
     /// and the mark stay, the value and its identity are not journaled.
     pub(crate) fn without_output(mut self) -> Self {
-        self.output_kept = false;
-        self.recover_identity = None;
+        let recovery = self.recovery_mut();
+        recovery.output_kept = false;
+        recovery.recover_identity = None;
+        self
+    }
+
+    fn recovery_mut(&mut self) -> &mut RecoveryStamp {
+        self.recovery
+            .get_or_insert_with(|| Box::new(RecoveryStamp::PLAIN))
+    }
+
+    /// The stamp with no boxed part where that part holds nothing, so two
+    /// stamps that journal the same fields compare equal.
+    fn tidy(mut self) -> Self {
+        if self.recovery.as_deref() == Some(&RecoveryStamp::PLAIN) {
+            self.recovery = None;
+        }
         self
     }
 }
@@ -747,14 +818,11 @@ pub(crate) fn stamp(
     if ctx.leaks_secret(&key.input_jcs_text()?) {
         return None;
     }
-    Some(ResumeStamp {
-        def_hash: key.definition_hash()?,
-        input_hash: key.input_hash()?,
-        approval: None,
-        def_hash_core: core_digest(&key),
-        recover_identity: None,
-        output_kept: true,
-    })
+    Some(ResumeStamp::new(
+        key.definition_hash()?,
+        key.input_hash()?,
+        core_digest(&key),
+    ))
 }
 
 /// The stand-in the value of `recover:` takes in [`core_digest`]: every

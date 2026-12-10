@@ -34,14 +34,7 @@ fn completed(output: Value) -> (nika_event::Event, TaskRecord) {
     let mut record = TaskRecord::unran(TaskStatus::Success, TerminalCause::Normal);
     record.output = output;
     record.attempts = Some(1);
-    let stamp = resume::ResumeStamp {
-        def_hash: "d".repeat(64),
-        input_hash: "f".repeat(64),
-        approval: None,
-        def_hash_core: None,
-        recover_identity: None,
-        output_kept: true,
-    };
+    let stamp = resume::ResumeStamp::new("d".repeat(64), "f".repeat(64), None);
     let mut sink = VecSink::new();
     emit_completed(
         "r",

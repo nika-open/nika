@@ -657,7 +657,7 @@ fn settle_pending_backstop(
 type SuccessParts = (
     Value,
     Option<i64>,
-    (Option<TaskErrorRecord>, Option<String>),
+    (Option<TaskErrorRecord>, Option<Box<str>>),
     Option<String>,
 );
 
@@ -691,7 +691,8 @@ fn settle_success_terminal(
     stamper: &mut dyn Stamper,
     sink: &mut dyn EventSink,
 ) {
-    let resume = resume.map(|stamp| stamp.with_recover_identity(recover_identity));
+    let identity = recover_identity.map(String::from);
+    let resume = resume.map(|stamp| stamp.with_recover_identity(identity));
     if let Some(original) = &recovered_from {
         emit_task::emit_recovered(id, &original.code, stamper, sink);
     }

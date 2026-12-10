@@ -145,7 +145,7 @@ fn rebuilt(record: &TaskRecord, evaluated_again: bool) -> TaskRecord {
 /// journal with no such definition hash is judged by the whole one.
 pub(crate) fn unchanged(stamp: &ResumeStamp, prior: &PriorSuccess, mark: &PriorRecovery) -> bool {
     let definition = match &mark.def_hash_core {
-        Some(core) => stamp.def_hash_core.as_ref() == Some(core),
+        Some(core) => stamp.def_hash_core() == Some(core.as_str()),
         None => stamp.def_hash == prior.def_hash,
     };
     definition && stamp.input_hash == prior.input_hash

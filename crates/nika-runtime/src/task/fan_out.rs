@@ -139,7 +139,8 @@ fn consume_iteration(acc: &mut FanOutAccum, index: usize, iter_ran: RanTask) {
             if let Some(original) = recovered_from {
                 acc.recovered += 1;
                 acc.recovered_items.push(identity);
-                acc.recovered_rows.push((index, recover_identity));
+                acc.recovered_rows
+                    .push((index, recover_identity.map(String::from)));
                 if acc.first_recovered_from.is_none() {
                     acc.first_recovered_from = Some(original);
                 }
@@ -334,7 +335,8 @@ pub(super) fn fan_out_result(
             tokens: tokens_sum,
             recover_identity: first_recovered_from
                 .as_ref()
-                .and_then(|_| crate::resume::fan_out_identity(recovered_rows)),
+                .and_then(|_| crate::resume::fan_out_identity(recovered_rows))
+                .map(String::into_boxed_str),
             recovered_from: first_recovered_from,
             warning: None,
             child: None,
@@ -1062,7 +1064,7 @@ mod tests {
         };
         let pairs = crate::resume::fan_out_identity(&[(0, a), (2, b)]);
         assert!(pairs.is_some());
-        assert_eq!(recover_identity, pairs);
+        assert_eq!(recover_identity.map(String::from), pairs);
 
         let skip = ran(
             "for_each[0]=x",

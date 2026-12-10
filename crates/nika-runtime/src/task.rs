@@ -272,8 +272,9 @@ pub(crate) enum RunResult {
         /// The identity of the value `on_error.recover` gave
         /// ([`crate::resume::recover_identity`]), journaled beside
         /// `recovered_from`. `None` off a recovery, and where that value
-        /// carries a secret.
-        recover_identity: Option<String>,
+        /// carries a secret. A boxed text: the variant rides every task's
+        /// future, the identity only a recovery's.
+        recover_identity: Option<Box<str>>,
         warning: Option<String>,
         /// The child-run summary when the task was an `invoke: workflow:`
         /// call (spec 14 law 8 · rides the terminal frame as `child`).

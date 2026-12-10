@@ -99,7 +99,7 @@ fn row(
     if let Some(stamp) = stamp {
         row.insert(fields::DEF_HASH.to_owned(), json!(stamp.def_hash));
         row.insert(fields::INPUT_HASH.to_owned(), json!(stamp.input_hash));
-        if let Some(core) = &stamp.def_hash_core {
+        if let Some(core) = stamp.def_hash_core() {
             row.insert(fields::DEF_HASH_CORE.to_owned(), json!(core));
         }
     }

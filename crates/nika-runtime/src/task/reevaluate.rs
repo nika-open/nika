@@ -12,7 +12,7 @@
 //! whose `on_error` no longer holds `recover:`, is judged as any settled
 //! task.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use nika_schema::raw::{RawTask, RawWorkflow};
 use nika_schema::types::OnErrorAction;
@@ -40,14 +40,26 @@ pub(crate) struct Reevaluated {
     /// A `for_each` task's recorded `items` rows and its repair count.
     /// `None` off a fan-out.
     pub items: Option<FanItems>,
+    /// Set while the render reads tasks that have not settled yet: what the
+    /// settle spine renders it again with once they have, as it does for a
+    /// live recovery. `settled` then holds the render's error, which the
+    /// task settles with where it cannot wait.
+    pub awaits: Option<Box<Recorded>>,
 }
 
-/// What rendering a recovery again came to.
-enum Again {
-    /// The task settles.
-    Settled(Box<Reevaluated>),
-    /// The render reads a task that has not settled yet.
-    Awaits,
+/// A recovery evaluated again whose render waits for tasks not settled yet:
+/// what the settle spine needs to render it again once they settle.
+pub(crate) struct Recorded {
+    /// The `tasks.<id>` roots the render waits for.
+    pub awaiting: BTreeSet<String>,
+    /// The task's rendered `with:`.
+    pub with_ns: BTreeMap<String, Value>,
+    /// The journaled record of the task.
+    pub prior: PriorSuccess,
+    /// Its recovered mark.
+    pub mark: PriorRecovery,
+    /// The render's error while it waits.
+    pub render_error: TaskErrorRecord,
 }
 
 /// The finish of `task` when the journal records it recovered by its
@@ -75,12 +87,14 @@ pub(super) fn recovered_finish(
     if task.for_each.is_some() || !crate::resume::recovery_unchanged(stamp, prior, mark) {
         return None;
     }
-    match evaluate(wf, template, (records, bags, with_ns), (prior, mark)) {
-        Again::Settled(again) => Some(reevaluated_finish(task, again, stamp, resume_ctx, jq_clock)),
-        // A render that waits for a task not settled yet serves the record
-        // as a settled task's; its action never runs.
-        Again::Awaits => Some(served_while_awaiting(task, prior, mark, stamp, jq_clock)),
-    }
+    let again = evaluate(wf, template, (records, bags, with_ns), (prior, mark));
+    Some(reevaluated_finish(
+        task,
+        Box::new(again),
+        stamp,
+        resume_ctx,
+        jq_clock,
+    ))
 }
 
 /// The declared `recover:` of `task`, when its `on_error` holds one.
@@ -92,7 +106,9 @@ pub(crate) fn recover_of(task: &RawTask) -> Option<&Value> {
 }
 
 /// Render `template` again over `records` with the task's `with:` and the
-/// run's value authorities, never its effect authority (spec 17 rule 3).
+/// run's value authorities, never its effect authority (spec 17 rule 3). A
+/// render that fails only on tasks not settled yet waits for them
+/// ([`Reevaluated::awaits`]), as a live recovery's does.
 fn evaluate(
     wf: &RawWorkflow,
     template: &Value,
@@ -102,23 +118,43 @@ fn evaluate(
         &BTreeMap<String, Value>,
     ),
     (prior, mark): (&PriorSuccess, &PriorRecovery),
-) -> Again {
+) -> Reevaluated {
     let scope = (bags.scope(records)).with_task_context(Some(with_ns), None, None, None);
     match expr::render_json(template, &scope) {
         Ok(value) => {
             let identity = crate::resume::recover_identity(template, &scope, &wf.tasks);
-            Again::Settled(Box::new(settled_value(value, identity, prior, mark)))
+            settled_value(value, identity, prior, mark)
         }
-        Err(err) => match crate::recover::classify_await(template, &scope) {
-            Some(_) => Again::Awaits,
-            None => Again::Settled(Box::new(Reevaluated {
-                settled: Err(runtime_error_record(&RuntimeError::from(err))),
-                identity: None,
-                recovered_from: mark.recovered_from.clone(),
-                attempts: mark.attempts,
-                items: None,
-            })),
-        },
+        Err(err) => {
+            let error = runtime_error_record(&RuntimeError::from(err));
+            let awaits = crate::recover::classify_await(template, &scope).map(|awaiting| {
+                Box::new(Recorded {
+                    awaiting,
+                    with_ns: with_ns.clone(),
+                    prior: prior.clone(),
+                    mark: mark.clone(),
+                    render_error: error.clone(),
+                })
+            });
+            failed(error, mark, awaits)
+        }
+    }
+}
+
+/// A recovery evaluated again whose render failed with `error`, waiting
+/// for the tasks of `awaits` when it may.
+pub(crate) fn failed(
+    error: TaskErrorRecord,
+    mark: &PriorRecovery,
+    awaits: Option<Box<Recorded>>,
+) -> Reevaluated {
+    Reevaluated {
+        settled: Err(error),
+        identity: None,
+        recovered_from: mark.recovered_from.clone(),
+        attempts: mark.attempts,
+        items: None,
+        awaits,
     }
 }
 
@@ -143,6 +179,7 @@ pub(crate) fn settled_value(
         recovered_from: mark.recovered_from.clone(),
         attempts: mark.attempts,
         items: None,
+        awaits: None,
     }
 }
 
@@ -166,42 +203,6 @@ pub(crate) fn reevaluated_finish(
         named,
         resume,
         // Stamped by the caller with the pipeline's label.
-        integrity: nika_cap::Integrity::trusted(),
-        declassified: Vec::new(),
-        approval: None,
-    }
-}
-
-/// A recovered task whose render waits for a task not settled yet, served
-/// from its record as a settled task is. A record that does not hold its
-/// value settles with the journaled error instead. Its action never runs.
-fn served_while_awaiting(
-    task: &RawTask,
-    prior: &PriorSuccess,
-    mark: &PriorRecovery,
-    stamp: &ResumeStamp,
-    jq_clock: nika_cap::JqClock,
-) -> Finish {
-    let held = mark.output_held && !crate::resume::withholds_bytes(&prior.output);
-    let mut settle = if held {
-        SettleAs::CacheHit {
-            output: prior.output.clone(),
-        }
-    } else {
-        SettleAs::Reevaluated(Box::new(Reevaluated {
-            settled: Err(mark.recovered_from.clone()),
-            identity: None,
-            recovered_from: mark.recovered_from.clone(),
-            attempts: mark.attempts,
-            items: None,
-        }))
-    };
-    let named = bind_outputs(task, &mut settle, jq_clock);
-    Finish {
-        id: task.id.value.clone(),
-        settle,
-        named,
-        resume: Some(stamp.clone()),
         integrity: nika_cap::Integrity::trusted(),
         declassified: Vec::new(),
         approval: None,

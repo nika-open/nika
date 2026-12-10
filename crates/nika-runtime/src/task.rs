@@ -78,7 +78,7 @@ mod secret_route;
 
 pub(crate) use finally::unwind_tasks_of;
 use finish::assemble_ran_finish;
-pub(crate) use reevaluate::Reevaluated;
+pub(crate) use reevaluate::{Recorded, Reevaluated, failed as reevaluated_failed, settled_value};
 pub(crate) use secret_route::SecretRoutes;
 
 pub(crate) use declassify::{DeclassifyEvidence, declassify_evidence};

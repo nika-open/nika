@@ -191,6 +191,7 @@ fn a_recovered_value_that_carries_a_secret_keeps_the_hashes_and_the_mark() {
         recovered_from: boom(),
         attempts: 1,
         items: None,
+        awaits: None,
     }));
     let kept_again = super::super::filter_leaky_resume(stamped.clone(), &again, &ctx);
     assert!(kept_again.is_some_and(|stamp| !stamp.output_kept));

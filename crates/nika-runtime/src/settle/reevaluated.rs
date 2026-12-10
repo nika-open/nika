@@ -8,7 +8,8 @@
 //! `duration_ms: 0` and the resume fields. No `task_started` precedes them,
 //! and they carry no cost, usage, tokens or stopped call: the leg that ran
 //! the action counted those. A render that failed settles `task_failed` with
-//! its own error and the recorded attempts, with no start and no spend.
+//! its own error and the recorded attempts, with no start and no spend; so
+//! does a render that waits for a task that can never settle.
 
 use std::collections::BTreeMap;
 
@@ -43,6 +44,7 @@ pub(super) fn settle(
         recovered_from,
         attempts,
         items,
+        awaits: _,
     } = again;
     let mut record = match settled {
         Ok(value) => {

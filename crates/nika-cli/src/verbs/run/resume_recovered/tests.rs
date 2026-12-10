@@ -664,3 +664,72 @@ async fn a_constant_recover_is_served_when_equal_and_settles_when_changed() {
         "changed: the task settles with the new value"
     );
 }
+
+/// A recovery evaluated again whose render reads a task of its own wave
+/// waits for that task as a live recovery does, and takes its label from
+/// what it read: an untrusted read gives an untrusted label.
+#[tokio::test]
+async fn a_referent_in_the_same_wave_gives_an_untrusted_label() {
+    const WORKFLOW: &str = r#"
+nika: recovered-label
+permits: { exec: true, tools: ["nika:jq", "nika:prompt"] }
+tasks:
+  dl:
+    exec: { command: ["echo", "page"] }
+  risky:
+    invoke: { tool: "nika:jq", args: { expression: ".", input: "authored" } }
+    on_error:
+      recover: ${{ tasks.dl.output }}
+  ask:
+    after: { risky: success }
+    invoke: { tool: "nika:prompt", args: { mode: "confirm", message: "go on?" } }
+"#;
+    let label = |leg: &Leg| {
+        let completed = leg.frame(EventKind::TaskCompleted, "risky");
+        let field = |key: &str| completed.str_field(key).map(str::to_owned);
+        (field("integrity"), field("integrity_source"))
+    };
+    let prompts = vec![
+        ToolResult::error("risky", "the tool failed"),
+        blocked("ask"),
+    ];
+    let shell = MockShell::new().enqueue_ok("page\n");
+    let first = leg(WORKFLOW, shell, prompts, 1, None, &[]).await;
+    assert!(first.outcome.paused.is_some());
+    assert_eq!(
+        first.outcome.records["risky"].cause,
+        TerminalCause::Recovered
+    );
+    let (marked, source) = label(&first);
+    assert!(
+        marked.is_some(),
+        "a live recovery reads its label from what it read"
+    );
+    assert_eq!(source.as_deref(), Some("dl"));
+
+    let second = leg(
+        WORKFLOW,
+        MockShell::new(),
+        vec![yes("ask")],
+        2,
+        Some(&first.events),
+        &["ask"],
+    )
+    .await;
+    assert!(second.outcome.ok);
+    assert!(reevaluated(second.frame(EventKind::TaskRecovered, "risky")));
+    assert_eq!(label(&second), label(&first), "the same label on resume");
+    assert!(
+        second.calls.iter().all(|call| call.name != "nika:jq"),
+        "the action never runs again"
+    );
+    let at = |kind: EventKind, task: &str| {
+        (second.events.iter())
+            .position(|event| event.kind == kind && event.str_field("task") == Some(task))
+            .expect("a frame")
+    };
+    assert!(
+        at(EventKind::TaskCacheHit, "dl") < at(EventKind::TaskRecovered, "risky"),
+        "the recovery settles once the task it read has"
+    );
+}

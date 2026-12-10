@@ -346,7 +346,10 @@ fn declared_shapes<'a>(
 
 /// Every expression-bearing text of a task (main verb + task-level
 /// fields). `output:` binding values are jq programs, not CEL — skipped.
-fn task_texts(task: &RawTask) -> Vec<&str> {
+/// The state-folder lane reads these too, plus what this lane leaves out
+/// (`on_error.recover` · a literal `for_each:` list · a `model:` · a
+/// `vision:` entry · an `exec:` `cwd:`).
+pub(crate) fn task_texts(task: &RawTask) -> Vec<&str> {
     let mut texts = action_texts(&task.action);
     if let Some(when) = &task.when
         && let Some(expr) = when.value.as_expr()
@@ -410,7 +413,7 @@ fn action_texts(action: &RawAction) -> Vec<&str> {
 }
 
 /// Every string scalar inside a JSON value (invoke args · with values).
-fn collect_value_strings<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
+pub(crate) fn collect_value_strings<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
     match value {
         Value::String(s) => out.push(s),
         Value::Array(items) => {

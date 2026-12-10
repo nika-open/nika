@@ -66,6 +66,7 @@ pub mod settle;
 pub mod silent_literal;
 pub mod sink_url;
 pub mod skipped_reads;
+pub mod state_folder;
 pub mod static_args;
 mod static_ref;
 mod task_scope;

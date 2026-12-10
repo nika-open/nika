@@ -351,3 +351,44 @@ fn a_fan_out_row_an_action_gave_must_be_held() {
     assert!(!fold.plan.contains_key("some"));
     assert!(fold.plan.contains_key("all"));
 }
+
+/// A recovery a pause left waiting is planned from its `parked` row: a mark
+/// that holds no value, with the row's error, attempts and hashes. The last
+/// record of a task decides, and a row without both hashes plans nothing.
+#[test]
+fn a_parked_row_plans_a_mark_that_holds_no_value() {
+    let rows = json!([
+        {
+            "task": "risky",
+            "code": "NIKA-EXEC-001",
+            "message": "boom",
+            "transient": false,
+            "attempts": 2,
+            "def_hash": "d".repeat(64),
+            "input_hash": "i".repeat(64),
+            "def_hash_core": "c".repeat(64),
+            "cost_usd": 0.02,
+        },
+        {"task": "keyless", "code": "NIKA-EXEC-001", "message": "boom", "transient": false},
+    ])
+    .to_string();
+    let paused = bare(EventKind::WorkflowPaused).with_field(text(fields::PARKED, &rows));
+    let fold = fold_plan(std::slice::from_ref(&paused));
+    let prior = &fold.plan["risky"];
+    assert_eq!((prior.def_hash.len(), prior.input_hash.len()), (64, 64));
+    assert_eq!(prior.output, Value::Null);
+    let mark = prior.recovery.clone().expect("a mark");
+    assert_eq!(mark.recovered_from, boom());
+    assert_eq!(mark.attempts, 2);
+    assert_eq!(mark.def_hash_core, Some("c".repeat(64)));
+    assert_eq!(mark.recover_identity, None);
+    assert!(!mark.output_held);
+    assert!(!fold.plan.contains_key("keyless"), "no hashes: it runs");
+
+    // A later completion of the task decides over its parked row.
+    let value = json!("v");
+    let later = settled("risky", &value, Some(&recovered(&value, 2)), Vec::new());
+    let fold = fold_plan(&[paused, later]);
+    let mark = fold.plan["risky"].recovery.clone().expect("a mark");
+    assert!(mark.output_held, "the completion holds its value");
+}

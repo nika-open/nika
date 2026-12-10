@@ -50,11 +50,17 @@
 //! Boundaries (pinned by tests) · a `for_each` ITERATION never parks
 //! (the fan-out settles as one task — its collector downgrades a pending
 //! classification to the immediate render failure) · a run that PAUSES
-//! (ADR-099) drops its parks and holds unemitted — those tasks simply
-//! have not happened yet and re-run on `--resume`, like the blocked
-//! prompt itself · at the budget or operator boundary the parks resolve
-//! against what ran, then every held task settles cancelled with the
-//! other unstarted ones, one frame each.
+//! (ADR-099) journals each park at the pause ([`pause`]): what the task
+//! ran, before `workflow_paused`, and a row of that frame's `parked` array
+//! with its error, attempts, hashes and spend; it has no terminal frame in
+//! that leg, and the leg that resumes evaluates its `recover:` again and
+//! never runs its action (spec 17 §a recovered task on resume). The tasks
+//! held behind a park have not happened yet: they get no frame and run on
+//! `--resume`, like the blocked prompt itself · at the budget or operator
+//! boundary the parks resolve against what ran, then every held task
+//! settles cancelled with the other unstarted ones, one frame each. A
+//! recovery evaluated again on resume parks and resolves like a live one
+//! ([`replayed`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -783,6 +789,7 @@ fn task_index(wf: &RawWorkflow, id: &str) -> Option<usize> {
 }
 
 mod hold;
+mod pause;
 mod replayed;
 
 #[cfg(test)]

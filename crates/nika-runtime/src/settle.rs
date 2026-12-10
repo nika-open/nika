@@ -362,17 +362,23 @@ fn emit_retry_history(
 /// The Ran preamble (NEP-0004 law 5 · the declassify door BEFORE the
 /// attempt history · then the NEP-0007 permit witness · retries · the
 /// agent loop's decisions ADR-096) — split for the 100-line fn ratchet.
-fn emit_ran_preamble(
+/// `pub(crate)`: a recovery a pause leaves waiting journals its evidence
+/// at the pause through this one site, in the same order.
+pub(crate) fn emit_ran_preamble(
     id: &str,
     declassified: &[task::DeclassifyEvidence],
-    run: &task::RanTask,
+    (decisions, retries, agent_events): (
+        &[crate::witness::PermitDecision],
+        &[task::RetryStamp],
+        &[agent_events::StampedAgentEvent],
+    ),
     stamper: &mut dyn Stamper,
     sink: &mut dyn EventSink,
 ) {
     emit_declassified(id, declassified, stamper, sink);
-    emit_permit_checked(id, &run.decisions, stamper, sink);
-    emit_retry_history(id, &run.retries, stamper, sink);
-    agent_events::emit_agent_events(id, &run.agent_events, stamper, sink);
+    emit_permit_checked(id, decisions, stamper, sink);
+    emit_retry_history(id, retries, stamper, sink);
+    agent_events::emit_agent_events(id, agent_events, stamper, sink);
 }
 
 /// Emit one `permit_checked` frame per dispatch-boundary decision
@@ -591,7 +597,8 @@ fn emit_ran_prologue(
         EventKind::TaskStarted,
         &[("task", s(id)), ("note", s(&run.note))],
     );
-    emit_ran_preamble(id, declassified, run, stamper, sink);
+    let attempts = (&run.decisions[..], &run.retries[..], &run.agent_events[..]);
+    emit_ran_preamble(id, declassified, attempts, stamper, sink);
     emit_approval(approval, stamper, sink);
     started_at
 }

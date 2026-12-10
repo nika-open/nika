@@ -727,7 +727,9 @@ pub struct PlanFold {
 /// says whether the record holds that value (a record that journals no
 /// `output` holds none). A fan-out row a recovery did not give is an action
 /// output: where the record does not hold it whole, the task leaves the plan
-/// and runs. The F-P4 paused ticket folds with the same last-wins law.
+/// and runs. A recovery a pause left waiting is planned from its row of that
+/// frame's `parked` array, as a mark that holds no value. The F-P4 paused
+/// ticket folds with the same last-wins law.
 #[must_use]
 pub fn fold_plan(events: &[Event]) -> PlanFold {
     let mut fold = PlanFold {
@@ -741,6 +743,11 @@ pub fn fold_plan(events: &[Event]) -> PlanFold {
     let mut pages = recovered::ItemPages::default();
     for (at, event) in events.iter().enumerate() {
         let row_pages = pages.read(event);
+        // A recovery a pause left waiting is planned from its `parked` row.
+        if event.kind == EventKind::WorkflowPaused {
+            fold.plan.extend(recovered::parked(event));
+            continue;
+        }
         if !matches!(
             event.kind,
             EventKind::TaskCompleted | EventKind::TaskCacheHit

@@ -1701,7 +1701,7 @@ where
         if let Some(p) = paused.filter(|_| !self.world_stopped()) {
             let named = (wf, workflow_name);
             let closing = (run_ledger, sealed);
-            let held = (&mut *records, &mut *cache_hits);
+            let held = (&mut *records, &mut *cache_hits, &mut *parked);
             let outcome = self
                 .end_at_pause(p, named, held, closing, stamper, sink)
                 .await;
@@ -1744,12 +1744,17 @@ where
     /// The run's end at a human gate: its pause frame, or, when a guarded file changed, its one
     /// terminal frame settled `failed` · `refused` with NIKA-1713 instead. That outcome carries no
     /// pause, and a resume of its journal is refused before any task runs or any file comes back
-    /// from quarantine.
+    /// from quarantine. Before the pause frame, each recovery still waiting journals what it ran,
+    /// and the pause frame names it in its `parked` rows (spec 17 §a recovered task on resume).
     async fn end_at_pause(
         &self,
         p: WorkflowPause,
         (wf, workflow_name): (&RawWorkflow, &str),
-        (records, cache_hits): (&mut BTreeMap<String, DataflowTaskRecord>, &mut Vec<String>),
+        (records, cache_hits, parked): (
+            &mut BTreeMap<String, DataflowTaskRecord>,
+            &mut Vec<String>,
+            &mut recover::ParkedRecoveries,
+        ),
         (run_ledger, sealed): (&ledger::RunLedger, &guard::SealedFiles),
         stamper: &mut dyn Stamper,
         sink: &mut dyn EventSink,
@@ -1760,11 +1765,12 @@ where
         let mut unused = unused_answers::of(&self.prompt_answers, wf, records);
         unused.remove(&p.task);
         let told = (&*records, &unused);
-        let settlement = match &changed {
-            Some(changed) => {
-                settlement::emit_changed(workflow_name, changed, told, &snapshot, stamper, sink)
-            }
-            None => emit_paused(workflow_name, &p, told, &snapshot, stamper, sink),
+        let settlement = if let Some(changed) = &changed {
+            settlement::emit_changed(workflow_name, changed, told, &snapshot, stamper, sink)
+        } else {
+            let parked = parked.journal_at_pause(stamper, sink);
+            let pause = (&p, parked.as_deref());
+            emit_paused(workflow_name, pause, told, &snapshot, stamper, sink)
         };
         let mut outcome = RunOutcome::new(true, std::mem::take(records), BTreeMap::new());
         outcome.cache_hits = std::mem::take(cache_hits);
@@ -1909,10 +1915,11 @@ where
 /// F-P4 approval ticket rides additively (`approval_*` · NEP-0013): the
 /// pause serializes the capability the resumed run validates the
 /// `--answer` against — shown-hash · digest · nonce · mint · TTL. The
-/// answers this leg was given and did not use ride it too.
+/// answers this leg was given and did not use ride it too, and so do the
+/// recoveries the pause left waiting (`parked`, one compact JSON text).
 fn emit_paused(
     workflow_name: &str,
-    pause: &WorkflowPause,
+    (pause, parked): (&WorkflowPause, Option<&str>),
     (records, unused): (
         &BTreeMap<String, DataflowTaskRecord>,
         &BTreeMap<String, AnswerUnused>,
@@ -1962,6 +1969,10 @@ fn emit_paused(
     // The paused task never settles: the notices its seat sent ride the pause.
     if let Some(notices) = pause.seat_notices.as_ref() {
         notices.push(&mut fields);
+    }
+    // So does every recovery the pause left waiting, one row each.
+    if let Some(rows) = parked {
+        fields.push((resume::fields::PARKED, s(rows)));
     }
     fields.extend(unused_answers::field(unused));
     fields.extend(snapshot.standing_fields());

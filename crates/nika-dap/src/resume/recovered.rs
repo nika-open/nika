@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use nika_event::{Event, EventKind};
 use nika_runtime::TaskErrorRecord;
-use nika_runtime::resume::{PriorRecovery, fields, withholds_bytes};
+use nika_runtime::resume::{PriorRecovery, PriorSuccess, fields, withholds_bytes};
 use serde_json::Value;
 
 use super::{int_field, str_field};
@@ -179,6 +179,36 @@ fn earlier_engine_code<'e>(before: &'e [Event], task: &str) -> Option<&'e str> {
         }
     }
     None
+}
+
+/// The recoveries a pause left waiting, read from the `parked` rows of the
+/// `workflow_paused` frame `event`, in row order: each planned as a mark
+/// that holds no value, with the error and attempts its row states and its
+/// three hashes. A row without both hashes, or that does not read back,
+/// plans nothing: that task runs.
+pub(super) fn parked(event: &Event) -> Vec<(String, PriorSuccess)> {
+    let Some(text) = str_field(event, fields::PARKED) else {
+        return Vec::new();
+    };
+    let Ok(Value::Array(rows)) = serde_json::from_str::<Value>(text) else {
+        return Vec::new();
+    };
+    rows.iter().filter_map(parked_row).collect()
+}
+
+/// One `parked` row read back as the task's planned mark.
+fn parked_row(row: &Value) -> Option<(String, PriorSuccess)> {
+    let text = |key: &str| row.get(key).and_then(Value::as_str);
+    let task = text("task")?;
+    let (def, input) = (text(fields::DEF_HASH)?, text(fields::INPUT_HASH)?);
+    let attempts = (row.get("attempts").and_then(Value::as_u64))
+        .and_then(|n| u32::try_from(n).ok())
+        .unwrap_or(1);
+    let mark = PriorRecovery::new(error_record(row)?, attempts)
+        .with_def_hash_core(text(fields::DEF_HASH_CORE).map(str::to_owned))
+        .with_output_held(false);
+    let prior = PriorSuccess::new(def.to_owned(), input.to_owned(), Value::Null);
+    Some((task.to_owned(), prior.with_recovery(Some(mark))))
 }
 
 /// Whether a recovered record holds every value a recovery did not give:

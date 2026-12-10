@@ -860,3 +860,175 @@ tasks:
     assert!(failed.fields.iter().all(|field| field.key != "cost_usd"));
     assert_eq!(fan.attempts, first.outcome.records["fan"].attempts);
 }
+
+/// A recovery a pause leaves waiting journals what it ran at that pause and
+/// a row of the pause frame's `parked` array; the next legs evaluate it
+/// again. Around two gates, its action runs once and the counted effect
+/// downstream of it runs once.
+#[tokio::test]
+async fn two_gates_around_a_parked_recovery_keep_a_counted_effect_at_one() {
+    const WORKFLOW: &str = r#"
+nika: recovered-parked
+permits: { exec: true, tools: ["nika:prompt"] }
+tasks:
+  risky:
+    exec: { command: ["boom"] }
+    on_error:
+      recover: ${{ tasks.source.output }}
+  ask:
+    invoke: { tool: "nika:prompt", args: { mode: "confirm", message: "first?" } }
+  source:
+    after: { ask: success }
+    with: { approved: "${{ tasks.ask.output }}" }
+    when: "${{ with.approved == true }}"
+    exec: { command: ["echo", "src"] }
+  count:
+    with: { value: "${{ tasks.risky.output }}" }
+    exec: { command: ["count", "${{ with.value }}"] }
+  again:
+    after: { count: success }
+    invoke: { tool: "nika:prompt", args: { mode: "confirm", message: "second?" } }
+  done:
+    after: { again: success }
+    with: { approved: "${{ tasks.again.output }}" }
+    when: "${{ with.approved == true }}"
+    exec: { command: ["done"] }
+"#;
+    let paused_at = |leg: &Leg| leg.outcome.paused.as_ref().map(|p| p.task.clone());
+    let shell = MockShell::new().enqueue_fail(1, "boom");
+    let first = leg(WORKFLOW, shell, vec![blocked("ask")], 1, None, &[]).await;
+    assert_eq!(paused_at(&first).as_deref(), Some("ask"));
+    assert_eq!(first.frames(EventKind::TaskStarted, "risky").len(), 1);
+    assert!(first.frames(EventKind::TaskCompleted, "risky").is_empty());
+    let paused = first.frame(EventKind::WorkflowPaused, "ask");
+    let rows: Value =
+        serde_json::from_str(paused.str_field("parked").expect("rows")).expect("JSON");
+    assert_eq!(rows[0]["task"], "risky");
+    let code = rows[0]["code"]
+        .as_str()
+        .expect("the error's code")
+        .to_owned();
+
+    let shell = MockShell::new().enqueue_ok("src\n").enqueue_ok("counted\n");
+    let prompts = vec![yes("ask"), blocked("again")];
+    let second = leg(WORKFLOW, shell, prompts, 2, Some(&first.events), &["ask"]).await;
+    assert_eq!(paused_at(&second).as_deref(), Some("again"));
+    assert_eq!((second.ran("boom"), second.ran("count")), (0, 1));
+    assert!(second.frames(EventKind::TaskStarted, "risky").is_empty());
+    assert!(reevaluated(second.frame(EventKind::TaskRecovered, "risky")));
+    let completed = second.frame(EventKind::TaskCompleted, "risky");
+    assert!(
+        completed.fields.iter().all(|field| field.key != "cost_usd"),
+        "no spend"
+    );
+    let risky = &second.outcome.records["risky"];
+    let recovered_from = risky.recovered_from.as_ref().expect("recovered");
+    assert_eq!(recovered_from.code, code, "built from the parked row");
+
+    let shell = MockShell::new().enqueue_ok("done\n");
+    let third = leg(
+        WORKFLOW,
+        shell,
+        vec![yes("again")],
+        3,
+        Some(&second.events),
+        &["again"],
+    )
+    .await;
+    assert!(third.outcome.ok);
+    assert_eq!(
+        (third.ran("boom"), third.ran("count")),
+        (0, 0),
+        "each ran once"
+    );
+    assert_eq!(third.ran("done"), 1);
+    assert!(reevaluated(third.frame(EventKind::TaskRecovered, "risky")));
+    assert_eq!(third.outcome.records["risky"].output, risky.output);
+}
+
+/// A recovery evaluated again that waits again, behind a later gate, ran
+/// nothing in that leg: it journals only its `parked` row, with the
+/// recorded error and attempts and no spend, and no start.
+#[tokio::test]
+async fn a_recovery_that_waits_again_journals_only_its_row() {
+    const WORKFLOW: &str = r#"
+nika: recovered-parked-twice
+permits: { exec: true, tools: ["nika:prompt"] }
+tasks:
+  risky:
+    exec: { command: ["boom"] }
+    on_error:
+      recover: ${{ tasks.source.output }}
+  ask:
+    invoke: { tool: "nika:prompt", args: { mode: "confirm", message: "first?" } }
+  again:
+    after: { ask: success }
+    invoke: { tool: "nika:prompt", args: { mode: "confirm", message: "second?" } }
+  source:
+    after: { again: success }
+    with: { approved: "${{ tasks.again.output }}" }
+    when: "${{ with.approved == true }}"
+    exec: { command: ["echo", "src"] }
+  count:
+    with: { value: "${{ tasks.risky.output }}" }
+    exec: { command: ["count", "${{ with.value }}"] }
+"#;
+    let parked_row = |leg: &Leg, gate: &str| -> Value {
+        let paused = leg.frame(EventKind::WorkflowPaused, gate);
+        let rows: Value =
+            serde_json::from_str(paused.str_field("parked").expect("rows")).expect("JSON");
+        assert_eq!(rows.as_array().map(Vec::len), Some(1));
+        rows[0].clone()
+    };
+    let shell = MockShell::new().enqueue_fail(1, "boom");
+    let first = leg(WORKFLOW, shell, vec![blocked("ask")], 1, None, &[]).await;
+    let ran = parked_row(&first, "ask");
+    assert_eq!(first.frames(EventKind::TaskStarted, "risky").len(), 1);
+
+    let prompts = vec![yes("ask"), blocked("again")];
+    let second = leg(
+        WORKFLOW,
+        MockShell::new(),
+        prompts,
+        2,
+        Some(&first.events),
+        &["ask"],
+    )
+    .await;
+    let again = parked_row(&second, "again");
+    assert!(
+        second.frames(EventKind::TaskStarted, "risky").is_empty(),
+        "nothing ran"
+    );
+    assert_eq!(second.ran("boom"), 0);
+    for key in [
+        "task",
+        "code",
+        "message",
+        "transient",
+        "attempts",
+        "def_hash",
+        "input_hash",
+    ] {
+        assert_eq!(again[key], ran[key], "the recorded `{key}`");
+    }
+    assert!(again["def_hash_core"].is_string());
+    assert!(
+        again.get("cost_usd").is_none(),
+        "no spend in a leg that ran nothing"
+    );
+
+    let shell = MockShell::new().enqueue_ok("src\n").enqueue_ok("counted\n");
+    let third = leg(
+        WORKFLOW,
+        shell,
+        vec![yes("again")],
+        3,
+        Some(&second.events),
+        &["again"],
+    )
+    .await;
+    assert!(third.outcome.ok);
+    assert_eq!((third.ran("boom"), third.ran("count")), (0, 1));
+    assert!(reevaluated(third.frame(EventKind::TaskRecovered, "risky")));
+}

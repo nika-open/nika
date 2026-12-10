@@ -1078,6 +1078,9 @@ project/
   content discriminant (`tasks:` present or absent) remains the type
   rule for filename-free bytes.
 - **Runtime directory** · `.nika/`. Internal state, never a program source.
+  A `.nika/state` folder, at any depth, is reserved: a workflow reaches only
+  its own, `.nika/state/<name>/`, and only when it is closed
+  ([10 §The state folder](./10-authority.md#the-state-folder-normative)).
 - **Retired suffixes** · `.nika.yaml` and `.nika.yml` are not live
   program paths. Matchers MUST NOT accept them as programs; tools MUST
   NOT emit or discover them. An explicit live path with either suffix is

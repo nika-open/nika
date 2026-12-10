@@ -67,10 +67,14 @@ for row in "${MEMBERS[@]}"; do
   done <<<"$manifests"
   # The root may list the member and give its layer; a workspace dependency on it, under its
   # own name or renamed, would let any crate name it without naming it.
-  if [ -f Cargo.toml ] && awk -v m="$member" '
-    /^[[:space:]]*\[/ { in_deps = ($0 ~ /^[[:space:]]*\[workspace\.dependencies\]/); next }
+  if [ -f Cargo.toml ] && awk -v m="$member" -v q="'" '
     /^[[:space:]]*#/ { next }
-    in_deps && (index($0, "\"" m "\"") || $0 ~ "^[[:space:]]*" m "[[:space:]]*[=.]") { found = 1 }
+    /^[[:space:]]*\[/ {
+      in_deps = ($0 ~ /^[[:space:]]*\[workspace\.dependencies[].]/)
+      if (in_deps && index($0, "dependencies." m "]")) { found = 1 }
+      next
+    }
+    in_deps && (index($0, "\"" m "\"") || index($0, q m q) || $0 ~ "^[[:space:]]*" m "[[:space:]]*[=.]") { found = 1 }
     END { exit !found }
   ' Cargo.toml; then
     echo "FAIL  ./Cargo.toml declares $member in [workspace.dependencies]; only${allowed% } may name it"

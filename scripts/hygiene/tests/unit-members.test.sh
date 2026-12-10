@@ -85,6 +85,18 @@ base "$ws"
 printf '\n[workspace.dependencies]\nguard = { package = "nika-runtime-guard", path = "crates/nika-runtime-guard" }\n' >>"$ws/Cargo.toml"
 expect "a workspace dependency on a member, renamed, is refused" 1 "$ws"
 
+ws="$WORK/root-table"
+mkdir -p "$ws"
+base "$ws"
+printf '\n[workspace.dependencies.guard]\npackage = "nika-runtime-guard"\npath = "crates/nika-runtime-guard"\n' >>"$ws/Cargo.toml"
+expect "a workspace dependency table on a member, renamed, is refused" 1 "$ws"
+
+ws="$WORK/root-single"
+mkdir -p "$ws"
+base "$ws"
+printf "\n[workspace.dependencies]\nguard = { package = 'nika-runtime-guard', path = 'crates/nika-runtime-guard' }\n" >>"$ws/Cargo.toml"
+expect "a single-quoted workspace rename of a member is refused" 1 "$ws"
+
 ws="$WORK/bin-name"
 mkdir -p "$ws"
 base "$ws"

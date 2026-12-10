@@ -20,10 +20,13 @@
 //! Judged at run, never here: file identity and links, the digest record of a closed run's
 //! writes, a resumed run, and the seat an `infer:` uses.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use nika_cap::{ExecPermit, Permits, names_state_folder, own_state_entry};
-use nika_schema::expression::{Expr, NamespaceRef, expr_refs, scan_templates, task_error_paths};
+use nika_schema::expression::{
+    Expr, NamespaceRef, OpaqueTaskRead, expr_refs, opaque_task_reads, scan_templates,
+    task_error_paths,
+};
 use nika_schema::raw::{ForEachValue, RawAction, RawTask, RawWorkflow, VisionInput};
 use nika_schema::source::{Span, Spanned};
 use nika_schema::types::OnErrorAction;
@@ -375,18 +378,30 @@ fn reads_secret(task: &RawTask) -> bool {
     })
 }
 
-/// Whether one of the expressions reads `tasks.<id>`, whatever field it reads.
-fn reads_task(exprs: &[Expr], id: &str) -> bool {
+/// Whether one of the expressions reads the task `leaf`, whatever field it reads: as
+/// `tasks.<leaf>`, through `group.<name>` of the group it joins (a group read folds each
+/// member's record), or through a read no literal id or group name narrows, which may be any
+/// task. `groups` maps each task to the group it joins.
+fn reads_leaf(exprs: &[Expr], leaf: &str, groups: &BTreeMap<&str, &str>) -> bool {
+    let group = groups.get(leaf).copied();
     exprs.iter().any(|expr| {
-        (expr_refs(expr).iter()).any(
-            |reference| matches!(reference, NamespaceRef::Tasks { id: read, .. } if read == id),
-        )
+        let named = (expr_refs(expr).iter()).any(|reference| match reference {
+            NamespaceRef::Tasks { id, .. } => id == leaf,
+            NamespaceRef::Group(name) => Some(name.as_str()) == group,
+            _ => false,
+        });
+        named
+            || (opaque_task_reads(expr).iter()).any(|read| match read {
+                OpaqueTaskRead::AnyTask => true,
+                OpaqueTaskRead::Group(None) => group.is_some(),
+                _ => false,
+            })
     })
 }
 
 /// A `nika:notify` task that receives a secret is a leaf: no task reads its output, its status
-/// or its error, waits on it or recovers from it. The workflow's `outputs:` may read it: they go
-/// to the run's record, never to a send or a write.
+/// or its error, waits on it or recovers from it, a read of a group it joins included. The
+/// workflow's `outputs:` may read it: they go to the run's record, never to a send or a write.
 fn notify_leaf_breaches(wf: &RawWorkflow) -> Vec<StateFolderFinding> {
     let leaves: BTreeSet<&str> = (wf.tasks.iter().map(|task| &task.value))
         .filter(|t| invoke_tool(&t.action) == Some("nika:notify") && reads_secret(t))
@@ -396,6 +411,9 @@ fn notify_leaf_breaches(wf: &RawWorkflow) -> Vec<StateFolderFinding> {
     if leaves.is_empty() {
         return out;
     }
+    let groups: BTreeMap<&str, &str> = (wf.tasks.iter().map(|task| &task.value))
+        .filter_map(|t| Some((t.id.value.as_str(), t.group.as_ref()?.value.as_str())))
+        .collect();
     for task in &wf.tasks {
         let t = &task.value;
         let id = t.id.value.as_str();
@@ -404,9 +422,9 @@ fn notify_leaf_breaches(wf: &RawWorkflow) -> Vec<StateFolderFinding> {
         for leaf in leaves.iter().copied().filter(|leaf| *leaf != id) {
             let how = if t.after.iter().any(|(on, _)| on.value == leaf) {
                 "waits on"
-            } else if reads_task(&recover, leaf) {
+            } else if reads_leaf(&recover, leaf, &groups) {
                 "recovers from"
-            } else if reads_task(&body, leaf) {
+            } else if reads_leaf(&body, leaf, &groups) {
                 "reads"
             } else {
                 continue;
@@ -443,7 +461,9 @@ fn loopback_hosts(permits: &Permits) -> Vec<&str> {
 }
 
 /// No expression, `outputs:` included, reads a task's error other than its `.error.code`: a
-/// message can carry what the failed effect saw. One row per task or output that does.
+/// message can carry what the failed effect saw. A read whose shape does not prove it reads
+/// nothing but `.error.code`, `.output…` or `.status` counts as one: a bare `tasks.<id>`, a
+/// `group.*` fold, a computed index or base. One row per task or output that does.
 fn error_reads(wf: &RawWorkflow) -> Vec<StateFolderFinding> {
     let mut out = Vec::new();
     for task in &wf.tasks {
@@ -479,10 +499,13 @@ fn error_reads(wf: &RawWorkflow) -> Vec<StateFolderFinding> {
     out
 }
 
-/// Every `tasks.<id>.error` read the texts make beyond its `.code`, spelled in backticks: a
-/// bare `.error`, `.error.message`, `.error.details…`.
+/// Every read the texts make that may return a task's error beyond its `.code`: each
+/// `tasks.<id>.error` path beyond `.code`, spelled in backticks (a bare `.error`,
+/// `.error.message`, `.error.details…`), then each read of unknown shape, worded by
+/// [`opaque_row`]. Unknown means not closed.
 fn beyond_code(texts: &[&str]) -> Vec<String> {
-    let reads: BTreeSet<String> = (expressions_of(texts).iter())
+    let exprs = expressions_of(texts);
+    let spelled = (exprs.iter())
         .flat_map(task_error_paths)
         .filter(|(_, path)| path.first().map(String::as_str) != Some("code"))
         .map(|(id, path)| {
@@ -490,9 +513,30 @@ fn beyond_code(texts: &[&str]) -> Vec<String> {
                 .chain(path)
                 .collect();
             format!("`{}`", spelled.join("."))
-        })
-        .collect();
+        });
+    let opaque = (exprs.iter())
+        .flat_map(opaque_task_reads)
+        .map(|read| opaque_row(&read));
+    let reads: BTreeSet<String> = spelled.chain(opaque).collect();
     reads.into_iter().collect()
+}
+
+/// How a read of unknown shape is named in its row.
+fn opaque_row(read: &OpaqueTaskRead) -> String {
+    match read {
+        OpaqueTaskRead::Record(id) => format!("the whole record `tasks.{id}`"),
+        OpaqueTaskRead::AnyTask => {
+            "`tasks` read whole or at an index that is not a name".to_owned()
+        }
+        OpaqueTaskRead::ComputedField(id) => {
+            format!("a field of `tasks.{id}` chosen by an index that is not a name")
+        }
+        OpaqueTaskRead::Group(Some(name)) => format!("the group fold `group.{name}`"),
+        OpaqueTaskRead::Group(None) => "a group chosen by an index that is not a name".to_owned(),
+        OpaqueTaskRead::ComputedBase => {
+            "a member or index of a computed value that holds a task's record".to_owned()
+        }
+    }
 }
 
 #[cfg(test)]

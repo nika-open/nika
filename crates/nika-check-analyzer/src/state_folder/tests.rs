@@ -468,6 +468,78 @@ fn each_task_breach_is_one_row() {
     }
 }
 
+/// A task appended to the snapshot that reads `READ` after the page failed.
+const READS_AFTER_FAILURE: &str = "  why:\n    after: { page: failure }\n    invoke: { tool: \"nika:log\", args: { message: \"${{ READ }}\" } }\n";
+
+#[test]
+fn a_read_of_unknown_shape_counts_as_an_error_read() {
+    let row = "task `why` reads a task's error other than its `.error.code`";
+    for (read, want) in [
+        ("tasks.page", "(the whole record `tasks.page`)"),
+        (
+            "(true ? tasks.page : tasks.page).error.message",
+            "(a member or index of a computed value that holds a task's record, the whole \
+             record `tasks.page`)",
+        ),
+        (
+            "tasks.page.error[const.f].code",
+            "(a field of `tasks.page` chosen by an index that is not a name)",
+        ),
+    ] {
+        let task = READS_AFTER_FAILURE.replace("READ", read);
+        let want = format!("{row} {want}");
+        assert_breaches(read, &snapshot_with(&task), &[want.as_str()]);
+    }
+}
+
+/// The snapshot whose `nika:notify` leaf `ping` joins the group `pings`.
+fn snapshot_with_leaf_in_group(extra: &str) -> String {
+    snapshot_with(extra).replace(
+        "  ping:\n    after: { keep: success }\n",
+        "  ping:\n    group: pings\n    after: { keep: success }\n",
+    )
+}
+
+#[test]
+fn a_group_read_of_the_notify_leaf_reads_the_leaf() {
+    let probe = "  probe:\n    with: { all: \"${{ group.pings }}\" }\n    invoke: { tool: \"nika:fetch\", args: { url: \"https://status.example.com/x\", method: POST, body: \"${{ with.all }}\" } }\n";
+    let yaml = snapshot_with_leaf_in_group(probe);
+    assert!(yaml.contains("group: pings"), "the leaf joins the group");
+    assert_breaches(
+        "a fetch that reads the leaf's group",
+        &yaml,
+        &[
+            "task `probe` reads the `nika:notify` leaf `ping` that receives a secret",
+            "task `probe` reads a task's error other than its `.error.code` (the group fold \
+             `group.pings`)",
+        ],
+    );
+    // A read that names no task by a literal may read the leaf too.
+    let any = "  probe:\n    with: { s: \"${{ tasks[const.t].status }}\" }\n    invoke: { tool: \"nika:log\", args: { message: \"${{ with.s }}\" } }\n";
+    assert_breaches(
+        "a task chosen by a computed index",
+        &snapshot_with(any),
+        &[
+            "task `probe` reads the `nika:notify` leaf `ping`",
+            "task `probe` reads a task's error other than its `.error.code` (`tasks` read whole",
+        ],
+    );
+}
+
+#[test]
+fn one_members_status_through_a_group_of_other_tasks_stays_closed() {
+    let yaml = snapshot_with(
+        "  probe:\n    with: { s: \"${{ group.pages[0].status }}\" }\n    invoke: { tool: \"nika:log\", args: { message: \"${{ with.s }}\" } }\n",
+    )
+    .replace(
+        "  page:\n    invoke:\n",
+        "  page:\n    group: pages\n    invoke:\n",
+    );
+    assert!(yaml.contains("group: pages"));
+    let wf = parsed(&yaml);
+    assert!(closed(&wf), "{:?}", scan(&wf));
+}
+
 #[test]
 fn a_skill_breaks_the_agent_rule_and_the_file_rule() {
     let task = "  sum:\n    agent:\n      prompt: \"Summarize\"\n      tools: [\"nika:jq\"]\n      skills: [\"./.nika/state/snap/skills/s/SKILL.md\"]\n";

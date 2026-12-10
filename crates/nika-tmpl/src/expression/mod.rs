@@ -20,6 +20,9 @@
 //!   with its FULL path (the dataflow schema-typing surface · ADR-092 #4).
 //! - [`task_error_paths`] — every `tasks.<id>.error.<path…>` chain
 //!   (a closed workflow reads no task's error but its `.error.code`).
+//! - [`opaque_task_reads`] — every read of a task's record whose shape
+//!   does not prove it reads nothing but `.error.code`, `.output…` or
+//!   `.status` (a bare `tasks.<id>`, a `group.*` fold, a computed index).
 //! - [`is_boolean_shaped`] — the static `when:` shape gate
 //!   (`NIKA-PARSE-WHEN-001`).
 //!
@@ -39,7 +42,7 @@ pub use error::ExprError;
 pub use lookalike::single_brace_reference_heads;
 pub use parser::parse_expression;
 pub use refs::{
-    bare_task_refs, expr_refs, is_boolean_shaped, task_error_paths, task_output_paths,
-    with_alias_paths,
+    OpaqueTaskRead, bare_task_refs, expr_refs, is_boolean_shaped, opaque_task_reads,
+    task_error_paths, task_output_paths, with_alias_paths,
 };
 pub use template::{TemplateIsland, scan_templates};

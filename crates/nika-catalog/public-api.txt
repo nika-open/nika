@@ -3034,6 +3034,97 @@ impl<T> core::convert::From<T> for nika_catalog::region::ParseRegionError
 pub fn nika_catalog::region::ParseRegionError::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_catalog::region::ParseRegionError where T: 'static
 pub fn nika_catalog::region::ParseRegionError::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub mod nika_catalog::shelf
+#[repr(usize)] pub enum nika_catalog::shelf::Role
+pub nika_catalog::shelf::Role::Deletes = 0
+pub nika_catalog::shelf::Role::Pays = 1
+pub nika_catalog::shelf::Role::Reads = 2
+pub nika_catalog::shelf::Role::Sends = 3
+pub nika_catalog::shelf::Role::Writes = 4
+impl core::clone::Clone for nika_catalog::shelf::Role
+pub fn nika_catalog::shelf::Role::clone(&self) -> nika_catalog::shelf::Role
+impl core::cmp::Eq for nika_catalog::shelf::Role
+impl core::cmp::PartialEq for nika_catalog::shelf::Role
+pub fn nika_catalog::shelf::Role::eq(&self, other: &nika_catalog::shelf::Role) -> bool
+impl core::fmt::Debug for nika_catalog::shelf::Role
+pub fn nika_catalog::shelf::Role::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_catalog::shelf::Role
+impl core::marker::StructuralPartialEq for nika_catalog::shelf::Role
+impl<D> owo_colors::OwoColorize for nika_catalog::shelf::Role
+impl<T, U> core::convert::Into<U> for nika_catalog::shelf::Role where U: core::convert::From<T>
+pub fn nika_catalog::shelf::Role::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_catalog::shelf::Role where U: core::convert::Into<T>
+pub type nika_catalog::shelf::Role::Error = core::convert::Infallible
+pub fn nika_catalog::shelf::Role::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_catalog::shelf::Role where U: core::convert::TryFrom<T>
+pub type nika_catalog::shelf::Role::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_catalog::shelf::Role::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_catalog::shelf::Role where T: core::clone::Clone
+pub type nika_catalog::shelf::Role::Owned = T
+pub fn nika_catalog::shelf::Role::clone_into(&self, target: &mut T)
+pub fn nika_catalog::shelf::Role::to_owned(&self) -> T
+impl<T> core::any::Any for nika_catalog::shelf::Role where T: 'static + ?core::marker::Sized
+pub fn nika_catalog::shelf::Role::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_catalog::shelf::Role where T: ?core::marker::Sized
+pub fn nika_catalog::shelf::Role::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_catalog::shelf::Role where T: ?core::marker::Sized
+pub fn nika_catalog::shelf::Role::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_catalog::shelf::Role where T: core::clone::Clone
+pub unsafe fn nika_catalog::shelf::Role::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_catalog::shelf::Role
+pub fn nika_catalog::shelf::Role::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_catalog::shelf::Role where T: 'static
+pub fn nika_catalog::shelf::Role::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub struct nika_catalog::shelf::ShelfCard
+impl nika_catalog::shelf::ShelfCard
+pub fn nika_catalog::shelf::ShelfCard::capabilities(&self) -> &'static str
+pub fn nika_catalog::shelf::ShelfCard::effect(&self, role: nika_catalog::shelf::Role) -> core::option::Option<bool>
+pub fn nika_catalog::shelf::ShelfCard::effects(&self) -> &'static str
+pub fn nika_catalog::shelf::ShelfCard::id(&self) -> &'static str
+pub fn nika_catalog::shelf::ShelfCard::kind(&self) -> &'static str
+pub fn nika_catalog::shelf::ShelfCard::licence(&self) -> &'static str
+pub fn nika_catalog::shelf::ShelfCard::pricing(&self) -> &'static str
+pub fn nika_catalog::shelf::ShelfCard::provider(&self) -> &'static str
+pub fn nika_catalog::shelf::ShelfCard::tier(&self) -> &'static str
+pub fn nika_catalog::shelf::ShelfCard::title(&self) -> &'static str
+impl core::clone::Clone for nika_catalog::shelf::ShelfCard
+pub fn nika_catalog::shelf::ShelfCard::clone(&self) -> nika_catalog::shelf::ShelfCard
+impl core::cmp::Eq for nika_catalog::shelf::ShelfCard
+impl core::cmp::PartialEq for nika_catalog::shelf::ShelfCard
+pub fn nika_catalog::shelf::ShelfCard::eq(&self, other: &nika_catalog::shelf::ShelfCard) -> bool
+impl core::fmt::Debug for nika_catalog::shelf::ShelfCard
+pub fn nika_catalog::shelf::ShelfCard::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_catalog::shelf::ShelfCard
+impl core::marker::StructuralPartialEq for nika_catalog::shelf::ShelfCard
+impl<D> owo_colors::OwoColorize for nika_catalog::shelf::ShelfCard
+impl<T, U> core::convert::Into<U> for nika_catalog::shelf::ShelfCard where U: core::convert::From<T>
+pub fn nika_catalog::shelf::ShelfCard::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_catalog::shelf::ShelfCard where U: core::convert::Into<T>
+pub type nika_catalog::shelf::ShelfCard::Error = core::convert::Infallible
+pub fn nika_catalog::shelf::ShelfCard::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_catalog::shelf::ShelfCard where U: core::convert::TryFrom<T>
+pub type nika_catalog::shelf::ShelfCard::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_catalog::shelf::ShelfCard::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_catalog::shelf::ShelfCard where T: core::clone::Clone
+pub type nika_catalog::shelf::ShelfCard::Owned = T
+pub fn nika_catalog::shelf::ShelfCard::clone_into(&self, target: &mut T)
+pub fn nika_catalog::shelf::ShelfCard::to_owned(&self) -> T
+impl<T> core::any::Any for nika_catalog::shelf::ShelfCard where T: 'static + ?core::marker::Sized
+pub fn nika_catalog::shelf::ShelfCard::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_catalog::shelf::ShelfCard where T: ?core::marker::Sized
+pub fn nika_catalog::shelf::ShelfCard::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_catalog::shelf::ShelfCard where T: ?core::marker::Sized
+pub fn nika_catalog::shelf::ShelfCard::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_catalog::shelf::ShelfCard where T: core::clone::Clone
+pub unsafe fn nika_catalog::shelf::ShelfCard::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_catalog::shelf::ShelfCard
+pub fn nika_catalog::shelf::ShelfCard::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_catalog::shelf::ShelfCard where T: 'static
+pub fn nika_catalog::shelf::ShelfCard::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub fn nika_catalog::shelf::all_shelf_cards() -> &'static [nika_catalog::shelf::ShelfCard]
+pub fn nika_catalog::shelf::find_shelf_card(id: &str) -> core::option::Option<nika_catalog::shelf::ShelfCard>
+pub fn nika_catalog::shelf::shelf_cards_of(provider: &str) -> alloc::vec::Vec<nika_catalog::shelf::ShelfCard>
+pub fn nika_catalog::shelf::shelf_cards_with(capability: &str) -> alloc::vec::Vec<nika_catalog::shelf::ShelfCard>
 pub mod nika_catalog::suggest
 #[non_exhaustive] pub enum nika_catalog::suggest::Namespace
 pub nika_catalog::suggest::Namespace::Builtin

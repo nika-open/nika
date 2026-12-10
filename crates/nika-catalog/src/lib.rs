@@ -56,6 +56,7 @@ mod output;
 // a forced tool choice, a thinking type it does not take).
 #[cfg(all(feature = "providers", feature = "capabilities"))]
 mod sampling;
+pub mod shelf;
 pub mod suggest;
 pub mod types;
 pub mod validate;

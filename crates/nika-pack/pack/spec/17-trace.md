@@ -837,8 +837,12 @@ standing consent (a)).
 `shown_hash` · `world_hash` · `effect_level` (`reads_only` ·
 `writes_inside` · `writes_outside` · `sends_out` · `launches_programs`) ·
 `expiry` (`set` · `none`) · `expires_in_seconds` (present exactly when
-`expiry` is `set`). A reader never reads a `standing` decision as a fresh
-one.
+`expiry` is `set`) · `started_by` (`operator` · `agent` · `beat`: who
+started the run, 10 standing consent (k)) · `runs_used` and `runs_limit`
+(present exactly when the record admits agents: the runs counted in the
+last 24 hours, this one included where it counts, and the record's
+number N, 10 standing consent (l)). A reader never reads a `standing`
+decision as a fresh one.
 
 ### Standing consent world (additive)
 

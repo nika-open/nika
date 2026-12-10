@@ -77,6 +77,48 @@ fn the_run_card_reads_in_french() {
     );
 }
 
+/// A gate passed on a record that admits agents, in a run an agent started, says so and gives the
+/// count, in both languages; an operator's run on it gives the count alone.
+#[test]
+fn a_gate_passed_on_an_agents_record_names_the_starter_and_the_count() {
+    let root = Path::new(".");
+    let run = r#""execution":{"uuid":"01a1489f-a9d7-71f0-a44b-dc8a90d7db7c"}"#;
+    let decided = |task: &str| {
+        format!(
+            r#"{{"kind":"approval_decided",{run},"fields":[{{"key":"task","value":"{task}"}},{{"key":"decision","value":"allow"}},{{"key":"source","value":"standing"}}]}}"#
+        )
+    };
+    let reused = |task: &str, who: &str| {
+        format!(
+            r#"{{"kind":"consent_reused",{run},"fields":[{{"key":"task","value":"{task}"}},{{"key":"record","value":"0123456789abcdef0123"}},{{"key":"expiry","value":"set"}},{{"key":"expires_in_seconds","value":2678400}},{{"key":"started_by","value":"{who}"}},{{"key":"runs_used","value":3}},{{"key":"runs_limit","value":20}}]}}"#
+        )
+    };
+    let frames = [
+        format!(r#"{{"kind":"workflow_started",{run},"fields":[{{"key":"workflow","value":"w"}}]}}"#),
+        decided("go"),
+        reused("go", "agent"),
+        decided("send"),
+        reused("send", "operator"),
+        format!(r#"{{"kind":"workflow_completed",{run},"fields":[{{"key":"status","value":"succeeded"}}]}}"#),
+    ]
+    .join("\n");
+    let facts = RunFacts::of(Path::new("t.ndjson"), &frames).expect("facts");
+    let en = facts.result_in(root, Path::new("w.nika"), false);
+    assert!(
+        en.contains("approved by a standing consent · nobody was asked · an agent started this run · `go` · record 01234567…0123 · expires in 31 d · 3 of 20 runs in the last 24 hours"),
+        "{en}"
+    );
+    assert!(
+        en.contains("approved by a standing consent · nobody was asked · `send` · record 01234567…0123 · expires in 31 d · 3 of 20 runs in the last 24 hours"),
+        "{en}"
+    );
+    let fr = facts.result_in(root, Path::new("w.nika"), true);
+    assert!(
+        fr.contains("personne n'a été interrogé · un agent a lancé ce run · `go` · fiche 01234567…0123 · expire dans 31 j · 3 runs sur 20 ces dernières 24 heures"),
+        "{fr}"
+    );
+}
+
 /// A gate a standing consent record let through says nobody was asked, names the record and how
 /// long it had left, in both languages; a reuse frame that never came says the record was not
 /// recorded.

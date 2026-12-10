@@ -75,13 +75,19 @@ pub fn run(fire: &FireArgs) -> VerbOutput {
     let root = path
         .parent()
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+    let run: fn(nika_execution::ExecutionContext<'_>, &RunShot) -> RunUpshot = if fire.now.is_some()
+    {
+        prod_run_chosen
+    } else {
+        prod_run
+    };
     let ctx = match FireCtx::new_with_execution(
         root.clone(),
         registry,
         index,
         now,
         std::process::id(),
-        Rc::new(prod_run),
+        Rc::new(run),
     ) {
         Ok(ctx) => ctx.with_provider_probes(nika_service_execution::access::provider_probes_env()),
         Err(error) => return VerbOutput::file(error.to_string()),
@@ -99,13 +105,19 @@ pub fn run(fire: &FireArgs) -> VerbOutput {
 fn with_env_file(fire: &FireArgs, env_file: &Path) -> VerbOutput {
     let label = &fire.label;
     let vars = match nika_arm::env_file::read(env_file) {
-        Ok(vars) => with_host_markers_kept(vars),
+        Ok(vars) => vars,
         Err(error) => {
             return VerbOutput::env(format!(
                 "arm fire {label}: {error} · nothing fired (the run's keys live in this file)"
             ));
         }
     };
+    if let Some(name) = marker_named(&vars) {
+        return VerbOutput::env(format!(
+            "arm fire {label}: the env file sets {name}, a name agent hosts declare themselves \
+             with · nothing fired (who starts a run is never read from this file)"
+        ));
+    }
     let mut args = vec!["arm".to_owned(), "fire".to_owned(), label.clone()];
     for (flag, value) in [("--now", &fire.now), ("--unit-rev", &fire.unit_rev)] {
         if let Some(value) = value {
@@ -118,12 +130,13 @@ fn with_env_file(fire: &FireArgs, env_file: &Path) -> VerbOutput {
     ))
 }
 
-/// `vars` without the agent host markers it leaves empty: an env file never takes back a
-/// marker this process carries.
-fn with_host_markers_kept(mut vars: Vec<(String, String)>) -> Vec<(String, String)> {
+/// The first agent host marker `vars` names, whatever its value: an env file never sets or clears
+/// who started a run (spec 10, standing consent (k)).
+fn marker_named(vars: &[(String, String)]) -> Option<&str> {
     let markers = nika_cli_host::agent_host::AGENT_HOST_MARKERS;
-    vars.retain(|(name, value)| !(value.is_empty() && markers.contains(&name.as_str())));
-    vars
+    (vars.iter())
+        .map(|(name, _)| name.as_str())
+        .find(|name| markers.contains(name))
 }
 
 /// Become `nika <args>` with `vars` set: unix `exec`, so the beat fires in this
@@ -193,12 +206,29 @@ pub(crate) fn prod_run(
     execution: nika_execution::ExecutionContext<'_>,
     shot: &RunShot,
 ) -> RunUpshot {
+    run_at(execution, shot, nika_cli_host::lane::RunDoor::Arm)
+}
+
+/// [`prod_run`] for a slot chosen by hand (`--now`, a rehearsal's scripted clock): no standing
+/// consent record applies (spec 10, standing consent (k)).
+pub(crate) fn prod_run_chosen(
+    execution: nika_execution::ExecutionContext<'_>,
+    shot: &RunShot,
+) -> RunUpshot {
+    run_at(execution, shot, nika_cli_host::lane::RunDoor::ArmChosen)
+}
+
+fn run_at(
+    execution: nika_execution::ExecutionContext<'_>,
+    shot: &RunShot,
+    door: nika_cli_host::lane::RunDoor,
+) -> RunUpshot {
     debug_assert!(!shot.workflow().is_empty());
     debug_assert_eq!(shot.generation().as_str().len(), 64);
     let Ok(_room) = enter_room(shot.project(), shot.root()) else {
         return RunUpshot::new(exit::ENV, None);
     };
-    let Ok(receipt) = run_quietly(|| verbs::run::run_arm_context(execution, shot)) else {
+    let Ok(receipt) = run_quietly(|| verbs::run::run_arm_context(execution, shot, door)) else {
         return RunUpshot::new(exit::ENV, None);
     };
     RunUpshot::new(
@@ -280,14 +310,19 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    use super::{enter_room, parse_now, with_host_markers_kept};
+    use super::{enter_room, marker_named, parse_now};
 
     #[test]
-    fn an_env_file_never_empties_an_agent_host_marker() {
+    fn an_env_file_that_names_an_agent_host_marker_is_named_whatever_its_value() {
         let pair = |name: &str, value: &str| (name.to_owned(), value.to_owned());
-        let vars = vec![pair("CLAUDECODE", ""), pair("CI", "1"), pair("KEY", "")];
-        let kept = vec![pair("CI", "1"), pair("KEY", "")];
-        assert_eq!(with_host_markers_kept(vars), kept);
+        assert_eq!(marker_named(&[pair("CLAUDECODE", "")]), Some("CLAUDECODE"));
+        assert_eq!(
+            marker_named(&[pair("KEY", "x"), pair("CI", "1")]),
+            Some("CI")
+        );
+        assert_eq!(marker_named(&[pair("NIKA_SEAT", "1")]), Some("NIKA_SEAT"));
+        assert_eq!(marker_named(&[pair("KEY", ""), pair("TOKEN", "t")]), None);
+        assert_eq!(marker_named(&[]), None);
     }
 
     #[test]

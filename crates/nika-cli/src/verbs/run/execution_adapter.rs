@@ -83,8 +83,9 @@ impl AdmittedWorld {
 
     /// The records the fresh run `request` may pass its gates on. None for a run that continues
     /// a trace or runs part of the workflow, for one whose cost cap a person waived
-    /// (`uncapped`), and for one an agent host started: a record stands for the runs its
-    /// operator starts (spec 10, standing consent (f) and (k)).
+    /// (`uncapped`), for a beat fired at a slot its requester chose, and for a seat's or a
+    /// continuous-integration run; an agent's run only on a record that admits agents (spec 10,
+    /// standing consent (f), (k) and (l)).
     fn holding_records(
         mut self,
         request: &CliExecutionRequest<'_>,
@@ -93,19 +94,26 @@ impl AdmittedWorld {
         plan: &nika_providers::ExecutionAccessPlan,
         uncapped: bool,
     ) -> Self {
+        use nika_cli_host::agent_host::{Starter, starter};
+        use nika_cli_host::lane::RunDoor;
         self.door = request.door;
         let continues = request.resume.is_some_and(|resume| resume.trace.is_some());
+        let started_by = starter(request.door == RunDoor::Arm);
         if continues
             || uncapped
             || request.task_filter.is_some()
-            || nika_cli_host::agent_host::agent_host_marker().is_some()
+            || request.door == RunDoor::ArmChosen
+            || started_by == Starter::Neither
         {
             return self;
         }
+        let confined = nika_runtime::sandbox_select::select_command_sandbox().is_confined();
+        let say = !(request.json || request.output_json || request.mode == RenderMode::Quiet);
+        let door = super::standing_door::Door::new(started_by, confined, say);
         let operator = nika_runtime::compose::operator_identity();
         let journaled = !request.no_trace_file;
         self.held = self.at_the_door(request.file, journaled, wf, (inputs, plan), |leg| {
-            super::standing_door::held(leg, &operator)
+            super::standing_door::held(leg, &operator, door)
         });
         self
     }
@@ -180,6 +188,7 @@ impl AdmittedWorld {
         let withheld = self.driver.withheld().files();
         // The root the run's file builtins resolve against, so the witness judges their reads.
         let root = self.driver.sandbox_root();
+        let env_names = super::standing_env::bound_names(wf, plan, &self.connections);
         let leg = super::standing_door::Leg {
             door: self.door,
             journaled,
@@ -193,6 +202,7 @@ impl AdmittedWorld {
             plan,
             withheld: &withheld,
             projects: &self.project_files(),
+            env_names: &env_names,
         };
         judge(&leg)
     }
@@ -371,6 +381,7 @@ impl CliExecutionRequest<'_> {
 pub(crate) fn run_arm_context(
     context: nika_execution::ExecutionContext<'_>,
     shot: &nika_arm::fire::RunShot,
+    door: nika_cli_host::lane::RunDoor,
 ) -> RunVerdict {
     run_start_gc(false, false, None);
     let vars: Vec<String> = shot.input_vars().collect();
@@ -393,7 +404,7 @@ pub(crate) fn run_arm_context(
         review_channel: nika_cli_host::run_cost::ReviewChannel::Unavailable,
         invocation_cost: Some(shot.ceiling()),
         run_facts: arm_run_facts(shot),
-        door: nika_cli_host::lane::RunDoor::Arm,
+        door,
     };
     run_admitted_context(context, &request, shot.root().to_path_buf())
 }

@@ -219,6 +219,37 @@ fn the_engines_own_folder_is_no_part_of_the_world() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A reach that starts inside the engine's own folder holds nothing there, whatever it names.
+#[test]
+fn a_reach_that_starts_in_the_engines_folder_holds_nothing_there() {
+    let base = std::env::temp_dir().join(format!("nika-inventory-start-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(base.join(".nika/traces")).unwrap();
+    let root = base.canonicalize().unwrap();
+    std::fs::write(root.join(".nika/traces/run.ndjson"), b"{}\n").unwrap();
+    std::fs::write(root.join(".nika/notes.md"), b"hi\n").unwrap();
+    for reach in [&["./.nika/**"][..], &["./.nika/notes.md"], &["./.NIKA/**"]] {
+        let inventory = walk(&root, reach, LeftOut::default()).unwrap();
+        assert_eq!(inventory.files().count(), 0, "{reach:?}");
+        assert_eq!(inventory.folders().count(), 0, "{reach:?}");
+    }
+    // A folder of that name deeper down, as the operator's `~/.nika` under a wide root, is never
+    // walked either, in any letter case.
+    std::fs::create_dir_all(root.join("home/.Nika/keys")).unwrap();
+    std::fs::write(root.join("home/.Nika/keys/k"), b"k\n").unwrap();
+    std::fs::write(root.join("home/readme.md"), b"hi\n").unwrap();
+    let wide = walk(&root, &["./home/**"], LeftOut::default()).unwrap();
+    let files: Vec<&str> = wide.files().map(|(path, _, _)| path).collect();
+    assert_eq!(files, ["home/readme.md"]);
+    assert!(
+        !wide
+            .folders()
+            .any(|folder| folder.eq_ignore_ascii_case("home/.nika")),
+        "the folder itself is not held"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A folder the walk cannot open refuses the inventory, unless it is hidden: never a silent cut.
 #[test]
 fn an_unreadable_folder_refuses_the_walk_unless_hidden() {

@@ -249,9 +249,11 @@ pub enum EventKind {
     /// (`task` + `record` (the record's digest) + `shown_hash` + `world_hash` +
     /// `effect_level` (`reads_only` · `writes_inside` · `writes_outside` ·
     /// `sends_out` · `launches_programs`) + `expiry` (`set` · `none`) +
-    /// `expires_in_seconds` when `expiry` is `set`). Emitted right after the `approval_decided` frame whose
-    /// `source` is `standing`, in the same chain, so no reader takes the
-    /// reuse for a fresh decision.
+    /// `expires_in_seconds` when `expiry` is `set` + `started_by`
+    /// (`operator` · `agent` · `beat`) + `runs_used` and `runs_limit` for a
+    /// record that admits agents). Emitted right after the
+    /// `approval_decided` frame whose `source` is `standing`, in the same
+    /// chain, so no reader takes the reuse for a fresh decision.
     ConsentReused,
 }
 

@@ -12,7 +12,7 @@ use nika_types::id::EventId;
 use nika_types::resource::{KeyValue, Value};
 use nika_types::timestamp::Timestamp;
 
-use super::grant::{GrantAsk, GrantLeg, GrantRefused, prepare};
+use super::grant::{AgentsOffer, AgentsWithheld, GrantAsk, GrantLeg, GrantRefused, prepare};
 use super::{EffectLevel, Expiry, RecordRefused, keyed_checksum, sidecar, world_hash};
 
 const KEY: [u8; 32] = [5; 32];
@@ -135,6 +135,7 @@ fn ask<'a>(legs: &'a [GrantLeg], dir: &'a std::path::Path) -> GrantAsk<'a> {
         project: "project",
         operator: "alice",
         now_ms: NOW,
+        confined: false,
     }
 }
 
@@ -487,5 +488,115 @@ fn a_run_with_no_plan_sends_out() {
     }
     let (_, card) = prepare(&ask(&legs, &dir)).expect("granted");
     assert_eq!(card.level, EffectLevel::SendsOut);
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
+/// Each leg's opening frame takes `key` set to `value`.
+fn opened(legs: &mut [GrantLeg], key: &str, value: &str) {
+    for leg in 0..legs.len() {
+        set(legs, (leg, 0), key, Some(s(value)));
+    }
+}
+
+fn permits_json(f: impl FnOnce(&mut nika_cap::Permits)) -> String {
+    let mut permits = nika_cap::Permits::new();
+    f(&mut permits);
+    serde_json::to_string(&permits).unwrap()
+}
+
+/// A run that named the environment it binds, wrote no file inside its read reach and launches
+/// no program is offered to agents with those names; a run that did not name them, or whose legs
+/// named different ones, is not.
+#[test]
+fn agents_are_offered_where_the_run_named_its_environment() {
+    let (dir, sha, _) = traces("agents");
+    let mut legs = chain(&sha, r#"{"out/report.md":"new"}"#);
+    let offer = |legs: &[GrantLeg]| prepare(&ask(legs, &dir)).expect("granted").1.agents;
+    assert_eq!(
+        offer(&legs),
+        AgentsOffer::NotOffered(AgentsWithheld::EnvUnknown)
+    );
+    opened(&mut legs, "standing_env", "HOME,REPORT_HOOK");
+    let (_, card) = prepare(&ask(&legs, &dir)).expect("granted");
+    assert_eq!(
+        card.agents,
+        AgentsOffer::Offered(vec!["HOME".to_owned(), "REPORT_HOOK".to_owned()])
+    );
+    assert!(!card.programs, "no program, no tool server");
+    set(&mut legs, (0, 0), "standing_env", Some(s("HOME")));
+    assert_eq!(
+        offer(&legs),
+        AgentsOffer::NotOffered(AgentsWithheld::EnvUnknown),
+        "two legs, two environments"
+    );
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
+/// Never on a seat, never where a written file lies inside the read reach, never where a
+/// workflow that launches programs wrote a file, and for programs only where this machine
+/// confines them.
+#[test]
+fn agents_are_withheld_on_a_seat_from_state_and_from_unconfined_programs() {
+    let (dir, sha, _) = traces("withheld");
+    let offer = |legs: &[GrantLeg], confined: bool| {
+        let (_, card) = prepare(&ask(legs, &dir).with_confined(confined)).expect("granted");
+        (card.agents, card.programs)
+    };
+    let wrote = |permits: &str| {
+        let mut legs = chain(&sha, r#"{"out/report.md":"new"}"#);
+        opened(&mut legs, "standing_env", "HOME");
+        opened(&mut legs, "permits_json", permits);
+        legs
+    };
+    let seated = {
+        let mut legs = wrote(&permits_json(|_| {}));
+        set(&mut legs, (1, 0), "harness_seat", Some(s("claude")));
+        legs
+    };
+    assert_eq!(
+        offer(&seated, true).0,
+        AgentsOffer::NotOffered(AgentsWithheld::Seat)
+    );
+    let reads_out = permits_json(|p| {
+        p.fs = Some(nika_cap::FsPermits::new(
+            vec!["./out/**".to_owned()],
+            vec!["./out/**".to_owned()],
+        ));
+    });
+    assert_eq!(
+        offer(&wrote(&reads_out), true).0,
+        AgentsOffer::NotOffered(AgentsWithheld::StateInReach)
+    );
+    let launches = permits_json(|p| p.exec = Some(nika_cap::ExecPermit::Any));
+    assert_eq!(
+        offer(&wrote(&launches), true),
+        (
+            AgentsOffer::NotOffered(AgentsWithheld::StateWithPrograms),
+            true
+        )
+    );
+    let mut clean = chain(&sha, "{}");
+    opened(&mut clean, "standing_env", "HOME");
+    opened(&mut clean, "permits_json", &launches);
+    assert_eq!(
+        offer(&clean, false).0,
+        AgentsOffer::NotOffered(AgentsWithheld::Unconfined)
+    );
+    assert_eq!(
+        offer(&clean, true),
+        (AgentsOffer::Offered(vec!["HOME".to_owned()]), true)
+    );
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
+/// A tool grant that may reach an MCP server says that what the server does may change.
+#[test]
+fn a_tool_server_grant_says_what_it_does_may_change() {
+    let (dir, sha, _) = traces("servers");
+    let mut legs = chain(&sha, "{}");
+    let servers = permits_json(|p| p.tools = Some(vec!["mcp:files/*".to_owned()]));
+    opened(&mut legs, "permits_json", &servers);
+    let (_, card) = prepare(&ask(&legs, &dir)).expect("granted");
+    assert!(card.programs);
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 }

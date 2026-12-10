@@ -206,7 +206,7 @@ enum Command {
     },
     /// Standing consent records: keep the yes typed at a confirm gate for later runs of the
     /// unchanged workflow, list them, revoke them. Only a person at a terminal keeps one.
-    #[command(hide = true, display_order = 71)]
+    #[command(hide = true, display_order = 71, after_help = verbs::consent::HELP)]
     Consent {
         #[command(subcommand)]
         action: verbs::consent::ConsentAction,

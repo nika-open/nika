@@ -1,7 +1,19 @@
 # nika-catalog
 
 Compile-time capability vocabulary — 39 LLM providers, 120 MCP servers,
-13 embeddings, 30 builtins, 66 capability rules (as of 2026-11-24).
+13 embeddings, 30 builtins, 66 capability rules (as of 2026-11-24), plus the
+washed capability shelf (`src/shelf.rs`, `data/shelf.tsv`).
+
+## The shelf
+
+`data/shelf.tsv` is generated outside this repository, by the catalogue factory, from cards that
+passed a wash and a reviewer pass and reached `probed` or `proven`. It is read-only, carries public
+fields only, and holds no vendor code. `find_shelf_card`, `shelf_cards_of` and `shelf_cards_with`
+read it; the table is split once, lazily.
+
+A card there says a thing exists, who publishes it, what it touches and how far it was checked. It
+never says the call works: `probed` is one dated HTTP answer, `proven` a sealed journal a reader can
+verify. Re-export the file when the shelf changes; the tests refuse a line that does not parse.
 
 <!-- The five counts above are not typed from memory. Three of them are
      asserted by this crate's own tests (`src/lib.rs` · `all_providers`,

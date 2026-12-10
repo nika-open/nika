@@ -283,4 +283,9 @@ extend-exclude = [
   # deliberately TORN journal: its bytes are the test. Same class as
   # `fuzz/corpus/` above.
   "crates/nika-tui-core/tests/fixtures/",
+  # The washed capability shelf: publisher-written titles and descriptions, many French and
+  # written without accents (`francaises`, `ministeres`, `indicateurs`), hundreds of hits in one
+  # generated file. It cannot be edited for a spell-check — the catalogue factory owns it — and
+  # allowlisting `francaises`/`ministeres` would blind the gate across the public tree.
+  "crates/nika-catalog/data/shelf.tsv",
 ]

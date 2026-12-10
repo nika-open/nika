@@ -182,6 +182,29 @@ fn run_observed(workflow: &Path, envs: &[(String, String)], vars: &[(String, Str
     }
 }
 
+/// The error codes the engine's own check emits for `workflow`: the code of every finding of
+/// `nika check --json` whose severity is `error`, and of every skill finding (the SKILLS rung
+/// lives beside the report, so its findings are listed apart).
+fn check_error_codes(workflow: &Path) -> std::collections::BTreeSet<String> {
+    let (tmp, program) = stage_live_program(workflow);
+    let mut cmd = hostless::command(env!("CARGO_BIN_EXE_nika"));
+    if let Some(ref dir) = tmp {
+        cmd.current_dir(dir.path());
+        cmd.arg("check").arg("input.nika").arg("--json");
+    } else {
+        cmd.arg("check").arg(&program).arg("--json");
+    }
+    let out = cmd.output().expect("binary checks");
+    let report: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect("`nika check --json` prints one JSON report");
+    let errors = (report["findings"].as_array().into_iter().flatten())
+        .filter(|finding| finding["severity"] == "error");
+    let skills = report["skill_findings"].as_array().into_iter().flatten();
+    (errors.chain(skills))
+        .filter_map(|finding| finding["code"].as_str().map(str::to_owned))
+        .collect()
+}
+
 fn fixture_dirs(root: &Path) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(root)
         .expect("readable fixture root")
@@ -194,7 +217,10 @@ fn fixture_dirs(root: &Path) -> Vec<PathBuf> {
 
 /// Mapping-law row 1 — static-red ⇒ never executes. Every invalid
 /// `core/authority` fixture runs at the real binary: the refusal lands
-/// BEFORE the prologue (zero task frames) and voices the judged code.
+/// BEFORE the prologue (zero task frames), the run's refusal voices every
+/// code the check emitted, and at least one the fixture expects (the
+/// conformance protocol's matching rule: a refused fixture is met by any
+/// one of its expected codes).
 #[test]
 fn statically_refused_fixtures_never_execute() {
     let root = spec_dir().join("conformance/tests/core/authority");
@@ -235,11 +261,35 @@ fn statically_refused_fixtures_never_execute() {
                 observed.kinds
             ));
         }
-        for err in expected["errors"].as_array().into_iter().flatten() {
-            let code = err["code"].as_str().unwrap_or_default();
-            if !code.is_empty() && !observed.text.contains(code) {
-                failures.push(format!("{name}: the refusal never voices {code}"));
+        let checked = check_error_codes(&input);
+        if checked.is_empty() {
+            failures.push(format!(
+                "{name}: judged red but the check emitted no error code"
+            ));
+        }
+        for code in &checked {
+            if !observed.text.contains(code.as_str()) {
+                failures.push(format!(
+                    "{name}: the run's refusal never voices {code}, which the check emitted"
+                ));
             }
+        }
+        let wanted: Vec<String> = (expected["errors"].as_array().into_iter().flatten())
+            .filter_map(|err| {
+                (err["code"].as_str())
+                    .or_else(|| err["namespace"].as_str())
+                    .filter(|code| !code.is_empty())
+                    .map(str::to_owned)
+            })
+            .collect();
+        if !wanted.is_empty()
+            && !wanted
+                .iter()
+                .any(|code| observed.text.contains(code.as_str()))
+        {
+            failures.push(format!(
+                "{name}: the run's refusal voices none of the expected codes {wanted:?}"
+            ));
         }
     }
     assert!(

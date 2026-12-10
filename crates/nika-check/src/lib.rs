@@ -164,6 +164,8 @@ mod run_decl;
 mod secrets;
 mod skipped_read;
 pub mod slots;
+#[cfg(test)]
+mod state_folder_tests;
 mod tools;
 pub mod trifecta;
 mod walk;
@@ -203,6 +205,7 @@ pub use hints::{
 pub use lift::LiftFinding;
 pub use literal_credential::LiteralCredential;
 pub use nika_check_analyzer::read_paths::static_read_paths;
+pub use nika_check_analyzer::state_folder::StateFolderFinding;
 pub use nika_check_analyzer::{McpCalls, McpCatalogLookup, McpCost, McpCostClass, McpPriceData};
 pub use order::OrderFinding;
 pub use permit_taint::{PermitTaint, PermitTaintKind};
@@ -457,6 +460,13 @@ pub struct CheckReport {
     /// (`consent_findings`, matched on the same gate and sink).
     #[serde(default)]
     pub trifecta_mitigations: Vec<nika_cap::TrifectaMitigation>,
+    /// Every state-folder refusal (spec 10 §The state folder · `NIKA-AUTH-013`): a
+    /// `permits.fs` entry that reaches a `.nika/state` folder other than as the workflow's own
+    /// literal entry, and each reason a workflow that names its own folder is not closed. Not
+    /// DAG-gated: the law reads the envelope and each task's own text. A call to a child that
+    /// names its folder rides [`CheckReport::composition`]. Additive, and absent when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub state_folder_findings: Vec<StateFolderFinding>,
     /// Every deep `tasks.X.output.<path>` reference the declared shape
     /// (`schema:` / `output:` bindings) PROVES invalid — typo'd field
     /// names caught before a single token is spent (ADR-092 #4).
@@ -616,6 +626,7 @@ impl CheckReport {
             && self.order_findings.is_empty()
             && self.lift_findings.is_empty()
             && self.trifecta_findings.is_empty()
+            && self.state_folder_findings.is_empty()
             && self.schema_findings.is_empty()
             && self.unknown_tools.is_empty()
             && self.unknown_args.is_empty()
@@ -855,6 +866,7 @@ fn judge(
         lift_findings: lift::scan_idle_doors(wf),
         trifecta_findings: trifecta.violations,
         trifecta_mitigations: trifecta.mitigations,
+        state_folder_findings: analyzer::state_folder::scan(wf),
         schema_findings,
         unverifiable_output_refs,
         unknown_tools: tools::scan_unknown_tools(wf),

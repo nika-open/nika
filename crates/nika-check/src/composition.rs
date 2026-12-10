@@ -15,6 +15,10 @@
 //!   child's `vars:` inputs, or the child's `outputs:` ⋢ the parent's
 //!   `returns:`) — law 2, judged with the ONE type core
 //!   ([`nika_types::types::assignable`]).
+//! - `NIKA-AUTH-013` · the call reaches a child that names its state folder
+//!   (spec 10 §The state folder · a parent never holds a grant to a child's
+//!   state folder), or one whose own check refuses a grant that reaches a
+//!   state folder, the child itself or one below it.
 //!
 //! Two halves, one voice: [`scan_static`] is PURE (runs in every
 //! `check()` — a templated target needs no filesystem to refuse);
@@ -60,7 +64,9 @@ pub struct CompositionFinding {
     pub task: String,
     /// The `workflow:` target as written.
     pub target: String,
-    /// `NIKA-COMP-001` | `NIKA-COMP-002` | `NIKA-COMP-003` | `NIKA-COMP-004`.
+    /// `NIKA-COMP-001` | `NIKA-COMP-002` | `NIKA-COMP-003` | `NIKA-COMP-004`, or
+    /// `NIKA-AUTH-013` for a call to a child that names its state folder or holds a grant that
+    /// reaches one.
     pub code: &'static str,
     /// The human detail (names the exact repair).
     pub detail: String,
@@ -563,8 +569,8 @@ fn judge_capped(
 }
 
 /// Judge ONE call: resolve the child (COMP-001), then laws 2 (COMP-004),
-/// 3/4 (COMP-002) and 7 (COMP-003 over the closure), then the child's own
-/// calls ([`judge_children`]).
+/// the state folder (AUTH-013), 3/4 (COMP-002) and 7 (COMP-003 over the
+/// closure), then the child's own calls ([`judge_children`]).
 fn judge_call(cx: &JudgeCtx<'_>, walker: &mut GraphWalker<'_>, out: &mut Vec<CompositionFinding>) {
     let mut push = |code: &'static str, detail: String| {
         out.push(CompositionFinding {
@@ -615,6 +621,16 @@ fn judge_call(cx: &JudgeCtx<'_>, walker: &mut GraphWalker<'_>, out: &mut Vec<Com
     for detail in typed_call_defects(cx.args, cx.returns, &child, cx.parent_env) {
         push("NIKA-COMP-004", detail);
     }
+    // A workflow that names its state folder is never called as a child: a
+    // parent never holds a grant to a child's state folder (spec 10 §The state
+    // folder). A child whose own check refuses a grant that reaches a state
+    // folder, another workflow's included, is refused at the call the same way:
+    // the state folder law is judged on the child itself, never by containment.
+    let reserved = crate::analyzer::state_folder::scan(&child);
+    if crate::analyzer::state_folder::names_own_state_folder(&child) || !reserved.is_empty() {
+        push("NIKA-AUTH-013", state_folder_call_detail(&child, &reserved));
+        return;
+    }
     // Laws 3/4 — effect containment (child ⊆ parent). F-O8 « absent =
     // zero authority »: an absent parent block IS the empty boundary.
     // NEP-0003 retires the draft-inferred reading (ex LAW-AUTH-0306): an
@@ -632,6 +648,26 @@ fn judge_call(cx: &JudgeCtx<'_>, walker: &mut GraphWalker<'_>, out: &mut Vec<Com
         push("NIKA-COMP-002", detail);
     }
     judge_children(&child, &child_id, cx, walker, out);
+}
+
+/// The refusal of a call whose child names its own state folder, or holds a grant its own
+/// check refuses for reaching a state folder (`findings`, the child's state-folder rows).
+fn state_folder_call_detail(child: &RawWorkflow, findings: &[crate::StateFolderFinding]) -> String {
+    let name = child.workflow.as_ref().map_or("", |n| n.value.as_str());
+    if crate::analyzer::state_folder::names_own_state_folder(child) {
+        return format!(
+            "the child `{name}` names its state folder `./.nika/state/{name}/`, and a workflow \
+             that names its state folder is never called as a child workflow: a parent never \
+             holds a grant to a child's state folder (spec 10 §The state folder); run it on its \
+             own"
+        );
+    }
+    let rows: Vec<&str> = findings.iter().map(|f| f.detail.as_str()).collect();
+    format!(
+        "the child `{name}` holds a grant that reaches a `.nika/state` folder, which its own \
+         check refuses (spec 10 §The state folder): {}",
+        rows.join(" · ")
+    )
 }
 
 /// Law 4 at every depth: judge the child's own calls against the composed

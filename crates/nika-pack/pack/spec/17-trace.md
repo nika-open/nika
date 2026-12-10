@@ -178,7 +178,8 @@ reference engine 0.118) beside the cost fields (`total_cost_usd` ·
 `elapsed_ms` (the run clock, read through the engine's clock seam) ·
 `tasks_total` · `tasks_ok` · `tasks_failed` · `tasks_recovered` ·
 `tasks_skipped` · `tasks_cancelled` · what a human card computes, so a
-machine reader never re-derives it from the task frames.
+machine reader never re-derives it from the task frames. `workflow_paused`
+carries the cost fields too, for the leg it ends.
 
 ### Per-item evidence (additive)
 
@@ -507,7 +508,8 @@ count. A task has at most one such frame, and only after 256 rows.
 `task_started` and before its terminal frame: `task_completed`,
 `task_failed`, `task_skipped` or `task_cancelled`. A paused task has no
 terminal frame: its rows lie before the run's `workflow_paused` frame, which
-names it in its `task` field. No row lies after the run's terminal workflow
+names it in its `task` field or in a row of its `parked` array (§a recovered
+task on resume). No row lies after the run's terminal workflow
 frame (`workflow_completed` · `workflow_failed` · `workflow_cancelled` ·
 `workflow_paused`) until a new `workflow_started`. The reference engine
 writes the rows when the task settles, after its `task_retrying` frames, so a
@@ -852,7 +854,12 @@ the journal alone. The opening frame carries either `standing_world` (the
 keyed digest of the world's members other than the inventory),
 `standing_inventory` (the sha256 of an inventory sidecar) and
 `standing_workflow` (the workflow's path from the project root: its parts
-joined by `/`, no `.` part, never climbing), or
+joined by `/`, no `.` part, never climbing), with `standing_env`: the names
+of the environment values a record that admits agents would bind, each
+once, in byte order, `HOME` always among them, joined by `,`. It is written
+only when the run can name them all, so never for a run with a secret or a
+connection credential that does not come from the environment, with a task
+that runs on a seat, or with a name that holds a `,`; or
 `standing_unavailable`: why the world could not be established, one fixed
 reason, never an error's text (`child_workflow` · `workflow_outside` ·
 `workflow_name` ·
@@ -862,7 +869,8 @@ model known only while the run runs). Such a run is
 never granted a record. The sidecar is a file named by its own sha256 in
 `.nika/standing-inventory/`, beside the traces folder, which holds journals
 alone; it lists every file the read reach holds with a keyed checksum
-each, and every folder. Every terminal frame of such a run, a pause's
+each, and every folder, what 10 standing consent (b) never inventories
+aside. Every terminal frame of such a run, a pause's
 included, carries `reads_matched` (whether every read of the run agreed with
 that inventory) and `written_paths`: one JSON object, serialized as JSON text,
 naming each file a write of the run landed on with the keyed checksum of its
@@ -979,6 +987,103 @@ plan and called it a resume. The declared compatibility is journaled on
 the new run's boot manifest, so the attestation says under whose
 authority the versions were crossed.
 
+## A recovered task on resume (normative)
+
+A resume serves a settled task from the journal only where the task and
+its inputs are unchanged. This section judges a task the journal
+records as `success`/`recovered` ([13](./13-outcomes.md)) whose
+`on_error` holds `recover:`, on every resume, the answer to a gate
+included. A task recorded `recovered` by `on_error: skip` (a `for_each`
+row) is served as any settled task.
+
+**What a recovery journals.** The `task_completed` frame of such a task
+carries two additive fields beside `def_hash` and `input_hash`:
+
+- `def_hash_core` · the `def_hash` recipe with the value of `recover:`
+  alone left out: everything else `def_hash` covers stays in it,
+  `on_error`, `on_codes` and what the recipe adds beyond the written
+  text included;
+- `recover_identity` · the JCS+blake3 digest of the render of
+  `recover:` over the projection below. It is absent where the render
+  would carry a secret value. For a `for_each` task it is the
+  JCS+blake3 digest of the pairs (`index`, the identity of that row's
+  render), one per recovered row in index order, and it is absent where
+  any recovered row has none.
+
+The projection reads each `tasks.<id>` the render reads as a resume
+rebuilds it, when the recovery first settles and on every resume alike:
+a task a resume would serve reads as `success`/`normal` with no `error`; a
+task evaluated again by this section reads as `success`/`recovered` with
+its `recovered_from` as its `error`; any other task reads with the
+`output`, `status`, `cause` and `error` its terminal frame's outcome
+gives. Each reads with its `output:` bindings recomputed from that
+output, and with the clocks left out: `started_at`, `ended_at` and
+`duration_ms`. These are frame fields: the outcome record (13) is
+unchanged.
+
+**The rules.**
+
+1. **Its action never runs again while it is unchanged.** Unchanged
+   means its `def_hash_core` and its `input_hash` both equal the
+   journal's; where the journal has no `def_hash_core`, its `def_hash`
+   is compared instead. Any other change (the task edited, `on_error`
+   removed, `on_codes` narrowed, a `for_each` list changed, an input
+   changed) runs the task again, as any changed task.
+2. **Its `recover:` is evaluated again**, against the resumed run's
+   records, whatever it holds, a constant included. A `for_each` task
+   evaluates it per recovered row, with that row's `item`, `index` and
+   `with:`; a row whose evaluation would wait for a task fails at once,
+   as a live iteration does. Where the render's identity equals the journal's
+   `recover_identity`, the journaled value is served; where it differs,
+   or the journal has none, the task settles with the evaluated value.
+   A recovered value the journal holds only by its length and digest is
+   never served: the task settles with the evaluated value. A row that
+   was not recovered and whose bytes the journal withholds is an action
+   output the journal does not hold: the task runs again, as any settled
+   task whose output the journal withholds. Where the evaluation itself
+   fails, the task settles `task_failed` with the render's error, no
+   `task_started`, no spend and the recorded `attempts`; `on_error` and `retry:` do not
+   apply again, as for a live recovery whose render fails
+   ([05](./05-errors.md#recover-reference-resolution-normative)).
+3. **That evaluation is judged as a live recovery is**: its labels come
+   from what it reads, secrets are masked as in a live recovery, and a
+   recovered `nika:prompt` gate still holds no approval.
+4. **Each leg journals the mark**, in place of the `task_cache_hit` a
+   served task journals ([08](./08-out-of-scope.md)): `task_recovered`
+   with the recorded `code` and `reevaluated: true` (additive), then
+   `task_completed` with outcome `success`/`recovered`,
+   the recorded `recovered_from` and `attempts`, `duration_ms: 0`,
+   `def_hash`, `def_hash_core`, `input_hash`, and `recover_identity`
+   when there is one. No `task_started` precedes it, and it carries no
+   cost, usage or tokens: the leg that ran the action counted them. A
+   `for_each` task's frame carries its recorded `items` rows without
+   each row's evidence of the leg that ran it (`duration_ms`,
+   `model_reported`, `model_reported_source`); `child` stays. A run
+   view therefore counts the recovery once per leg.
+5. **A leg that pauses before a recovery settles** journals that task's
+   evidence at the pause, before `workflow_paused`, in the order a live
+   settle uses: its `task_started`, its `task_retrying`,
+   `permit_checked` and `lift` frames, and its agent observation rows
+   (§where the rows are). Its `workflow_paused` frame carries an
+   additive `parked` array: one row per such task, with `task`, the
+   error's `code`, `message` and `transient`, `attempts`, `def_hash`,
+   `def_hash_core`, `input_hash` and `cost_usd`, never its rendered
+   `with:`. The task's spend is that row's `cost_usd`, and it is counted
+   in `workflow_paused.total_cost_usd`; no other frame carries it, and a
+   reader that re-sums a leg's spend reads each `parked[].cost_usd`. The
+   task has no terminal frame in that leg. The leg that resumes settles
+   the recovery by rule 2 and journals it by rule 4, its
+   `recovered_from` built from the `parked` row, and that frame carries
+   no spend. A recovery evaluated again that waits again, behind a later
+   gate, ran nothing in that leg: it journals only its `parked` row, with
+   the recorded `code`, `message`, `transient` and `attempts` and the
+   three hashes, no `task_started` and no `cost_usd`.
+6. **Under a declared compatibility** (§the fold law) whose hash recipe
+   differs from the journal's, the hashes are not compared. Where the
+   task's `on_error` still recovers the recorded `code`, `recover:` is
+   evaluated again and the task settles by rule 2; otherwise it settles
+   `failure` with the recorded error. Its action never runs again.
+
 ## Conformance
 
 A v1-conformant engine MUST ·
@@ -990,6 +1095,7 @@ A v1-conformant engine MUST ·
 5. Emit a `permit_checked` frame for every permit decision, granted and refused alike (NEP-0007 · the witness)
 6. Tolerate unknown members, fields, and kinds when READING a journal (the additive law · report « unrecorded », never guess)
 7. Classify a journal reaching no lifecycle-terminal frame as `incomplete` when READING it — never as success, never as forgery (§the end of the run)
+8. On resume, for a task the journal records as `success`/`recovered` by `recover:` and that is unchanged: settle it with the value of its `recover:` evaluated over the resumed run's records; journal `task_recovered` with `reevaluated: true` for it in each leg; and journal no `task_started` and no spend for it in that leg (§a recovered task on resume)
 
 ---
 

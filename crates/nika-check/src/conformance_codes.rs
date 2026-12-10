@@ -102,9 +102,18 @@ pub(crate) fn of(report: &CheckReport) -> Vec<SpecCode> {
             .iter()
             .map(|_| SpecCode::new("SEC", 12, SpecCategory::SecurityError)),
     );
+    extend_composition_codes(report, &mut codes);
+    codes
+}
+
+/// The codes of what a workflow composes: its child calls and its project files.
+fn extend_composition_codes(report: &CheckReport, codes: &mut Vec<SpecCode>) {
     // Composition lane (spec 14): COMP-002 is the security law
-    // (child boundary ⊄ parent); 001/003/004 are validation.
+    // (child boundary ⊄ parent); 001/003/004 are validation. A call to a
+    // child that names its state folder is the state folder law's
+    // AUTH-013, a security refusal (spec 10 §The state folder).
     codes.extend(report.composition.iter().map(|f| match f.code {
+        "NIKA-AUTH-013" => SpecCode::new("AUTH", 13, SpecCategory::SecurityError),
         "NIKA-COMP-002" => SpecCode::new("COMP", 2, SpecCategory::SecurityError),
         "NIKA-COMP-003" => SpecCode::new("COMP", 3, SpecCategory::ValidationError),
         "NIKA-COMP-004" => SpecCode::new("COMP", 4, SpecCategory::ValidationError),
@@ -113,17 +122,23 @@ pub(crate) fn of(report: &CheckReport) -> Vec<SpecCode> {
     // Project files (spec 02 §Project files): each finding carries its
     // own code · a compose step's, or the law a child's file breaks.
     codes.extend(report.project_files.iter().filter_map(|f| f.spec));
-    codes
 }
 
 /// The named laws that judge one body in their own right — the
-/// lethal trifecta, the affirmative-consent law, the unconditional
-/// order law, and the effect-safe retry law. They are one family: a
-/// security refusal no permit buys off.
+/// lethal trifecta, the state folder law, the affirmative-consent law,
+/// the unconditional order law, and the effect-safe retry law. They are
+/// one family: a security refusal no permit buys off.
 fn extend_law_codes(report: &CheckReport, codes: &mut Vec<SpecCode>) {
     // Lethal trifecta (NEP-0002) → NIKA-SEC-009.
     let trifecta_code = SpecCode::new("SEC", 9, SpecCategory::SecurityError);
     codes.extend(report.trifecta_findings.iter().map(|_| trifecta_code));
+    // The state folder law (spec 10) → NIKA-AUTH-013.
+    codes.extend(
+        report
+            .state_folder_findings
+            .iter()
+            .map(|_| SpecCode::new("AUTH", 13, SpecCategory::SecurityError)),
+    );
     // The affirmative-consent law (NEP-0020) → NIKA-SEC-014.
     codes.extend(
         report

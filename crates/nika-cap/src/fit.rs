@@ -49,10 +49,14 @@ impl Permits {
     pub fn allows_path_in(&self, path: &str, write: bool, home: Option<&str>) -> bool {
         self.fs.as_ref().is_some_and(|fs| {
             let globs = if write { &fs.write } else { &fs.read };
-            globs.iter().any(|g| match home {
-                Some(h) => path_glob_matches(&expand_home_grant(g, h), path),
-                None => path_glob_matches(g, path),
-            })
+            // A path in a state folder is reached only by a grant that spells one (spec 10
+            // §The state folder): a wide glob never reaches into one.
+            (globs.iter())
+                .filter(|g| crate::state_folder_admits(g, path))
+                .any(|g| match home {
+                    Some(h) => path_glob_matches(&expand_home_grant(g, h), path),
+                    None => path_glob_matches(g, path),
+                })
         })
     }
 

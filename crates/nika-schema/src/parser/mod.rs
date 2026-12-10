@@ -159,6 +159,7 @@ pub fn parse(yaml: &str, file_id: FileId, mode: ParseMode) -> Result<RawWorkflow
     }
 
     workflow.inputs = envelope::parse_inputs(&cx, mapping)?;
+    workflow.inputs_key = (mapping.get_node("inputs")).map(|node| cx.span_or_zero(node.span()));
     workflow.consts = envelope::parse_const(&cx, mapping)?;
     workflow.secrets = envelope::parse_store_refs(&cx, mapping)?;
     workflow.permits = envelope::parse_permits(&cx, mapping)?;

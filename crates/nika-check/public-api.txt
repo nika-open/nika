@@ -15,6 +15,7 @@ pub use nika_check::McpPriceData
 pub use nika_check::REASONING_COMFORT_MAX_TOKENS
 pub use nika_check::SchemaLintFinding
 pub use nika_check::SchemaTypeFinding
+pub use nika_check::StateFolderFinding
 pub use nika_check::ThinkingFinding
 pub use nika_check::UnverifiableOutputRef
 pub use nika_check::analyze
@@ -938,6 +939,7 @@ pub nika_check::CheckReport::secret_egresses: alloc::vec::Vec<nika_check::Secret
 pub nika_check::CheckReport::secret_leaks: alloc::vec::Vec<nika_check::SecretLeak>
 pub nika_check::CheckReport::sink_findings: alloc::vec::Vec<nika_check::SinkFinding>
 pub nika_check::CheckReport::slot_findings: alloc::vec::Vec<nika_check::slots::SlotFinding>
+pub nika_check::CheckReport::state_folder_findings: alloc::vec::Vec<nika_check_analyzer::state_folder::StateFolderFinding>
 pub nika_check::CheckReport::trifecta_findings: alloc::vec::Vec<nika_cap::trifecta::TrifectaViolation>
 pub nika_check::CheckReport::trifecta_mitigations: alloc::vec::Vec<nika_cap::trifecta::TrifectaMitigation>
 pub nika_check::CheckReport::unknown_args: alloc::vec::Vec<nika_check::UnknownArg>

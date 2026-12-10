@@ -7,6 +7,8 @@
 //! 0.109.2 · every row green · `✖ findings above` pointing at nothing).
 //! Split from `check_render.rs` at the 1500-line file wall, the JOURNEY
 //! precedent — same seams, the section helpers stay where they were.
+//! The STATE rung (spec 10 §The state folder · `NIKA-AUTH-013`) joined
+//! them: one more spec-10 law, printed where the wire stamps it.
 
 use nika_check::CheckReport;
 use nika_schema::raw::RawWorkflow;
@@ -117,6 +119,38 @@ pub(crate) fn lift_rung(out: &mut String, report: &CheckReport, wf: &RawWorkflow
                     f.fix
                 )
             })
+            .collect(),
+    );
+}
+
+/// STATE rung (spec 10 §The state folder · NIKA-AUTH-013) · only when the
+/// workflow names its own state folder or a grant reaches one, so a file
+/// that keeps no state renders unchanged. Not DAG-gated: the law reads the
+/// envelope and each task's own text. Green, it says what the law bought:
+/// the grants reach no state folder but the workflow's own, and the workflow
+/// is closed, so reading that folder is no private read for the TRIFECTA
+/// rung. A call to a child that names its folder is a COMPOSITION row.
+pub(crate) fn state_folder_rung(
+    out: &mut String,
+    report: &CheckReport,
+    wf: &RawWorkflow,
+    t: Theme,
+) {
+    if report.state_folder_findings.is_empty()
+        && !nika_check::analyzer::state_folder::names_own_state_folder(wf)
+    {
+        return;
+    }
+    section_list(
+        out,
+        t,
+        "STATE",
+        "the grants reach no state folder but the workflow's own, and the workflow is closed · \
+         reading its own folder is no private read",
+        report
+            .state_folder_findings
+            .iter()
+            .map(|f| format!("[{}] {}", f.code, f.detail))
             .collect(),
     );
 }

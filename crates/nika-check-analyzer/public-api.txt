@@ -599,6 +599,58 @@ pub fn nika_check_analyzer::skipped_reads::NullIntoJq::as_any(&self) -> &(dyn co
 pub fn nika_check_analyzer::skipped_reads::null_into_jq(wf: &nika_schema::raw::workflow::RawWorkflow, edges: &[nika_check_analyzer::edges::Edge], topo_waves: &[alloc::vec::Vec<usize>]) -> alloc::vec::Vec<nika_check_analyzer::skipped_reads::NullIntoJq>
 pub fn nika_check_analyzer::skipped_reads::scan(wf: &nika_schema::raw::workflow::RawWorkflow, edges: &[nika_check_analyzer::edges::Edge], topo_waves: &[alloc::vec::Vec<usize>]) -> alloc::vec::Vec<nika_check_analyzer::skipped_reads::Site>
 pub type nika_check_analyzer::skipped_reads::Site = (alloc::string::String, alloc::string::String)
+pub mod nika_check_analyzer::state_folder
+#[non_exhaustive] pub struct nika_check_analyzer::state_folder::StateFolderFinding
+pub nika_check_analyzer::state_folder::StateFolderFinding::code: &'static str
+pub nika_check_analyzer::state_folder::StateFolderFinding::detail: alloc::string::String
+pub nika_check_analyzer::state_folder::StateFolderFinding::span: nika_source::span::Span
+pub nika_check_analyzer::state_folder::StateFolderFinding::task: core::option::Option<alloc::string::String>
+impl nika_check_analyzer::state_folder::StateFolderFinding
+pub const nika_check_analyzer::state_folder::StateFolderFinding::WIRE_CODE: &'static str
+impl core::clone::Clone for nika_check_analyzer::state_folder::StateFolderFinding
+pub fn nika_check_analyzer::state_folder::StateFolderFinding::clone(&self) -> nika_check_analyzer::state_folder::StateFolderFinding
+impl core::cmp::Eq for nika_check_analyzer::state_folder::StateFolderFinding
+impl core::cmp::PartialEq for nika_check_analyzer::state_folder::StateFolderFinding
+pub fn nika_check_analyzer::state_folder::StateFolderFinding::eq(&self, other: &nika_check_analyzer::state_folder::StateFolderFinding) -> bool
+impl core::fmt::Debug for nika_check_analyzer::state_folder::StateFolderFinding
+pub fn nika_check_analyzer::state_folder::StateFolderFinding::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_check_analyzer::state_folder::StateFolderFinding
+impl serde_core::ser::Serialize for nika_check_analyzer::state_folder::StateFolderFinding
+pub fn nika_check_analyzer::state_folder::StateFolderFinding::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<D> owo_colors::OwoColorize for nika_check_analyzer::state_folder::StateFolderFinding
+impl<Q, K> equivalent::Equivalent<K> for nika_check_analyzer::state_folder::StateFolderFinding where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check_analyzer::state_folder::StateFolderFinding::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_check_analyzer::state_folder::StateFolderFinding where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check_analyzer::state_folder::StateFolderFinding::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_check_analyzer::state_folder::StateFolderFinding where U: core::convert::From<T>
+pub fn nika_check_analyzer::state_folder::StateFolderFinding::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_check_analyzer::state_folder::StateFolderFinding where U: core::convert::Into<T>
+pub type nika_check_analyzer::state_folder::StateFolderFinding::Error = core::convert::Infallible
+pub fn nika_check_analyzer::state_folder::StateFolderFinding::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_check_analyzer::state_folder::StateFolderFinding where U: core::convert::TryFrom<T>
+pub type nika_check_analyzer::state_folder::StateFolderFinding::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_check_analyzer::state_folder::StateFolderFinding::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_check_analyzer::state_folder::StateFolderFinding where T: core::clone::Clone
+pub type nika_check_analyzer::state_folder::StateFolderFinding::Owned = T
+pub fn nika_check_analyzer::state_folder::StateFolderFinding::clone_into(&self, target: &mut T)
+pub fn nika_check_analyzer::state_folder::StateFolderFinding::to_owned(&self) -> T
+impl<T> core::any::Any for nika_check_analyzer::state_folder::StateFolderFinding where T: 'static + ?core::marker::Sized
+pub fn nika_check_analyzer::state_folder::StateFolderFinding::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_check_analyzer::state_folder::StateFolderFinding where T: ?core::marker::Sized
+pub fn nika_check_analyzer::state_folder::StateFolderFinding::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_check_analyzer::state_folder::StateFolderFinding where T: ?core::marker::Sized
+pub fn nika_check_analyzer::state_folder::StateFolderFinding::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_check_analyzer::state_folder::StateFolderFinding where T: core::clone::Clone
+pub unsafe fn nika_check_analyzer::state_folder::StateFolderFinding::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_check_analyzer::state_folder::StateFolderFinding
+pub fn nika_check_analyzer::state_folder::StateFolderFinding::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_check_analyzer::state_folder::StateFolderFinding where T: core::clone::Clone
+pub fn nika_check_analyzer::state_folder::StateFolderFinding::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_check_analyzer::state_folder::StateFolderFinding where T: 'static
+pub fn nika_check_analyzer::state_folder::StateFolderFinding::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub fn nika_check_analyzer::state_folder::closed(wf: &nika_schema::raw::workflow::RawWorkflow) -> bool
+pub fn nika_check_analyzer::state_folder::names_own_state_folder(wf: &nika_schema::raw::workflow::RawWorkflow) -> bool
+pub fn nika_check_analyzer::state_folder::scan(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<nika_check_analyzer::state_folder::StateFolderFinding>
 pub mod nika_check_analyzer::static_args
 pub struct nika_check_analyzer::static_args::ConstStrings(_)
 impl nika_check_analyzer::static_args::ConstStrings

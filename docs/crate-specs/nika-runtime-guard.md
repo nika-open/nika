@@ -17,7 +17,7 @@
 
 ## What it must NOT own
 
-The wave engine · dispatch · settle · recover · the pause and approval plane · the resume projection (the definition fold) · the boot trust judgement (`trust`) and the launch gates (`admit`) · the semantic IR (`proof::ir`) · the composition root (`compose`), which re-imports the resolver from here · the run's laws (`nika-runtime-laws`) — everything that executes, folds or composes stays in `nika-runtime`. This crate never depends on `nika-runtime`, and only `nika-runtime` depends on it: every other crate reaches a guard verdict, a ledger entry or a connection through `nika-runtime`'s re-exports and its admission path, never by depending on this member.
+The wave engine · dispatch · settle · recover · the pause and approval plane · the resume projection (the definition fold) · the boot trust judgement (`trust`) and the launch gates (`admit`) · the semantic IR (`proof::ir`) · the composition root (`compose`), which re-imports the resolver from here · the run's laws (`nika-runtime-laws`) — everything that executes, folds or composes stays in `nika-runtime`. This crate never depends on `nika-runtime`, and only `nika-runtime` depends on it: every other crate reaches a guard verdict, a ledger entry or a connection through `nika-runtime`'s re-exports and its admission path, never by depending on this member. `scripts/ci/check-unit-members.sh` (hygiene vector 53) keeps it so.
 
 ## The tests that admit it
 

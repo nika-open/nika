@@ -80,7 +80,7 @@ const OPEN_NONBLOCK: Option<i32> = None;
 
 /// The files a root run guards, by path, each spelling once.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct GuardedFiles {
+pub struct GuardedFiles {
     files: Vec<PathBuf>,
 }
 
@@ -89,7 +89,8 @@ impl GuardedFiles {
     /// (made absolute) and at its canonical place, as the withheld stores walk them
     /// ([`crate::connections::WithheldStores::around`]); the two MCP state files at each root and
     /// beside each project file found on the way.
-    pub(crate) fn around(roots: &[&Path]) -> Self {
+    #[must_use]
+    pub fn around(roots: &[&Path]) -> Self {
         let mut guarded = Self::default();
         for root in roots {
             for start in spellings(root) {
@@ -108,7 +109,7 @@ impl GuardedFiles {
 
     /// These files and `extra`, each kept once.
     #[must_use]
-    pub(crate) fn with_files(mut self, extra: impl IntoIterator<Item = PathBuf>) -> Self {
+    pub fn with_files(mut self, extra: impl IntoIterator<Item = PathBuf>) -> Self {
         self.add(extra);
         self
     }
@@ -124,7 +125,8 @@ impl GuardedFiles {
 
     /// Every file as it is now, for a run rooted at `root`: what [`SealedFiles::breaches`]
     /// compares against.
-    pub(crate) fn seal(&self, root: &Path) -> SealedFiles {
+    #[must_use]
+    pub fn seal(&self, root: &Path) -> SealedFiles {
         let files = (self.files.iter())
             .map(|path| (path.clone(), FileSeal::of(path)))
             .collect();
@@ -139,7 +141,8 @@ impl GuardedFiles {
 /// of `wf` binds, for an `exec:` task or a builtin alike: the literal prefix of each grant as the
 /// exec jail reads it (`~/` expanded against `home`, a relative grant under `root`, so a bare
 /// `**` binds `root`), as written and at its canonical place.
-pub(crate) fn write_mounts(wf: &RawWorkflow, root: &Path, home: Option<&str>) -> Vec<PathBuf> {
+#[must_use]
+pub fn write_mounts(wf: &RawWorkflow, root: &Path, home: Option<&str>) -> Vec<PathBuf> {
     let Some(permits) = wf.permits.as_ref().map(|p| &p.value) else {
         return Vec::new();
     };
@@ -185,7 +188,7 @@ fn mount_top(mount: &Path) -> Vec<PathBuf> {
 
 /// The guarded files as a run found them at its start.
 #[derive(Debug, Default)]
-pub(crate) struct SealedFiles {
+pub struct SealedFiles {
     files: Vec<(PathBuf, FileSeal)>,
     /// The run's root, at each spelling: a changed file under it is named from it.
     root: Vec<PathBuf>,
@@ -193,14 +196,16 @@ pub(crate) struct SealedFiles {
 
 impl SealedFiles {
     /// Whether the run guards no file.
-    pub(crate) fn is_empty(&self) -> bool {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
         self.files.is_empty()
     }
 
     /// Every guarded file that is no longer as it was sealed, in seal order, with how it changed;
     /// a node reached by several guarded names (two spellings of one folder) that changed the
     /// same way is named once.
-    pub(crate) fn breaches(&self) -> Vec<Breach> {
+    #[must_use]
+    pub fn breaches(&self) -> Vec<Breach> {
         let mut nodes = BTreeSet::new();
         let mut breaches = Vec::new();
         for (path, sealed) in &self.files {
@@ -242,7 +247,8 @@ impl SealedFiles {
     /// [`crate::RuntimeError::GuardedFileChanged`] naming each file of `breaches` (what
     /// [`Self::breaches`] found) from the run's root when it sits under it, how it changed, and
     /// `ended_with`; `None` when `breaches` is empty.
-    pub(crate) fn refusal_of(
+    #[must_use]
+    pub fn refusal_of(
         &self,
         breaches: &[Breach],
         ended_with: Option<&str>,
@@ -282,7 +288,7 @@ impl SealedFiles {
 
 /// One guarded file that changed while the run ran.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Breach {
+pub struct Breach {
     /// The file, as the guard named it.
     pub(crate) path: PathBuf,
     /// How it changed.

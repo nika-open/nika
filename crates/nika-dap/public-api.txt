@@ -1957,8 +1957,8 @@ pub fn nika_dap::consent::StoreError::clone(&self) -> nika_dap::consent::StoreEr
 impl core::cmp::Eq for nika_dap::consent::StoreError
 impl core::cmp::PartialEq for nika_dap::consent::StoreError
 pub fn nika_dap::consent::StoreError::eq(&self, other: &nika_dap::consent::StoreError) -> bool
-impl core::convert::From<nika_runtime::guard_ledger::LedgerError> for nika_dap::consent::StoreError
-pub fn nika_dap::consent::StoreError::from(error: nika_runtime::guard_ledger::LedgerError) -> Self
+impl core::convert::From<nika_runtime_guard::guard_ledger::LedgerError> for nika_dap::consent::StoreError
+pub fn nika_dap::consent::StoreError::from(error: nika_runtime_guard::guard_ledger::LedgerError) -> Self
 impl core::error::Error for nika_dap::consent::StoreError
 impl core::fmt::Debug for nika_dap::consent::StoreError
 pub fn nika_dap::consent::StoreError::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -2196,12 +2196,12 @@ pub fn nika_dap::consent::StandingStores::applying(&self, (workflow, step, shown
 pub fn nika_dap::consent::StandingStores::clock_holds(&self, now_ms: u64) -> core::result::Result<bool, nika_dap::consent::StoreError>
 pub fn nika_dap::consent::StandingStores::counted(&self, id: &str, now_ms: u64) -> core::result::Result<u32, nika_dap::consent::StoreError>
 pub fn nika_dap::consent::StandingStores::enter_count(&self, id: &str, limit: u32, now_ms: u64, pass: impl core::ops::function::FnOnce() -> bool) -> core::result::Result<nika_dap::consent::Count, nika_dap::consent::StoreError>
-pub fn nika_dap::consent::StandingStores::existing(root: &std::path::Path, home: &nika_runtime::guard_ledger::GuardHome) -> core::result::Result<core::option::Option<Self>, nika_dap::consent::StoreError>
+pub fn nika_dap::consent::StandingStores::existing(root: &std::path::Path, home: &nika_runtime_guard::guard_ledger::GuardHome) -> core::result::Result<core::option::Option<Self>, nika_dap::consent::StoreError>
 pub fn nika_dap::consent::StandingStores::existing_key(&self) -> core::result::Result<core::option::Option<[u8; 32]>, nika_dap::consent::StoreError>
 pub fn nika_dap::consent::StandingStores::grant(&self, record: nika_dap::consent::StandingRecord) -> core::result::Result<alloc::string::String, nika_dap::consent::StoreError>
 pub fn nika_dap::consent::StandingStores::key(&self, fresh: impl core::ops::function::FnOnce() -> [u8; 32]) -> core::result::Result<[u8; 32], nika_dap::consent::StoreError>
 pub fn nika_dap::consent::StandingStores::list(&self, now_ms: u64) -> core::result::Result<alloc::vec::Vec<(alloc::string::String, nika_dap::consent::StandingRecord, nika_dap::consent::Standing)>, nika_dap::consent::StoreError>
-pub fn nika_dap::consent::StandingStores::open(root: &std::path::Path, home: &nika_runtime::guard_ledger::GuardHome) -> core::result::Result<Self, nika_dap::consent::StoreError>
+pub fn nika_dap::consent::StandingStores::open(root: &std::path::Path, home: &nika_runtime_guard::guard_ledger::GuardHome) -> core::result::Result<Self, nika_dap::consent::StoreError>
 pub fn nika_dap::consent::StandingStores::revoke(&self, id: &str) -> core::result::Result<bool, nika_dap::consent::StoreError>
 impl<D> owo_colors::OwoColorize for nika_dap::consent::StandingStores
 impl<T, U> core::convert::Into<U> for nika_dap::consent::StandingStores where U: core::convert::From<T>

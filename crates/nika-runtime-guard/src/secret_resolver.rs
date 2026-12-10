@@ -13,7 +13,7 @@ use nika_schema::types::{SecretRef, SecretSource};
 /// A resolved value is returned directly to the in-memory `secrets`
 /// namespace and is never logged here.
 #[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct EnvFileSecretResolver;
+pub struct EnvFileSecretResolver;
 
 impl WorkflowSecretResolver for EnvFileSecretResolver {
     fn resolve(&self, name: &str, reference: &SecretRef) -> Result<String, SecretResolveError> {

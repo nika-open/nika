@@ -171,6 +171,9 @@ run_check "50 release-gate-envelope" "check-release-gate-envelope.sh"
 # above it inert with no message at all.
 run_check "51 clone-armed          " "check-clone-armed.sh"
 run_check "52 source-naming        " "check-source-naming.sh"
+# 53 keeps a member of the runtime unit a dependency of the runtime alone: layering
+# admits any lateral edge, so it cannot tell a member from an ordinary crate.
+run_check "53 unit-members         " "check-unit-members.sh"
 
 # --- Output ---
 g=0

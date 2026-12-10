@@ -160,15 +160,15 @@ See `docs/architecture/ai-velocity.md` for the full argument.
 |------------------|------------------------------------------------|
 | HEAD             | `aaf601843` (`aaf6018438a2f188544cf2b3ad60080d05024d5e`)             |
 | workspace        | v0.127.0                                  |
-| crates (workspace)| 90                                              |
-| crates (admitted)| 75                                             |
+| crates (workspace)| 91                                              |
+| crates (admitted)| 76                                             |
 | crates (WIP)     | 15 — nika-chart nika-fx nika-proof nika-store nika-harness nika-execution nika-service-execution nika-serve nika-session nika-session-change nika-session-agent nika-session-host nika-session-intelligence nika-tui nika-tui-view                                  |
 | L0               | 22                                              |
 | L0.5             | 6                                              |
 | L1               | 17                                              |
 | L1.5             | 5                                              |
 | L2               | 5                                              |
-| L3               | 4                                              |
+| L3               | 5                                              |
 | L4               | 31                                              |
 | lib tests        | 17068 passed, 0 failed                              |
 | clippy           | 0 warnings                              |

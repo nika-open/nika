@@ -902,7 +902,7 @@ where
         self.fs_boundary
             .enforce(self.boundary_fs(), root.as_ref(), permits::FsAccess::Read)
             .await?;
-        file::glob_reported(&self.judged(), args).await
+        file::glob_reported(&self.judged(), &self.fs_boundary, args).await
     }
 }
 

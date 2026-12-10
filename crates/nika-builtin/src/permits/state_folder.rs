@@ -10,12 +10,55 @@
 //! `./.nika/state/<name>/…` reaches `<root>/.nika/state/<name>` and nothing else: `.nika`,
 //! `.nika/state` and `<name>` are real directories, never a link and never a file, or absent
 //! with everything below them before the first write creates them.
+//!
+//! A walk (`nika:grep`, `nika:glob`) rooted outside every state folder leaves the paths in one
+//! out without a word, as a wide glob never reaches into one.
 
 use std::path::Path;
 
 use nika_kernel::io::fs::FsReadDyn;
 
-use super::{lexical_only, resolve_effective};
+use super::{FsBoundary, lexical_only, resolve_effective};
+
+impl FsBoundary {
+    /// Whether a walk rooted at `root` leaves out, without a word, every path in a `.nika/state`
+    /// folder ([`in_state_folder`]): a declared boundary, and a root in no state folder. A wide
+    /// glob never reaches into a state folder; a walk rooted in one reaches it and is judged
+    /// path by path.
+    pub(crate) async fn walk_skips_state_folders<F: FsReadDyn>(&self, fs: &F, root: &str) -> bool {
+        self.declared && !in_state_folder(fs, root).await
+    }
+
+    /// `paths`, a walk rooted at `root`, in their order, without the paths in a state folder
+    /// when the walk leaves them out ([`Self::walk_skips_state_folders`]).
+    pub(crate) async fn walk_keeps<F: FsReadDyn>(
+        &self,
+        fs: &F,
+        root: &str,
+        paths: Vec<String>,
+    ) -> Vec<String> {
+        if !self.walk_skips_state_folders(fs, root).await {
+            return paths;
+        }
+        let mut kept = Vec::with_capacity(paths.len());
+        for path in paths {
+            if !in_state_folder(fs, &path).await {
+                kept.push(path);
+            }
+        }
+        kept
+    }
+}
+
+/// Whether `path` lies in a `.nika/state` folder, as named or once resolved through the backend,
+/// a link included.
+pub(crate) async fn in_state_folder<F: FsReadDyn>(fs: &F, path: &str) -> bool {
+    if nika_cap::names_state_folder(path) {
+        return true;
+    }
+    let resolved = resolve_effective(fs, Path::new(path)).await;
+    nika_cap::names_state_folder(&resolved.to_string_lossy())
+}
 
 /// `Ok` when `glob`, a grant that names a state folder, may admit a path: it is spelled as the
 /// own entry (`./.nika/state/<name>/…` or `.nika/state/<name>/…`, byte for byte), the folders on

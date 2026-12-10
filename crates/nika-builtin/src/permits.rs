@@ -36,6 +36,7 @@ mod project_file;
 mod state_folder;
 
 pub(crate) use project_file::Landing;
+pub(crate) use state_folder::in_state_folder;
 
 /// The spec-canonical code for an effect outside the declared `permits:`
 /// boundary (`05-errors.md` · `security_error` · never retryable, never
@@ -508,7 +509,7 @@ impl FsBoundary {
         // state folder): a wide glob never reaches into one. The path is judged as named and as
         // resolved, so a name that reaches a state folder through a link is that folder.
         let resolved = effective.to_string_lossy();
-        let in_state_folder =
+        let path_reserved =
             nika_cap::names_state_folder(path) || nika_cap::names_state_folder(&resolved);
         let globs = (self.globs(access).iter()).filter(|glob| {
             nika_cap::state_folder_admits(glob, path)
@@ -521,7 +522,7 @@ impl FsBoundary {
             if nika_cap::names_state_folder(glob)
                 && let Err(why) = state_folder::admits_grant(fs, glob).await
             {
-                let reaches = !matches!(confined, ConfineVerdict::Outside) || in_state_folder;
+                let reaches = !matches!(confined, ConfineVerdict::Outside) || path_reserved;
                 if reaches {
                     reserved = reserved.or(Some(why));
                 }

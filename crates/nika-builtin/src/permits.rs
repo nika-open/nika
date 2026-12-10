@@ -498,7 +498,11 @@ impl FsBoundary {
         effective: &Path,
     ) -> FsVerdict {
         let mut mismatch = None; // the first exact grant whose identity diverged
-        for glob in self.globs(access) {
+        // A path in a state folder is reached only by a grant that spells one (spec 10 §The
+        // state folder): a wide glob never reaches into one.
+        let globs =
+            (self.globs(access).iter()).filter(|glob| nika_cap::state_folder_admits(glob, path));
+        for glob in globs {
             match confines(fs, glob, path, effective).await {
                 ConfineVerdict::Admits => return FsVerdict::Admitted,
                 ConfineVerdict::Outside => {}
@@ -984,6 +988,37 @@ mod fs_security_tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.root);
         }
+    }
+
+    #[tokio::test]
+    async fn a_wide_glob_never_reaches_into_a_state_folder_at_run() {
+        // Spec 10 §The state folder: a path in a `.nika/state` folder is reached only by a grant
+        // that spells one, so `<root>/**` refuses it and the own folder's glob admits it.
+        let s = Scratch::new();
+        let fs = TokioFs;
+        std::fs::create_dir_all(s.root.join(".nika/state/me")).unwrap();
+        std::fs::write(s.root.join(".nika/state/me/cursor.json"), b"{}").unwrap();
+        let file = s.path(".nika/state/me/cursor.json");
+        let wide = format!("{}/**", s.root.display());
+        let own = format!("{}/.nika/state/me/**", s.root.display());
+        let wide_only = FsBoundary::declared(vec![wide.clone()], vec![wide.clone()]);
+        assert!(wide_only.enforce(&fs, &file, FsAccess::Read).await.is_err());
+        assert!(
+            wide_only
+                .enforce(&fs, &file, FsAccess::Write)
+                .await
+                .is_err()
+        );
+        assert!(
+            (wide_only
+                .enforce(&fs, &s.path("allowed/in.txt"), FsAccess::Read)
+                .await)
+                .is_ok(),
+            "the wide glob still reaches every other path"
+        );
+        let with_own = FsBoundary::declared(vec![wide, own.clone()], vec![own]);
+        assert!(with_own.enforce(&fs, &file, FsAccess::Read).await.is_ok());
+        assert!(with_own.enforce(&fs, &file, FsAccess::Write).await.is_ok());
     }
 
     #[tokio::test]

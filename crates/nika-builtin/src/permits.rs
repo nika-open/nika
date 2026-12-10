@@ -505,9 +505,15 @@ impl FsBoundary {
         let mut mismatch = None; // the first exact grant whose identity diverged
         let mut reserved = None; // why the first state-folder grant that reaches it may not admit
         // A path in a state folder is reached only by a grant that spells one (spec 10 §The
-        // state folder): a wide glob never reaches into one.
-        let globs =
-            (self.globs(access).iter()).filter(|glob| nika_cap::state_folder_admits(glob, path));
+        // state folder): a wide glob never reaches into one. The path is judged as named and as
+        // resolved, so a name that reaches a state folder through a link is that folder.
+        let resolved = effective.to_string_lossy();
+        let in_state_folder =
+            nika_cap::names_state_folder(path) || nika_cap::names_state_folder(&resolved);
+        let globs = (self.globs(access).iter()).filter(|glob| {
+            nika_cap::state_folder_admits(glob, path)
+                && nika_cap::state_folder_admits(glob, &resolved)
+        });
         for glob in globs {
             let confined = confines(fs, glob, path, effective).await;
             // A grant that names a state folder admits nothing until the folder it names is the
@@ -515,8 +521,7 @@ impl FsBoundary {
             if nika_cap::names_state_folder(glob)
                 && let Err(why) = state_folder::admits_grant(fs, glob).await
             {
-                let reaches = !matches!(confined, ConfineVerdict::Outside)
-                    || nika_cap::names_state_folder(path);
+                let reaches = !matches!(confined, ConfineVerdict::Outside) || in_state_folder;
                 if reaches {
                     reserved = reserved.or(Some(why));
                 }
@@ -1073,6 +1078,37 @@ mod fs_security_tests {
         let with_own = FsBoundary::declared(vec![wide, own.clone()], vec![own]);
         assert!(with_own.enforce(&fs, file, FsAccess::Read).await.is_ok());
         assert!(with_own.enforce(&fs, file, FsAccess::Write).await.is_ok());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_link_into_a_state_folder_is_that_folder_at_run() {
+        // `./sub/link -> ./.nika/state/me`: the path names no state folder, the file it reaches
+        // is in one, so a wide glob leaves it out and the own folder's grant reaches it.
+        let s = Scratch::new();
+        let fs = project(&s);
+        std::fs::create_dir_all(s.root.join(".nika/state/me")).unwrap();
+        std::fs::write(s.root.join(".nika/state/me/cursor.json"), b"{}").unwrap();
+        std::fs::create_dir_all(s.root.join("sub")).unwrap();
+        std::os::unix::fs::symlink(s.root.join(".nika/state/me"), s.root.join("sub/link")).unwrap();
+        let file = "./sub/link/cursor.json";
+        let wide = "./**".to_owned();
+        let wide_only = FsBoundary::declared(vec![wide.clone()], vec![wide.clone()]);
+        for access in [FsAccess::Read, FsAccess::Write] {
+            let judged = wide_only.enforce(&fs, file, access).await;
+            assert!(judged.is_err(), "{access:?}: {judged:?}");
+        }
+        assert!(
+            (wide_only
+                .enforce(&fs, "./allowed/in.txt", FsAccess::Read)
+                .await)
+                .is_ok(),
+            "the wide glob still reaches every other path"
+        );
+        let own = "./.nika/state/me/**".to_owned();
+        let with_own = FsBoundary::declared(vec![wide, own], vec![]);
+        let judged = with_own.enforce(&fs, file, FsAccess::Read).await;
+        assert!(judged.is_ok(), "{judged:?}");
     }
 
     #[cfg(unix)]

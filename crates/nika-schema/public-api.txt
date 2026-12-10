@@ -1896,6 +1896,7 @@ pub mod nika_schema::raw::workflow
 #[non_exhaustive] pub struct nika_schema::raw::workflow::RawWorkflow
 pub nika_schema::raw::workflow::RawWorkflow::consts: alloc::vec::Vec<(nika_source::span::Spanned<alloc::string::String>, nika_vocab::var_decl::VarDecl)>
 pub nika_schema::raw::workflow::RawWorkflow::inputs: alloc::vec::Vec<(nika_source::span::Spanned<alloc::string::String>, nika_vocab::var_decl::VarDecl)>
+pub nika_schema::raw::workflow::RawWorkflow::inputs_key: core::option::Option<nika_source::span::Span>
 pub nika_schema::raw::workflow::RawWorkflow::model: core::option::Option<nika_source::span::Spanned<alloc::string::String>>
 pub nika_schema::raw::workflow::RawWorkflow::outputs: alloc::vec::Vec<(nika_source::span::Spanned<alloc::string::String>, nika_vocab::output_decl::OutputDecl)>
 pub nika_schema::raw::workflow::RawWorkflow::permits: core::option::Option<nika_source::span::Spanned<nika_cap::permits::Permits>>
@@ -2522,6 +2523,7 @@ pub fn nika_schema::raw::task::RawTask::as_any(&self) -> &(dyn core::any::Any + 
 #[non_exhaustive] pub struct nika_schema::raw::RawWorkflow
 pub nika_schema::raw::RawWorkflow::consts: alloc::vec::Vec<(nika_source::span::Spanned<alloc::string::String>, nika_vocab::var_decl::VarDecl)>
 pub nika_schema::raw::RawWorkflow::inputs: alloc::vec::Vec<(nika_source::span::Spanned<alloc::string::String>, nika_vocab::var_decl::VarDecl)>
+pub nika_schema::raw::RawWorkflow::inputs_key: core::option::Option<nika_source::span::Span>
 pub nika_schema::raw::RawWorkflow::model: core::option::Option<nika_source::span::Spanned<alloc::string::String>>
 pub nika_schema::raw::RawWorkflow::outputs: alloc::vec::Vec<(nika_source::span::Spanned<alloc::string::String>, nika_vocab::output_decl::OutputDecl)>
 pub nika_schema::raw::RawWorkflow::permits: core::option::Option<nika_source::span::Spanned<nika_cap::permits::Permits>>

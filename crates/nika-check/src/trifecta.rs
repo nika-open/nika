@@ -43,7 +43,9 @@
 //!   that reads untrusted content decides whether an egress task runs
 //!   without entering an argument. A hint, never this lane's refusal.
 
-use nika_cap::TrifectaSubject;
+use std::borrow::Cow;
+
+use nika_cap::{Permits, TrifectaSubject};
 
 use crate::ComposedCall;
 use crate::analyzer::Edge;
@@ -179,11 +181,29 @@ pub fn scan_trifecta_with_readers(
     // Every subject once, the unwind cleanup tasks included (they never enter
     // a wave): a task the order leaves out would have no dominators.
     let order = super::content_flow::judge_order(wf.tasks.len(), topo_waves, edges);
-    let mut verdict =
-        nika_cap::trifecta_verdict(&permits.value, &subjects, &flow.witnesses, &order);
+    let boundary = private_read_boundary(wf, &permits.value);
+    let mut verdict = nika_cap::trifecta_verdict(&boundary, &subjects, &flow.witnesses, &order);
     name_composed_sources(&mut verdict, wf, calls);
     name_own_legs(&mut verdict, wf);
     verdict
+}
+
+/// The boundary leg ① is read from. In a closed workflow its own
+/// state-folder entries are no private read: a closed run that is not resumed
+/// holds nothing private to write there (spec 10 §The state folder ·
+/// `NIKA-SEC-009`). Everywhere else every `fs.read` entry counts, the state
+/// folder's included, and the declared boundary is judged as written.
+fn private_read_boundary<'a>(wf: &RawWorkflow, declared: &'a Permits) -> Cow<'a, Permits> {
+    if !crate::analyzer::state_folder::closed(wf) {
+        return Cow::Borrowed(declared);
+    }
+    let name = wf.workflow.as_ref().map_or("", |n| n.value.as_str());
+    let mut judged = declared.clone();
+    if let Some(fs) = judged.fs.as_mut() {
+        fs.read
+            .retain(|entry| !nika_cap::own_state_entry(entry, name));
+    }
+    Cow::Owned(judged)
 }
 
 /// A refusal whose source is its own sink, an `agent:` holding the three

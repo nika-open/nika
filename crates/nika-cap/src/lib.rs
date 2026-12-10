@@ -39,6 +39,7 @@ mod jq_helper;
 mod permits;
 mod shape;
 pub mod sink;
+mod state_folder;
 mod subsume;
 mod system_voice;
 mod tool_whitelist;
@@ -96,6 +97,7 @@ pub use harness_gate::{HarnessAskFacts, HarnessGate, judge_harness_ask};
 pub use hash::{HashAlgorithm, HashEncoding};
 pub use http_client::HTTP_CLIENT_PROGRAMS;
 pub use sink::code_bearing_path_class;
+pub use state_folder::{names_state_folder, own_state_entry, state_folder_admits};
 // F-O1 PR-1 · the runtime integrity label (the Integ axis of RS-06's
 // trifecta Value) + the shared untrusted-ingress source predicates
 // (check≡run by construction).

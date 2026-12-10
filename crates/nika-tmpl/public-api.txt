@@ -273,6 +273,42 @@ impl<T> core::clone::CloneToUninit for nika_tmpl::expression::NamespaceRef where
 pub unsafe fn nika_tmpl::expression::NamespaceRef::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_tmpl::expression::NamespaceRef
 pub fn nika_tmpl::expression::NamespaceRef::from(t: T) -> T
+pub enum nika_tmpl::expression::OpaqueTaskRead
+pub nika_tmpl::expression::OpaqueTaskRead::AnyTask
+pub nika_tmpl::expression::OpaqueTaskRead::ComputedBase
+pub nika_tmpl::expression::OpaqueTaskRead::ComputedField(alloc::string::String)
+pub nika_tmpl::expression::OpaqueTaskRead::Group(core::option::Option<alloc::string::String>)
+pub nika_tmpl::expression::OpaqueTaskRead::Record(alloc::string::String)
+impl core::clone::Clone for nika_tmpl::expression::OpaqueTaskRead
+pub fn nika_tmpl::expression::OpaqueTaskRead::clone(&self) -> nika_tmpl::expression::OpaqueTaskRead
+impl core::cmp::Eq for nika_tmpl::expression::OpaqueTaskRead
+impl core::cmp::PartialEq for nika_tmpl::expression::OpaqueTaskRead
+pub fn nika_tmpl::expression::OpaqueTaskRead::eq(&self, other: &nika_tmpl::expression::OpaqueTaskRead) -> bool
+impl core::fmt::Debug for nika_tmpl::expression::OpaqueTaskRead
+pub fn nika_tmpl::expression::OpaqueTaskRead::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_tmpl::expression::OpaqueTaskRead
+impl<T, U> core::convert::Into<U> for nika_tmpl::expression::OpaqueTaskRead where U: core::convert::From<T>
+pub fn nika_tmpl::expression::OpaqueTaskRead::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_tmpl::expression::OpaqueTaskRead where U: core::convert::Into<T>
+pub type nika_tmpl::expression::OpaqueTaskRead::Error = core::convert::Infallible
+pub fn nika_tmpl::expression::OpaqueTaskRead::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_tmpl::expression::OpaqueTaskRead where U: core::convert::TryFrom<T>
+pub type nika_tmpl::expression::OpaqueTaskRead::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_tmpl::expression::OpaqueTaskRead::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_tmpl::expression::OpaqueTaskRead where T: core::clone::Clone
+pub type nika_tmpl::expression::OpaqueTaskRead::Owned = T
+pub fn nika_tmpl::expression::OpaqueTaskRead::clone_into(&self, target: &mut T)
+pub fn nika_tmpl::expression::OpaqueTaskRead::to_owned(&self) -> T
+impl<T> core::any::Any for nika_tmpl::expression::OpaqueTaskRead where T: 'static + ?core::marker::Sized
+pub fn nika_tmpl::expression::OpaqueTaskRead::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_tmpl::expression::OpaqueTaskRead where T: ?core::marker::Sized
+pub fn nika_tmpl::expression::OpaqueTaskRead::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_tmpl::expression::OpaqueTaskRead where T: ?core::marker::Sized
+pub fn nika_tmpl::expression::OpaqueTaskRead::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_tmpl::expression::OpaqueTaskRead where T: core::clone::Clone
+pub unsafe fn nika_tmpl::expression::OpaqueTaskRead::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_tmpl::expression::OpaqueTaskRead
+pub fn nika_tmpl::expression::OpaqueTaskRead::from(t: T) -> T
 pub enum nika_tmpl::expression::RelOp
 pub nika_tmpl::expression::RelOp::Eq
 pub nika_tmpl::expression::RelOp::Ge
@@ -354,9 +390,11 @@ pub const nika_tmpl::expression::RUN_FACTS: [&str; 2]
 pub fn nika_tmpl::expression::bare_task_refs(expr: &nika_tmpl::expression::Expr) -> alloc::vec::Vec<alloc::string::String>
 pub fn nika_tmpl::expression::expr_refs(expr: &nika_tmpl::expression::Expr) -> alloc::vec::Vec<nika_tmpl::expression::NamespaceRef>
 pub fn nika_tmpl::expression::is_boolean_shaped(expr: &nika_tmpl::expression::Expr) -> bool
+pub fn nika_tmpl::expression::opaque_task_reads(expr: &nika_tmpl::expression::Expr) -> alloc::vec::Vec<nika_tmpl::expression::OpaqueTaskRead>
 pub fn nika_tmpl::expression::parse_expression(src: &str) -> core::result::Result<nika_tmpl::expression::Expr, nika_tmpl::expression::ExprError>
 pub fn nika_tmpl::expression::scan_templates(s: &str) -> core::result::Result<alloc::vec::Vec<nika_tmpl::expression::TemplateIsland>, nika_tmpl::expression::ExprError>
 pub fn nika_tmpl::expression::single_brace_reference_heads(text: &str) -> alloc::vec::Vec<&str>
+pub fn nika_tmpl::expression::task_error_paths(expr: &nika_tmpl::expression::Expr) -> alloc::vec::Vec<(alloc::string::String, alloc::vec::Vec<alloc::string::String>)>
 pub fn nika_tmpl::expression::task_output_paths(expr: &nika_tmpl::expression::Expr) -> alloc::vec::Vec<(alloc::string::String, alloc::vec::Vec<alloc::string::String>)>
 pub fn nika_tmpl::expression::with_alias_paths(expr: &nika_tmpl::expression::Expr) -> alloc::vec::Vec<(alloc::string::String, alloc::vec::Vec<alloc::string::String>)>
 #[non_exhaustive] pub enum nika_tmpl::ScanError

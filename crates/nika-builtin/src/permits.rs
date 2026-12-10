@@ -33,8 +33,10 @@ use nika_kernel::io::fs::FsReadDyn;
 use crate::BuiltinFailure;
 
 mod project_file;
+mod state_folder;
 
 pub(crate) use project_file::Landing;
+pub(crate) use state_folder::in_state_folder;
 
 /// The spec-canonical code for an effect outside the declared `permits:`
 /// boundary (`05-errors.md` · `security_error` · never retryable, never
@@ -56,6 +58,9 @@ pub(crate) const SEC_LEAVES: &str = "NIKA-SEC-017";
 pub(crate) const SEC_KEPT_HEADER: &str = "NIKA-SEC-018";
 /// A workflow reaches a project connection's credential store itself (ADR-157 · spec 10).
 pub(crate) const AUTH_STORE: &str = "NIKA-AUTH-012";
+/// A grant reaches a `.nika/state` folder other than as the project's own state folder of the
+/// workflow (spec 10 §The state folder).
+pub(crate) const AUTH_STATE: &str = "NIKA-AUTH-013";
 
 /// A file no workflow reads or writes: a project connection's credential file, known by its
 /// canonical path and, on unix, by its device and inode, so a link, a `..` spelling or another
@@ -488,8 +493,9 @@ impl FsBoundary {
     }
 
     /// The glob walk, pure of side effect: the first glob that admits
-    /// wins, else the first exact grant whose identity diverged (NEP-0009
-    /// law 2), else outside.
+    /// wins, else the first state-folder grant that would reach the path
+    /// but may not admit anything, else the first exact grant whose
+    /// identity diverged (NEP-0009 law 2), else outside.
     async fn judge<F: FsReadDyn>(
         &self,
         fs: &F,
@@ -497,6 +503,11 @@ impl FsBoundary {
         access: FsAccess,
         effective: &Path,
     ) -> FsVerdict {
+        // The state folder law (spec 10 §The state folder) judges only where a state folder is in
+        // play; it runs boxed, so the judgment of every other path keeps its own small frame.
+        if self.touches_state_folder(access, path, effective) {
+            return Box::pin(self.judge_state_folder(fs, path, access, effective)).await;
+        }
         let mut mismatch = None; // the first exact grant whose identity diverged
         for glob in self.globs(access) {
             match confines(fs, glob, path, effective).await {
@@ -506,6 +517,63 @@ impl FsBoundary {
                     mismatch = mismatch.or(Some(judged));
                 }
             }
+        }
+        mismatch.map_or(FsVerdict::Outside, |judged| FsVerdict::Mismatch { judged })
+    }
+
+    /// Whether a state folder is in play for this judgment: the path names one as named or as
+    /// resolved, or a grant of this access spells one.
+    fn touches_state_folder(&self, access: FsAccess, path: &str, effective: &Path) -> bool {
+        nika_cap::names_state_folder(path)
+            || nika_cap::names_state_folder(&effective.to_string_lossy())
+            || (self.globs(access).iter()).any(|glob| nika_cap::names_state_folder(glob))
+    }
+
+    /// [`Self::judge`] where a state folder is in play: a grant that spells no state folder never
+    /// reaches a path in one, and a grant that names one admits nothing until the folder it names
+    /// is the project's own.
+    async fn judge_state_folder<F: FsReadDyn>(
+        &self,
+        fs: &F,
+        path: &str,
+        access: FsAccess,
+        effective: &Path,
+    ) -> FsVerdict {
+        let mut mismatch = None; // the first exact grant whose identity diverged
+        let mut reserved = None; // why the first state-folder grant that reaches it may not admit
+        // A path in a state folder is reached only by a grant that spells one (spec 10 §The
+        // state folder): a wide glob never reaches into one. The path is judged as named and as
+        // resolved, so a name that reaches a state folder through a link is that folder.
+        let resolved = effective.to_string_lossy();
+        let path_reserved =
+            nika_cap::names_state_folder(path) || nika_cap::names_state_folder(&resolved);
+        let globs = (self.globs(access).iter()).filter(|glob| {
+            nika_cap::state_folder_admits(glob, path)
+                && nika_cap::state_folder_admits(glob, &resolved)
+        });
+        for glob in globs {
+            let confined = confines(fs, glob, path, effective).await;
+            // A grant that names a state folder admits nothing until the folder it names is the
+            // project's own, judged on the filesystem (spec 10 §The state folder).
+            if nika_cap::names_state_folder(glob)
+                && let Err(why) = state_folder::admits_grant(fs, glob).await
+            {
+                let reaches = !matches!(confined, ConfineVerdict::Outside) || path_reserved;
+                if reaches {
+                    reserved = reserved.or(Some(why));
+                }
+                continue;
+            }
+            match confined {
+                ConfineVerdict::Admits => return FsVerdict::Admitted,
+                ConfineVerdict::Outside => {}
+                ConfineVerdict::IdentityMismatch(judged) => {
+                    mismatch = mismatch.or(Some(judged));
+                }
+            }
+        }
+        if let Some(why) = reserved {
+            return FsVerdict::Reserved { why };
         }
         mismatch.map_or(FsVerdict::Outside, |judged| FsVerdict::Mismatch { judged })
     }
@@ -648,6 +716,9 @@ enum FsVerdict {
     /// An exact grant matched the path yet the resolve landed elsewhere
     /// (NEP-0009 law 2 · carries the judged identity the attestation names).
     Mismatch { judged: PathBuf },
+    /// A grant that names a state folder would reach the path, and the folder it names is not
+    /// the project's own on the filesystem (spec 10 §The state folder · carries why).
+    Reserved { why: String },
 }
 
 impl FsVerdict {
@@ -655,7 +726,7 @@ impl FsVerdict {
     fn decision(&self) -> &'static str {
         match self {
             Self::Admitted => "allow",
-            Self::Outside | Self::Mismatch { .. } => "deny",
+            Self::Outside | Self::Mismatch { .. } | Self::Reserved { .. } => "deny",
         }
     }
 
@@ -672,6 +743,11 @@ impl FsVerdict {
                 "the resolved target `{}` diverges from the judged grant `{judged}`",
                 effective.display(),
                 judged = judged.display(),
+            ),
+            Self::Reserved { why } => format!(
+                "the resolved target `{}` lies under a state-folder grant that admits nothing: \
+                 {why}",
+                effective.display()
             ),
         }
     }
@@ -703,6 +779,16 @@ impl FsVerdict {
                     effective.display(),
                     access.category(),
                     judged = judged.display(),
+                ),
+            )),
+            Self::Reserved { why } => Err(BuiltinFailure::new(
+                AUTH_STATE,
+                format!(
+                    "`{path}` resolves to `{}` · {why} · a {} grant that names a state folder \
+                     admits nothing until that folder is the project's own \
+                     `.nika/state/<name>/`, real directories with no symbolic link on the way",
+                    effective.display(),
+                    access.category(),
                 ),
             )),
         }
@@ -936,9 +1022,10 @@ mod fs_security_tests {
     use std::path::Path;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use nika_fs::TokioFs;
+    use nika_fs::{AnchoredFs, TokioFs};
 
-    use super::{FsAccess, FsBoundary};
+    use super::{AUTH_STATE, FsAccess, FsBoundary};
+    use crate::BuiltinFailure;
 
     static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -984,6 +1071,190 @@ mod fs_security_tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.root);
         }
+    }
+
+    /// The project anchored at the scratch root: relative paths and relative grants resolve
+    /// there, as they do in a run.
+    fn project(s: &Scratch) -> AnchoredFs {
+        AnchoredFs::new(s.root.clone())
+    }
+
+    /// The own folder of the workflow `me`, read and written.
+    fn own_folder() -> FsBoundary {
+        let own = "./.nika/state/me/**".to_owned();
+        FsBoundary::declared(vec![own.clone()], vec![own])
+    }
+
+    /// The code a judgment refused with, `None` on an admission.
+    fn refused(judged: &Result<(), BuiltinFailure>) -> Option<&'static str> {
+        judged.as_ref().err().map(|failure| failure.code)
+    }
+
+    #[tokio::test]
+    async fn a_wide_glob_never_reaches_into_a_state_folder_at_run() {
+        // Spec 10 §The state folder: a path in a `.nika/state` folder is reached only by a grant
+        // that spells one, so `./**` refuses it and the own folder's glob admits it.
+        let s = Scratch::new();
+        let fs = project(&s);
+        std::fs::create_dir_all(s.root.join(".nika/state/me")).unwrap();
+        std::fs::write(s.root.join(".nika/state/me/cursor.json"), b"{}").unwrap();
+        let file = "./.nika/state/me/cursor.json";
+        let wide = "./**".to_owned();
+        let wide_only = FsBoundary::declared(vec![wide.clone()], vec![wide.clone()]);
+        assert!(wide_only.enforce(&fs, file, FsAccess::Read).await.is_err());
+        assert!(wide_only.enforce(&fs, file, FsAccess::Write).await.is_err());
+        assert!(
+            (wide_only
+                .enforce(&fs, "./allowed/in.txt", FsAccess::Read)
+                .await)
+                .is_ok(),
+            "the wide glob still reaches every other path"
+        );
+        // Real directories all the way: the own folder's glob admits its files.
+        let own = "./.nika/state/me/**".to_owned();
+        let with_own = FsBoundary::declared(vec![wide, own.clone()], vec![own]);
+        assert!(with_own.enforce(&fs, file, FsAccess::Read).await.is_ok());
+        assert!(with_own.enforce(&fs, file, FsAccess::Write).await.is_ok());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_link_into_a_state_folder_is_that_folder_at_run() {
+        // `./sub/link -> ./.nika/state/me`: the path names no state folder, the file it reaches
+        // is in one, so a wide glob leaves it out and the own folder's grant reaches it.
+        let s = Scratch::new();
+        let fs = project(&s);
+        std::fs::create_dir_all(s.root.join(".nika/state/me")).unwrap();
+        std::fs::write(s.root.join(".nika/state/me/cursor.json"), b"{}").unwrap();
+        std::fs::create_dir_all(s.root.join("sub")).unwrap();
+        std::os::unix::fs::symlink(s.root.join(".nika/state/me"), s.root.join("sub/link")).unwrap();
+        let file = "./sub/link/cursor.json";
+        let wide = "./**".to_owned();
+        let wide_only = FsBoundary::declared(vec![wide.clone()], vec![wide.clone()]);
+        for access in [FsAccess::Read, FsAccess::Write] {
+            let judged = wide_only.enforce(&fs, file, access).await;
+            assert!(judged.is_err(), "{access:?}: {judged:?}");
+        }
+        assert!(
+            (wide_only
+                .enforce(&fs, "./allowed/in.txt", FsAccess::Read)
+                .await)
+                .is_ok(),
+            "the wide glob still reaches every other path"
+        );
+        let own = "./.nika/state/me/**".to_owned();
+        let with_own = FsBoundary::declared(vec![wide, own], vec![]);
+        let judged = with_own.enforce(&fs, file, FsAccess::Read).await;
+        assert!(judged.is_ok(), "{judged:?}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_state_folder_under_a_linked_ancestor_is_refused_at_run() {
+        // `.nika/state` is a link to a folder outside the project: the own grant admits nothing
+        // through it, by its name in the project or by the path it lands on.
+        let s = Scratch::new();
+        let away = Scratch::new();
+        let fs = project(&s);
+        std::fs::create_dir_all(away.root.join("me")).unwrap();
+        std::fs::write(away.root.join("me/hosts.yml"), b"token: x").unwrap();
+        std::fs::create_dir_all(s.root.join(".nika")).unwrap();
+        std::os::unix::fs::symlink(&away.root, s.root.join(".nika/state")).unwrap();
+        let boundary = own_folder();
+        let landed = away.path("me/hosts.yml");
+        for path in ["./.nika/state/me/hosts.yml", landed.as_str()] {
+            for access in [FsAccess::Read, FsAccess::Write] {
+                let judged = boundary.enforce(&fs, path, access).await;
+                assert_eq!(
+                    refused(&judged),
+                    Some(AUTH_STATE),
+                    "{path} {access:?}: {judged:?}"
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_state_folder_that_is_a_link_is_refused_at_run() {
+        // `<name>` itself is a link, to a folder outside the project or inside it.
+        for inside in [false, true] {
+            let s = Scratch::new();
+            let away = Scratch::new();
+            let fs = project(&s);
+            let target = if inside {
+                s.root.join("allowed")
+            } else {
+                away.root.clone()
+            };
+            std::fs::write(target.join("cursor.json"), b"{}").unwrap();
+            std::fs::create_dir_all(s.root.join(".nika/state")).unwrap();
+            std::os::unix::fs::symlink(&target, s.root.join(".nika/state/me")).unwrap();
+            let boundary = own_folder();
+            for access in [FsAccess::Read, FsAccess::Write] {
+                let judged = boundary
+                    .enforce(&fs, "./.nika/state/me/cursor.json", access)
+                    .await;
+                assert_eq!(refused(&judged), Some(AUTH_STATE), "{inside}: {judged:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_state_folder_not_written_yet_is_admitted_and_its_write_creates_it() {
+        // Before the first write nothing exists: `.nika`, `.nika/state` and `<name>` are all
+        // absent, the write is admitted, and the folders it creates are its own.
+        let s = Scratch::new();
+        let fs = project(&s);
+        let file = "./.nika/state/me/cursor.json";
+        assert!(
+            !s.root.join(".nika").exists(),
+            "precondition: no `.nika` folder"
+        );
+        let boundary = own_folder();
+        assert!(boundary.enforce(&fs, file, FsAccess::Write).await.is_ok());
+        boundary.ensure_write_parent(&fs, file).await;
+        assert!(
+            s.root.join(".nika/state/me").is_dir(),
+            "the write creates its folder"
+        );
+        std::fs::write(s.root.join(".nika/state/me/cursor.json"), b"{}").unwrap();
+        assert!(boundary.enforce(&fs, file, FsAccess::Read).await.is_ok());
+        // `.nika` and `.nika/state` are real directories, another workflow's `<name>` is not
+        // there yet: its first write is admitted too.
+        let you = "./.nika/state/you/**".to_owned();
+        let other = FsBoundary::declared(vec![], vec![you]);
+        let judged = other
+            .enforce(&fs, "./.nika/state/you/cursor.json", FsAccess::Write)
+            .await;
+        assert!(judged.is_ok(), "{judged:?}");
+    }
+
+    #[tokio::test]
+    async fn a_state_folder_that_is_a_file_is_refused_at_run() {
+        let s = Scratch::new();
+        let fs = project(&s);
+        std::fs::create_dir_all(s.root.join(".nika")).unwrap();
+        std::fs::write(s.root.join(".nika/state"), b"not a folder").unwrap();
+        let judged = own_folder()
+            .enforce(&fs, "./.nika/state/me/cursor.json", FsAccess::Write)
+            .await;
+        assert_eq!(refused(&judged), Some(AUTH_STATE), "{judged:?}");
+    }
+
+    #[tokio::test]
+    async fn a_grant_that_spells_a_state_folder_otherwise_admits_nothing_at_run() {
+        // An absolute spelling of the own folder is not the own entry, byte for byte.
+        let s = Scratch::new();
+        let fs = project(&s);
+        std::fs::create_dir_all(s.root.join(".nika/state/me")).unwrap();
+        std::fs::write(s.root.join(".nika/state/me/cursor.json"), b"{}").unwrap();
+        let absolute = format!("{}/.nika/state/me/**", s.root.display());
+        let boundary = FsBoundary::declared(vec![absolute], vec![]);
+        let judged = boundary
+            .enforce(&fs, &s.path(".nika/state/me/cursor.json"), FsAccess::Read)
+            .await;
+        assert_eq!(refused(&judged), Some(AUTH_STATE), "{judged:?}");
     }
 
     #[tokio::test]

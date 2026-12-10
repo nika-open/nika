@@ -346,7 +346,9 @@ checkpoint:
 > **Lifted at the durable-lite tier · [ADR-099](../adr/adr-099-durable-lite-run-resume.md) (accepted · 2026-07-05 · shipped)** ·
 > `nika run --resume <trace>` re-executes from the run's own NDJSON trace
 > (content-addressed per-task skip · every skip a **visible** `task.cache_hit`
-> event · `--from <task_id>` override) — the trace IS the checkpoint · CLI +
+> event · a task recovered by `recover:` and evaluated again on resume is
+> journaled as `task_recovered` then `task_completed` instead, [17](./17-trace.md)
+> §a recovered task on resume · `--from <task_id>` override) — the trace IS the checkpoint · CLI +
 > trace format only. The `checkpoint:`-block sketch above **REMAINS deferred**
 > exactly as written: a workflow never declares persistence · the language
 > surface is unchanged.

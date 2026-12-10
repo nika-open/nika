@@ -11,7 +11,7 @@
 )]
 
 //! The spec's standing consent cases (`conformance/tests/runtime/approval/008` to `017` and
-//! `019` to `023`, contract `standing-consent-v1`) at the real binary. The seed leg runs the
+//! `019` to `024`, contract `standing-consent-v1`) at the real binary. The seed leg runs the
 //! granted world, a person answers its gate at a pseudo-terminal and keeps the yes, for agents
 //! too where the case says so; the tested leg is a new run with nobody there, started by the
 //! operator, an agent or a seat, judged on its own journal against the case's observations.
@@ -274,4 +274,9 @@ fn a_full_count_asks() {
 #[test]
 fn an_operators_start_on_a_record_that_admits_agents_is_counted() {
     holds("023-standing-agents-operator-start-counted");
+}
+
+#[test]
+fn a_wide_read_reach_reuses_an_unchanged_world() {
+    holds("024-standing-wide-read-reach-reuses");
 }

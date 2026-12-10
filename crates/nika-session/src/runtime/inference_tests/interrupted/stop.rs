@@ -2,6 +2,9 @@
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! The actual Session worker returns while its loopback provider is still held.
 use super::*;
+/// The stack of the thread a turn runs on in this test: a main thread's.
+const TURN_STACK: usize = 8 * 1024 * 1024;
+
 #[test]
 fn stop_returns_the_conversation_with_history_and_no_new_proposal() {
     for input in [
@@ -18,11 +21,16 @@ fn stop_returns_the_conversation_with_history_and_no_new_proposal() {
         let stop = session.begin_preparation_turn();
         let url = peer.url.clone();
         let (returned, receive) = mpsc::channel();
-        let worker = std::thread::spawn(move || {
-            let _wire = test_transport::install(&url);
-            let result = session.turn(input);
-            returned.send((session, result)).unwrap();
-        });
+        // The turn runs on a thread with an explicit stack, as large as a main thread's: this
+        // test checks that a stop returns the conversation, not how much stack a turn needs.
+        let worker = std::thread::Builder::new()
+            .stack_size(TURN_STACK)
+            .spawn(move || {
+                let _wire = test_transport::install(&url);
+                let result = session.turn(input);
+                returned.send((session, result)).unwrap();
+            })
+            .unwrap();
         peer.wait_received();
         stop.cancel();
         let (mut session, result) = receive

@@ -32,7 +32,7 @@ pub struct UnifiedFinding {
     /// The class slug (`conformance` · `secret_leak` · `secret_egress` ·
     /// `literal_credential` ·
     /// `capability_escape` · `exec_floor` · `permit_taint` · `data_sink` · `connection` ·
-    /// `consent` · `trifecta` · `schema_type` · `gate` ·
+    /// `consent` · `trifecta` · `state_folder` · `schema_type` · `gate` ·
     /// `run_decl` · `retry_safety` · `write_conflict` · `composition` · `project_file` ·
     /// `unknown_tool` ·
     /// `unknown_arg` · `missing_arg` · `schema_lint`).
@@ -561,6 +561,7 @@ pub(super) fn collect(report: &CheckReport) -> Vec<UnifiedFinding> {
     fold_exec_floor(report, &mut out);
     fold_consent(report, &mut out);
     fold_trifecta(report, &mut out);
+    fold_state_folder(report, &mut out);
     fold_order(report, &mut out);
     for s in &report.schema_findings {
         out.push(UnifiedFinding::new(
@@ -734,6 +735,22 @@ fn fold_trifecta(report: &CheckReport, out: &mut Vec<UnifiedFinding>) {
         f.code = Some("NIKA-SEC-009".to_owned());
         f.docs_url = Some(format!("{}/NIKA-SEC-009", super::ERROR_DOCS_BASE));
         f.task = Some(t.task.clone());
+        out.push(f);
+    }
+}
+
+/// The state-folder class (spec 10 §The state folder · NIKA-AUTH-013) — a
+/// grant that reaches a `.nika/state` folder other than as the workflow's
+/// own entry, or one reason a workflow that names its folder is not
+/// closed. The row carries its span: the grant, the `inputs:` key, the task
+/// or the output the reason names.
+fn fold_state_folder(report: &CheckReport, out: &mut Vec<UnifiedFinding>) {
+    for s in &report.state_folder_findings {
+        let mut f = UnifiedFinding::new("state_folder", "STATE", s.detail.clone());
+        f.code = Some(s.code.to_owned());
+        f.docs_url = Some(format!("{}/{}", super::ERROR_DOCS_BASE, s.code));
+        f.task.clone_from(&s.task);
+        f.span = Some(ByteSpan::new(s.span.start.0, s.span.end.0));
         out.push(f);
     }
 }
@@ -1039,6 +1056,13 @@ mod tests {
                 "nika: w\npermits:\n  fs: { read: [\"./inbox/**\"] }\n  net: { http: [\"api.example.com\"] }\n  tools: [\"nika:fetch\"]\ntasks:\n  a:\n    invoke:\n      tool: \"nika:fetch\"\n      args: { url: \"https://api.example.com/x\" }\n  b:\n    with: { d: \"${{ tasks.a.output }}\" }\n    invoke:\n      tool: \"nika:fetch\"\n      args: { url: \"https://api.example.com/${{ with.d }}\" }\n",
                 "trifecta",
                 "TRIFECTA",
+            ),
+            (
+                // state folder (spec 10): a grant that reaches another
+                // workflow's `.nika/state` folder
+                "nika: w\npermits:\n  fs: { write: [\"./.nika/state/other/**\"] }\n  tools: [\"nika:write\"]\ntasks:\n  a:\n    invoke: { tool: \"nika:write\", args: { path: out/a.md, content: \"a\" } }\n",
+                "state_folder",
+                "STATE",
             ),
             (
                 // write-write (F-P15 · NEP-0014 law 1): two incomparable

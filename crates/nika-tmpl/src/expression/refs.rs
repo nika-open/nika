@@ -47,6 +47,185 @@ pub fn task_output_paths(expr: &Expr) -> Vec<(String, Vec<String>)> {
     out
 }
 
+/// Every `tasks.<id>.error.<path…>` access chain with its full path after `error`: a bare
+/// `tasks.x.error` yields an empty path, `tasks.x.error.code` yields `["code"]`. A closed
+/// workflow (spec 10 §The state folder) reads no task's error but its `.error.code`, so a path
+/// other than exactly `["code"]` is a read of more. An index hop that is not a name is not a
+/// segment, so `tasks.x.error[0]` yields an empty path.
+#[must_use]
+pub fn task_error_paths(expr: &Expr) -> Vec<(String, Vec<String>)> {
+    let mut out = Vec::new();
+    walk_chains(expr, &mut |root, path| {
+        if root == "tasks"
+            && path.len() >= 2
+            && path[1] == "error"
+            && let Some(id) = path.first()
+        {
+            out.push((id.clone(), path[2..].to_vec()));
+        }
+    });
+    out
+}
+
+/// A read of a task's record whose shape does not prove it reads nothing but the task's
+/// `.error.code`, `.output…` or `.status`: at run it may return the task's error whole. A closed
+/// workflow (spec 10 §The state folder) reads no task's error but its `.error.code`, and a read
+/// of unknown shape counts as such a read. A spelled `tasks.<id>.error…` path is not one of
+/// these: [`task_error_paths`] lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpaqueTaskRead {
+    /// A bare `tasks.<id>`: the whole record, its error included.
+    Record(String),
+    /// The `tasks` namespace read whole, or a task chosen by an index that is not a literal
+    /// name: `tasks`, `tasks[k]`.
+    AnyTask,
+    /// A field of `tasks.<id>` chosen by an index that is not a literal name: `tasks.x[k]`,
+    /// `tasks.x[0]`, `tasks.x.error[k]`.
+    ComputedField(String),
+    /// A `group.<name>` read other than one member's `.status`, `.output…` or `.error.code`
+    /// (`group.g[i].status`): a group folds each member's status, output and error. `None` when
+    /// no literal name names the group.
+    Group(Option<String>),
+    /// A member or an index on a value that is not a plain name chain (a conditional, a list, a
+    /// computed value) and holds a `tasks` or `group` read: `(c ? tasks.a : tasks.b).error`.
+    ComputedBase,
+}
+
+/// Every read of a task's record the expression makes whose shape does not prove it reads
+/// nothing but `.error.code`, `.output…` or `.status` ([`OpaqueTaskRead`]), in source order:
+/// any `group.*` read but one member's narrow field, a bare `tasks.<id>`, the `tasks` namespace
+/// whole, an index that is not a literal name where a `tasks` chain needs a name, and a member
+/// or index on a computed value that holds a `tasks` or `group` read.
+#[must_use]
+pub fn opaque_task_reads(expr: &Expr) -> Vec<OpaqueTaskRead> {
+    let mut out = Vec::new();
+    opaque_walk(expr, &mut out);
+    out
+}
+
+/// One hop of an access chain, as [`opaque_task_reads`] judges it: a literal name (`.x`,
+/// `['x']`), or an index that is not one (`[0]`, `[k]`).
+enum Hop<'a> {
+    Name(&'a str),
+    Index,
+}
+
+/// [`walk_chains`]'s recursion, keeping what it drops: the kind of each index hop, and the hops
+/// on a base that is not a plain name chain.
+fn opaque_walk(expr: &Expr, out: &mut Vec<OpaqueTaskRead>) {
+    match expr {
+        Expr::Or(lhs, rhs) | Expr::And(lhs, rhs) | Expr::Relation { lhs, rhs, .. } => {
+            opaque_walk(lhs, out);
+            opaque_walk(rhs, out);
+        }
+        Expr::Not(inner)
+        | Expr::SizeCall(inner)
+        | Expr::SizeMethod(inner)
+        | Expr::HasCall(inner) => opaque_walk(inner, out),
+        Expr::Ternary { cond, then, else_ } => {
+            opaque_walk(cond, out);
+            opaque_walk(then, out);
+            opaque_walk(else_, out);
+        }
+        Expr::StringMethod { base, arg, .. } => {
+            opaque_walk(base, out);
+            opaque_walk(arg, out);
+        }
+        Expr::Member { .. } | Expr::Index { .. } | Expr::Ident(_) => opaque_chain(expr, out),
+        Expr::List(items) => {
+            for item in items {
+                opaque_walk(item, out);
+            }
+        }
+        Expr::Lit(_) => {}
+    }
+}
+
+/// Judge one member/index chain: rooted at `tasks` or `group`, by its hops; rooted at a value
+/// that is not a name, by whether that value holds a `tasks` or `group` read. Every index that
+/// is not a literal string is walked as an expression of its own.
+fn opaque_chain(expr: &Expr, out: &mut Vec<OpaqueTaskRead>) {
+    let mut hops: Vec<Hop<'_>> = Vec::new();
+    let mut current = expr;
+    loop {
+        match current {
+            Expr::Member { base, field } => {
+                hops.push(Hop::Name(field));
+                current = base;
+            }
+            Expr::Index { base, index } => {
+                if let Expr::Lit(Literal::Str(key)) = index.as_ref() {
+                    hops.push(Hop::Name(key));
+                } else {
+                    hops.push(Hop::Index);
+                    opaque_walk(index, out);
+                }
+                current = base;
+            }
+            Expr::Ident(root) => {
+                hops.reverse();
+                out.extend(match root.as_str() {
+                    "tasks" => opaque_tasks_chain(&hops),
+                    "group" => opaque_group_chain(&hops),
+                    _ => None,
+                });
+                return;
+            }
+            other => {
+                if !hops.is_empty() && holds_task_read(other) {
+                    out.push(OpaqueTaskRead::ComputedBase);
+                }
+                opaque_walk(other, out);
+                return;
+            }
+        }
+    }
+}
+
+/// A `tasks` chain whose shape does not prove a narrow read. A literal field other than
+/// `error` reads no error (`output…`, `status`, a binding, a timestamp); a spelled `error` path
+/// is [`task_error_paths`]'s to judge.
+fn opaque_tasks_chain(hops: &[Hop<'_>]) -> Option<OpaqueTaskRead> {
+    let id = match hops.first() {
+        Some(Hop::Name(id)) => (*id).to_owned(),
+        Some(Hop::Index) | None => return Some(OpaqueTaskRead::AnyTask),
+    };
+    match (hops.get(1), hops.get(2)) {
+        (None, _) => Some(OpaqueTaskRead::Record(id)),
+        (Some(Hop::Index), _) | (Some(Hop::Name("error")), Some(Hop::Index)) => {
+            Some(OpaqueTaskRead::ComputedField(id))
+        }
+        (Some(Hop::Name(_)), _) => None,
+    }
+}
+
+/// A `group` chain that is not one member's narrow field: `group.<name>[i].status`,
+/// `group.<name>[i].output…` or `group.<name>[i].error.code…`, `i` any index.
+fn opaque_group_chain(hops: &[Hop<'_>]) -> Option<OpaqueTaskRead> {
+    let name = match hops.first() {
+        Some(Hop::Name(name)) => Some((*name).to_owned()),
+        Some(Hop::Index) | None => None,
+    };
+    let narrow = name.is_some()
+        && matches!(hops.get(1), Some(Hop::Index))
+        && matches!(
+            hops.get(2..),
+            Some(
+                [Hop::Name("status" | "output"), ..] | [Hop::Name("error"), Hop::Name("code"), ..]
+            )
+        );
+    (!narrow).then_some(OpaqueTaskRead::Group(name))
+}
+
+/// Whether the expression holds a chain rooted at `tasks` or `group`.
+fn holds_task_read(expr: &Expr) -> bool {
+    let mut holds = false;
+    walk_chains(expr, &mut |root, _| {
+        holds |= root == "tasks" || root == "group";
+    });
+    holds
+}
+
 /// Every task referenced as a BARE envelope — `tasks.<id>` with no
 /// field hop at all. The envelope (status · timestamps · output) is
 /// legitimate plumbing in gates; bound into `outputs:` it is the
@@ -269,6 +448,159 @@ mod tests {
 
     fn out_paths(src: &str) -> Vec<(String, Vec<String>)> {
         task_output_paths(&parse_expression(src).expect("parse"))
+    }
+
+    fn error_paths(src: &str) -> Vec<(String, Vec<String>)> {
+        task_error_paths(&parse_expression(src).expect("parse"))
+    }
+
+    #[test]
+    fn task_error_paths_carry_every_segment_after_error() {
+        assert_eq!(error_paths("tasks.a.error.code"), vec![hop("a", &["code"])]);
+        assert_eq!(
+            error_paths("tasks.a.error.message"),
+            vec![hop("a", &["message"])]
+        );
+        assert_eq!(error_paths("tasks.a.error"), vec![hop("a", &[])]);
+        assert_eq!(
+            error_paths("tasks['a'].error['message']"),
+            vec![hop("a", &["message"])]
+        );
+        assert_eq!(error_paths("tasks.a.error[0]"), vec![hop("a", &[])]);
+        assert_eq!(
+            error_paths("tasks.a.error.code == 'X' && tasks.b.error.details.y"),
+            vec![hop("a", &["code"]), hop("b", &["details", "y"])]
+        );
+    }
+
+    #[test]
+    fn task_error_paths_ignore_every_other_shape() {
+        assert!(error_paths("tasks.a.output.error").is_empty());
+        assert!(error_paths("tasks.a.status").is_empty());
+        assert!(error_paths("tasks.a").is_empty());
+        assert!(error_paths("with.a.error.message").is_empty());
+        assert!(error_paths("42 > 0").is_empty());
+    }
+
+    fn opaque(src: &str) -> Vec<OpaqueTaskRead> {
+        opaque_task_reads(&parse_expression(src).expect("parse"))
+    }
+
+    #[test]
+    fn a_bare_task_and_the_whole_namespace_are_opaque() {
+        assert_eq!(
+            opaque("tasks.page"),
+            vec![OpaqueTaskRead::Record("page".into())]
+        );
+        assert_eq!(
+            opaque("tasks['page']"),
+            vec![OpaqueTaskRead::Record("page".into())]
+        );
+        assert_eq!(
+            opaque("size(tasks.page) > 0"),
+            vec![OpaqueTaskRead::Record("page".into())]
+        );
+        assert_eq!(opaque("tasks"), vec![OpaqueTaskRead::AnyTask]);
+        assert_eq!(
+            opaque("tasks[const.k].status"),
+            vec![OpaqueTaskRead::AnyTask]
+        );
+        assert_eq!(opaque("tasks[0]"), vec![OpaqueTaskRead::AnyTask]);
+    }
+
+    #[test]
+    fn an_index_that_is_not_a_name_where_a_task_chain_needs_one_is_opaque() {
+        for src in [
+            "tasks.page[const.f]",
+            "tasks.page[0]",
+            "tasks.page[true ? 'error' : 'output'].message",
+            "tasks.page.error[const.f]",
+            "tasks.page.error[const.f].code",
+        ] {
+            assert_eq!(
+                opaque(src),
+                vec![OpaqueTaskRead::ComputedField("page".into())],
+                "{src}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_member_of_a_computed_value_that_holds_a_task_read_is_opaque() {
+        assert_eq!(
+            opaque("(true ? tasks.page : tasks.page).error.message"),
+            vec![
+                OpaqueTaskRead::ComputedBase,
+                OpaqueTaskRead::Record("page".into()),
+                OpaqueTaskRead::Record("page".into()),
+            ]
+        );
+        assert_eq!(
+            opaque("(true ? tasks.a.output : tasks.b.output).x"),
+            vec![OpaqueTaskRead::ComputedBase]
+        );
+        assert_eq!(
+            opaque("[tasks.a.status][0]"),
+            vec![OpaqueTaskRead::ComputedBase]
+        );
+        // A computed value that holds no task or group read reads no record.
+        assert!(opaque("[const.a, const.b][index]").is_empty());
+        assert!(opaque("(true ? const.a : const.b).x").is_empty());
+    }
+
+    #[test]
+    fn every_group_read_but_one_members_narrow_field_is_opaque() {
+        for src in [
+            "group.pings",
+            "group['pings']",
+            "size(group.pings)",
+            "group.pings[0]",
+            "group.pings[0].error",
+            "group.pings[0].error.message",
+            "group.pings[0].id",
+            "group.pings.status",
+        ] {
+            assert_eq!(
+                opaque(src),
+                vec![OpaqueTaskRead::Group(Some("pings".into()))],
+                "{src}"
+            );
+        }
+        assert_eq!(opaque("group"), vec![OpaqueTaskRead::Group(None)]);
+        assert_eq!(
+            opaque("group[const.g][0].status"),
+            vec![OpaqueTaskRead::Group(None)]
+        );
+        for src in [
+            "group.pings[0].status",
+            "group.pings[index].output.x",
+            "group.pings[0].error.code",
+            "group['pings'][0]['error']['code']",
+        ] {
+            assert!(opaque(src).is_empty(), "{src}");
+        }
+    }
+
+    #[test]
+    fn a_narrow_or_spelled_read_is_not_opaque() {
+        for src in [
+            "tasks.page.output",
+            "tasks.page.output[const.k]",
+            "tasks.page.output[0].x",
+            "tasks.page.status",
+            "tasks.page.started_at",
+            "tasks.page.title",
+            "tasks.page.error.code",
+            "tasks.page.error['code']",
+            // A spelled error path is `task_error_paths`'s to judge.
+            "tasks.page.error",
+            "tasks.page.error.message",
+            "with.page.error.message",
+            "size(with.changes) > 0",
+            "'literal'",
+        ] {
+            assert!(opaque(src).is_empty(), "{src}: {:?}", opaque(src));
+        }
     }
 
     fn alias_paths(src: &str) -> Vec<(String, Vec<String>)> {

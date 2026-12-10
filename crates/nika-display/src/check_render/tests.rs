@@ -1885,3 +1885,81 @@ mod host_voice_cost {
         );
     }
 }
+
+/// The STATE rung (spec 10 §The state folder · NIKA-AUTH-013): silent for a file that keeps no
+/// state, green for a closed workflow that names its own folder, one code-first row per refusal.
+mod state_folder_rung_tests {
+    use nika_schema::parser::{ParseMode, parse};
+    use nika_schema::source::FileId;
+
+    use crate::check_render::*;
+
+    fn console(yaml: &str) -> String {
+        let wf = parse(yaml, FileId::new(0), ParseMode::Strict).expect("parses");
+        let report = nika_check::check(&wf);
+        render(
+            &report,
+            &wf,
+            yaml,
+            "w.nika",
+            RepairTarget::WorkspaceFile,
+            Theme::new(false, false, false),
+            &ModelsAudit::new(Vec::new(), 0, 0),
+            &nika_schema::ResolvedSkills::default(),
+            &[],
+            report.is_clean(),
+            &crate::check_render::VerdictLayers::default(),
+        )
+    }
+
+    fn state_row(out: &str) -> Option<&str> {
+        out.lines().find(|l| l.contains(" STATE "))
+    }
+
+    /// A closed snapshot that keeps the page it fetched in its own state folder.
+    const CLOSED: &str = r#"nika: snap
+const:
+  page: "https://status.example.com/api/v2/summary.json"
+permits:
+  tools: ["nika:fetch", "nika:read", "nika:write"]
+  net: { http: ["status.example.com"] }
+  fs:
+    read: ["./.nika/state/snap/**"]
+    write: ["./.nika/state/snap/**"]
+tasks:
+  page:
+    invoke:
+      tool: "nika:fetch"
+      args: { url: "${{ const.page }}", mode: raw }
+  keep:
+    with: { body: "${{ tasks.page.output }}" }
+    invoke:
+      tool: "nika:write"
+      args: { path: "./.nika/state/snap/last.json", content: "${{ with.body }}" }
+"#;
+
+    #[test]
+    fn a_closed_workflow_that_names_its_folder_reads_green() {
+        let out = console(CLOSED);
+        let row = state_row(&out).unwrap_or("<STATE row absent from the report>");
+        assert!(row.contains('✔') && !row.contains("NIKA-AUTH-013"), "{row}");
+        assert!(row.contains("no private read"), "{row}");
+    }
+
+    #[test]
+    fn each_refusal_is_a_code_first_row() {
+        let out = console(&CLOSED.replace("const:\n", "inputs: {}\nconst:\n"));
+        let row = state_row(&out).unwrap_or("<STATE row absent from the report>");
+        assert!(
+            row.contains('✖') && row.contains("[NIKA-AUTH-013]"),
+            "{row}"
+        );
+        assert!(row.contains("it declares `inputs:`"), "{row}");
+    }
+
+    #[test]
+    fn a_file_that_keeps_no_state_renders_no_state_rung() {
+        let out = console(&CLOSED.replace(".nika/state/snap", "out"));
+        assert!(state_row(&out).is_none(), "{out}");
+    }
+}

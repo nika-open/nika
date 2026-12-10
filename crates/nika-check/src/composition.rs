@@ -621,9 +621,12 @@ fn judge_call(cx: &JudgeCtx<'_>, walker: &mut GraphWalker<'_>, out: &mut Vec<Com
     }
     // A workflow that names its state folder is never called as a child: a
     // parent never holds a grant to a child's state folder (spec 10 §The state
-    // folder). Its containment would only restate that, so the call stops here.
-    if crate::analyzer::state_folder::names_own_state_folder(&child) {
-        push("NIKA-AUTH-013", state_folder_call_detail(&child));
+    // folder). A child whose own check refuses a grant that reaches a state
+    // folder, another workflow's included, is refused at the call the same way:
+    // the state folder law is judged on the child itself, never by containment.
+    let reserved = crate::analyzer::state_folder::scan(&child);
+    if crate::analyzer::state_folder::names_own_state_folder(&child) || !reserved.is_empty() {
+        push("NIKA-AUTH-013", state_folder_call_detail(&child, &reserved));
         return;
     }
     // Laws 3/4 — effect containment (child ⊆ parent). F-O8 « absent =
@@ -645,13 +648,23 @@ fn judge_call(cx: &JudgeCtx<'_>, walker: &mut GraphWalker<'_>, out: &mut Vec<Com
     judge_children(&child, &child_id, cx, walker, out);
 }
 
-/// The refusal of a call whose child names its own state folder.
-fn state_folder_call_detail(child: &RawWorkflow) -> String {
+/// The refusal of a call whose child names its own state folder, or holds a grant its own
+/// check refuses for reaching a state folder (`findings`, the child's state-folder rows).
+fn state_folder_call_detail(child: &RawWorkflow, findings: &[crate::StateFolderFinding]) -> String {
     let name = child.workflow.as_ref().map_or("", |n| n.value.as_str());
+    if crate::analyzer::state_folder::names_own_state_folder(child) {
+        return format!(
+            "the child `{name}` names its state folder `./.nika/state/{name}/`, and a workflow \
+             that names its state folder is never called as a child workflow: a parent never \
+             holds a grant to a child's state folder (spec 10 §The state folder); run it on its \
+             own"
+        );
+    }
+    let rows: Vec<&str> = findings.iter().map(|f| f.detail.as_str()).collect();
     format!(
-        "the child `{name}` names its state folder `./.nika/state/{name}/`, and a workflow that \
-         names its state folder is never called as a child workflow: a parent never holds a \
-         grant to a child's state folder (spec 10 §The state folder); run it on its own"
+        "the child `{name}` holds a grant that reaches a `.nika/state` folder, which its own \
+         check refuses (spec 10 §The state folder): {}",
+        rows.join(" · ")
     )
 }
 

@@ -250,3 +250,44 @@ fn a_call_to_a_child_that_names_no_folder_is_not_refused_for_it() {
         report.composition
     );
 }
+
+/// A child that names no folder of its own and writes another workflow's folder: its own check
+/// refuses that grant, which the parent's `./**` contains.
+const OTHER_FOLDER_CHILD: &str = r#"nika: other-child
+permits:
+  tools: ["nika:write"]
+  fs: { write: ["./.nika/state/other/**"] }
+tasks:
+  keep:
+    invoke:
+      tool: "nika:write"
+      args: { path: "./.nika/state/other/last.json", content: "x" }
+"#;
+
+#[test]
+fn a_call_to_a_child_that_holds_another_workflows_folder_is_refused() {
+    let child = parsed(OTHER_FOLDER_CHILD);
+    assert!(!crate::analyzer::state_folder::names_own_state_folder(
+        &child
+    ));
+    assert!(
+        !crate::analyzer::state_folder::scan(&child).is_empty(),
+        "on its own, the child is refused"
+    );
+    let report = composed(PARENT, &[("child.nika", OTHER_FOLDER_CHILD)]);
+    let codes: Vec<&str> = report.composition.iter().map(|f| f.code).collect();
+    assert_eq!(
+        codes,
+        ["NIKA-AUTH-013"],
+        "the call stops at the refusal: {:?}",
+        report.composition
+    );
+    let detail = report.composition.first().map_or("", |f| f.detail.as_str());
+    assert!(
+        detail.contains("`other-child` holds a grant that reaches a `.nika/state` folder")
+            && detail.contains("`./.nika/state/other/**`"),
+        "{detail}"
+    );
+    assert!(!report.is_clean());
+    assert!(has_security_code(&report, "NIKA-AUTH-013"));
+}

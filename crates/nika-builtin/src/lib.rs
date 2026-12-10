@@ -748,6 +748,12 @@ where
                 self.fs_boundary
                     .ensure_write_parent(self.boundary_fs(), path)
                     .await;
+                // The parents now exist: the write is judged again as the folders stand, so a
+                // state folder made or replaced while they were created is judged before the
+                // write opens it.
+                self.fs_boundary
+                    .enforce_unwitnessed(self.boundary_fs(), path, permits::FsAccess::Write)
+                    .await?;
             }
         }
         Ok(())
@@ -852,6 +858,9 @@ where
             self.fs_boundary
                 .ensure_write_parent(self.boundary_fs(), out)
                 .await;
+            self.fs_boundary
+                .enforce_unwitnessed(self.boundary_fs(), out, permits::FsAccess::Write)
+                .await?;
         }
         if let Some(src) = args
             .get("data")

@@ -198,6 +198,41 @@ pub(super) fn parked(event: &Event, recipe: u32) -> Vec<(String, PriorSuccess)> 
         .collect()
 }
 
+/// The mark of a recovered task a resume settled `failure` without running
+/// its action, read from its `task_failed` frame `event` and the `task_items`
+/// pages its leg journaled for it (spec 17 §a recovered task on resume,
+/// rules 2 and 6): a mark that holds no value, with the error its
+/// `recovered_from` names, the attempts its outcome counts, its hashes and its
+/// recorded `items` rows. A failed frame that names no readable
+/// `recovered_from`, or lacks a hash, plans nothing.
+pub(super) fn failed(
+    event: &Event,
+    pages: &[String],
+    recipe: u32,
+) -> Option<(String, PriorSuccess)> {
+    let task = str_field(event, "task")?;
+    let repaired = serde_json::from_str::<Value>(str_field(event, fields::RECOVERED_FROM)?).ok()?;
+    let error = error_record(&repaired)?;
+    let (def, input) = (
+        str_field(event, fields::DEF_HASH)?,
+        str_field(event, fields::INPUT_HASH)?,
+    );
+    let attempts = (str_field(event, "outcome"))
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .and_then(|outcome| outcome.get("payload")?.get("attempts")?.as_u64())
+        .and_then(|n| u32::try_from(n).ok())
+        .unwrap_or(1);
+    let items = items_text(event, pages);
+    let rows = items.as_deref().map(recovered_rows).unwrap_or_default();
+    let mark = PriorRecovery::new(error, attempts)
+        .with_def_hash_core(str_field(event, fields::DEF_HASH_CORE).map(str::to_owned))
+        .with_rows(rows, items)
+        .with_recipe(recipe)
+        .into_failed();
+    let prior = PriorSuccess::new(def.to_owned(), input.to_owned(), Value::Null);
+    Some((task.to_owned(), prior.with_recovery(Some(mark))))
+}
+
 /// The key recipe the `workflow_started` frame `event` declares for its
 /// leg's hashes (`resume_key_version`): `1` where it declares none or one
 /// that does not read as a version.

@@ -498,6 +498,11 @@ pub struct PriorRecovery {
     /// declared compatibility, a record of another recipe is judged without
     /// its hashes (spec 17 §a recovered task on resume, rule 6).
     pub recipe: u32,
+    /// Whether the record is the `task_failed` of a recovery a resume
+    /// settled `failure` without running its action (its evaluation failed,
+    /// or rule 6 refused it). Such a mark holds no value, and is judged by
+    /// spec 17 §a recovered task on resume whatever the task's `on_error`.
+    pub failed: bool,
 }
 
 impl PriorRecovery {
@@ -514,6 +519,7 @@ impl PriorRecovery {
             items: None,
             output_held: true,
             recipe: 1,
+            failed: false,
         }
     }
 
@@ -550,6 +556,15 @@ impl PriorRecovery {
     #[must_use]
     pub fn with_recipe(mut self, recipe: u32) -> Self {
         self.recipe = recipe;
+        self
+    }
+
+    /// The mark of a recovery a resume settled `failure`, read back from its
+    /// `task_failed`: it holds no value.
+    #[must_use]
+    pub fn into_failed(mut self) -> Self {
+        self.failed = true;
+        self.output_held = false;
         self
     }
 }

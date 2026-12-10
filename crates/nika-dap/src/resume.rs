@@ -728,8 +728,10 @@ pub struct PlanFold {
 /// `output` holds none) and the key recipe its leg declares. A fan-out row a recovery did not give is an action
 /// output: where the record does not hold it whole, the task leaves the plan
 /// and runs. A recovery a pause left waiting is planned from its row of that
-/// frame's `parked` array, as a mark that holds no value. The F-P4 paused
-/// ticket folds with the same last-wins law.
+/// frame's `parked` array, as a mark that holds no value; so is a recovered
+/// task a resume settled `failure` without running it, from the
+/// `recovered_from` its `task_failed` carries. The F-P4 paused ticket folds
+/// with the same last-wins law.
 #[must_use]
 pub fn fold_plan(events: &[Event]) -> PlanFold {
     let mut fold = PlanFold {
@@ -751,6 +753,11 @@ pub fn fold_plan(events: &[Event]) -> PlanFold {
         // A recovery a pause left waiting is planned from its `parked` row.
         if event.kind == EventKind::WorkflowPaused {
             fold.plan.extend(recovered::parked(event, recipe));
+            continue;
+        }
+        // A recovered task a resume settled `failure` is planned from that frame.
+        if event.kind == EventKind::TaskFailed {
+            fold_failed(&mut fold.plan, event, &row_pages, recipe);
             continue;
         }
         if !matches!(
@@ -803,6 +810,23 @@ pub fn fold_plan(events: &[Event]) -> PlanFold {
     // Every plan a journal yields obeys spec 10 (k): a gate a record decided asks again.
     fold.standing_asked = strip_standing_decisions(&mut fold.plan, events);
     fold
+}
+
+/// Plan the `task_failed` frame `event` of a recovered task a resume settled
+/// `failure` without running it, as a mark that holds no value. A fan-out
+/// whose rows that were not recovered the frame cannot hold leaves the plan:
+/// it runs. Any other failure plans nothing.
+fn fold_failed(plan: &mut ResumePlan, event: &Event, pages: &[String], recipe: u32) {
+    let Some((task, prior)) = recovered::failed(event, pages, recipe) else {
+        return;
+    };
+    let kept = (prior.recovery.as_ref())
+        .is_some_and(|mark| recovered::holds_action_rows(&prior.output, mark));
+    if kept {
+        plan.insert(task, prior);
+    } else {
+        plan.remove(&task);
+    }
 }
 
 /// The F-P4 fold: read the LAST `workflow_paused` frame's `approval_*`

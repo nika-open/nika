@@ -228,6 +228,30 @@ fn reevaluated(event: &Event) -> bool {
         .any(|field| field.key == "reevaluated" && matches!(field.value, FieldValue::Bool(true)))
 }
 
+/// Whether no field of `event` is `output`, nor any key at any depth inside
+/// a field that holds JSON text.
+fn holds_no_output(event: &Event) -> bool {
+    (event.fields.iter()).all(|field| {
+        field.key != "output"
+            && match &field.value {
+                FieldValue::String(text) => (serde_json::from_str::<Value>(text).ok())
+                    .is_none_or(|value| no_output_key(&value)),
+                _ => true,
+            }
+    })
+}
+
+/// Whether no object inside `value` has an `output` key.
+fn no_output_key(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => {
+            (map.iter()).all(|(key, inner)| key != "output" && no_output_key(inner))
+        }
+        Value::Array(items) => items.iter().all(no_output_key),
+        _ => true,
+    }
+}
+
 /// The integer field `key` of `event`.
 fn int(event: &Event, key: &str) -> Option<i64> {
     (event.fields.iter()).find_map(|field| match field.value {
@@ -257,7 +281,7 @@ async fn private_first_leg() -> Leg {
 /// recovered task is evaluated again and never brings that value back, and
 /// its action never runs again.
 #[tokio::test]
-async fn an_edited_referent_never_brings_the_private_value_back() {
+async fn an_edited_referent_reevaluates_the_recovery() {
     let first = private_first_leg().await;
     let public = PRIVATE.replace(READ, PUBLIC);
     let shell = MockShell::new().enqueue_ok("public\n").enqueue_ok("sent\n");
@@ -1128,6 +1152,156 @@ tasks:
             judged.ran("boom"),
             1,
             "the hashes decide: the edited task runs"
+        );
+    }
+}
+
+/// A recovered fan-out whose evaluation failed keeps its mark on that
+/// frame, with no value: the leg after it evaluates the rows again, runs no
+/// item and serves every upstream.
+#[tokio::test]
+async fn a_failed_evaluation_keeps_the_mark_for_the_next_leg() {
+    const WORKFLOW: &str = r#"
+nika: failed-evaluation-keeps-its-mark
+permits: { exec: true }
+tasks:
+  base:
+    exec: { command: ["echo", "base"] }
+  src:
+    exec: { command: ["echo", "v1"] }
+  fan:
+    after: { base: success }
+    for_each: { items: ["a", "b"], max_parallel: 1 }
+    exec: { command: ["work", "${{ item }}"] }
+    on_error:
+      recover: "${{ tasks.src.output }}-${{ index }}"
+"#;
+    let shell = MockShell::new()
+        .enqueue_ok("base\n")
+        .enqueue_ok("v1\n")
+        .enqueue_fail(1, "boom")
+        .enqueue_fail(1, "boom");
+    let first = leg(WORKFLOW, shell, Vec::new(), 1, None, &[]).await;
+    assert_eq!(first.outcome.records["fan"].cause, TerminalCause::Recovered);
+
+    // `src` now settles in the wave of `fan`, after it: each row would wait.
+    let later = WORKFLOW.replace(
+        "  src:\n    exec:",
+        "  src:\n    after: { base: success }\n    exec:",
+    );
+    let shell = MockShell::new().enqueue_ok("v1\n");
+    let second = leg(&later, shell, Vec::new(), 2, Some(&first.events), &[]).await;
+    assert_eq!(second.outcome.records["fan"].status, TaskStatus::Failure);
+    assert!(second.frames(EventKind::TaskRecovered, "fan").is_empty());
+    let failed = second.frame(EventKind::TaskFailed, "fan");
+    assert!(reevaluated(failed));
+    let repaired: Value =
+        serde_json::from_str(failed.str_field("recovered_from").expect("the mark")).expect("JSON");
+    assert_eq!(repaired["code"], "NIKA-EXEC-001");
+    assert!(failed.str_field("def_hash_core").is_some());
+    assert!(failed.str_field("input_hash").is_some());
+    assert!(failed.str_field("items").is_some(), "the recorded rows");
+    assert!(holds_no_output(failed), "the failed frame holds no value");
+
+    let third = leg(
+        &later,
+        MockShell::new(),
+        Vec::new(),
+        3,
+        Some(&second.events),
+        &[],
+    )
+    .await;
+    assert!(!third.outcome.ok);
+    assert_eq!(third.ran("work"), 0, "no item runs again");
+    assert_eq!(third.ran("echo"), 0, "every upstream is served");
+    assert!(third.frames(EventKind::TaskStarted, "fan").is_empty());
+    let again = third.frame(EventKind::TaskFailed, "fan");
+    assert!(reevaluated(again));
+    assert!(holds_no_output(again));
+    assert_eq!(
+        third.outcome.records["fan"].attempts,
+        first.outcome.records["fan"].attempts
+    );
+}
+
+/// A recovery a declared compatibility refused stays refused: the leg after
+/// it, with no compatibility declared, settles it `failure` again with the
+/// recorded error, evaluates no `recover:` and runs nothing. So does one
+/// whose `on_error` was removed under that compatibility.
+#[tokio::test]
+async fn a_refused_recovery_stays_failed_on_the_next_leg() {
+    const WORKFLOW: &str = r#"
+nika: refused-recovery
+permits: { exec: true }
+tasks:
+  risky:
+    exec: { command: ["boom"] }
+    on_error: { recover: "fallback", on_codes: ["NIKA-EXEC-001"] }
+"#;
+    let shell = MockShell::new().enqueue_fail(1, "boom");
+    let first = leg(WORKFLOW, shell, Vec::new(), 1, None, &[]).await;
+    let recorded = (first.outcome.records["risky"].recovered_from.clone()).expect("recovered");
+    let mut forged = first.events.clone();
+    let boot = (forged.iter_mut())
+        .find(|event| event.kind == EventKind::WorkflowStarted)
+        .expect("the boot frame");
+    boot.fields
+        .push(KeyValue::new("resume_key_version", FieldValue::Int(2)));
+
+    let narrowed = WORKFLOW.replace(r#"["NIKA-EXEC-001"]"#, r#"["NIKA-OTHER-001"]"#);
+    let removed = WORKFLOW.replace(
+        "    on_error: { recover: \"fallback\", on_codes: [\"NIKA-EXEC-001\"] }\n",
+        "",
+    );
+    assert!(narrowed != WORKFLOW && removed != WORKFLOW);
+    for (edited, what) in [
+        (narrowed, "on_codes narrowed"),
+        (removed, "on_error removed"),
+    ] {
+        let refused = leg_with(
+            &edited,
+            MockShell::new(),
+            Vec::new(),
+            2,
+            Some(&forged),
+            &[],
+            Some("0.0.0"),
+        )
+        .await;
+        assert!(!refused.outcome.ok, "{what}");
+        assert_eq!(
+            refused.ran("boom"),
+            0,
+            "{what}: its action never runs again"
+        );
+        assert!(refused.frames(EventKind::TaskRecovered, "risky").is_empty());
+        let frame = refused.frame(EventKind::TaskFailed, "risky");
+        assert!(!reevaluated(frame), "{what}: no `recover:` was evaluated");
+        assert!(frame.str_field("recovered_from").is_some(), "{what}");
+        assert!(holds_no_output(frame), "{what}");
+
+        let next = leg(
+            &edited,
+            MockShell::new(),
+            Vec::new(),
+            3,
+            Some(&refused.events),
+            &[],
+        )
+        .await;
+        assert!(!next.outcome.ok, "{what}");
+        assert_eq!(next.ran("boom"), 0, "{what}: its action never runs again");
+        assert!(
+            next.frames(EventKind::TaskRecovered, "risky").is_empty(),
+            "{what}: no `recover:` is evaluated"
+        );
+        let risky = &next.outcome.records["risky"];
+        assert_eq!(risky.status, TaskStatus::Failure, "{what}");
+        let error = risky.error.as_ref().expect("the recorded error");
+        assert_eq!(
+            (&error.code, &error.message),
+            (&recorded.code, &recorded.message)
         );
     }
 }

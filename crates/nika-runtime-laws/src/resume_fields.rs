@@ -27,8 +27,15 @@ pub mod fields {
     pub const RECOVER_IDENTITY: &str = "recover_identity";
     /// On a `task_recovered` frame: `true` when the leg evaluated the
     /// task's `recover:` again over the resumed run's records, without
-    /// running its action.
+    /// running its action. On the `task_failed` of a recovery whose
+    /// evaluation failed on resume, `true` too.
     pub const REEVALUATED: &str = "reevaluated";
+    /// On the `task_failed` of a recovered task that a resume settled
+    /// `failure` without running its action (its evaluation failed, or a
+    /// declared compatibility refused it): the error the journaled recovery
+    /// repaired, as ONE compact JSON object text (`code`, `message`,
+    /// `transient`). It marks that frame as a recovery's, with no value.
+    pub const RECOVERED_FROM: &str = "recovered_from";
     /// On a `workflow_paused` frame: the recoveries the pause left waiting,
     /// one row per task, as ONE compact JSON text.
     pub const PARKED: &str = "parked";

@@ -8,9 +8,12 @@
 //! authority. The journaled value is served only where that render's
 //! identity equals the journal's and the journal holds the value; otherwise
 //! the task settles with the value the render gave, or with the render's own
-//! error. A task the journal records as recovered by `on_error: skip`, or
-//! whose `on_error` no longer holds `recover:`, is judged as any settled
-//! task.
+//! error. A task the journal records as recovered by `on_error: skip` is
+//! judged as any settled task. One whose `on_error` no longer recovers the
+//! recorded code, and that is otherwise unchanged or under a declared
+//! compatibility, settles `failure` with that code's error, its `recover:`
+//! never evaluated. A failed evaluation's frame keeps the mark, so the next
+//! leg judges the task the same way.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -42,6 +45,10 @@ pub(crate) struct Reevaluated {
     /// A `for_each` task's recorded `items` rows and its repair count.
     /// `None` off a fan-out.
     pub items: Option<FanItems>,
+    /// Whether the leg rendered `recover:` again: `false` where the
+    /// recovery was refused without it (spec 17 rule 6), whose frame then
+    /// carries no `reevaluated`.
+    pub evaluated: bool,
     /// Set while the render reads tasks that have not settled yet: what the
     /// settle spine renders it again with once they have, as it does for a
     /// live recovery. `settled` then holds the render's error, which the
@@ -65,17 +72,18 @@ pub(crate) struct Recorded {
 }
 
 /// The finish of `task` when the journal records it recovered by its
-/// `recover:` and it is unchanged (spec 17 rule 1): evaluated again, never
-/// run. `None` hands the task to the cache hit, which serves it as any
-/// settled task (no mark, an `on_error` that no longer holds `recover:`) or
-/// lets it run (anything else changed, no stamp this run, or a fan-out
-/// whose journal does not hold the rows it does not evaluate).
+/// `recover:`, or failed by this section, and it is unchanged (spec 17 rule
+/// 1): evaluated again, never run. `None` hands the task to the cache hit,
+/// which serves it as any settled task (a recovery by `on_error: skip`) or
+/// lets it run (anything else changed, no stamp this run, or a fan-out whose
+/// journal does not hold the rows it does not evaluate).
 ///
 /// Under a declared compatibility (`crossed`) whose key recipe differs from
 /// the one the record was hashed with, the hashes are not compared (spec 17
-/// rule 6): where the task's `on_error` still recovers the recorded code,
-/// its `recover:` is evaluated again; otherwise it settles `failure` with
-/// the recorded error. Its action never runs again.
+/// rule 6). Where the task's `on_error` still recovers the recorded code,
+/// its `recover:` is evaluated again; otherwise, and for an unchanged task
+/// whose `on_error` no longer recovers it, it settles `failure` with the
+/// recorded error. Its action never runs again.
 pub(super) fn recovered_finish(
     (task, wf): (&RawTask, &RawWorkflow),
     (plan, declared): (&ResumePlan, bool),
@@ -89,21 +97,23 @@ pub(super) fn recovered_finish(
 ) -> Option<Finish> {
     let prior = plan.get(&task.id.value)?;
     let mark = prior.recovery.as_ref()?;
-    let template = recover_of(task)?;
+    let template = recover_of(task);
+    // A recovery by `on_error: skip` is served as any settled task.
+    if template.is_none() && mark.def_hash_core.is_none() && !mark.failed {
+        return None;
+    }
     let crossed = declared && mark.recipe != crate::resume::KEY_VERSION;
-    let recorded = || failed(mark.recovered_from.clone(), mark, None);
-    let again = if crossed && !still_recovers(task, &mark.recovered_from) {
-        recorded()
-    } else if !crossed && !stamp.is_some_and(|stamp| recovery_unchanged(stamp, prior, mark)) {
+    if !crossed && !stamp.is_some_and(|stamp| recovery_unchanged(stamp, prior, mark)) {
         return None;
-    } else if task.for_each.is_none() {
-        evaluate(wf, template, reads, (prior, mark))
-    } else if let Some(rows) = rows::evaluate((task, wf), template, reads, (prior, mark)) {
-        rows
-    } else if crossed {
-        recorded()
-    } else {
-        return None;
+    }
+    let again = match template.filter(|_| still_recovers(task, &mark.recovered_from)) {
+        None => refused(mark),
+        Some(template) if task.for_each.is_none() => evaluate(wf, template, reads, (prior, mark)),
+        Some(template) => match rows::evaluate((task, wf), template, reads, (prior, mark)) {
+            Some(rows) => rows,
+            None if crossed => refused(mark),
+            None => return None,
+        },
     };
     Some(reevaluated_finish(
         task,
@@ -175,9 +185,27 @@ pub(crate) fn failed(
         identity: None,
         recovered_from: mark.recovered_from.clone(),
         attempts: mark.attempts,
-        items: None,
+        items: recorded_items(mark),
+        evaluated: true,
         awaits,
     }
+}
+
+/// A recovery refused without evaluating its `recover:` (spec 17 rule 6):
+/// `failure` with the recorded error, its action never run.
+fn refused(mark: &PriorRecovery) -> Reevaluated {
+    Reevaluated {
+        evaluated: false,
+        ..failed(mark.recovered_from.clone(), mark, None)
+    }
+}
+
+/// A `for_each` task's recorded `items` rows without the evidence of the
+/// leg that ran them, as its failed frame journals them, with its repair
+/// count; `None` off a fan-out.
+fn recorded_items(mark: &PriorRecovery) -> Option<FanItems> {
+    let table = mark.items.as_deref().and_then(rows::without_leg_evidence)?;
+    Some(FanItems::new(table, mark.rows.len()))
 }
 
 /// What a render that gave `value`, identified by `identity`, settles with
@@ -201,6 +229,7 @@ pub(crate) fn settled_value(
         recovered_from: mark.recovered_from.clone(),
         attempts: mark.attempts,
         items: None,
+        evaluated: true,
         awaits: None,
     }
 }

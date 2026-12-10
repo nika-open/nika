@@ -90,6 +90,7 @@ pub(super) fn evaluate(
         recovered_from: mark.recovered_from.clone(),
         attempts: mark.attempts,
         items: Some(FanItems::new(table, mark.rows.len())),
+        evaluated: true,
         awaits: None,
     })
 }

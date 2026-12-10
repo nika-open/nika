@@ -184,6 +184,7 @@ fn a_recovered_value_that_carries_a_secret_keeps_the_hashes_and_the_mark() {
         recovered_from: boom(),
         attempts: 1,
         items: None,
+        evaluated: true,
         awaits: None,
     }));
     let kept_again = super::super::filter_leaky_resume(stamped.clone(), &again, &ctx);

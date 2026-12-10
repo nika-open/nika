@@ -9,7 +9,9 @@
 //! and they carry no cost, usage, tokens or stopped call: the leg that ran
 //! the action counted those. A render that failed settles `task_failed` with
 //! its own error and the recorded attempts, with no start and no spend; so
-//! does a render that waits for a task that can never settle.
+//! does a render that waits for a task that can never settle, and a recovery
+//! a declared compatibility refuses (rule 6). That `task_failed` keeps the
+//! mark, with no value, so the next leg judges the task by the same section.
 
 use std::collections::BTreeMap;
 
@@ -44,6 +46,7 @@ pub(super) fn settle(
         recovered_from,
         attempts,
         items,
+        evaluated,
         awaits: _,
     } = again;
     let mut record = match settled {
@@ -62,7 +65,8 @@ pub(super) fn settle(
         }
         Err(error) => {
             *ok = false;
-            settle_failed(id, error, (attempts, integrity), stamper, sink)
+            let mark = (&recovered_from, stamp, items.as_ref(), evaluated);
+            settle_failed(id, error, (attempts, integrity), mark, stamper, sink)
         }
     };
     record.named = named;
@@ -121,12 +125,22 @@ fn emit_value(
     record.ended_at = Some(emit(stamper, sink, EventKind::TaskCompleted, &fields));
 }
 
-/// `task_failed` for a recovery whose render failed with `error` when it was
-/// evaluated again: the recorded attempts, no start and no spend.
+/// `task_failed` for a recovery a resume settled `failure` with `error`
+/// without running its action, its render failed (`evaluated`) or refused
+/// by rule 6: the recorded attempts, no start and no spend. The frame keeps
+/// the mark with no value (spec 17 rule 2): `reevaluated` where the leg
+/// rendered `recover:`, the recorded `recovered_from`, the stamp's hashes and
+/// the recorded `items` rows; never an output or an identity.
 fn settle_failed(
     id: &str,
     error: TaskErrorRecord,
     (attempts, integrity): (u32, &nika_cap::Integrity),
+    (recovered_from, stamp, items, evaluated): (
+        &TaskErrorRecord,
+        Option<&resume::ResumeStamp>,
+        Option<&FanItems>,
+        bool,
+    ),
     stamper: &mut dyn Stamper,
     sink: &mut dyn EventSink,
 ) -> TaskRecord {
@@ -142,8 +156,27 @@ fn settle_failed(
         ("note", s(NOTE)),
         ("detail", s(&detail)),
         ("duration_ms", i(0)),
-        ("outcome", s(&record::outcome_json(&record))),
     ];
+    if evaluated {
+        fields.push((resume::fields::REEVALUATED, FieldValue::Bool(true)));
+    }
+    let repaired = serde_json::json!({
+        "code": recovered_from.code,
+        "message": recovered_from.message,
+        "transient": recovered_from.transient,
+    });
+    fields.push((resume::fields::RECOVERED_FROM, s(&repaired.to_string())));
+    if let Some(stamp) = stamp {
+        fields.push((resume::fields::DEF_HASH, s(&stamp.def_hash)));
+        fields.push((resume::fields::INPUT_HASH, s(&stamp.input_hash)));
+        if let Some(core) = stamp.def_hash_core() {
+            fields.push((resume::fields::DEF_HASH_CORE, s(core)));
+        }
+    }
+    if let Some(fan) = items {
+        crate::emit_items::push(&mut fields, id, &fan.json, stamper, sink);
+    }
+    fields.push(("outcome", s(&record::outcome_json(&record))));
     emit_task::push_integrity_fields(&mut fields, &record);
     record.ended_at = Some(emit(stamper, sink, EventKind::TaskFailed, &fields));
     record

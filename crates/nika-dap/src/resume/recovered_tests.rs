@@ -423,3 +423,76 @@ fn a_mark_carries_the_recipe_of_its_leg() {
     assert_eq!(recipe("new"), Some(2));
     assert_eq!(recipe("parked"), Some(2));
 }
+
+/// The `task_failed` of a recovered task a resume settled `failure`: its
+/// recorded error as `recovered_from`, the hashes of `def` and `input`, the
+/// attempts its outcome counts and `extra`.
+fn refused(task: &str, attempts: u32, extra: Vec<KeyValue>) -> Event {
+    let outcome = json!({
+        "class": "failure",
+        "cause": "error",
+        "payload": {"attempts": attempts, "error": {"code": "NIKA-VAR-021", "message": "waits"}},
+    });
+    let mut kept = vec![
+        text(fields::RECOVERED_FROM, &boom().to_value().to_string()),
+        text(fields::DEF_HASH, &"d".repeat(64)),
+        text(fields::INPUT_HASH, &"i".repeat(64)),
+        text(fields::DEF_HASH_CORE, &"c".repeat(64)),
+        text("outcome", &outcome.to_string()),
+    ];
+    kept.extend(extra);
+    frame(EventKind::TaskFailed, task, kept)
+}
+
+#[test]
+fn fold_plans_a_refused_recovery_as_a_mark_with_no_value() {
+    let fold = fold_plan(&[refused("risky", 2, Vec::new())]);
+    let prior = &fold.plan["risky"];
+    assert_eq!(prior.output, Value::Null);
+    assert_eq!((prior.def_hash.len(), prior.input_hash.len()), (64, 64));
+    let mark = prior.recovery.as_ref().expect("a mark");
+    assert!(mark.failed && !mark.output_held);
+    assert_eq!(mark.recovered_from.code, "NIKA-EXEC-001");
+    assert_eq!(mark.attempts, 2);
+    assert_eq!(mark.def_hash_core.as_deref(), Some("c".repeat(64).as_str()));
+    assert_eq!(mark.recover_identity, None);
+}
+
+#[test]
+fn fold_plans_a_refused_fan_out_only_when_every_row_was_recovered() {
+    let every = json!([row(0, "recovered"), row(1, "recovered")]).to_string();
+    let fold = fold_plan(&[refused("fan", 1, vec![text("items", &every)])]);
+    let mark = fold.plan["fan"].recovery.as_ref().expect("a mark");
+    assert_eq!(mark.rows, vec![0, 1]);
+    assert!(mark.items.is_some());
+
+    // A row an action gave has no bytes in that frame: the task leaves the plan and runs.
+    let some = json!([row(0, "recovered"), row(1, "ok")]).to_string();
+    let earlier = settled(
+        "fan",
+        &json!(["a", "b"]),
+        Some(&recovered(&json!([]), 1)),
+        Vec::new(),
+    );
+    let fold = fold_plan(&[earlier, refused("fan", 1, vec![text("items", &some)])]);
+    assert!(!fold.plan.contains_key("fan"));
+}
+
+#[test]
+fn fold_plans_no_other_failure() {
+    let plain = frame(
+        EventKind::TaskFailed,
+        "risky",
+        vec![
+            text(fields::DEF_HASH, &"d".repeat(64)),
+            text(fields::INPUT_HASH, &"i".repeat(64)),
+        ],
+    );
+    let no_hash = frame(
+        EventKind::TaskFailed,
+        "other",
+        vec![text(fields::RECOVERED_FROM, &boom().to_value().to_string())],
+    );
+    let fold = fold_plan(&[plain, no_hash]);
+    assert!(fold.plan.is_empty());
+}

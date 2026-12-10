@@ -1305,3 +1305,62 @@ tasks:
         );
     }
 }
+
+/// An unchanged recovery is evaluated again whatever its recorded code
+/// reads: a code a short secret masked, or the empty code of an older
+/// journal, never settles it `failure` while its `on_codes` are unchanged.
+#[tokio::test]
+async fn an_unchanged_recovery_is_evaluated_whatever_its_recorded_code_reads() {
+    const WORKFLOW: &str = r#"
+nika: recovered-code-masked
+permits: { exec: true }
+tasks:
+  risky:
+    exec: { command: ["boom"] }
+    on_error: { recover: "fallback", on_codes: ["NIKA-EXEC-001"] }
+"#;
+    let shell = MockShell::new().enqueue_fail(1, "boom");
+    let first = leg(WORKFLOW, shell, Vec::new(), 1, None, &[]).await;
+    assert_eq!(
+        first.outcome.records["risky"].cause,
+        TerminalCause::Recovered
+    );
+    for code in ["NIKA-EXEC-***", ""] {
+        let mut journal = first.events.clone();
+        let completed = (journal.iter_mut())
+            .find(|event| {
+                event.kind == EventKind::TaskCompleted && event.str_field("task") == Some("risky")
+            })
+            .expect("the recovered completion");
+        let field = (completed.fields.iter_mut())
+            .find(|field| field.key == "outcome")
+            .expect("its outcome");
+        let FieldValue::String(text) = &field.value else {
+            panic!("an outcome text");
+        };
+        let mut outcome: Value = serde_json::from_str(text).expect("JSON");
+        outcome["payload"]["recovered_from"]["code"] = json!(code);
+        field.value = FieldValue::String(outcome.to_string());
+
+        let again = leg(
+            WORKFLOW,
+            MockShell::new(),
+            Vec::new(),
+            2,
+            Some(&journal),
+            &[],
+        )
+        .await;
+        assert!(again.outcome.ok, "{code:?}");
+        assert_eq!(
+            again.ran("boom"),
+            0,
+            "{code:?}: its action never runs again"
+        );
+        assert!(
+            reevaluated(again.frame(EventKind::TaskRecovered, "risky")),
+            "{code:?}"
+        );
+        assert_eq!(again.outcome.records["risky"].output, json!("fallback"));
+    }
+}

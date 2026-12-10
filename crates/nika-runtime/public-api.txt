@@ -1037,14 +1037,80 @@ impl<T> tracing::instrument::Instrument for nika_runtime::resume::ResumeUnverifi
 impl<T> tracing::instrument::WithSubscriber for nika_runtime::resume::ResumeUnverified
 impl<T> typenum::type_operators::Same for nika_runtime::resume::ResumeUnverified
 pub type nika_runtime::resume::ResumeUnverified::Output = T
+#[non_exhaustive] pub struct nika_runtime::resume::PriorRecovery
+pub nika_runtime::resume::PriorRecovery::attempts: u32
+pub nika_runtime::resume::PriorRecovery::def_hash_core: core::option::Option<alloc::string::String>
+pub nika_runtime::resume::PriorRecovery::failed: bool
+pub nika_runtime::resume::PriorRecovery::items: core::option::Option<alloc::string::String>
+pub nika_runtime::resume::PriorRecovery::output_held: bool
+pub nika_runtime::resume::PriorRecovery::recipe: u32
+pub nika_runtime::resume::PriorRecovery::recover_identity: core::option::Option<alloc::string::String>
+pub nika_runtime::resume::PriorRecovery::recovered_from: nika_dataflow::record::TaskErrorRecord
+pub nika_runtime::resume::PriorRecovery::rows: alloc::vec::Vec<usize>
+impl nika_runtime::resume::PriorRecovery
+pub fn nika_runtime::resume::PriorRecovery::into_failed(self) -> Self
+pub fn nika_runtime::resume::PriorRecovery::new(recovered_from: nika_dataflow::record::TaskErrorRecord, attempts: u32) -> Self
+pub fn nika_runtime::resume::PriorRecovery::with_def_hash_core(self, hash: core::option::Option<alloc::string::String>) -> Self
+pub fn nika_runtime::resume::PriorRecovery::with_output_held(self, held: bool) -> Self
+pub fn nika_runtime::resume::PriorRecovery::with_recipe(self, recipe: u32) -> Self
+pub fn nika_runtime::resume::PriorRecovery::with_recover_identity(self, identity: core::option::Option<alloc::string::String>) -> Self
+pub fn nika_runtime::resume::PriorRecovery::with_rows(self, rows: alloc::vec::Vec<usize>, items: core::option::Option<alloc::string::String>) -> Self
+impl core::clone::Clone for nika_runtime::resume::PriorRecovery
+pub fn nika_runtime::resume::PriorRecovery::clone(&self) -> nika_runtime::resume::PriorRecovery
+impl core::cmp::Eq for nika_runtime::resume::PriorRecovery
+impl core::cmp::PartialEq for nika_runtime::resume::PriorRecovery
+pub fn nika_runtime::resume::PriorRecovery::eq(&self, other: &nika_runtime::resume::PriorRecovery) -> bool
+impl core::fmt::Debug for nika_runtime::resume::PriorRecovery
+pub fn nika_runtime::resume::PriorRecovery::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_runtime::resume::PriorRecovery
+impl<D> owo_colors::OwoColorize for nika_runtime::resume::PriorRecovery
+impl<Q, K> equivalent::Equivalent<K> for nika_runtime::resume::PriorRecovery where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_runtime::resume::PriorRecovery::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_runtime::resume::PriorRecovery where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_runtime::resume::PriorRecovery::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_runtime::resume::PriorRecovery where U: core::convert::From<T>
+pub fn nika_runtime::resume::PriorRecovery::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_runtime::resume::PriorRecovery where U: core::convert::Into<T>
+pub type nika_runtime::resume::PriorRecovery::Error = core::convert::Infallible
+pub fn nika_runtime::resume::PriorRecovery::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_runtime::resume::PriorRecovery where U: core::convert::TryFrom<T>
+pub type nika_runtime::resume::PriorRecovery::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_runtime::resume::PriorRecovery::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_runtime::resume::PriorRecovery where T: core::clone::Clone
+pub type nika_runtime::resume::PriorRecovery::Owned = T
+pub fn nika_runtime::resume::PriorRecovery::clone_into(&self, target: &mut T)
+pub fn nika_runtime::resume::PriorRecovery::to_owned(&self) -> T
+impl<T> core::any::Any for nika_runtime::resume::PriorRecovery where T: 'static + ?core::marker::Sized
+pub fn nika_runtime::resume::PriorRecovery::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_runtime::resume::PriorRecovery where T: ?core::marker::Sized
+pub fn nika_runtime::resume::PriorRecovery::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_runtime::resume::PriorRecovery where T: ?core::marker::Sized
+pub fn nika_runtime::resume::PriorRecovery::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_runtime::resume::PriorRecovery where T: core::clone::Clone
+pub unsafe fn nika_runtime::resume::PriorRecovery::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_runtime::resume::PriorRecovery
+pub fn nika_runtime::resume::PriorRecovery::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_runtime::resume::PriorRecovery where T: core::clone::Clone
+pub fn nika_runtime::resume::PriorRecovery::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_runtime::resume::PriorRecovery where T: 'static
+pub fn nika_runtime::resume::PriorRecovery::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::resume::PriorRecovery where T: ?core::marker::Sized
+pub fn nika_runtime::resume::PriorRecovery::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_runtime::resume::PriorRecovery::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_runtime::resume::PriorRecovery
+impl<T> tracing::instrument::WithSubscriber for nika_runtime::resume::PriorRecovery
+impl<T> typenum::type_operators::Same for nika_runtime::resume::PriorRecovery
+pub type nika_runtime::resume::PriorRecovery::Output = T
 #[non_exhaustive] pub struct nika_runtime::resume::PriorSuccess
 pub nika_runtime::resume::PriorSuccess::approval_shown_hash: core::option::Option<alloc::string::String>
 pub nika_runtime::resume::PriorSuccess::def_hash: alloc::string::String
 pub nika_runtime::resume::PriorSuccess::input_hash: alloc::string::String
 pub nika_runtime::resume::PriorSuccess::output: serde_json::value::Value
+pub nika_runtime::resume::PriorSuccess::recovery: core::option::Option<nika_runtime::resume::PriorRecovery>
 impl nika_runtime::resume::PriorSuccess
 pub fn nika_runtime::resume::PriorSuccess::new(def_hash: alloc::string::String, input_hash: alloc::string::String, output: serde_json::value::Value) -> Self
 pub fn nika_runtime::resume::PriorSuccess::with_approval_shown_hash(self, hash: core::option::Option<alloc::string::String>) -> Self
+pub fn nika_runtime::resume::PriorSuccess::with_recovery(self, recovery: core::option::Option<nika_runtime::resume::PriorRecovery>) -> Self
 impl core::clone::Clone for nika_runtime::resume::PriorSuccess
 pub fn nika_runtime::resume::PriorSuccess::clone(&self) -> nika_runtime::resume::PriorSuccess
 impl core::fmt::Debug for nika_runtime::resume::PriorSuccess

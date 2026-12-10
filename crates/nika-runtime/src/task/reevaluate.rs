@@ -9,11 +9,11 @@
 //! identity equals the journal's and the journal holds the value; otherwise
 //! the task settles with the value the render gave, or with the render's own
 //! error. A task the journal records as recovered by `on_error: skip` is
-//! judged as any settled task. One whose `on_error` no longer recovers the
-//! recorded code, and that is otherwise unchanged or under a declared
-//! compatibility, settles `failure` with that code's error, its `recover:`
-//! never evaluated. A failed evaluation's frame keeps the mark, so the next
-//! leg judges the task the same way.
+//! judged as any settled task. Under a declared compatibility, or where the
+//! journal records the task failed by this section, one whose `on_error` no
+//! longer recovers the recorded code settles `failure` with that code's
+//! error, its `recover:` never evaluated. A failed evaluation's frame keeps
+//! the mark, so the next leg judges the task the same way.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -82,8 +82,9 @@ pub(crate) struct Recorded {
 /// the one the record was hashed with, the hashes are not compared (spec 17
 /// rule 6). Where the task's `on_error` still recovers the recorded code,
 /// its `recover:` is evaluated again; otherwise, and for an unchanged task
-/// whose `on_error` no longer recovers it, it settles `failure` with the
-/// recorded error. Its action never runs again.
+/// the journal records failed by this section whose `on_error` no longer
+/// recovers it, it settles `failure` with the recorded error. Its action
+/// never runs again.
 pub(super) fn recovered_finish(
     (task, wf): (&RawTask, &RawWorkflow),
     (plan, declared): (&ResumePlan, bool),
@@ -106,7 +107,9 @@ pub(super) fn recovered_finish(
     if !crossed && !stamp.is_some_and(|stamp| recovery_unchanged(stamp, prior, mark)) {
         return None;
     }
-    let again = match template.filter(|_| still_recovers(task, &mark.recovered_from)) {
+    // Only a recipe the hashes cannot judge, or a recorded failure, is judged by its code.
+    let judged = !(crossed || mark.failed) || still_recovers(task, &mark.recovered_from);
+    let again = match template.filter(|_| judged) {
         None => refused(mark),
         Some(template) if task.for_each.is_none() => evaluate(wf, template, reads, (prior, mark)),
         Some(template) => match rows::evaluate((task, wf), template, reads, (prior, mark)) {

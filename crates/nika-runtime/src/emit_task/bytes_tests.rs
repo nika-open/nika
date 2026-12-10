@@ -38,6 +38,7 @@ fn completed(output: Value) -> (nika_event::Event, TaskRecord) {
         def_hash: "d".repeat(64),
         input_hash: "f".repeat(64),
         approval: None,
+        def_hash_core: None,
     };
     let mut sink = VecSink::new();
     emit_completed(

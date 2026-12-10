@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
 
-use crate::record::{TaskRecord, outcome_json_with};
+use crate::record::{TaskRecord, TerminalCause, outcome_json_with};
 use crate::{EventKind, EventSink, FieldValue, Stamper, emit, i, resume, s};
 
 /// The key that tags opaque bytes in a value: an object carrying it as a
@@ -188,17 +188,24 @@ pub(crate) fn emit_recovered(
 /// The ADR-099 checkpoint fields of a stamped success (`task_completed` and
 /// `task_cache_hit` alike): `def_hash` · `input_hash` · `output`, and on a
 /// decided gate the content hash its decision bound (`approval_shown_hash`),
-/// so a later resume can tell whether that decision still binds.
+/// so a later resume can tell whether that decision still binds. The frame
+/// of a `recovered` success also carries the definition hash without the
+/// value of `recover:` (`def_hash_core`) when the stamp holds one; no other
+/// frame does.
 pub(crate) fn push_resume_fields(
     fields: &mut Vec<(&'static str, FieldValue)>,
     stamp: &resume::ResumeStamp,
     output: &str,
+    recovered: bool,
 ) {
     fields.push((resume::fields::DEF_HASH, s(&stamp.def_hash)));
     fields.push((resume::fields::INPUT_HASH, s(&stamp.input_hash)));
     fields.push((resume::fields::OUTPUT, s(output)));
     if let Some(hash) = &stamp.approval {
         fields.push((resume::fields::APPROVAL_SHOWN_HASH, s(hash)));
+    }
+    if recovered && let Some(core) = &stamp.def_hash_core {
+        fields.push((resume::fields::DEF_HASH_CORE, s(core)));
     }
 }
 
@@ -277,7 +284,8 @@ pub(crate) fn emit_completed(
     let output_text =
         resume.map(|_| serde_json::to_string(value.as_ref()).unwrap_or_else(|_| "null".to_owned()));
     if let (Some(stamp), Some(text)) = (resume, output_text.as_deref()) {
-        push_resume_fields(&mut fields, stamp, text);
+        let recovered = matches!(record.cause, TerminalCause::Recovered);
+        push_resume_fields(&mut fields, stamp, text, recovered);
     }
     // F-P6 · the fired step's binding evidence (preview ≡ commit) — and
     // the finding when a RECOVERED divergence preceded (never a warn).

@@ -287,6 +287,10 @@ pub(crate) struct ResumeStamp {
     pub input_hash: String,
     /// A gate's approval content hash (`approval_shown_hash` on the record).
     pub approval: Option<String>,
+    /// The definition hash without the value of `recover:`
+    /// ([`fields::DEF_HASH_CORE`]): `Some` only when the task's `on_error`
+    /// holds `recover:`. Only a recovered task's frame carries it.
+    pub def_hash_core: Option<String>,
 }
 
 /// One journaled success read back from a trace — the skip candidate
@@ -601,7 +605,27 @@ pub(crate) fn stamp(
         def_hash: key.definition_hash()?,
         input_hash: key.input_hash()?,
         approval: None,
+        def_hash_core: core_digest(&key),
     })
+}
+
+/// The stand-in the value of `recover:` takes in [`core_digest`]: every
+/// value of `recover:` gives the same core.
+fn recover_marker() -> Value {
+    Value::String(format!("{MARK}nika:recover{MARK}"))
+}
+
+/// The `def_hash` recipe over `key`'s definition with the value of
+/// `recover:` alone replaced by [`recover_marker`] (spec 17
+/// `def_hash_core`). Everything else the definition hash covers stays in
+/// it: `on_error`'s action kind and `on_codes`, the default model, the
+/// access, the skills' texts and the children's closures. `None` unless
+/// the task's `on_error` holds `recover:`.
+fn core_digest(key: &ResumeKey) -> Option<String> {
+    let mut definition = key.definition.clone();
+    let action = definition.get_mut("on_error")?.get_mut("action")?;
+    *action.get_mut("recover")? = recover_marker();
+    ResumeKey::new(key.task.clone(), key.verb.clone(), definition, Value::Null).definition_hash()
 }
 
 /// The tasks of `wf` a resume serves from its journal (NIK-245): each
@@ -1130,5 +1154,7 @@ fn agent_value(a: &RawAgentAction, scope: Option<&Scope<'_>>) -> Option<Value> {
 
 #[cfg(test)]
 mod bytes_tests;
+#[cfg(test)]
+mod core_tests;
 #[cfg(test)]
 mod tests;

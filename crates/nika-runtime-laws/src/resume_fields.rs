@@ -5,8 +5,9 @@
 //! custody reads them, so they live with the laws; the runtime re-exports
 //! them at `nika_runtime::resume::fields`.
 
-/// The additive `task_completed` / `task_cache_hit` trace field names
-/// (ADR-099 · the compatibility surface: these evolve additively).
+/// The additive resume trace field names, on `task_completed` /
+/// `task_cache_hit` and the frames a recovery journals (ADR-099 · the
+/// compatibility surface: these evolve additively).
 pub mod fields {
     /// The task-definition hash (blake3 hex over the JCS definition payload).
     pub const DEF_HASH: &str = "def_hash";
@@ -14,6 +15,23 @@ pub mod fields {
     pub const INPUT_HASH: &str = "input_hash";
     /// The task's output as ONE compact JSON text (rehydration source).
     pub const OUTPUT: &str = "output";
+    /// On the `task_completed` of a task recovered by `on_error.recover`:
+    /// the `def_hash` recipe with the value of `recover:` alone left out
+    /// (blake3 hex). Everything else the definition hash covers stays in
+    /// it, `on_error`'s action kind and `on_codes` included.
+    pub const DEF_HASH_CORE: &str = "def_hash_core";
+    /// On the `task_completed` of a task recovered by `on_error.recover`:
+    /// the JCS+blake3 digest of the value `recover:` rendered to, over the
+    /// records as a resume rebuilds them. Absent where that value would
+    /// carry a secret.
+    pub const RECOVER_IDENTITY: &str = "recover_identity";
+    /// On a `task_recovered` frame: `true` when the leg evaluated the
+    /// task's `recover:` again over the resumed run's records, without
+    /// running its action.
+    pub const REEVALUATED: &str = "reevaluated";
+    /// On a `workflow_paused` frame: the recoveries the pause left waiting,
+    /// one row per task, as ONE compact JSON text.
+    pub const PARKED: &str = "parked";
     /// On a `nika:prompt` gate's terminal record: the hash of the content
     /// its decision bound (the approval content hash, blake3 hex). A resume
     /// serves the journaled decision only while the gate binds that content.

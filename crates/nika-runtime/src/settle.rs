@@ -298,7 +298,7 @@ fn settle_cache_hit(
     if let Some(stamp) = resume {
         // A served gate carries the content its decision bound forward, so
         // this trace stays resumable past it.
-        emit_task::push_resume_fields(&mut fields, stamp, &output_text);
+        emit_task::push_resume_fields(&mut fields, stamp, &output_text, false);
     }
     fields.push(("outcome", s(&record::outcome_json_with(&record, &value))));
     emit_task::push_integrity_fields(&mut fields, &record);

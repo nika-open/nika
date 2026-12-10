@@ -17,7 +17,8 @@
 //!   ([`nika_types::types::assignable`]).
 //! - `NIKA-AUTH-013` · the call reaches a child that names its state folder
 //!   (spec 10 §The state folder · a parent never holds a grant to a child's
-//!   state folder), the child itself or one below it.
+//!   state folder), or one whose own check refuses a grant that reaches a
+//!   state folder, the child itself or one below it.
 //!
 //! Two halves, one voice: [`scan_static`] is PURE (runs in every
 //! `check()` — a templated target needs no filesystem to refuse);
@@ -64,7 +65,8 @@ pub struct CompositionFinding {
     /// The `workflow:` target as written.
     pub target: String,
     /// `NIKA-COMP-001` | `NIKA-COMP-002` | `NIKA-COMP-003` | `NIKA-COMP-004`, or
-    /// `NIKA-AUTH-013` for a call to a child that names its state folder.
+    /// `NIKA-AUTH-013` for a call to a child that names its state folder or holds a grant that
+    /// reaches one.
     pub code: &'static str,
     /// The human detail (names the exact repair).
     pub detail: String,

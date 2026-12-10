@@ -702,7 +702,8 @@ impl std::error::Error for LedgerError {}
 /// a refused run held it (`NIKA-1713`), or is still not a plain file of its own since, or while
 /// its hold cannot be checked, naming the folder or the record and what is wrong with it; `None`
 /// otherwise.
-pub(crate) fn held_refusal(home: &GuardHome, sealed: &SealedFiles) -> Option<crate::RuntimeError> {
+#[must_use]
+pub fn held_refusal(home: &GuardHome, sealed: &SealedFiles) -> Option<crate::RuntimeError> {
     for (path, shown, now) in sealed.project_files() {
         let detail = match held_now(home, &path, &now) {
             Ok(Standing::Free) => continue,
@@ -795,7 +796,8 @@ fn lift(folder: &GuardFolder, name: &str, now: &SealRecord) -> Result<(), Ledger
 /// `refusal` with each project file among `breaches` (what `sealed` found) that holds content now
 /// held in its folder's guard record; a hold that cannot be written is said at the end of the
 /// refusal's detail, the file named as the refusal names it.
-pub(crate) fn hold(
+#[must_use]
+pub fn hold(
     home: Option<&GuardHome>,
     sealed: &SealedFiles,
     breaches: &[Breach],

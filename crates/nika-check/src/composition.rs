@@ -15,6 +15,9 @@
 //!   child's `vars:` inputs, or the child's `outputs:` ⋢ the parent's
 //!   `returns:`) — law 2, judged with the ONE type core
 //!   ([`nika_types::types::assignable`]).
+//! - `NIKA-AUTH-013` · the call reaches a child that names its state folder
+//!   (spec 10 §The state folder · a parent never holds a grant to a child's
+//!   state folder), the child itself or one below it.
 //!
 //! Two halves, one voice: [`scan_static`] is PURE (runs in every
 //! `check()` — a templated target needs no filesystem to refuse);
@@ -60,7 +63,8 @@ pub struct CompositionFinding {
     pub task: String,
     /// The `workflow:` target as written.
     pub target: String,
-    /// `NIKA-COMP-001` | `NIKA-COMP-002` | `NIKA-COMP-003` | `NIKA-COMP-004`.
+    /// `NIKA-COMP-001` | `NIKA-COMP-002` | `NIKA-COMP-003` | `NIKA-COMP-004`, or
+    /// `NIKA-AUTH-013` for a call to a child that names its state folder.
     pub code: &'static str,
     /// The human detail (names the exact repair).
     pub detail: String,
@@ -563,8 +567,8 @@ fn judge_capped(
 }
 
 /// Judge ONE call: resolve the child (COMP-001), then laws 2 (COMP-004),
-/// 3/4 (COMP-002) and 7 (COMP-003 over the closure), then the child's own
-/// calls ([`judge_children`]).
+/// the state folder (AUTH-013), 3/4 (COMP-002) and 7 (COMP-003 over the
+/// closure), then the child's own calls ([`judge_children`]).
 fn judge_call(cx: &JudgeCtx<'_>, walker: &mut GraphWalker<'_>, out: &mut Vec<CompositionFinding>) {
     let mut push = |code: &'static str, detail: String| {
         out.push(CompositionFinding {
@@ -615,6 +619,13 @@ fn judge_call(cx: &JudgeCtx<'_>, walker: &mut GraphWalker<'_>, out: &mut Vec<Com
     for detail in typed_call_defects(cx.args, cx.returns, &child, cx.parent_env) {
         push("NIKA-COMP-004", detail);
     }
+    // A workflow that names its state folder is never called as a child: a
+    // parent never holds a grant to a child's state folder (spec 10 §The state
+    // folder). Its containment would only restate that, so the call stops here.
+    if crate::analyzer::state_folder::names_own_state_folder(&child) {
+        push("NIKA-AUTH-013", state_folder_call_detail(&child));
+        return;
+    }
     // Laws 3/4 — effect containment (child ⊆ parent). F-O8 « absent =
     // zero authority »: an absent parent block IS the empty boundary.
     // NEP-0003 retires the draft-inferred reading (ex LAW-AUTH-0306): an
@@ -632,6 +643,16 @@ fn judge_call(cx: &JudgeCtx<'_>, walker: &mut GraphWalker<'_>, out: &mut Vec<Com
         push("NIKA-COMP-002", detail);
     }
     judge_children(&child, &child_id, cx, walker, out);
+}
+
+/// The refusal of a call whose child names its own state folder.
+fn state_folder_call_detail(child: &RawWorkflow) -> String {
+    let name = child.workflow.as_ref().map_or("", |n| n.value.as_str());
+    format!(
+        "the child `{name}` names its state folder `./.nika/state/{name}/`, and a workflow that \
+         names its state folder is never called as a child workflow: a parent never holds a \
+         grant to a child's state folder (spec 10 §The state folder); run it on its own"
+    )
 }
 
 /// Law 4 at every depth: judge the child's own calls against the composed

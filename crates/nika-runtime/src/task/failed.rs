@@ -13,19 +13,22 @@ impl crate::task::RunResult {
     /// attempts' spend kept (recovery never refunds it), the failed
     /// child run of an `invoke: workflow:` call still cited (spec 14
     /// law 8 · its trace lives as long as its root, NIK-385), no model
-    /// (nothing inferred the fallback value). Lives here with the rest
-    /// of the failure channel — `task.rs` sits at the LOC wall.
+    /// (nothing inferred the fallback value), and the identity of the
+    /// value (`identity`, journaled as `recover_identity`). Lives here with
+    /// the rest of the failure channel — `task.rs` sits at the LOC wall.
     pub(crate) fn recovered(
         value: serde_json::Value,
         original: TaskErrorRecord,
         (cost_usd, cost_unpriced): (Option<f64>, Option<nika_types::cost::UnpricedReason>),
         child: Option<Box<crate::child::ChildRunSummary>>,
+        identity: Option<String>,
     ) -> Self {
         Self::Success {
             access: None,
             value,
             tokens: None,
             recovered_from: Some(original),
+            recover_identity: identity,
             warning: None,
             child,
             cost_usd,

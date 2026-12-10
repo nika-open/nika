@@ -261,6 +261,11 @@ pub(crate) enum RunResult {
         /// keeps the WHOLE original error as `recovered_from`
         /// (spec 13 §payload · success(recovered)).
         recovered_from: Option<TaskErrorRecord>,
+        /// The identity of the value `on_error.recover` gave
+        /// ([`crate::resume::recover_identity`]), journaled beside
+        /// `recovered_from`. `None` off a recovery, and where that value
+        /// carries a secret.
+        recover_identity: Option<String>,
         warning: Option<String>,
         /// The child-run summary when the task was an `invoke: workflow:`
         /// call (spec 14 law 8 · rides the terminal frame as `child`).
@@ -705,6 +710,7 @@ where
                 acc.outputs,
                 acc.tokens_sum,
                 (acc.first_error, acc.first_recovered_from),
+                &acc.recovered_rows,
                 (acc.cost_sum, acc.unpriced),
             )
         };
@@ -979,7 +985,7 @@ where
                 .await
         };
         let parts = (note, retries, agent_buffer, attempt_marks);
-        self.attempts_settled((task, scope), outcome, parts, started, witness)
+        self.attempts_settled((task, wf, scope), outcome, parts, started, witness)
     }
 
     /// The task's record once its attempts settled (split out of `attempt_loop` at the 100-line
@@ -987,7 +993,7 @@ where
     /// stop during them keeps the failure from `on_error`.
     fn attempts_settled(
         &self,
-        (task, scope): (&RawTask, &Scope<'_>),
+        (task, wf, scope): (&RawTask, &RawWorkflow, &Scope<'_>),
         outcome: Result<DispatchOk, FailedOutcome>,
         (note, retries, agent_buffer, attempt_marks): (
             String,
@@ -1003,7 +1009,7 @@ where
         let agent_events = stamp_attempts(agent_buffer.into_events(), &attempt_marks);
         let attempts = (note, retries, agent_events, duration_ms);
         settled_task(
-            (task, scope, self.world_stopped()),
+            (task, wf, scope, self.world_stopped()),
             outcome,
             attempts,
             witness.take(),
@@ -1118,7 +1124,7 @@ fn attempt_note(mut note: String, action: &RawAction) -> String {
 /// ratchet): the outcome folded into its result, evidence and usage, beside the attempts' note,
 /// retries, agent events and time, and the permit decisions they took.
 fn settled_task(
-    (task, scope, stopped): (&RawTask, &Scope<'_>, bool),
+    (task, wf, scope, stopped): (&RawTask, &RawWorkflow, &Scope<'_>, bool),
     outcome: Result<DispatchOk, FailedOutcome>,
     (note, retries, agent_events, duration_ms): (
         String,
@@ -1128,7 +1134,7 @@ fn settled_task(
     ),
     decisions: Vec<crate::witness::PermitDecision>,
 ) -> RanTask {
-    let (result, evidence, usage) = dispatch_result((task, scope), outcome, stopped);
+    let (result, evidence, usage) = dispatch_result((task, wf, scope), outcome, stopped);
     RanTask {
         note,
         retries,
@@ -1239,6 +1245,7 @@ fn standing_settle() -> SettleAs {
             value: Value::Bool(true),
             tokens: None,
             recovered_from: None,
+            recover_identity: None,
             warning: None,
             child: None,
             cost_usd: None,
@@ -1503,7 +1510,7 @@ fn eval_gate(gate: &WhenGate, scope: &Scope<'_>) -> Result<bool, RuntimeError> {
 /// finding (never a warn), and a post-gate verb failure keeps the passed
 /// gate's attestation.
 fn dispatch_result(
-    (task, scope): (&RawTask, &Scope<'_>),
+    (task, wf, scope): (&RawTask, &RawWorkflow, &Scope<'_>),
     outcome: Result<DispatchOk, FailedOutcome>,
     stopped: bool,
 ) -> (
@@ -1541,6 +1548,7 @@ fn dispatch_result(
             value,
             tokens,
             recovered_from: None,
+            recover_identity: None,
             warning,
             child,
             cost_usd,
@@ -1559,13 +1567,17 @@ fn dispatch_result(
         Err(failed) if stopped && crate::world_stop::is_world_refusal(&failed.record) => {
             crate::world_stop::failed_without_armor(failed)
         }
-        Err(failed) => apply_on_error(task, scope, failed),
+        Err(failed) => apply_on_error((task, wf), scope, failed),
     };
     (result, evidence, usage)
 }
 
 /// `on_error:` (spec 05) — filter (`on_codes`) → ONE action.
-fn apply_on_error(task: &RawTask, scope: &Scope<'_>, failed: FailedOutcome) -> RunResult {
+fn apply_on_error(
+    (task, wf): (&RawTask, &RawWorkflow),
+    scope: &Scope<'_>,
+    failed: FailedOutcome,
+) -> RunResult {
     if failed.operator_cancelled {
         return RunResult::OperatorCancelled(Box::new(failed));
     }
@@ -1599,7 +1611,10 @@ fn apply_on_error(task: &RawTask, scope: &Scope<'_>, failed: FailedOutcome) -> R
     match &on_error.value.action {
         OnErrorAction::Recover(value) => match expr::render_json(&value.value, scope) {
             Ok(recovered) => {
-                RunResult::recovered(recovered, error, (cost_usd, cost_unpriced), child)
+                // Its identity, over the records as a resume rebuilds them, rides the frame.
+                let identity = crate::resume::recover_identity(&value.value, scope, &wf.tasks);
+                let spend = (cost_usd, cost_unpriced);
+                RunResult::recovered(recovered, error, spend, child, identity)
             }
             // A render failure explained ONLY by not-yet-terminal task
             // referents AWAITS them (spec 05 §recover step 3 · a recover

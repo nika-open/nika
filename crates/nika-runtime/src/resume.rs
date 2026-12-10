@@ -63,6 +63,9 @@ pub const KEY_VERSION: u32 = 1;
 pub use crate::emit_task::journaled;
 pub use nika_runtime_laws::resume_fields::fields;
 
+mod recovery;
+pub(crate) use recovery::{fan_out_identity, recover_identity};
+
 /// The resume's chain-trust posture when the run proceeded WITHOUT a
 /// verified chain (ADR-099 trust amendment · 2026-08-08) — attested on
 /// the boot manifest as `resume_unverified: <posture>` +
@@ -240,10 +243,7 @@ impl ResumeKey {
     /// surface (a resolved secret value that leaked into a rendered
     /// input must disqualify the stamp, not ride into a hash oracle).
     fn input_jcs_text(&self) -> Option<String> {
-        let folded = fold_numbers(&json!({ "v": self.v, "inputs": self.inputs }));
-        serde_json_canonicalizer::to_vec(&folded)
-            .ok()
-            .and_then(|bytes| String::from_utf8(bytes).ok())
+        jcs_text(&json!({ "v": self.v, "inputs": self.inputs }))
     }
 }
 
@@ -252,6 +252,26 @@ fn jcs_blake3(payload: &Value) -> Option<String> {
     let folded = fold_numbers(payload);
     let bytes = serde_json_canonicalizer::to_vec(&folded).ok()?;
     Some(blake3::hash(&bytes).to_hex().to_string())
+}
+
+/// The canonical bytes [`jcs_blake3`] hashes, as text: what a secret scan
+/// reads before a digest is journaled.
+fn jcs_text(payload: &Value) -> Option<String> {
+    let folded = fold_numbers(payload);
+    serde_json_canonicalizer::to_vec(&folded)
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+}
+
+/// The texts no journaled digest may be taken over: every non-empty string
+/// among `values` (the run's resolved secrets).
+fn secret_texts<'v>(values: impl IntoIterator<Item = &'v Value>) -> Vec<String> {
+    (values.into_iter())
+        .filter_map(|v| match v {
+            Value::String(s) if !s.is_empty() => Some(s.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The shared digest door (F-O1 PR-3 · the `declassify` receipt's value
@@ -291,6 +311,20 @@ pub(crate) struct ResumeStamp {
     /// ([`fields::DEF_HASH_CORE`]): `Some` only when the task's `on_error`
     /// holds `recover:`. Only a recovered task's frame carries it.
     pub def_hash_core: Option<String>,
+    /// The identity of the value `recover:` gave ([`recover_identity`]),
+    /// once the task settled recovered. Only a recovered task's frame
+    /// carries it.
+    pub recover_identity: Option<String>,
+}
+
+impl ResumeStamp {
+    /// This stamp with `identity` as its recovery's identity.
+    pub(crate) fn with_recover_identity(&self, identity: Option<String>) -> Self {
+        Self {
+            recover_identity: identity,
+            ..self.clone()
+        }
+    }
 }
 
 /// One journaled success read back from a trace — the skip candidate
@@ -497,13 +531,7 @@ impl ResumeContext {
                 )
             })
             .collect();
-        let secret_values = resolved
-            .values()
-            .filter_map(|v| match v {
-                Value::String(s) if !s.is_empty() => Some(s.clone()),
-                _ => None,
-            })
-            .collect();
+        let secret_values = secret_texts(resolved.values());
         let default_model = model_override
             .filter(|m| !m.is_empty())
             .map(ToOwned::to_owned)
@@ -606,6 +634,7 @@ pub(crate) fn stamp(
         input_hash: key.input_hash()?,
         approval: None,
         def_hash_core: core_digest(&key),
+        recover_identity: None,
     })
 }
 

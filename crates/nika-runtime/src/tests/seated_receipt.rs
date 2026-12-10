@@ -25,6 +25,7 @@ fn seated_infer_receipt_exposes_no_numeric_or_responder_identity() {
             value: Value::String("hi".to_owned()),
             tokens: None,
             recovered_from: None,
+            recover_identity: None,
             warning: None,
             child: None,
             cost_usd: None,

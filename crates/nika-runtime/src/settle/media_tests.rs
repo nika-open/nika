@@ -46,6 +46,7 @@ fn fan_out(failed: bool) -> (task::RanTask, Vec<serde_json::Value>) {
             value: serde_json::json!(vec!["unchanged text"; 256]),
             tokens: None,
             recovered_from: None,
+            recover_identity: None,
             warning: None,
             child: None,
             cost_usd: Some(0.125),

@@ -57,6 +57,10 @@ pub(super) struct FanOutAccum {
     pub(super) failed_items: Vec<String>,
     pub(super) recovered_items: Vec<String>,
     pub(super) first_recovered_from: Option<TaskErrorRecord>,
+    /// One pair per recovered item, in input order: its index and the
+    /// identity of the value its recovery gave (`None` for an
+    /// `on_error: skip`, and where that value carries a secret).
+    pub(super) recovered_rows: Vec<(usize, Option<String>)>,
     /// One row per consumed iteration, in input order (#1276 · #1397):
     /// index · item · status · code · message · child (the trace file a
     /// child workflow wrote, NIK-385).
@@ -98,6 +102,7 @@ where
         failed_items: Vec::new(),
         recovered_items: Vec::new(),
         first_recovered_from: None,
+        recovered_rows: Vec::new(),
         items: Vec::new(),
     };
     for (index, ran) in done {
@@ -122,6 +127,7 @@ fn consume_iteration(acc: &mut FanOutAccum, index: usize, iter_ran: RanTask) {
             cost_usd,
             cost_unpriced,
             recovered_from,
+            recover_identity,
             ..
         } => {
             let status = if recovered_from.is_some() {
@@ -133,6 +139,7 @@ fn consume_iteration(acc: &mut FanOutAccum, index: usize, iter_ran: RanTask) {
             if let Some(original) = recovered_from {
                 acc.recovered += 1;
                 acc.recovered_items.push(identity);
+                acc.recovered_rows.push((index, recover_identity));
                 if acc.first_recovered_from.is_none() {
                     acc.first_recovered_from = Some(original);
                 }
@@ -145,6 +152,7 @@ fn consume_iteration(acc: &mut FanOutAccum, index: usize, iter_ran: RanTask) {
             let row = item_row(index, &identity, "recovered", Some(&error));
             acc.recovered += 1;
             acc.recovered_items.push(identity);
+            acc.recovered_rows.push((index, None));
             acc.outputs.push(Value::Null);
             if acc.first_recovered_from.is_none() {
                 acc.first_recovered_from = Some(error);
@@ -308,10 +316,15 @@ fn resolve_collection(
     }
 }
 
+/// The fan-out's aggregate result: its first failure, or the success of its
+/// outputs in input order, recovered from its first repaired item's error
+/// and identified by the pairs of its recovered rows
+/// ([`crate::resume::fan_out_identity`]).
 pub(super) fn fan_out_result(
     outputs: Vec<Value>,
     tokens_sum: Option<i64>,
     (first_error, first_recovered_from): (Option<TaskErrorRecord>, Option<TaskErrorRecord>),
+    recovered_rows: &[(usize, Option<String>)],
     spend: (Option<f64>, Option<nika_types::cost::UnpricedReason>),
 ) -> RunResult {
     let (cost_usd, cost_unpriced) = spend;
@@ -319,6 +332,9 @@ pub(super) fn fan_out_result(
         None => RunResult::Success {
             value: Value::Array(outputs),
             tokens: tokens_sum,
+            recover_identity: first_recovered_from
+                .as_ref()
+                .and_then(|_| crate::resume::fan_out_identity(recovered_rows)),
             recovered_from: first_recovered_from,
             warning: None,
             child: None,
@@ -597,6 +613,7 @@ mod tests {
                 value: Value::String(item.into()),
                 tokens: None,
                 recovered_from: None,
+                recover_identity: None,
                 warning: None,
                 child: None,
                 cost_usd: None,
@@ -988,6 +1005,7 @@ mod tests {
                     Some("2026-11-25T14-10-01Z-6b6b.ndjson"),
                     false,
                 ))),
+                None,
             ),
         );
         let mut stream = futures_util::stream::iter([(0, skipped), (1, recovered)]);
@@ -1012,6 +1030,55 @@ mod tests {
         );
     }
 
+    /// Each recovered item leaves its index and the identity of the value its
+    /// recovery gave, in input order, and the fan-out's identity pairs them;
+    /// a skipped item leaves none, and the fan-out then has no identity.
+    #[tokio::test]
+    async fn the_recovered_rows_carry_their_identity_in_input_order() {
+        let recovered = |index: usize, identity: Option<String>| {
+            let result =
+                RunResult::recovered(Value::Null, boom("boom"), (None, None), None, identity);
+            ran(&iteration_note(index, "x"), result)
+        };
+        let (a, b, c) = (
+            Some("a".repeat(64)),
+            Some("b".repeat(64)),
+            Some("c".repeat(64)),
+        );
+        let mut stream = futures_util::stream::iter([
+            (2, recovered(2, b.clone())),
+            (0, recovered(0, a.clone())),
+            (1, ok_iter(1, "y")),
+        ]);
+        let acc = collect_fan_out(&mut stream, 3, false).await;
+        assert_eq!(acc.recovered_rows, vec![(0, a.clone()), (2, b.clone())]);
+        let first = (acc.first_error, acc.first_recovered_from);
+        let rows = &acc.recovered_rows;
+        let RunResult::Success {
+            recover_identity, ..
+        } = fan_out_result(acc.outputs, None, first, rows, (None, None))
+        else {
+            panic!("a recovered fan-out succeeds");
+        };
+        let pairs = crate::resume::fan_out_identity(&[(0, a), (2, b)]);
+        assert!(pairs.is_some());
+        assert_eq!(recover_identity, pairs);
+
+        let skip = ran(
+            "for_each[0]=x",
+            RunResult::SkippedWithError {
+                error: boom("boom"),
+                cost_usd: None,
+                cost_unpriced: None,
+                child: None,
+            },
+        );
+        let mut stream = futures_util::stream::iter([(0, skip), (1, recovered(1, c.clone()))]);
+        let acc = collect_fan_out(&mut stream, 2, false).await;
+        assert_eq!(acc.recovered_rows, vec![(0, None), (1, c)]);
+        assert_eq!(crate::resume::fan_out_identity(&acc.recovered_rows), None);
+    }
+
     #[tokio::test]
     async fn collect_fan_out_skip_keeps_the_item() {
         let skip = ran(
@@ -1029,6 +1096,7 @@ mod tests {
                 value: Value::String("ok".into()),
                 tokens: None,
                 recovered_from: None,
+                recover_identity: None,
                 warning: None,
                 child: None,
                 cost_usd: None,

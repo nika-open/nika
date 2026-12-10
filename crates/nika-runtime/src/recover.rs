@@ -589,50 +589,13 @@ fn resolve_parked(
         pending,
     } = park;
     let PendingRecovery {
-        failed,
+        mut failed,
         render_error,
         awaiting: _,
         with_ns,
     } = *pending;
-    let FailedOutcome {
-        operator_cancelled: _,
-        record,
-        cost_usd,
-        cost_unpriced,
-        evidence,
-        access,
-        usage,
-        access_refused,
-        child,
-    } = failed;
-    let result = match recover_template(scope.wf, task_index) {
-        Some(template) => {
-            let render_scope = parked_render_scope(scope, view, &with_ns);
-            match expr::render_json(template, &render_scope) {
-                Ok(value) => {
-                    RunResult::recovered(value, record, (cost_usd, cost_unpriced), child.clone())
-                }
-                Err(err) => RunResult::Failed {
-                    error: runtime_error_record(&RuntimeError::from(err)),
-                    cost_usd,
-                    cost_unpriced,
-                    access: access.clone(),
-                    access_refused: access_refused.clone(),
-                    child: child.clone(),
-                },
-            }
-        }
-        // Total-function backstop (a park is only ever built FROM the
-        // recover arm): no template ⇒ the classification-time failure.
-        None => RunResult::Failed {
-            error: render_error,
-            cost_usd,
-            cost_unpriced,
-            access: access.clone(),
-            access_refused: access_refused.clone(),
-            child: child.clone(),
-        },
-    };
+    let (evidence, usage) = (failed.evidence.take(), failed.usage.take());
+    let result = parked_result(scope, view, (task_index, &with_ns), failed, render_error);
     let mut settled_as = SettleAs::Ran(Box::new(RanTask {
         note,
         retries,
@@ -668,6 +631,61 @@ fn resolve_parked(
         // prompter — there is no approval decision to attest (NEP-0013).
         None,
     )
+}
+
+/// The result a park settles with: its `recover:` rendered against `view`
+/// with the task's rendered `with:` (the recovered path: `recovered_from`
+/// marks the original error, the failed attempts' spend rides), or the
+/// failure of that render. Split out of [`resolve_parked`] for the 100-line
+/// fn ratchet; the parked failure's evidence and usage stay with the caller.
+fn parked_result(
+    scope: &ResolveScope<'_>,
+    view: &BTreeMap<String, TaskRecord>,
+    (task_index, with_ns): (usize, &BTreeMap<String, Value>),
+    failed: FailedOutcome,
+    render_error: TaskErrorRecord,
+) -> RunResult {
+    let FailedOutcome {
+        operator_cancelled: _,
+        record,
+        cost_usd,
+        cost_unpriced,
+        evidence: _,
+        access,
+        usage: _,
+        access_refused,
+        child,
+    } = failed;
+    match recover_template(scope.wf, task_index) {
+        Some(template) => {
+            let render_scope = parked_render_scope(scope, view, with_ns);
+            match expr::render_json(template, &render_scope) {
+                Ok(value) => {
+                    let tasks = &scope.wf.tasks;
+                    let identity = crate::resume::recover_identity(template, &render_scope, tasks);
+                    RunResult::recovered(value, record, (cost_usd, cost_unpriced), child, identity)
+                }
+                Err(err) => RunResult::Failed {
+                    error: runtime_error_record(&RuntimeError::from(err)),
+                    cost_usd,
+                    cost_unpriced,
+                    access,
+                    access_refused,
+                    child,
+                },
+            }
+        }
+        // Total-function backstop (a park is only ever built FROM the
+        // recover arm): no template ⇒ the classification-time failure.
+        None => RunResult::Failed {
+            error: render_error,
+            cost_usd,
+            cost_unpriced,
+            access,
+            access_refused,
+            child,
+        },
+    }
 }
 
 /// The F-O1 label over the FINAL view (the recover template's own reads

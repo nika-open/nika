@@ -286,12 +286,7 @@ fn settle_cache_hit(
     stamper: &mut dyn Stamper,
     sink: &mut dyn EventSink,
 ) -> TaskRecord {
-    let mut record = TaskRecord::unran(TaskStatus::Success, TerminalCause::Normal);
-    record.attempts = Some(1);
-    record.output = output;
-    record.named = named;
-    // The rehydrated output carries the task's provenance (F-O1).
-    record.integrity = integrity.clone();
+    let mut record = served_record(output, named, integrity);
     let mut fields = vec![("task", s(id)), ("note", s("cache hit"))];
     let value = emit_task::journaled(&record.output);
     let output_text = serde_json::to_string(value.as_ref()).unwrap_or_else(|_| "null".to_owned());
@@ -304,6 +299,23 @@ fn settle_cache_hit(
     emit_task::push_integrity_fields(&mut fields, &record);
     let ended = emit(stamper, sink, EventKind::TaskCacheHit, &fields);
     record.ended_at = Some(ended);
+    record
+}
+
+/// The record a resume serves a journaled success as, before its frame
+/// stamps it: a plain first-attempt success (`success`/`normal`, no error)
+/// holding `output` and its `output:` bindings. The rehydrated output
+/// carries the task's provenance (F-O1).
+pub(crate) fn served_record(
+    output: Value,
+    named: BTreeMap<String, Value>,
+    integrity: &nika_cap::Integrity,
+) -> TaskRecord {
+    let mut record = TaskRecord::unran(TaskStatus::Success, TerminalCause::Normal);
+    record.attempts = Some(1);
+    record.output = output;
+    record.named = named;
+    record.integrity = integrity.clone();
     record
 }
 
@@ -419,7 +431,19 @@ pub(crate) fn settle_ran(
     let mut record = fresh_ran_record(started_at, run.duration_ms, integrity);
     record.harness_media = agent_events::image_rows(&run.agent_events);
     carry_notices(&mut run);
-    settle_ran_terminal(id, run, resume, &mut record, ok, stamper, sink);
+    let duration = i64::try_from(run.duration_ms).unwrap_or(i64::MAX);
+    // Every attempt including the settling one (spec 13 §payload).
+    let attempts = run.attempts();
+    settle_ran_terminal(
+        id,
+        run,
+        (duration, attempts),
+        resume,
+        &mut record,
+        ok,
+        stamper,
+        sink,
+    );
     record
 }
 
@@ -436,27 +460,28 @@ fn carry_notices(run: &mut task::RanTask) {
     }
 }
 
-/// The terminal frame of [`settle_ran`], one arm per result shape. It borrows
-/// the run's evidence, items and usage directly beside the moved result, so
-/// moving the result cannot lose them.
+/// The terminal frame of [`settle_ran`], one arm per result shape, with the
+/// run's duration and attempt count as [`settle_ran`] measured them. It
+/// borrows the run's evidence, items and usage directly beside the moved
+/// result, so moving the result cannot lose them.
+#[allow(clippy::too_many_arguments)] // the ran settle parts + the pens
 fn settle_ran_terminal(
     id: &str,
     run: task::RanTask,
+    (duration, attempts): (i64, u32),
     resume: Option<&resume::ResumeStamp>,
     record: &mut TaskRecord,
     ok: &mut bool,
     stamper: &mut dyn Stamper,
     sink: &mut dyn EventSink,
 ) {
-    let duration = i64::try_from(run.duration_ms).unwrap_or(i64::MAX);
-    // Every attempt including the settling one (spec 13 §payload).
-    let attempts = run.attempts();
     let usage = run.usage.as_deref();
     match run.result {
         task::RunResult::Success {
             value,
             tokens,
             recovered_from,
+            recover_identity,
             warning,
             child,
             cost_usd,
@@ -467,7 +492,7 @@ fn settle_ran_terminal(
             id,
             &run.note,
             duration,
-            (value, tokens, recovered_from, warning),
+            (value, tokens, (recovered_from, recover_identity), warning),
             child.as_deref(),
             (cost_usd, cost_unpriced, model, access),
             attempts,
@@ -614,6 +639,15 @@ fn settle_pending_backstop(
 /// Billed-then-failed spend rides the frame — the dollars a dying task
 /// burned must never vanish with it (already ledger-debited per attempt;
 /// this is the frame's per-task truth).
+/// A success's value, its tokens, what it recovered from with the identity of that recovery's
+/// render, and its warning.
+type SuccessParts = (
+    Value,
+    Option<i64>,
+    (Option<TaskErrorRecord>, Option<String>),
+    Option<String>,
+);
+
 /// The success terminal — `task_recovered` (when the success was
 /// repaired · D-2026-07-08-N4 sequence) then `task_completed`, with the
 /// spec-13 outcome derived from the settled record: `success/normal` or
@@ -625,12 +659,7 @@ fn settle_success_terminal(
     id: &str,
     note: &str,
     duration: i64,
-    (value, tokens, recovered_from, warning): (
-        Value,
-        Option<i64>,
-        Option<TaskErrorRecord>,
-        Option<String>,
-    ),
+    (value, tokens, (recovered_from, recover_identity), warning): SuccessParts,
     child: Option<&child::ChildRunSummary>,
     (cost_usd, cost_unpriced, model, access): (
         Option<f64>,
@@ -649,6 +678,7 @@ fn settle_success_terminal(
     stamper: &mut dyn Stamper,
     sink: &mut dyn EventSink,
 ) {
+    let resume = resume.map(|stamp| stamp.with_recover_identity(recover_identity));
     if let Some(original) = &recovered_from {
         emit_task::emit_recovered(id, &original.code, stamper, sink);
     }
@@ -681,7 +711,7 @@ fn settle_success_terminal(
         (model.as_deref(), access.as_deref()),
         warning.as_deref(),
         child,
-        resume,
+        resume.as_ref(),
         (evidence, items.map(|fan| fan.json.as_str())),
         usage,
         record,

@@ -190,8 +190,8 @@ pub(crate) fn emit_recovered(
 /// decided gate the content hash its decision bound (`approval_shown_hash`),
 /// so a later resume can tell whether that decision still binds. The frame
 /// of a `recovered` success also carries the definition hash without the
-/// value of `recover:` (`def_hash_core`) when the stamp holds one; no other
-/// frame does.
+/// value of `recover:` (`def_hash_core`) and the identity of that value
+/// (`recover_identity`) when the stamp holds them; no other frame does.
 pub(crate) fn push_resume_fields(
     fields: &mut Vec<(&'static str, FieldValue)>,
     stamp: &resume::ResumeStamp,
@@ -206,6 +206,9 @@ pub(crate) fn push_resume_fields(
     }
     if recovered && let Some(core) = &stamp.def_hash_core {
         fields.push((resume::fields::DEF_HASH_CORE, s(core)));
+    }
+    if recovered && let Some(identity) = &stamp.recover_identity {
+        fields.push((resume::fields::RECOVER_IDENTITY, s(identity)));
     }
 }
 

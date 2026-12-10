@@ -24,7 +24,7 @@
 //! `description:` / `config:` / `types:` / `policy:` died with the
 //! nine-key envelope.
 
-use crate::source::Spanned;
+use crate::source::{Span, Spanned};
 use crate::types::{OutputDecl, Permits, RunDecl, SecretRef, VarDecl};
 
 use super::task::RawTask;
@@ -51,6 +51,10 @@ pub struct RawWorkflow {
     pub model: Option<Spanned<String>>,
     /// `inputs:` — typed workflow inputs (caller-supplied · spec 01 §inputs).
     pub inputs: Vec<(Spanned<String>, VarDecl)>,
+    /// Where the `inputs:` key's value sits when the key is written, even as an empty mapping:
+    /// `inputs: {}` and no `inputs:` key parse to the same empty `inputs`, and a closed workflow
+    /// (spec 10 §The state folder) has no `inputs:` key at all. `None` = no `inputs:` key.
+    pub inputs_key: Option<Span>,
     /// `const:` — named constants (spec 01 §const · bare literal →
     /// `VarDecl::Untyped` · `{type, value}` → `VarDecl::Typed` (value in `default`).
     pub consts: Vec<(Spanned<String>, VarDecl)>,
@@ -77,6 +81,7 @@ impl RawWorkflow {
             workflow: None,
             model: None,
             inputs: Vec::new(),
+            inputs_key: None,
             consts: Vec::new(),
             secrets: Vec::new(),
             permits: None,
@@ -103,6 +108,7 @@ mod tests {
         assert!(w.workflow.is_none());
         assert!(w.tasks.is_empty());
         assert!(w.inputs.is_empty());
+        assert!(w.inputs_key.is_none());
         assert!(w.consts.is_empty());
         assert!(w.secrets.is_empty());
         assert!(w.run.is_none());

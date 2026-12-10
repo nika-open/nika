@@ -13,7 +13,9 @@ use super::*;
 /// The value-only door the glob tests read (the report is pinned through
 /// the dispatcher, on a real tree).
 async fn glob<F: FsReadDyn + FsListDyn + FsMetaDyn>(fs: &F, args: &Args) -> BuiltinOutcome {
-    glob_reported(fs, args).await.map(|globbed| globbed.paths)
+    glob_reported(fs, &FsBoundary::unbounded(), args)
+        .await
+        .map(|globbed| globbed.paths)
 }
 
 fn args(v: serde_json::Value) -> Args {
@@ -500,4 +502,69 @@ fn exhaustive_glob_exclusions_match_existing_oracle() {
             );
         }
     }
+}
+
+/// A project holding a state folder: `./a.txt` beside `./.nika/state/me/x`.
+fn project_with_a_state_folder() -> MockFs {
+    MockFs::new()
+        .with_file("./a.txt", "TODO: plain\n")
+        .with_file("./.nika/state/me/x", "TODO: kept\n")
+}
+
+/// The paths of a grep's hits, in order.
+fn hit_paths(out: &serde_json::Value) -> Vec<String> {
+    let hits = out.as_array().expect("array");
+    hits.iter()
+        .filter_map(|hit| hit["path"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_project_wide_grep_leaves_a_state_folder_out_without_a_word() {
+    // Spec 10 §The state folder: a wide glob never reaches into a state folder, so the walk
+    // skips it and the grep succeeds on the rest.
+    let fs = project_with_a_state_folder();
+    let wide = FsBoundary::declared(vec!["./**".to_owned()], Vec::new());
+    let out = grep(
+        &fs,
+        &wide,
+        &args(serde_json::json!({ "pattern": "TODO:", "path": "." })),
+    )
+    .await
+    .expect("the walk succeeds");
+    assert_eq!(hit_paths(&out), ["./a.txt"]);
+}
+
+#[tokio::test]
+async fn a_grep_under_the_grant_that_names_the_state_folder_reaches_it() {
+    let fs = project_with_a_state_folder();
+    let own = FsBoundary::declared(vec!["./.nika/state/me/**".to_owned()], Vec::new());
+    let out = grep(
+        &fs,
+        &own,
+        &args(serde_json::json!({ "pattern": "TODO:", "path": "./.nika/state/me" })),
+    )
+    .await
+    .expect("the own folder is granted");
+    assert_eq!(hit_paths(&out), ["./.nika/state/me/x"]);
+}
+
+#[tokio::test]
+async fn a_project_wide_glob_leaves_a_state_folder_out_without_a_word() {
+    let fs = project_with_a_state_folder();
+    let wide = FsBoundary::declared(vec!["./**".to_owned()], Vec::new());
+    let globbed = glob_reported(&fs, &wide, &args(serde_json::json!({ "pattern": "**" })))
+        .await
+        .expect("the walk succeeds");
+    assert_eq!(globbed.paths, serde_json::json!(["./a.txt"]));
+    assert!(globbed.warning.is_none(), "{:?}", globbed.warning);
+    let own = FsBoundary::declared(vec!["./.nika/state/me/**".to_owned()], Vec::new());
+    let globbed = glob_reported(
+        &fs,
+        &own,
+        &args(serde_json::json!({ "pattern": "./.nika/state/me/*" })),
+    )
+    .await
+    .expect("a walk rooted in the folder");
+    assert_eq!(globbed.paths, serde_json::json!(["./.nika/state/me/x"]));
 }

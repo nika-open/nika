@@ -1257,6 +1257,8 @@ pub fn nika_cap::jq_error_within_bound(message: &str) -> alloc::borrow::Cow<'_, 
 pub fn nika_cap::jq_program_bound(program: &str) -> core::result::Result<(), nika_cap::JqBound>
 pub fn nika_cap::judge_harness_ask(facts: &nika_cap::HarnessAskFacts, permits: core::option::Option<&nika_cap::Permits>) -> nika_cap::HarnessGate
 pub fn nika_cap::lexically_normalize(path: &str) -> alloc::string::String
+pub fn nika_cap::names_state_folder(entry: &str) -> bool
+pub fn nika_cap::own_state_entry(entry: &str, name: &str) -> bool
 pub fn nika_cap::path_arguments<'a>(tool: &str, args: core::option::Option<&'a serde_json::value::Value>) -> alloc::vec::Vec<(alloc::string::String, &'a serde_json::value::Value)>
 pub fn nika_cap::path_leaves_workspace(path: &str) -> bool
 pub fn nika_cap::pure_internal_for_all_calls(tool: &str) -> bool
@@ -1265,6 +1267,7 @@ pub fn nika_cap::required_fs_directions(tool: &str) -> core::option::Option<(boo
 pub fn nika_cap::secondary_read_slots<'a>(tool: &str, args: core::option::Option<&'a serde_json::value::Value>) -> alloc::vec::Vec<(alloc::string::String, &'a serde_json::value::Value)>
 pub const fn nika_cap::shell_expands(c: char) -> bool
 pub fn nika_cap::starts_system_voice(tool: &str, args: core::option::Option<&serde_json::value::Value>) -> bool
+pub fn nika_cap::state_folder_admits(glob: &str, path: &str) -> bool
 pub const fn nika_cap::system_voice_program() -> core::option::Option<&'static str>
 pub fn nika_cap::tool_grant_admits_ingress(grant: &str) -> bool
 pub fn nika_cap::tool_grant_may_reach_mcp(entry: &str) -> bool

@@ -1004,6 +1004,25 @@ tasks:
 ";
 
     #[test]
+    fn an_inputs_key_is_kept_even_when_empty() {
+        let absent = parse_mode(BASE, ParseMode::Strict);
+        assert!(absent.inputs.is_empty());
+        assert!(absent.inputs_key.is_none(), "no `inputs:` key");
+        let empty = parse_mode(&format!("inputs: {{}}\n{BASE}"), ParseMode::Strict);
+        assert!(empty.inputs.is_empty());
+        assert!(
+            empty.inputs_key.is_some(),
+            "`inputs: {{}}` is a written key"
+        );
+        let one = parse_mode(
+            &format!("inputs:\n  url: {{ type: string }}\n{BASE}"),
+            ParseMode::Strict,
+        );
+        assert_eq!(one.inputs.len(), 1);
+        assert!(one.inputs_key.is_some());
+    }
+
+    #[test]
     fn absent_permits_is_none() {
         let wf = parse_mode(BASE, ParseMode::Strict);
         assert!(wf.permits.is_none(), "absent block = today's behavior");

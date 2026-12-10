@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use nika_kernel::io::fs::{BoundedRead, FsError, FsListDyn, FsMetaDyn, FsReadDyn, FsWriteDyn};
 
-use crate::permits::{FsAccess, FsBoundary};
+use crate::permits::{FsAccess, FsBoundary, in_state_folder};
 use crate::{Args, BuiltinFailure, BuiltinOutcome, req_str, strict_bool, strict_u64};
 
 #[cfg(test)]
@@ -497,6 +497,7 @@ pub(crate) struct Globbed {
 /// report of what the match set does NOT carry ([`dropped_directories`]).
 pub(crate) async fn glob_reported<F: FsReadDyn + FsListDyn + FsMetaDyn>(
     fs: &F,
+    boundary: &FsBoundary,
     args: &Args,
 ) -> Result<Globbed, BuiltinFailure> {
     const C: &str = "NIKA-BUILTIN-GLOB-001";
@@ -509,8 +510,8 @@ pub(crate) async fn glob_reported<F: FsReadDyn + FsListDyn + FsMetaDyn>(
     // gate that fences it — anchors at the directory the author actually
     // named (`hiring/inbox/*.md` walks `./hiring/inbox`, not the whole cwd:
     // a scoped `permits.fs.read` boundary must accept a scoped glob).
-    let (root, rel_pattern) = split_pattern_root(pattern);
-    let root = Path::new(root.as_ref());
+    let (walk_root, rel_pattern) = split_pattern_root(pattern);
+    let root = Path::new(walk_root.as_ref());
     let matches = match fs.glob(root, rel_pattern).await {
         Ok(matches) => matches,
         // A missing walk root means the match set is empty, not an error —
@@ -533,6 +534,10 @@ pub(crate) async fn glob_reported<F: FsReadDyn + FsListDyn + FsMetaDyn>(
         .into_iter()
         .filter(|p| !silenced(p))
         .collect();
+    // A walk rooted outside every state folder never reaches into one (spec 10 §The state
+    // folder): what lies in one leaves the value and the report without a word.
+    let dropped = boundary.walk_keeps(fs, &walk_root, dropped).await;
+    let walked = boundary.walk_keeps(fs, &walk_root, walked).await;
     let mut paths: Vec<String> = walked.into_iter().filter(|p| !silenced(p)).collect();
     paths.sort();
     Ok(Globbed {
@@ -830,15 +835,22 @@ pub(crate) async fn grep<F: FsReadDyn + FsListDyn + FsMetaDyn>(
     // directory (os error 20)"); everything else — a directory, an absent
     // path, a refused probe — is the walk's to judge, so its own error
     // (NotFound · the boundary refusal) keeps naming the cause.
-    let files = if matches!(fs.metadata(Path::new(root)).await, Ok(meta) if !meta.is_dir) {
+    let one_file = matches!(fs.metadata(Path::new(root)).await, Ok(meta) if !meta.is_dir);
+    let files = if one_file {
         vec![std::path::PathBuf::from(root)]
     } else {
         fs.glob(Path::new(root), "**")
             .await
             .map_err(|e| BuiltinFailure::new(C, format!("walk failed: {e}")))?
     };
+    // A walk rooted outside every state folder never reaches into one (spec 10 §The state
+    // folder): a file in one, as named or as resolved, is left out without a word.
+    let skips = !one_file && boundary.walk_skips_state_folders(fs, root).await;
     let mut hits = Vec::new();
     for file in files {
+        if skips && in_state_folder(fs, &file.to_string_lossy()).await {
+            continue;
+        }
         // Re-enforce the boundary PER MATCHED FILE. The walk yields a symlink's
         // IN-boundary path, but `read_to_string` FOLLOWS it — canonicalize-
         // confine refuses a link whose target escapes the declared boundary

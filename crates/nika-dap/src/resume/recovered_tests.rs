@@ -293,3 +293,61 @@ fn a_recovered_record_without_output_is_a_mark_that_holds_no_value() {
     assert!(!fold.plan.contains_key("plain"));
     assert_eq!((fold.unreadable, fold.withheld), (1, 0));
 }
+
+/// A fan-out row a recovery did not give is an action output: where the
+/// record withholds its bytes, the task leaves the plan and runs again. A
+/// recovered row that withholds its bytes keeps the mark.
+#[test]
+fn a_fan_out_row_an_action_gave_must_be_held() {
+    let withheld = json!({
+        "bytes_base64": null,
+        "bytes_withheld": {"len": 4, "sha256": "0".repeat(64)},
+        "len": 4,
+    });
+    let items = json!([row(0, "ok"), row(1, "recovered")]).to_string();
+    let fan = |task: &str, output: &Value| {
+        settled(
+            task,
+            output,
+            Some(&recovered(output, 1)),
+            vec![text("items", &items)],
+        )
+    };
+    let in_action_row = json!([withheld.clone(), "r1"]);
+    let in_recovered_row = json!(["v0", withheld]);
+    let events = [
+        fan("ran", &in_action_row),
+        fan("repaired", &in_recovered_row),
+    ];
+    let fold = fold_plan(&events);
+    assert!(
+        !fold.plan.contains_key("ran"),
+        "an action's bytes are not held"
+    );
+    assert_eq!(fold.withheld, 1);
+    let mark = fold.plan["repaired"].recovery.clone().expect("a mark");
+    assert_eq!(mark.rows, vec![1]);
+    assert!(!mark.output_held);
+
+    // A record that journals no value holds the rows only when every row
+    // was recovered.
+    let without_output = |task: &str, items: &str| {
+        frame(
+            EventKind::TaskCompleted,
+            task,
+            vec![
+                text(fields::DEF_HASH, &"d".repeat(64)),
+                text(fields::INPUT_HASH, &"i".repeat(64)),
+                text("outcome", &recovered(&Value::Null, 1).to_string()),
+                text("items", items),
+            ],
+        )
+    };
+    let every = json!([row(0, "recovered"), row(1, "recovered")]).to_string();
+    let fold = fold_plan(&[
+        without_output("some", &items),
+        without_output("all", &every),
+    ]);
+    assert!(!fold.plan.contains_key("some"));
+    assert!(fold.plan.contains_key("all"));
+}

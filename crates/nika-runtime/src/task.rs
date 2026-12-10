@@ -609,9 +609,13 @@ where
         if prior.def_hash != stamp.def_hash || prior.input_hash != stamp.input_hash {
             return None;
         }
-        // A recovered value the journal holds only by its length and digest is never served.
+        // A recovered value the journal holds only by its length and digest is never served,
+        // nor is a record recovered by the `recover:` the task still holds: it is evaluated
+        // again ([`reevaluate`]) or it runs.
         let withheld = crate::resume::withholds_bytes(&prior.output);
-        if withheld || (prior.recovery.as_ref()).is_some_and(|mark| !mark.output_held) {
+        let recovered = (prior.recovery.as_ref())
+            .is_some_and(|mark| !mark.output_held || reevaluate::recover_of(task).is_some());
+        if withheld || recovered {
             return None;
         }
         let mut settle = SettleAs::CacheHit {
@@ -1349,23 +1353,29 @@ pub(crate) fn filter_leaky_resume(
         .map(crate::resume::ResumeStamp::without_output)
 }
 
-/// Whether `settle` is a success whose whole value a recovery gave: a
-/// recovered task off a fan-out, evaluated live or again.
+/// Whether `settle` is a success whose whole value a recovery gave,
+/// evaluated live or again: a recovered task, or a fan-out whose every row
+/// was recovered.
 fn recovered_alone(settle: &SettleAs) -> bool {
-    match settle {
-        SettleAs::Ran(ran) => {
-            ran.items.is_none()
-                && matches!(
-                    ran.result,
-                    RunResult::Success {
-                        recovered_from: Some(_),
-                        ..
-                    }
-                )
-        }
-        SettleAs::Reevaluated(again) => again.items.is_none() && again.settled.is_ok(),
-        _ => false,
-    }
+    let (value, items) = match settle {
+        SettleAs::Ran(ran) => match &ran.result {
+            RunResult::Success {
+                value,
+                recovered_from: Some(_),
+                ..
+            } => (value, ran.items.as_ref()),
+            _ => return false,
+        },
+        SettleAs::Reevaluated(again) => match &again.settled {
+            Ok(value) => (value, again.items.as_ref()),
+            Err(_) => return false,
+        },
+        _ => return false,
+    };
+    items.is_none_or(|fan| {
+        let rows = value.as_array().map_or(0, Vec::len);
+        usize::try_from(fan.recovered).is_ok_and(|recovered| recovered == rows)
+    })
 }
 
 /// Evaluate every `output:` binding over `output` (the raw success value)

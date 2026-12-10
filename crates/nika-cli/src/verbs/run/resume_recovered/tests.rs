@@ -733,3 +733,130 @@ tasks:
         "the recovery settles once the task it read has"
     );
 }
+
+/// A recovered fan-out evaluates each recovered row again with its own
+/// `item`, `index` and `with:`; the rows its action gave keep their
+/// journaled values, and its frame carries the recorded rows.
+#[tokio::test]
+async fn a_fan_out_evaluates_each_recovered_row_again() {
+    const WORKFLOW: &str = r#"
+nika: recovered-rows
+permits: { exec: true, tools: ["nika:prompt"] }
+tasks:
+  src:
+    exec: { command: ["cat", "private.txt"] }
+  fan:
+    after: { src: success }
+    for_each: { items: ["a", "b", "c"], max_parallel: 1 }
+    with: { tag: "${{ item }}-${{ index }}" }
+    exec: { command: ["work", "${{ item }}"] }
+    on_error:
+      recover: "${{ with.tag }}:${{ tasks.src.output }}"
+  ask:
+    after: { fan: success }
+    invoke: { tool: "nika:prompt", args: { mode: "confirm", message: "go on?" } }
+"#;
+    let shell = MockShell::new()
+        .enqueue_ok("PRIVATE\n")
+        .enqueue_ok("A\n")
+        .enqueue_fail(1, "boom")
+        .enqueue_fail(1, "boom");
+    let first = leg(WORKFLOW, shell, vec![blocked("ask")], 1, None, &[]).await;
+    assert!(first.outcome.paused.is_some());
+    assert_eq!(first.ran("work"), 3);
+    let before = first.outcome.records["fan"].output.clone();
+
+    let public = WORKFLOW.replace(READ, PUBLIC);
+    let shell = MockShell::new().enqueue_ok("public\n");
+    let second = leg(
+        &public,
+        shell,
+        vec![yes("ask")],
+        2,
+        Some(&first.events),
+        &["ask"],
+    )
+    .await;
+    assert!(second.outcome.ok);
+    assert_eq!(second.ran("work"), 0, "no item runs again");
+    let fan = &second.outcome.records["fan"];
+    assert_eq!(fan.cause, TerminalCause::Recovered);
+    let rows = fan.output.as_array().expect("one value per item");
+    assert_eq!(rows.len(), 3);
+    assert_eq!(
+        rows[0], before[0],
+        "the row the action gave is the journal's"
+    );
+    for (index, tag) in [(1, "b-1:"), (2, "c-2:")] {
+        let text = rows[index].as_str().expect("a text");
+        assert!(
+            text.starts_with(tag),
+            "its own item, index and with: {text}"
+        );
+        assert!(
+            text.contains("public") && !text.contains("PRIVATE"),
+            "{text}"
+        );
+    }
+    assert!(reevaluated(second.frame(EventKind::TaskRecovered, "fan")));
+    let (now, then) = (
+        second.frame(EventKind::TaskCompleted, "fan"),
+        first.frame(EventKind::TaskCompleted, "fan"),
+    );
+    let rows_of = |event: &Event| -> Value {
+        serde_json::from_str(event.str_field("items").expect("rows")).expect("JSON")
+    };
+    assert_eq!(rows_of(now), rows_of(then), "the recorded rows");
+    assert!(now.str_field("recover_identity").is_some());
+    assert_ne!(
+        now.str_field("recover_identity"),
+        then.str_field("recover_identity")
+    );
+}
+
+/// A recovered row whose render would wait for a task not settled yet fails
+/// at once, as a live iteration does: the task fails with that render's
+/// error, and no item runs again.
+#[tokio::test]
+async fn a_recovered_row_that_would_wait_fails_at_once() {
+    const WORKFLOW: &str = r#"
+nika: recovered-row-waits
+permits: { exec: true }
+tasks:
+  base:
+    exec: { command: ["echo", "base"] }
+  src:
+    exec: { command: ["echo", "v1"] }
+  fan:
+    after: { base: success }
+    for_each: { items: ["a", "b"], max_parallel: 1 }
+    exec: { command: ["work", "${{ item }}"] }
+    on_error:
+      recover: "${{ tasks.src.output }}-${{ index }}"
+"#;
+    let shell = MockShell::new()
+        .enqueue_ok("base\n")
+        .enqueue_ok("v1\n")
+        .enqueue_fail(1, "boom")
+        .enqueue_fail(1, "boom");
+    let first = leg(WORKFLOW, shell, Vec::new(), 1, None, &[]).await;
+    assert!(first.outcome.ok);
+    assert_eq!(first.outcome.records["fan"].cause, TerminalCause::Recovered);
+
+    // `src` now settles in the wave of `fan`, after it.
+    let later = WORKFLOW.replace(
+        "  src:\n    exec:",
+        "  src:\n    after: { base: success }\n    exec:",
+    );
+    assert_ne!(later, WORKFLOW);
+    let shell = MockShell::new().enqueue_ok("v1\n");
+    let second = leg(&later, shell, Vec::new(), 2, Some(&first.events), &[]).await;
+    assert!(!second.outcome.ok);
+    let fan = &second.outcome.records["fan"];
+    assert_eq!(fan.status, TaskStatus::Failure);
+    assert_eq!(second.ran("work"), 0, "no item runs again");
+    assert!(second.frames(EventKind::TaskStarted, "fan").is_empty());
+    let failed = second.frame(EventKind::TaskFailed, "fan");
+    assert!(failed.fields.iter().all(|field| field.key != "cost_usd"));
+    assert_eq!(fan.attempts, first.outcome.records["fan"].attempts);
+}

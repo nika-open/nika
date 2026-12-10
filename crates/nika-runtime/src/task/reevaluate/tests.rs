@@ -196,6 +196,11 @@ fn a_recovered_value_that_carries_a_secret_keeps_the_hashes_and_the_mark() {
     let kept_again = super::super::filter_leaky_resume(stamped.clone(), &again, &ctx);
     assert!(kept_again.is_some_and(|stamp| !stamp.output_kept));
 
+    // A fan-out whose every row a recovery gave keeps it too.
+    let every_row = ran(json!(["s3cr3t-value"]), true, true);
+    let kept_rows = super::super::filter_leaky_resume(stamped.clone(), &every_row, &ctx);
+    assert!(kept_rows.is_some_and(|stamp| !stamp.output_kept));
+
     for settle in [ran(leaking.clone(), false, false), ran(leaking, true, true)] {
         assert_eq!(
             super::super::filter_leaky_resume(stamped.clone(), &settle, &ctx),
@@ -217,4 +222,26 @@ fn a_recovered_value_that_carries_a_secret_keeps_the_hashes_and_the_mark() {
         keys,
         [fields::DEF_HASH, fields::INPUT_HASH, fields::DEF_HASH_CORE]
     );
+}
+
+/// A frame that evaluates a fan-out's recoveries again carries the recorded
+/// rows without the evidence of the leg that ran them; `child` stays.
+#[test]
+fn the_recorded_rows_lose_their_leg_evidence_and_keep_their_child() {
+    let recorded = json!([
+        {"index": 0, "item": "a", "status": "ok", "duration_ms": 12, "model_reported": "m", "model_reported_source": "provider"},
+        {"index": 1, "item": "b", "status": "recovered", "code": "NIKA-EXEC-001", "message": "boom", "child": "t.ndjson", "duration_ms": 3},
+    ])
+    .to_string();
+    let kept = rows::without_leg_evidence(&recorded).expect("rows");
+    let kept: Value = serde_json::from_str(&kept).expect("JSON");
+    assert_eq!(
+        kept,
+        json!([
+            {"index": 0, "item": "a", "status": "ok"},
+            {"index": 1, "item": "b", "status": "recovered", "code": "NIKA-EXEC-001", "message": "boom", "child": "t.ndjson"},
+        ])
+    );
+    assert_eq!(rows::without_leg_evidence("{}"), None, "not a table");
+    assert_eq!(rows::without_leg_evidence("[1]"), None, "not rows");
 }

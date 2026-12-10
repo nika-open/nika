@@ -181,6 +181,27 @@ fn earlier_engine_code<'e>(before: &'e [Event], task: &str) -> Option<&'e str> {
     None
 }
 
+/// Whether a recovered record holds every value a recovery did not give:
+/// off a fan-out (no `items` rows) always; on one, the value of every row
+/// its `items` do not name recovered, none of them withholding bytes. A
+/// record that journals no value holds them only when every row was
+/// recovered.
+pub(super) fn holds_action_rows(output: &Value, mark: &PriorRecovery) -> bool {
+    let Some(items) = mark.items.as_deref() else {
+        return true;
+    };
+    let total = serde_json::from_str::<Value>(items)
+        .ok()
+        .and_then(|rows| rows.as_array().map(Vec::len))
+        .unwrap_or(0);
+    match output {
+        Value::Array(rows) => (rows.iter().enumerate())
+            .filter(|(index, _)| !mark.rows.contains(index))
+            .all(|(_, row)| !withholds_bytes(row)),
+        _ => total == mark.rows.len(),
+    }
+}
+
 /// The `items` rows `event` journaled, as one JSON array text: its inline
 /// `items` field, or the `pages` its leg journaled before it when the frame
 /// counts that many (`items_pages`). `None` off a fan-out, and where a page

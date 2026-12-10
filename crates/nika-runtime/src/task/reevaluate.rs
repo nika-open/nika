@@ -66,7 +66,8 @@ pub(crate) struct Recorded {
 /// `recover:` and it is unchanged (spec 17 rule 1): evaluated again, never
 /// run. `None` hands the task to the cache hit, which serves it as any
 /// settled task (no mark, an `on_error` that no longer holds `recover:`) or
-/// lets it run (anything else changed, or no stamp this run).
+/// lets it run (anything else changed, no stamp this run, or a fan-out
+/// whose journal does not hold the rows it does not evaluate).
 pub(super) fn recovered_finish(
     (task, wf): (&RawTask, &RawWorkflow),
     plan: &ResumePlan,
@@ -82,12 +83,15 @@ pub(super) fn recovered_finish(
     let prior = plan.get(&task.id.value)?;
     let mark = prior.recovery.as_ref()?;
     let template = recover_of(task)?;
-    // A fan-out evaluates its recovered rows one by one; until then its
-    // record is judged as any settled task's.
-    if task.for_each.is_some() || !crate::resume::recovery_unchanged(stamp, prior, mark) {
+    if !crate::resume::recovery_unchanged(stamp, prior, mark) {
         return None;
     }
-    let again = evaluate(wf, template, (records, bags, with_ns), (prior, mark));
+    let reads = (records, bags, with_ns);
+    let again = if task.for_each.is_some() {
+        rows::evaluate((task, wf), template, reads, (prior, mark))?
+    } else {
+        evaluate(wf, template, reads, (prior, mark))
+    };
     Some(reevaluated_finish(
         task,
         Box::new(again),
@@ -208,6 +212,8 @@ pub(crate) fn reevaluated_finish(
         approval: None,
     }
 }
+
+mod rows;
 
 #[cfg(test)]
 mod tests;

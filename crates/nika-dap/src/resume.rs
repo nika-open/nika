@@ -723,10 +723,11 @@ pub struct PlanFold {
 /// the last record decides. A record that settled `success`/`recovered`
 /// carries its recovered mark (spec 17 §a recovered task on resume), its
 /// `for_each` rows read from its `items` or the pages its leg journaled
-/// before it; it is planned whatever its value holds, and its mark says
-/// whether the record holds that value (a record that journals no
-/// `output` holds none). The F-P4 paused ticket folds with the same
-/// last-wins law.
+/// before it; it is planned whatever its recovered value holds, and its mark
+/// says whether the record holds that value (a record that journals no
+/// `output` holds none). A fan-out row a recovery did not give is an action
+/// output: where the record does not hold it whole, the task leaves the plan
+/// and runs. The F-P4 paused ticket folds with the same last-wins law.
 #[must_use]
 pub fn fold_plan(events: &[Event]) -> PlanFold {
     let mut fold = PlanFold {
@@ -760,10 +761,20 @@ pub fn fold_plan(events: &[Event]) -> PlanFold {
             fold.unreadable += 1;
             continue;
         };
-        // A recovered record stays a mark whatever its value holds: its
-        // `recover:` is evaluated again, never served from bytes it lacks.
-        if recovery.is_none() && nika_runtime::resume::withholds_bytes(&output) {
-            fold.withheld += 1;
+        // A recovered record stays a mark whatever its recovered value holds:
+        // its `recover:` is evaluated again, never served from bytes it
+        // lacks. A value an action gave must be held whole, as any record's.
+        let withholds = nika_runtime::resume::withholds_bytes(&output);
+        let kept = match &recovery {
+            Some(mark) => recovered::holds_action_rows(&output, mark),
+            None => !withholds,
+        };
+        if !kept {
+            if withholds {
+                fold.withheld += 1;
+            } else {
+                fold.unreadable += 1;
+            }
             fold.plan.remove(task);
             continue;
         }

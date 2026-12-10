@@ -178,6 +178,22 @@ pub fn bound_world(
     world_hash(key, static_digest, &inventory)
 }
 
+/// The keyed digest of the environment values a record that admits agents binds (spec 10,
+/// standing consent (b)): each name, in the order given, with the keyed hash of its value's bytes,
+/// or `absent`. An empty value is not an absent one. No value and no plain hash of one is kept.
+#[must_use]
+pub fn env_digest(key: &[u8; 32], values: &[(String, Option<Vec<u8>>)]) -> String {
+    let mut listing = Listing::new("env-v1");
+    for (name, value) in values {
+        listing.field("env");
+        listing.field(name);
+        let held =
+            (value.as_deref()).map_or_else(|| "absent".to_owned(), |bytes| keyed(key, bytes));
+        listing.field(&held);
+    }
+    keyed(key, listing.text.as_bytes())
+}
+
 /// A listing of length-prefixed fields, opened by its version.
 struct Listing {
     text: String,

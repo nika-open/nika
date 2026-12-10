@@ -118,7 +118,7 @@ fn go(args: &ServeArgs) -> Result<VerbOutput, VerbOutput> {
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     recover_resident(&root, &registry, args.dry).map_err(&fail)?;
     if bounded_rehearsal {
-        let run = ResidentRun::Direct(std::rc::Rc::new(arm::fire::prod_run));
+        let run = ResidentRun::Direct(std::rc::Rc::new(arm::fire::prod_run_chosen));
         let lifecycle = ResidentLifecycle::process().map_err(&fail)?;
         serve(
             &root,

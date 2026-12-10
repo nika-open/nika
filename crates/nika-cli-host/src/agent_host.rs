@@ -42,19 +42,121 @@ pub fn agent_host_marker_in(lookup: impl Fn(&str) -> Option<OsString>) -> Option
         .find(|name| lookup(name).is_some_and(|value| !value.is_empty()))
 }
 
+/// Who started a run, as standing consent reads it (spec 10, standing consent (k)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Starter {
+    /// A beat the operator armed, fired by its schedule, with no host declaring itself.
+    Beat,
+    /// Any other run where no host declares itself.
+    Operator,
+    /// A run an agent host declares it started.
+    Agent,
+    /// A seat a run drives, or a continuous-integration run: no record applies.
+    Neither,
+}
+
+impl Starter {
+    /// The name `consent_reused` writes (`neither` never reaches it: no record applies).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Beat => "beat",
+            Self::Operator => "operator",
+            Self::Agent => "agent",
+            Self::Neither => "neither",
+        }
+    }
+}
+
+/// The host that declares `CI` in every command it runs, so `CI` beside it still reads as an agent.
+const CI_IN_EVERY_COMMAND: &str = "CURSOR_AGENT";
+
+/// Who started this process's run; `beat` says the run is a beat fired by its schedule.
+#[must_use]
+pub fn starter(beat: bool) -> Starter {
+    #[allow(clippy::disallowed_methods)] // the markers are read by name, never printed
+    fn lookup(name: &str) -> Option<OsString> {
+        std::env::var_os(name)
+    }
+    starter_in(lookup, beat)
+}
+
+/// [`starter`] over `lookup`: the seat's declaration first, then continuous integration, then any
+/// host's declaration. An empty value counts as absent.
+#[must_use]
+pub fn starter_in(lookup: impl Fn(&str) -> Option<OsString>, beat: bool) -> Starter {
+    let set = |name: &str| lookup(name).is_some_and(|value| !value.is_empty());
+    if set("NIKA_SEAT") {
+        return Starter::Neither;
+    }
+    if set("CI") && !set(CI_IN_EVERY_COMMAND) {
+        return Starter::Neither;
+    }
+    if agent_host_marker_in(&lookup).is_some() {
+        return Starter::Agent;
+    }
+    if beat {
+        Starter::Beat
+    } else {
+        Starter::Operator
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn env(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<OsString> {
+        move |name: &str| {
+            (pairs.iter())
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| OsString::from(value))
+        }
+    }
+
+    /// An environment, whether the run is a scheduled beat, and who started it.
+    type Case = (&'static [(&'static str, &'static str)], bool, Starter);
+
+    #[test]
+    fn who_started_a_run_reads_the_seat_first_then_ci_then_any_host() {
+        let cases: &[Case] = &[
+            (&[], false, Starter::Operator),
+            (&[], true, Starter::Beat),
+            (&[("CLAUDECODE", "1")], false, Starter::Agent),
+            (&[("CLAUDECODE", "1")], true, Starter::Agent),
+            (
+                &[("NIKA_SEAT", "1"), ("CLAUDECODE", "1")],
+                false,
+                Starter::Neither,
+            ),
+            (&[("CI", "1")], false, Starter::Neither),
+            (&[("CI", "1")], true, Starter::Neither),
+            (&[("CI", "1"), ("CURSOR_AGENT", "1")], false, Starter::Agent),
+            (&[("CI", "1"), ("CLAUDECODE", "1")], false, Starter::Neither),
+            (&[("CLAUDECODE", "")], false, Starter::Operator),
+            (&[("CODEX_CI", "1")], false, Starter::Agent),
+            (&[("HOME", "/h")], false, Starter::Operator),
+        ];
+        for (pairs, beat, want) in cases {
+            assert_eq!(
+                starter_in(env(pairs), *beat),
+                *want,
+                "{pairs:?} beat={beat}"
+            );
+        }
+    }
+
+    #[test]
+    fn each_starter_has_the_name_the_trace_writes() {
+        assert_eq!(Starter::Beat.as_str(), "beat");
+        assert_eq!(Starter::Operator.as_str(), "operator");
+        assert_eq!(Starter::Agent.as_str(), "agent");
+        assert_eq!(Starter::Neither.as_str(), "neither");
+    }
+
     #[test]
     fn a_marker_set_to_a_value_is_found_and_an_empty_one_is_not() {
-        let env = |pairs: &'static [(&'static str, &'static str)]| {
-            move |name: &str| {
-                (pairs.iter())
-                    .find(|(key, _)| *key == name)
-                    .map(|(_, value)| OsString::from(value))
-            }
-        };
         assert_eq!(agent_host_marker_in(env(&[])), None);
         assert_eq!(agent_host_marker_in(env(&[("CLAUDECODE", "")])), None);
         assert_eq!(

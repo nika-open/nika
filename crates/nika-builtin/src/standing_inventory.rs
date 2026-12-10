@@ -202,6 +202,14 @@ impl Walk<'_> {
     /// Walk one start: a folder walked whole, or one exact path.
     fn start(&mut self, project: &OwnedDir, start: &Start) -> Result<(), InventoryRefused> {
         let parts: Vec<&str> = start.path.split('/').filter(|p| !p.is_empty()).collect();
+        // A reach that starts inside the engine's own folder holds nothing there, whatever its
+        // spelling's letter case (spec 10, standing consent (b)): a read of it never passes.
+        if parts
+            .first()
+            .is_some_and(|first| first.eq_ignore_ascii_case(".nika"))
+        {
+            return Ok(());
+        }
         if !start.exact {
             // A start that does not open (absent, a link, another node) holds nothing.
             let Ok(folder) = project.open_below(&parts) else {
@@ -243,8 +251,10 @@ impl Walk<'_> {
             } else {
                 format!("{rel}/{name}")
             };
-            // The engine's own folder is its state, never a part of the world.
-            if is_engine_folder(&child) {
+            // The engine's own folder is its state, never a part of the world: at the root, and
+            // wherever a folder of that name sits (the operator's `~/.nika` under a wide root),
+            // in any ASCII letter case.
+            if is_engine_folder(&child) || name.eq_ignore_ascii_case(".nika") {
                 continue;
             }
             // A folder opens without following a link. A file, another node or a link is judged

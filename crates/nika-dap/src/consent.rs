@@ -18,11 +18,13 @@ mod world;
 
 pub use effect::{EffectLevel, effect_level};
 pub use record::{
-    Expiry, Grant, LONGEST_MS, NOT_COVERED, RECORD_FORMAT, RecordRefused, StandingRecord,
+    Agents, DEFAULT_AGENT_RUNS, Expiry, Grant, LONGEST_MS, MOST_AGENT_RUNS, NOT_COVERED,
+    PROOF_TERMINAL, RECORD_FORMAT, RecordRefused, StandingRecord,
 };
-pub use store::{Standing, StandingStores, StoreError};
+pub use store::{COUNT_WINDOW_MS, Count, Standing, StandingStores, StoreError};
 pub use world::{
-    WorldParts, bound_world, fresh_key, keyed, keyed_checksum, workflow_path, world_hash,
+    WorldParts, bound_world, env_digest, fresh_key, keyed, keyed_checksum, workflow_path,
+    world_hash,
 };
 
 use nika_runtime::approval::standing::StandingHit;

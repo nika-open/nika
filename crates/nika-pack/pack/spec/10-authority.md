@@ -317,8 +317,21 @@ the engine MUST show a **card**: the step and what it showed, the
 effect level (e), the expiry (d), the cost ceiling (f) and the list
 (c) of what the record does not cover; where the level is *sends out*
 or *launches programs*, a plain sentence that later runs will act
-without anyone looking. An explicit refusal always wins over any
-record: the gate settles `false`
+without anyone looking. Where (l) allows agents, the offer names two
+ways to keep beside declining: for the runs the operator starts, or for
+those and the runs an agent starts; otherwise it names the first alone.
+Declining is the default: any input other than a choice the offer names
+keeps nothing. The card MUST say that only a person
+answers it. Text the workflow supplies (what the step showed, a message
+it wrote, content it fetched) is shown on the card as data: its control
+and invisible characters escaped, each of its lines set apart from the
+card's own, terminal attributes reset before the card, and the card's
+sentence about agents after all of it. The record names how the
+person's yes was proved, a terminal being the one proof this chapter
+defines, and a record that names no proof was proved at a terminal. An
+engine that does not know the proof a record names does not apply that
+record, and still reads the others, each under its own clauses. An
+explicit refusal always wins over any record: the gate settles `false`
 · (b) **one step, two hashes** — the record binds the step it was
 granted at, the content hash that step's ticket binds (1), and a
 **world hash** over the run's world: the workflow and every child
@@ -338,11 +351,19 @@ inventory does not hold, or whose bytes differ from it, or that the
 inventory holds and the run can no longer read, other than a path (c)
 names, is refused and the run stops there, its unstarted tasks
 `cancelled` · `world_changed` ([13](./13-outcomes.md)): a difference
-found after the gate never re-prompts
+found after the gate never re-prompts. A record that admits agents (l)
+also binds a keyed digest of each environment value the run can read
+or pass on: a secret read from the environment, a connection's
+credential, a model provider's key, each name `permits.env` grants,
+each value the engine passes to an application on a seat, and the
+operator's home folder. The digests are taken in the granting person's
+own process. A difference means the record does not apply. The program
+search path is not bound, and the card says so
 · (c) **what it cannot bind, said in the record** — content fetched
 from the network · what an MCP tool returns · the programs an `exec:`
 task launches · environment values · secret values, wherever the
-engine reads them from. The files the granting run itself wrote (the
+engine reads them from, other than those whose digest (b) binds for a
+record that admits agents. The files the granting run itself wrote (the
 workflow's own state), named in the record by path, are left out of
 the inventory and join that list; no other file is. The record MUST
 carry the list as **not covered**, and a reader of the record MUST be
@@ -383,8 +404,9 @@ cumulative across runs
 · (g) **this operator, this project** — the record binds the operator
 who granted it and the project it was granted in. It is kept twice,
 one copy with the project and one by the operator, and it applies only
-where the two agree in every field. A copy of the project carries no
-authority
+where the two agree in every field. The count of (l), which only the
+operator's copy holds, is not such a field. A copy of the project
+carries no authority
 · (h) **trifecta gates** — a gate the lethal-trifecta law requires
 ([§The credited gate](#the-credited-gate-normative)) MAY receive a
 record under (a) to (g). The expiry stays wherever (d) keeps it, and
@@ -394,22 +416,73 @@ passed on a record: the `approval_decided` of the ticket the run
 minted (4), its decision's source named `standing`, and beside it a
 hash-chained `consent_reused` event of its own (the record's digest ·
 the shown hash · the world hash · the record's remaining time · the
-effect level). No attestation shows the reuse as a fresh decision.
+effect level · who started the run (k) · for a record that admits
+agents, the runs counted and its number N (l)). No attestation shows
+the reuse as a fresh decision.
 The receipt says that nobody was asked at that gate and names the
-record's digest and its remaining time, so a reader tells a reused
-decision from a fresh one
+record's digest and its remaining time, and, where an agent started the
+run, says so, so a reader tells a reused decision from a fresh one
 · (j) **revocable** — at any time; never retroactive: a revocation
 rewrites no receipt. It holds from the next gate that would read the
 record, in a run already started included; a decision already taken
 in that run stands, and the effects it already let through are not
-undone. The operator's copy carries the revocation:
-restoring the project's copy restores nothing
-· (k) **where it applies** — only in a fresh run the operator starts
-directly: a command run, or a beat the operator armed. Never in a
-resumed run or any leg of one, whose earlier legs read what the
-record's world no longer holds, nor in a run started on someone else's
-request: a service request, a tool call over MCP, a session or agent
-loop, a try-out run.
+undone. The operator's copy carries the revocation and the count of
+(l): restoring the project's copy restores neither
+· (k) **where it applies** — only in a fresh run started directly on
+the operator's machine: a command run the operator starts, a beat the
+operator armed, fired by its schedule, or, where the record admits
+agents (l), a command run an agent starts. Never in a resumed run or
+any leg of one, whose earlier legs read what the record's world no
+longer holds, nor in a beat fired on request at a slot the requester
+chose, nor in a run started on someone else's request: a service
+request, a tool call over MCP, a session or agent loop the engine runs,
+an application on a seat a run drives, a try-out run. The engine reads
+who started a run from the declarations agent hosts make in the run's
+environment, the seat's declaration first, and publishes the names of
+the declarations it reads: *a beat* where a beat the operator armed
+fires by its schedule and no host declares itself; *the operator* for
+any other run where no host declares itself; *an agent* where an agent
+host does; *neither* for an application on a seat a run drives,
+whatever host it also declares, and for a run that declares continuous
+integration unless the host that declares itself is known to declare
+that in every command it runs. A record never applies to a run read as
+neither. The engine never takes a host's declaration from values it
+loads itself into a run's environment: a run whose environment file
+sets or clears one is refused before it starts, whether or not a record
+could apply
+· (l) **agents** — a record admits agents only where the person chose
+it at the offer (a), never by default. It then carries a number N of
+runs, from 1 to 100, 20 by default, and lets through at most N counted
+runs in any 24 hours. Every run that passes on it counts, whoever
+started it, except a beat (k), which its own schedule and ceiling
+bound. A run counts once per record, at the first gate that would pass
+on it, and the count is written in the operator's copy (g) before the
+gate passes: a run that fails or stops afterwards stays counted. A
+later gate of a run already counted on that record passes on it without
+a new count, even where the count has since reached N. A gate that
+re-prompts counts nothing, whatever the answer, and a resumed leg never
+reaches the count (k). A run leaves the count 24 hours after it entered
+it, and nothing else resets the count but a new record. Where the count
+is at N, a gate of a run not yet counted, other than a beat's,
+re-prompts and says so. Two runs judged at once never
+both take the last place: the engine reads, judges and writes the count
+under one lock, and where the lock or the write fails the gate
+re-prompts. The card of (a) says that agents may start the workflow
+without anyone looking, the number N, the cost ceiling of each run,
+that past N every run the operator or an agent starts asks again, and
+that the engine cannot check whether a person or the agent answers that
+question. Agents are not
+offered for a workflow with an `agent:` task on a seat, nor for one
+that launches programs unless the engine confines every program it
+launches to the folders the workflow declares, which it checks again at
+each run (where it cannot, the record does not apply to a run an agent
+starts), nor where a file the granting run wrote lies inside the read
+reach or, for a workflow that launches programs, wherever that run
+wrote. For a workflow that launches programs or calls an MCP server
+running on the operator's machine, the card says that what those
+programs and servers do, like the content the run fetches, may change
+between runs. A record that does not admit agents never lets through a
+run an agent starts. Adding agents or changing N is a new record.
 
 **What standing consent does not claim** · it does not prove that the
 party who granted a record was a person rather than a process acting
@@ -418,7 +491,13 @@ names: a later run acts on what it fetches, on what a tool returns, on
 what a program does, on what the environment holds and on the state
 it rewrote, with nobody looking. Its two copies (g) protect against a
 copied or restored project only: a process running as the same user
-can write both, raise an expiry or a ceiling, or erase a revocation.
+can write both, raise an expiry or a ceiling, erase a revocation, or
+reset the count of (l). Who started a run (k) is read from what an
+agent host declares; the engine does not prove it. An agent that drives
+a terminal and declares nothing is read as the operator, and at the
+offer (a) as a person. Past N runs (l), the gate asks again, and an
+answer supplied when a run is started or resumed is taken as given: the
+engine does not prove that a person gave it.
 
 **Reference-engine storage note (nonnormative)** · the reference engine
 records approval claims in an operator store and in a store bound to the
@@ -1007,8 +1086,10 @@ to give.
   operator's record about a workflow, never part of one: no envelope
   key, no `nika:prompt` argument and no `default:` grants or requires
   it, and `nika check` neither reads nor judges a record. It is not the
-  delegation the line above defers: it lets through the operator who
-  granted it, in the project where it was granted, and nobody else.
+  delegation the line above defers: it lets through the runs the
+  operator who granted it starts and, where the person chose it, the
+  runs an agent starts on that operator's machine, in the project where
+  it was granted, and nobody else.
 - **No trace kind minted here.** This chapter names `approval_decided`
   and `consent_reused` as attestations; the closed kind vocabulary of
   [17](./17-trace.md) holds both, with their fields.

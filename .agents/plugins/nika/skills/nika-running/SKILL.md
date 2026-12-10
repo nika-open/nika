@@ -78,8 +78,10 @@ and showing a plan with `nika run <file> --dry-run` never wait for them.
    The gate rule is stated once, in the `nika-authoring` skill's
    `references/job-anatomy.md` under « Approve once, then let it run ». A
    scheduled workflow that keeps a gate pauses at every fire (exit 4) unless
-   the person kept their yes, and a run you start still asks; say so, and offer to design the gate out where the risk
-   allows.
+   the person kept their yes, and a run you start still asks unless they kept
+   it for agents too (`k`), and then only up to its number of runs a day;
+   past it the run pauses again: show them the question, never answer it. Say
+   so, and offer to design the gate out where the risk allows.
 5. **Two files, not thirty.** A new project is a workflow and `nika.yaml`.
    Run the full `nika init` only when asked, and say how many files it
    adds.
@@ -137,8 +139,13 @@ whether this binary can remember an approval:
 `"${CLAUDE_PLUGIN_ROOT}/bin/nika-kit" --has consent`, or simply whether
 `nika consent --help` answers. When it does, say so once, in one line, and
 show them the command its help prints: they run the grant, you never do, and
-you never create one on their behalf. When it does not, say nothing about it
-and keep asking at each gate.
+you never create one on their behalf. Where `nika consent grant --help` lists
+`--runs-per-day`, a run they answered at their own terminal asks at its end
+whether to keep the yes: `w` for the runs they start, `k` for the runs you
+start too, at most that many a day. The card says that only a person answers
+it: you never type at it, and you never ask them to choose `k`. When the
+binary cannot remember an approval, say nothing about it and keep asking at
+each gate.
 
 ## What the plugin already does for you
 

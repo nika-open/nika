@@ -451,11 +451,13 @@ it now runs without asking. Around the rule:
 - A scheduled workflow (an `arm:` beat) that keeps a gate pauses at every
   fire (exit 4) until a person answers. From 0.127.0 a person can keep the
   yes they typed at their own terminal: after that yes, `nika run` prints the
-  `nika consent grant` command, and only they run it. A later beat passes the
-  gate on the kept yes, for at most 31 days, while the workflow, the files it
-  can read and what the gate shows are unchanged: a gate that shows new
-  content each time still asks. A run you start from an agent host still
-  asks. Say so before it is armed, and
+  `nika consent grant` command, or a newer binary asks at the end of the run,
+  and only they answer. A later beat passes the gate on the kept yes, for at
+  most 31 days, while the workflow, the files it can read and what the gate
+  shows are unchanged: a gate that shows new content each time still asks. A
+  run you start from an agent host still asks, unless they kept the yes for
+  agents too (`k`), and then for at most its number of runs a day. Say so
+  before it is armed, and
   design the gate out where the risk allows: keep state on local
   sources, drop a send the job does not need, or write a draft for the
   person instead of sending it.

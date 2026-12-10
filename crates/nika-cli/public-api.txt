@@ -509,6 +509,7 @@ pub nika_cli::verbs::consent::ConsentAction::Grant::expires_in: core::option::Op
 pub nika_cli::verbs::consent::ConsentAction::Grant::from: std::path::PathBuf
 pub nika_cli::verbs::consent::ConsentAction::Grant::gate: alloc::string::String
 pub nika_cli::verbs::consent::ConsentAction::Grant::no_expiry: bool
+pub nika_cli::verbs::consent::ConsentAction::Grant::runs_per_day: u32
 pub nika_cli::verbs::consent::ConsentAction::List
 pub nika_cli::verbs::consent::ConsentAction::Revoke
 pub nika_cli::verbs::consent::ConsentAction::Revoke::id: alloc::string::String
@@ -558,6 +559,7 @@ impl<T> tracing::instrument::Instrument for nika_cli::verbs::consent::ConsentAct
 impl<T> tracing::instrument::WithSubscriber for nika_cli::verbs::consent::ConsentAction
 impl<T> typenum::type_operators::Same for nika_cli::verbs::consent::ConsentAction
 pub type nika_cli::verbs::consent::ConsentAction::Output = T
+pub const nika_cli::verbs::consent::HELP: &str
 pub fn nika_cli::verbs::consent::run(action: nika_cli::verbs::consent::ConsentAction) -> nika_cli_host::output::VerbOutput
 pub mod nika_cli::verbs::context
 pub fn nika_cli::verbs::context::run(json: bool, theme: nika_display::theme::Theme) -> nika_cli_host::output::VerbOutput

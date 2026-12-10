@@ -58,6 +58,7 @@ pub mod permits;
 mod standing_inventory;
 mod standing_listing;
 pub(crate) mod standing_reads;
+pub use standing_reads::reach_holds;
 mod standing_world;
 pub mod tts;
 pub(crate) mod wire;

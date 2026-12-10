@@ -7,9 +7,67 @@ pub use nika_cli_host::access::model_needs
 pub use nika_cli_host::access::resolve_plan
 pub use nika_cli_host::access::resolve_plan_over
 pub mod nika_cli_host::agent_host
+#[non_exhaustive] pub enum nika_cli_host::agent_host::Starter
+pub nika_cli_host::agent_host::Starter::Agent
+pub nika_cli_host::agent_host::Starter::Beat
+pub nika_cli_host::agent_host::Starter::Neither
+pub nika_cli_host::agent_host::Starter::Operator
+impl nika_cli_host::agent_host::Starter
+pub const fn nika_cli_host::agent_host::Starter::as_str(self) -> &'static str
+impl core::clone::Clone for nika_cli_host::agent_host::Starter
+pub fn nika_cli_host::agent_host::Starter::clone(&self) -> nika_cli_host::agent_host::Starter
+impl core::cmp::Eq for nika_cli_host::agent_host::Starter
+impl core::cmp::PartialEq for nika_cli_host::agent_host::Starter
+pub fn nika_cli_host::agent_host::Starter::eq(&self, other: &nika_cli_host::agent_host::Starter) -> bool
+impl core::fmt::Debug for nika_cli_host::agent_host::Starter
+pub fn nika_cli_host::agent_host::Starter::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_cli_host::agent_host::Starter
+impl core::marker::StructuralPartialEq for nika_cli_host::agent_host::Starter
+impl<D> owo_colors::OwoColorize for nika_cli_host::agent_host::Starter
+impl<Q, K> equivalent::Equivalent<K> for nika_cli_host::agent_host::Starter where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_cli_host::agent_host::Starter::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_cli_host::agent_host::Starter where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_cli_host::agent_host::Starter::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_cli_host::agent_host::Starter where U: core::convert::From<T>
+pub fn nika_cli_host::agent_host::Starter::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_cli_host::agent_host::Starter where U: core::convert::Into<T>
+pub type nika_cli_host::agent_host::Starter::Error = core::convert::Infallible
+pub fn nika_cli_host::agent_host::Starter::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_cli_host::agent_host::Starter where U: core::convert::TryFrom<T>
+pub type nika_cli_host::agent_host::Starter::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_cli_host::agent_host::Starter::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_cli_host::agent_host::Starter where T: core::clone::Clone
+pub type nika_cli_host::agent_host::Starter::Owned = T
+pub fn nika_cli_host::agent_host::Starter::clone_into(&self, target: &mut T)
+pub fn nika_cli_host::agent_host::Starter::to_owned(&self) -> T
+impl<T> core::any::Any for nika_cli_host::agent_host::Starter where T: 'static + ?core::marker::Sized
+pub fn nika_cli_host::agent_host::Starter::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_cli_host::agent_host::Starter where T: ?core::marker::Sized
+pub fn nika_cli_host::agent_host::Starter::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_cli_host::agent_host::Starter where T: ?core::marker::Sized
+pub fn nika_cli_host::agent_host::Starter::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_cli_host::agent_host::Starter where T: core::clone::Clone
+pub unsafe fn nika_cli_host::agent_host::Starter::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_cli_host::agent_host::Starter
+pub fn nika_cli_host::agent_host::Starter::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_cli_host::agent_host::Starter where T: core::clone::Clone
+pub fn nika_cli_host::agent_host::Starter::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_cli_host::agent_host::Starter where T: 'static
+pub fn nika_cli_host::agent_host::Starter::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> outref::AsOut<T> for nika_cli_host::agent_host::Starter where T: core::marker::Copy
+pub fn nika_cli_host::agent_host::Starter::as_out(&mut self) -> outref::Out<'_, T>
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_cli_host::agent_host::Starter where T: ?core::marker::Sized
+pub fn nika_cli_host::agent_host::Starter::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_cli_host::agent_host::Starter::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_cli_host::agent_host::Starter
+impl<T> tracing::instrument::WithSubscriber for nika_cli_host::agent_host::Starter
+impl<T> typenum::type_operators::Same for nika_cli_host::agent_host::Starter
+pub type nika_cli_host::agent_host::Starter::Output = T
 pub const nika_cli_host::agent_host::AGENT_HOST_MARKERS: &[&str]
 pub fn nika_cli_host::agent_host::agent_host_marker() -> core::option::Option<&'static str>
 pub fn nika_cli_host::agent_host::agent_host_marker_in(lookup: impl core::ops::function::Fn(&str) -> core::option::Option<std::ffi::os_str::OsString>) -> core::option::Option<&'static str>
+pub fn nika_cli_host::agent_host::starter(beat: bool) -> nika_cli_host::agent_host::Starter
+pub fn nika_cli_host::agent_host::starter_in(lookup: impl core::ops::function::Fn(&str) -> core::option::Option<std::ffi::os_str::OsString>, beat: bool) -> nika_cli_host::agent_host::Starter
 pub mod nika_cli_host::catalog
 pub fn nika_cli_host::catalog::run(json: bool, theme: nika_display::theme::Theme) -> nika_cli_host::output::VerbOutput
 pub fn nika_cli_host::catalog::run_mcp(json: bool, theme: nika_display::theme::Theme) -> nika_cli_host::output::VerbOutput
@@ -1047,6 +1105,7 @@ pub use nika_cli_host::lane::run_args
 pub use nika_cli_host::lane::run_args_with_access
 #[non_exhaustive] pub enum nika_cli_host::lane::RunDoor
 pub nika_cli_host::lane::RunDoor::Arm
+pub nika_cli_host::lane::RunDoor::ArmChosen
 pub nika_cli_host::lane::RunDoor::Cli
 pub nika_cli_host::lane::RunDoor::Embedded
 pub nika_cli_host::lane::RunDoor::Session

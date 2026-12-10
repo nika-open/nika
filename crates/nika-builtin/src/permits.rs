@@ -503,6 +503,42 @@ impl FsBoundary {
         access: FsAccess,
         effective: &Path,
     ) -> FsVerdict {
+        // The state folder law (spec 10 §The state folder) judges only where a state folder is in
+        // play; it runs boxed, so the judgment of every other path keeps its own small frame.
+        if self.touches_state_folder(access, path, effective) {
+            return Box::pin(self.judge_state_folder(fs, path, access, effective)).await;
+        }
+        let mut mismatch = None; // the first exact grant whose identity diverged
+        for glob in self.globs(access) {
+            match confines(fs, glob, path, effective).await {
+                ConfineVerdict::Admits => return FsVerdict::Admitted,
+                ConfineVerdict::Outside => {}
+                ConfineVerdict::IdentityMismatch(judged) => {
+                    mismatch = mismatch.or(Some(judged));
+                }
+            }
+        }
+        mismatch.map_or(FsVerdict::Outside, |judged| FsVerdict::Mismatch { judged })
+    }
+
+    /// Whether a state folder is in play for this judgment: the path names one as named or as
+    /// resolved, or a grant of this access spells one.
+    fn touches_state_folder(&self, access: FsAccess, path: &str, effective: &Path) -> bool {
+        nika_cap::names_state_folder(path)
+            || nika_cap::names_state_folder(&effective.to_string_lossy())
+            || (self.globs(access).iter()).any(|glob| nika_cap::names_state_folder(glob))
+    }
+
+    /// [`Self::judge`] where a state folder is in play: a grant that spells no state folder never
+    /// reaches a path in one, and a grant that names one admits nothing until the folder it names
+    /// is the project's own.
+    async fn judge_state_folder<F: FsReadDyn>(
+        &self,
+        fs: &F,
+        path: &str,
+        access: FsAccess,
+        effective: &Path,
+    ) -> FsVerdict {
         let mut mismatch = None; // the first exact grant whose identity diverged
         let mut reserved = None; // why the first state-folder grant that reaches it may not admit
         // A path in a state folder is reached only by a grant that spells one (spec 10 §The

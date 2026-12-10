@@ -40,6 +40,7 @@ fn completed(output: Value) -> (nika_event::Event, TaskRecord) {
         approval: None,
         def_hash_core: None,
         recover_identity: None,
+        output_kept: true,
     };
     let mut sink = VecSink::new();
     emit_completed(

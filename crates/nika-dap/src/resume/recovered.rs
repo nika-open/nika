@@ -59,6 +59,25 @@ impl ItemPages {
     }
 }
 
+/// The journaled value of `event` and its recovered mark. A record that
+/// journals no `output` reads as `null` when it is recovered (its mark then
+/// holds no value); `None` when the value does not read back, or is absent
+/// from a record that is not recovered.
+pub(super) fn read(
+    event: &Event,
+    before: &[Event],
+    pages: &[String],
+) -> Option<(Value, Option<PriorRecovery>)> {
+    if let Some(text) = str_field(event, fields::OUTPUT) {
+        let output: Value = serde_json::from_str(text).ok()?;
+        let recovery = mark(event, before, pages, &output);
+        Some((output, recovery))
+    } else {
+        let recovery = mark(event, before, pages, &Value::Null)?;
+        Some((Value::Null, Some(recovery.with_output_held(false))))
+    }
+}
+
 /// The recovered mark of `event`, a journaled success whose output reads
 /// `output`, with the `task_items` pages its leg journaled for it (`pages`)
 /// and the frames before it (`before`). `None` unless its `outcome` is

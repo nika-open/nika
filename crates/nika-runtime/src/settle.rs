@@ -225,6 +225,12 @@ pub(crate) fn settle(
             records.insert(id.clone(), record);
             cache_hits.push(id);
         }
+        SettleAs::Reevaluated(again) => {
+            let stamp = resume.as_ref();
+            let record =
+                reevaluated::settle(&id, *again, (named, stamp, &integrity), ok, stamper, sink);
+            records.insert(id, record);
+        }
         SettleAs::Ran(run) => {
             let mut record = settle_ran(
                 &id,
@@ -926,6 +932,8 @@ pub(crate) fn push_commit_fields(
         None => {}
     }
 }
+
+mod reevaluated;
 
 #[cfg(test)]
 mod media_tests;

@@ -72,11 +72,13 @@ mod finally;
 mod finish;
 #[cfg(test)]
 mod future_size_tests;
+mod reevaluate;
 mod seat_stop;
 mod secret_route;
 
 pub(crate) use finally::unwind_tasks_of;
 use finish::assemble_ran_finish;
+pub(crate) use reevaluate::Reevaluated;
 pub(crate) use secret_route::SecretRoutes;
 
 pub(crate) use declassify::{DeclassifyEvidence, declassify_evidence};
@@ -145,6 +147,12 @@ pub(crate) enum SettleAs {
     /// no `TaskStarted` · no `on_finally:` — the original run already
     /// ran its cleanup). Settles as a plain success downstream.
     CacheHit { output: Value },
+    /// ADR-099 `--resume` of a task the journal records as recovered by
+    /// its `recover:` (spec 17 §a recovered task on resume): its action
+    /// never runs again, its `recover:` was evaluated again, and it settles
+    /// with that evaluation (no `TaskStarted` · no spend · no
+    /// `on_finally:`). Boxed: cold.
+    Reevaluated(Box<Reevaluated>),
     /// The task ran (dispatched at least once). Boxed: the attempt
     /// history is intrinsically the big variant (and grows with every
     /// attestation lane — the F-P6 binding evidence pushed the enum past
@@ -402,9 +410,9 @@ where
 
         // ── ADR-099 resume identity + the skip verdict — extracted
         //    (the 100-line fn ratchet · semantics unchanged) ──
-        let (resume, skip) = self.resume_skip_finish(
-            task, &id, records, inputs, consts, resume_ctx, &integrity, jq_clock,
-        );
+        let reads = (records, bags, &boundary_with);
+        let (resume, skip) =
+            self.resume_skip_finish((task, wf), &id, reads, resume_ctx, &integrity, jq_clock);
         if let Some(finish) = skip {
             return finish;
         }
@@ -461,30 +469,41 @@ where
     /// replay an old answer over a new one). The stamp returns for the
     /// leak filter downstream. A cache hit keeps the pipeline's computed
     /// `integrity` (the rehydrated output carries the task's provenance).
-    #[allow(clippy::too_many_arguments)] // the run-scoped reads + the F-O1 label
+    /// A task the journal records as recovered by its `recover:` is
+    /// evaluated again over `records`, the boundary `with:` and the run's
+    /// value authorities (`bags`), never run (spec 17), and keeps the same
+    /// label and the same gate judgment.
     fn resume_skip_finish(
         &self,
-        task: &RawTask,
+        (task, wf): (&RawTask, &RawWorkflow),
         id: &String,
-        records: &BTreeMap<String, TaskRecord>,
-        inputs: &BTreeMap<String, Value>,
-        consts: &BTreeMap<String, Value>,
+        (records, bags, boundary_with): (
+            &BTreeMap<String, TaskRecord>,
+            ValueBags<'_>,
+            &BTreeMap<String, Value>,
+        ),
         resume_ctx: &crate::resume::ResumeContext,
         integrity: &nika_cap::Integrity,
         jq_clock: nika_cap::JqClock,
     ) -> (Option<crate::resume::ResumeStamp>, Option<Finish>) {
+        let ValueBags { inputs, consts, .. } = bags;
         let resume = crate::resume::stamp(task, records, inputs, consts, resume_ctx);
         let skip = if self.prompt_answers.contains_key(id) {
             None
         } else {
-            self.cache_hit_finish(task, id, resume.as_ref(), jq_clock)
+            let (reads, plan) = ((records, bags, boundary_with), &self.resume_plan);
+            let ctx = (resume_ctx, jq_clock);
+            reevaluate::recovered_finish((task, wf), plan, resume.as_ref(), reads, ctx)
+                .or_else(|| self.cache_hit_finish(task, id, resume.as_ref(), jq_clock))
         }
         .map(|mut hit| {
             hit.integrity = integrity.clone();
             // NEP-0013 law 1 · a gate's journaled decision is served only
-            // over the content it bound.
-            let journaled =
-                (self.resume_plan.get(id)).and_then(|prior| prior.approval_shown_hash.as_deref());
+            // over the content it bound. A recovered record holds no decision:
+            // its value came from the recovery, never from an answer.
+            let journaled = (self.resume_plan.get(id))
+                .filter(|prior| prior.recovery.is_none())
+                .and_then(|prior| prior.approval_shown_hash.as_deref());
             let verdict =
                 self.journaled_decision(task, journaled, records, inputs, consts, resume_ctx);
             finish::served_decision(verdict, hit, task)
@@ -591,11 +610,8 @@ where
             return None;
         }
         // A recovered value the journal holds only by its length and digest is never served.
-        if prior
-            .recovery
-            .as_ref()
-            .is_some_and(|mark| !mark.output_held)
-        {
+        let withheld = crate::resume::withholds_bytes(&prior.output);
+        if withheld || (prior.recovery.as_ref()).is_some_and(|mark| !mark.output_held) {
             return None;
         }
         let mut settle = SettleAs::CacheHit {
@@ -1301,6 +1317,8 @@ pub(crate) fn success_output(settle: &SettleAs) -> Option<&Value> {
         // A cache hit IS a success — bindings extract from the
         // rehydrated output (ADR-099 · downstream parity with live).
         SettleAs::CacheHit { output } => Some(output),
+        // So is a recovery evaluated again, unless its render failed.
+        SettleAs::Reevaluated(again) => again.settled.as_ref().ok(),
         SettleAs::Cancelled { .. }
         | SettleAs::SkippedGate { .. }
         | SettleAs::FailedBeforeStart { .. } => None,
@@ -1310,17 +1328,44 @@ pub(crate) fn success_output(settle: &SettleAs) -> Option<&Value> {
 /// Drop the resume stamp when the success output carries a resolved
 /// secret VALUE — it must not reach the trace (ADR-099 §1: no
 /// secret-derived material); the task then records no key and re-runs
-/// live on resume.
-fn filter_leaky_resume(
+/// live on resume. A recovered value that carries one keeps the stamp
+/// without its output ([`crate::resume::ResumeStamp::without_output`]):
+/// the frame journals the hashes and the recovered mark, never the value or
+/// its identity, so a resume evaluates that `recover:` again and never runs
+/// the action (spec 17).
+pub(crate) fn filter_leaky_resume(
     resume: Option<crate::resume::ResumeStamp>,
     settle: &SettleAs,
     resume_ctx: &crate::resume::ResumeContext,
 ) -> Option<crate::resume::ResumeStamp> {
-    resume.filter(|_| {
-        success_output(settle)
-            .and_then(|v| serde_json::to_string(v).ok())
-            .is_none_or(|text| !resume_ctx.leaks_secret(&text))
-    })
+    let leaks = success_output(settle)
+        .and_then(|v| serde_json::to_string(v).ok())
+        .is_some_and(|text| resume_ctx.leaks_secret(&text));
+    if !leaks {
+        return resume;
+    }
+    resume
+        .filter(|_| recovered_alone(settle))
+        .map(crate::resume::ResumeStamp::without_output)
+}
+
+/// Whether `settle` is a success whose whole value a recovery gave: a
+/// recovered task off a fan-out, evaluated live or again.
+fn recovered_alone(settle: &SettleAs) -> bool {
+    match settle {
+        SettleAs::Ran(ran) => {
+            ran.items.is_none()
+                && matches!(
+                    ran.result,
+                    RunResult::Success {
+                        recovered_from: Some(_),
+                        ..
+                    }
+                )
+        }
+        SettleAs::Reevaluated(again) => again.items.is_none() && again.settled.is_ok(),
+        _ => false,
+    }
 }
 
 /// Evaluate every `output:` binding over `output` (the raw success value)
@@ -1391,6 +1436,10 @@ fn replace_success_with_failure(settle: &mut SettleAs, error: TaskErrorRecord) {
                 stage: "output",
                 error,
             };
+        }
+        // Over a value a recovery evaluated again: that evaluation fails.
+        SettleAs::Reevaluated(again) if again.settled.is_ok() => {
+            again.settled = Err(error);
         }
         _ => {}
     }

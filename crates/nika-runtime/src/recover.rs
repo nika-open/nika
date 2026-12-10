@@ -71,7 +71,7 @@ use crate::resume::ResumeContext;
 use crate::stamp::{EventSink, Stamper};
 use crate::task::{
     FailedOutcome, FanItems, Finish, RanTask, RetryStamp, RunResult, SettleAs, bind_outputs,
-    runtime_error_record, success_output,
+    runtime_error_record,
 };
 
 /// A recovery whose render awaits not-yet-terminal referents (spec 05
@@ -614,11 +614,7 @@ fn resolve_parked(
         Some(task) => bind_outputs(&task.value, &mut settled_as, scope.jq_clock),
         None => BTreeMap::new(),
     };
-    let resume = resume.filter(|_| {
-        success_output(&settled_as)
-            .and_then(|v| serde_json::to_string(v).ok())
-            .is_none_or(|text| !scope.resume_ctx.leaks_secret(&text))
-    });
+    let resume = crate::task::filter_leaky_resume(resume, &settled_as, scope.resume_ctx);
     let integrity = parked_integrity(scope, task_index, view);
     finish_with(
         id,

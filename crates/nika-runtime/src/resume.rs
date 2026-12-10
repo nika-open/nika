@@ -64,7 +64,7 @@ pub use crate::emit_task::journaled;
 pub use nika_runtime_laws::resume_fields::fields;
 
 mod recovery;
-pub(crate) use recovery::{fan_out_identity, recover_identity};
+pub(crate) use recovery::{fan_out_identity, recover_identity, unchanged as recovery_unchanged};
 
 /// The resume's chain-trust posture when the run proceeded WITHOUT a
 /// verified chain (ADR-099 trust amendment · 2026-08-08) — attested on
@@ -315,15 +315,28 @@ pub(crate) struct ResumeStamp {
     /// once the task settled recovered. Only a recovered task's frame
     /// carries it.
     pub recover_identity: Option<String>,
+    /// Whether the frame journals the task's value ([`fields::OUTPUT`]).
+    /// `false` for a recovered value that carries a secret: the frame keeps
+    /// the hashes and the recovered mark, never that value or its identity.
+    pub output_kept: bool,
 }
 
 impl ResumeStamp {
-    /// This stamp with `identity` as its recovery's identity.
+    /// This stamp with `identity` as its recovery's identity; none where the
+    /// frame does not journal the value.
     pub(crate) fn with_recover_identity(&self, identity: Option<String>) -> Self {
         Self {
-            recover_identity: identity,
+            recover_identity: identity.filter(|_| self.output_kept),
             ..self.clone()
         }
+    }
+
+    /// This stamp for a recovered value that carries a secret: the hashes
+    /// and the mark stay, the value and its identity are not journaled.
+    pub(crate) fn without_output(mut self) -> Self {
+        self.output_kept = false;
+        self.recover_identity = None;
+        self
     }
 }
 
@@ -498,9 +511,11 @@ pub fn withheld_len(output: &Value) -> u64 {
 }
 
 /// `plan` without the records that withhold bytes ([`withholds_bytes`]):
-/// what the run may serve, whoever folded the plan.
+/// what the run may serve, whoever folded the plan. A recovered record stays
+/// whatever it holds: its `recover:` is evaluated again, and a value the
+/// record does not hold is never served.
 pub(crate) fn servable(mut plan: ResumePlan) -> ResumePlan {
-    plan.retain(|_, prior| !withholds_bytes(&prior.output));
+    plan.retain(|_, prior| prior.recovery.is_some() || !withholds_bytes(&prior.output));
     plan
 }
 
@@ -725,6 +740,7 @@ pub(crate) fn stamp(
         approval: None,
         def_hash_core: core_digest(&key),
         recover_identity: None,
+        output_kept: true,
     })
 }
 
@@ -748,7 +764,8 @@ fn core_digest(key: &ResumeKey) -> Option<String> {
 }
 
 /// The tasks of `wf` a resume serves from its journal (NIK-245): each
-/// journaled success whose definition is the one this run executes. An
+/// journaled success whose definition is the one this run executes, a
+/// recovered one judged by its definition without `recover:` (spec 17). An
 /// edited task runs again, so its cost stays in the launch floor; an input
 /// that changed is known only at its render, where the run's ledger bounds it.
 pub(crate) fn settled(
@@ -761,7 +778,7 @@ pub(crate) fn settled(
             let Some(prior) = plan.get(&task.id.value) else {
                 return false;
             };
-            definition_digest(task, ctx).is_some_and(|hash| hash == prior.def_hash)
+            recovery::same_definition(task, prior, ctx)
         })
         .map(|task| task.id.value.clone())
         .collect()

@@ -5,8 +5,8 @@
 //! the error it repaired, its attempts, its two digests and, for a fan-out,
 //! its recovered rows, inline or paged. A record an earlier engine wrote
 //! without `outcome` is marked from the `task_recovered` frame just before
-//! it, with the code alone. A recovered value the record withholds still
-//! leaves the plan, and its mark says it is not held.
+//! it, with the code alone. A recovered record stays in the plan whatever
+//! its value holds, and its mark says whether the record holds that value.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
@@ -228,7 +228,7 @@ fn fold_marks_an_old_journal_without_outcome() {
 }
 
 #[test]
-fn a_withheld_recovered_value_leaves_the_plan_and_its_mark_says_so() {
+fn a_withheld_recovered_value_stays_a_mark_that_holds_no_value() {
     let withheld = json!({
         "bytes_base64": null,
         "bytes_withheld": {"len": 4, "sha256": "0".repeat(64)},
@@ -241,8 +241,16 @@ fn a_withheld_recovered_value_leaves_the_plan_and_its_mark_says_so() {
         Vec::new(),
     );
     let fold = fold_plan(std::slice::from_ref(&event));
-    assert!(fold.plan.is_empty(), "never served");
+    let planned = fold.plan["read"].recovery.clone().expect("a mark");
+    assert!(!planned.output_held, "its value is never served");
+    assert_eq!(fold.withheld, 0, "its task does not run again");
+
+    // A success that is not recovered still leaves the plan.
+    let plain = settled("plain", &withheld, Some(&normal(&withheld)), Vec::new());
+    let fold = fold_plan(std::slice::from_ref(&plain));
+    assert!(fold.plan.is_empty());
     assert_eq!(fold.withheld, 1);
+
     let mark = super::recovered::mark(&event, &[], &[], &withheld).expect("a mark");
     assert!(
         !mark.output_held,
@@ -250,4 +258,38 @@ fn a_withheld_recovered_value_leaves_the_plan_and_its_mark_says_so() {
     );
     let held = super::recovered::mark(&event, &[], &[], &json!("v")).expect("a mark");
     assert!(held.output_held);
+}
+
+/// A recovered record whose value carried a secret journals its hashes and
+/// its mark without `output`: it is planned as a mark that holds no value.
+/// A success that is not recovered and journals no `output` is unreadable.
+#[test]
+fn a_recovered_record_without_output_is_a_mark_that_holds_no_value() {
+    let value = json!("v");
+    let without_output = |task: &str, outcome: &Value| {
+        frame(
+            EventKind::TaskCompleted,
+            task,
+            vec![
+                text(fields::DEF_HASH, &"d".repeat(64)),
+                text(fields::INPUT_HASH, &"i".repeat(64)),
+                text(fields::DEF_HASH_CORE, &"c".repeat(64)),
+                text("outcome", &outcome.to_string()),
+            ],
+        )
+    };
+    let events = [
+        without_output("risky", &recovered(&value, 2)),
+        without_output("plain", &normal(&value)),
+    ];
+    let fold = fold_plan(&events);
+    let prior = &fold.plan["risky"];
+    assert_eq!(prior.output, Value::Null);
+    let mark = prior.recovery.clone().expect("a mark");
+    assert!(!mark.output_held);
+    assert_eq!(mark.recovered_from, boom());
+    assert_eq!(mark.attempts, 2);
+    assert_eq!(mark.def_hash_core, Some("c".repeat(64)));
+    assert!(!fold.plan.contains_key("plain"));
+    assert_eq!((fold.unreadable, fold.withheld), (1, 0));
 }

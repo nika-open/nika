@@ -723,7 +723,10 @@ pub struct PlanFold {
 /// the last record decides. A record that settled `success`/`recovered`
 /// carries its recovered mark (spec 17 §a recovered task on resume), its
 /// `for_each` rows read from its `items` or the pages its leg journaled
-/// before it. The F-P4 paused ticket folds with the same last-wins law.
+/// before it; it is planned whatever its value holds, and its mark says
+/// whether the record holds that value (a record that journals no
+/// `output` holds none). The F-P4 paused ticket folds with the same
+/// last-wins law.
 #[must_use]
 pub fn fold_plan(events: &[Event]) -> PlanFold {
     let mut fold = PlanFold {
@@ -753,13 +756,13 @@ pub fn fold_plan(events: &[Event]) -> PlanFold {
             fold.keyless += 1;
             continue;
         };
-        let Some(output) =
-            str_field(event, fields::OUTPUT).and_then(|t| serde_json::from_str(t).ok())
-        else {
+        let Some((output, recovery)) = recovered::read(event, &events[..at], &row_pages) else {
             fold.unreadable += 1;
             continue;
         };
-        if nika_runtime::resume::withholds_bytes(&output) {
+        // A recovered record stays a mark whatever its value holds: its
+        // `recover:` is evaluated again, never served from bytes it lacks.
+        if recovery.is_none() && nika_runtime::resume::withholds_bytes(&output) {
             fold.withheld += 1;
             fold.plan.remove(task);
             continue;
@@ -767,7 +770,6 @@ pub fn fold_plan(events: &[Event]) -> PlanFold {
         // A decided gate's record names the content its decision bound; the
         // runtime serves that decision only while the gate binds it.
         let approval = str_field(event, fields::APPROVAL_SHOWN_HASH).map(str::to_owned);
-        let recovery = recovered::mark(event, &events[..at], &row_pages, &output);
         fold.plan.insert(
             task.to_owned(),
             PriorSuccess::new(def.to_owned(), input.to_owned(), output)

@@ -20,6 +20,8 @@ use crate::bags::ValueBags;
 use crate::expr::{self, Scope};
 use crate::record::{TaskRecord, TaskStatus, TerminalCause};
 
+use super::{PriorRecovery, PriorSuccess, ResumeContext, ResumeStamp};
+
 /// The identity of `template`, a task's `recover:`, rendered as `scope`
 /// renders it (its value authorities, `with:`, `item` and `index`) over the
 /// [`projection`] of the scope's records, `tasks` naming the workflow's
@@ -137,8 +139,43 @@ fn rebuilt(record: &TaskRecord, evaluated_again: bool) -> TaskRecord {
     read
 }
 
+/// Whether a journaled recovery stands for the task `stamp` keys this run
+/// (spec 17 §a recovered task on resume, rule 1): its definition without
+/// the value of `recover:` and its inputs both equal the journal's. A
+/// journal with no such definition hash is judged by the whole one.
+pub(crate) fn unchanged(stamp: &ResumeStamp, prior: &PriorSuccess, mark: &PriorRecovery) -> bool {
+    let definition = match &mark.def_hash_core {
+        Some(core) => stamp.def_hash_core.as_ref() == Some(core),
+        None => stamp.def_hash == prior.def_hash,
+    };
+    definition && stamp.input_hash == prior.input_hash
+}
+
+/// Whether `task`'s definition this run is the one `prior` journaled,
+/// without its inputs. A recovery whose task still holds `recover:` is
+/// judged by its definition without the value of `recover:` where the
+/// journal carries that hash; every other record by the whole definition.
+pub(crate) fn same_definition(task: &RawTask, prior: &PriorSuccess, ctx: &ResumeContext) -> bool {
+    let core = (prior.recovery.as_ref())
+        .filter(|_| holds_recover(task))
+        .and_then(|mark| mark.def_hash_core.as_deref());
+    match core {
+        Some(core) => core_definition_digest(task, ctx).is_some_and(|hash| hash == core),
+        None => super::definition_digest(task, ctx).is_some_and(|hash| hash == prior.def_hash),
+    }
+}
+
+/// `task`'s definition hash this run with the value of `recover:` left out
+/// (`def_hash_core`), without its inputs. `None` unless its `on_error` holds
+/// `recover:` and it has a definition identity this run.
+fn core_definition_digest(task: &RawTask, ctx: &ResumeContext) -> Option<String> {
+    let definition = super::definition_identity(task, ctx)?;
+    let (id, verb) = (task.id.value.clone(), task.action.verb().to_owned());
+    super::core_digest(&super::ResumeKey::new(id, verb, definition, Value::Null))
+}
+
 /// Whether `task`'s `on_error` holds `recover:`.
-fn holds_recover(task: &RawTask) -> bool {
+pub(crate) fn holds_recover(task: &RawTask) -> bool {
     (task.on_error.as_ref())
         .is_some_and(|on_error| matches!(on_error.value.action, OnErrorAction::Recover(_)))
 }

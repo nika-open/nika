@@ -18,12 +18,14 @@ use nika_schema::raw::{RawTask, RawWorkflow};
 use nika_schema::types::OnErrorAction;
 use serde_json::Value;
 
-use super::{FanItems, Finish, SettleAs, bind_outputs, runtime_error_record};
+use super::{FanItems, Finish, SettleAs, bind_outputs, on_error_applies, runtime_error_record};
 use crate::bags::ValueBags;
 use crate::errors::RuntimeError;
 use crate::expr;
 use crate::record::{TaskErrorRecord, TaskRecord};
-use crate::resume::{PriorRecovery, PriorSuccess, ResumeContext, ResumePlan, ResumeStamp};
+use crate::resume::{
+    PriorRecovery, PriorSuccess, ResumeContext, ResumePlan, ResumeStamp, recovery_unchanged,
+};
 
 /// A recovered task evaluated again on resume: what it settles with, and
 /// what the journal recorded of the recovery it repeats.
@@ -68,29 +70,40 @@ pub(crate) struct Recorded {
 /// settled task (no mark, an `on_error` that no longer holds `recover:`) or
 /// lets it run (anything else changed, no stamp this run, or a fan-out
 /// whose journal does not hold the rows it does not evaluate).
+///
+/// Under a declared compatibility (`crossed`) whose key recipe differs from
+/// the one the record was hashed with, the hashes are not compared (spec 17
+/// rule 6): where the task's `on_error` still recovers the recorded code,
+/// its `recover:` is evaluated again; otherwise it settles `failure` with
+/// the recorded error. Its action never runs again.
 pub(super) fn recovered_finish(
     (task, wf): (&RawTask, &RawWorkflow),
-    plan: &ResumePlan,
+    (plan, declared): (&ResumePlan, bool),
     stamp: Option<&ResumeStamp>,
-    (records, bags, with_ns): (
+    reads: (
         &BTreeMap<String, TaskRecord>,
         ValueBags<'_>,
         &BTreeMap<String, Value>,
     ),
     (resume_ctx, jq_clock): (&ResumeContext, nika_cap::JqClock),
 ) -> Option<Finish> {
-    let stamp = stamp?;
     let prior = plan.get(&task.id.value)?;
     let mark = prior.recovery.as_ref()?;
     let template = recover_of(task)?;
-    if !crate::resume::recovery_unchanged(stamp, prior, mark) {
+    let crossed = declared && mark.recipe != crate::resume::KEY_VERSION;
+    let recorded = || failed(mark.recovered_from.clone(), mark, None);
+    let again = if crossed && !still_recovers(task, &mark.recovered_from) {
+        recorded()
+    } else if !crossed && !stamp.is_some_and(|stamp| recovery_unchanged(stamp, prior, mark)) {
         return None;
-    }
-    let reads = (records, bags, with_ns);
-    let again = if task.for_each.is_some() {
-        rows::evaluate((task, wf), template, reads, (prior, mark))?
-    } else {
+    } else if task.for_each.is_none() {
         evaluate(wf, template, reads, (prior, mark))
+    } else if let Some(rows) = rows::evaluate((task, wf), template, reads, (prior, mark)) {
+        rows
+    } else if crossed {
+        recorded()
+    } else {
+        return None;
     };
     Some(reevaluated_finish(
         task,
@@ -99,6 +112,11 @@ pub(super) fn recovered_finish(
         resume_ctx,
         jq_clock,
     ))
+}
+
+/// Whether `task`'s `on_error` still recovers `error`'s code.
+fn still_recovers(task: &RawTask, error: &TaskErrorRecord) -> bool {
+    (task.on_error.as_ref()).is_some_and(|on_error| on_error_applies(&on_error.value, error))
 }
 
 /// The declared `recover:` of `task`, when its `on_error` holds one.
@@ -194,13 +212,13 @@ pub(crate) fn settled_value(
 pub(crate) fn reevaluated_finish(
     task: &RawTask,
     again: Box<Reevaluated>,
-    stamp: &ResumeStamp,
+    stamp: Option<&ResumeStamp>,
     resume_ctx: &ResumeContext,
     jq_clock: nika_cap::JqClock,
 ) -> Finish {
     let mut settle = SettleAs::Reevaluated(again);
     let named = bind_outputs(task, &mut settle, jq_clock);
-    let resume = super::filter_leaky_resume(Some(stamp.clone()), &settle, resume_ctx);
+    let resume = super::filter_leaky_resume(stamp.cloned(), &settle, resume_ctx);
     Finish {
         id: task.id.value.clone(),
         settle,

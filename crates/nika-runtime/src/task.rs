@@ -491,7 +491,8 @@ where
         let skip = if self.prompt_answers.contains_key(id) {
             None
         } else {
-            let (reads, plan) = ((records, bags, boundary_with), &self.resume_plan);
+            let reads = (records, bags, boundary_with);
+            let plan = (&self.resume_plan, self.resume_compat.is_some());
             let ctx = (resume_ctx, jq_clock);
             reevaluate::recovered_finish((task, wf), plan, resume.as_ref(), reads, ctx)
                 .or_else(|| self.cache_hit_finish(task, id, resume.as_ref(), jq_clock))

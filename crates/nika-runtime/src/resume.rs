@@ -422,6 +422,11 @@ pub struct PriorRecovery {
     /// its output keeps only the length and digest of bytes
     /// ([`withholds_bytes`]): such a value is never served.
     pub output_held: bool,
+    /// The key recipe ([`KEY_VERSION`]) the hashes of the record were taken
+    /// with: the one its leg declares, `1` where it declares none. Under a
+    /// declared compatibility, a record of another recipe is judged without
+    /// its hashes (spec 17 §a recovered task on resume, rule 6).
+    pub recipe: u32,
 }
 
 impl PriorRecovery {
@@ -437,6 +442,7 @@ impl PriorRecovery {
             rows: Vec::new(),
             items: None,
             output_held: true,
+            recipe: 1,
         }
     }
 
@@ -466,6 +472,13 @@ impl PriorRecovery {
     #[must_use]
     pub fn with_output_held(mut self, held: bool) -> Self {
         self.output_held = held;
+        self
+    }
+
+    /// The key recipe the record's hashes were taken with.
+    #[must_use]
+    pub fn with_recipe(mut self, recipe: u32) -> Self {
+        self.recipe = recipe;
         self
     }
 }

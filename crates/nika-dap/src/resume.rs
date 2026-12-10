@@ -725,7 +725,7 @@ pub struct PlanFold {
 /// `for_each` rows read from its `items` or the pages its leg journaled
 /// before it; it is planned whatever its recovered value holds, and its mark
 /// says whether the record holds that value (a record that journals no
-/// `output` holds none). A fan-out row a recovery did not give is an action
+/// `output` holds none) and the key recipe its leg declares. A fan-out row a recovery did not give is an action
 /// output: where the record does not hold it whole, the task leaves the plan
 /// and runs. A recovery a pause left waiting is planned from its row of that
 /// frame's `parked` array, as a mark that holds no value. The F-P4 paused
@@ -741,11 +741,16 @@ pub fn fold_plan(events: &[Event]) -> PlanFold {
         standing_asked: Vec::new(),
     };
     let mut pages = recovered::ItemPages::default();
+    // The key recipe of the leg a record was written in.
+    let mut recipe = 1;
     for (at, event) in events.iter().enumerate() {
         let row_pages = pages.read(event);
+        if event.kind == EventKind::WorkflowStarted {
+            recipe = recovered::recipe(event);
+        }
         // A recovery a pause left waiting is planned from its `parked` row.
         if event.kind == EventKind::WorkflowPaused {
-            fold.plan.extend(recovered::parked(event));
+            fold.plan.extend(recovered::parked(event, recipe));
             continue;
         }
         if !matches!(
@@ -792,7 +797,7 @@ pub fn fold_plan(events: &[Event]) -> PlanFold {
             task.to_owned(),
             PriorSuccess::new(def.to_owned(), input.to_owned(), output)
                 .with_approval_shown_hash(approval)
-                .with_recovery(recovery),
+                .with_recovery(recovery.map(|mark| mark.with_recipe(recipe))),
         );
     }
     // Every plan a journal yields obeys spec 10 (k): a gate a record decided asks again.

@@ -392,3 +392,34 @@ fn a_parked_row_plans_a_mark_that_holds_no_value() {
     let mark = fold.plan["risky"].recovery.clone().expect("a mark");
     assert!(mark.output_held, "the completion holds its value");
 }
+
+/// Each mark carries the key recipe its leg's boot frame declares, `1` where
+/// it declares none, a parked row's as well.
+#[test]
+fn a_mark_carries_the_recipe_of_its_leg() {
+    let value = json!("v");
+    let declaring = |recipe: i64| {
+        bare(EventKind::WorkflowStarted).with_field(int(fields::RESUME_KEY_VERSION, recipe))
+    };
+    let rows = json!([{
+        "task": "parked",
+        "code": "NIKA-EXEC-001",
+        "message": "boom",
+        "transient": false,
+        "def_hash": "d".repeat(64),
+        "input_hash": "i".repeat(64),
+    }])
+    .to_string();
+    let events = [
+        bare(EventKind::WorkflowStarted),
+        settled("old", &value, Some(&recovered(&value, 1)), Vec::new()),
+        declaring(2),
+        settled("new", &value, Some(&recovered(&value, 1)), Vec::new()),
+        bare(EventKind::WorkflowPaused).with_field(text(fields::PARKED, &rows)),
+    ];
+    let plan = fold_plan(&events).plan;
+    let recipe = |task: &str| plan[task].recovery.as_ref().map(|mark| mark.recipe);
+    assert_eq!(recipe("old"), Some(1), "a leg that declares none");
+    assert_eq!(recipe("new"), Some(2));
+    assert_eq!(recipe("parked"), Some(2));
+}

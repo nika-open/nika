@@ -186,18 +186,30 @@ fn earlier_engine_code<'e>(before: &'e [Event], task: &str) -> Option<&'e str> {
 /// that holds no value, with the error and attempts its row states and its
 /// three hashes. A row without both hashes, or that does not read back,
 /// plans nothing: that task runs.
-pub(super) fn parked(event: &Event) -> Vec<(String, PriorSuccess)> {
+pub(super) fn parked(event: &Event, recipe: u32) -> Vec<(String, PriorSuccess)> {
     let Some(text) = str_field(event, fields::PARKED) else {
         return Vec::new();
     };
     let Ok(Value::Array(rows)) = serde_json::from_str::<Value>(text) else {
         return Vec::new();
     };
-    rows.iter().filter_map(parked_row).collect()
+    (rows.iter())
+        .filter_map(|row| parked_row(row, recipe))
+        .collect()
 }
 
-/// One `parked` row read back as the task's planned mark.
-fn parked_row(row: &Value) -> Option<(String, PriorSuccess)> {
+/// The key recipe the `workflow_started` frame `event` declares for its
+/// leg's hashes (`resume_key_version`): `1` where it declares none or one
+/// that does not read as a version.
+pub(super) fn recipe(event: &Event) -> u32 {
+    int_field(event, fields::RESUME_KEY_VERSION)
+        .and_then(|version| u32::try_from(version).ok())
+        .unwrap_or(1)
+}
+
+/// One `parked` row read back as the task's planned mark, its hashes taken
+/// with `recipe`.
+fn parked_row(row: &Value, recipe: u32) -> Option<(String, PriorSuccess)> {
     let text = |key: &str| row.get(key).and_then(Value::as_str);
     let task = text("task")?;
     let (def, input) = (text(fields::DEF_HASH)?, text(fields::INPUT_HASH)?);
@@ -206,7 +218,8 @@ fn parked_row(row: &Value) -> Option<(String, PriorSuccess)> {
         .unwrap_or(1);
     let mark = PriorRecovery::new(error_record(row)?, attempts)
         .with_def_hash_core(text(fields::DEF_HASH_CORE).map(str::to_owned))
-        .with_output_held(false);
+        .with_output_held(false)
+        .with_recipe(recipe);
     let prior = PriorSuccess::new(def.to_owned(), input.to_owned(), Value::Null);
     Some((task.to_owned(), prior.with_recovery(Some(mark))))
 }

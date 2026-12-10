@@ -19,7 +19,7 @@ use nika_kernel_mock::{
 use nika_providers::{ProviderRegistry, ProvidersConfig};
 use nika_runtime::{RunOutcome, Runtime, RuntimeConfig, TaskStatus, TerminalCause, VecSink};
 use nika_types::id::{EventId, ExecutionId};
-use nika_types::resource::Value as FieldValue;
+use nika_types::resource::{KeyValue, Value as FieldValue};
 use nika_types::timestamp::Timestamp;
 use nika_verb_agent::AgentVerb;
 use nika_verb_exec::ExecVerb;
@@ -142,6 +142,19 @@ async fn leg(
     prior: Option<&[Event]>,
     answers: &[&str],
 ) -> Leg {
+    leg_with(source, shell, prompts, number, prior, answers, None).await
+}
+
+/// [`leg`] under the compatibility `compat` declares, when it declares one.
+async fn leg_with(
+    source: &str,
+    shell: MockShell,
+    prompts: Vec<ToolResult>,
+    number: u128,
+    prior: Option<&[Event]>,
+    answers: &[&str],
+    compat: Option<&str>,
+) -> Leg {
     let wf = nika_schema::parse(
         source,
         nika_schema::FileId::new(0),
@@ -177,7 +190,8 @@ async fn leg(
             .with_resume_plan(fold.plan)
             .with_paused_approval(fold.paused)
             .with_prompt_answers(answers)
-            .with_resumed_from(nika_dap::resume::trace_run_id(prior));
+            .with_resumed_from(nika_dap::resume::trace_run_id(prior))
+            .with_resume_compat(compat.map(str::to_owned));
     }
     let mut stamp = LegStamper {
         inner: DeterministicStamper::new(),
@@ -1031,4 +1045,89 @@ tasks:
     assert!(third.outcome.ok);
     assert_eq!((third.ran("boom"), third.ran("count")), (0, 1));
     assert!(reevaluated(third.frame(EventKind::TaskRecovered, "risky")));
+}
+
+/// Under a declared compatibility whose key recipe differs from the
+/// journal's, a recovered task is judged without its hashes: where its
+/// `on_error` still recovers the recorded code, its `recover:` is evaluated
+/// again; otherwise it settles `failure` with the recorded error. Its action
+/// never runs again. Without a declared compatibility, or with a journal of
+/// this engine's recipe, the hashes decide as before.
+#[tokio::test]
+async fn a_declared_compatibility_judges_a_recovery_without_its_hashes() {
+    const WORKFLOW: &str = r#"
+nika: recovered-compat
+permits: { exec: true }
+tasks:
+  risky:
+    exec: { command: ["boom"] }
+    on_error: { recover: "fallback", on_codes: ["NIKA-EXEC-001"] }
+"#;
+    let shell = MockShell::new().enqueue_fail(1, "boom");
+    let first = leg(WORKFLOW, shell, Vec::new(), 1, None, &[]).await;
+    let recorded = first.outcome.records["risky"].recovered_from.clone();
+    assert_eq!(
+        recorded.as_ref().map(|error| error.code.as_str()),
+        Some("NIKA-EXEC-001")
+    );
+    let mut forged = first.events.clone();
+    let boot = (forged.iter_mut())
+        .find(|event| event.kind == EventKind::WorkflowStarted)
+        .expect("the boot frame");
+    boot.fields
+        .push(KeyValue::new("resume_key_version", FieldValue::Int(2)));
+    let mark = nika_dap::resume::fold_plan(&forged).plan["risky"]
+        .recovery
+        .clone()
+        .expect("a mark");
+    assert_eq!(mark.recipe, 2, "the forged recipe");
+
+    let declared = Some("0.0.0");
+    let edited = WORKFLOW.replace(r#"["boom"]"#, r#"["boom", "again"]"#);
+    let narrowed = WORKFLOW.replace(r#"["NIKA-EXEC-001"]"#, r#"["NIKA-OTHER-001"]"#);
+    assert!(edited != WORKFLOW && narrowed != WORKFLOW);
+
+    let again = leg_with(
+        &edited,
+        MockShell::new(),
+        Vec::new(),
+        2,
+        Some(&forged),
+        &[],
+        declared,
+    )
+    .await;
+    assert!(again.outcome.ok);
+    assert_eq!(again.ran("boom"), 0, "its action never runs again");
+    assert!(reevaluated(again.frame(EventKind::TaskRecovered, "risky")));
+    assert_eq!(again.outcome.records["risky"].output, json!("fallback"));
+
+    let refused = leg_with(
+        &narrowed,
+        MockShell::new(),
+        Vec::new(),
+        2,
+        Some(&forged),
+        &[],
+        declared,
+    )
+    .await;
+    assert!(!refused.outcome.ok);
+    assert_eq!(refused.ran("boom"), 0, "its action never runs again");
+    let risky = &refused.outcome.records["risky"];
+    assert_eq!(risky.status, TaskStatus::Failure);
+    assert_eq!(risky.error, recorded, "the recorded error");
+    assert!(refused.frames(EventKind::TaskStarted, "risky").is_empty());
+    let failed = refused.frame(EventKind::TaskFailed, "risky");
+    assert!(failed.fields.iter().all(|field| field.key != "cost_usd"));
+
+    for (journal, compat) in [(&forged[..], None), (&first.events[..], declared)] {
+        let shell = MockShell::new().enqueue_ok("ran\n");
+        let judged = leg_with(&edited, shell, Vec::new(), 2, Some(journal), &[], compat).await;
+        assert_eq!(
+            judged.ran("boom"),
+            1,
+            "the hashes decide: the edited task runs"
+        );
+    }
 }

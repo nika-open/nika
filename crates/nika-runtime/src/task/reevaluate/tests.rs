@@ -45,19 +45,19 @@ fn unchanged_compares_the_core_or_else_the_whole_definition() {
     let marked = mark(None).with_def_hash_core(Some(core.clone()));
     let journaled = prior(json!("v"), marked.clone());
     assert!(crate::resume::recovery_unchanged(
-        &stamp(Some(&core)),
+        &stamp(Some(core.as_str())),
         &journaled,
         &marked
     ));
 
     // `recover:` edited: the whole definition hash moved, the core did not.
-    let mut edited = stamp(Some(&core));
+    let mut edited = stamp(Some(core.as_str()));
     edited.def_hash = "e".repeat(64);
     assert!(crate::resume::recovery_unchanged(
         &edited, &journaled, &marked
     ));
 
-    let other_core = stamp(Some(&"x".repeat(64)));
+    let other_core = stamp(Some("x".repeat(64).as_str()));
     assert!(!crate::resume::recovery_unchanged(
         &other_core,
         &journaled,
@@ -68,7 +68,7 @@ fn unchanged_compares_the_core_or_else_the_whole_definition() {
         !crate::resume::recovery_unchanged(&no_core, &journaled, &marked),
         "a task whose `recover:` is gone is changed"
     );
-    let mut input = stamp(Some(&core));
+    let mut input = stamp(Some(core.as_str()));
     input.input_hash = "j".repeat(64);
     assert!(!crate::resume::recovery_unchanged(
         &input, &journaled, &marked
@@ -78,7 +78,7 @@ fn unchanged_compares_the_core_or_else_the_whole_definition() {
     let old = mark(None);
     let journaled = prior(json!("v"), old.clone());
     assert!(crate::resume::recovery_unchanged(
-        &stamp(Some(&core)),
+        &stamp(Some(core.as_str())),
         &journaled,
         &old
     ));
@@ -175,7 +175,7 @@ fn ran(value: Value, recovered: bool, fan: bool) -> SettleAs {
 fn a_recovered_value_that_carries_a_secret_keeps_the_hashes_and_the_mark() {
     let ctx = context("s3cr3t-value");
     let leaking = json!("token s3cr3t-value");
-    let stamped = Some(stamp(Some(&"c".repeat(64))));
+    let stamped = Some(stamp(Some("c".repeat(64).as_str())));
 
     let kept = super::super::filter_leaky_resume(
         stamped.clone(),

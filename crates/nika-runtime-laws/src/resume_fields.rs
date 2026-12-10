@@ -32,6 +32,10 @@ pub mod fields {
     /// On a `workflow_paused` frame: the recoveries the pause left waiting,
     /// one row per task, as ONE compact JSON text.
     pub const PARKED: &str = "parked";
+    /// On a `workflow_started` frame: the key recipe version the leg's
+    /// resume hashes are taken with. A leg that carries none took them with
+    /// recipe 1.
+    pub const RESUME_KEY_VERSION: &str = "resume_key_version";
     /// On a `nika:prompt` gate's terminal record: the hash of the content
     /// its decision bound (the approval content hash, blake3 hex). A resume
     /// serves the journaled decision only while the gate binds that content.

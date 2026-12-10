@@ -173,15 +173,7 @@ pub fn render(
         "no task proven dead · status literals in vocabulary",
         gate_rows(report),
     );
-    writes_rung(&mut out, report, t);
-    exec_rung(&mut out, report, t);
-    crate::check_laws::retry_rung(&mut out, report, t);
-    crate::check_laws::order_rung(&mut out, report, t);
-    permits(&mut out, report, wf, t);
-    trifecta_rung(&mut out, report, wf, t);
-    consent_rung(&mut out, report, t);
-    crate::check_laws::lift_rung(&mut out, report, wf, t);
-    crate::check_journey::journey_rung(&mut out, report, t);
+    security_rungs(&mut out, report, wf, t);
     run_rung(&mut out, report, wf, t);
     hints_and_verdict(
         &mut out,
@@ -195,6 +187,20 @@ pub fn render(
     );
     paint_dag_if_interactive(&mut out, wf, report, t);
     out
+}
+
+/// The security rungs, in the order the report reads them: what the run writes and launches,
+/// the named laws, the boundary, the trifecta, consent, the lift and the journey.
+fn security_rungs(out: &mut String, report: &CheckReport, wf: &RawWorkflow, t: Theme) {
+    writes_rung(out, report, t);
+    exec_rung(out, report, t);
+    crate::check_laws::retry_rung(out, report, t);
+    crate::check_laws::order_rung(out, report, t);
+    permits(out, report, wf, t);
+    trifecta_rung(out, report, wf, t);
+    consent_rung(out, report, t);
+    crate::check_laws::lift_rung(out, report, wf, t);
+    crate::check_journey::journey_rung(out, report, t);
 }
 
 /// The MAP beside the verdict — the same themed wire art `graph

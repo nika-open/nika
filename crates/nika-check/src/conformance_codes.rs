@@ -102,6 +102,12 @@ pub(crate) fn of(report: &CheckReport) -> Vec<SpecCode> {
             .iter()
             .map(|_| SpecCode::new("SEC", 12, SpecCategory::SecurityError)),
     );
+    extend_composition_codes(report, &mut codes);
+    codes
+}
+
+/// The codes of what a workflow composes: its child calls and its project files.
+fn extend_composition_codes(report: &CheckReport, codes: &mut Vec<SpecCode>) {
     // Composition lane (spec 14): COMP-002 is the security law
     // (child boundary ⊄ parent); 001/003/004 are validation.
     codes.extend(report.composition.iter().map(|f| match f.code {
@@ -113,7 +119,6 @@ pub(crate) fn of(report: &CheckReport) -> Vec<SpecCode> {
     // Project files (spec 02 §Project files): each finding carries its
     // own code · a compose step's, or the law a child's file breaks.
     codes.extend(report.project_files.iter().filter_map(|f| f.spec));
-    codes
 }
 
 /// The named laws that judge one body in their own right — the

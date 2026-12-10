@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
+
+//! The recovered mark the fold reads: a `success`/`recovered` record gives
+//! the error it repaired, its attempts, its two digests and, for a fan-out,
+//! its recovered rows, inline or paged. A record an earlier engine wrote
+//! without `outcome` is marked from the `task_recovered` frame just before
+//! it, with the code alone. A recovered value the record withholds still
+//! leaves the plan, and its mark says it is not held.
+
+#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+
+use nika_runtime::TaskErrorRecord;
+use nika_runtime::resume::PriorRecovery;
+use nika_types::id::EventId;
+use nika_types::resource::KeyValue;
+use nika_types::timestamp::Timestamp;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::*;
+
+fn text(key: &str, value: &str) -> KeyValue {
+    KeyValue::new(key, FieldValue::String(value.to_owned()))
+}
+
+fn int(key: &str, value: i64) -> KeyValue {
+    KeyValue::new(key, FieldValue::Int(value))
+}
+
+/// A frame of `kind` that names no task.
+fn bare(kind: EventKind) -> Event {
+    Event::new(EventId::new(Uuid::nil()), Timestamp::from_unix_ms(0), kind)
+}
+
+/// A frame of `kind` for `task`, with `extra` after its `task` field.
+fn frame(kind: EventKind, task: &str, extra: Vec<KeyValue>) -> Event {
+    let named = bare(kind).with_field(text("task", task));
+    extra.into_iter().fold(named, Event::with_field)
+}
+
+/// A `task_completed` of `task` with its resume identity and `output`, its
+/// `outcome` when there is one, and `extra`.
+fn settled(task: &str, output: &Value, outcome: Option<&Value>, extra: Vec<KeyValue>) -> Event {
+    let mut kept = vec![
+        text(fields::DEF_HASH, &"d".repeat(64)),
+        text(fields::INPUT_HASH, &"i".repeat(64)),
+        text(fields::OUTPUT, &output.to_string()),
+    ];
+    if let Some(outcome) = outcome {
+        kept.push(text("outcome", &outcome.to_string()));
+    }
+    kept.extend(extra);
+    frame(EventKind::TaskCompleted, task, kept)
+}
+
+fn boom() -> TaskErrorRecord {
+    TaskErrorRecord::new("NIKA-EXEC-001", "boom", false)
+}
+
+/// The outcome of a success with `value` that `boom` was recovered from.
+fn recovered(value: &Value, attempts: u32) -> Value {
+    json!({
+        "class": "success",
+        "cause": "recovered",
+        "payload": {"attempts": attempts, "recovered_from": boom().to_value(), "value": value},
+    })
+}
+
+fn normal(value: &Value) -> Value {
+    json!({"class": "success", "cause": "normal", "payload": {"attempts": 1, "value": value}})
+}
+
+/// One `items` row of a fan-out.
+fn row(index: usize, status: &str) -> Value {
+    json!({"index": index, "item": format!("i{index}"), "status": status})
+}
+
+#[test]
+fn fold_marks_a_recovered_success_and_its_rows() {
+    let (core, identity) = ("c".repeat(64), "e".repeat(64));
+    let items = json!([row(0, "ok"), row(1, "recovered"), row(2, "recovered")]).to_string();
+    let (value, fan) = (json!("v"), json!(["i0", null, null]));
+    let digests = vec![
+        text(fields::DEF_HASH_CORE, &core),
+        text(fields::RECOVER_IDENTITY, &identity),
+    ];
+    let events = [
+        settled("plain", &value, Some(&normal(&value)), Vec::new()),
+        settled("risky", &value, Some(&recovered(&value, 2)), digests),
+        settled(
+            "fan",
+            &fan,
+            Some(&recovered(&fan, 1)),
+            vec![text("items", &items)],
+        ),
+    ];
+    let plan = fold_plan(&events).plan;
+    assert_eq!(plan["plain"].recovery, None, "a plain success has no mark");
+    let risky = plan["risky"].recovery.clone().expect("a mark");
+    assert_eq!(
+        risky,
+        PriorRecovery::new(boom(), 2)
+            .with_def_hash_core(Some(core))
+            .with_recover_identity(Some(identity))
+    );
+    assert!(risky.output_held && risky.rows.is_empty() && risky.items.is_none());
+    let fan = plan["fan"].recovery.clone().expect("a mark");
+    assert_eq!(fan.rows, vec![1, 2], "the rows named recovered");
+    assert_eq!(fan.items.as_deref(), Some(items.as_str()));
+    assert_eq!(
+        (fan.def_hash_core, fan.recover_identity),
+        (None, None),
+        "a record that carries no digest yields none"
+    );
+}
+
+#[test]
+fn fold_reads_the_rows_of_paged_items() {
+    let first = json!([row(0, "recovered")]).to_string();
+    let second = json!([row(1, "ok"), row(2, "recovered")]).to_string();
+    let fan = json!([null, "i1", null]);
+    let events = [
+        frame(EventKind::TaskStarted, "fan", Vec::new()),
+        frame(
+            EventKind::TaskRecovered,
+            "fan",
+            vec![text("code", "NIKA-EXEC-001")],
+        ),
+        frame(
+            EventKind::TaskItems,
+            "fan",
+            vec![int("page", 1), text("items", &second)],
+        ),
+        frame(
+            EventKind::TaskItems,
+            "fan",
+            vec![int("page", 0), text("items", &first)],
+        ),
+        settled(
+            "fan",
+            &fan,
+            Some(&recovered(&fan, 1)),
+            vec![int("items_pages", 2)],
+        ),
+    ];
+    let mark = fold_plan(&events).plan["fan"]
+        .recovery
+        .clone()
+        .expect("a mark");
+    assert_eq!(mark.rows, vec![0, 2]);
+    let rows: Value = serde_json::from_str(mark.items.as_deref().expect("rows")).expect("JSON");
+    assert_eq!(
+        rows,
+        json!([row(0, "recovered"), row(1, "ok"), row(2, "recovered")]),
+        "the pages in page order, whatever the order they were read in"
+    );
+
+    // A missing page leaves the rows unread; the task is still marked.
+    let short = [
+        events[0].clone(),
+        events[1].clone(),
+        events[3].clone(),
+        events[4].clone(),
+    ];
+    let mark = fold_plan(&short).plan["fan"]
+        .recovery
+        .clone()
+        .expect("a mark");
+    assert_eq!((mark.rows, mark.items), (Vec::new(), None));
+
+    // Pages an earlier leg journaled are forgotten at the next leg.
+    let later = [
+        events[2].clone(),
+        events[3].clone(),
+        bare(EventKind::WorkflowStarted),
+        events[4].clone(),
+    ];
+    let mark = fold_plan(&later).plan["fan"]
+        .recovery
+        .clone()
+        .expect("a mark");
+    assert_eq!(mark.items, None);
+}
+
+#[test]
+fn fold_marks_an_old_journal_without_outcome() {
+    let value = json!("v");
+    let old = |task: &str| settled(task, &value, None, Vec::new());
+    let recovered_frame =
+        |task: &str, code: &str| frame(EventKind::TaskRecovered, task, vec![text("code", code)]);
+    let events = [
+        bare(EventKind::WorkflowStarted),
+        frame(EventKind::TaskStarted, "risky", Vec::new()),
+        recovered_frame("risky", "NIKA-EXEC-001"),
+        frame(EventKind::TaskStarted, "other", Vec::new()),
+        old("risky"),
+        frame(EventKind::TaskStarted, "plain", Vec::new()),
+        recovered_frame("other", "NIKA-EXEC-002"),
+        old("plain"),
+    ];
+    let plan = fold_plan(&events).plan;
+    assert_eq!(
+        plan["risky"].recovery,
+        Some(PriorRecovery::new(
+            TaskErrorRecord::new("NIKA-EXEC-001", "", false),
+            1
+        )),
+        "the code alone, past another task's frame"
+    );
+    assert_eq!(
+        plan["plain"].recovery, None,
+        "another task's recovery marks nothing"
+    );
+
+    // A recovery of an earlier leg, or of an earlier occurrence, marks nothing.
+    let later = [
+        recovered_frame("risky", "NIKA-EXEC-001"),
+        bare(EventKind::WorkflowStarted),
+        old("risky"),
+        recovered_frame("again", "NIKA-EXEC-001"),
+        frame(EventKind::TaskStarted, "again", Vec::new()),
+        old("again"),
+    ];
+    let plan = fold_plan(&later).plan;
+    assert_eq!(plan["risky"].recovery, None);
+    assert_eq!(plan["again"].recovery, None);
+}
+
+#[test]
+fn a_withheld_recovered_value_leaves_the_plan_and_its_mark_says_so() {
+    let withheld = json!({
+        "bytes_base64": null,
+        "bytes_withheld": {"len": 4, "sha256": "0".repeat(64)},
+        "len": 4,
+    });
+    let event = settled(
+        "read",
+        &withheld,
+        Some(&recovered(&withheld, 1)),
+        Vec::new(),
+    );
+    let fold = fold_plan(std::slice::from_ref(&event));
+    assert!(fold.plan.is_empty(), "never served");
+    assert_eq!(fold.withheld, 1);
+    let mark = super::recovered::mark(&event, &[], &[], &withheld).expect("a mark");
+    assert!(
+        !mark.output_held,
+        "the record keeps only a length and a digest"
+    );
+    let held = super::recovered::mark(&event, &[], &[], &json!("v")).expect("a mark");
+    assert!(held.output_held);
+}

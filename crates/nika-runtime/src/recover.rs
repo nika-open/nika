@@ -187,7 +187,7 @@ pub(crate) fn classify_await(template: &Value, scope: &Scope<'_>) -> Option<BTre
 
 /// String leaves of a recover template, in the order the render visits
 /// them (values only — object keys are never rendered).
-fn string_leaves<'v>(value: &'v Value, out: &mut Vec<&'v str>) {
+pub(crate) fn string_leaves<'v>(value: &'v Value, out: &mut Vec<&'v str>) {
     match value {
         Value::String(s) => out.push(s),
         Value::Array(items) => items.iter().for_each(|v| string_leaves(v, out)),

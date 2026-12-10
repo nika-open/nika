@@ -576,7 +576,8 @@ where
     /// success (both hashes · §1). The hit settles as a rehydrated
     /// success (`task_cache_hit` at the pens — VISIBLE, never silent);
     /// its `output:` bindings re-evaluate over the rehydrated value
-    /// (pure jq · same programs, same input · spec 04).
+    /// (pure jq · same programs, same input · spec 04). A recovered record
+    /// whose value the journal withholds is never a hit (spec 17).
     fn cache_hit_finish(
         &self,
         task: &RawTask,
@@ -587,6 +588,14 @@ where
         let stamp = resume?;
         let prior = self.resume_plan.get(id)?;
         if prior.def_hash != stamp.def_hash || prior.input_hash != stamp.input_hash {
+            return None;
+        }
+        // A recovered value the journal holds only by its length and digest is never served.
+        if prior
+            .recovery
+            .as_ref()
+            .is_some_and(|mark| !mark.output_held)
+        {
             return None;
         }
         let mut settle = SettleAs::CacheHit {

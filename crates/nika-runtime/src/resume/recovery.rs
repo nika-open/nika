@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use nika_schema::Spanned;
 use nika_schema::raw::RawTask;
 use nika_schema::types::OnErrorAction;
+use nika_tmpl::expression::{NamespaceRef, expr_refs, scan_templates};
 use serde_json::{Value, json};
 
 use crate::ValueBound;
@@ -30,7 +31,7 @@ pub(crate) fn recover_identity(
     scope: &Scope<'_>,
     tasks: &[Spanned<RawTask>],
 ) -> Option<String> {
-    let records = projection(scope.records(), tasks);
+    let records = projection(scope.records(), tasks, read_ids(template).as_ref());
     // A room's bound holds this render too, counted apart from the run's own.
     let bound = scope
         .value_bound()
@@ -64,8 +65,32 @@ pub(crate) fn fan_out_identity(rows: &[(usize, Option<String>)]) -> Option<Strin
     super::jcs_blake3(&Value::Array(pairs))
 }
 
-/// The records a recovery's identity reads, each as a resume rebuilds it,
-/// whichever leg it settled in:
+/// The ids of the tasks `template` reads (`tasks.<id>`), or `None` when it
+/// may read any of them: a bare `tasks`, an id computed at the render, a
+/// text that does not scan.
+fn read_ids(template: &Value) -> Option<BTreeSet<String>> {
+    let mut leaves = Vec::new();
+    crate::recover::string_leaves(template, &mut leaves);
+    let mut ids = BTreeSet::new();
+    for leaf in leaves {
+        for island in scan_templates(leaf).ok()? {
+            for reference in expr_refs(&island.expr) {
+                match reference {
+                    NamespaceRef::Tasks { id, .. } if id.is_empty() => return None,
+                    NamespaceRef::Tasks { id, .. } => {
+                        ids.insert(id);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    Some(ids)
+}
+
+/// The records a recovery's identity reads (those of `reads` when it names
+/// them, every one otherwise), each as a resume rebuilds it, whichever leg
+/// it settled in:
 /// - a success recovered by `recover:` is evaluated again by a resume: it
 ///   reads `success`/`recovered`, its `recovered_from` as its error;
 /// - any other success is served by a resume: it reads as the record a
@@ -77,6 +102,7 @@ pub(crate) fn fan_out_identity(rows: &[(usize, Option<String>)]) -> Option<Strin
 fn projection(
     records: &BTreeMap<String, TaskRecord>,
     tasks: &[Spanned<RawTask>],
+    reads: Option<&BTreeSet<String>>,
 ) -> BTreeMap<String, TaskRecord> {
     let evaluated_again: BTreeSet<&str> = (tasks.iter())
         .map(|task| &task.value)
@@ -84,6 +110,7 @@ fn projection(
         .map(|task| task.id.value.as_str())
         .collect();
     (records.iter())
+        .filter(|(id, _)| reads.is_none_or(|ids| ids.contains(id.as_str())))
         .map(|(id, record)| {
             let again = evaluated_again.contains(id.as_str());
             (id.clone(), rebuilt(record, again))

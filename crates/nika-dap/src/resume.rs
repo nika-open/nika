@@ -28,6 +28,7 @@ use nika_schema::raw::RawWorkflow;
 use nika_types::resource::Value as FieldValue;
 
 mod inputs;
+mod recovered;
 mod source;
 pub use inputs::{InputsVerdict, judge_inputs, trace_input_origins};
 pub use source::{SourceVerdict, judge_source, source_drifted, trace_run_id, trace_workflow};
@@ -719,8 +720,10 @@ pub struct PlanFold {
 /// record that withholds opaque bytes
 /// ([`nika_runtime::resume::withholds_bytes`]) is counted and never
 /// planned, and it takes an earlier record of its task out of the plan:
-/// the last record decides. The F-P4 paused ticket folds with the same
-/// last-wins law.
+/// the last record decides. A record that settled `success`/`recovered`
+/// carries its recovered mark (spec 17 §a recovered task on resume), its
+/// `for_each` rows read from its `items` or the pages its leg journaled
+/// before it. The F-P4 paused ticket folds with the same last-wins law.
 #[must_use]
 pub fn fold_plan(events: &[Event]) -> PlanFold {
     let mut fold = PlanFold {
@@ -731,7 +734,9 @@ pub fn fold_plan(events: &[Event]) -> PlanFold {
         paused: fold_paused_approval(events),
         standing_asked: Vec::new(),
     };
-    for event in events {
+    let mut pages = recovered::ItemPages::default();
+    for (at, event) in events.iter().enumerate() {
+        let row_pages = pages.read(event);
         if !matches!(
             event.kind,
             EventKind::TaskCompleted | EventKind::TaskCacheHit
@@ -762,10 +767,12 @@ pub fn fold_plan(events: &[Event]) -> PlanFold {
         // A decided gate's record names the content its decision bound; the
         // runtime serves that decision only while the gate binds it.
         let approval = str_field(event, fields::APPROVAL_SHOWN_HASH).map(str::to_owned);
+        let recovery = recovered::mark(event, &events[..at], &row_pages, &output);
         fold.plan.insert(
             task.to_owned(),
             PriorSuccess::new(def.to_owned(), input.to_owned(), output)
-                .with_approval_shown_hash(approval),
+                .with_approval_shown_hash(approval)
+                .with_recovery(recovery),
         );
     }
     // Every plan a journal yields obeys spec 10 (k): a gate a record decided asks again.
@@ -908,6 +915,8 @@ fn int_field(event: &Event, key: &str) -> Option<i64> {
     })
 }
 
+#[cfg(test)]
+mod recovered_tests;
 #[cfg(test)]
 mod withheld_tests;
 

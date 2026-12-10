@@ -53,7 +53,7 @@ use nika_schema::types::{OnErrorAction, WhenGate};
 use serde_json::{Value, json};
 
 use crate::expr::{self, Scope};
-use crate::record::TaskRecord;
+use crate::record::{TaskErrorRecord, TaskRecord};
 
 /// The key-recipe version — bumped when the payload shape changes, so a
 /// trace stamped by an older recipe simply never matches (re-runs ·
@@ -344,6 +344,9 @@ pub struct PriorSuccess {
     /// decision bound (`approval_shown_hash`). `None` when the record
     /// carries none (an earlier engine): the decision is then never served.
     pub approval_shown_hash: Option<String>,
+    /// The recovered mark, when the record settled `success`/`recovered`
+    /// (spec 17 §a recovered task on resume). `None` for any other success.
+    pub recovery: Option<PriorRecovery>,
 }
 
 impl PriorSuccess {
@@ -355,6 +358,7 @@ impl PriorSuccess {
             input_hash,
             output,
             approval_shown_hash: None,
+            recovery: None,
         }
     }
 
@@ -363,6 +367,92 @@ impl PriorSuccess {
     #[must_use]
     pub fn with_approval_shown_hash(mut self, hash: Option<String>) -> Self {
         self.approval_shown_hash = hash;
+        self
+    }
+
+    /// The recovered mark the fold read from the record.
+    #[must_use]
+    pub fn with_recovery(mut self, recovery: Option<PriorRecovery>) -> Self {
+        self.recovery = recovery;
+        self
+    }
+}
+
+/// What a journaled `success`/`recovered` record says of its recovery
+/// (spec 17 §a recovered task on resume): the error it repaired, the
+/// attempts it counted, the two digests that judge it again and, for a
+/// `for_each` task, its recovered rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PriorRecovery {
+    /// The error the recovery repaired, as the record's outcome journaled
+    /// it (`recovered_from`). A record with no outcome (an earlier engine)
+    /// gives its code alone, from the `task_recovered` frame before it.
+    pub recovered_from: TaskErrorRecord,
+    /// The attempts the record counted, the settling one included (`1`
+    /// where the record states none).
+    pub attempts: u32,
+    /// The journaled definition hash without the value of `recover:`
+    /// ([`fields::DEF_HASH_CORE`]); `None` where the record carries none.
+    pub def_hash_core: Option<String>,
+    /// The journaled identity of the recovery's value
+    /// ([`fields::RECOVER_IDENTITY`]); `None` where the record carries none.
+    pub recover_identity: Option<String>,
+    /// The indices of the rows a `for_each` task's record names
+    /// `recovered`, in order. Empty off a fan-out.
+    pub rows: Vec<usize>,
+    /// The `items` rows a `for_each` task's record journaled, as one compact
+    /// JSON array text. `None` off a fan-out, and where the rows do not read
+    /// back whole.
+    pub items: Option<String>,
+    /// Whether the record holds the recovered value itself. `false` when
+    /// its output keeps only the length and digest of bytes
+    /// ([`withholds_bytes`]): such a value is never served.
+    pub output_held: bool,
+}
+
+impl PriorRecovery {
+    /// Construct (INV-019): a mark with no digest and no row, whose record
+    /// holds its value.
+    #[must_use]
+    pub fn new(recovered_from: TaskErrorRecord, attempts: u32) -> Self {
+        Self {
+            recovered_from,
+            attempts,
+            def_hash_core: None,
+            recover_identity: None,
+            rows: Vec::new(),
+            items: None,
+            output_held: true,
+        }
+    }
+
+    /// The definition hash without the value of `recover:` the record carries.
+    #[must_use]
+    pub fn with_def_hash_core(mut self, hash: Option<String>) -> Self {
+        self.def_hash_core = hash;
+        self
+    }
+
+    /// The identity of the recovery's value the record carries.
+    #[must_use]
+    pub fn with_recover_identity(mut self, identity: Option<String>) -> Self {
+        self.recover_identity = identity;
+        self
+    }
+
+    /// A `for_each` task's recovered row indices and its recorded `items` text.
+    #[must_use]
+    pub fn with_rows(mut self, rows: Vec<usize>, items: Option<String>) -> Self {
+        self.rows = rows;
+        self.items = items;
+        self
+    }
+
+    /// Whether the record holds the recovered value itself.
+    #[must_use]
+    pub fn with_output_held(mut self, held: bool) -> Self {
+        self.output_held = held;
         self
     }
 }

@@ -183,7 +183,7 @@ fn the_projection_reads_each_record_as_a_resume_rebuilds_it() {
         ("skipped", repaired(json!([null, "b"]), 20)),
         ("repaired", repaired(json!("fallback"), 30)),
     ]);
-    let read = projection(&first, &wf.tasks);
+    let read = projection(&first, &wf.tasks, None);
     let skipped = &read["skipped"];
     assert_eq!(skipped.status, TaskStatus::Success);
     assert_eq!(
@@ -208,6 +208,29 @@ fn the_projection_reads_each_record_as_a_resume_rebuilds_it() {
         (TaskStatus::Failure, TerminalCause::VerbError, Some(boom())),
         "a failure reads as it settled"
     );
+}
+
+/// The projection holds the records the render names, or every record when
+/// the render may read any.
+#[test]
+fn the_projection_holds_the_records_the_render_names() {
+    let ids = |template: Value| read_ids(&template).map(|ids| ids.into_iter().collect::<Vec<_>>());
+    assert_eq!(ids(json!("fallback")), Some(Vec::new()));
+    assert_eq!(
+        ids(json!(["${{ tasks.b.output.x }}", {"k": "${{ tasks.a.status }}"}])),
+        Some(vec!["a".to_owned(), "b".to_owned()])
+    );
+    assert_eq!(ids(json!("${{ tasks }}")), None, "the whole namespace");
+    let wf = workflow();
+    let all = records([
+        ("src", ran(json!("v"), 10)),
+        ("skipped", ran(json!(null), 20)),
+        ("repaired", ran(json!(null), 30)),
+    ]);
+    let named = BTreeSet::from(["src".to_owned()]);
+    let read = projection(&all, &wf.tasks, Some(&named));
+    assert_eq!(read.keys().collect::<Vec<_>>(), ["src"]);
+    assert_eq!(projection(&all, &wf.tasks, None).len(), 3);
 }
 
 #[test]
@@ -304,6 +327,17 @@ mod journaled {
     use crate::{DeterministicStamper, Runtime, RuntimeConfig, VecSink};
 
     async fn run(yaml: &str, shell: MockShell) -> Vec<Event> {
+        let (outcome, events) = run_with(yaml, shell, None).await;
+        assert!(outcome.ok, "the recovery repaired the run");
+        events
+    }
+
+    /// Run `yaml` over `shell`, resuming `plan` when there is one.
+    async fn run_with(
+        yaml: &str,
+        shell: MockShell,
+        plan: Option<crate::resume::ResumePlan>,
+    ) -> (crate::RunOutcome, Vec<Event>) {
         let wf = nika_schema::parse(
             yaml,
             nika_schema::FileId::new(0),
@@ -314,7 +348,7 @@ mod journaled {
         assert!(report.is_clean(), "fixture passes the ladder: {report:?}");
         let registry = Arc::new(ProviderRegistry::without_http(ProvidersConfig::default()));
         let invoke = Arc::new(InvokeVerb::new(Arc::new(MockToolExecutor::new())));
-        let runtime = Runtime::new(
+        let mut runtime = Runtime::new(
             ExecVerb::new(Arc::new(shell)),
             Arc::clone(&invoke),
             InferVerb::new(registry, "mock/echo"),
@@ -327,14 +361,16 @@ mod journaled {
             MockClock::new(),
             RuntimeConfig::default(),
         );
+        if let Some(plan) = plan {
+            runtime = runtime.with_resume_plan(plan);
+        }
         let mut stamper = DeterministicStamper::new();
         let mut sink = VecSink::new();
         let outcome = runtime
             .run(&wf, &report, &mut stamper, &mut sink)
             .await
             .expect("clean run");
-        assert!(outcome.ok, "the recovery repaired the run");
-        sink.into_events()
+        (outcome, sink.into_events())
     }
 
     fn completed<'e>(events: &'e [Event], task: &str) -> &'e Event {
@@ -385,5 +421,51 @@ mod journaled {
             assert_eq!(src.str_field(fields::DEF_HASH_CORE), None);
             assert!(src.str_field(fields::DEF_HASH).is_some());
         }
+    }
+
+    /// A recovered record whose value the journal withholds is never served,
+    /// even where both hashes match: the task runs. The same record holding
+    /// its value is served as any settled task.
+    #[tokio::test]
+    async fn a_withheld_recovered_prior_is_never_served() {
+        const ONE: &str = "nika: t\npermits: { exec: true }\ntasks:\n  a:\n    exec: { command: [\"echo\", \"one\"] }\n";
+        let (first, events) = run_with(ONE, MockShell::new().enqueue_ok("one\n"), None).await;
+        assert!(first.ok);
+        let a = completed(&events, "a");
+        let text = |key: &str| a.str_field(key).expect("a resume field").to_owned();
+        let output = serde_json::from_str(&text(fields::OUTPUT)).expect("output parses");
+        let prior = crate::resume::PriorSuccess::new(
+            text(fields::DEF_HASH),
+            text(fields::INPUT_HASH),
+            output,
+        );
+        let mark = crate::resume::PriorRecovery::new(
+            crate::record::TaskErrorRecord::new("NIKA-EXEC-001", "boom", false),
+            1,
+        );
+        let plan = |held: bool| {
+            let marked = prior
+                .clone()
+                .with_recovery(Some(mark.clone().with_output_held(held)));
+            Some(crate::resume::ResumePlan::from([("a".to_owned(), marked)]))
+        };
+
+        let shell = MockShell::new().enqueue_ok("one\n");
+        let (withheld, events) = run_with(ONE, shell, plan(false)).await;
+        assert!(withheld.ok);
+        assert!(withheld.cache_hits.is_empty(), "never served");
+        assert!(
+            (events.iter())
+                .any(|e| e.kind == EventKind::TaskStarted && e.str_field("task") == Some("a")),
+            "the task ran"
+        );
+
+        let (held, _) = run_with(ONE, MockShell::new(), plan(true)).await;
+        assert!(held.ok);
+        assert_eq!(
+            held.cache_hits,
+            vec!["a".to_owned()],
+            "served from the journal"
+        );
     }
 }

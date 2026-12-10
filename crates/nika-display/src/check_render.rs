@@ -190,13 +190,15 @@ pub fn render(
 }
 
 /// The security rungs, in the order the report reads them: what the run writes and launches,
-/// the named laws, the boundary, the trifecta, consent, the lift and the journey.
+/// the named laws, the boundary, the state folder (which decides whether reading it is a
+/// private read), the trifecta, consent, the lift and the journey.
 fn security_rungs(out: &mut String, report: &CheckReport, wf: &RawWorkflow, t: Theme) {
     writes_rung(out, report, t);
     exec_rung(out, report, t);
     crate::check_laws::retry_rung(out, report, t);
     crate::check_laws::order_rung(out, report, t);
     permits(out, report, wf, t);
+    crate::check_laws::state_folder_rung(out, report, wf, t);
     trifecta_rung(out, report, wf, t);
     consent_rung(out, report, t);
     crate::check_laws::lift_rung(out, report, wf, t);

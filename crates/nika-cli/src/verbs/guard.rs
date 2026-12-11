@@ -142,50 +142,41 @@ fn judge_line_at(line: &str, cwd: Option<&Path>, depth: usize, within: Within) -
 }
 
 /// Judge a line that runs in the shell whose directory `eff` holds, and
-/// leave `eff` where the line leaves that shell (see [`cwd`]). Every
-/// command substitution is judged where it sits (it runs before its
-/// command: `X=$(nika run x)`), a `cd` inside `( … )` ends at the closing
-/// paren, and a list sent to the background (`cd x &`) never moves it.
+/// leave `eff` where the line leaves that shell, or `None` (see [`cwd`]).
+/// Every command substitution is judged where it sits (it runs before its
+/// command: `X=$(nika run x)`).
 fn judge_line_in(line: &str, eff: &mut Option<PathBuf>, depth: usize, within: Within) -> Verdict {
     if depth > MAX_NESTING {
+        *eff = None;
         return too_deep();
     }
     let segs = segments(&lex(line));
+    let shape = cwd::Shape::of(line, &segs, within.posix);
     let within = Within {
-        cdpath: within.cdpath || cwd::mentions_cdpath(&segs),
+        cdpath: within.cdpath || shape.cdpath,
         ..within
     };
-    let mut opened: Vec<Option<PathBuf>> = Vec::new();
-    let mut list = cwd::List::default();
-    let mut blocks = cwd::Blocks::default();
+    let mut track = cwd::Track::default();
+    if shape.in_shell {
+        track.lose(eff);
+    }
     let mut verdicts = Vec::new();
     for (i, seg) in segs.iter().enumerate() {
-        list.enter(seg.before, eff);
-        for sub in seg.toks.iter().flat_map(|t| &t.subs) {
-            verdicts.push(judge_line_at(sub, eff.as_deref(), depth + 1, within));
-        }
-        let parens = |which: &str| seg.toks.iter().filter(|t| is_paren(t, which)).count();
-        let opening = parens("(");
-        if opened.len() + opening > MAX_NESTING {
+        if !track.enter(seg, MAX_NESTING, eff) {
             verdicts.push(too_deep());
             break;
         }
-        opened.extend(std::iter::repeat_n(eff.clone(), opening));
-        blocks.read(seg);
+        for sub in seg.toks.iter().flat_map(|t| &t.subs) {
+            verdicts.push(judge_line_at(sub, eff.as_deref(), depth + 1, within));
+        }
         let mut here = eff.clone();
         if let Some(v) = analyze_segment(seg, &mut here, depth, within) {
             verdicts.push(v);
         }
-        if cwd::list_end(&segs, i) != Some(Op::Background) {
-            list.settle(blocks.inside(), here, eff);
-        }
-        for _ in 0..parens(")") {
-            if let Some(before) = opened.pop() {
-                *eff = before;
-            }
-        }
+        let background = cwd::list_end(&segs, i) == Some(Op::Background);
+        track.leave(seg, shape, background, here, eff);
     }
-    list.close(eff);
+    track.close(eff);
     fold(verdicts)
 }
 
@@ -221,40 +212,20 @@ struct SegCtx {
     fed_by_pipe: bool,
     feed: Option<Feed>,
     depth: usize,
-    runs: Runs,
+    /// The command reached the line's own shell as its bare name, with no
+    /// prefix assignment, no wrapper but `builtin`, and no redirect that
+    /// can fail: only then does a `cd` move the directory the guard
+    /// follows ([`cwd`]).
+    plain: bool,
     within: Within,
 }
 
-/// Where a command runs, as far as the line's own shell is concerned.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Runs {
-    /// In the line's own shell.
-    Here,
-    /// In another program a wrapper starts, or in a subshell (`env` ·
-    /// `nice` · `sudo` · `timeout` · `coproc` …).
-    Elsewhere,
-    /// Through a form bash and zsh run differently (`command` · `noglob` ·
-    /// `nocorrect` · `-` · `repeat`).
-    Unsure,
-}
-
 impl SegCtx {
-    /// The command runs in another program, never in the line's shell.
-    fn elsewhere(self) -> Self {
+    /// The command runs under a wrapper (another program, a subshell, or
+    /// a word the shells read differently).
+    fn wrapped(self) -> Self {
         Self {
-            runs: Runs::Elsewhere,
-            ..self
-        }
-    }
-
-    /// The command runs in a way that depends on the shell (unless it
-    /// already runs elsewhere).
-    fn dependent(self) -> Self {
-        Self {
-            runs: match self.runs {
-                Runs::Elsewhere => Runs::Elsewhere,
-                Runs::Here | Runs::Unsure => Runs::Unsure,
-            },
+            plain: false,
             ..self
         }
     }
@@ -300,7 +271,7 @@ fn analyze_segment(
             None
         },
         depth,
-        runs: Runs::Here,
+        plain: cwd::sure_redirects(&seg.toks),
         within,
     };
     let words = strip_redirects(&seg.toks);
@@ -318,6 +289,7 @@ fn analyze_segment(
 /// `f() { …` · a `case` arm — is re-dispatched.
 fn analyze_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Option<Verdict> {
     if ctx.depth > MAX_NESTING {
+        *cwd = None;
         return Some(too_deep());
     }
     let mut ctx = SegCtx {
@@ -327,6 +299,8 @@ fn analyze_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Op
     let mut words = words;
     let name = loop {
         while words.first().is_some_and(|w| is_assignment(&w.text)) {
+            // A prefix assignment can stop the command (a readonly name).
+            ctx = ctx.wrapped();
             words = &words[1..];
         }
         let first = words.first()?;
@@ -338,6 +312,8 @@ fn analyze_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Op
         // `"$N" check wf.nika` were refused, and the refusal taught agents
         // to hide their commands in script files the guard never sees).
         if first.dynamic {
+            // It may be a `cd`: the directory is unknown after it.
+            *cwd = None;
             let may_run = ctx.fed_by_pipe
                 || ctx.feed.is_some()
                 || words[1..]
@@ -361,10 +337,9 @@ fn analyze_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Op
         // the same way) and the precommand words (`coproc` · zsh's
         // `noglob` · `nocorrect` · `-`) carry no command of their own:
         // strip them and read on.
-        if !matches!(
+        let opener = matches!(
             name.as_str(),
-            "(" | "{"
-                | "then"
+            "{" | "then"
                 | "do"
                 | "else"
                 | "elif"
@@ -376,15 +351,19 @@ fn analyze_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Op
                 | "noglob"
                 | "nocorrect"
                 | "-"
-        ) {
+        ) || (name == "(" && first.op == Some(Op::Paren));
+        if !opener {
+            // Only the bare lowercase name is the shell's own builtin: a
+            // path, another case or zsh's `=name` runs a program.
+            if first.text != name {
+                ctx = ctx.wrapped();
+            }
             break name;
         }
         // `coproc` runs its command in a subshell; zsh's precommand words
-        // are no command in bash.
-        match name.as_str() {
-            "coproc" => ctx = ctx.elsewhere(),
-            "noglob" | "nocorrect" | "-" => ctx = ctx.dependent(),
-            _ => {}
+        // are no command in bash; `!` may be a quoted word.
+        if matches!(name.as_str(), "coproc" | "noglob" | "nocorrect" | "-" | "!") {
+            ctx = ctx.wrapped();
         }
         words = &words[1..];
     };
@@ -407,8 +386,9 @@ fn dispatch(name: &str, words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) 
             cwd::apply_dir(name, words, ctx, cwd);
             None
         }
+        // A file the shell runs: the directory is unknown after it.
         "source" | "." => {
-            cwd::sourced(ctx, cwd);
+            *cwd = None;
             None
         }
         "builtin" => builtin_command(words, ctx, cwd),
@@ -422,24 +402,24 @@ fn dispatch(name: &str, words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) 
         "nika" | "nika-cli" => nika_command(words, cwd),
         // The value-free wrappers — the first non-option word is the
         // real command (the `env` unwrap's sibling).
-        // `time` is a keyword of bash and zsh (the command runs in the
-        // shell), not of dash; `command` runs a builtin in bash and the
-        // program of that name in zsh; the others start another program.
-        "time" | "command" => {
-            let ctx = if name == "command" || ctx.within.posix {
-                ctx.dependent()
-            } else {
-                ctx
-            };
-            wrapper_command(words, ctx, cwd)
+        // `time` is a keyword in one place and a program in another;
+        // `command` runs a builtin in bash and the program of that name in
+        // zsh; the others start another program.
+        // `exec` replaces the shell or changes its descriptors: the
+        // directory is unknown after it.
+        "exec" => {
+            let verdict = wrapper_command(words, ctx.wrapped(), cwd);
+            *cwd = None;
+            verdict
         }
-        "nice" | "nohup" | "sudo" | "exec" | "stdbuf" | "setsid" => {
-            wrapper_command(words, ctx.elsewhere(), cwd)
+        "time" => time_command(words, ctx.wrapped(), cwd),
+        "command" | "nice" | "nohup" | "sudo" | "stdbuf" | "setsid" => {
+            wrapper_command(words, ctx.wrapped(), cwd)
         }
         // `timeout DURATION cmd …` (`gtimeout`: Homebrew coreutils) and
         // zsh's `repeat N cmd …` — the command follows one value.
-        "timeout" | "gtimeout" => timeout_command(words, ctx.elsewhere(), cwd),
-        "repeat" => analyze_command(words.get(2..).unwrap_or_default(), ctx.dependent(), cwd),
+        "timeout" | "gtimeout" => timeout_command(words, ctx.wrapped(), cwd),
+        "repeat" => analyze_command(words.get(2..).unwrap_or_default(), ctx.wrapped(), cwd),
         "eval" => eval_command(words, ctx, cwd),
         // Executors whose argv rides stdin or a find expression.
         "xargs" => xargs_command(words, ctx, cwd.as_deref()),
@@ -469,6 +449,24 @@ fn trailing_body(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Opti
 /// `timeout [opts] DURATION cmd …` — the options with a value (`-s` ·
 /// `-k` and their long forms) swallow the next word; the command
 /// follows the duration.
+/// `time [opts] cmd …` — the keyword's `-p`, and the `time` program's
+/// options, of which `-f` · `-o` and their long forms take a value.
+fn time_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Option<Verdict> {
+    let mut k = 1;
+    while let Some(w) = words.get(k) {
+        match w.text.as_str() {
+            "--" => {
+                k += 1;
+                break;
+            }
+            "-f" | "-o" | "--format" | "--output" => k += 2,
+            t if t.starts_with('-') => k += 1,
+            _ => break,
+        }
+    }
+    analyze_command(words.get(k..).unwrap_or_default(), ctx, cwd)
+}
+
 fn timeout_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Option<Verdict> {
     let mut k = 1;
     while let Some(w) = words.get(k)
@@ -560,15 +558,22 @@ fn xargs_command(words: &[&Tok], ctx: SegCtx, cwd: Option<&Path>) -> Option<Verd
 }
 
 /// `builtin cmd …` runs the shell's own `cmd` (bash and zsh; dash has no
-/// `builtin`): the command follows the word, after an optional `--`.
+/// `builtin`): the command follows the word, after an optional `--`. A
+/// keyword after it (`time` · `if` …) is no builtin, and runs nothing.
 fn builtin_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Option<Verdict> {
     let rest = words.get(1..).unwrap_or_default();
     let rest = match rest.first() {
         Some(w) if w.text == "--" && !w.dynamic => &rest[1..],
         _ => rest,
     };
-    let ctx = if ctx.within.posix {
-        ctx.dependent()
+    let keyword = rest.first().is_some_and(|w| {
+        matches!(
+            w.text.as_str(),
+            "time" | "coproc" | "if" | "while" | "until" | "for" | "case" | "select" | "!" | "{"
+        )
+    });
+    let ctx = if ctx.within.posix || keyword {
+        ctx.wrapped()
     } else {
         ctx
     };
@@ -794,7 +799,7 @@ fn env_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Option
         }
     }
     // `env` starts the program it names: never the shell's own builtin.
-    analyze_command(&words[k..], ctx.elsewhere(), cwd)
+    analyze_command(&words[k..], ctx.wrapped(), cwd)
 }
 
 /// The wrapper options that swallow the NEXT word as their value
@@ -845,14 +850,15 @@ fn wrapper_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Op
 
 /// `eval` with static text judges the text itself — the same bytes the
 /// shell would re-parse (the arguments join on spaces, as eval does). A
-/// dynamic or missing string is unknowable, VISIBLE. The text runs in the
-/// line's own shell: where it leaves the directory, later segments start
-/// (unless the eval itself runs in a pipeline or another program).
+/// dynamic or missing string is unknowable, VISIBLE. The directory is
+/// unknown after it.
 fn eval_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Option<Verdict> {
     let rest = &words[1..];
     if rest.is_empty() {
         return None; // a bare `eval` runs nothing
     }
+    // The text may move the shell: the directory is unknown after it.
+    let start = cwd.take();
     if rest.iter().any(|w| w.dynamic) {
         return Some(Verdict::Unavailable(
             "eval rides an expansion — the guard judges static text, it never guesses".to_owned(),
@@ -863,16 +869,8 @@ fn eval_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Optio
         .map(|w| w.text.as_str())
         .collect::<Vec<_>>()
         .join(" ");
-    let mut here = cwd.clone();
-    let verdict = judge_line_in(&joined, &mut here, ctx.depth, ctx.within);
-    if !ctx.piped && ctx.runs != Runs::Elsewhere {
-        *cwd = if ctx.runs == Runs::Unsure && here != *cwd {
-            None
-        } else {
-            here
-        };
-    }
-    Some(verdict)
+    let mut here = start;
+    Some(judge_line_in(&joined, &mut here, ctx.depth, ctx.within))
 }
 
 /// A `nika …` invocation: skip the global flags (`--plain` · `--color

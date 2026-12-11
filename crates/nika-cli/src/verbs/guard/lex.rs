@@ -97,12 +97,19 @@ pub(super) fn lex(line: &str) -> Vec<Tok> {
         if c == '\\' && next == Some('\n') {
             i += 2; // a continued line is one line
         } else if c == '\n' {
-            // A newline ends a command exactly as `;` does; the bodies
-            // of the heredocs its line opened follow it.
-            toks.push(Tok::op("\n".to_owned(), Op::Seq));
+            // A newline ends a command exactly as `;` does, unless the
+            // line ends on `&&`, `||` or `|`, which carry the command on
+            // to the next line; the bodies of the heredocs its line opened
+            // follow it.
+            let carried = toks
+                .last()
+                .is_some_and(|t| matches!(t.op, Some(Op::And | Op::Or | Op::Pipe)));
+            if !carried {
+                toks.push(Tok::op("\n".to_owned(), Op::Seq));
+            }
             i = skip_bodies(&chars, i + 1, &pending, &mut toks);
             pending.clear();
-        } else if c.is_whitespace() {
+        } else if is_blank(c) {
             i += 1;
         } else if c == '#' {
             // A word-start `#` comments out the rest of its LINE — a
@@ -201,7 +208,7 @@ fn heredoc_delimiter(chars: &[char], mut i: usize) -> (String, bool, bool, usize
                 delimiter.extend(chars.get(i + 1));
                 i += 2;
             }
-            _ if ch.is_whitespace() || matches!(ch, ';' | '&' | '|' | '(' | ')' | '<' | '>') => {
+            _ if is_blank(ch) || matches!(ch, ';' | '&' | '|' | '(' | ')' | '<' | '>') => {
                 break;
             }
             _ => {
@@ -317,10 +324,13 @@ fn operator_at(chars: &[char], i: usize) -> Option<(Op, usize)> {
 }
 
 /// The length of the redirect cluster starting at `i` (`>` · `2>>` ·
-/// `>&2` · `&>`).
+/// `>&2` · `&>` · `>|`, which overwrites a file even under `noclobber`).
 fn redirect_len(chars: &[char], i: usize) -> usize {
     let mut j = i;
-    while j < chars.len() && matches!(chars[j], '>' | '<' | '&' | '0'..='9') {
+    while j < chars.len()
+        && (matches!(chars[j], '>' | '<' | '&' | '0'..='9')
+            || (chars[j] == '|' && j > i && chars[j - 1] == '>'))
+    {
         j += 1;
     }
     j - i
@@ -491,9 +501,16 @@ fn substitution_body(chars: &[char], open: usize) -> (String, usize) {
     (chars[(open + 1).min(chars.len())..].iter().collect(), i)
 }
 
+/// The characters that separate words, as the shells read them: space,
+/// tab and newline. Any other character, `\r` and Unicode spaces
+/// included, belongs to the word it sits in.
+fn is_blank(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n')
+}
+
 /// Whether `i` starts a word — where a `#` opens a comment.
 fn word_start(chars: &[char], i: usize) -> bool {
-    i == 0 || chars[i - 1].is_whitespace() || matches!(chars[i - 1], ';' | '&' | '|' | '(' | ')')
+    i == 0 || is_blank(chars[i - 1]) || matches!(chars[i - 1], ';' | '&' | '|' | '(' | ')')
 }
 
 /// A backtick command substitution — one dynamic span; its body joins
@@ -530,10 +547,7 @@ fn lex_word(chars: &[char], start: usize) -> (Tok, usize) {
             i = push_substitution(chars, i + 1, &mut text, &mut subs);
             continue;
         }
-        if c.is_whitespace()
-            || matches!(c, '&' | '|' | ';' | ')')
-            || (c == '(' && !text.ends_with('='))
-        {
+        if is_blank(c) || matches!(c, '&' | '|' | ';' | ')') || (c == '(' && !text.ends_with('=')) {
             break;
         }
         if c == '>' || c == '<' {

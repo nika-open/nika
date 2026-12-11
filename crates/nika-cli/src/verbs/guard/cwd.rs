@@ -1,56 +1,52 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
-//! The directory a line's own shell is in, segment after segment. After
-//! each segment the guard holds either the directory bash, zsh and sh
-//! would all be in, or nothing (`None`: unknown). A form it cannot place,
-//! or that one shell runs differently from another, makes the directory
-//! unknown, and a command that runs elsewhere (a pipeline, a background
-//! job, another program) leaves it where it was. An unknown directory is
-//! never a guess: a relative workflow then resolves to nothing, and a
-//! relative script name counts as stdin.
+//! The directory a line's own shell is in, segment after segment. The
+//! guard follows one shape only: `cd` or `pushd`, written as the bare
+//! name (also after `builtin`), with one target made of letters, digits,
+//! `.`, `_`, `/`, `~` and `-` and no `..`, run by the line's own shell as
+//! a command of a flat list joined by `;`, newlines and `&&`, or inside a
+//! leading `( … )` that the closing paren undoes. Anything else that may
+//! move the shell leaves the directory unknown (`None`) to the end of the
+//! line. An unknown directory is never a guess: a relative workflow then
+//! resolves to nothing, and a relative script name counts as stdin. A
+//! line with no such command keeps the directory it started in, whatever
+//! its shape.
 
 use std::path::{Path, PathBuf};
 
 use super::lex::{Op, Seg, Tok};
-use super::{Runs, SegCtx};
+use super::{SegCtx, basename, is_paren};
 
-/// A directory builtin (`cd` · `pushd` · `popd` · `chdir`) as the line's
-/// own shell runs it.
+/// `cd` · `pushd` · `popd` · `chdir`: the shape above moves the
+/// directory; any other gives `None`.
 pub(super) fn apply_dir(name: &str, words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) {
-    // A pipeline runs its commands in subshells, and a wrapper runs
-    // another program: the shell itself stays where it is.
-    if ctx.piped || ctx.runs == Runs::Elsewhere {
+    let follows =
+        ctx.plain && !ctx.piped && (name == "cd" || (name == "pushd" && !ctx.within.posix));
+    let Some(dir) = follows
+        .then(|| target(name, words.get(1..).unwrap_or_default()))
+        .flatten()
+    else {
+        *cwd = None;
         return;
-    }
-    // `popd` returns to a stack the shell held before the line; `chdir`
-    // is a zsh builtin bash does not have; dash has no `pushd`.
-    if ctx.runs == Runs::Unsure
-        || matches!(name, "popd" | "chdir")
-        || (ctx.within.posix && name == "pushd")
-    {
+    };
+    let path = Path::new(dir);
+    // A relative name other than `./…` is looked up in `CDPATH` first.
+    if ctx.within.cdpath && !path.is_absolute() && dir != "." && !dir.starts_with("./") {
         *cwd = None;
         return;
     }
-    match target(name, words.get(1..).unwrap_or_default()) {
-        Some(dir) => place(dir, ctx.within.cdpath, cwd),
-        None => *cwd = None,
-    }
+    *cwd = if path.is_absolute() {
+        Some(path.to_path_buf())
+    } else {
+        cwd.as_deref().map(|base| base.join(path))
+    };
 }
 
-/// A file the line's own shell runs (`source` · `.`): it may change the
-/// directory, and the guard does not read it.
-pub(super) fn sourced(ctx: SegCtx, cwd: &mut Option<PathBuf>) {
-    if !ctx.piped && ctx.runs != Runs::Elsewhere {
-        *cwd = None;
-    }
-}
-
-/// The one directory a `cd` or `pushd` names, after the options every
-/// shell reads alike (`-L` · `-P` for `cd`, and `--`). No operand (HOME,
-/// or a swap of the stack), `-` (the previous directory), a stack entry
-/// (`+1` · `-2`), any other option, two operands (zsh's `cd old new`) or
-/// an expansion give none.
+/// The one directory a `cd` or `pushd` names, after `-L` (`cd`) and
+/// `--`: a single static word made of letters, digits, `.`, `_`, `/`,
+/// `~` and `-`, starting with neither `-` nor `~`, with no `..`. Any
+/// other operand list gives none.
 fn target<'a>(name: &str, args: &[&'a Tok]) -> Option<&'a str> {
     let mut rest = args;
     while let Some(first) = rest.first() {
@@ -59,40 +55,220 @@ fn target<'a>(name: &str, args: &[&'a Tok]) -> Option<&'a str> {
                 rest = &rest[1..];
                 break;
             }
-            "-L" | "-P" if name == "cd" && !first.dynamic => rest = &rest[1..],
+            "-L" if name == "cd" && !first.dynamic => rest = &rest[1..],
             _ => break,
         }
     }
-    match rest {
-        &[one] if !one.dynamic && !one.text.starts_with(['-', '+', '~']) => Some(one.text.as_str()),
-        _ => None,
-    }
+    let &[one] = rest else {
+        return None;
+    };
+    let text = one.text.as_str();
+    let plain = text
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '~' | '-'));
+    (!one.dynamic
+        && plain
+        && !text.is_empty()
+        && !text.starts_with(['-', '~'])
+        && !text.contains(".."))
+    .then_some(text)
 }
 
-/// Move to `dir`: an absolute directory replaces, a relative one joins.
-/// When the line sets `CDPATH`, a relative name the shell would look up
-/// there (any name but `.`, `..` and those starting `./` or `../`) is
-/// unknown.
-fn place(dir: &str, cdpath: bool, cwd: &mut Option<PathBuf>) {
-    let path = Path::new(dir);
-    if path.is_absolute() {
-        *cwd = Some(path.to_path_buf());
-        return;
-    }
-    let dotted = matches!(dir, "." | "..") || dir.starts_with("./") || dir.starts_with("../");
-    if cdpath && !dotted {
-        *cwd = None;
-    } else if let Some(base) = cwd {
-        *base = base.join(path);
-    }
+/// Whether every redirect of a segment is one that cannot fail: to or
+/// from `/dev/null`, or a copy onto stdin, stdout or stderr (`2>&1`).
+pub(super) fn sure_redirects(toks: &[Tok]) -> bool {
+    toks.iter().enumerate().all(|(k, t)| {
+        if t.op != Some(Op::Redirect) {
+            return true;
+        }
+        if t.text.contains('&') && t.text.ends_with(|c: char| c.is_ascii_digit()) {
+            return matches!(t.text.rsplit('&').next(), Some("0" | "1" | "2"));
+        }
+        toks.get(k + 1)
+            .is_some_and(|target| target.op.is_none() && target.text == "/dev/null")
+    })
 }
 
-/// Whether the line names `CDPATH` (or zsh's `cdpath` array) anywhere: a
-/// relative `cd` may then land elsewhere than under the current directory.
-pub(super) fn mentions_cdpath(segs: &[Seg]) -> bool {
-    segs.iter()
-        .flat_map(|seg| &seg.toks)
-        .any(|t| t.text.to_ascii_lowercase().contains("cdpath"))
+/// The commands that change what later commands of the line do, or
+/// where they run: once one runs, the directory is unknown to the end of
+/// the line.
+const RECONFIGURES: &[&str] = &[
+    "alias",
+    "autoload",
+    "disable",
+    "emulate",
+    "enable",
+    "function",
+    "hash",
+    "setopt",
+    "shopt",
+    "trap",
+    "unalias",
+    "unfunction",
+    "unhash",
+    "unsetopt",
+];
+
+/// The `set -o` names a line may turn on or off and keep the directory.
+const SET_NAMES: &[&str] = &["errexit", "nounset", "pipefail", "xtrace", "verbose"];
+
+/// Whether a segment defines a function (`name ( )` · `( )`), names a
+/// command from [`RECONFIGURES`] anywhere, or turns on a `set` option
+/// other than `-e`, `-E`, `-u`, `-x`, `-v` and [`SET_NAMES`].
+pub(super) fn reconfigures(seg: &Seg) -> bool {
+    let toks: Vec<&Tok> = seg
+        .toks
+        .iter()
+        .filter(|t| t.op != Some(Op::Redirect))
+        .collect();
+    let empty_parens = toks
+        .windows(2)
+        .any(|w| is_paren(w[0], "(") && is_paren(w[1], ")"));
+    let words: Vec<&str> = toks
+        .iter()
+        .filter(|t| t.op.is_none())
+        .map(|t| t.text.as_str())
+        .collect();
+    empty_parens
+        || words
+            .iter()
+            .any(|w| RECONFIGURES.contains(&basename(w).to_ascii_lowercase().as_str()))
+        || words
+            .iter()
+            .enumerate()
+            .any(|(k, w)| *w == "set" && sets_another_option(&words[k + 1..]))
+}
+
+/// Whether a segment holds a command that may move the shell: a
+/// directory builtin, `eval`, `source`, `.`, `exec`, or a command word
+/// that is an expansion.
+fn may_move(seg: &Seg) -> bool {
+    let words = || seg.toks.iter().filter(|t| t.op.is_none());
+    let dynamic_command = words()
+        .find(|t| !super::is_assignment(&t.text))
+        .is_some_and(|t| t.dynamic);
+    dynamic_command
+        || words().any(|t| {
+            matches!(
+                basename(&t.text),
+                "cd" | "pushd" | "popd" | "chdir" | "eval" | "source" | "." | "exec"
+            )
+        })
+}
+
+/// Whether the words after a `set` turn on an option outside the short
+/// list a line may use.
+fn sets_another_option(args: &[&str]) -> bool {
+    let mut names = 0usize;
+    for word in args {
+        if names > 0 {
+            if !SET_NAMES.contains(word) {
+                return true;
+            }
+            names -= 1;
+            continue;
+        }
+        let Some(flags) = word.strip_prefix(['-', '+']) else {
+            return false; // the positional parameters
+        };
+        if flags.is_empty() || flags == "-" {
+            return false;
+        }
+        if !flags
+            .chars()
+            .all(|c| matches!(c, 'e' | 'E' | 'u' | 'x' | 'v' | 'o'))
+        {
+            return true;
+        }
+        names += flags.matches('o').count();
+    }
+    false
+}
+
+/// What the whole line says about how directory changes are read.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Shape {
+    /// A flow keyword, a `{ }` group or a paren other than a leading
+    /// subshell: a directory change anywhere in the line gives `None`.
+    pub(super) complex: bool,
+    /// The line may set `CDPATH` (or zsh's `cdpath`): a relative `cd` may
+    /// land elsewhere than under the current directory.
+    pub(super) cdpath: bool,
+    /// The line runs a command substitution in the shell itself
+    /// (`${ …; }`): the directory is unknown from its start.
+    pub(super) in_shell: bool,
+}
+
+/// The flow keywords and group braces of the shells.
+const FLOW: &[&str] = &[
+    "{", "}", "case", "do", "done", "elif", "else", "esac", "fi", "for", "function", "if",
+    "select", "then", "until", "while",
+];
+
+/// The commands that may set a variable named through an expansion.
+const SETTERS: &[&str] = &[
+    "declare",
+    "export",
+    "getopts",
+    "local",
+    "mapfile",
+    "printf",
+    "read",
+    "readarray",
+    "readonly",
+    "typeset",
+];
+
+impl Shape {
+    pub(super) fn of(line: &str, segs: &[Seg], posix: bool) -> Self {
+        let toks = || segs.iter().flat_map(|seg| &seg.toks);
+        let dynamic = toks().any(|t| t.dynamic);
+        let complex = segs.iter().any(|seg| {
+            let words: Vec<&Tok> = seg
+                .toks
+                .iter()
+                .filter(|t| t.op != Some(Op::Redirect))
+                .collect();
+            let leading = words
+                .iter()
+                .take_while(|t| is_paren(t, "(") || t.text == "!")
+                .count();
+            words.iter().enumerate().any(|(k, t)| {
+                (t.op.is_none() && FLOW.contains(&t.text.as_str()))
+                    || (is_paren(t, "(") && k >= leading)
+            })
+        }) || (posix
+            && toks().any(|t| t.op == Some(Op::Redirect) && t.text.starts_with('&')));
+        let cdpath = toks().any(|t| {
+            // `CDPATH=…` · `export CDPATH` · zsh's `cdpath=(…)`, or an
+            // assignment whose name is an expansion.
+            t.text.to_ascii_lowercase().contains("cdpath")
+                || (t.dynamic
+                    && t.text.contains('=')
+                    && t.text
+                        .split('=')
+                        .next()
+                        .is_some_and(|n| n.contains(['$', '`'])))
+        }) || (dynamic && toks().any(|t| SETTERS.contains(&t.text.as_str())));
+        let in_shell = ["${ ", "${\t", "${\n", "${|"]
+            .iter()
+            .any(|s| line.contains(s));
+        // A `#` that starts a word is a comment, except in an interactive
+        // zsh that does not read comments: the words after it may be
+        // arguments of the command before it.
+        let commented = line.char_indices().any(|(i, c)| {
+            c == '#'
+                && line[..i]
+                    .chars()
+                    .next_back()
+                    .is_none_or(|p| matches!(p, ' ' | '\t' | '\n' | ';' | '&' | '|' | '(' | ')'))
+        });
+        Self {
+            complex: complex || commented,
+            cdpath,
+            in_shell,
+        }
+    }
 }
 
 /// The operator that ends the and-or list segment `i` belongs to: `None`
@@ -106,128 +282,119 @@ pub(super) fn list_end(segs: &[Seg], i: usize) -> Option<Op> {
         .flatten()
 }
 
-/// Where a segment sits in its and-or list (`a && cd x || b`): a command
-/// after the list's first may not run at all.
-#[derive(Debug, Default)]
-pub(super) struct List {
-    /// A segment of this list has already run.
-    started: bool,
-    /// An `||` came before the current segment in this list.
-    after_or: bool,
+/// Where a segment sits in its and-or list (`a && cd x`): a command after
+/// the list's first runs only when the ones before it succeeded, and one
+/// after an `||` only when one before it failed.
+#[derive(Debug, Default, Clone)]
+struct List {
+    joined: Joined,
+    /// This list moved the directory.
+    moved: bool,
     /// A move that holds only while `&&` carries the list on.
     pending: bool,
 }
 
-impl List {
-    /// Read the operator before a segment: a new list forgets a move
-    /// that held only within the last one, and an `||` forgets it too.
-    pub(super) fn enter(&mut self, before: Option<Op>, cwd: &mut Option<PathBuf>) {
-        match before {
+/// What came before the current segment of an and-or list.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Joined {
+    /// Nothing: it is the list's first command.
+    #[default]
+    First,
+    /// Only `&&` (or `|`).
+    And,
+    /// An `||`, somewhere before it.
+    Or,
+}
+
+/// The directory bookkeeping of one line: its and-or list, the subshells
+/// it opened, and whether the directory is lost for the rest of the line.
+#[derive(Debug, Default)]
+pub(super) struct Track {
+    list: List,
+    opened: Vec<(Option<PathBuf>, List)>,
+    lost: bool,
+}
+
+impl Track {
+    /// Before a segment runs: read the operator that joins it, then open
+    /// its subshells. `false` when the line nests deeper than `max`.
+    pub(super) fn enter(&mut self, seg: &Seg, max: usize, cwd: &mut Option<PathBuf>) -> bool {
+        match seg.before {
             None | Some(Op::Seq | Op::Background) => {
-                if self.pending {
-                    *cwd = None;
+                if self.list.pending {
+                    self.lose(cwd);
                 }
-                *self = Self::default();
+                self.list = List::default();
             }
             Some(Op::Or) => {
-                if self.pending {
-                    *cwd = None;
-                    self.pending = false;
+                // The command after `||` runs when one before it failed,
+                // the move included.
+                if self.list.moved {
+                    self.lose(cwd);
                 }
-                self.after_or = true;
-                self.started = true;
+                self.list.joined = Joined::Or;
             }
-            Some(_) => self.started = true,
+            Some(_) => {
+                if self.list.joined == Joined::First {
+                    self.list.joined = Joined::And;
+                }
+            }
         }
+        let opening = seg.toks.iter().filter(|t| is_paren(t, "(")).count();
+        if self.opened.len() + opening > max {
+            self.lose(cwd);
+            return false;
+        }
+        for _ in 0..opening {
+            self.opened
+                .push((cwd.clone(), std::mem::take(&mut self.list)));
+        }
+        true
     }
 
-    /// Keep the directory a segment left (`here`), or forget it: a move
-    /// inside a block or after an `||` may never have run; a move after
-    /// the list's first command holds only while `&&` carries on.
-    pub(super) fn settle(
+    /// After a segment ran and left its shell in `here`: keep a move made
+    /// in the shape the guard follows, lose the directory for any other,
+    /// then close the subshells the segment closes.
+    pub(super) fn leave(
         &mut self,
-        inside: bool,
+        seg: &Seg,
+        shape: Shape,
+        background: bool,
         here: Option<PathBuf>,
         cwd: &mut Option<PathBuf>,
     ) {
-        if here == *cwd {
-            return;
+        if reconfigures(seg) || (here.is_none() && may_move(seg)) {
+            self.lose(cwd);
+        } else if here != *cwd && !self.lost {
+            if here.is_none() || shape.complex || background || self.list.joined == Joined::Or {
+                self.lose(cwd);
+            } else {
+                *cwd = here;
+                self.list.moved = true;
+                self.list.pending = self.list.joined == Joined::And;
+            }
         }
-        if inside || self.after_or {
+        for _ in 0..seg.toks.iter().filter(|t| is_paren(t, ")")).count() {
+            if let Some((before, list)) = self.opened.pop() {
+                *cwd = before;
+                self.list = list;
+            }
+        }
+        if self.lost {
             *cwd = None;
-            return;
-        }
-        *cwd = here;
-        if self.started {
-            self.pending = true;
         }
     }
 
     /// The line's end closes its last list.
     pub(super) fn close(&mut self, cwd: &mut Option<PathBuf>) {
-        self.enter(None, cwd);
-    }
-}
-
-/// The blocks a line opens: a command inside an `if`, a loop, a `case`
-/// or a function body may not run, or not now.
-#[derive(Debug, Default)]
-pub(super) struct Blocks {
-    stack: Vec<Block>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Block {
-    /// `if` · `while` · `until` · `for` · `select` · `case`.
-    Flow,
-    /// A function body: defined now, run later or never.
-    Function,
-    /// `{ … }`: runs here and now.
-    Group,
-}
-
-impl Blocks {
-    /// Read the keywords of one segment: its closers first, then the
-    /// blocks it opens.
-    pub(super) fn read(&mut self, seg: &Seg) {
-        let words: Vec<&Tok> = seg
-            .toks
-            .iter()
-            .filter(|t| t.op != Some(Op::Redirect))
-            .collect();
-        if words
-            .first()
-            .is_some_and(|w| !w.dynamic && matches!(w.text.as_str(), "fi" | "done" | "esac" | "}"))
-        {
-            self.stack.pop();
-        }
-        let function = words.first().is_some_and(|w| w.text == "function");
-        let mut leading = true;
-        for (k, w) in words.iter().enumerate() {
-            if w.dynamic {
-                leading = false;
-                continue;
-            }
-            let after_paren =
-                k > 0 && words[k - 1].op == Some(Op::Paren) && words[k - 1].text == ")";
-            match w.text.as_str() {
-                "{" if w.op.is_none() && (function || after_paren) => {
-                    self.stack.push(Block::Function);
-                }
-                "{" if w.op.is_none() && leading => self.stack.push(Block::Group),
-                "if" | "while" | "until" | "for" | "select" | "case" if leading => {
-                    self.stack.push(Block::Flow);
-                }
-                "then" | "do" | "else" | "elif" | "!" | "(" if leading => {}
-                _ => leading = false,
-            }
+        if self.list.pending {
+            self.lose(cwd);
         }
     }
 
-    /// Whether the segment sits in a block that may not run it now.
-    pub(super) fn inside(&self) -> bool {
-        self.stack
-            .iter()
-            .any(|b| matches!(b, Block::Flow | Block::Function))
+    /// The directory is unknown from here to the end of the line.
+    pub(super) fn lose(&mut self, cwd: &mut Option<PathBuf>) {
+        self.lost = true;
+        *cwd = None;
     }
 }

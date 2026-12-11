@@ -39,6 +39,8 @@ mod harness_seat_limits;
 #[cfg(feature = "access-harness")]
 mod harness_seat_stop;
 #[cfg(feature = "access-harness")]
+mod harness_state_seat;
+#[cfg(feature = "access-harness")]
 mod harness_tool_calls;
 #[cfg(feature = "access-harness")]
 mod harness_turn_outcome;

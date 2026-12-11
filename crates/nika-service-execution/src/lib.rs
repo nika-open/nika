@@ -187,6 +187,9 @@ pub struct ServiceExecutionDriver {
     /// jail binds `~/` from it, its write grants are judged against its `~/.nika`, and the root
     /// run keeps its holds there. `HOME` when the driver is built ([`operator_home`]).
     guard_home: Option<nika_runtime::guard_ledger::GuardHome>,
+    /// The roots the root run's jails leave the state folder of, and why its listing was
+    /// refused if it was: a child carries both, over the listing it reads again.
+    parent_state_roots: (Vec<PathBuf>, Option<String>),
 }
 
 /// The operator's home a driver reads when it is built: `HOME`.
@@ -251,6 +254,7 @@ impl Clone for ServiceExecutionDriver {
             withheld: self.withheld.clone(),
             guard_roots: self.guard_roots.clone(),
             guard_home: self.guard_home.clone(),
+            parent_state_roots: self.parent_state_roots.clone(),
         }
     }
 }
@@ -318,6 +322,7 @@ impl ServiceExecutionDriver {
             connections: context.connections().clone(),
             guard_roots,
             guard_home: operator_home(),
+            parent_state_roots: (Vec::new(), None),
         })
     }
 
@@ -474,6 +479,10 @@ impl ServiceExecutionDriver {
         runner.child_account = config.as_ref().and_then(|c| c.inference_admission.clone());
         runner.child_gate = config.as_ref().and_then(|c| c.provider_gate.clone());
         let config = self.with_state_record(config);
+        if let Some(config) = &config {
+            let refused = config.state_roots_refused.clone();
+            runner.parent_state_roots = (config.state_roots.clone(), refused);
+        }
         let runtime = self.base_runtime(default_model, caps, run, config)?;
         let raw_sha = sha256_hex(self.root_source.as_bytes());
         let lf_sha = sha256_hex(lf_normal_form(&self.root_source).as_bytes());
@@ -509,19 +518,35 @@ impl ServiceExecutionDriver {
     /// never a fresh one, so its uncertainty stays; its host's provider
     /// gate, so a child's calls count against the same cap as its parent's;
     /// and the reads of a parent held to a standing consent record, which
-    /// the child's reads are judged against too. `None` when the parent holds
-    /// none of them.
+    /// the child's reads are judged against too; and, under an operator home,
+    /// every root the engine keeps a state record for, listed again for the
+    /// child and joined with its parent's, so its jails leave each state folder
+    /// out as its parent's do, and start no program when either listing could
+    /// not be read whole. `None` when the parent holds none of them.
     fn child_config(
         &self,
         run: Option<&nika_schema::types::RunDecl>,
         world: Option<&nika_builtin::StandingWorld>,
     ) -> Option<RuntimeConfig> {
-        let held = self.child_account.is_some() || self.child_gate.is_some() || world.is_some();
+        let held = self.child_account.is_some()
+            || self.child_gate.is_some()
+            || world.is_some()
+            || self.guard_home.is_some();
         held.then(|| {
             let mut config = RuntimeConfig::new(None, RunSeams::of(run).jitter_seed);
             config.inference_admission.clone_from(&self.child_account);
             config.provider_gate.clone_from(&self.child_gate);
             config.standing_world = world.cloned();
+            let mut config = self.with_state_roots(config);
+            let (roots, refused) = &self.parent_state_roots;
+            for root in roots {
+                if !config.state_roots.contains(root) {
+                    config.state_roots.push(root.clone());
+                }
+            }
+            if config.state_roots_refused.is_none() {
+                config.state_roots_refused.clone_from(refused);
+            }
             config
         })
     }
@@ -544,12 +569,20 @@ impl ServiceExecutionDriver {
         if let Ok(record) = nika_runtime::state_writes::state_record(home, &root, closed) {
             config = config.with_state_record(Arc::new(record));
         }
-        // Every root the engine keeps a state record for: its state folder stays out of every
-        // jail. A listing that cannot be read whole starts no program.
-        Some(match home.state_write_roots() {
+        Some(self.with_state_roots(config))
+    }
+
+    /// `config` carrying every root the engine keeps a state record for: its state folder stays
+    /// out of every jail of the run. A listing that cannot be read whole starts no program.
+    /// Unchanged without an operator home.
+    fn with_state_roots(&self, config: RuntimeConfig) -> RuntimeConfig {
+        let Some(home) = &self.guard_home else {
+            return config;
+        };
+        match home.state_write_roots() {
             Ok(roots) => config.with_state_roots(roots),
             Err(error) => config.with_state_roots_refused(home.said(&error)),
-        })
+        }
     }
 
     /// Each place the operator's engine folder is at: no workflow reads or writes there.
@@ -699,6 +732,20 @@ impl ServiceExecutionDriver {
             outcome,
             sink.into_events(),
         ))
+    }
+
+    /// [`Self::load_child`], refused when the child names a state folder (spec 10 §The state
+    /// folder) before any task of it runs.
+    #[allow(clippy::type_complexity)] // one child admission tuple is the seam
+    fn admitted_child(
+        &self,
+        call: &ChildCall,
+    ) -> Result<(String, String, RawWorkflow, nika_check::CheckReport), ChildRunRefusal> {
+        let loaded = self.load_child(call)?;
+        match state_folder_child_refusal(&loaded.2, &loaded.0) {
+            Some(refused) => Err(refused),
+            None => Ok(loaded),
+        }
     }
 
     #[allow(clippy::type_complexity)] // one child admission tuple is the seam
@@ -1470,10 +1517,7 @@ impl ChildRunner for ServiceExecutionDriver {
         call: ChildCall,
     ) -> Pin<Box<dyn Future<Output = Result<ChildOutcome, ChildRunRefusal>> + 'a>> {
         Box::pin(async move {
-            let (logical, source, workflow, report) = self.load_child(&call)?;
-            if let Some(refused) = state_folder_child_refusal(&workflow, &logical) {
-                return Err(refused);
-            }
+            let (logical, source, workflow, report) = self.admitted_child(&call)?;
             let plan = self.child_access_plan(&workflow, &report);
             if let Some(error) = nika_runtime::plan_refusal(&plan)
                 .or_else(|| nika_runtime::modelless_refusal(&workflow, &plan))
@@ -1805,3 +1849,6 @@ mod rehearsal_tests;
 
 #[cfg(test)]
 mod engine_places_tests;
+
+#[cfg(test)]
+mod child_state_roots_tests;

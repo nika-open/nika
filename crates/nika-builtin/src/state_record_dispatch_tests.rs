@@ -338,3 +338,39 @@ async fn no_media_output_lands_in_a_state_folder() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A project whose `.nika/state` was swapped for a link to an empty `elsewhere`, both canonical.
+#[cfg(unix)]
+fn swapped() -> (std::path::PathBuf, std::path::PathBuf) {
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    let root = std::env::temp_dir().join(format!("nika-builtin-swap-{}-{n}", std::process::id()));
+    std::fs::create_dir_all(root.join(".nika")).unwrap();
+    std::fs::create_dir_all(root.join("elsewhere")).unwrap();
+    let root = std::fs::canonicalize(root).unwrap();
+    std::os::unix::fs::symlink(root.join("elsewhere"), root.join(".nika/state")).unwrap();
+    (root.clone(), root.join("elsewhere"))
+}
+
+/// No folder of a state folder is made by path before its write is judged again: with
+/// `.nika/state` swapped for a link after the first judgment, neither the parent a declared write
+/// tree makes nor `create_dirs:` makes anything where the link leads.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_swapped_state_folder_gets_no_folder_made_where_it_leads() {
+    let (root, elsewhere) = swapped();
+    let fs = AnchoredFs::new(root.clone());
+    let own = "./.nika/state/me/**".to_owned();
+    let boundary = FsBoundary::declared(vec![own.clone()], vec![own]);
+    let path = "./.nika/state/me/out.json";
+    boundary.ensure_write_parent(&fs, path).await;
+    let judged = crate::judged_fs::JudgedFs::new(&fs, &boundary);
+    let args = serde_json::json!({ "path": path, "content": "{}", "create_dirs": true });
+    let written = crate::file::write_probed(&judged, &fs, args.as_object().unwrap()).await;
+    assert!(written.is_err(), "{written:?}");
+    assert_eq!(
+        std::fs::read_dir(&elsewhere).unwrap().count(),
+        0,
+        "nothing was made where the link leads"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

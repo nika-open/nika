@@ -650,12 +650,14 @@ impl FsBoundary {
     /// confinement is proven there, so a declared boundary reaching here
     /// means the target is inside a write glob. No-op when no boundary is in
     /// force (best-effort · a real fs error surfaces on the write op itself).
-    pub(crate) async fn ensure_write_parent<F: nika_kernel::io::fs::FsWriteDyn>(
+    /// A path in a state folder makes no folder here: its write makes them
+    /// through a descriptor held on an existing ancestor, never by path.
+    pub(crate) async fn ensure_write_parent<F: FsReadDyn + nika_kernel::io::fs::FsWriteDyn>(
         &self,
         fs: &F,
         path: &str,
     ) {
-        if !self.declared {
+        if !self.declared || in_state_folder(fs, path).await {
             return;
         }
         if let Some(parent) = Path::new(path)
@@ -737,7 +739,7 @@ fn fold_trailing<'a>(base: PathBuf, comps: impl Iterator<Item = &'a Component<'a
 /// (e.g. a relative path under a cwd the mock fs doesn't model). Resolves
 /// `.`/`..` purely textually — sound here only because nothing on this path
 /// could be canonicalized anyway.
-fn lexical_only(path: &Path) -> PathBuf {
+pub(crate) fn lexical_only(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for comp in path.components() {
         match comp {
@@ -1298,10 +1300,17 @@ mod fs_security_tests {
         assert!(boundary.enforce(&fs, file, FsAccess::Write).await.is_ok());
         boundary.ensure_write_parent(&fs, file).await;
         assert!(
+            !s.root.join(".nika").exists(),
+            "a state folder's folders are made by its write, never by path ahead of it"
+        );
+        let judged = crate::judged_fs::JudgedFs::new(&fs, &boundary);
+        nika_kernel::io::fs::FsWriteDyn::write(&judged, Path::new(file), b"{}")
+            .await
+            .unwrap();
+        assert!(
             s.root.join(".nika/state/me").is_dir(),
             "the write creates its folder"
         );
-        std::fs::write(s.root.join(".nika/state/me/cursor.json"), b"{}").unwrap();
         assert!(boundary.enforce(&fs, file, FsAccess::Read).await.is_ok());
         // `.nika` and `.nika/state` are real directories, another workflow's `<name>` is not
         // there yet: its first write is admitted too.

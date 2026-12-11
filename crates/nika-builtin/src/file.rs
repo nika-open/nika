@@ -209,11 +209,13 @@ where
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
     {
-        if create_dirs {
+        // A state folder's folders are made by its write, through a descriptor held on an
+        // existing ancestor, never by path.
+        if create_dirs && !crate::permits::in_state_folder(probe, path).await {
             fs.create_dir_all(parent)
                 .await
                 .map_err(|e| BuiltinFailure::new(C1, format!("create_dirs failed: {e}")))?;
-        } else if !probe.exists(parent).await {
+        } else if !create_dirs && !probe.exists(parent).await {
             return Err(BuiltinFailure::new(
                 C1,
                 format!(

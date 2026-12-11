@@ -443,6 +443,19 @@ impl<F: FsReadDyn> FsReadDyn for JudgedFs<'_, F> {
 }
 
 impl<F: FsReadDyn> JudgedFs<'_, F> {
+    /// `path` as named, its `.` and `..` folded, under the canonical project root when relative:
+    /// never the place its folders resolve to, so the held walk meets a link on the way.
+    async fn named_place(&self, path: &Path) -> std::path::PathBuf {
+        let folded = crate::permits::lexical_only(path);
+        if folded.is_absolute() {
+            return folded;
+        }
+        match self.inner.canonicalize(Path::new(".")).await {
+            Ok(root) => root.join(folded),
+            Err(_) => folded,
+        }
+    }
+
     /// Before a write: a resumed run never writes a state folder.
     pub(crate) async fn state_write(&self, path: &Path) -> Result<(), FsError> {
         match self.state {
@@ -481,10 +494,11 @@ impl<F: FsReadDyn + FsWriteDyn + FsMetaDyn> JudgedFs<'_, F> {
             .map_err(|denied| PinError::Denied(denied).into_fs())
     }
 
-    /// Land `contents` at `target`, the canonical place the judgment found for `path`: a file of a
-    /// state folder through a descriptor held on its folder, opened without following a link, so
-    /// a folder swapped after the judgment never redirects the write and a link at the name is
-    /// replaced; any other file as the backend writes it. `exclusive` creates only where absent.
+    /// Land `contents` at `target`, the canonical place the judgment found for `path`, or, for a
+    /// file of a state folder, at `path` as named ([`Self::named_place`]) through a descriptor
+    /// held on its folder, opened without following a link: a folder swapped for a link, before
+    /// or after the judgment, never redirects the write, and a link at the name is replaced.
+    /// `exclusive` creates only where absent.
     async fn land(
         &self,
         path: &Path,
@@ -493,10 +507,11 @@ impl<F: FsReadDyn + FsWriteDyn + FsMetaDyn> JudgedFs<'_, F> {
         exclusive: bool,
     ) -> Result<(), FsError> {
         if crate::permits::in_state_folder(self.inner, &path.to_string_lossy()).await {
-            let name = target.file_name().and_then(|name| name.to_str());
-            let (Some(folder), Some(name)) = (target.parent(), name) else {
+            let named = self.named_place(path).await;
+            let name = named.file_name().and_then(|name| name.to_str());
+            let (Some(folder), Some(name)) = (named.parent(), name) else {
                 return Err(FsError::InvalidData {
-                    path: target.display().to_string(),
+                    path: named.display().to_string(),
                     reason: "a state folder's file names no folder and entry".to_owned(),
                 });
             };

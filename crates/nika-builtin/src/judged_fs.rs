@@ -538,8 +538,9 @@ impl<F: FsReadDyn + FsWriteDyn + FsMetaDyn> JudgedFs<'_, F> {
             let named = self.named_place(path).await?;
             if crate::permits::lexical_only(&named) != crate::permits::lexical_only(target) {
                 return Err(state_refusal(&format!(
-                    "`{}` reaches a state folder through a link or a `..` after one, at `{}`: a \
-                     state folder's file is written only where its path names it",
+                    "`{}` lands at `{}`, which is not where its path names it: a state folder's \
+                     file is written only where its path names it, with no link, no `..` after \
+                     one and no other letter case on the way",
                     path.display(),
                     target.display()
                 )));

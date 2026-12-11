@@ -541,3 +541,51 @@ fn a_missing_project_file_or_mcp_state_file_cannot_be_created() {
         project.refuses(line);
     }
 }
+
+/// Spec 10 §The state folder: a confined program reads, writes and creates nothing in a state
+/// folder, at the root and deeper, in another letter case and through a link, and cannot move one
+/// out of the rule by renaming its `.nika` folder; a fresh `.nika` folder, a nested run's own
+/// traces, is still made.
+#[test]
+fn every_state_folder_stays_out_of_the_jail() {
+    if !SeatbeltSandbox::available() {
+        return;
+    }
+    let project = Project::new("state");
+    let state = project.0.join(".nika/state/w");
+    let deep = project.0.join("sub/inner/.nika/state/v");
+    for folder in [&state, &deep] {
+        std::fs::create_dir_all(folder).expect("mkdir state");
+        std::fs::write(folder.join("f"), "kept\n").expect("state file");
+    }
+    for line in [
+        "cat .nika/state/w/f",
+        "echo x > .nika/state/w/f",
+        "echo x > .nika/state/w/new",
+        "mkdir .nika/state/w2",
+        "cat .NIKA/STATE/w/f",
+        "cat sub/inner/.nika/state/v/f",
+        "echo x > sub/inner/.nika/state/v/f",
+        "ln .nika/state/w/f hard && cat hard",
+        "ln .nika/state/w/f hard && echo x >> hard",
+        "ln -s .nika/state/w/f soft && cat soft",
+        "mv sub/inner/.nika sub/inner/.moved && cat sub/inner/.moved/state/v/f",
+        "rm -r sub/inner/.nika",
+    ] {
+        project.refuses(line);
+    }
+    for folder in [&state, &deep] {
+        assert_eq!(
+            std::fs::read(folder.join("f")).expect("still there"),
+            b"kept\n",
+            "{}",
+            folder.display()
+        );
+    }
+    let fresh =
+        project.run("mkdir -p fresh/.nika/traces && echo t > fresh/.nika/traces/run.ndjson");
+    assert!(
+        fresh.status.success(),
+        "a fresh .nika folder is made: {fresh:?}"
+    );
+}

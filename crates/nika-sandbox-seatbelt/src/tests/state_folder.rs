@@ -30,10 +30,11 @@ fn the_state_folder_deny_is_the_last_rule_of_every_profile() -> FixtureResult {
 #[test]
 fn the_state_folder_deny_reads_and_writes_in_every_letter_case() {
     assert!(STATE_FOLDER_DENY.starts_with("(deny file-read* file-write* (regex #\""));
-    // The `.nika` entry itself takes no write, so no rename moves a state folder out of the rule.
+    // The `.nika` entry itself is never removed or renamed, so no move takes a state folder out
+    // of the rule; it is still made where it is absent.
     assert!(
         STATE_FOLDER_DENY
-            .contains("(deny file-write* (regex #\"/\\.[nN][iI](k|K|\u{212A})[aA]$\"))")
+            .contains("(deny file-write-unlink (regex #\"/\\.[nN][iI](k|K|\u{212A})[aA]$\"))")
     );
     for part in [
         "[nN]", "[iI]", "\u{212A}", "[aA]", "\u{17F}", "[tT]", "[eE]", "(/|$)",

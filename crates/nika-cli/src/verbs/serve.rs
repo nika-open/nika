@@ -102,6 +102,10 @@ fn go(args: &ServeArgs) -> Result<VerbOutput, VerbOutput> {
                 .to_owned(),
         ));
     }
+    // The first read of the filesystem: every flag refusal above came first.
+    if let Some(dir) = args.workflows.as_deref() {
+        workflows_dir(dir).map_err(&fail)?;
+    }
     let (path, registry) = arm::load(&cwd).map_err(|out| fail(out.text))?;
     // #1649 · a registry with no beat fires nothing, ever: a rehearsal of it
     // says so and returns, and the resident says it once and keeps watching
@@ -138,6 +142,24 @@ fn go(args: &ServeArgs) -> Result<VerbOutput, VerbOutput> {
         nika_serve::serve_resident_process_with(&root, state_root, http, &options).map_err(fail)?;
     }
     Ok(VerbOutput::ok(String::new()))
+}
+
+/// `--workflows` names the directory the registry opens, and it is opened
+/// here the same way ([`nika_fs::OwnedDir::open`]: real directories only, no
+/// link on the way). A path it refuses is refused before anything binds, by
+/// the flag, the path as given and the cause in words.
+fn workflows_dir(dir: &Path) -> Result<(), String> {
+    let Err(error) = nika_fs::OwnedDir::open(dir) else {
+        return Ok(());
+    };
+    let cause = match error.kind() {
+        // The open's own sentence (a symbolic link, with its resolved path).
+        _ if error.get_ref().is_some() => error.to_string(),
+        std::io::ErrorKind::NotFound => "no such directory".to_owned(),
+        std::io::ErrorKind::NotADirectory => "not a directory".to_owned(),
+        kind => format!("cannot be opened ({kind})"),
+    };
+    Err(format!("serve · --workflows {}: {cause}", dir.display()))
 }
 
 /// The token recipe `nika serve --bind` and `nika doctor` teach. It creates

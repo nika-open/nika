@@ -687,6 +687,19 @@ fn emit(out: &VerbOutput) -> u8 {
     out.code
 }
 
+/// `nika serve` is a resident: its listening line goes to stderr, and so
+/// does a refusal, so the stream a supervisor keeps (a service journal, a
+/// parent reading the child's errors) holds why it stopped. What a bounded
+/// rehearsal (`--once` · `--dry`) reports on success stays on stdout, and an
+/// environment refusal keeps the shape [`emit`] gives it.
+fn emit_resident(out: &VerbOutput) -> u8 {
+    if matches!(out.code, verbs::exit::OK | verbs::exit::ENV) || out.text.is_empty() {
+        return emit(out);
+    }
+    eprintln!("{}", out.text.trim_end());
+    out.code
+}
+
 fn wire_verb(target: verbs::wire::WireTarget, dir: &str, dry_run: bool, yes: bool) -> u8 {
     let options = verbs::wire::WireOptions {
         dry_run,
@@ -1068,7 +1081,7 @@ fn dispatch_verb(
         Command::Key { action } => emit(&verbs::key::run(action)),
         Command::Consent { action } => emit(&verbs::consent::run(action)),
         Command::Arm(a) => emit(&arm_args::run(a)),
-        Command::Serve(a) => emit(&verbs::serve::run(&a)),
+        Command::Serve(a) => emit_resident(&verbs::serve::run(&a)),
         Command::Sign(args) => emit(&verbs::sign::run(&args)),
         Command::Doctor(args) => doctor_verb(&args, plain_theme),
         Command::Init(args) => emit(&init_verb(&args, plain_theme)),

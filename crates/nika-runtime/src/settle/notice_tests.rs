@@ -213,6 +213,7 @@ fn a_fan_out_records_each_notice_with_its_item() {
             value: serde_json::json!(["a", "b"]),
             tokens: None,
             recovered_from: None,
+            recover_identity: None,
             warning: None,
             child: None,
             cost_usd: None,

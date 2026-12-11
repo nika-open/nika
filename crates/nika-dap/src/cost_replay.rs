@@ -197,6 +197,39 @@ fn json_field(line: &serde_json::Value, name: &str) -> Option<serde_json::Value>
     serde_json::from_str(field(line, name)?.as_str()?).ok()
 }
 
+/// The spend the `parked` rows of a frame state (each recovery a pause left
+/// waiting, its `cost_usd`), and how many rows state one. Nothing for any
+/// other frame.
+fn parked_spend(line: &serde_json::Value) -> (f64, usize) {
+    let Some(serde_json::Value::Array(rows)) = json_field(line, "parked") else {
+        return (0.0, 0);
+    };
+    (rows.iter())
+        .filter_map(|row| row.get("cost_usd").and_then(serde_json::Value::as_f64))
+        .fold((0.0, 0), |(sum, count), cost| (sum + cost, count + 1))
+}
+
+/// Whether the writer kept a frame's `parked` array beside the journal
+/// (`spilled_fields` names it): the line then holds its digest, never the
+/// spend of its rows.
+fn parked_spilled(line: &serde_json::Value) -> bool {
+    let Some(serde_json::Value::Array(keys)) = json_field(line, crate::spill::SPILLED_FIELDS)
+    else {
+        return false;
+    };
+    keys.iter()
+        .any(|key| key.as_str() == Some(nika_runtime::resume::fields::PARKED))
+}
+
+/// Whether a frame of the journal `raw` had its `parked` array kept beside
+/// it: a spend it states only there is not re-summed, never a short total.
+fn parked_kept_beside(raw: &str) -> bool {
+    (raw.lines())
+        .filter(|line| line.contains(crate::spill::SPILLED_FIELDS))
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .any(|frame| parked_spilled(&frame))
+}
+
 /// A numeric field (`cost_usd` · `total_cost_usd` ride as JSON numbers).
 fn num_field(line: &serde_json::Value, name: &str) -> Option<f64> {
     field(line, name)?.as_f64()
@@ -313,6 +346,10 @@ pub fn cost_replay_leg(raw: &str, local: &PricingPin) -> CostReplayLeg {
             spent_usd += c;
             priced_frames += 1;
         }
+        // A recovery a pause left waiting states its spend in its `parked` row.
+        let (parked_usd, parked_rows) = parked_spend(&frame);
+        spent_usd += parked_usd;
+        priced_frames += parked_rows;
     }
     let Some(boot) = boot else {
         return unrecorded();
@@ -337,6 +374,9 @@ pub fn cost_replay_leg(raw: &str, local: &PricingPin) -> CostReplayLeg {
         ),
         MediaPin::NotJudged => None,
     };
+    if parked_kept_beside(raw) {
+        return parked_unrecorded();
+    }
     let mut leg = rejudged(
         &pinned,
         journaled_budget(&boot),
@@ -425,6 +465,19 @@ fn media_refused(pinned: Option<String>, local: String) -> CostReplayLeg {
             "COST-REPLAY — REFUSED · the pinned media price table is not this engine's: a media\n  cost is read against the rates it was billed at, never silently re-priced (C-D3 · spec 15)\n  pinned: {pinned_render}\n  local:  {local}"
         )],
         verdict: CostReplay::MediaRefused { pinned, local },
+    }
+}
+
+/// A leg whose `parked` rows the journal keeps beside it: their spend is not
+/// on its lines, so the re-sum is not attempted. Stated, never a failure of
+/// the trace itself.
+fn parked_unrecorded() -> CostReplayLeg {
+    CostReplayLeg {
+        verdict: CostReplay::Unrecorded,
+        lines: vec![
+            "COST-REPLAY — unrecorded · a pause's parked rows are kept beside the journal,\n  not on its lines · cost-replay not attempted, the trace verdict itself is\n  unaffected"
+                .to_owned(),
+        ],
     }
 }
 
@@ -856,6 +909,55 @@ mod tests {
         };
         assert_eq!(rejudged.budget, None);
         assert!(leg_mid_flight_line(&raw));
+    }
+
+    /// A recovery a pause left waiting states its spend in its row of the
+    /// pause frame's `parked` array, and no other frame carries it: the
+    /// re-sum reads each row and agrees with the pause frame's total.
+    #[test]
+    fn a_pause_re_sums_the_spend_of_its_parked_rows() {
+        let parked = serde_json::json!([
+            {"task": "a", "code": "NIKA-EXEC-001", "cost_usd": 0.02},
+            {"task": "b", "code": "NIKA-EXEC-001"},
+        ])
+        .to_string();
+        let paused = frame(
+            "workflow_paused",
+            &[
+                ("parked", serde_json::Value::String(parked)),
+                ("total_cost_usd", serde_json::json!(0.03)),
+            ],
+        );
+        let raw = journal(&[boot(&local(), None), task_completed(0.01), paused]);
+        let CostReplay::Rejudged(rejudged) = &cost_replay_leg(&raw, &local()).verdict else {
+            panic!("a matching pin re-judges");
+        };
+        assert!((rejudged.spent_usd - 0.03).abs() < 1e-9, "{rejudged:?}");
+        assert_eq!(
+            rejudged.priced_frames, 2,
+            "a row without spend is not priced"
+        );
+        assert_eq!(rejudged.totals, Some(Agreement::Agrees));
+    }
+
+    #[test]
+    fn a_pause_whose_parked_rows_were_kept_beside_the_journal_is_unrecorded() {
+        let spilled = serde_json::json!(["parked"]).to_string();
+        let paused = frame(
+            "workflow_paused",
+            &[
+                (
+                    "parked",
+                    serde_json::json!(format!("sha256:{}", "a".repeat(64))),
+                ),
+                ("spilled_fields", serde_json::Value::String(spilled)),
+                ("total_cost_usd", serde_json::json!(0.03)),
+            ],
+        );
+        let raw = journal(&[boot(&local(), None), task_completed(0.01), paused]);
+        let leg = cost_replay_leg(&raw, &local());
+        assert!(matches!(leg.verdict, CostReplay::Unrecorded), "{leg:?}");
+        assert!(leg.lines.join("\n").contains("parked rows"));
     }
 
     fn leg_mid_flight_line(raw: &str) -> bool {

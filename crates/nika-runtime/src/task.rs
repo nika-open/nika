@@ -72,11 +72,13 @@ mod finally;
 mod finish;
 #[cfg(test)]
 mod future_size_tests;
+mod reevaluate;
 mod seat_stop;
 mod secret_route;
 
 pub(crate) use finally::unwind_tasks_of;
 use finish::assemble_ran_finish;
+pub(crate) use reevaluate::{Recorded, Reevaluated, failed as reevaluated_failed, settled_value};
 pub(crate) use secret_route::SecretRoutes;
 
 pub(crate) use declassify::{DeclassifyEvidence, declassify_evidence};
@@ -145,6 +147,12 @@ pub(crate) enum SettleAs {
     /// no `TaskStarted` · no `on_finally:` — the original run already
     /// ran its cleanup). Settles as a plain success downstream.
     CacheHit { output: Value },
+    /// ADR-099 `--resume` of a task the journal records as recovered by
+    /// its `recover:` (spec 17 §a recovered task on resume): its action
+    /// never runs again, its `recover:` was evaluated again, and it settles
+    /// with that evaluation (no `TaskStarted` · no spend · no
+    /// `on_finally:`). Boxed: cold.
+    Reevaluated(Box<Reevaluated>),
     /// The task ran (dispatched at least once). Boxed: the attempt
     /// history is intrinsically the big variant (and grows with every
     /// attestation lane — the F-P6 binding evidence pushed the enum past
@@ -261,6 +269,12 @@ pub(crate) enum RunResult {
         /// keeps the WHOLE original error as `recovered_from`
         /// (spec 13 §payload · success(recovered)).
         recovered_from: Option<TaskErrorRecord>,
+        /// The identity of the value `on_error.recover` gave
+        /// ([`crate::resume::recover_identity`]), journaled beside
+        /// `recovered_from`. `None` off a recovery, and where that value
+        /// carries a secret. A boxed text: the variant rides every task's
+        /// future, the identity only a recovery's.
+        recover_identity: Option<Box<str>>,
         warning: Option<String>,
         /// The child-run summary when the task was an `invoke: workflow:`
         /// call (spec 14 law 8 · rides the terminal frame as `child`).
@@ -397,9 +411,9 @@ where
 
         // ── ADR-099 resume identity + the skip verdict — extracted
         //    (the 100-line fn ratchet · semantics unchanged) ──
-        let (resume, skip) = self.resume_skip_finish(
-            task, &id, records, inputs, consts, resume_ctx, &integrity, jq_clock,
-        );
+        let reads = (records, bags, &boundary_with);
+        let (resume, skip) =
+            self.resume_skip_finish((task, wf), &id, reads, resume_ctx, &integrity, jq_clock);
         if let Some(finish) = skip {
             return finish;
         }
@@ -456,30 +470,42 @@ where
     /// replay an old answer over a new one). The stamp returns for the
     /// leak filter downstream. A cache hit keeps the pipeline's computed
     /// `integrity` (the rehydrated output carries the task's provenance).
-    #[allow(clippy::too_many_arguments)] // the run-scoped reads + the F-O1 label
+    /// A task the journal records as recovered by its `recover:` is
+    /// evaluated again over `records`, the boundary `with:` and the run's
+    /// value authorities (`bags`), never run (spec 17), and keeps the same
+    /// label and the same gate judgment.
     fn resume_skip_finish(
         &self,
-        task: &RawTask,
+        (task, wf): (&RawTask, &RawWorkflow),
         id: &String,
-        records: &BTreeMap<String, TaskRecord>,
-        inputs: &BTreeMap<String, Value>,
-        consts: &BTreeMap<String, Value>,
+        (records, bags, boundary_with): (
+            &BTreeMap<String, TaskRecord>,
+            ValueBags<'_>,
+            &BTreeMap<String, Value>,
+        ),
         resume_ctx: &crate::resume::ResumeContext,
         integrity: &nika_cap::Integrity,
         jq_clock: nika_cap::JqClock,
     ) -> (Option<crate::resume::ResumeStamp>, Option<Finish>) {
+        let ValueBags { inputs, consts, .. } = bags;
         let resume = crate::resume::stamp(task, records, inputs, consts, resume_ctx);
         let skip = if self.prompt_answers.contains_key(id) {
             None
         } else {
-            self.cache_hit_finish(task, id, resume.as_ref(), jq_clock)
+            let reads = (records, bags, boundary_with);
+            let plan = (&self.resume_plan, self.resume_compat.is_some());
+            let ctx = (resume_ctx, jq_clock);
+            reevaluate::recovered_finish((task, wf), plan, resume.as_ref(), reads, ctx)
+                .or_else(|| self.cache_hit_finish(task, id, resume.as_ref(), jq_clock))
         }
         .map(|mut hit| {
             hit.integrity = integrity.clone();
             // NEP-0013 law 1 · a gate's journaled decision is served only
-            // over the content it bound.
-            let journaled =
-                (self.resume_plan.get(id)).and_then(|prior| prior.approval_shown_hash.as_deref());
+            // over the content it bound. A recovered record holds no decision:
+            // its value came from the recovery, never from an answer.
+            let journaled = (self.resume_plan.get(id))
+                .filter(|prior| prior.recovery.is_none())
+                .and_then(|prior| prior.approval_shown_hash.as_deref());
             let verdict =
                 self.journaled_decision(task, journaled, records, inputs, consts, resume_ctx);
             finish::served_decision(verdict, hit, task)
@@ -571,7 +597,8 @@ where
     /// success (both hashes · §1). The hit settles as a rehydrated
     /// success (`task_cache_hit` at the pens — VISIBLE, never silent);
     /// its `output:` bindings re-evaluate over the rehydrated value
-    /// (pure jq · same programs, same input · spec 04).
+    /// (pure jq · same programs, same input · spec 04). A recovered record
+    /// whose value the journal withholds is never a hit (spec 17).
     fn cache_hit_finish(
         &self,
         task: &RawTask,
@@ -582,6 +609,15 @@ where
         let stamp = resume?;
         let prior = self.resume_plan.get(id)?;
         if prior.def_hash != stamp.def_hash || prior.input_hash != stamp.input_hash {
+            return None;
+        }
+        // A recovered value the journal holds only by its length and digest is never served,
+        // nor is a record recovered by the `recover:` the task still holds: it is evaluated
+        // again ([`reevaluate`]) or it runs.
+        let withheld = crate::resume::withholds_bytes(&prior.output);
+        let recovered = (prior.recovery.as_ref())
+            .is_some_and(|mark| !mark.output_held || reevaluate::recover_of(task).is_some());
+        if withheld || recovered {
             return None;
         }
         let mut settle = SettleAs::CacheHit {
@@ -705,6 +741,7 @@ where
                 acc.outputs,
                 acc.tokens_sum,
                 (acc.first_error, acc.first_recovered_from),
+                &acc.recovered_rows,
                 (acc.cost_sum, acc.unpriced),
             )
         };
@@ -979,7 +1016,7 @@ where
                 .await
         };
         let parts = (note, retries, agent_buffer, attempt_marks);
-        self.attempts_settled((task, scope), outcome, parts, started, witness)
+        self.attempts_settled((task, wf, scope), outcome, parts, started, witness)
     }
 
     /// The task's record once its attempts settled (split out of `attempt_loop` at the 100-line
@@ -987,7 +1024,7 @@ where
     /// stop during them keeps the failure from `on_error`.
     fn attempts_settled(
         &self,
-        (task, scope): (&RawTask, &Scope<'_>),
+        (task, wf, scope): (&RawTask, &RawWorkflow, &Scope<'_>),
         outcome: Result<DispatchOk, FailedOutcome>,
         (note, retries, agent_buffer, attempt_marks): (
             String,
@@ -1003,7 +1040,7 @@ where
         let agent_events = stamp_attempts(agent_buffer.into_events(), &attempt_marks);
         let attempts = (note, retries, agent_events, duration_ms);
         settled_task(
-            (task, scope, self.world_stopped()),
+            (task, wf, scope, self.world_stopped()),
             outcome,
             attempts,
             witness.take(),
@@ -1118,7 +1155,7 @@ fn attempt_note(mut note: String, action: &RawAction) -> String {
 /// ratchet): the outcome folded into its result, evidence and usage, beside the attempts' note,
 /// retries, agent events and time, and the permit decisions they took.
 fn settled_task(
-    (task, scope, stopped): (&RawTask, &Scope<'_>, bool),
+    (task, wf, scope, stopped): (&RawTask, &RawWorkflow, &Scope<'_>, bool),
     outcome: Result<DispatchOk, FailedOutcome>,
     (note, retries, agent_events, duration_ms): (
         String,
@@ -1128,7 +1165,7 @@ fn settled_task(
     ),
     decisions: Vec<crate::witness::PermitDecision>,
 ) -> RanTask {
-    let (result, evidence, usage) = dispatch_result((task, scope), outcome, stopped);
+    let (result, evidence, usage) = dispatch_result((task, wf, scope), outcome, stopped);
     RanTask {
         note,
         retries,
@@ -1239,6 +1276,7 @@ fn standing_settle() -> SettleAs {
             value: Value::Bool(true),
             tokens: None,
             recovered_from: None,
+            recover_identity: None,
             warning: None,
             child: None,
             cost_usd: None,
@@ -1285,6 +1323,8 @@ pub(crate) fn success_output(settle: &SettleAs) -> Option<&Value> {
         // A cache hit IS a success — bindings extract from the
         // rehydrated output (ADR-099 · downstream parity with live).
         SettleAs::CacheHit { output } => Some(output),
+        // So is a recovery evaluated again, unless its render failed.
+        SettleAs::Reevaluated(again) => again.settled.as_ref().ok(),
         SettleAs::Cancelled { .. }
         | SettleAs::SkippedGate { .. }
         | SettleAs::FailedBeforeStart { .. } => None,
@@ -1294,16 +1334,49 @@ pub(crate) fn success_output(settle: &SettleAs) -> Option<&Value> {
 /// Drop the resume stamp when the success output carries a resolved
 /// secret VALUE — it must not reach the trace (ADR-099 §1: no
 /// secret-derived material); the task then records no key and re-runs
-/// live on resume.
-fn filter_leaky_resume(
+/// live on resume. A recovered value that carries one keeps the stamp
+/// without its output ([`crate::resume::ResumeStamp::without_output`]):
+/// the frame journals the hashes and the recovered mark, never the value or
+/// its identity, so a resume evaluates that `recover:` again and never runs
+/// the action (spec 17).
+pub(crate) fn filter_leaky_resume(
     resume: Option<crate::resume::ResumeStamp>,
     settle: &SettleAs,
     resume_ctx: &crate::resume::ResumeContext,
 ) -> Option<crate::resume::ResumeStamp> {
-    resume.filter(|_| {
-        success_output(settle)
-            .and_then(|v| serde_json::to_string(v).ok())
-            .is_none_or(|text| !resume_ctx.leaks_secret(&text))
+    let leaks = success_output(settle)
+        .and_then(|v| serde_json::to_string(v).ok())
+        .is_some_and(|text| resume_ctx.leaks_secret(&text));
+    if !leaks {
+        return resume;
+    }
+    resume
+        .filter(|_| recovered_alone(settle))
+        .map(crate::resume::ResumeStamp::without_output)
+}
+
+/// Whether `settle` is a success whose whole value a recovery gave,
+/// evaluated live or again: a recovered task, or a fan-out whose every row
+/// was recovered.
+fn recovered_alone(settle: &SettleAs) -> bool {
+    let (value, items) = match settle {
+        SettleAs::Ran(ran) => match &ran.result {
+            RunResult::Success {
+                value,
+                recovered_from: Some(_),
+                ..
+            } => (value, ran.items.as_ref()),
+            _ => return false,
+        },
+        SettleAs::Reevaluated(again) => match &again.settled {
+            Ok(value) => (value, again.items.as_ref()),
+            Err(_) => return false,
+        },
+        _ => return false,
+    };
+    items.is_none_or(|fan| {
+        let rows = value.as_array().map_or(0, Vec::len);
+        usize::try_from(fan.recovered).is_ok_and(|recovered| recovered == rows)
     })
 }
 
@@ -1375,6 +1448,10 @@ fn replace_success_with_failure(settle: &mut SettleAs, error: TaskErrorRecord) {
                 stage: "output",
                 error,
             };
+        }
+        // Over a value a recovery evaluated again: that evaluation fails.
+        SettleAs::Reevaluated(again) if again.settled.is_ok() => {
+            again.settled = Err(error);
         }
         _ => {}
     }
@@ -1503,7 +1580,7 @@ fn eval_gate(gate: &WhenGate, scope: &Scope<'_>) -> Result<bool, RuntimeError> {
 /// finding (never a warn), and a post-gate verb failure keeps the passed
 /// gate's attestation.
 fn dispatch_result(
-    (task, scope): (&RawTask, &Scope<'_>),
+    (task, wf, scope): (&RawTask, &RawWorkflow, &Scope<'_>),
     outcome: Result<DispatchOk, FailedOutcome>,
     stopped: bool,
 ) -> (
@@ -1541,6 +1618,7 @@ fn dispatch_result(
             value,
             tokens,
             recovered_from: None,
+            recover_identity: None,
             warning,
             child,
             cost_usd,
@@ -1559,13 +1637,17 @@ fn dispatch_result(
         Err(failed) if stopped && crate::world_stop::is_world_refusal(&failed.record) => {
             crate::world_stop::failed_without_armor(failed)
         }
-        Err(failed) => apply_on_error(task, scope, failed),
+        Err(failed) => apply_on_error((task, wf), scope, failed),
     };
     (result, evidence, usage)
 }
 
 /// `on_error:` (spec 05) — filter (`on_codes`) → ONE action.
-fn apply_on_error(task: &RawTask, scope: &Scope<'_>, failed: FailedOutcome) -> RunResult {
+fn apply_on_error(
+    (task, wf): (&RawTask, &RawWorkflow),
+    scope: &Scope<'_>,
+    failed: FailedOutcome,
+) -> RunResult {
     if failed.operator_cancelled {
         return RunResult::OperatorCancelled(Box::new(failed));
     }
@@ -1599,7 +1681,10 @@ fn apply_on_error(task: &RawTask, scope: &Scope<'_>, failed: FailedOutcome) -> R
     match &on_error.value.action {
         OnErrorAction::Recover(value) => match expr::render_json(&value.value, scope) {
             Ok(recovered) => {
-                RunResult::recovered(recovered, error, (cost_usd, cost_unpriced), child)
+                // Its identity, over the records as a resume rebuilds them, rides the frame.
+                let identity = crate::resume::recover_identity(&value.value, scope, &wf.tasks);
+                let spend = (cost_usd, cost_unpriced);
+                RunResult::recovered(recovered, error, spend, child, identity)
             }
             // A render failure explained ONLY by not-yet-terminal task
             // referents AWAITS them (spec 05 §recover step 3 · a recover

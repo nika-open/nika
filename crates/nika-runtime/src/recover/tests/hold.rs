@@ -1124,11 +1124,14 @@ async fn an_operator_stop_cancels_a_waiting_task_once() {
     assert_eq!(calls(&shell).len(), 3, "nothing ran after the stop");
 }
 
-/// A pause while a dependent waits: like the parked task it waits on, it
-/// has not happened yet. It gets no frame and no record, and re-runs on
+/// A pause while a recovery waits: the recovery journals what it ran before
+/// the pause frame, and the pause frame names it in its `parked` rows with
+/// its error, attempts and hashes, never its rendered `with:`. It has no
+/// terminal frame and no record in that leg. The dependent that waits on it
+/// has not happened yet: it gets no frame and no record, and runs on
 /// `--resume`; the siblings that ran keep theirs.
 #[tokio::test]
-async fn a_pause_leaves_a_waiting_task_unemitted() {
+async fn a_pause_journals_a_waiting_recovery_and_leaves_its_dependent_unemitted() {
     let yaml = r#"
 nika: recover-hold-pause
 permits: { exec: true, tools: ["nika:prompt"] }
@@ -1181,10 +1184,51 @@ tasks:
         assert_eq!(terminals(&events, id), [EventKind::TaskCompleted], "`{id}`");
     }
     for id in ["risky", "sink", "source", "ask"] {
-        assert!(terminals(&events, id).is_empty(), "`{id}` has no frame yet");
+        assert!(
+            terminals(&events, id).is_empty(),
+            "`{id}` has no terminal frame"
+        );
         assert!(
             !outcome.records.contains_key(id),
             "`{id}` has no record yet"
         );
     }
+    let paused_at = (events.iter())
+        .position(|e| e.kind == EventKind::WorkflowPaused)
+        .expect("the pause frame");
+    assert!(
+        frame_at(&events, EventKind::TaskStarted, "risky") < paused_at,
+        "the waiting recovery journals its start before the pause"
+    );
+    // A task scheduled in a wave but never started has not happened: no start, no terminal.
+    for id in ["sink", "source"] {
+        let named: Vec<EventKind> = (events.iter())
+            .filter(|e| e.str_field("task") == Some(id) && e.kind != EventKind::TaskScheduled)
+            .map(|e| e.kind)
+            .collect();
+        assert!(named.is_empty(), "`{id}` has not happened: {named:?}");
+    }
+    let parked = events[paused_at]
+        .str_field("parked")
+        .expect("the parked rows");
+    let rows: serde_json::Value = serde_json::from_str(parked).expect("one JSON text");
+    let rows = rows.as_array().expect("an array");
+    assert_eq!(rows.len(), 1, "one row per waiting recovery");
+    let row = &rows[0];
+    assert_eq!(row["task"], "risky");
+    assert!(
+        row["code"]
+            .as_str()
+            .is_some_and(|code| code.starts_with("NIKA-"))
+    );
+    assert_eq!(row["attempts"], 1);
+    assert_eq!(row["transient"], false);
+    for key in ["def_hash", "def_hash_core", "input_hash"] {
+        assert!(row[key].as_str().is_some_and(|h| h.len() == 64), "`{key}`");
+    }
+    assert!(row.get("with").is_none(), "never the rendered `with:`");
+    assert!(
+        row.get("cost_usd").is_none(),
+        "an unpriced task states no spend"
+    );
 }

@@ -88,6 +88,7 @@ fn resolved(value: Value) -> crate::task::SettleAs {
             value,
             tokens: None,
             recovered_from: None,
+            recover_identity: None,
             warning: None,
             child: None,
             cost_usd: None,

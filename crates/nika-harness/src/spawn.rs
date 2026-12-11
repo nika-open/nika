@@ -12,7 +12,9 @@
 //! `$HOME` · its keychain); scrubbing its environment would break the
 //! whole legitimacy model. What never crosses is NIKA'S side of the
 //! boundary: the child env is COMPOSED (the runner floor ∪ the
-//! adapter's declared passthrough), and no credential-shaped variable
+//! adapter's declared passthrough, over a parent whose missing account
+//! variable takes the other one, or else the process's account when the
+//! system names it), and no credential-shaped variable
 //! of the parent (`*_API_KEY` · `*_TOKEN` · `*_SECRET` · `NIKA_*`)
 //! ever rides the floor — [`compose_env`] is pure and the negative
 //! test pins it.
@@ -134,7 +136,13 @@ fn take_probe_pipes(
 
 /// The env floor a spawned adapter always receives — the variables a
 /// CLI needs to run at all, none of them a secret channel.
-const ENV_FLOOR: [&str; 7] = ["HOME", "PATH", "TERM", "LANG", "LC_ALL", "USER", "TMPDIR"];
+const ENV_FLOOR: [&str; 8] = [
+    "HOME", "PATH", "TERM", "LANG", "LC_ALL", "USER", "LOGNAME", "TMPDIR",
+];
+
+/// The account variables a CLI may read to find its own sign-in (#2139): Claude Code looks its
+/// login up under the account name, so with neither set a signed-in seat reads signed out.
+const ACCOUNT_NAMES: [&str; 2] = ["USER", "LOGNAME"];
 
 /// What the Claude Code programs may read beside the floor: their relocatable config home, and
 /// the machine's proxy and certificate bundle. A session opened without the settings files no
@@ -222,6 +230,48 @@ pub fn compose_env(
     }
     env.retain(|k, _| !credential_shaped(k));
     env
+}
+
+/// This process's environment as the parent of what a seat starts: an account variable it
+/// lacks (or holds empty) takes the other one's value, or else the name of the account the
+/// process runs as, so a host that starts `nika` with a minimal environment (a supervisor, a
+/// test harness, an app that passes only what it means to) still gives its seats the account
+/// their sign-in is filed under. The system's user database is read only when neither is set.
+#[must_use]
+pub(crate) fn process_parent() -> BTreeMap<String, String> {
+    with_account(std::env::vars().collect(), account_name)
+}
+
+/// `parent` with each account variable it lacks or holds empty set to the account it names
+/// already (`USER` first, then `LOGNAME`), or else to what `account` answers, asked only then;
+/// a variable that holds a name keeps it, and with no name at all nothing is added. PURE but
+/// for `account`.
+pub(crate) fn with_account(
+    mut parent: BTreeMap<String, String>,
+    account: impl FnOnce() -> Option<String>,
+) -> BTreeMap<String, String> {
+    let named = ACCOUNT_NAMES
+        .iter()
+        .find_map(|name| parent.get(*name).filter(|value| !value.is_empty()).cloned());
+    let Some(name) = named.or_else(account).filter(|name| !name.is_empty()) else {
+        return parent;
+    };
+    for key in ACCOUNT_NAMES {
+        let slot = parent.entry(key.to_owned()).or_default();
+        if slot.is_empty() {
+            slot.clone_from(&name);
+        }
+    }
+    parent
+}
+
+/// The name of the account this process runs as (its effective user), when the system's user
+/// database knows it.
+fn account_name() -> Option<String> {
+    nix::unistd::User::from_uid(nix::unistd::geteuid())
+        .ok()
+        .flatten()
+        .map(|user| user.name)
 }
 
 /// The variable every program a seat starts finds set: a `nika` run from a seat's shell knows
@@ -509,7 +559,7 @@ impl SpawnedHarness {
         purpose: &str,
     ) -> Result<ProbeOutput, HarnessError> {
         self.admit(command)?;
-        let parent: BTreeMap<String, String> = std::env::vars().collect();
+        let parent = process_parent();
         let env = compose_env(&parent, &self.adapter.passthrough_env);
         let command_line = format!("{command} {}", args.join(" "));
         let mut child = tokio::process::Command::new(command)
@@ -713,7 +763,7 @@ impl SpawnedHarness {
         profile_env: &[(String, String)],
     ) -> Option<crate::session_folder::SessionFolder> {
         let below_home = self.adapter.session_image_folder?;
-        let parent: BTreeMap<String, String> = std::env::vars().collect();
+        let parent = process_parent();
         let home = self.session_env(&parent, profile_env).remove("HOME")?;
         Some(crate::session_folder::SessionFolder {
             seat: self.adapter.id.clone(),
@@ -738,7 +788,7 @@ impl SpawnedHarness {
         profile_env: &[(String, String)],
         named: Option<&NamedProfile>,
     ) -> Result<tokio::process::Child, HarnessError> {
-        let parent: BTreeMap<String, String> = std::env::vars().collect();
+        let parent = process_parent();
         let env = self.session_env(&parent, profile_env);
         self.project_preflight(cwd, &env)?;
         self.admit(&self.adapter.command)?;
@@ -823,7 +873,7 @@ impl SpawnedHarness {
         use crate::authoring::acp::codex;
         // The bundled codex is found from the adapter's own name: an absent host has none.
         self.admit(&self.adapter.command)?;
-        let parent: BTreeMap<String, String> = std::env::vars().collect();
+        let parent = process_parent();
         let env = compose_env(&parent, &self.adapter.passthrough_env);
         let binary = codex::bundled_codex(&self.adapter.command, &env)
             .map_err(|reason| HarnessError::Unavailable { reason })?;
@@ -948,7 +998,7 @@ impl SpawnedHarness {
         // Codex seat's project configuration is not judged here; every session's spawn judges
         // it (`spawn_child`), and a probe works the same from a configured project.
         self.admit(&self.adapter.command)?;
-        let parent: BTreeMap<String, String> = std::env::vars().collect();
+        let parent = process_parent();
         let env = compose_env(&parent, &self.adapter.passthrough_env);
         let mut cmd = tokio::process::Command::new(&self.adapter.command);
         cmd.args(&self.adapter.args)
@@ -1124,7 +1174,7 @@ impl SpawnedHarness {
         let codex = (self.completion)
             .is_some_and(|one_shot| one_shot.profile == crate::authoring::acp::Profile::Codex);
         codex.then(|| {
-            let parent: BTreeMap<String, String> = std::env::vars().collect();
+            let parent = process_parent();
             let env = compose_env(&parent, &self.adapter.passthrough_env);
             crate::authoring::acp::codex::config_stamp(&env)
         })
@@ -1371,6 +1421,63 @@ mod tests {
         }
         // Non-floor, non-passthrough plain vars do not cross either.
         assert!(!env.contains_key("NO_COLOR"));
+    }
+
+    /// #2139 · a parent with no account variable gives a seat the account its sign-in is filed
+    /// under; one variable set fills the other; both set keep theirs and the user database is
+    /// never asked; with no name anywhere nothing is added.
+    #[test]
+    fn a_parent_with_no_account_variable_takes_the_process_account() {
+        // The parent's own account variables, what the user database answers, the pair the
+        // child receives, and whether the database was asked.
+        type Case = (
+            &'static [(&'static str, &'static str)],
+            Option<&'static str>,
+            (Option<String>, Option<String>),
+            bool,
+        );
+        let minimal = parent_with_secrets();
+        let with = |pairs: &[(&str, &str)], account: Option<&str>| {
+            let mut parent = minimal.clone();
+            for (name, value) in pairs {
+                parent.insert((*name).to_owned(), (*value).to_owned());
+            }
+            let asked = std::cell::Cell::new(false);
+            let env = compose_env(
+                &with_account(parent, || {
+                    asked.set(true);
+                    account.map(str::to_owned)
+                }),
+                &[],
+            );
+            (
+                env.get("USER").cloned(),
+                env.get("LOGNAME").cloned(),
+                asked.get(),
+            )
+        };
+        let both = |name: &str| (Some(name.to_owned()), Some(name.to_owned()));
+        let cases: [Case; 7] = [
+            (&[], Some("ada"), both("ada"), true),
+            (&[("USER", "grace")], Some("ada"), both("grace"), false),
+            (&[("LOGNAME", "grace")], Some("ada"), both("grace"), false),
+            (
+                &[("USER", "grace"), ("LOGNAME", "lin")],
+                Some("ada"),
+                (Some("grace".to_owned()), Some("lin".to_owned())),
+                false,
+            ),
+            (&[("USER", "")], Some("ada"), both("ada"), true),
+            (&[], None, (None, None), true),
+            (&[], Some(""), (None, None), true),
+        ];
+        for (pairs, account, (user, logname), asked) in cases {
+            assert_eq!(
+                with(pairs, account),
+                (user, logname, asked),
+                "{pairs:?} with account {account:?}"
+            );
+        }
     }
 
     #[test]

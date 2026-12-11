@@ -172,8 +172,7 @@ impl OneShotExec {
     }
 
     fn env(&self) -> BTreeMap<String, String> {
-        #[allow(clippy::disallowed_methods)] // process boundary; filtered by compose_env
-        let parent: BTreeMap<String, String> = std::env::vars().collect();
+        let parent = crate::spawn::process_parent();
         let passthrough: Vec<String> = self
             .cli
             .passthrough()

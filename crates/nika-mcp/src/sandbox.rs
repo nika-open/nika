@@ -194,6 +194,9 @@ impl McpServerConfig {
         spec.fs_read = vec![format!("{root}/**")];
         spec.fs_write = vec![format!("{root}/**")];
         spec.fs_write_denied = nika_exec_runner::sandbox_spec::read_only_project_paths(&root);
+        // The project's state folder stays out of the server's reach (spec 10 §The state folder);
+        // a boundary that reaches the engine's own folder is refused before any spawn.
+        spec.fs_denied = nika_exec_runner::sandbox_spec::denied_folders(Path::new(&root), None);
         spec.net = self.network.clone();
         spec
     }

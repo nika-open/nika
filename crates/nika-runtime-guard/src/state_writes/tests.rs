@@ -120,3 +120,37 @@ fn a_record_that_does_not_read_back_whole_is_refused() {
     assert!(state_record(&home, &w.root, true).is_err());
     assert!(state_record(&home, &w.root, false).is_err());
 }
+
+#[test]
+fn the_roots_the_engine_keeps_a_state_record_for_are_listed() {
+    let w = World::new();
+    let home = w.guard();
+    assert!(
+        home.state_write_roots().unwrap().is_empty(),
+        "no guard folder yet"
+    );
+    let store = GuardStore {
+        folder: home.open(&w.root).unwrap(),
+    };
+    store
+        .save(&files(&[(".nika/state/me/cursor.json", 7)]))
+        .unwrap();
+    assert_eq!(home.state_write_roots().unwrap(), vec![w.root.clone()]);
+}
+
+#[test]
+fn a_state_record_that_does_not_read_back_refuses_the_listing() {
+    // A root left out would be a state folder left in reach: the listing refuses, never skips.
+    let w = World::new();
+    let home = w.guard();
+    let folder = home.open(&w.root).unwrap();
+    std::fs::write(folder.path().join("state-writes.json"), b"{ not json").unwrap();
+    let refused = home
+        .state_write_roots()
+        .expect_err("a malformed record refuses");
+    assert!(
+        home.said(&refused).contains("state-writes.json"),
+        "{}",
+        home.said(&refused)
+    );
+}

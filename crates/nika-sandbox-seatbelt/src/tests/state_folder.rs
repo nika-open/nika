@@ -42,3 +42,29 @@ fn the_state_folder_deny_reads_and_writes_in_every_letter_case() {
         assert!(STATE_FOLDER_DENY.contains(part), "{part}");
     }
 }
+
+/// Each folder no jail reaches is denied for reading and writing as a subpath, after every allow
+/// rule and before the state folder rules that end the profile.
+#[test]
+fn a_denied_folder_is_denied_after_every_allow_rule() -> FixtureResult {
+    let root = scratch("denied-folders")?;
+    let at = root.display().to_string();
+    let mut spec = SandboxSpec::new();
+    spec.fs_read = vec![format!("{at}/**")];
+    spec.fs_write = vec![format!("{at}/**")];
+    spec.fs_denied = vec![format!("{at}/.nika/state"), format!("{at}/home/.nika")];
+    let p = fixture("profile must build", build_profile(&spec, None))?;
+    let first = p
+        .find("(deny file-read* file-write* (subpath")
+        .ok_or("a subpath deny")?;
+    assert!(
+        !p[first..].contains("(allow"),
+        "no allow after the first denied folder: {p}"
+    );
+    for folder in [".nika/state", "home/.nika"] {
+        let rule = format!("{folder}\"))");
+        assert!(p.contains(&rule), "{folder}: {p}");
+    }
+    assert!(p.ends_with(STATE_FOLDER_DENY));
+    Ok(())
+}

@@ -520,16 +520,21 @@ impl ServiceExecutionDriver {
         let Some(home) = &self.guard_home else {
             return config;
         };
+        let mut config = config.unwrap_or_else(|| {
+            let run = self.workflow.run.as_ref().map(|run| &run.value);
+            RuntimeConfig::new(None, RunSeams::of(run).jitter_seed)
+        });
         let closed = nika_check::analyzer::state_folder::closed(&self.workflow);
         let root = self.sandbox_root();
-        let Ok(record) = nika_runtime::state_writes::state_record(home, &root, closed) else {
-            return config;
-        };
-        let config = config.unwrap_or_else(|| {
-            let run = self.workflow.run.as_ref().map(|run| &run.value);
-            RuntimeConfig::new(None, nika_runtime::compose::RunSeams::of(run).jitter_seed)
-        });
-        Some(config.with_state_record(Arc::new(record)))
+        if let Ok(record) = nika_runtime::state_writes::state_record(home, &root, closed) {
+            config = config.with_state_record(Arc::new(record));
+        }
+        // Every root the engine keeps a state record for: its state folder stays out of every
+        // jail. A listing that cannot be read whole starts no program.
+        Some(match home.state_write_roots() {
+            Ok(roots) => config.with_state_roots(roots),
+            Err(error) => config.with_state_roots_refused(home.said(&error)),
+        })
     }
 
     fn base_runtime(

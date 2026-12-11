@@ -493,8 +493,9 @@ fn build_profile(spec: &SandboxSpec, cwd: Option<&Path>) -> Result<String, Comma
         _ => p.push_str("(allow network-outbound (remote ip \"localhost:*\"))\n"),
     }
 
-    // After every allow rule: the paths no write grant opens.
+    // After every allow rule: the paths no write grant opens, then the folders no jail reaches.
     write_denied_paths(&mut p, &spec.fs_write_denied)?;
+    denied_folders(&mut p, &spec.fs_denied)?;
     // The very last rule: every state folder, read and write (SBPL's last match wins).
     p.push_str(STATE_FOLDER_DENY);
     Ok(p)
@@ -524,6 +525,25 @@ fn write_denied_paths(p: &mut String, paths: &[String]) -> Result<(), CommandSan
         .collect();
     for path in &spellings {
         let _ = writeln!(p, "(deny file-write* (literal {}))", sbpl_string(path)?);
+    }
+    Ok(())
+}
+
+/// The folders no jail reads or writes ([`SandboxSpec::fs_denied`]): one `deny file-read*
+/// file-write*` rule on a `subpath` per spelling the kernel may report each folder by
+/// ([`denied_spellings`]), written after every allow rule.
+fn denied_folders(p: &mut String, folders: &[String]) -> Result<(), CommandSandboxError> {
+    use std::fmt::Write as _;
+    let spellings: std::collections::BTreeSet<String> = folders
+        .iter()
+        .flat_map(|folder| denied_spellings(folder.as_str()))
+        .collect();
+    for folder in &spellings {
+        let _ = writeln!(
+            p,
+            "(deny file-read* file-write* (subpath {}))",
+            sbpl_string(folder)?
+        );
     }
     Ok(())
 }

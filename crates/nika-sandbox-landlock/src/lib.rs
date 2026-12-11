@@ -213,13 +213,15 @@ fn build_jail_args(spec: &SandboxSpec) -> Result<Vec<String>, CommandSandboxErro
     }
 
     // Declared reads · read-only binds under the validated literal prefix.
+    let mut readable = Vec::new();
     for glob in &spec.fs_read {
         let Some(prefix) = grant_subpath(glob)? else {
             continue; // a glob with no literal prefix is un-expressible as a bind
         };
         a.push("--ro-bind-try".to_owned());
         a.push(prefix.clone());
-        a.push(prefix);
+        a.push(prefix.clone());
+        readable.push(prefix);
     }
 
     // Declared writes · read-write binds of what exists now, under the validated literal
@@ -253,6 +255,17 @@ fn build_jail_args(spec: &SandboxSpec) -> Result<Vec<String>, CommandSandboxErro
         a.push(path);
     }
 
+    // The folders no jail reaches (spec 10 §The state folder), after every bind: each one that
+    // exists at or under a bind is hidden behind an empty read-only tmpfs. A mount that fails
+    // fails the launcher, so the program never runs with such a folder reachable.
+    let bound: Vec<String> = readable.into_iter().chain(writable).collect();
+    for folder in masked_folders(&spec.fs_denied, &bound) {
+        a.push("--tmpfs".to_owned());
+        a.push(folder.clone());
+        a.push("--remount-ro".to_owned());
+        a.push(folder);
+    }
+
     // Network: `--unshare-all` already dropped the net namespace. The ALLOW
     // arms re-share it and bind the resolver config read-only — Allow (the
     // explicit escape hatch) and Allowlist, which shares the namespace so
@@ -271,6 +284,34 @@ fn build_jail_args(spec: &SandboxSpec) -> Result<Vec<String>, CommandSandboxErro
     }
 
     Ok(a)
+}
+
+/// The [`SandboxSpec::fs_denied`] folders the jail hides, once each, shallowest first: each one
+/// that exists, at its canonical place, at or under one of the `bound` paths, and not inside
+/// another one hidden already. A folder that does not exist, or lies outside every bind, is not
+/// in the jail's view to begin with.
+fn masked_folders(denied: &[String], bound: &[String]) -> Vec<String> {
+    use std::path::PathBuf;
+    // Both sides at their canonical place, as the launcher's own view of the host names them.
+    let bound: Vec<PathBuf> = (bound.iter())
+        .filter_map(|b| std::fs::canonicalize(b).ok())
+        .collect();
+    let mut out: Vec<PathBuf> = (denied.iter())
+        .filter_map(|folder| std::fs::canonicalize(folder).ok())
+        .filter(|folder| folder.is_dir())
+        .filter(|folder| bound.iter().any(|b| folder.starts_with(b)))
+        .collect();
+    out.sort();
+    out.dedup();
+    let mut kept: Vec<PathBuf> = Vec::new();
+    for folder in out {
+        if !kept.iter().any(|outer| folder.starts_with(outer)) {
+            kept.push(folder);
+        }
+    }
+    (kept.into_iter())
+        .map(|folder| folder.display().to_string())
+        .collect()
 }
 
 /// The [`SandboxSpec::fs_write_denied`] entries the jail holds, folded, once each, as
@@ -727,6 +768,49 @@ mod tests {
             args.iter().any(|a| a == "--share-net"),
             "the allowlist arm shares the namespace so the loopback proxy is reachable"
         );
+    }
+
+    /// Spec 10 §The state folder: each denied folder that exists under a bind is hidden behind an
+    /// empty read-only tmpfs after every bind; one that is absent, outside every bind, or inside
+    /// another hidden one adds no mount.
+    #[test]
+    fn a_denied_folder_under_a_bind_is_masked_after_every_bind() {
+        let s = Scratch::new("masks");
+        let state = s.0.join(".nika/state");
+        std::fs::create_dir_all(state.join("w")).unwrap();
+        let mut spec = SandboxSpec::new();
+        spec.fs_write = vec![format!("{}/**", s.0.display())];
+        spec.fs_denied = vec![
+            state.display().to_string(),
+            state.join("w").display().to_string(),
+            s.0.join("absent/.nika/state").display().to_string(),
+            "/nonexistent-nika-outside/.nika".to_owned(),
+        ];
+        let args = build_jail_args(&spec).unwrap();
+        let canon = std::fs::canonicalize(&state).unwrap().display().to_string();
+        let masks: Vec<&[String]> = args
+            .windows(4)
+            .filter(|w| w[0] == "--tmpfs" && w[1] != "/tmp")
+            .collect();
+        assert_eq!(masks.len(), 1, "one mask: {args:?}");
+        assert_eq!(
+            masks[0],
+            [
+                "--tmpfs".to_owned(),
+                canon.clone(),
+                "--remount-ro".to_owned(),
+                canon.clone()
+            ]
+        );
+        let mask_at = args
+            .windows(2)
+            .position(|w| w[0] == "--tmpfs" && w[1] == canon)
+            .unwrap();
+        let last_bind = args
+            .windows(1)
+            .rposition(|w| w[0] == "--bind" || w[0] == "--ro-bind" || w[0] == "--ro-bind-try")
+            .unwrap();
+        assert!(mask_at > last_bind, "the mask follows every bind: {args:?}");
     }
 
     /// A directory of this test process, created now and removed when it drops.

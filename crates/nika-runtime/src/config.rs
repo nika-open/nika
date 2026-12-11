@@ -69,6 +69,13 @@ pub struct RuntimeConfig {
     /// holds, refuses a resumed run's write there, and adds a closed run's write. `None` = no
     /// record, so no state folder read is judged by one (a run with no project root).
     pub state_record: Option<std::sync::Arc<nika_builtin::StateRecord>>,
+    /// The project roots the engine keeps a state record for: the jail of every program the run
+    /// launches leaves each one's state folder out (spec 10 §The state folder). Empty = only the
+    /// run root's.
+    pub state_roots: Vec<std::path::PathBuf>,
+    /// Why the project roots the engine keeps a state record for could not be listed whole: the
+    /// run then starts no program, since a root left out would be a state folder left in reach.
+    pub state_roots_refused: Option<String>,
     /// The reads of a run under a standing consent record (spec 10, standing consent (b)):
     /// the builtin plane judges every read against them, a gate passes on the record only
     /// while they agree, and the run stops at its next wave boundary once a read after a gate
@@ -119,6 +126,8 @@ impl RuntimeConfig {
             project_root_fingerprint: None,
             write_origins: None,
             state_record: None,
+            state_roots: Vec::new(),
+            state_roots_refused: None,
             standing_world: None,
             standing_admission: None,
             provider_gate: None,
@@ -150,6 +159,21 @@ impl RuntimeConfig {
         admission: crate::approval::standing::StandingAdmission,
     ) -> Self {
         self.standing_admission = Some(admission);
+        self
+    }
+
+    /// Leave the state folder of each of `roots` out of every jail the run starts (builder).
+    #[must_use]
+    pub fn with_state_roots(mut self, roots: Vec<std::path::PathBuf>) -> Self {
+        self.state_roots = roots;
+        self
+    }
+
+    /// The project roots the engine keeps a state record for could not be listed (builder): the
+    /// run starts no program, for `why`.
+    #[must_use]
+    pub fn with_state_roots_refused(mut self, why: String) -> Self {
+        self.state_roots_refused = Some(why);
         self
     }
 

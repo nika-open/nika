@@ -470,7 +470,6 @@ impl Dispatched {
     }
 
     /// A refusal under the state folder law (`NIKA-AUTH-013`), before anything is sent.
-    #[cfg(feature = "access-harness")]
     fn state_folder_err(note: &str, reason: String) -> Self {
         Self {
             note: note.to_owned(),
@@ -985,6 +984,17 @@ where
         note: &str,
         witness: &crate::witness::PermitWitness,
     ) -> Result<nika_kernel::process::SandboxSpec, Box<Dispatched>> {
+        // A jail leaves out the state folder of every root the engine keeps a record for: when
+        // those roots cannot be listed whole, no program starts (spec 10 §The state folder).
+        if let Some(why) = &self.config.state_roots_refused {
+            return Err(Box::new(Dispatched::state_folder_err(
+                note,
+                format!(
+                    "the state folders a jail leaves out cannot be listed ({why}), so no \
+                     program starts"
+                ),
+            )));
+        }
         let zero = nika_schema::types::Permits::new();
         let permits = permits.unwrap_or(&zero);
         let root = self
@@ -997,7 +1007,15 @@ where
         // grants were judged against.
         let home = self.operator_home();
         match nika_exec_runner::sandbox_spec::spec_of_with_home(permits, &root, home.as_deref()) {
-            Ok(spec) => {
+            Ok(mut spec) => {
+                // Every project root the engine keeps a state record for: its state folder stays
+                // out of the jail too (spec 10 §The state folder).
+                for other in &self.config.state_roots {
+                    let folder = other.join(".nika/state").display().to_string();
+                    if !spec.fs_denied.contains(&folder) {
+                        spec.fs_denied.push(folder);
+                    }
+                }
                 for grant in spec.fs_read.iter().chain(spec.fs_write.iter()) {
                     witness.record(
                         "fs",

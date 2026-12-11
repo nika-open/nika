@@ -41,6 +41,8 @@ const STANDING_KEY: &str = "standing.key";
 /// The digest of every file a closed run wrote into one of the project's state folders (spec 10
 /// §The state folder): a file, never a folder named `state`.
 const STATE_WRITES: &str = "state-writes.json";
+/// The most state records the guard folders hold before a listing of them is refused.
+pub const STATE_ROOTS_CAP: usize = 10_000;
 /// What a standing consent folder or key shared with another user is told.
 const ALONE: &str = "must belong to you alone (no group or other permission)";
 /// The lock every read-modify-write of the folder holds.
@@ -86,6 +88,42 @@ impl GuardHome {
     #[must_use]
     pub fn engine_folder(&self) -> PathBuf {
         self.home.join(".nika")
+    }
+
+    /// The project roots whose guard folder holds the record of closed runs' writes into state
+    /// folders (`state-writes.json`), each as its record names it: a listing of the guard
+    /// folders, never a walk of a project. A guard folder with no such record names none.
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerError::Io`] when the guard folder cannot be listed · [`LedgerError::Corrupt`]
+    /// naming the file when a record cannot be read whole, is not a record of this format, or
+    /// when there are more than [`STATE_ROOTS_CAP`] of them: a root left out would be a state
+    /// folder left in reach, so the caller refuses rather than skips.
+    pub fn state_write_roots(&self) -> Result<Vec<PathBuf>, LedgerError> {
+        let guard = self.engine_folder().join("guard");
+        let listing = std::fs::read_dir(&guard); // seam-bypass-ok: the engine's own folder
+        let folders = match listing {
+            Ok(folders) => folders,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(LedgerError::io(&guard, "cannot be listed", &error)),
+        };
+        let mut roots = Vec::new();
+        for folder in folders {
+            let folder =
+                folder.map_err(|error| LedgerError::io(&guard, "cannot be listed", &error))?;
+            let record = folder.path().join(STATE_WRITES);
+            if let Some(root) = named_root(&record)? {
+                if roots.len() == STATE_ROOTS_CAP {
+                    return Err(LedgerError::Corrupt {
+                        path: guard,
+                        why: format!("more than {STATE_ROOTS_CAP} state records"),
+                    });
+                }
+                roots.push(root);
+            }
+        }
+        Ok(roots)
     }
 
     /// Each place the engine's own folder is at: `~/.nika` itself, then, when it is a symbolic
@@ -584,6 +622,47 @@ fn parse_key(text: &str) -> Option<[u8; 32]> {
         *byte = u8::from_str_radix(text.get(index * 2..index * 2 + 2)?, 16).ok()?;
     }
     Some(key)
+}
+
+/// The root the guard record at `path` names: `None` when there is no such file.
+///
+/// # Errors
+///
+/// [`LedgerError::Io`] when it cannot be read · [`LedgerError::Corrupt`] when it is larger than
+/// the record cap, does not parse, or is of another format.
+fn named_root(path: &Path) -> Result<Option<PathBuf>, LedgerError> {
+    use std::io::Read as _;
+    #[derive(Deserialize)]
+    struct Named {
+        guard_format: u32,
+        root: String,
+    }
+    let corrupt = |why: String| LedgerError::Corrupt {
+        path: path.to_path_buf(),
+        why,
+    };
+    let opened = std::fs::File::open(path); // seam-bypass-ok: a guard record, read whole
+    let file = match opened {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(LedgerError::io(path, "cannot be read", &error)),
+    };
+    let mut text = String::new();
+    file.take(RECORD_CAP + 1)
+        .read_to_string(&mut text)
+        .map_err(|error| LedgerError::io(path, "cannot be read", &error))?;
+    if text.len() as u64 > RECORD_CAP {
+        return Err(corrupt(format!("larger than {RECORD_CAP} bytes")));
+    }
+    let named: Named =
+        serde_json::from_str(&text).map_err(|error| corrupt(format!("does not parse: {error}")))?;
+    if named.guard_format != GUARD_FORMAT {
+        return Err(corrupt(format!(
+            "guard_format {} · this engine reads format {GUARD_FORMAT}",
+            named.guard_format
+        )));
+    }
+    Ok(Some(PathBuf::from(named.root)))
 }
 
 /// A record on disk: its format, the project it belongs to, then its body.

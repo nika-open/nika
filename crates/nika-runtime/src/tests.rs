@@ -178,6 +178,79 @@ async fn declared_boundary_attaches_the_sandbox_spec_to_exec() {
     );
 }
 
+/// Spec 10 §The state folder: a jail leaves out the state folder of every project root the engine
+/// keeps a record for, and the run's exec spec carries them; when those roots cannot be listed
+/// whole, no program starts and the task fails with `NIKA-AUTH-013`.
+#[tokio::test]
+async fn an_exec_jail_leaves_out_every_recorded_state_folder_or_starts_nothing() {
+    use nika_kernel_mock::{
+        MockClock, MockProvider, MockShell, MockToolDefinitionProvider, MockToolExecutor,
+    };
+    use nika_providers::{ProviderRegistry, ProvidersConfig};
+
+    let yaml = "nika: jail\npermits:\n  fs: { read: [\"./data/**\"] }\n  exec: [\"echo\"]\ntasks:\n  t:\n    exec: { command: [\"echo\", \"x\"] }\n";
+    let wf = nika_schema::parse(
+        yaml,
+        nika_schema::FileId::new(0),
+        nika_schema::ParseMode::Strict,
+    )
+    .expect("fixture parses");
+    let report = nika_check::check(&wf);
+    for refused in [
+        None,
+        Some("`~/.nika/guard/k/state-writes.json` is not a guard record"),
+    ] {
+        let shell = MockShell::new().enqueue_ok("ok");
+        let registry = Arc::new(ProviderRegistry::without_http(ProvidersConfig::default()));
+        let invoke = Arc::new(InvokeVerb::new(Arc::new(MockToolExecutor::new())));
+        let mut config = RuntimeConfig::default()
+            .with_sandbox_root(std::path::PathBuf::from("/repo"))
+            .with_state_roots(vec![std::path::PathBuf::from("/repo/sub/inner")]);
+        if let Some(why) = refused {
+            config = config.with_state_roots_refused(why.to_owned());
+        }
+        let runtime = Runtime::new(
+            ExecVerb::new(Arc::new(shell.clone())),
+            Arc::clone(&invoke),
+            InferVerb::new(registry, "mock/echo"),
+            AgentVerb::new(
+                Arc::new(MockProvider::new("mock")),
+                invoke,
+                Arc::new(MockToolDefinitionProvider::new()),
+                "mock/echo",
+            ),
+            MockClock::new(),
+            config,
+        );
+        let mut sink = VecSink::new();
+        let outcome = runtime
+            .run(&wf, &report, &mut DeterministicStamper::new(), &mut sink)
+            .await
+            .expect("the run settles");
+        let sent = shell.executed_commands();
+        if refused.is_some() {
+            assert!(sent.is_empty(), "no program starts");
+            let error = outcome.records["t"]
+                .error
+                .as_ref()
+                .expect("the task failed");
+            assert_eq!(error.code, "NIKA-AUTH-013");
+            continue;
+        }
+        assert_eq!(sent.len(), 1);
+        let spec = sent[0].sandbox.as_ref().expect("the spec");
+        assert!(
+            spec.fs_denied.contains(&"/repo/.nika/state".to_owned()),
+            "{spec:?}"
+        );
+        assert!(
+            spec.fs_denied
+                .contains(&"/repo/sub/inner/.nika/state".to_owned()),
+            "{spec:?}"
+        );
+    }
+}
+
 /// NEP-0006 law 3 — the data-as-code sink's RUN twin: a fetch URL the
 /// static classifier deferred (a `tasks.*` derivation) resolves at run to
 /// a code-bearing artifact and is refused BEFORE the tool executor ever

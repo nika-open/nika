@@ -103,7 +103,6 @@ impl Drop for HeldPeer {
     }
 }
 
-/// Headers and the declared body; `false` for a probe that sent nothing.
 /// The stack of a test thread that drives a whole turn or reasoning: 8 MiB, the size of a process's
 /// main thread on Linux and macOS. A plain spawned thread gets 2 MiB, which a turn's preparation
 /// (compile, then check) comes close to in a debug build; how deep a turn may go is judged by the
@@ -120,6 +119,7 @@ fn turn_thread<T: Send + 'static>(
         .expect("a thread for the turn")
 }
 
+/// Headers and the declared body; `false` for a probe that sent nothing.
 fn read_request(stream: &mut TcpStream) -> bool {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let mut data = Vec::new();

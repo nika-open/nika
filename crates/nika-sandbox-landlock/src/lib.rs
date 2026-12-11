@@ -259,7 +259,7 @@ fn build_jail_args(spec: &SandboxSpec) -> Result<Vec<String>, CommandSandboxErro
     // exists at or under a bind is hidden behind an empty read-only tmpfs. A mount that fails
     // fails the launcher, so the program never runs with such a folder reachable.
     let bound: Vec<String> = readable.into_iter().chain(writable).collect();
-    for folder in masked_folders(&spec.fs_denied, &bound) {
+    for folder in masked_folders(&spec.fs_denied, &bound)? {
         a.push("--tmpfs".to_owned());
         a.push(folder.clone());
         a.push("--remount-ro".to_owned());
@@ -286,21 +286,44 @@ fn build_jail_args(spec: &SandboxSpec) -> Result<Vec<String>, CommandSandboxErro
     Ok(a)
 }
 
-/// The [`SandboxSpec::fs_denied`] folders the jail hides, once each, shallowest first: each one
-/// that exists, at its canonical place, at or under one of the `bound` paths, and not inside
-/// another one hidden already. A folder that does not exist, or lies outside every bind, is not
-/// in the jail's view to begin with.
-fn masked_folders(denied: &[String], bound: &[String]) -> Vec<String> {
+/// The [`SandboxSpec::fs_denied`] folders the jail hides, once each, shallowest first, at the path
+/// each one has inside the jail: a bind's destination joined with the folder's place below the
+/// bind's canonical source. A folder that does not exist, or lies outside every bind, is not in
+/// the jail's view to begin with; one inside another hidden one is hidden with it.
+///
+/// # Errors
+///
+/// [`CommandSandboxError::Profile`] when a bind lies inside a denied folder: mounting it would
+/// put that folder in reach, so the jail is refused rather than built without it.
+fn masked_folders(denied: &[String], bound: &[String]) -> Result<Vec<String>, CommandSandboxError> {
     use std::path::PathBuf;
-    // Both sides at their canonical place, as the launcher's own view of the host names them.
-    let bound: Vec<PathBuf> = (bound.iter())
-        .filter_map(|b| std::fs::canonicalize(b).ok())
+    // Each bind as the jail names it and as the host resolves it.
+    let binds: Vec<(PathBuf, PathBuf)> = (bound.iter())
+        .filter_map(|b| Some((PathBuf::from(b), std::fs::canonicalize(b).ok()?)))
         .collect();
-    let mut out: Vec<PathBuf> = (denied.iter())
+    let folders: Vec<PathBuf> = (denied.iter())
         .filter_map(|folder| std::fs::canonicalize(folder).ok())
         .filter(|folder| folder.is_dir())
-        .filter(|folder| bound.iter().any(|b| folder.starts_with(b)))
         .collect();
+    for (written, source) in &binds {
+        if folders.iter().any(|folder| source.starts_with(folder)) {
+            return Err(CommandSandboxError::Profile {
+                reason: format!(
+                    "the grant `{}` lies in a folder no jail reaches (the engine's own folder or \
+                     a state folder)",
+                    written.display()
+                ),
+            });
+        }
+    }
+    let mut out: Vec<PathBuf> = Vec::new();
+    for folder in &folders {
+        for (written, source) in &binds {
+            if let Ok(below) = folder.strip_prefix(source) {
+                out.push(written.join(below));
+            }
+        }
+    }
     out.sort();
     out.dedup();
     let mut kept: Vec<PathBuf> = Vec::new();
@@ -309,9 +332,9 @@ fn masked_folders(denied: &[String], bound: &[String]) -> Vec<String> {
             kept.push(folder);
         }
     }
-    (kept.into_iter())
+    Ok((kept.into_iter())
         .map(|folder| folder.display().to_string())
-        .collect()
+        .collect())
 }
 
 /// The [`SandboxSpec::fs_write_denied`] entries the jail holds, folded, once each, as
@@ -787,7 +810,7 @@ mod tests {
             "/nonexistent-nika-outside/.nika".to_owned(),
         ];
         let args = build_jail_args(&spec).unwrap();
-        let canon = std::fs::canonicalize(&state).unwrap().display().to_string();
+        let canon = state.display().to_string();
         let masks: Vec<&[String]> = args
             .windows(4)
             .filter(|w| w[0] == "--tmpfs" && w[1] != "/tmp")
@@ -811,6 +834,22 @@ mod tests {
             .rposition(|w| w[0] == "--bind" || w[0] == "--ro-bind" || w[0] == "--ro-bind-try")
             .unwrap();
         assert!(mask_at > last_bind, "the mask follows every bind: {args:?}");
+    }
+
+    /// A bind inside a denied folder would put that folder in reach: the jail is refused.
+    #[test]
+    fn a_bind_inside_a_denied_folder_refuses_the_jail() {
+        let s = Scratch::new("bind-inside");
+        let engine = s.0.join("home/.nika");
+        std::fs::create_dir_all(engine.join("guard")).unwrap();
+        let mut spec = SandboxSpec::new();
+        spec.fs_read = vec![format!("{}/guard/**", engine.display())];
+        spec.fs_denied = vec![engine.display().to_string()];
+        let refused = build_jail_args(&spec).expect_err("a bind inside a denied folder");
+        assert!(
+            matches!(refused, CommandSandboxError::Profile { .. }),
+            "{refused:?}"
+        );
     }
 
     /// A directory of this test process, created now and removed when it drops.

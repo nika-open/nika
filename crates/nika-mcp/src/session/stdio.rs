@@ -193,11 +193,13 @@ impl McpConnectDyn for StdioConnector {
         // A project folder that reaches `~/.nika` starts no server (NIKA-MCP-005), whatever
         // backend or waiver the policy finds.
         crate::sandbox::refuse_home_root(&config.name, &self.project_dir, self.home.as_ref())?;
-        let session = StdioSession::open(
+        // The state folder of every root the engine keeps a record for stays out of the jail; a
+        // listing that cannot be read whole starts no server.
+        let denied = crate::sandbox::recorded_state_folders(&config.name, self.home.as_ref())?;
+        let session = StdioSession::open_denying(
             config,
             &self.sandbox,
-            policy,
-            &self.project_dir,
+            (policy, &self.project_dir, &denied),
             self.timeout,
             self.call_timeout,
         )?;
@@ -288,9 +290,26 @@ impl StdioSession {
         timeout: Duration,
         call_timeout: Duration,
     ) -> Result<Self, PinError> {
+        let jail = (policy, project_dir, &[][..]);
+        Self::open_denying(config, sandbox, jail, timeout, call_timeout)
+    }
+
+    /// [`Self::open`], the jail also leaving out each of `denied` (the state folder of every
+    /// project root the engine keeps a record for, spec 10 §The state folder).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::open`].
+    pub fn open_denying(
+        config: &McpServerConfig,
+        sandbox: &Arc<dyn CommandSandbox>,
+        (policy, project_dir, denied): (SandboxPolicy, &Path, &[String]),
+        timeout: Duration,
+        call_timeout: Duration,
+    ) -> Result<Self, PinError> {
         let confinement = crate::sandbox::sandbox_note(sandbox.backend(), &config.network);
         let unconfined = (sandbox.backend() == "noop").then(|| confinement.clone());
-        let (child, rx, stderr) = spawn(config, sandbox, policy, project_dir)?;
+        let (child, rx, stderr) = spawn(config, sandbox, (policy, project_dir), denied)?;
         let mut session = Self {
             server: config.name.clone(),
             child,
@@ -609,8 +628,8 @@ impl McpSessionDyn for StdioSession {
 fn spawn(
     config: &McpServerConfig,
     sandbox: &Arc<dyn CommandSandbox>,
-    policy: SandboxPolicy,
-    project_dir: &Path,
+    (policy, project_dir): (SandboxPolicy, &Path),
+    denied: &[String],
 ) -> Result<(KillOnDrop, mpsc::Receiver<Line>, StderrTail), PinError> {
     let transport = |why: String| PinError::Transport {
         server: config.name.clone(),
@@ -637,6 +656,11 @@ fn spawn(
     inner.args.clone_from(&config.args);
     inner.cwd = Some(project_dir.to_path_buf());
     let mut spec = config.sandbox_spec(project_dir);
+    for folder in denied {
+        if !spec.fs_denied.contains(folder) {
+            spec.fs_denied.push(folder.clone());
+        }
+    }
     let egress = start_egress(config, &mut spec.net)?;
     let confined = sandbox
         .confine(&spec, inner)

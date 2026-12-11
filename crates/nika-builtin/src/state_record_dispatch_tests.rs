@@ -206,3 +206,135 @@ async fn a_hard_link_planted_in_the_own_folder_is_replaced_never_written_through
     assert!(!read.is_error, "the recorded bytes are served: {read:?}");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A walk under a boundary that declares no grant leaves every state folder out, as a declared
+/// one does, and searches the rest; a direct read of a state file is still refused.
+#[tokio::test]
+async fn an_undeclared_walk_leaves_every_state_folder_out() {
+    let root = project();
+    std::fs::write(root.join("notes.txt"), b"seen here\n").unwrap();
+    std::fs::create_dir_all(root.join("sub/.nika/state/other")).unwrap();
+    std::fs::write(root.join("sub/.nika/state/other/c.json"), b"seen there\n").unwrap();
+    let d = BuiltinDispatcher::new(
+        Arc::new(AnchoredFs::new(root.clone())),
+        Arc::new(MockHttp::new()),
+        Arc::new(MockClock::new()),
+        Arc::new(NullEmitter),
+        Arc::new(NonInteractive),
+        Arc::new(NoWorkflow),
+    )
+    .with_fs_boundary(FsBoundary::unbounded());
+    let grep = call(
+        &d,
+        "nika:grep",
+        serde_json::json!({ "pattern": "seen", "path": "." }),
+    )
+    .await;
+    assert!(!grep.is_error, "{grep:?}");
+    assert!(grep.content.contains("notes.txt"), "{grep:?}");
+    assert!(!grep.content.contains(".nika/state"), "{grep:?}");
+    let glob = call(&d, "nika:glob", serde_json::json!({ "pattern": "**/*" })).await;
+    assert!(
+        !glob.is_error && !glob.content.contains(".nika/state"),
+        "{glob:?}"
+    );
+    let read = call(
+        &d,
+        "nika:read",
+        serde_json::json!({ "path": "./sub/.nika/state/other/c.json" }),
+    )
+    .await;
+    assert!(
+        read.is_error && read.content.starts_with("NIKA-AUTH-013"),
+        "{read:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The engine's folder is reserved in any letter case: on a file system that folds case,
+/// `~/.NIKA` is `~/.nika`, so a write there is refused and makes nothing, `~/.nika` absent or not.
+#[tokio::test]
+async fn the_engine_folder_is_reserved_in_any_letter_case() {
+    let root = project();
+    let engine = root.join("home/.nika");
+    std::fs::create_dir_all(root.join("home")).unwrap();
+    let d = BuiltinDispatcher::new(
+        Arc::new(AnchoredFs::new(root.clone())),
+        Arc::new(MockHttp::new()),
+        Arc::new(MockClock::new()),
+        Arc::new(NullEmitter),
+        Arc::new(NonInteractive),
+        Arc::new(NoWorkflow),
+    )
+    .with_fs_boundary(FsBoundary::unbounded().reserving(vec![engine.clone()]));
+    let write = call(
+        &d,
+        "nika:write",
+        serde_json::json!({
+            "path": "./home/.NIKA/guard/k/state-writes.json",
+            "content": "{}",
+            "create_dirs": true
+        }),
+    )
+    .await;
+    assert!(
+        write.is_error && write.content.starts_with("NIKA-AUTH-012"),
+        "{write:?}"
+    );
+    assert!(
+        !root.join("home/.NIKA").exists() && !engine.exists(),
+        "nothing was made"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A chart, an image or speech never lands in a state folder, the workflow's own included: each
+/// media builtin refuses such an output before any work, and nothing is made there.
+#[tokio::test]
+async fn no_media_output_lands_in_a_state_folder() {
+    let root = project();
+    let d = dispatcher(
+        &root,
+        StateRecord::new(StateFiles::new(), StateWrites::Recorded, None),
+    );
+    let own = "./.nika/state/me";
+    let calls = [
+        (
+            "nika:chart",
+            serde_json::json!({ "out": format!("{own}/p.svg") }),
+        ),
+        (
+            "nika:image_fx",
+            serde_json::json!({ "input": "a.png", "out": format!("{own}/b.png"), "ops": [] }),
+        ),
+        (
+            "nika:image_compose",
+            serde_json::json!({ "inputs": [], "out": format!("{own}/c.png") }),
+        ),
+        (
+            "nika:image_generate",
+            serde_json::json!({ "provider": "mock", "prompt": "x", "output_dir": own }),
+        ),
+        (
+            "nika:tts_generate",
+            serde_json::json!({ "provider": "openai", "text": "x", "output_dir": own }),
+        ),
+    ];
+    for (tool, args) in calls {
+        let result = call(&d, tool, args).await;
+        assert!(
+            result.is_error && result.content.starts_with("NIKA-AUTH-013"),
+            "{tool}: {result:?}"
+        );
+    }
+    let names: Vec<_> = std::fs::read_dir(root.join(".nika/state/me"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(
+        names,
+        vec![std::ffi::OsString::from("cursor.json")],
+        "nothing was made"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

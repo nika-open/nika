@@ -18,15 +18,27 @@ use std::path::Path;
 
 use nika_kernel::io::fs::FsReadDyn;
 
-use super::{FsBoundary, lexical_only, resolve_effective};
+use super::{AUTH_STATE, FsAccess, FsBoundary, lexical_only, resolve_effective};
+use crate::BuiltinFailure;
 
 impl FsBoundary {
     /// Whether a walk rooted at `root` leaves out, without a word, every path in a `.nika/state`
-    /// folder ([`in_state_folder`]): a declared boundary, and a root in no state folder. A wide
-    /// glob never reaches into a state folder; a walk rooted in one reaches it and is judged
-    /// path by path.
+    /// folder ([`in_state_folder`]): a root in no state folder, under any boundary, declared or
+    /// not. A wide glob never reaches into a state folder; a walk rooted in one reaches it and is
+    /// judged path by path.
     pub(crate) async fn walk_skips_state_folders<F: FsReadDyn>(&self, fs: &F, root: &str) -> bool {
-        self.declared && !in_state_folder(fs, root).await
+        !in_state_folder(fs, root).await
+    }
+
+    /// [`Self::enforce`] of a write a chart, an image or speech lands: its output, or the folder it
+    /// lands in, is refused first when it lies in a state folder ([`refuse_state_output`]).
+    pub(crate) async fn enforce_output<F: FsReadDyn>(
+        &self,
+        fs: &F,
+        path: &str,
+    ) -> Result<(), BuiltinFailure> {
+        refuse_state_output(fs, path).await?;
+        self.enforce(fs, path, FsAccess::Write).await
     }
 
     /// `paths`, a walk rooted at `root`, in their order, without the paths in a state folder
@@ -48,6 +60,25 @@ impl FsBoundary {
         }
         kept
     }
+}
+
+/// `Err` (`NIKA-AUTH-013`) when `path`, the output of a chart, an image or speech or the folder it
+/// lands in, lies in a state folder, as named or as resolved: a state folder holds only what
+/// `nika:write` and `nika:edit` write there, whose bytes the engine records.
+pub(crate) async fn refuse_state_output<F: FsReadDyn>(
+    fs: &F,
+    path: &str,
+) -> Result<(), BuiltinFailure> {
+    if !in_state_folder(fs, path).await {
+        return Ok(());
+    }
+    Err(BuiltinFailure::new(
+        AUTH_STATE,
+        format!(
+            "`{path}` lies in a `.nika/state` folder · a chart, an image or speech never lands \
+             there: a state folder holds only what nika:write and nika:edit write"
+        ),
+    ))
 }
 
 /// Whether `path` lies in a `.nika/state` folder, as named or once resolved through the backend,

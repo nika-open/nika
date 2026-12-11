@@ -37,7 +37,7 @@ mod state_folder;
 mod state_record;
 
 pub(crate) use project_file::Landing;
-pub(crate) use state_folder::in_state_folder;
+pub(crate) use state_folder::{in_state_folder, refuse_state_output};
 pub use state_record::{StateFiles, StateRecord, StateRecordStore, StateWrites};
 
 /// The spec-canonical code for an effect outside the declared `permits:`
@@ -380,7 +380,12 @@ impl FsBoundary {
             return Ok(());
         }
         let effective = lexical_only(&resolve_effective(fs, Path::new(path)).await);
-        if self.engine.iter().any(|place| effective.starts_with(place)) {
+        // In any letter case, as every place of the engine's folder is compared: on a file
+        // system that folds case, `~/.NIKA` is `~/.nika`.
+        let folded = Path::new(&effective.to_string_lossy().to_lowercase()).to_path_buf();
+        let reserved = (self.engine.iter())
+            .any(|place| folded.starts_with(place.to_string_lossy().to_lowercase()));
+        if reserved {
             return Err(BuiltinFailure::new(
                 AUTH_STORE,
                 format!(

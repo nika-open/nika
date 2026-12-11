@@ -651,6 +651,7 @@ where
     /// write both ride the permits.fs boundary; pixel work runs on the
     /// blocking pool.
     async fn route_image_fx(&self, args: &Args) -> BuiltinOutcome {
+        self.refuse_state_output(args, "out").await?;
         image_fx::run(
             (self.landing_fs(), &self.judged()),
             self.emitter.as_ref(),
@@ -665,6 +666,7 @@ where
     /// at-open re-judgment · the final-component pin); the `out:` artifact
     /// write and its idempotence read keep the raw fs (the chart precedent).
     async fn route_image_compose(&self, args: &Args) -> BuiltinOutcome {
+        self.refuse_state_output(args, "out").await?;
         image_compose::run(
             self.landing_fs(),
             &self.judged(),
@@ -706,6 +708,7 @@ where
     /// pure delegation): it lands its outputs on the landing view and reads its inputs through
     /// the judged one.
     async fn route_image_generate(&self, args: &Args) -> BuiltinOutcome {
+        self.refuse_state_output(args, "output_dir").await?;
         image::generate(
             self.landing_fs(),
             &self.judged(),
@@ -722,6 +725,7 @@ where
     /// The `nika:tts_generate` plumbing (kept out of `route`'s match for
     /// the fn-length budget — pure delegation).
     async fn route_tts(&self, args: &Args) -> BuiltinOutcome {
+        self.refuse_state_output(args, "output_dir").await?;
         let planes = tts::Planes {
             http: self.tts_http.as_deref(),
             keys: &self.tts_keys,
@@ -860,6 +864,15 @@ where
         reads.landed(std::path::Path::new(path), bytes);
     }
 
+    /// A chart's, an image's or speech's output named by `key` never lands in a state folder:
+    /// refused before any work, a provider call included (`NIKA-AUTH-013`).
+    async fn refuse_state_output(&self, args: &Args, key: &str) -> Result<(), BuiltinFailure> {
+        match args.get(key).and_then(serde_json::Value::as_str) {
+            Some(path) => permits::refuse_state_output(self.boundary_fs(), path).await,
+            None => Ok(()),
+        }
+    }
+
     /// `nika:edit` under the boundary: gated BOTH directions; the read
     /// phase rides the pin, the write phase the atomic lane.
     async fn guarded_edit(&self, args: &Args) -> BuiltinOutcome {
@@ -879,7 +892,7 @@ where
     async fn guarded_chart(&self, args: &Args) -> BuiltinOutcome {
         if let Some(out) = args.get("out").and_then(serde_json::Value::as_str) {
             self.fs_boundary
-                .enforce(self.boundary_fs(), out, permits::FsAccess::Write)
+                .enforce_output(self.boundary_fs(), out)
                 .await?;
             // #433 option C · same declared-intent tree creation as
             // `guarded_fs` — chart's `.vl.json` sibling shares the directory.

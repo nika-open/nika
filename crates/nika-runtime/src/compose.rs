@@ -825,6 +825,25 @@ pub fn service_runtime(
     )
 }
 
+/// The host's run configuration, or a fresh one, and the record its state folder reads and writes
+/// are judged against: the host's, kept in the engine's folder, or else one for this run alone,
+/// which serves no file an earlier run left. A resume plan attached later refuses the run's writes
+/// there (`with_resume_plan`).
+fn run_config(
+    host_config: Option<RuntimeConfig>,
+    jitter_seed: u64,
+) -> (RuntimeConfig, Arc<nika_builtin::StateRecord>) {
+    let mut config = host_config.unwrap_or_else(|| RuntimeConfig::new(None, jitter_seed));
+    let record = Arc::clone(config.state_record.get_or_insert_with(|| {
+        Arc::new(nika_builtin::StateRecord::new(
+            nika_builtin::StateFiles::new(),
+            nika_builtin::StateWrites::Recorded,
+            None,
+        ))
+    }));
+    (config, record)
+}
+
 /// The shared production composition seam for admitted service/local hosts.
 /// `host_config` carries live, independently scope-bound admission, never a receipt.
 /// # Errors
@@ -858,18 +877,7 @@ pub fn production_runtime_with_emitter(
     // declared permits.net.http boundary (NIKA-SEC-004 · per-hop).
     let http = Arc::new(fetch_http(caps.net)?);
     // Providers use their own client (see `provider_http`); fetch retains SSRF checks.
-    let mut runtime_config =
-        host_config.unwrap_or_else(|| RuntimeConfig::new(None, seams.jitter_seed));
-    // Every run judges its state folder reads and writes against a record: the host's, kept in
-    // the engine's folder, or else one for this run alone, which serves no file an earlier run
-    // left. A resume plan attached later refuses the run's writes there (`with_resume_plan`).
-    let state_record = Arc::clone(runtime_config.state_record.get_or_insert_with(|| {
-        Arc::new(nika_builtin::StateRecord::new(
-            nika_builtin::StateFiles::new(),
-            nika_builtin::StateWrites::Recorded,
-            None,
-        ))
-    }));
+    let (runtime_config, state_record) = run_config(host_config, seams.jitter_seed);
     let provider_http = Arc::new(provider_http()?);
     let config = config_from_env();
     let access_probes = nika_providers::probe::collect_access_probes_env(config.clone());
@@ -893,7 +901,6 @@ pub fn production_runtime_with_emitter(
             .with_system_voice(host_system_voice())
             // The host's write-origins ledger, read back by its teardown.
             .with_write_origins(runtime_config.write_origins.clone())
-            // The engine's record of closed runs' writes into state folders.
             .with_state_record(Some(state_record)),
     );
     let invoke = Arc::new(InvokeVerb::new(Arc::clone(&dispatcher)));

@@ -295,6 +295,23 @@ checks. These declarations let a consumer validate the same shapes that the
 existing builtins consume, without a string-serialization pre-pass. They do
 not establish that an input file exists or that rendering will succeed.
 
+### The state folder
+
+A `.nika/state` folder (spec 10 §The state folder) is reached only by the
+workflow's own grant. Every read of one goes through the judged view and is
+served only the bytes the engine's record holds (`NIKA-AUTH-013`). A file
+`nika:write` or `nika:edit` lands there is written through a descriptor held on
+its folder: the folder is walked from the root refusing a link at every
+component, a missing folder is made through the held descriptor, owner-only,
+and the file is renamed into place on that descriptor, so a folder swapped for
+a link never redirects the write and a link at the name is replaced. A backend
+that cannot hold a folder refuses such a write. `nika:chart`, `nika:image_fx`,
+`nika:image_compose`, `nika:image_generate` and `nika:tts_generate` never land
+an output in a state folder: one helper refuses such an `out:` or
+`output_dir:` with `NIKA-AUTH-013` before any work, a provider call included,
+and again at each write. A `nika:grep` or `nika:glob` walk rooted outside every
+state folder leaves them out under any boundary.
+
 ### Compiler filesystem-slot name parity
 
 `defs::tests::every_bound_filesystem_slot_is_a_declared_parameter` checks that the

@@ -31,6 +31,19 @@
     inside `nika:edit` included, is served only bytes that record holds,
     and a resumed run never writes a state folder; both are refused with
     `NIKA-AUTH-013`.
+  - **A write into a state folder lands through its folder, held.** The
+    folder is walked from the root refusing a link at every component, so
+    a folder swapped for a link never redirects the write, and a link or a
+    hard link at the file's name is replaced, never written through.
+  - **A chart, an image or speech never lands in a state folder.**
+    `nika:chart`, `nika:image_fx`, `nika:image_compose`,
+    `nika:image_generate` and `nika:tts_generate` refuse such an output
+    with `NIKA-AUTH-013` before any work.
+  - **A program a run starts reaches no state folder the engine
+    records.** The jail of an `exec:` task, a child workflow's included,
+    and of a stdio MCP server leaves out the engine's own folder and the
+    state folder of every project the engine keeps a record for. When
+    those projects cannot be listed whole, no program starts.
   - **A path is judged whole at run.** In a project whose root is or lies
     in a state folder, every path under that root, the workflow's own
     folder included, is in that folder.

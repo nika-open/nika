@@ -368,7 +368,7 @@ fn load_signing_key_from(keychain: bool) -> Option<(minisign::SecretKey, String)
     // An explicit key file wins (CI injects keys this way · hermetic tests
     // too — the OS keychain is never the only door).
     if let Some(files) = key_files::configured().ok()? {
-        return load_from_files(&files.secret, &files.public);
+        return load_from_files(&files.key, &files.public);
     }
     // The keychain holds the minisign secret box as text (custody IS the
     // keychain's own encryption).
@@ -487,7 +487,7 @@ fn public_box_and_tier() -> Option<(String, Tier)> {
     // answers "no usable key", never a silent fall-through to another
     // tier.
     if let Some(files) = key_files::configured().ok()? {
-        return public_from_files(&files.secret, &files.public).map(|pk| (pk, Tier::Explicit));
+        return public_from_files(&files.key, &files.public).map(|pk| (pk, Tier::Explicit));
     }
     // The keychain tier reads its public item alone: proving
     // the pair would open the secret item, the very prompt a public question
@@ -664,7 +664,7 @@ impl Custody {
 pub fn custody() -> Custody {
     let explicit = match key_files::configured() {
         Ok(None) => None,
-        Ok(Some(files)) => Some(Ok((files.secret.clone(), key_file(&files.secret)))),
+        Ok(Some(files)) => Some(Ok((files.key.clone(), key_file(&files.key)))),
         Err(why) => Some(Err(why)),
     };
     let fallback = fallback_key_path().map(|path| {
@@ -936,10 +936,9 @@ pub fn key_align() -> Result<Alignment, String> {
     let path = fallback_key_path().ok_or("no HOME for the key files")?;
     let files = key_files::KeyFiles {
         public: path.with_extension("pub"),
-        secret: path,
+        key: path,
     };
-    if load_from_files(&files.secret, &files.public)
-        .is_some_and(|(_, pk)| fingerprint(&pk) == aligned)
+    if load_from_files(&files.key, &files.public).is_some_and(|(_, pk)| fingerprint(&pk) == aligned)
     {
         record_keychain_key(&pk_box);
         return Ok(Alignment {
@@ -988,7 +987,7 @@ fn store_key_boxes(
     let path = fallback_key_path().ok_or("no HOME for the key fallback".to_owned())?;
     key_files::KeyFiles {
         public: path.with_extension("pub"),
-        secret: path,
+        key: path,
     }
     .store(sk_box, pk_box, force)
 }

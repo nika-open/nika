@@ -587,9 +587,10 @@ impl BodyUsage {
     }
 
     /// The read slots the single `path_arg` leaves out
-    /// ([`nika_cap::secondary_read_slots`] · each `image_compose` input, each
-    /// `fetch` `multipart:` file part): each literal input is a read the run
-    /// needs, so the grant
+    /// ([`nika_cap::secondary_read_slots`] · an `image_fx` input, each
+    /// `image_compose` input, a `chart` `data.path`, an `image_generate` source
+    /// image or mask, each `fetch` `multipart:` file part): each literal input
+    /// is a read the run needs, so the grant
     /// covering it is a USE — never `declared-but-unused` advice that would
     /// order the removal of a read the run requires (the gauntlet's C-D1
     /// class). A templated list or element poisons the set: no claim.
@@ -1658,6 +1659,35 @@ mod tests {
             !spare.iter().any(|a| a.contains("`./fx/**`")),
             "image compose inputs count as reads and out as a write"
         );
+    }
+
+    /// The files a media tool reads beside its `out` (`image_fx` `input`,
+    /// `chart` `data.path`, `image_generate` `image`) are reads the run needs:
+    /// the grant covering them is a use, never advice to remove it.
+    #[test]
+    fn a_media_read_beside_out_counts_as_a_read() {
+        for (tool, args) in [
+            (
+                "nika:image_fx",
+                "{ input: \"./in/a.png\", out: \"./out/b.png\", ops: [{ resize: { width: 32 } }] }",
+            ),
+            (
+                "nika:chart",
+                "{ data: { path: \"./in/rows.json\" }, chart: { type: bar, x: a, y: b }, out: \"./out/c.svg\" }",
+            ),
+            (
+                "nika:image_generate",
+                "{ provider: openai, mode: edit, image: \"./in/a.png\", prompt: \"sky\", output_dir: \"./out\" }",
+            ),
+        ] {
+            let advice = drifted(&format!(
+                "nika: w\npermits:\n  tools: [\"{tool}\"]\n  fs:\n    read: [\"./in/**\"]\n    write: [\"./out/**\"]\ntasks:\n  a:\n    invoke: {{ tool: \"{tool}\", args: {args} }}\n"
+            ));
+            assert!(
+                !advice.iter().any(|a| a.contains("`permits.fs.read` entry")),
+                "{tool}: the read the call needs is never drift: {advice:?}"
+            );
+        }
     }
 
     /// A templated input list hides the read set: no claim, never wrong.

@@ -924,6 +924,10 @@ pub use nika_check::floor_refusal;
 /// disjunction — a priced-but-unbounded task read « unpriced model »,
 /// which misleads (the fixable one is `no max_tokens`, not the model).
 /// The operator sees WHICH kind they have, and which is fixable.
+/// An uncapped call to a child workflow (a child with no ceiling of its own,
+/// or a fan-out of unknown size) is counted and named by its calling task:
+/// a parent whose only uncapped spend sits in its children reads those
+/// calls, never « 0 task(s) ».
 /// (Descended from the run verb's budget preflight 2026-07-22.)
 #[must_use]
 pub fn unbounded_breakdown(cost: &nika_check::CostCeiling) -> String {
@@ -949,7 +953,16 @@ pub fn unbounded_breakdown(cost: &nika_check::CostCeiling) -> String {
             _ => unknown_iters += 1,
         }
     }
-    let total = no_tokens + unpriced + run_time + unknown_iters;
+    let children: Vec<&str> = cost
+        .composed
+        .iter()
+        .filter(|call| call.has_unbounded)
+        .map(|call| call.task.as_str())
+        .collect();
+    let total = no_tokens + unpriced + run_time + unknown_iters + children.len();
+    if total == 0 {
+        return "the spend has no static ceiling".to_owned();
+    }
     let mut parts = Vec::new();
     if no_tokens > 0 {
         parts.push(format!("{no_tokens} with no `max_tokens`"));
@@ -962,6 +975,13 @@ pub fn unbounded_breakdown(cost: &nika_check::CostCeiling) -> String {
     }
     if unknown_iters > 0 {
         parts.push(format!("{unknown_iters} with unknown iterations"));
+    }
+    if !children.is_empty() {
+        parts.push(format!(
+            "{} with an uncapped child workflow call: {}",
+            children.len(),
+            children.join(", ")
+        ));
     }
     format!(
         "{total} task(s) have no static ceiling ({})",

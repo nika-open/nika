@@ -484,7 +484,9 @@ fn apply_cd(target: Option<&Tok>, cwd: &mut Option<PathBuf>) {
 /// foo.sh` hides its commands in a file the guard cannot see — no
 /// verdict, like any non-nika command). A heredoc, pipe- or
 /// redirect-fed script is bytes the line does not show — VISIBLE
-/// degradation, never the silent pass (audit 2026-07-31).
+/// degradation, never the silent pass (audit 2026-07-31). A pipe or a
+/// redirect into a shell that runs a NAMED script file is that script's
+/// data, never its commands (2026-12-11).
 fn shell_script(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Option<Verdict> {
     // A heredoc fed to a shell IS its script — bytes the lexer keeps as
     // the command's data, never as commands: unjudgeable, full stop.
@@ -501,7 +503,8 @@ fn shell_script(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Optio
             let script = words.get(k + 1)?;
             return Some(judge_line_at(&script.text, cwd.as_deref(), ctx.depth));
         }
-        if text.starts_with('-') && !text.starts_with("--") {
+        // `+c` is `-c` too: bash and dash read both signs of an option cluster.
+        if text.starts_with(['-', '+']) && !text.starts_with("--") {
             let cluster = &text[1..];
             if let Some(pos) = cluster.find('c') {
                 let attached = &cluster[pos + 1..];
@@ -515,18 +518,21 @@ fn shell_script(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Optio
                 return Some(judge_line_at(&script.text, cwd.as_deref(), ctx.depth));
             }
         }
-        // The two long options that swallow the NEXT word as their file.
-        k += if matches!(text, "--rcfile" | "--init-file") {
+        // A long option that swallows the NEXT word as its value.
+        k += if LONG_OPTIONS_WITH_A_VALUE.contains(&text) {
             2
         } else {
             1
         };
     }
-    // No `-c` script: a shell whose stdin rides a pipe or an input
-    // redirect (`sh < run.sh`) reads its commands from bytes the line
-    // does not show — unseeable, so VISIBLE. (A NAMED script file —
-    // `bash foo.sh` — at least declares its intent; the redirect shows
-    // nothing.)
+    // No `-c` script: a shell that reads its SCRIPT from stdin while
+    // stdin rides a pipe or an input redirect (`sh < run.sh` · `curl … |
+    // bash -s`) runs bytes the line does not show — unseeable, so
+    // VISIBLE. A NAMED script file (`bash foo.sh < in.txt`) reads stdin
+    // as data only: no verdict, the same as `bash foo.sh`.
+    if !reads_script_from_stdin(words, cwd.as_deref()) {
+        return None;
+    }
     if ctx.fed_by_pipe {
         return Some(Verdict::Unavailable(
             "a script rides the pipe into the shell — the guard cannot see the bytes it would run"
@@ -540,6 +546,85 @@ fn shell_script(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Optio
         ));
     }
     None
+}
+
+/// The long shell options that take the NEXT word as their value: bash's
+/// `--rcfile` and `--init-file`, zsh's `--emulate`.
+const LONG_OPTIONS_WITH_A_VALUE: [&str; 3] = ["--rcfile", "--init-file", "--emulate"];
+
+/// Whether a shell reads its SCRIPT from stdin (bash/sh argument
+/// parsing): no script operand after the options, an `s` in an option
+/// cluster (`-s` · `-es` · `+s`), or an operand that may name stdin
+/// ([`names_stdin`]). Each `o`/`O` in a cluster (`-o pipefail` · `+O
+/// extglob` · `-eo pipefail`) and each [`LONG_OPTIONS_WITH_A_VALUE`] take
+/// the NEXT word; any other long option takes none; a lone `--` or `-`
+/// ends the options. An expansion may become any word, or none: it counts
+/// as stdin, never as a file.
+fn reads_script_from_stdin(words: &[&Tok], cwd: Option<&Path>) -> bool {
+    let mut k = 1;
+    while let Some(w) = words.get(k) {
+        if w.dynamic {
+            return true;
+        }
+        let text = w.text.as_str();
+        if !text.starts_with(['-', '+']) {
+            break; // the script operand
+        }
+        if text == "--" || text == "-" {
+            k += 1;
+            break;
+        }
+        let long = text.starts_with("--");
+        let cluster = &text[1..];
+        if !long && cluster.contains('s') {
+            return true;
+        }
+        let values = if LONG_OPTIONS_WITH_A_VALUE.contains(&text) {
+            1
+        } else if long {
+            0
+        } else {
+            cluster.matches(['o', 'O']).count()
+        };
+        if words.iter().skip(k + 1).take(values).any(|v| v.dynamic) {
+            return true;
+        }
+        k += 1 + values;
+    }
+    words
+        .get(k)
+        .is_none_or(|w| w.dynamic || names_stdin(&w.text, cwd))
+}
+
+/// A script operand that may name the shell's own stdin: `-`, a path
+/// whose last segment is `stdin` (`/dev/stdin`), or an fd path
+/// (`/dev/fd/0` · `/proc/self/fd/0`) — any fd, since a line can dup stdin
+/// onto another (`bash /dev/fd/3 3<&0`). The path is read after empty and
+/// `.` segments fold (`//dev/stdin` · `/dev/./stdin`), a relative one
+/// placed under the tracked `cd` (`cd /dev/fd && bash 0`). A path the
+/// judge cannot place without the filesystem (a `..` segment, a `~` home,
+/// a relative name after a `cd` it could not follow) counts as stdin, and so
+/// does a relative name whose last segment is a bare number (`0` · `./0`),
+/// an fd name in any directory the line may sit in. What a named file holds
+/// is the file's business, as for `bash foo.sh`.
+fn names_stdin(operand: &str, cwd: Option<&Path>) -> bool {
+    if operand == "-" || operand.starts_with('~') {
+        return true;
+    }
+    let relative = !operand.starts_with('/');
+    let placed = match cwd {
+        _ if !relative => operand.to_owned(),
+        Some(dir) => format!("{}/{operand}", dir.display()),
+        None => return true,
+    };
+    let segments: Vec<&str> = placed
+        .split('/')
+        .filter(|segment| !segment.is_empty() && *segment != ".")
+        .collect();
+    let bare_number = |segment: &&str| segment.bytes().all(|b| b.is_ascii_digit());
+    (relative && segments.last().is_some_and(bare_number))
+        || segments.contains(&"..")
+        || matches!(segments.as_slice(), [.., "stdin"] | [.., "fd", _])
 }
 
 /// `env [opts] [VAR=x …] cmd …` — the real command sits after the

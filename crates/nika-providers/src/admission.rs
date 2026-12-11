@@ -17,7 +17,7 @@ pub use legacy::LegacyCostReport;
 mod summary;
 pub use amount::allowance;
 pub use summary::{
-    account_status, accounting_checkpoint, decision_summary, inference_summary, interrupted_note,
+    accounting_checkpoint, admission_status, decision_summary, inference_summary, interrupted_note,
     is_decision_observation, observation_details, unadmitted_summary, unbudgeted_dispatch_note,
     unbudgeted_observation_summary, unbudgeted_summary,
 };

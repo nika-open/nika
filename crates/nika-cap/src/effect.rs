@@ -261,13 +261,12 @@ pub fn builtin_effect(tool: &str, args: Option<&serde_json::Value>) -> Option<Bu
             walk_root: false,
         }),
         // Single-artifact writers: the WRITE side (`out:`) is the
-        // statically-checkable effect. image_fx's `input:` read is
-        // runtime-gated inside the builtin (the image edit-mode precedent
-        // · one path_arg per effect); chart was INVISIBLE here until
-        // 2026-07-11 — the inference wrote a boundary the run then
-        // refused (the self-refusing class); its `compile_to` vega
-        // sibling rides `chart_vl_sibling`; image_compose's `inputs[]` ride
-        // [`secondary_read_slots`] (judged statically, never left to the run).
+        // path_arg (one per effect). Their reads (image_fx `input:`, chart
+        // `data.path`, image_compose `inputs[]`) ride
+        // [`secondary_read_slots`], judged statically, never left to the
+        // run. chart was INVISIBLE here until 2026-07-11 — the inference
+        // wrote a boundary the run then refused (the self-refusing class);
+        // its `compile_to` vega sibling rides `chart_vl_sibling`.
         "nika:image_fx" | "nika:chart" | "nika:image_compose" => Some(BuiltinEffect::Fs {
             path_arg: "out",
             reads: false,
@@ -384,29 +383,36 @@ fn notify_webhook_channel(args: Option<&serde_json::Value>) -> bool {
 }
 
 /// The READ slots of one call that [`builtin_effect`]'s single `path_arg`
-/// leaves out, each as `(slot name, raw value)`: `nika:image_compose`'s
-/// ordered `inputs[k]` and each `nika:fetch` `multipart[k].path` (a file
-/// part; a text part reads no file). Both are read from the ONE slot list
-/// [`unbound_fs_args`] binds, so the escape scan, the inference and the drift
-/// scan read the reads the binding reads.
+/// leaves out, each as `(slot name, raw value)`: `nika:image_fx` `input`,
+/// `nika:image_compose`'s ordered `inputs[k]`, `nika:chart` `data.path`,
+/// `nika:image_generate` `image`, `mask` and each `images[k]`, and each
+/// `nika:fetch` `multipart[k].path` (a file part; a text part reads no file).
+/// All are read from the ONE slot list [`unbound_fs_args`] binds, so the
+/// escape scan, the inference and the drift scan read the reads the binding
+/// reads, and the run refuses each one outside `permits.fs.read`.
 ///
 /// A container of the wrong shape (a templated `${{ }}` list of inputs or of
 /// parts, a part that is not an object) is ONE slot whose value is `null`, so
 /// a consumer can never mistake a hidden read set for an empty one: it reads
-/// it as dynamic, never as a path. Every other tool has none here: the extra
-/// reads of `nika:image_fx`, `nika:chart` and `nika:image_generate` stay
-/// where their owners put them, gated by the builtin at run and bound to a
-/// task's stated reach by [`unbound_fs_args`].
+/// it as dynamic, never as a path. A tool whose primary slot is the read
+/// (`nika:decide`'s `bundle` among them) has none here.
 #[must_use]
 pub fn secondary_read_slots<'a>(
     tool: &str,
     args: Option<&'a serde_json::Value>,
 ) -> Vec<(String, &'a serde_json::Value)> {
-    if !matches!(tool, "nika:image_compose" | "nika:fetch") {
+    if !matches!(
+        tool,
+        "nika:image_fx"
+            | "nika:image_compose"
+            | "nika:chart"
+            | "nika:image_generate"
+            | "nika:fetch"
+    ) {
         return Vec::new();
     }
-    // Neither tool's primary slot is a read (`out` is a write, a URL no file), so every read
-    // slot of the list is a secondary one.
+    // No such tool's primary slot is a read (`out`/`output_dir` is a write, a URL no file), so
+    // every read slot of the list is a secondary one.
     fs_slots(tool, args)
         .into_iter()
         .filter_map(|slot| match slot {
@@ -1123,7 +1129,7 @@ mod tests {
         let one = secondary_read_slots("nika:image_compose", Some(&templated));
         assert_eq!(one.len(), 1);
         assert_eq!(one[0].0, "inputs");
-        // Every other tool keeps its reads where its owner put them.
+        // A tool that holds no such slot in these args lists none.
         for tool in [
             "nika:image_fx",
             "nika:chart",
@@ -1137,8 +1143,7 @@ mod tests {
     /// A `nika:fetch` multipart file part is read under `permits.fs.read` at
     /// run: the escape scan, the inference and the drift scan read this list,
     /// so none of them can advise dropping the grant that covers it. A list
-    /// the check cannot read is one dynamic slot. The media tools' extra reads
-    /// are not listed here.
+    /// the check cannot read is one dynamic slot.
     #[test]
     fn a_multipart_file_part_is_a_secondary_read() {
         let named = |tool: &str, args: serde_json::Value| -> Vec<(String, serde_json::Value)> {
@@ -1183,24 +1188,64 @@ mod tests {
             ),
             vec![("inputs".to_owned(), serde_json::Value::Null)]
         );
+        // A tool whose primary slot is the read lists none here.
         for (tool, args) in [
-            (
-                "nika:image_fx",
-                json!({"input": "in/a.png", "out": "out/b.png"}),
-            ),
-            (
-                "nika:chart",
-                json!({"data": {"path": "in/rows.json"}, "out": "o.svg"}),
-            ),
-            (
-                "nika:image_generate",
-                json!({"mode": "edit", "image": "a.png", "images": ["b.png"], "mask": "m.png", "output_dir": "out"}),
-            ),
             ("nika:decide", json!({"bundle": "${{ const.bundle }}"})),
             ("nika:read", json!({"path": "a.txt"})),
         ] {
             assert_eq!(named(tool, args), vec![], "{tool}");
         }
+    }
+
+    /// The media tools read files beside the `out` they write: `image_fx`
+    /// `input`, `chart` `data.path`, `image_generate` `image`, `mask` and each
+    /// `images[k]`. The run refuses each one outside `permits.fs.read`, so they
+    /// are listed here, where the escape scan, the inference and the drift
+    /// scan read them. Inline chart rows read no file.
+    #[test]
+    fn the_media_reads_beside_out_are_secondary_reads() {
+        let named = |tool: &str, args: serde_json::Value| -> Vec<(String, serde_json::Value)> {
+            secondary_read_slots(tool, Some(&args))
+                .into_iter()
+                .map(|(name, v)| (name, v.clone()))
+                .collect()
+        };
+        assert_eq!(
+            named(
+                "nika:image_fx",
+                json!({"input": "in/a.png", "out": "out/b.png"})
+            ),
+            vec![("input".to_owned(), json!("in/a.png"))]
+        );
+        assert_eq!(
+            named(
+                "nika:chart",
+                json!({"data": {"path": "in/rows.json"}, "out": "o.svg"})
+            ),
+            vec![("data.path".to_owned(), json!("in/rows.json"))]
+        );
+        assert_eq!(
+            named("nika:chart", json!({"data": [{"x": 1}], "out": "o.svg"})),
+            vec![]
+        );
+        assert_eq!(
+            named(
+                "nika:image_generate",
+                json!({"mode": "edit", "image": "a.png", "images": ["b.png"], "mask": "m.png", "output_dir": "out"})
+            ),
+            vec![
+                ("image".to_owned(), json!("a.png")),
+                ("mask".to_owned(), json!("m.png")),
+                ("images[0]".to_owned(), json!("b.png")),
+            ]
+        );
+        assert_eq!(
+            named(
+                "nika:image_generate",
+                json!({"prompt": "a fox", "output_dir": "out"})
+            ),
+            vec![]
+        );
     }
 
     #[test]

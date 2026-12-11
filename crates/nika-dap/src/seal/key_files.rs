@@ -8,7 +8,8 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 pub(super) struct KeyFiles {
-    pub(super) secret: PathBuf,
+    /// The secret key's file (`NIKA_RUN_KEY_FILE`): a path, never the key itself.
+    pub(super) key: PathBuf,
     pub(super) public: PathBuf,
 }
 
@@ -18,7 +19,7 @@ impl KeyFiles {
     /// make two opens atomic or protect against later directory replacement.
     pub(super) fn store(&self, secret: &str, public: &str, force: bool) -> Result<(), String> {
         self.require_distinct()?;
-        for path in [&self.secret, &self.public] {
+        for path in [&self.key, &self.public] {
             if let Some(parent) = path
                 .parent()
                 .filter(|parent| !parent.as_os_str().is_empty())
@@ -29,12 +30,12 @@ impl KeyFiles {
             }
         }
         self.require_distinct()?;
-        write(&self.secret, secret, force)?;
+        write(&self.key, secret, force)?;
         write(&self.public, public, force)
     }
 
     fn require_distinct(&self) -> Result<(), String> {
-        if known_aliases(&self.secret, &self.public) {
+        if known_aliases(&self.key, &self.public) {
             return Err("private and public key files must occupy distinct slots".to_owned());
         }
         Ok(())
@@ -68,18 +69,18 @@ pub(super) fn configured_public() -> Option<PathBuf> {
 }
 
 fn select(
-    secret: Result<String, VarError>,
+    key: Result<String, VarError>,
     public: Result<String, VarError>,
 ) -> Result<Option<KeyFiles>, String> {
-    match (secret, public) {
+    match (key, public) {
         (Err(VarError::NotPresent), Err(VarError::NotPresent)) => Ok(None),
-        (Ok(secret), Ok(public))
-            if !secret.is_empty()
+        (Ok(key), Ok(public))
+            if !key.is_empty()
                 && !public.is_empty()
-                && !known_aliases(Path::new(&secret), Path::new(&public)) =>
+                && !known_aliases(Path::new(&key), Path::new(&public)) =>
         {
             Ok(Some(KeyFiles {
-                secret: secret.into(),
+                key: key.into(),
                 public: public.into(),
             }))
         }
@@ -93,12 +94,12 @@ fn select(
 /// Refuse lexical aliases, resolved path aliases (including absent files in
 /// existing aliased directories), and existing Unix hard links. This probe is
 /// not a filesystem lock: an adversary can still change a parent afterwards.
-fn known_aliases(secret: &Path, public: &Path) -> bool {
-    if secret == public {
+fn known_aliases(key: &Path, public: &Path) -> bool {
+    if key == public {
         return true;
     }
-    if let (Some(secret), Some(public)) = (resolved_slot(secret), resolved_slot(public))
-        && secret == public
+    if let (Some(key), Some(public)) = (resolved_slot(key), resolved_slot(public))
+        && key == public
     {
         return true;
     }
@@ -106,8 +107,8 @@ fn known_aliases(secret: &Path, public: &Path) -> bool {
     {
         use std::os::unix::fs::MetadataExt as _;
         // seam-bypass-ok: run-key custody metadata, never workflow I/O
-        if let (Ok(secret), Ok(public)) = (std::fs::metadata(secret), std::fs::metadata(public)) {
-            return secret.dev() == public.dev() && secret.ino() == public.ino();
+        if let (Ok(key), Ok(public)) = (std::fs::metadata(key), std::fs::metadata(public)) {
+            return key.dev() == public.dev() && key.ino() == public.ino();
         }
     }
     false
@@ -130,7 +131,7 @@ fn resolved_slot(path: &Path) -> Option<PathBuf> {
 /// `keychain_may_be_occupied`. This is not a cross-store lock.
 pub(super) fn occupied(explicit: Option<&KeyFiles>) -> bool {
     if let Some(files) = explicit {
-        return entry_present(&files.secret) || entry_present(&files.public);
+        return entry_present(&files.key) || entry_present(&files.public);
     }
     if super::keychain_may_be_occupied() {
         return true;
@@ -198,7 +199,7 @@ mod tests {
         let files = select(Ok("key".to_owned()), Ok("pub".to_owned()))
             .expect("valid")
             .expect("explicit");
-        assert_eq!(files.secret, std::path::Path::new("key"));
+        assert_eq!(files.key, std::path::Path::new("key"));
         assert_eq!(files.public, std::path::Path::new("pub"));
     }
 
@@ -244,30 +245,30 @@ mod tests {
     fn file_presence_and_exclusive_creation_do_not_depend_on_valid_key_bytes() {
         let dir = tempfile::tempdir().expect("fixture directory");
         let files = KeyFiles {
-            secret: dir.path().join("key"),
+            key: dir.path().join("key"),
             public: dir.path().join("pub"),
         };
         assert!(!occupied(Some(&files)));
-        write(&files.secret, "SYNTHETIC-FIRST", false).expect("first writer");
+        write(&files.key, "SYNTHETIC-FIRST", false).expect("first writer");
         assert!(
             occupied(Some(&files)),
             "an orphan still owns the private slot"
         );
-        assert!(write(&files.secret, "SYNTHETIC-SECOND", false).is_err());
+        assert!(write(&files.key, "SYNTHETIC-SECOND", false).is_err());
         assert_eq!(
-            std::fs::read_to_string(&files.secret).expect("first survives"),
+            std::fs::read_to_string(&files.key).expect("first survives"),
             "SYNTHETIC-FIRST"
         );
-        write(&files.secret, "SYNTHETIC-ROTATED", true).expect("explicit force");
+        write(&files.key, "SYNTHETIC-ROTATED", true).expect("explicit force");
         assert_eq!(
-            std::fs::read_to_string(&files.secret).expect("rotated"),
+            std::fs::read_to_string(&files.key).expect("rotated"),
             "SYNTHETIC-ROTATED"
         );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
             assert_eq!(
-                std::fs::metadata(&files.secret)
+                std::fs::metadata(&files.key)
                     .expect("metadata")
                     .permissions()
                     .mode()
@@ -282,11 +283,11 @@ mod tests {
     fn storing_a_pair_checks_aliases_even_when_the_configuration_was_selected_earlier() {
         let dir = tempfile::tempdir().expect("fixture directory");
         let files = KeyFiles {
-            secret: dir.path().join("key"),
+            key: dir.path().join("key"),
             public: dir.path().join("pub"),
         };
-        std::fs::write(&files.secret, "SYNTHETIC-OLD-PRIVATE").expect("fixture private");
-        std::fs::hard_link(&files.secret, &files.public).expect("fixture alias");
+        std::fs::write(&files.key, "SYNTHETIC-OLD-PRIVATE").expect("fixture private");
+        std::fs::hard_link(&files.key, &files.public).expect("fixture alias");
         assert!(
             super::super::store_key_boxes(
                 "SYNTHETIC-NEW-PRIVATE",
@@ -297,7 +298,7 @@ mod tests {
             .is_err()
         );
         assert_eq!(
-            std::fs::read_to_string(&files.secret).expect("retained key"),
+            std::fs::read_to_string(&files.key).expect("retained key"),
             "SYNTHETIC-OLD-PRIVATE"
         );
     }
@@ -308,7 +309,7 @@ mod tests {
         let bad_parent = dir.path().join("not-a-directory");
         std::fs::write(&bad_parent, "SYNTHETIC-PARENT").expect("fixture obstruction");
         let files = KeyFiles {
-            secret: dir.path().join("key"),
+            key: dir.path().join("key"),
             public: bad_parent.join("pub"),
         };
         assert!(
@@ -321,7 +322,7 @@ mod tests {
             .is_err()
         );
         assert!(
-            !files.secret.exists(),
+            !files.key.exists(),
             "preparation failure must precede key creation"
         );
     }
@@ -332,12 +333,12 @@ mod tests {
         let dir = tempfile::tempdir().expect("fixture directory");
         let target = dir.path().join("target");
         let files = KeyFiles {
-            secret: dir.path().join("key"),
+            key: dir.path().join("key"),
             public: dir.path().join("pub"),
         };
-        std::os::unix::fs::symlink(&target, &files.secret).expect("dangling fixture link");
+        std::os::unix::fs::symlink(&target, &files.key).expect("dangling fixture link");
         assert!(occupied(Some(&files)));
-        assert!(write(&files.secret, "SYNTHETIC", true).is_err());
+        assert!(write(&files.key, "SYNTHETIC", true).is_err());
         assert!(!target.exists());
     }
     #[test]

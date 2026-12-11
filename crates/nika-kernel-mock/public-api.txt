@@ -304,6 +304,7 @@ pub async fn nika_kernel_mock::filesystem::MockFs::create_dir_all(&self, _path: 
 pub async fn nika_kernel_mock::filesystem::MockFs::remove_file(&self, path: &std::path::Path) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
 pub async fn nika_kernel_mock::filesystem::MockFs::remove_regular_file(&self, path: &std::path::Path) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
 pub async fn nika_kernel_mock::filesystem::MockFs::write(&self, path: &std::path::Path, contents: &[u8]) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
+pub async fn nika_kernel_mock::filesystem::MockFs::write_in_folder(&self, folder: &std::path::Path, name: &str, contents: &[u8], exclusive: bool) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
 pub async fn nika_kernel_mock::filesystem::MockFs::write_new(&self, path: &std::path::Path, contents: &[u8]) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
 impl<D> owo_colors::OwoColorize for nika_kernel_mock::filesystem::MockFs
 impl<T, U> core::convert::Into<U> for nika_kernel_mock::filesystem::MockFs where U: core::convert::From<T>
@@ -350,6 +351,7 @@ pub async fn nika_kernel_mock::filesystem::MockFs::create_dir_all(&self, path: &
 pub async fn nika_kernel_mock::filesystem::MockFs::remove_file(&self, path: &std::path::Path) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
 pub fn nika_kernel_mock::filesystem::MockFs::remove_regular_file(&self, path: &std::path::Path) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub async fn nika_kernel_mock::filesystem::MockFs::write(&self, path: &std::path::Path, contents: &[u8]) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
+pub fn nika_kernel_mock::filesystem::MockFs::write_in_folder(&self, folder: &std::path::Path, name: &str, contents: &[u8], exclusive: bool) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub fn nika_kernel_mock::filesystem::MockFs::write_new(&self, path: &std::path::Path, contents: &[u8]) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub mod nika_kernel_mock::http
 #[non_exhaustive] pub struct nika_kernel_mock::http::MockHttp
@@ -1153,6 +1155,7 @@ pub async fn nika_kernel_mock::filesystem::MockFs::create_dir_all(&self, _path: 
 pub async fn nika_kernel_mock::filesystem::MockFs::remove_file(&self, path: &std::path::Path) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
 pub async fn nika_kernel_mock::filesystem::MockFs::remove_regular_file(&self, path: &std::path::Path) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
 pub async fn nika_kernel_mock::filesystem::MockFs::write(&self, path: &std::path::Path, contents: &[u8]) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
+pub async fn nika_kernel_mock::filesystem::MockFs::write_in_folder(&self, folder: &std::path::Path, name: &str, contents: &[u8], exclusive: bool) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
 pub async fn nika_kernel_mock::filesystem::MockFs::write_new(&self, path: &std::path::Path, contents: &[u8]) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
 impl<D> owo_colors::OwoColorize for nika_kernel_mock::filesystem::MockFs
 impl<T, U> core::convert::Into<U> for nika_kernel_mock::filesystem::MockFs where U: core::convert::From<T>
@@ -1199,6 +1202,7 @@ pub async fn nika_kernel_mock::filesystem::MockFs::create_dir_all(&self, path: &
 pub async fn nika_kernel_mock::filesystem::MockFs::remove_file(&self, path: &std::path::Path) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
 pub fn nika_kernel_mock::filesystem::MockFs::remove_regular_file(&self, path: &std::path::Path) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub async fn nika_kernel_mock::filesystem::MockFs::write(&self, path: &std::path::Path, contents: &[u8]) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
+pub fn nika_kernel_mock::filesystem::MockFs::write_in_folder(&self, folder: &std::path::Path, name: &str, contents: &[u8], exclusive: bool) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub fn nika_kernel_mock::filesystem::MockFs::write_new(&self, path: &std::path::Path, contents: &[u8]) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send
 #[non_exhaustive] pub struct nika_kernel_mock::MockHttp
 impl nika_kernel_mock::http::MockHttp

@@ -17,7 +17,7 @@ use std::path::Path;
 use nika_kernel::io::fs::{FsReadDyn, FsWriteDyn};
 
 use crate::BuiltinFailure;
-use crate::permits::{FsAccess, FsBoundary};
+use crate::permits::FsBoundary;
 
 use super::args::ImageArgs;
 use super::save::{SavedImage, sanitize_component, sha256_hex, stem_of};
@@ -142,7 +142,7 @@ pub(crate) async fn write<F: FsReadDyn + FsWriteDyn>(
     );
     let path = Path::new(&args.output_dir).join(filename);
     let path_str = path.to_string_lossy().into_owned();
-    boundary.enforce(fs, &path_str, FsAccess::Write).await?;
+    boundary.enforce_output(fs, &path_str).await?;
     let pretty = serde_json::to_vec_pretty(manifest)
         .map_err(|e| BuiltinFailure::new(C_SAVE, format!("manifest serialization failed: {e}")))?;
     fs.write(&path, &pretty).await.map_err(|e| {

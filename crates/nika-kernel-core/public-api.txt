@@ -1227,18 +1227,21 @@ pub async fn nika_kernel_core::io::fs::FsWrite::create_dir_all(&self, path: &std
 pub async fn nika_kernel_core::io::fs::FsWrite::remove_file(&self, path: &std::path::Path) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
 pub fn nika_kernel_core::io::fs::FsWrite::remove_regular_file(&self, path: &std::path::Path) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub async fn nika_kernel_core::io::fs::FsWrite::write(&self, path: &std::path::Path, contents: &[u8]) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
+pub fn nika_kernel_core::io::fs::FsWrite::write_in_folder(&self, folder: &std::path::Path, name: &str, contents: &[u8], exclusive: bool) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub fn nika_kernel_core::io::fs::FsWrite::write_new(&self, path: &std::path::Path, contents: &[u8]) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send
 impl<TraitVariantBlanketType: nika_kernel_core::io::fs::FsWriteDyn> nika_kernel_core::io::fs::FsWrite for TraitVariantBlanketType
 pub async fn TraitVariantBlanketType::create_dir_all(&self, path: &std::path::Path) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
 pub async fn TraitVariantBlanketType::remove_file(&self, path: &std::path::Path) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
 pub fn TraitVariantBlanketType::remove_regular_file(&self, path: &std::path::Path) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub async fn TraitVariantBlanketType::write(&self, path: &std::path::Path, contents: &[u8]) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
+pub fn TraitVariantBlanketType::write_in_folder(&self, folder: &std::path::Path, name: &str, contents: &[u8], exclusive: bool) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub fn TraitVariantBlanketType::write_new(&self, path: &std::path::Path, contents: &[u8]) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub trait nika_kernel_core::io::fs::FsWriteDyn: core::marker::Send + core::marker::Sync + core::marker::Send
 pub fn nika_kernel_core::io::fs::FsWriteDyn::create_dir_all(&self, path: &std::path::Path) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub fn nika_kernel_core::io::fs::FsWriteDyn::remove_file(&self, path: &std::path::Path) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub fn nika_kernel_core::io::fs::FsWriteDyn::remove_regular_file(&self, path: &std::path::Path) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send + core::marker::Send
 pub fn nika_kernel_core::io::fs::FsWriteDyn::write(&self, path: &std::path::Path, contents: &[u8]) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send
+pub fn nika_kernel_core::io::fs::FsWriteDyn::write_in_folder(&self, folder: &std::path::Path, name: &str, contents: &[u8], exclusive: bool) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send + core::marker::Send
 pub fn nika_kernel_core::io::fs::FsWriteDyn::write_new(&self, path: &std::path::Path, contents: &[u8]) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send + core::marker::Send
 pub mod nika_kernel_core::io::http
 #[non_exhaustive] pub enum nika_kernel_core::io::http::HttpError
@@ -2258,6 +2261,7 @@ pub fn nika_kernel_core::io::process::EgressAllowlist::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_kernel_core::io::process::EgressAllowlist where T: 'static
 pub fn nika_kernel_core::io::process::EgressAllowlist::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_kernel_core::io::process::SandboxSpec
+pub nika_kernel_core::io::process::SandboxSpec::fs_denied: alloc::vec::Vec<alloc::string::String>
 pub nika_kernel_core::io::process::SandboxSpec::fs_read: alloc::vec::Vec<alloc::string::String>
 pub nika_kernel_core::io::process::SandboxSpec::fs_write: alloc::vec::Vec<alloc::string::String>
 pub nika_kernel_core::io::process::SandboxSpec::fs_write_denied: alloc::vec::Vec<alloc::string::String>

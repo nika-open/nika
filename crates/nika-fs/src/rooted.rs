@@ -285,6 +285,23 @@ impl FsReadDyn for RootedFs {
 }
 
 impl FsWriteDyn for RootedFs {
+    /// The room's own publication of `folder`/`name`: staged and renamed in its parent through
+    /// the room's held descriptors, as every write here is.
+    async fn write_in_folder(
+        &self,
+        folder: &Path,
+        name: &str,
+        contents: &[u8],
+        exclusive: bool,
+    ) -> Result<(), FsError> {
+        let claim = if exclusive {
+            Claim::Exclusive
+        } else {
+            Claim::Replace
+        };
+        self.publish(&folder.join(name), contents, claim).await
+    }
+
     /// Publish `contents` at `path`: reserved before it starts, staged as a
     /// private temporary file, then renamed over the final name in its parent
     /// directory (a symlink there is replaced, never followed). Missing parent

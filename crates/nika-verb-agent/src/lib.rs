@@ -1710,8 +1710,9 @@ fn feedback_text(err: &VerbInvokeError) -> String {
 }
 
 /// The security-boundary refusal a tool error carries, when it carries
-/// one: the declared `permits:` boundary (`NIKA-SEC-004`) or the SSRF
-/// floor (`NIKA-SEC-005`). The code rides the tool's error-metadata
+/// one: the declared `permits:` boundary (`NIKA-SEC-004`), the SSRF floor
+/// (`NIKA-SEC-005`), a credential store or the engine's own folder
+/// (`NIKA-AUTH-012`), or the state folder law (`NIKA-AUTH-013`). The code rides the tool's error-metadata
 /// channel end-to-end (`BuiltinFailure.code` → `ToolErrorMeta.spec_code`
 /// → `VerbInvokeError::ToolReportedError::spec_code` — the BUG-D seam, or
 /// the detailed variant's meta when the failure also carries typed facts,
@@ -1720,7 +1721,12 @@ fn feedback_text(err: &VerbInvokeError) -> String {
 /// error, a dispatch failure, a coded NON-security failure like
 /// `NIKA-BUILTIN-FETCH-001` — is `None`: ordinary feedback.
 fn security_boundary_code(err: &VerbInvokeError) -> Option<&str> {
-    reported_code(err).filter(|code| matches!(*code, "NIKA-SEC-004" | "NIKA-SEC-005"))
+    reported_code(err).filter(|code| {
+        matches!(
+            *code,
+            "NIKA-SEC-004" | "NIKA-SEC-005" | "NIKA-AUTH-012" | "NIKA-AUTH-013"
+        )
+    })
 }
 
 /// The tool's own spec code on a failure that surfaced one; `None` for any other failure.

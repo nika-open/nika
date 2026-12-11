@@ -919,6 +919,7 @@ pub type nika_mcp::session::StdioConnector::Output = T
 pub struct nika_mcp::session::StdioSession
 impl nika_mcp::session::StdioSession
 pub fn nika_mcp::session::StdioSession::open(config: &nika_mcp::client::McpServerConfig, sandbox: &alloc::sync::Arc<dyn nika_kernel_core::io::command_sandbox::CommandSandbox>, policy: nika_types::sandbox_policy::SandboxPolicy, project_dir: &std::path::Path, timeout: core::time::Duration, call_timeout: core::time::Duration) -> core::result::Result<Self, nika_mcp::pin::PinError>
+pub fn nika_mcp::session::StdioSession::open_denying(config: &nika_mcp::client::McpServerConfig, sandbox: &alloc::sync::Arc<dyn nika_kernel_core::io::command_sandbox::CommandSandbox>, (policy, project_dir, denied): (nika_types::sandbox_policy::SandboxPolicy, &std::path::Path, &[alloc::string::String]), timeout: core::time::Duration, call_timeout: core::time::Duration) -> core::result::Result<Self, nika_mcp::pin::PinError>
 impl nika_mcp::session::McpSessionDyn for nika_mcp::session::StdioSession
 pub fn nika_mcp::session::StdioSession::begin_close(&mut self)
 pub fn nika_mcp::session::StdioSession::tools_call(&mut self, tool: &str, arguments: &serde_json::value::Value) -> core::result::Result<nika_mcp::session::CallOutcome, nika_mcp::pin::PinError>

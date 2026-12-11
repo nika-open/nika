@@ -223,6 +223,27 @@ impl FsReadDyn for AnchoredFs {
 }
 
 impl FsWriteDyn for AnchoredFs {
+    /// [`TokioFs`]'s write held to its folder, the folder anchored as every path is.
+    async fn write_in_folder(
+        &self,
+        folder: &Path,
+        name: &str,
+        contents: &[u8],
+        exclusive: bool,
+    ) -> Result<(), FsError> {
+        match self.host(folder) {
+            None => {
+                TokioFs
+                    .write_in_folder(folder, name, contents, exclusive)
+                    .await
+            }
+            Some(host) => TokioFs
+                .write_in_folder(&host, name, contents, exclusive)
+                .await
+                .map_err(|e| self.spelled_error(e, &host, folder)),
+        }
+    }
+
     /// [`TokioFs`]'s atomic temp-and-rename write, its parent created beside
     /// the anchored destination.
     async fn write(&self, path: &Path, contents: &[u8]) -> Result<(), FsError> {

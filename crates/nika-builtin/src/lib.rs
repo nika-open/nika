@@ -82,7 +82,10 @@ pub use defs::{TOOLS_EXPORT_VERSION, tool_defs, tools_json};
 pub use image::ImageKeys;
 pub use live::LiveInspect;
 pub use net_echo::ConnectionEcho;
-pub use permits::{FsBoundary, WithheldFile, is_proc_device, is_process_environment};
+pub use permits::{
+    FsBoundary, StateFiles, StateRecord, StateRecordStore, StateWrites, WithheldFile,
+    is_proc_device, is_process_environment,
+};
 pub use standing_inventory::{InventoryBounds, InventoryRefused, LeftOut};
 pub use standing_listing::LISTING_FORMAT;
 pub use standing_world::{Inventory, ReachRefused, StandingWorld};
@@ -332,6 +335,9 @@ pub struct BuiltinDispatcher<F, H, C, Em, P, W> {
     /// gate, every later call refuses. `None` outside such a run (no production door sets it
     /// yet).
     standing_reads: Option<Arc<standing_reads::StandingReads>>,
+    /// The engine's record of closed runs' writes into state folders (spec 10 §The state
+    /// folder), judged on every read and write of the run's builtins. `None`: no record.
+    state_record: Option<Arc<permits::StateRecord>>,
 }
 
 impl<F, H, C, Em, P, W> BuiltinDispatcher<F, H, C, Em, P, W> {
@@ -361,6 +367,7 @@ impl<F, H, C, Em, P, W> BuiltinDispatcher<F, H, C, Em, P, W> {
             system_voice: None,
             write_origins: None,
             standing_reads: None,
+            state_record: None,
         }
     }
 
@@ -423,6 +430,15 @@ impl<F, H, C, Em, P, W> BuiltinDispatcher<F, H, C, Em, P, W> {
     #[must_use]
     pub fn with_write_origins(mut self, origins: Option<Arc<WriteOrigins>>) -> Self {
         self.write_origins = origins;
+        self
+    }
+
+    /// Judge every read and write of this run in a state folder against the engine's record of
+    /// closed runs' writes: a read is served only the bytes it holds, a resumed run's write is
+    /// refused, and a closed run's write joins it.
+    #[must_use]
+    pub fn with_state_record(mut self, record: Option<Arc<permits::StateRecord>>) -> Self {
+        self.state_record = record;
         self
     }
 
@@ -635,6 +651,7 @@ where
     /// write both ride the permits.fs boundary; pixel work runs on the
     /// blocking pool.
     async fn route_image_fx(&self, args: &Args) -> BuiltinOutcome {
+        self.refuse_state_output(args, "out").await?;
         image_fx::run(
             (self.landing_fs(), &self.judged()),
             self.emitter.as_ref(),
@@ -649,6 +666,7 @@ where
     /// at-open re-judgment · the final-component pin); the `out:` artifact
     /// write and its idempotence read keep the raw fs (the chart precedent).
     async fn route_image_compose(&self, args: &Args) -> BuiltinOutcome {
+        self.refuse_state_output(args, "out").await?;
         image_compose::run(
             self.landing_fs(),
             &self.judged(),
@@ -690,6 +708,7 @@ where
     /// pure delegation): it lands its outputs on the landing view and reads its inputs through
     /// the judged one.
     async fn route_image_generate(&self, args: &Args) -> BuiltinOutcome {
+        self.refuse_state_output(args, "output_dir").await?;
         image::generate(
             self.landing_fs(),
             &self.judged(),
@@ -706,6 +725,7 @@ where
     /// The `nika:tts_generate` plumbing (kept out of `route`'s match for
     /// the fn-length budget — pure delegation).
     async fn route_tts(&self, args: &Args) -> BuiltinOutcome {
+        self.refuse_state_output(args, "output_dir").await?;
         let planes = tts::Planes {
             http: self.tts_http.as_deref(),
             keys: &self.tts_keys,
@@ -745,6 +765,17 @@ where
             // declared-intent case now matches `nika:chart`. Only for WRITE
             // access; a read op never materializes a directory.
             if accesses.contains(&permits::FsAccess::Write) {
+                // A resumed run never writes a state folder, its folders included: refused before
+                // any is made (spec 10 §The state folder).
+                let judged = self.judged();
+                judged
+                    .state_write(std::path::Path::new(path))
+                    .await
+                    .map_err(|error| {
+                        judged_fs::judged_refusal(&error).unwrap_or_else(|| {
+                            BuiltinFailure::new(permits::AUTH_STATE, error.to_string())
+                        })
+                    })?;
                 self.fs_boundary
                     .ensure_write_parent(self.boundary_fs(), path)
                     .await;
@@ -769,6 +800,7 @@ where
     fn judged(&self) -> judged_fs::JudgedFs<'_, F> {
         judged_fs::JudgedFs::new(self.fs.as_ref(), &self.fs_boundary)
             .with_standing(self.standing_reads.as_deref())
+            .with_state(self.state_record.as_deref())
     }
 
     /// `nika:read` under the boundary: the early coded gate, then the
@@ -832,6 +864,15 @@ where
         reads.landed(std::path::Path::new(path), bytes);
     }
 
+    /// A chart's, an image's or speech's output named by `key` never lands in a state folder:
+    /// refused before any work, a provider call included (`NIKA-AUTH-013`).
+    async fn refuse_state_output(&self, args: &Args, key: &str) -> Result<(), BuiltinFailure> {
+        match args.get(key).and_then(serde_json::Value::as_str) {
+            Some(path) => permits::refuse_state_output(self.boundary_fs(), path).await,
+            None => Ok(()),
+        }
+    }
+
     /// `nika:edit` under the boundary: gated BOTH directions; the read
     /// phase rides the pin, the write phase the atomic lane.
     async fn guarded_edit(&self, args: &Args) -> BuiltinOutcome {
@@ -851,7 +892,7 @@ where
     async fn guarded_chart(&self, args: &Args) -> BuiltinOutcome {
         if let Some(out) = args.get("out").and_then(serde_json::Value::as_str) {
             self.fs_boundary
-                .enforce(self.boundary_fs(), out, permits::FsAccess::Write)
+                .enforce_output(self.boundary_fs(), out)
                 .await?;
             // #433 option C · same declared-intent tree creation as
             // `guarded_fs` — chart's `.vl.json` sibling shares the directory.
@@ -1652,3 +1693,6 @@ mod standing_dispatch_tests;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod standing_witness_tests;
+/// The state folder record's refusal keeps its code through every file builtin.
+#[cfg(test)]
+mod state_record_dispatch_tests;

@@ -43,6 +43,11 @@ pub struct SandboxSpec {
     /// contents stay writable, and mounts each existing file read-only over it
     /// (a link where it points); it leaves out a path that does not exist.
     pub fs_write_denied: Vec<String>,
+    /// The folders no jail reads or writes, whatever a grant opens, each with everything in it:
+    /// the engine's own folder in the operator's home (`~/.nika`), the run root's state folder
+    /// and the state folder of every project root the engine keeps a record for (spec 10 §The
+    /// state folder). A backend that can only hide what exists hides each one that does.
+    pub fs_denied: Vec<String>,
     /// The network arm (the tri-state below). [`NetPolicy::Deny`] is the
     /// default under a declared boundary — fail-closed.
     pub net: NetPolicy,

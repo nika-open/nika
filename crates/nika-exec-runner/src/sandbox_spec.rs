@@ -120,7 +120,21 @@ pub fn spec_of_with_home(
         judge_identity(grant, access)?;
     }
     spec.net = net_policy_of(permits);
+    spec.fs_denied = denied_folders(root, home);
     Ok(spec)
+}
+
+/// The folders no jail reads or writes, whatever a grant opens (spec 10 §The state folder): the
+/// run root's state folder and, with a home, the engine's own folder in it (`~/.nika`). Each is
+/// spelled from the same root as the grants, folded lexically. The runtime adds the state folder
+/// of every other project root the engine keeps a record for.
+#[must_use]
+pub fn denied_folders(root: &Path, home: Option<&str>) -> Vec<String> {
+    let mut out = vec![lexically_normalize(&root.join(".nika/state"))];
+    if let Some(home) = home.filter(|home| home.starts_with('/')) {
+        out.push(lexically_normalize(&Path::new(home).join(".nika")));
+    }
+    out
 }
 
 /// One declared fs grant as the jail lists it for a run rooted at `root`: `~/` · `$HOME/` ·

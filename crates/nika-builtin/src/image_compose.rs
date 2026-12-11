@@ -133,7 +133,7 @@ where
     .map_err(map_fx_error)?;
     let sha256 = nika_fx::det::sha256_hex(&output.png);
 
-    boundary.enforce(fs, &parsed.out, FsAccess::Write).await?;
+    boundary.enforce_output(fs, &parsed.out).await?;
     let out_path = Path::new(&parsed.out);
     // Idempotent skip: identical bytes already on disk. The skip-read of the
     // builtin's OWN output is judged silently — no read grant means no

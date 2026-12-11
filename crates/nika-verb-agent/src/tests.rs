@@ -881,6 +881,46 @@ async fn ssrf_floor_refusal_fails_the_loop_unfed_back() {
     ));
 }
 
+#[tokio::test]
+async fn a_credential_store_or_state_folder_refusal_fails_the_loop_unfed_back() {
+    // NIKA-AUTH-012 (a credential store, the engine's own folder) and
+    // NIKA-AUTH-013 (the state folder law) are boundary codes too: the same
+    // hard stop, the same silence toward the model.
+    for code in ["NIKA-AUTH-012", "NIKA-AUTH-013"] {
+        let r = rig(
+            MockProvider::new("mock").enqueue_response(tool_use_response(
+                "c1",
+                "nika:read",
+                serde_json::json!({"path": ".nika/state/other/snapshot.json"}),
+            )),
+            MockToolExecutor::new().enqueue_ok(
+                ToolResult::error("c1", "refused by the boundary").with_error_meta(
+                    nika_kernel::runtime::tool_executor::ToolErrorMeta::new(
+                        Some(code.to_owned()),
+                        false,
+                    ),
+                ),
+            ),
+            vec![def("nika:read")],
+        );
+        let mut input = AgentInput::new("read another workflow's state");
+        input.tools = vec!["nika:read".to_owned()];
+        let err = r.verb.run(input).await.expect_err("security stop");
+        assert!(
+            matches!(
+                &err,
+                VerbAgentError::SecurityBoundary { code: stopped, .. } if stopped == code
+            ),
+            "{code}"
+        );
+        assert_eq!(
+            r.provider.captured_requests().len(),
+            1,
+            "{code}: nothing fed back"
+        );
+    }
+}
+
 // ── §6 · final-message schema validation ────────────────────────────
 
 #[tokio::test]

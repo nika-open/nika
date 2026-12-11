@@ -31,6 +31,7 @@ fn a_metered_terminal_carries_the_usage_split_beside_tokens() {
             value: Value::String("y".to_owned()),
             tokens: Some(1),
             recovered_from: None,
+            recover_identity: None,
             warning: None,
             child: None,
             cost_usd: Some(0.000_752_85),

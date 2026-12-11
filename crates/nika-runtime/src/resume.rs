@@ -53,7 +53,7 @@ use nika_schema::types::{OnErrorAction, WhenGate};
 use serde_json::{Value, json};
 
 use crate::expr::{self, Scope};
-use crate::record::TaskRecord;
+use crate::record::{TaskErrorRecord, TaskRecord};
 
 /// The key-recipe version — bumped when the payload shape changes, so a
 /// trace stamped by an older recipe simply never matches (re-runs ·
@@ -62,6 +62,9 @@ pub const KEY_VERSION: u32 = 1;
 
 pub use crate::emit_task::journaled;
 pub use nika_runtime_laws::resume_fields::fields;
+
+mod recovery;
+pub(crate) use recovery::{fan_out_identity, recover_identity, unchanged as recovery_unchanged};
 
 /// The resume's chain-trust posture when the run proceeded WITHOUT a
 /// verified chain (ADR-099 trust amendment · 2026-08-08) — attested on
@@ -240,10 +243,7 @@ impl ResumeKey {
     /// surface (a resolved secret value that leaked into a rendered
     /// input must disqualify the stamp, not ride into a hash oracle).
     fn input_jcs_text(&self) -> Option<String> {
-        let folded = fold_numbers(&json!({ "v": self.v, "inputs": self.inputs }));
-        serde_json_canonicalizer::to_vec(&folded)
-            .ok()
-            .and_then(|bytes| String::from_utf8(bytes).ok())
+        jcs_text(&json!({ "v": self.v, "inputs": self.inputs }))
     }
 }
 
@@ -252,6 +252,26 @@ fn jcs_blake3(payload: &Value) -> Option<String> {
     let folded = fold_numbers(payload);
     let bytes = serde_json_canonicalizer::to_vec(&folded).ok()?;
     Some(blake3::hash(&bytes).to_hex().to_string())
+}
+
+/// The canonical bytes [`jcs_blake3`] hashes, as text: what a secret scan
+/// reads before a digest is journaled.
+fn jcs_text(payload: &Value) -> Option<String> {
+    let folded = fold_numbers(payload);
+    serde_json_canonicalizer::to_vec(&folded)
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+}
+
+/// The texts no journaled digest may be taken over: every non-empty string
+/// among `values` (the run's resolved secrets).
+fn secret_texts<'v>(values: impl IntoIterator<Item = &'v Value>) -> Vec<String> {
+    (values.into_iter())
+        .filter_map(|v| match v {
+            Value::String(s) if !s.is_empty() => Some(s.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The shared digest door (F-O1 PR-3 · the `declassify` receipt's value
@@ -287,6 +307,108 @@ pub(crate) struct ResumeStamp {
     pub input_hash: String,
     /// A gate's approval content hash (`approval_shown_hash` on the record).
     pub approval: Option<String>,
+    /// What only a recovery's frame journals, boxed so that the stamp every
+    /// settled task carries through its future keeps its three hashes'
+    /// width. `None` stands for no core hash, no identity and a journaled
+    /// value.
+    recovery: Option<Box<RecoveryStamp>>,
+}
+
+/// The part of a [`ResumeStamp`] only a recovery's frame journals.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RecoveryStamp {
+    /// The definition hash without the value of `recover:`
+    /// ([`fields::DEF_HASH_CORE`]): `Some` only when the task's `on_error`
+    /// holds `recover:`. Only a recovered task's frame carries it.
+    def_hash_core: Option<String>,
+    /// The identity of the value `recover:` gave ([`recover_identity`]),
+    /// once the task settled recovered. Only a recovered task's frame
+    /// carries it.
+    recover_identity: Option<String>,
+    /// Whether the frame journals the task's value ([`fields::OUTPUT`]).
+    /// `false` for a recovered value that carries a secret: the frame keeps
+    /// the hashes and the recovered mark, never that value or its identity.
+    output_kept: bool,
+}
+
+impl RecoveryStamp {
+    /// The part a stamp holds when it holds none.
+    const PLAIN: Self = Self {
+        def_hash_core: None,
+        recover_identity: None,
+        output_kept: true,
+    };
+}
+
+impl ResumeStamp {
+    /// The stamp of a task keyed by `def_hash` and `input_hash`, with the
+    /// definition hash without the value of `recover:` where its `on_error`
+    /// holds `recover:`.
+    pub(crate) fn new(def_hash: String, input_hash: String, def_hash_core: Option<String>) -> Self {
+        let recovery = def_hash_core.map(|core| {
+            Box::new(RecoveryStamp {
+                def_hash_core: Some(core),
+                ..RecoveryStamp::PLAIN
+            })
+        });
+        Self {
+            def_hash,
+            input_hash,
+            approval: None,
+            recovery,
+        }
+    }
+
+    /// The definition hash without the value of `recover:`
+    /// ([`fields::DEF_HASH_CORE`]), where the task's `on_error` holds it.
+    pub(crate) fn def_hash_core(&self) -> Option<&str> {
+        self.recovery.as_ref()?.def_hash_core.as_deref()
+    }
+
+    /// The identity of the value `recover:` gave, once the task settled
+    /// recovered and its frame journals that value.
+    pub(crate) fn recover_identity(&self) -> Option<&str> {
+        self.recovery.as_ref()?.recover_identity.as_deref()
+    }
+
+    /// Whether the frame journals the task's value ([`fields::OUTPUT`]).
+    pub(crate) fn output_kept(&self) -> bool {
+        self.recovery
+            .as_ref()
+            .is_none_or(|recovery| recovery.output_kept)
+    }
+
+    /// This stamp with `identity` as its recovery's identity; none where the
+    /// frame does not journal the value.
+    pub(crate) fn with_recover_identity(&self, identity: Option<String>) -> Self {
+        let mut stamp = self.clone();
+        let identity = identity.filter(|_| self.output_kept());
+        stamp.recovery_mut().recover_identity = identity;
+        stamp.tidy()
+    }
+
+    /// This stamp for a recovered value that carries a secret: the hashes
+    /// and the mark stay, the value and its identity are not journaled.
+    pub(crate) fn without_output(mut self) -> Self {
+        let recovery = self.recovery_mut();
+        recovery.output_kept = false;
+        recovery.recover_identity = None;
+        self
+    }
+
+    fn recovery_mut(&mut self) -> &mut RecoveryStamp {
+        self.recovery
+            .get_or_insert_with(|| Box::new(RecoveryStamp::PLAIN))
+    }
+
+    /// The stamp with no boxed part where that part holds nothing, so two
+    /// stamps that journal the same fields compare equal.
+    fn tidy(mut self) -> Self {
+        if self.recovery.as_deref() == Some(&RecoveryStamp::PLAIN) {
+            self.recovery = None;
+        }
+        self
+    }
 }
 
 /// One journaled success read back from a trace — the skip candidate
@@ -306,6 +428,9 @@ pub struct PriorSuccess {
     /// decision bound (`approval_shown_hash`). `None` when the record
     /// carries none (an earlier engine): the decision is then never served.
     pub approval_shown_hash: Option<String>,
+    /// The recovered mark, when the record settled `success`/`recovered`
+    /// (spec 17 §a recovered task on resume). `None` for any other success.
+    pub recovery: Option<PriorRecovery>,
 }
 
 impl PriorSuccess {
@@ -317,6 +442,7 @@ impl PriorSuccess {
             input_hash,
             output,
             approval_shown_hash: None,
+            recovery: None,
         }
     }
 
@@ -325,6 +451,120 @@ impl PriorSuccess {
     #[must_use]
     pub fn with_approval_shown_hash(mut self, hash: Option<String>) -> Self {
         self.approval_shown_hash = hash;
+        self
+    }
+
+    /// The recovered mark the fold read from the record.
+    #[must_use]
+    pub fn with_recovery(mut self, recovery: Option<PriorRecovery>) -> Self {
+        self.recovery = recovery;
+        self
+    }
+}
+
+/// What a journaled `success`/`recovered` record says of its recovery
+/// (spec 17 §a recovered task on resume): the error it repaired, the
+/// attempts it counted, the two digests that judge it again and, for a
+/// `for_each` task, its recovered rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PriorRecovery {
+    /// The error the recovery repaired, as the record's outcome journaled
+    /// it (`recovered_from`). A record with no outcome (an earlier engine)
+    /// gives its code alone, from the `task_recovered` frame before it.
+    pub recovered_from: TaskErrorRecord,
+    /// The attempts the record counted, the settling one included (`1`
+    /// where the record states none).
+    pub attempts: u32,
+    /// The journaled definition hash without the value of `recover:`
+    /// ([`fields::DEF_HASH_CORE`]); `None` where the record carries none.
+    pub def_hash_core: Option<String>,
+    /// The journaled identity of the recovery's value
+    /// ([`fields::RECOVER_IDENTITY`]); `None` where the record carries none.
+    pub recover_identity: Option<String>,
+    /// The indices of the rows a `for_each` task's record names
+    /// `recovered`, in order. Empty off a fan-out.
+    pub rows: Vec<usize>,
+    /// The `items` rows a `for_each` task's record journaled, as one compact
+    /// JSON array text. `None` off a fan-out, and where the rows do not read
+    /// back whole.
+    pub items: Option<String>,
+    /// Whether the record holds the recovered value itself. `false` when
+    /// its output keeps only the length and digest of bytes
+    /// ([`withholds_bytes`]): such a value is never served.
+    pub output_held: bool,
+    /// The key recipe ([`KEY_VERSION`]) the hashes of the record were taken
+    /// with: the one its leg declares, `1` where it declares none. Under a
+    /// declared compatibility, a record of another recipe is judged without
+    /// its hashes (spec 17 §a recovered task on resume, rule 6).
+    pub recipe: u32,
+    /// Whether the record is the `task_failed` of a recovery a resume
+    /// settled `failure` without running its action (its evaluation failed,
+    /// or rule 6 refused it). Such a mark holds no value, and is judged by
+    /// spec 17 §a recovered task on resume whatever the task's `on_error`.
+    pub failed: bool,
+}
+
+impl PriorRecovery {
+    /// Construct (INV-019): a mark with no digest and no row, whose record
+    /// holds its value.
+    #[must_use]
+    pub fn new(recovered_from: TaskErrorRecord, attempts: u32) -> Self {
+        Self {
+            recovered_from,
+            attempts,
+            def_hash_core: None,
+            recover_identity: None,
+            rows: Vec::new(),
+            items: None,
+            output_held: true,
+            recipe: 1,
+            failed: false,
+        }
+    }
+
+    /// The definition hash without the value of `recover:` the record carries.
+    #[must_use]
+    pub fn with_def_hash_core(mut self, hash: Option<String>) -> Self {
+        self.def_hash_core = hash;
+        self
+    }
+
+    /// The identity of the recovery's value the record carries.
+    #[must_use]
+    pub fn with_recover_identity(mut self, identity: Option<String>) -> Self {
+        self.recover_identity = identity;
+        self
+    }
+
+    /// A `for_each` task's recovered row indices and its recorded `items` text.
+    #[must_use]
+    pub fn with_rows(mut self, rows: Vec<usize>, items: Option<String>) -> Self {
+        self.rows = rows;
+        self.items = items;
+        self
+    }
+
+    /// Whether the record holds the recovered value itself.
+    #[must_use]
+    pub fn with_output_held(mut self, held: bool) -> Self {
+        self.output_held = held;
+        self
+    }
+
+    /// The key recipe the record's hashes were taken with.
+    #[must_use]
+    pub fn with_recipe(mut self, recipe: u32) -> Self {
+        self.recipe = recipe;
+        self
+    }
+
+    /// The mark of a recovery a resume settled `failure`, read back from its
+    /// `task_failed`: it holds no value.
+    #[must_use]
+    pub fn into_failed(mut self) -> Self {
+        self.failed = true;
+        self.output_held = false;
         self
     }
 }
@@ -370,9 +610,11 @@ pub fn withheld_len(output: &Value) -> u64 {
 }
 
 /// `plan` without the records that withhold bytes ([`withholds_bytes`]):
-/// what the run may serve, whoever folded the plan.
+/// what the run may serve, whoever folded the plan. A recovered record stays
+/// whatever it holds: its `recover:` is evaluated again, and a value the
+/// record does not hold is never served.
 pub(crate) fn servable(mut plan: ResumePlan) -> ResumePlan {
-    plan.retain(|_, prior| !withholds_bytes(&prior.output));
+    plan.retain(|_, prior| prior.recovery.is_some() || !withholds_bytes(&prior.output));
     plan
 }
 
@@ -493,13 +735,7 @@ impl ResumeContext {
                 )
             })
             .collect();
-        let secret_values = resolved
-            .values()
-            .filter_map(|v| match v {
-                Value::String(s) if !s.is_empty() => Some(s.clone()),
-                _ => None,
-            })
-            .collect();
+        let secret_values = secret_texts(resolved.values());
         let default_model = model_override
             .filter(|m| !m.is_empty())
             .map(ToOwned::to_owned)
@@ -597,15 +833,35 @@ pub(crate) fn stamp(
     if ctx.leaks_secret(&key.input_jcs_text()?) {
         return None;
     }
-    Some(ResumeStamp {
-        def_hash: key.definition_hash()?,
-        input_hash: key.input_hash()?,
-        approval: None,
-    })
+    Some(ResumeStamp::new(
+        key.definition_hash()?,
+        key.input_hash()?,
+        core_digest(&key),
+    ))
+}
+
+/// The stand-in the value of `recover:` takes in [`core_digest`]: every
+/// value of `recover:` gives the same core.
+fn recover_marker() -> Value {
+    Value::String(format!("{MARK}nika:recover{MARK}"))
+}
+
+/// The `def_hash` recipe over `key`'s definition with the value of
+/// `recover:` alone replaced by [`recover_marker`] (spec 17
+/// `def_hash_core`). Everything else the definition hash covers stays in
+/// it: `on_error`'s action kind and `on_codes`, the default model, the
+/// access, the skills' texts and the children's closures. `None` unless
+/// the task's `on_error` holds `recover:`.
+fn core_digest(key: &ResumeKey) -> Option<String> {
+    let mut definition = key.definition.clone();
+    let action = definition.get_mut("on_error")?.get_mut("action")?;
+    *action.get_mut("recover")? = recover_marker();
+    ResumeKey::new(key.task.clone(), key.verb.clone(), definition, Value::Null).definition_hash()
 }
 
 /// The tasks of `wf` a resume serves from its journal (NIK-245): each
-/// journaled success whose definition is the one this run executes. An
+/// journaled success whose definition is the one this run executes, a
+/// recovered one judged by its definition without `recover:` (spec 17). An
 /// edited task runs again, so its cost stays in the launch floor; an input
 /// that changed is known only at its render, where the run's ledger bounds it.
 pub(crate) fn settled(
@@ -618,7 +874,7 @@ pub(crate) fn settled(
             let Some(prior) = plan.get(&task.id.value) else {
                 return false;
             };
-            definition_digest(task, ctx).is_some_and(|hash| hash == prior.def_hash)
+            recovery::same_definition(task, prior, ctx)
         })
         .map(|task| task.id.value.clone())
         .collect()
@@ -1130,5 +1386,7 @@ fn agent_value(a: &RawAgentAction, scope: Option<&Scope<'_>>) -> Option<Value> {
 
 #[cfg(test)]
 mod bytes_tests;
+#[cfg(test)]
+mod core_tests;
 #[cfg(test)]
 mod tests;

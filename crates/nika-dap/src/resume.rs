@@ -28,6 +28,7 @@ use nika_schema::raw::RawWorkflow;
 use nika_types::resource::Value as FieldValue;
 
 mod inputs;
+mod recovered;
 mod source;
 pub use inputs::{InputsVerdict, judge_inputs, trace_input_origins};
 pub use source::{SourceVerdict, judge_source, source_drifted, trace_run_id, trace_workflow};
@@ -719,8 +720,18 @@ pub struct PlanFold {
 /// record that withholds opaque bytes
 /// ([`nika_runtime::resume::withholds_bytes`]) is counted and never
 /// planned, and it takes an earlier record of its task out of the plan:
-/// the last record decides. The F-P4 paused ticket folds with the same
-/// last-wins law.
+/// the last record decides. A record that settled `success`/`recovered`
+/// carries its recovered mark (spec 17 §a recovered task on resume), its
+/// `for_each` rows read from its `items` or the pages its leg journaled
+/// before it; it is planned whatever its recovered value holds, and its mark
+/// says whether the record holds that value (a record that journals no
+/// `output` holds none) and the key recipe its leg declares. A fan-out row a recovery did not give is an action
+/// output: where the record does not hold it whole, the task leaves the plan
+/// and runs. A recovery a pause left waiting is planned from its row of that
+/// frame's `parked` array, as a mark that holds no value; so is a recovered
+/// task a resume settled `failure` without running it, from the
+/// `recovered_from` its `task_failed` carries. The F-P4 paused ticket folds
+/// with the same last-wins law.
 #[must_use]
 pub fn fold_plan(events: &[Event]) -> PlanFold {
     let mut fold = PlanFold {
@@ -731,7 +742,24 @@ pub fn fold_plan(events: &[Event]) -> PlanFold {
         paused: fold_paused_approval(events),
         standing_asked: Vec::new(),
     };
-    for event in events {
+    let mut pages = recovered::ItemPages::default();
+    // The key recipe of the leg a record was written in.
+    let mut recipe = 1;
+    for (at, event) in events.iter().enumerate() {
+        let row_pages = pages.read(event);
+        if event.kind == EventKind::WorkflowStarted {
+            recipe = recovered::recipe(event);
+        }
+        // A recovery a pause left waiting is planned from its `parked` row.
+        if event.kind == EventKind::WorkflowPaused {
+            fold.plan.extend(recovered::parked(event, recipe));
+            continue;
+        }
+        // A recovered task a resume settled `failure` is planned from that frame.
+        if event.kind == EventKind::TaskFailed {
+            fold_failed(&mut fold.plan, event, &row_pages, recipe);
+            continue;
+        }
         if !matches!(
             event.kind,
             EventKind::TaskCompleted | EventKind::TaskCacheHit
@@ -748,14 +776,24 @@ pub fn fold_plan(events: &[Event]) -> PlanFold {
             fold.keyless += 1;
             continue;
         };
-        let Some(output) =
-            str_field(event, fields::OUTPUT).and_then(|t| serde_json::from_str(t).ok())
-        else {
+        let Some((output, recovery)) = recovered::read(event, &events[..at], &row_pages) else {
             fold.unreadable += 1;
             continue;
         };
-        if nika_runtime::resume::withholds_bytes(&output) {
-            fold.withheld += 1;
+        // A recovered record stays a mark whatever its recovered value holds:
+        // its `recover:` is evaluated again, never served from bytes it
+        // lacks. A value an action gave must be held whole, as any record's.
+        let withholds = nika_runtime::resume::withholds_bytes(&output);
+        let kept = match &recovery {
+            Some(mark) => recovered::holds_action_rows(&output, mark),
+            None => !withholds,
+        };
+        if !kept {
+            if withholds {
+                fold.withheld += 1;
+            } else {
+                fold.unreadable += 1;
+            }
             fold.plan.remove(task);
             continue;
         }
@@ -765,12 +803,30 @@ pub fn fold_plan(events: &[Event]) -> PlanFold {
         fold.plan.insert(
             task.to_owned(),
             PriorSuccess::new(def.to_owned(), input.to_owned(), output)
-                .with_approval_shown_hash(approval),
+                .with_approval_shown_hash(approval)
+                .with_recovery(recovery.map(|mark| mark.with_recipe(recipe))),
         );
     }
     // Every plan a journal yields obeys spec 10 (k): a gate a record decided asks again.
     fold.standing_asked = strip_standing_decisions(&mut fold.plan, events);
     fold
+}
+
+/// Plan the `task_failed` frame `event` of a recovered task a resume settled
+/// `failure` without running it, as a mark that holds no value. A fan-out
+/// whose rows that were not recovered the frame cannot hold leaves the plan:
+/// it runs. Any other failure plans nothing.
+fn fold_failed(plan: &mut ResumePlan, event: &Event, pages: &[String], recipe: u32) {
+    let Some((task, prior)) = recovered::failed(event, pages, recipe) else {
+        return;
+    };
+    let kept = (prior.recovery.as_ref())
+        .is_some_and(|mark| recovered::holds_action_rows(&prior.output, mark));
+    if kept {
+        plan.insert(task, prior);
+    } else {
+        plan.remove(&task);
+    }
 }
 
 /// The F-P4 fold: read the LAST `workflow_paused` frame's `approval_*`
@@ -908,6 +964,8 @@ fn int_field(event: &Event, key: &str) -> Option<i64> {
     })
 }
 
+#[cfg(test)]
+mod recovered_tests;
 #[cfg(test)]
 mod withheld_tests;
 

@@ -666,6 +666,47 @@ pub fn block_on<F: std::future::Future>(fut: F) -> Result<F::Output, ReasonError
 mod tests {
     use super::*;
 
+    /// The size of the future `make` returns, from its type alone: `make` is never called.
+    fn future_size<A, F: std::future::Future>(_make: impl FnOnce(A) -> F) -> usize {
+        std::mem::size_of::<F>()
+    }
+
+    /// The two futures a session turn drives on an executor of its own, the inference
+    /// (`InferVerb::run`, awaited inline by [`block_on`]) and the compile
+    /// (`compile_with_cognition_composed`), each stay under a fixed ceiling in the test profile:
+    /// a growth that would bring a turn's thread closer to the end of its stack is a decision a
+    /// reviewer makes, never a slip. A ceiling moves only with the measurement that justifies it.
+    #[test]
+    fn a_turns_two_futures_stay_under_their_ceilings() {
+        // Measured on 11 December 2026 (aarch64 macOS, test profile): 4624 and 8984 bytes. Each
+        // ceiling is the measure rounded up to the next KiB, plus 2 KiB.
+        const INFER: usize = 7 * 1024;
+        const COMPILE: usize = 11 * 1024;
+        type Verb = nika_verb_infer::InferVerb<ProviderHttp>;
+        type Provider = nika_providers::ResolvedProvider<ProviderHttp>;
+        let infer = future_size(
+            |(verb, input): (&'static Verb, nika_verb_infer::InferInput)| verb.run(input),
+        );
+        let compile = future_size(
+            |(request, cognition, host, catalog): (
+                &'static nika_onboard::compile::CompileRequest,
+                nika_compile_cognition::Cognition<'static, Provider>,
+                Option<&'static dyn nika_onboard::compile::rehearse::Rehearse>,
+                Option<&'static dyn nika_compile_seats::foundry::ComponentCatalog>,
+            )| {
+                nika_compile_cognition::compile_with_cognition_composed(
+                    request, cognition, host, catalog,
+                )
+            },
+        );
+        for (name, size, ceiling) in [("inference", infer, INFER), ("compile", compile, COMPILE)] {
+            assert!(
+                size <= ceiling,
+                "the {name} future is {size} bytes, over its ceiling of {ceiling}"
+            );
+        }
+    }
+
     /// The scripted reasoner records what it saw and repeats its last
     /// reply; the empty reasoner refuses with the facts-stay reason.
     #[test]

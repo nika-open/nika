@@ -493,10 +493,23 @@ fn build_profile(spec: &SandboxSpec, cwd: Option<&Path>) -> Result<String, Comma
         _ => p.push_str("(allow network-outbound (remote ip \"localhost:*\"))\n"),
     }
 
-    // Last, after every allow rule: the paths no write grant opens.
+    // After every allow rule: the paths no write grant opens.
     write_denied_paths(&mut p, &spec.fs_write_denied)?;
+    // The very last rule: every state folder, read and write (SBPL's last match wins).
+    p.push_str(STATE_FOLDER_DENY);
     Ok(p)
 }
+
+/// The state folder deny (spec 10 §The state folder): every `.nika/state` folder at any depth, in
+/// any letter case under full Unicode case folding (U+212A KELVIN SIGN folds to `k`, U+017F LATIN
+/// SMALL LETTER LONG S to `s`), and everything in it, for reading and for writing, creating
+/// included; and every `.nika` folder's own entry for writing, so no rename, removal or creation
+/// of it moves a state folder out from under the first rule. They are the profile's last rules:
+/// in SBPL the last matching rule wins, so no allow written before them reopens a state folder,
+/// whenever the folder appears.
+const STATE_FOLDER_DENY: &str = "(deny file-read* file-write* (regex \
+     #\"/\\.[nN][iI](k|K|\u{212A})[aA]/(s|S|\u{17F})[tT][aA][tT][eE](/|$)\"))\n\
+     (deny file-write* (regex #\"/\\.[nN][iI](k|K|\u{212A})[aA]$\"))\n";
 
 /// The paths no write grant opens ([`SandboxSpec::fs_write_denied`]): one
 /// `deny file-write*` rule on an exact `literal` per spelling the kernel may

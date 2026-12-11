@@ -50,7 +50,7 @@ fn a_denied_path_is_denied_after_every_allow_rule_in_each_spelling() -> FixtureR
         assert!(at > after, "{path}: the deny follows every allow rule: {p}");
     }
     assert_eq!(
-        p.matches("(deny file-write*").count(),
+        p.matches("(deny file-write* (literal").count(),
         expected.len(),
         "one rule per spelling: {p}"
     );
@@ -79,7 +79,7 @@ fn a_denied_link_is_denied_where_it_points_too() -> FixtureResult {
         let rule = deny_rule(&root.join(name).display().to_string())?;
         assert!(p.contains(&rule), "{name} is denied: {p}");
     }
-    assert_eq!(p.matches("(deny file-write*").count(), 2, "{p}");
+    assert_eq!(p.matches("(deny file-write* (literal").count(), 2, "{p}");
     fixture("remove fixture tree", std::fs::remove_dir_all(&root))?;
     Ok(())
 }
@@ -92,7 +92,7 @@ fn a_denied_path_the_profile_cannot_name_is_left_out() -> FixtureResult {
         "profile must build",
         build_profile(&SandboxSpec::new(), None),
     )?;
-    assert!(!p.contains("(deny file-write*"), "{p}");
+    assert!(!p.contains("(deny file-write* (literal"), "{p}");
     let mut spec = SandboxSpec::new();
     spec.fs_write = vec!["/data/project/**".to_owned()];
     spec.fs_write_denied = vec![
@@ -101,7 +101,7 @@ fn a_denied_path_the_profile_cannot_name_is_left_out() -> FixtureResult {
         "/".to_owned(),
     ];
     let p = fixture("profile must build", build_profile(&spec, None))?;
-    assert!(!p.contains("(deny file-write*"), "{p}");
+    assert!(!p.contains("(deny file-write* (literal"), "{p}");
     Ok(())
 }
 

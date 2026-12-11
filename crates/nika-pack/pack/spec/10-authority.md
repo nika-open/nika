@@ -344,9 +344,12 @@ endpoint it reaches (an overridden base address included) · an
 inventory of every file its `permits.fs.read` can reach, its children's
 included, with a checksum each, where a file added or removed is a
 difference. The inventory holds nothing outside the project root, never
-a symbolic link or a special file, never what a hidden folder holds (a
-folder below the project root whose name starts with `.`) unless the read
-reach starts inside that folder, and never the engine's own folders, the
+a symbolic link, a special file or a file reached through a linked folder,
+never what a hidden folder holds (a folder below the project root whose
+name starts with `.`) unless the read reach starts inside that folder (the
+parts of the read entry before its first wildcard name that folder or a
+path inside it),
+and never the engine's own folders, the
 project's `.nika/` and the operator's `~/.nika`, where the journal, its
 sidecars and the records live, whatever the reach. A read the run makes
 of a file the inventory does not hold never passes on the record: before

@@ -256,6 +256,7 @@ async fn judged(
     match held {
         Ok((Ok(verified), slot)) => Ok((verified, slot)),
         Ok((Err(journal::Refusal::Unavailable), _)) => Err(unavailable().into_response()),
+        Ok((Err(journal::Refusal::Unsealed), _)) => Err(unsealed().into_response()),
         Ok((Err(journal::Refusal::Unverified), _)) => Err(unverified().into_response()),
         Ok((Err(journal::Refusal::Unreadable), _)) | Err(_) => {
             Err(ApiError::internal().into_response())
@@ -443,6 +444,16 @@ const fn unverified() -> ApiError {
         StatusCode::CONFLICT,
         "artifact_journal_unverified",
         "the job's journal does not verify sealed and intact with the chain head its receipt names: nothing in it is served",
+    )
+}
+
+/// The journal intact with the receipt's head but carrying no seal (#2141): the same code as
+/// [`unverified`], in words that name the cause and the key that serves the jobs to come.
+const fn unsealed() -> ApiError {
+    ApiError::new(
+        StatusCode::CONFLICT,
+        "artifact_journal_unverified",
+        "the job's journal is intact but carries no seal: a resident with no run-signing key it can use runs its jobs unsealed, and nothing in an unsealed journal is served · `NIKA_KEYCHAIN=off nika key init` gives the jobs that follow a key (`nika key align` when the keychain holds one)",
     )
 }
 

@@ -391,6 +391,14 @@ fn code(body: &[u8]) -> String {
         .to_owned()
 }
 
+fn said(body: &[u8]) -> String {
+    let value: Value = serde_json::from_slice(body).expect("an error envelope");
+    value["error"]["message"]
+        .as_str()
+        .expect("an error message")
+        .to_owned()
+}
+
 /// Download `name` (raw, as the client sends it) and check the declared answer.
 async fn download(
     server: &TestServer,
@@ -709,10 +717,10 @@ async fn an_artifact_over_the_bound_stays_listed_and_is_refused() {
     server.stop().await.expect("clean stop");
 }
 
-/// A journal that is not the sealed one the receipt names serves nothing: unsealed,
-/// edited after settlement, removed, or never kept by the backend.
+/// #2141 · an intact journal no key signed serves nothing, and both routes say it carries no
+/// seal and name the key for the jobs to come.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_journal_that_is_not_sealed_and_intact_serves_nothing() {
+async fn an_unsealed_journal_serves_nothing_and_says_so() {
     let world = TestWorld::new();
     let left = leave(&world, b"<svg/>".to_vec());
     let (server, id) = settled(&world, &left, None, limits()).await;
@@ -721,13 +729,31 @@ async fn a_journal_that_is_not_sealed_and_intact_serves_nothing() {
     assert_eq!(manifest.0, 409);
     assert_eq!(code(&manifest.2), "artifact_journal_unverified", "unsealed");
     assert_declared(&document, MANIFEST, 409, &manifest.2);
+    let unsealed = said(&manifest.2);
+    assert_eq!(
+        unsealed,
+        "the job's journal is intact but carries no seal: a resident with no run-signing key it \
+         can use runs its jobs unsealed, and nothing in an unsealed journal is served · \
+         `NIKA_KEYCHAIN=off nika key init` gives the jobs that follow a key (`nika key align` \
+         when the keychain holds one)"
+    );
     let (status, _, body) = download(&server, &document, &id, "file/out/chart.svg").await;
     assert_eq!(
         (status, code(&body).as_str()),
         (409, "artifact_journal_unverified")
     );
+    assert_eq!(
+        said(&body),
+        unsealed,
+        "the download refuses in the same words"
+    );
     server.stop().await.expect("clean stop");
+}
 
+/// A journal that is not the sealed one the receipt names serves nothing: edited after
+/// settlement, stripped of its seal, removed, or never kept by the backend.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_journal_that_is_not_sealed_and_intact_serves_nothing() {
     let world = TestWorld::new();
     let key = test_key(&world);
     let left = leave(&world, b"<svg/>".to_vec());
@@ -748,6 +774,33 @@ async fn a_journal_that_is_not_sealed_and_intact_serves_nothing() {
         (status, code(&body).as_str()),
         (409, "artifact_journal_unverified"),
         "edited"
+    );
+    assert!(
+        said(&body).starts_with("the job's journal does not verify sealed and intact"),
+        "an edited journal is never called unsealed: {}",
+        said(&body)
+    );
+    // A journal whose seal was taken off ends on another head than the receipt names: it
+    // does not verify, and is never called unsealed either.
+    let kept: Vec<&str> = original
+        .lines()
+        .filter(|line| !line.contains("\"run_sealed\""))
+        .collect();
+    assert!(
+        kept.len() < original.lines().count(),
+        "the journal was sealed"
+    );
+    std::fs::write(&journal, format!("{}\n", kept.join("\n"))).expect("strip the seal");
+    let (status, _, body) = download(&server, &document, &id, "file/out/chart.svg").await;
+    assert_eq!(
+        (status, code(&body).as_str()),
+        (409, "artifact_journal_unverified"),
+        "stripped"
+    );
+    assert!(
+        said(&body).starts_with("the job's journal does not verify sealed and intact"),
+        "a stripped seal is never called unsealed: {}",
+        said(&body)
     );
     std::fs::remove_file(&journal).expect("remove the journal");
     let manifest = exchange(&server, &get(&format!("/v1/jobs/{id}/artifacts"))).await;

@@ -25,6 +25,9 @@ const SEALED_TIERS: [&str; 2] = ["sealed", "anchored"];
 pub(super) enum Refusal {
     /// No journal to read: the receipt names no chain head, or no journal by its identity exists.
     Unavailable,
+    /// The journal the receipt names, intact with its head, carries no seal: no run-signing
+    /// key this resident could use was in place when the job ran.
+    Unsealed,
     /// A journal exists but is not the sealed, intact one the receipt names.
     Unverified,
     /// The server could not read it (permissions, descriptors, the disk): no verdict.
@@ -69,7 +72,11 @@ pub(super) fn hold(
         ..VerifyOptions::default()
     };
     let judged = verify_captured(&label, &raw, &opts);
-    let verdict = sealed_tier(judged.code, &judged.text, head).ok_or(Refusal::Unverified)?;
+    let verdict = match sealed_tier(judged.code, &judged.text, head) {
+        Some(verdict) => verdict,
+        None if intact_unsealed(&judged.text, head) => return Err(Refusal::Unsealed),
+        None => return Err(Refusal::Unverified),
+    };
     let mut recovered =
         nika_dap::recover::recover_events(&raw, &label).map_err(|_| Refusal::Unverified)?;
     // A frame this build cannot read is a frame it cannot serve: never "fully read".
@@ -112,4 +119,17 @@ pub(super) fn sealed_tier(code: u8, document: &str, head: &str) -> Option<&'stat
     SEALED_TIERS
         .into_iter()
         .find(|tier| document["tier"] == *tier)
+}
+
+/// Whether the verifier's `--json` document reads an intact chain whose head is `head` and no
+/// seal at all (#2141): a journal no key signed, refused in its own words. A forged, buried or
+/// unattributable seal, a torn or incomplete chain, or another head is never this.
+pub(super) fn intact_unsealed(document: &str, head: &str) -> bool {
+    let Ok(document) = serde_json::from_str::<Value>(document.trim_end()) else {
+        return false;
+    };
+    document["tier"] == "ok"
+        && document["chain"]["headline"] == "intact"
+        && document["chain"]["head"].as_str() == Some(head)
+        && document["seal"]["tier"] == "unsealed"
 }

@@ -1437,6 +1437,77 @@ fn serve_on_its_own_port(
     }
 }
 
+/// #2141 · a listening resident with no run-signing key it can use says so once, on the line
+/// after its listening line: its jobs run unsealed and their artifacts are not served. Once
+/// `nika key init` minted a key in the same home, it says nothing of the kind.
+#[cfg(unix)]
+#[test]
+fn a_resident_with_no_run_signing_key_says_its_jobs_run_unsealed() {
+    struct Stop(std::process::Child);
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    const NOTE: &str = "nika serve · no run-signing key this resident can use: its jobs run \
+                        unsealed and their artifacts are not served · `NIKA_KEYCHAIN=off nika \
+                        key init` gives it one (`nika key align` when the keychain holds one)";
+    for keyed in [false, true] {
+        let tag = if keyed { "keyed-note" } else { "unsealed-note" };
+        let dir = project(tag, &format!("nika: {tag}\n"), &[]);
+        secure_token(&dir);
+        if keyed {
+            let home = dir.join("home");
+            std::fs::create_dir_all(&home).expect("home");
+            let minted = bin()
+                .args(["key", "init"])
+                .current_dir(&dir)
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("HOME", &home)
+                .env("NIKA_KEYCHAIN", "off")
+                .output()
+                .expect("key init");
+            assert!(
+                minted.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&minted.stdout),
+                String::from_utf8_lossy(&minted.stderr)
+            );
+        }
+        let (child, address) = serve_on_its_own_port(&dir, &[], &[]);
+        let serve = Stop(child);
+        // The resident answers only after its readiness lines are written.
+        let (status, _, health) = http(
+            &address,
+            "GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        );
+        drop(serve);
+        assert_eq!(status, 200, "{health}");
+        let said = std::fs::read_to_string(dir.join("serve.output")).expect("serve output");
+        let lines: Vec<&str> = said.lines().collect();
+        let listening = lines
+            .iter()
+            .position(|line| line.contains("listening http://"))
+            .expect("the listening line");
+        let notes = lines
+            .iter()
+            .filter(|line| line.contains("run-signing key"))
+            .count();
+        if keyed {
+            assert_eq!(
+                notes, 0,
+                "a resident with a key says nothing of one: {said}"
+            );
+        } else {
+            assert_eq!(notes, 1, "said once: {said}");
+            assert_eq!(lines.get(listening + 1).copied(), Some(NOTE), "{said}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// The settled record of one `workflows/unpriced.nika` job on a server started with `flags`,
 /// whether its health lists the standing-policy capability, and its project. The route's
 /// endpoint is a loopback port nothing listens on and the key is synthetic, so no request

@@ -989,8 +989,11 @@ pub fn optional_server_config(
     ))
 }
 
-/// Open the resident authority, optionally attach HTTP, print readiness, and
-/// drive both surfaces under one shutdown boundary.
+/// Open the resident authority, optionally attach HTTP, print readiness (and, when no
+/// run-signing key the resident custody holds is in place, that its jobs run unsealed), and
+/// drive both surfaces under one shutdown boundary. The key line reads the custody the
+/// production seal reads (`CustodySeal`); with a backend that seals by other means, the
+/// line still speaks only for that custody.
 ///
 /// # Errors
 /// Returns the typed authority, listener, execution, or shutdown refusal.
@@ -1014,8 +1017,18 @@ pub async fn serve_resident(
         }
     };
     eprintln!("{line}");
+    if nika_dap::seal::load_served_signing_key().is_none() {
+        eprintln!("{UNSEALED_RESIDENT}");
+    }
     authority.serve_with_http(server, shutdown).await
 }
+
+/// What a listening resident says once, after its listening line, when no run-signing key
+/// it can use is in place (#2141): the key its seal reads, so the line and the seal agree.
+/// The key is minted outside the keychain, which a resident never opens.
+const UNSEALED_RESIDENT: &str = "nika serve · no run-signing key this resident can use: \
+     its jobs run unsealed and their artifacts are not served · `NIKA_KEYCHAIN=off nika key \
+     init` gives it one (`nika key align` when the keychain holds one)";
 
 /// Compose and run the production resident process on a current-thread runtime.
 ///

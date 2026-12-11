@@ -541,6 +541,11 @@ impl FsBoundary {
         access: FsAccess,
         effective: &Path,
     ) -> FsVerdict {
+        // A path is judged whole (spec 10 §The state folder): under a project root that is or lies
+        // in a state folder, every path is in that folder, whatever grant reaches it.
+        if let Some(why) = state_folder::nested_root_reach(fs, effective).await {
+            return FsVerdict::Reserved { why };
+        }
         let mut mismatch = None; // the first exact grant whose identity diverged
         let mut reserved = None; // why the first state-folder grant that reaches it may not admit
         // A path in a state folder is reached only by a grant that spells one (spec 10 §The
@@ -1117,6 +1122,27 @@ mod fs_security_tests {
         let with_own = FsBoundary::declared(vec![wide, own.clone()], vec![own]);
         assert!(with_own.enforce(&fs, file, FsAccess::Read).await.is_ok());
         assert!(with_own.enforce(&fs, file, FsAccess::Write).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_project_whose_root_lies_in_a_state_folder_holds_every_path_in_it() {
+        // Spec 10 §The state folder: a path is judged whole, so in a project whose root lies in
+        // the state folder of `w`, every path under that root, the workflow's own folder
+        // included, is in that folder, which is never its own.
+        let s = Scratch::new();
+        let nested = s.root.join(".nika/state/w/proj");
+        std::fs::create_dir_all(nested.join(".nika/state/me")).unwrap();
+        std::fs::write(nested.join("data.txt"), b"x").unwrap();
+        std::fs::write(nested.join(".nika/state/me/cursor.json"), b"{}").unwrap();
+        let fs = AnchoredFs::new(std::fs::canonicalize(&nested).unwrap());
+        let (wide, own) = ("./**".to_owned(), "./.nika/state/me/**".to_owned());
+        let boundary = FsBoundary::declared(vec![wide.clone(), own.clone()], vec![wide, own]);
+        for path in ["./data.txt", "./.nika/state/me/cursor.json"] {
+            for access in [FsAccess::Read, FsAccess::Write] {
+                let judged = boundary.enforce(&fs, path, access).await;
+                assert_eq!(refused(&judged), Some(AUTH_STATE), "{path}: {judged:?}");
+            }
+        }
     }
 
     #[cfg(unix)]

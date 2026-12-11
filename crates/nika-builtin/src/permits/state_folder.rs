@@ -60,6 +60,22 @@ pub(crate) async fn in_state_folder<F: FsReadDyn>(fs: &F, path: &str) -> bool {
     nika_cap::names_state_folder(&resolved.to_string_lossy())
 }
 
+/// Why `effective`, a resolved path, is in a state folder through the project root itself: a path
+/// is judged whole, so in a project whose root is or lies in a state folder, every path under that
+/// root is in that folder and any grant that reaches it reaches that folder. `None` when the root
+/// lies in no state folder, or `effective` is not under it.
+pub(super) async fn nested_root_reach<F: FsReadDyn>(fs: &F, effective: &Path) -> Option<String> {
+    let root = lexical_only(&fs.canonicalize(Path::new(".")).await.ok()?);
+    let nested = nika_cap::names_state_folder(&root.to_string_lossy());
+    (nested && lexical_only(effective).starts_with(&root)).then(|| {
+        format!(
+            "the project root `{}` is or lies in a `.nika/state` folder, so every path under it \
+             is in that folder",
+            root.display()
+        )
+    })
+}
+
 /// `Ok` when `glob`, a grant that names a state folder, may admit a path: it is spelled as the
 /// own entry (`./.nika/state/<name>/…` or `.nika/state/<name>/…`, byte for byte), the folders on
 /// its way under the project root are real directories or absent ([`real_directories`]), and the
@@ -78,6 +94,15 @@ pub(super) async fn admits_grant<F: FsReadDyn>(fs: &F, glob: &str) -> Result<(),
             "the project root the grant `{glob}` resolves against cannot be resolved"
         ));
     };
+    // A path is judged whole: in a project whose root is or lies in a state folder, every path
+    // under that root is in that folder, which is never a workflow's own.
+    if nika_cap::names_state_folder(&root.to_string_lossy()) {
+        return Err(format!(
+            "the project root `{}` is or lies in a `.nika/state` folder, so the grant `{glob}` \
+             names no folder of the workflow's own",
+            root.display()
+        ));
+    }
     real_directories(&root, name)?;
     let folder = Path::new(".nika").join("state").join(name);
     let reached = lexical_only(&resolve_effective(fs, &folder).await);

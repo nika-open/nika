@@ -992,9 +992,10 @@ authority the versions were crossed.
 A resume serves a settled task from the journal only where the task and
 its inputs are unchanged. This section judges a task the journal
 records as `success`/`recovered` ([13](./13-outcomes.md)) whose
-`on_error` holds `recover:`, on every resume, the answer to a gate
-included. A task recorded `recovered` by `on_error: skip` (a `for_each`
-row) is served as any settled task.
+`on_error` holds `recover:`, or as failed by its re-evaluation (rule 2)
+or by rule 6, on every resume, the answer to a gate included. A task
+recorded `recovered` by `on_error: skip` (a `for_each` row) is served as
+any settled task.
 
 **What a recovery journals.** The `task_completed` frame of such a task
 carries two additive fields beside `def_hash` and `input_hash`:
@@ -1044,7 +1045,18 @@ unchanged.
    fails, the task settles `task_failed` with the render's error, no
    `task_started`, no spend and the recorded `attempts`; `on_error` and `retry:` do not
    apply again, as for a live recovery whose render fails
-   ([05](./05-errors.md#recover-reference-resolution-normative)).
+   ([05](./05-errors.md#recover-reference-resolution-normative)). No
+   `task_recovered` precedes that `task_failed`. It journals the mark on
+   that frame, as rule 4 names it, with no value, and carries these
+   additive frame fields, the outcome record (13) unchanged:
+   `reevaluated: true`, the recorded `recovered_from` as one error object,
+   `def_hash`, `def_hash_core` and `input_hash`, and a `for_each` task's
+   recorded `items` rows as rule 4 carries them; never an `output` or a
+   `recover_identity`. A resume of that leg judges the task by this
+   section, as a recovery whose journal has no `recover_identity`. A
+   `for_each` task's rows that were not recovered have no bytes in that
+   frame: on that resume the task runs again, as for a row whose bytes the
+   journal withholds.
 3. **That evaluation is judged as a live recovery is**: its labels come
    from what it reads, secrets are masked as in a live recovery, and a
    recovered `nika:prompt` gate still holds no approval.
@@ -1082,7 +1094,11 @@ unchanged.
    differs from the journal's, the hashes are not compared. Where the
    task's `on_error` still recovers the recorded `code`, `recover:` is
    evaluated again and the task settles by rule 2; otherwise it settles
-   `failure` with the recorded error. Its action never runs again.
+   `failure` with the recorded error. Its action never runs again. That
+   `task_failed` carries the fields of a failed re-evaluation (rule 2)
+   without `reevaluated`; its `recovered_from` marks it. A later resume
+   evaluates its `recover:` only where its `on_error` recovers the
+   recorded `code`, and settles `failure` otherwise.
 
 ## Conformance
 
@@ -1095,7 +1111,7 @@ A v1-conformant engine MUST ·
 5. Emit a `permit_checked` frame for every permit decision, granted and refused alike (NEP-0007 · the witness)
 6. Tolerate unknown members, fields, and kinds when READING a journal (the additive law · report « unrecorded », never guess)
 7. Classify a journal reaching no lifecycle-terminal frame as `incomplete` when READING it — never as success, never as forgery (§the end of the run)
-8. On resume, for a task the journal records as `success`/`recovered` by `recover:` and that is unchanged: settle it with the value of its `recover:` evaluated over the resumed run's records; journal `task_recovered` with `reevaluated: true` for it in each leg; and journal no `task_started` and no spend for it in that leg (§a recovered task on resume)
+8. On resume, for a task the journal records as `success`/`recovered` by `recover:`, or as failed by its re-evaluation, and that is unchanged, unless rule 2 runs it again: settle it with the value of its `recover:` evaluated over the resumed run's records, or `task_failed` where that evaluation fails; journal `task_recovered` with `reevaluated: true` for it in each leg where it settles with a value, and the mark on its `task_failed` otherwise; and journal no `task_started` and no spend for it in that leg (§a recovered task on resume)
 
 ---
 

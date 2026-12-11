@@ -83,6 +83,11 @@ pub mod guard_ledger {
     };
     pub(crate) use nika_runtime_guard::guard_ledger::{held_refusal, hold};
 }
+/// The engine's record of closed runs' writes into a project's state folders, kept in its guard
+/// folder, re-exported from the `nika-runtime-guard` member (ADR-160).
+pub mod state_writes {
+    pub use nika_runtime_guard::state_writes::state_record;
+}
 pub(crate) mod harness_seat;
 mod ledger;
 #[cfg(test)]
@@ -873,6 +878,10 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
     #[must_use]
     pub fn with_resume_plan(mut self, plan: resume::ResumePlan) -> Self {
         self.resumed_by_plan = true;
+        // A resumed run never writes a state folder (spec 10 §The state folder).
+        if let Some(record) = &self.config.state_record {
+            record.refuse_writes();
+        }
         self.resume_plan = resume::servable(plan);
         self
     }

@@ -17,7 +17,7 @@ use nika_kernel::io::fs::{FsReadDyn, FsWriteDyn};
 use sha2::Digest as _;
 
 use crate::BuiltinFailure;
-use crate::permits::{FsAccess, FsBoundary};
+use crate::permits::FsBoundary;
 
 use super::args::ImageArgs;
 use super::sniff::Sniffed;
@@ -216,9 +216,7 @@ async fn resolve_collision_free<F: FsReadDyn + FsWriteDyn>(
         let candidate = dir.join(filename);
         let candidate_str = candidate.to_string_lossy().into_owned();
         // The capability boundary gates EVERY candidate before any I/O.
-        boundary
-            .enforce(fs, &candidate_str, FsAccess::Write)
-            .await?;
+        boundary.enforce_output(fs, &candidate_str).await?;
         if !fs.exists(&candidate).await {
             return Ok(Resolved::Fresh(candidate));
         }

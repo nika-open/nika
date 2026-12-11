@@ -469,6 +469,18 @@ impl Dispatched {
         }
     }
 
+    /// A refusal under the state folder law (`NIKA-AUTH-013`), before anything is sent.
+    fn state_folder_err(note: &str, reason: String) -> Self {
+        Self {
+            note: note.to_owned(),
+            result: Err(FailedDispatch::unspent(TaskErrorRecord::new(
+                "NIKA-AUTH-013",
+                reason,
+                false,
+            ))),
+        }
+    }
+
     /// An effect refused by the declared `permits:` capability boundary
     /// (spec 01 §permits · `NIKA-SEC-004`). A security boundary is never
     /// retryable, and (for `agent:` loops) never fed back to the model.
@@ -972,6 +984,17 @@ where
         note: &str,
         witness: &crate::witness::PermitWitness,
     ) -> Result<nika_kernel::process::SandboxSpec, Box<Dispatched>> {
+        // A jail leaves out the state folder of every root the engine keeps a record for: when
+        // those roots cannot be listed whole, no program starts (spec 10 §The state folder).
+        if let Some(why) = &self.config.state_roots_refused {
+            return Err(Box::new(Dispatched::state_folder_err(
+                note,
+                format!(
+                    "the state folders a jail leaves out cannot be listed ({why}), so no \
+                     program starts"
+                ),
+            )));
+        }
         let zero = nika_schema::types::Permits::new();
         let permits = permits.unwrap_or(&zero);
         let root = self
@@ -984,7 +1007,15 @@ where
         // grants were judged against.
         let home = self.operator_home();
         match nika_exec_runner::sandbox_spec::spec_of_with_home(permits, &root, home.as_deref()) {
-            Ok(spec) => {
+            Ok(mut spec) => {
+                // Every project root the engine keeps a state record for: its state folder stays
+                // out of the jail too (spec 10 §The state folder).
+                for other in &self.config.state_roots {
+                    let folder = other.join(".nika/state").display().to_string();
+                    if !spec.fs_denied.contains(&folder) {
+                        spec.fs_denied.push(folder);
+                    }
+                }
                 for grant in spec.fs_read.iter().chain(spec.fs_write.iter()) {
                     witness.record(
                         "fs",
@@ -1172,6 +1203,9 @@ where
         let input = input.with_requirement(self.requirement());
         #[cfg(feature = "access-harness")]
         if let Some(seat_id) = self.seat_for(&lane_model) {
+            if let Some(refused) = state_folder_seat_refusal(ctx, seat_id, &note) {
+                return refused;
+            }
             return match self.infer.run_on_harness(seat_id, input).await {
                 Ok(out) => {
                     self.model_answered(verb_outcome::harness_infer_success(seat_id, out, access))
@@ -1727,6 +1761,25 @@ mod infer_deadline_hint_tests;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod infer_empty_answer_tests;
+/// Spec 10 §The state folder: in a workflow that names its state folder, an `infer:` runs through
+/// a model provider's API, or on a seat the engine has established loads no instructions of the
+/// operator's own. No seat is established so, so the run refuses an `infer:` on any seat before
+/// the seat starts. `None` off such a workflow, and off the attempt loop that names it.
+#[cfg(feature = "access-harness")]
+fn state_folder_seat_refusal(ctx: &DispatchCtx<'_>, seat: &str, note: &str) -> Option<Dispatched> {
+    let (_, wf, _) = ctx.attempt?;
+    nika_check::analyzer::state_folder::names_own_state_folder(wf).then(|| {
+        Dispatched::state_folder_err(
+            note,
+            format!(
+                "the workflow names its state folder, so an infer: runs through a model \
+                 provider's API or on a seat established to load no instructions of the \
+                 operator's own, and the seat `{seat}` is not one"
+            ),
+        )
+    })
+}
+
 #[cfg(feature = "access-harness")]
 // The #824 model-template parity proofs (the house `tests.rs`
 // convention — `run_and_capture` is `pub(super)` for that sibling).

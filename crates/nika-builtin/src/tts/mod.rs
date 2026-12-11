@@ -38,7 +38,7 @@ use nika_kernel::secret::Secret;
 
 use crate::media::cost::{CostBasis, MediaBill};
 use crate::media::time::rfc3339_now;
-use crate::permits::{FsAccess, FsBoundary};
+use crate::permits::FsBoundary;
 use crate::{Args, BuiltinFailure, BuiltinOutcome, Emitter};
 
 use self::args::TtsArgs;
@@ -507,7 +507,7 @@ async fn save_audio<F: FsReadDyn + FsWriteDyn>(
     );
     let path = Path::new(&args.output_dir).join(&filename);
     let path_str = path.to_string_lossy().into_owned();
-    boundary.enforce(fs, &path_str, FsAccess::Write).await?;
+    boundary.enforce_output(fs, &path_str).await?;
     if !fs.exists(&path).await {
         fs.write(&path, bytes).await.map_err(|e| {
             BuiltinFailure::new(C_SAVE, format!("audio write failed for `{path_str}`: {e}"))
@@ -593,7 +593,7 @@ async fn write_manifest<F: FsReadDyn + FsWriteDyn, Em: Emitter>(
     );
     let path = Path::new(&args.output_dir).join(&filename);
     let path_str = path.to_string_lossy().into_owned();
-    boundary.enforce(fs, &path_str, FsAccess::Write).await?;
+    boundary.enforce_output(fs, &path_str).await?;
     let pretty = serde_json::to_vec_pretty(manifest)
         .map_err(|e| BuiltinFailure::new(C_SAVE, format!("manifest serialization failed: {e}")))?;
     fs.write(&path, &pretty).await.map_err(|e| {

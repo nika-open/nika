@@ -18,15 +18,27 @@ use std::path::Path;
 
 use nika_kernel::io::fs::FsReadDyn;
 
-use super::{FsBoundary, lexical_only, resolve_effective};
+use super::{AUTH_STATE, FsAccess, FsBoundary, lexical_only, resolve_effective};
+use crate::BuiltinFailure;
 
 impl FsBoundary {
     /// Whether a walk rooted at `root` leaves out, without a word, every path in a `.nika/state`
-    /// folder ([`in_state_folder`]): a declared boundary, and a root in no state folder. A wide
-    /// glob never reaches into a state folder; a walk rooted in one reaches it and is judged
-    /// path by path.
+    /// folder ([`in_state_folder`]): a root in no state folder, under any boundary, declared or
+    /// not. A wide glob never reaches into a state folder; a walk rooted in one reaches it and is
+    /// judged path by path.
     pub(crate) async fn walk_skips_state_folders<F: FsReadDyn>(&self, fs: &F, root: &str) -> bool {
-        self.declared && !in_state_folder(fs, root).await
+        !in_state_folder(fs, root).await
+    }
+
+    /// [`Self::enforce`] of a write a chart, an image or speech lands: its output, or the folder it
+    /// lands in, is refused first when it lies in a state folder ([`refuse_state_output`]).
+    pub(crate) async fn enforce_output<F: FsReadDyn>(
+        &self,
+        fs: &F,
+        path: &str,
+    ) -> Result<(), BuiltinFailure> {
+        refuse_state_output(fs, path).await?;
+        self.enforce(fs, path, FsAccess::Write).await
     }
 
     /// `paths`, a walk rooted at `root`, in their order, without the paths in a state folder
@@ -50,6 +62,25 @@ impl FsBoundary {
     }
 }
 
+/// `Err` (`NIKA-AUTH-013`) when `path`, the output of a chart, an image or speech or the folder it
+/// lands in, lies in a state folder, as named or as resolved: a state folder holds only what
+/// `nika:write` and `nika:edit` write there, whose bytes the engine records.
+pub(crate) async fn refuse_state_output<F: FsReadDyn>(
+    fs: &F,
+    path: &str,
+) -> Result<(), BuiltinFailure> {
+    if !in_state_folder(fs, path).await {
+        return Ok(());
+    }
+    Err(BuiltinFailure::new(
+        AUTH_STATE,
+        format!(
+            "`{path}` lies in a `.nika/state` folder · a chart, an image or speech never lands \
+             there: a state folder holds only what nika:write and nika:edit write"
+        ),
+    ))
+}
+
 /// Whether `path` lies in a `.nika/state` folder, as named or once resolved through the backend,
 /// a link included.
 pub(crate) async fn in_state_folder<F: FsReadDyn>(fs: &F, path: &str) -> bool {
@@ -58,6 +89,22 @@ pub(crate) async fn in_state_folder<F: FsReadDyn>(fs: &F, path: &str) -> bool {
     }
     let resolved = resolve_effective(fs, Path::new(path)).await;
     nika_cap::names_state_folder(&resolved.to_string_lossy())
+}
+
+/// Why `effective`, a resolved path, is in a state folder through the project root itself: a path
+/// is judged whole, so in a project whose root is or lies in a state folder, every path under that
+/// root is in that folder and any grant that reaches it reaches that folder. `None` when the root
+/// lies in no state folder, or `effective` is not under it.
+pub(super) async fn nested_root_reach<F: FsReadDyn>(fs: &F, effective: &Path) -> Option<String> {
+    let root = lexical_only(&fs.canonicalize(Path::new(".")).await.ok()?);
+    let nested = nika_cap::names_state_folder(&root.to_string_lossy());
+    (nested && lexical_only(effective).starts_with(&root)).then(|| {
+        format!(
+            "the project root `{}` is or lies in a `.nika/state` folder, so every path under it \
+             is in that folder",
+            root.display()
+        )
+    })
 }
 
 /// `Ok` when `glob`, a grant that names a state folder, may admit a path: it is spelled as the
@@ -78,6 +125,15 @@ pub(super) async fn admits_grant<F: FsReadDyn>(fs: &F, glob: &str) -> Result<(),
             "the project root the grant `{glob}` resolves against cannot be resolved"
         ));
     };
+    // A path is judged whole: in a project whose root is or lies in a state folder, every path
+    // under that root is in that folder, which is never a workflow's own.
+    if nika_cap::names_state_folder(&root.to_string_lossy()) {
+        return Err(format!(
+            "the project root `{}` is or lies in a `.nika/state` folder, so the grant `{glob}` \
+             names no folder of the workflow's own",
+            root.display()
+        ));
+    }
     real_directories(&root, name)?;
     let folder = Path::new(".nika").join("state").join(name);
     let reached = lexical_only(&resolve_effective(fs, &folder).await);

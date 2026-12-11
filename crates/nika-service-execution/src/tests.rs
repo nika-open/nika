@@ -499,6 +499,32 @@ async fn an_unavailable_child_pin_refuses_before_starting_its_trace_or_tasks() -
     Ok(())
 }
 
+#[test]
+fn a_child_that_names_a_state_folder_is_refused_at_admission() -> TestResult<()> {
+    // Spec 10 §The state folder: a workflow that names its state folder, or holds a grant on any
+    // state folder, is never called as a child; the run refuses it before any task of it runs.
+    let parse = |yaml: &str| {
+        nika_schema::parse(yaml, FileId::new(0), ParseMode::Strict).map_err(|e| e.to_string())
+    };
+    let keeper = parse(
+        "nika: keeper\nmodel: mock/echo\npermits:\n  fs:\n    read: [\"./.nika/state/keeper/\"]\n    \
+         write: [\"./.nika/state/keeper/\"]\ntasks:\n  say:\n    infer: { prompt: kept }\n",
+    )?;
+    let other = parse(
+        "nika: other\nmodel: mock/echo\npermits:\n  fs:\n    read: [\"./.nika/state/keeper/x\"]\n\
+         tasks:\n  say:\n    infer: { prompt: read }\n",
+    )?;
+    let plain =
+        parse("nika: plain\nmodel: mock/echo\ntasks:\n  say:\n    infer: { prompt: hi }\n")?;
+    for (workflow, name) in [(&keeper, "keeper.nika"), (&other, "other.nika")] {
+        let refused = super::state_folder_child_refusal(workflow, name).ok_or("refused")?;
+        assert_eq!(refused.code, "NIKA-AUTH-013", "{name}");
+        assert!(refused.message.contains(name), "{}", refused.message);
+    }
+    assert!(super::state_folder_child_refusal(&plain, "plain.nika").is_none());
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_captured_child_runs_and_stamps_its_own_frozen_plan() -> TestResult<()> {
     let root = "nika: root\nmodel: openai/gpt-4.1\ntasks:\n  say:\n    infer: { prompt: parent }\n  call:\n    invoke: { workflow: ./child.nika }\n";

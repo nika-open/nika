@@ -99,6 +99,38 @@ pub(crate) fn admit_spawn(
     }
 }
 
+/// The state folder of every project root the engine keeps a state record for, and the engine's
+/// own folder: a stdio server's jail leaves each one out (spec 10 §The state folder). None
+/// without a home.
+///
+/// # Errors
+///
+/// [`PinError::Sandbox`] when those roots cannot be listed whole: a root left out would be a
+/// state folder left in reach, so no server starts.
+pub(crate) fn recorded_state_folders(
+    server: &str,
+    home: Option<&GuardHome>,
+) -> Result<Vec<String>, PinError> {
+    let Some(home) = home else {
+        return Ok(Vec::new());
+    };
+    let roots = home
+        .state_write_roots()
+        .map_err(|error| PinError::Sandbox {
+            server: server.to_owned(),
+            why: format!(
+                "the state folders a jail leaves out cannot be listed: {} · fix the record, then \
+             start it again",
+                home.said(&error)
+            ),
+        })?;
+    let mut out: Vec<String> = (roots.iter())
+        .map(|root| root.join(".nika/state").display().to_string())
+        .collect();
+    out.push(home.engine_folder().display().to_string());
+    Ok(out)
+}
+
 /// The connect's refusal of a server whose boundary would reach the engine's
 /// own folder in the operator's `home` (NIKA-MCP-005), before any process
 /// starts: a stdio server writes anywhere under its project folder, and no
@@ -194,6 +226,9 @@ impl McpServerConfig {
         spec.fs_read = vec![format!("{root}/**")];
         spec.fs_write = vec![format!("{root}/**")];
         spec.fs_write_denied = nika_exec_runner::sandbox_spec::read_only_project_paths(&root);
+        // The project's state folder stays out of the server's reach (spec 10 §The state folder);
+        // a boundary that reaches the engine's own folder is refused before any spawn.
+        spec.fs_denied = nika_exec_runner::sandbox_spec::denied_folders(Path::new(&root), None);
         spec.net = self.network.clone();
         spec
     }

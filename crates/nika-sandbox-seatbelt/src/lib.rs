@@ -493,10 +493,26 @@ fn build_profile(spec: &SandboxSpec, cwd: Option<&Path>) -> Result<String, Comma
         _ => p.push_str("(allow network-outbound (remote ip \"localhost:*\"))\n"),
     }
 
-    // Last, after every allow rule: the paths no write grant opens.
+    // After every allow rule: the paths no write grant opens, then the folders no jail reaches.
     write_denied_paths(&mut p, &spec.fs_write_denied)?;
+    denied_folders(&mut p, &spec.fs_denied)?;
+    // The very last rule: every state folder, read and write (SBPL's last match wins).
+    p.push_str(STATE_FOLDER_DENY);
     Ok(p)
 }
+
+/// The state folder deny (spec 10 §The state folder): every `.nika/state` folder at any depth, in
+/// any letter case under full Unicode case folding (U+212A KELVIN SIGN folds to `k`, U+017F LATIN
+/// SMALL LETTER LONG S to `s`, U+FB05 and U+FB06, the `st` ligatures, to `st`), and everything
+/// in it, for reading and for writing, creating included; and every `.nika` folder's own entry
+/// for removal and renaming, so no move of it takes a state folder out from under the first
+/// rule, while a fresh `.nika` folder (a nested run's own traces) is still made. They are the
+/// profile's last rules: in SBPL the last matching rule wins, so no allow written before them
+/// reopens a state folder,
+/// whenever the folder appears.
+const STATE_FOLDER_DENY: &str = "(deny file-read* file-write* (regex \
+     #\"/\\.[nN][iI](k|K|\u{212A})[aA]/((s|S|\u{17F})[tT]|\u{FB05}|\u{FB06})[aA][tT][eE](/|$)\"))\n\
+     (deny file-write-unlink (regex #\"/\\.[nN][iI](k|K|\u{212A})[aA]$\"))\n";
 
 /// The paths no write grant opens ([`SandboxSpec::fs_write_denied`]): one
 /// `deny file-write*` rule on an exact `literal` per spelling the kernel may
@@ -510,6 +526,25 @@ fn write_denied_paths(p: &mut String, paths: &[String]) -> Result<(), CommandSan
         .collect();
     for path in &spellings {
         let _ = writeln!(p, "(deny file-write* (literal {}))", sbpl_string(path)?);
+    }
+    Ok(())
+}
+
+/// The folders no jail reads or writes ([`SandboxSpec::fs_denied`]): one `deny file-read*
+/// file-write*` rule on a `subpath` per spelling the kernel may report each folder by
+/// ([`denied_spellings`]), written after every allow rule.
+fn denied_folders(p: &mut String, folders: &[String]) -> Result<(), CommandSandboxError> {
+    use std::fmt::Write as _;
+    let spellings: std::collections::BTreeSet<String> = folders
+        .iter()
+        .flat_map(|folder| denied_spellings(folder.as_str()))
+        .collect();
+    for folder in &spellings {
+        let _ = writeln!(
+            p,
+            "(deny file-read* file-write* (subpath {}))",
+            sbpl_string(folder)?
+        );
     }
     Ok(())
 }

@@ -34,9 +34,11 @@ use crate::BuiltinFailure;
 
 mod project_file;
 mod state_folder;
+mod state_record;
 
 pub(crate) use project_file::Landing;
-pub(crate) use state_folder::in_state_folder;
+pub(crate) use state_folder::{in_state_folder, refuse_state_output};
+pub use state_record::{StateFiles, StateRecord, StateRecordStore, StateWrites};
 
 /// The spec-canonical code for an effect outside the declared `permits:`
 /// boundary (`05-errors.md` · `security_error` · never retryable, never
@@ -206,6 +208,9 @@ pub struct FsBoundary {
     /// say (ADR-157): a run that rewrote one could drop a connection, or hand its credential to
     /// a workflow, for every later run.
     kept: std::sync::Arc<[WithheldFile]>,
+    /// Each place the engine's own folder is at (`~/.nika`, and the folder it names when it is a
+    /// link): no workflow reads or writes there, whatever the globs say (`NIKA-AUTH-012`).
+    engine: std::sync::Arc<[std::path::PathBuf]>,
     /// The run's reads under a standing consent record: a READ this boundary refuses on a path
     /// the record holds is a difference from the record's world (a held file replaced by a link
     /// out of the boundary, say), judged before the refusal returns, whichever builtin asked.
@@ -250,6 +255,15 @@ impl FsBoundary {
     pub fn withholding(mut self, files: Vec<WithheldFile>, environ: bool) -> Self {
         self.withheld = files.into();
         self.withhold_environ = environ;
+        self
+    }
+
+    /// This boundary, refusing every read and write that reaches the engine's own folder at any
+    /// of `places` (its home spelling, and where it leads when it is a link), whatever the globs
+    /// say, declared or not.
+    #[must_use]
+    pub fn reserving(mut self, places: Vec<std::path::PathBuf>) -> Self {
+        self.engine = places.into();
         self
     }
 
@@ -348,6 +362,48 @@ impl FsBoundary {
                 format!(
                     "`{path}` is a process environment, where a project connection's credential \
                      lives · a workflow never reads it"
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// `Err` when `path` reaches a folder no workflow reaches without a grant naming it, declared
+    /// boundary or not: the engine's own folder (`NIKA-AUTH-012`), and, under a boundary that
+    /// declares no grant at all, any state folder (`NIKA-AUTH-013`), as named or as resolved.
+    async fn refuse_reserved<F: FsReadDyn>(
+        &self,
+        fs: &F,
+        path: &str,
+    ) -> Result<(), BuiltinFailure> {
+        if self.engine.is_empty() && self.declared {
+            return Ok(());
+        }
+        let effective = lexical_only(&resolve_effective(fs, Path::new(path)).await);
+        // In any letter case, as every place of the engine's folder is compared: on a file
+        // system that folds case, `~/.NIKA` is `~/.nika`.
+        let folded = Path::new(&effective.to_string_lossy().to_lowercase()).to_path_buf();
+        let reserved = (self.engine.iter())
+            .any(|place| folded.starts_with(place.to_string_lossy().to_lowercase()));
+        if reserved {
+            return Err(BuiltinFailure::new(
+                AUTH_STORE,
+                format!(
+                    "`{path}` resolves to `{}`, in the engine's own folder, or `~/.nika` cannot \
+                     be followed to its folder · a workflow never reads or writes there; fix \
+                     `~/.nika` when it is a link",
+                    effective.display()
+                ),
+            ));
+        }
+        let in_state = nika_cap::names_state_folder(path)
+            || nika_cap::names_state_folder(&effective.to_string_lossy());
+        if !self.declared && in_state {
+            return Err(BuiltinFailure::new(
+                AUTH_STATE,
+                format!(
+                    "`{path}` lies in a `.nika/state` folder · a workflow reaches its own only \
+                     through a literal `permits.fs` entry naming it, and this one declares none"
                 ),
             ));
         }
@@ -476,6 +532,7 @@ impl FsBoundary {
         if matches!(access, FsAccess::Write) {
             self.refuse_kept(fs, path).await?;
         }
+        self.refuse_reserved(fs, path).await?;
         if !self.declared {
             return Ok(()); // no boundary in force · no decision to witness
         }
@@ -539,6 +596,11 @@ impl FsBoundary {
         access: FsAccess,
         effective: &Path,
     ) -> FsVerdict {
+        // A path is judged whole (spec 10 §The state folder): under a project root that is or lies
+        // in a state folder, every path is in that folder, whatever grant reaches it.
+        if let Some(why) = state_folder::nested_root_reach(fs, effective).await {
+            return FsVerdict::Reserved { why };
+        }
         let mut mismatch = None; // the first exact grant whose identity diverged
         let mut reserved = None; // why the first state-folder grant that reaches it may not admit
         // A path in a state folder is reached only by a grant that spells one (spec 10 §The
@@ -588,12 +650,14 @@ impl FsBoundary {
     /// confinement is proven there, so a declared boundary reaching here
     /// means the target is inside a write glob. No-op when no boundary is in
     /// force (best-effort · a real fs error surfaces on the write op itself).
-    pub(crate) async fn ensure_write_parent<F: nika_kernel::io::fs::FsWriteDyn>(
+    /// A path in a state folder makes no folder here: its write makes them
+    /// through a descriptor held on an existing ancestor, never by path.
+    pub(crate) async fn ensure_write_parent<F: FsReadDyn + nika_kernel::io::fs::FsWriteDyn>(
         &self,
         fs: &F,
         path: &str,
     ) {
-        if !self.declared {
+        if !self.declared || in_state_folder(fs, path).await {
             return;
         }
         if let Some(parent) = Path::new(path)
@@ -675,7 +739,7 @@ fn fold_trailing<'a>(base: PathBuf, comps: impl Iterator<Item = &'a Component<'a
 /// (e.g. a relative path under a cwd the mock fs doesn't model). Resolves
 /// `.`/`..` purely textually — sound here only because nothing on this path
 /// could be canonicalized anyway.
-fn lexical_only(path: &Path) -> PathBuf {
+pub(crate) fn lexical_only(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for comp in path.components() {
         match comp {
@@ -1117,6 +1181,27 @@ mod fs_security_tests {
         assert!(with_own.enforce(&fs, file, FsAccess::Write).await.is_ok());
     }
 
+    #[tokio::test]
+    async fn a_project_whose_root_lies_in_a_state_folder_holds_every_path_in_it() {
+        // Spec 10 §The state folder: a path is judged whole, so in a project whose root lies in
+        // the state folder of `w`, every path under that root, the workflow's own folder
+        // included, is in that folder, which is never its own.
+        let s = Scratch::new();
+        let nested = s.root.join(".nika/state/w/proj");
+        std::fs::create_dir_all(nested.join(".nika/state/me")).unwrap();
+        std::fs::write(nested.join("data.txt"), b"x").unwrap();
+        std::fs::write(nested.join(".nika/state/me/cursor.json"), b"{}").unwrap();
+        let fs = AnchoredFs::new(std::fs::canonicalize(&nested).unwrap());
+        let (wide, own) = ("./**".to_owned(), "./.nika/state/me/**".to_owned());
+        let boundary = FsBoundary::declared(vec![wide.clone(), own.clone()], vec![wide, own]);
+        for path in ["./data.txt", "./.nika/state/me/cursor.json"] {
+            for access in [FsAccess::Read, FsAccess::Write] {
+                let judged = boundary.enforce(&fs, path, access).await;
+                assert_eq!(refused(&judged), Some(AUTH_STATE), "{path}: {judged:?}");
+            }
+        }
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn a_link_into_a_state_folder_is_that_folder_at_run() {
@@ -1215,10 +1300,17 @@ mod fs_security_tests {
         assert!(boundary.enforce(&fs, file, FsAccess::Write).await.is_ok());
         boundary.ensure_write_parent(&fs, file).await;
         assert!(
+            !s.root.join(".nika").exists(),
+            "a state folder's folders are made by its write, never by path ahead of it"
+        );
+        let judged = crate::judged_fs::JudgedFs::new(&fs, &boundary);
+        nika_kernel::io::fs::FsWriteDyn::write(&judged, Path::new(file), b"{}")
+            .await
+            .unwrap();
+        assert!(
             s.root.join(".nika/state/me").is_dir(),
             "the write creates its folder"
         );
-        std::fs::write(s.root.join(".nika/state/me/cursor.json"), b"{}").unwrap();
         assert!(boundary.enforce(&fs, file, FsAccess::Read).await.is_ok());
         // `.nika` and `.nika/state` are real directories, another workflow's `<name>` is not
         // there yet: its first write is admitted too.

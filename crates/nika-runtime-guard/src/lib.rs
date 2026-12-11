@@ -5,8 +5,9 @@
 //! ADR-127 drew the first): the one discovery of a workflow's project connections and the
 //! credential stores a run withholds (`connections`), the project and MCP files a run starts
 //! with and reads again at its end (`guard`), what those files are approved or held as outside
-//! the project (`guard_ledger`), and the `env` and `file` secret resolver the composition root
-//! injects (`secret_resolver`). `nika-runtime` re-exports every public item at its historical
+//! the project (`guard_ledger`), the engine's record of closed runs' writes into state folders
+//! (`state_writes`), and the `env` and `file` secret resolver the composition root injects
+//! (`secret_resolver`). `nika-runtime` re-exports every public item at its historical
 //! path; this crate is a member of the `nika-runtime` unit, never a new architectural unit.
 
 #![forbid(unsafe_code)]
@@ -15,6 +16,7 @@ pub mod connections;
 pub mod guard;
 pub mod guard_ledger;
 pub mod secret_resolver;
+pub mod state_writes;
 
 // The moved modules name the run's error and the secret seam by their crate-root paths, as they
 // did inside `nika-runtime`; these re-imports keep those paths whole.

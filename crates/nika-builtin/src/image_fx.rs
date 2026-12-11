@@ -123,7 +123,7 @@ where
     };
     let sha256 = nika_fx::det::sha256_hex(&artifact_bytes);
 
-    boundary.enforce(fs, &parsed.out, FsAccess::Write).await?;
+    boundary.enforce_output(fs, &parsed.out).await?;
     let out_path = Path::new(&parsed.out);
     // Idempotent skip: identical bytes already on disk. The skip-read of the
     // OUTPUT path is gated on a READ grant for it — without one we never read

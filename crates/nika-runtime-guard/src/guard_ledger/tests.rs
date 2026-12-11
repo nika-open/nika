@@ -209,6 +209,26 @@ fn a_link_at_the_engine_folder_is_followed() {
     );
 }
 
+/// A link at `~/.nika` that names a further link whose target does not exist is refused: a folder
+/// made at that target later would be reached through a second link and never reserved.
+#[cfg(unix)]
+#[test]
+fn a_link_at_the_engine_folder_naming_a_dangling_link_is_refused() {
+    let scratch = Scratch::new("dangling-hop");
+    let hop = scratch.0.join("hop");
+    std::os::unix::fs::symlink(scratch.0.join("gone"), &hop).unwrap();
+    std::os::unix::fs::symlink(&hop, scratch.0.join("home/.nika")).unwrap();
+    let home = scratch.home();
+    let refused = home.engine_places().expect_err("a dangling second link");
+    assert!(
+        home.said(&refused)
+            .contains("itself a link whose target does not exist"),
+        "{}",
+        home.said(&refused)
+    );
+    assert!(!scratch.0.join("gone").exists(), "nothing was created");
+}
+
 /// A link at `~/.nika` that names its folder through a further link is refused, whether the
 /// folder exists or not: its places, its guard folder and its records are not used, and nothing
 /// is created. One written with `..` names its folder as written once folded, and is followed.

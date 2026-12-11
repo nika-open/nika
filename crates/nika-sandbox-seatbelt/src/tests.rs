@@ -3,6 +3,7 @@
 
 #[cfg(unix)]
 mod journal_grants;
+mod state_folder;
 mod user_temp;
 #[cfg(unix)]
 mod write_denied;

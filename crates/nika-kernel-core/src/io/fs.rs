@@ -378,6 +378,31 @@ pub trait FsWrite: Send + Sync {
         }
     }
 
+    /// Publish `contents` as the entry `name` of the directory `folder`, through a descriptor
+    /// held on `folder` and opened without following a link at any of its components: a folder
+    /// replaced after the caller judged it never redirects the write. A new temporary entry is
+    /// created exclusively beside `name`, synchronized, then renamed over it on the same
+    /// descriptor, which is synchronized too, so a link or a hard link at `name` is replaced and
+    /// never written through. With `exclusive`, the entry is created only where `name` is absent.
+    ///
+    /// The default refuses without I/O: a backend that cannot hold a directory descriptor never
+    /// approximates this with path-based I/O.
+    fn write_in_folder(
+        &self,
+        folder: &Path,
+        name: &str,
+        contents: &[u8],
+        exclusive: bool,
+    ) -> impl std::future::Future<Output = Result<(), FsError>> + Send {
+        let _ = (folder, name, contents, exclusive);
+        async {
+            Err(FsError::Io {
+                reason: "a write held to its folder is unsupported by this filesystem backend"
+                    .to_owned(),
+            })
+        }
+    }
+
     /// Create a directory and all parent directories.
     ///
     /// CANCEL SAFETY: partial cancel-safe — each mkdir is atomic, but

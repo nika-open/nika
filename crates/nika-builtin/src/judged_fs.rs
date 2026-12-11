@@ -375,6 +375,12 @@ impl<F: FsReadDyn + FsWriteDyn> JudgedFs<'_, F> {
         self.boundary
             .enforce_unwitnessed(self.inner, &path.to_string_lossy(), FsAccess::Write)
             .await?;
+        // A resumed run removes nothing in a state folder, as it writes nothing there.
+        if let Err(refused) = self.state_write(path).await {
+            return Err(judged_refusal(&refused).unwrap_or_else(|| {
+                BuiltinFailure::new(crate::permits::AUTH_STATE, refused.to_string())
+            }));
+        }
         if let Err(halted) = self.halted() {
             return Ok(Err(halted));
         }
@@ -437,6 +443,14 @@ impl<F: FsReadDyn> FsReadDyn for JudgedFs<'_, F> {
 }
 
 impl<F: FsReadDyn> JudgedFs<'_, F> {
+    /// Before a write: a resumed run never writes a state folder.
+    pub(crate) async fn state_write(&self, path: &Path) -> Result<(), FsError> {
+        match self.state {
+            Some(state) => state.check_write(self.inner, path).await,
+            None => Ok(()),
+        }
+    }
+
     /// The bounded read's own judgments: the at-open re-judgment, the backend's contained walk,
     /// then the withheld stores judged on the identity of the file the walk opened.
     async fn read_contained_judged(&self, path: &Path, limit: u64) -> Result<BoundedRead, FsError> {
@@ -467,11 +481,34 @@ impl<F: FsReadDyn + FsWriteDyn + FsMetaDyn> JudgedFs<'_, F> {
             .map_err(|denied| PinError::Denied(denied).into_fs())
     }
 
-    /// Before a write: a resumed run never writes a state folder.
-    pub(crate) async fn state_write(&self, path: &Path) -> Result<(), FsError> {
-        match self.state {
-            Some(state) => state.check_write(self.inner, path).await,
-            None => Ok(()),
+    /// Land `contents` at `target`, the canonical place the judgment found for `path`: a file of a
+    /// state folder through a descriptor held on its folder, opened without following a link, so
+    /// a folder swapped after the judgment never redirects the write and a link at the name is
+    /// replaced; any other file as the backend writes it. `exclusive` creates only where absent.
+    async fn land(
+        &self,
+        path: &Path,
+        target: &Path,
+        contents: &[u8],
+        exclusive: bool,
+    ) -> Result<(), FsError> {
+        if crate::permits::in_state_folder(self.inner, &path.to_string_lossy()).await {
+            let name = target.file_name().and_then(|name| name.to_str());
+            let (Some(folder), Some(name)) = (target.parent(), name) else {
+                return Err(FsError::InvalidData {
+                    path: target.display().to_string(),
+                    reason: "a state folder's file names no folder and entry".to_owned(),
+                });
+            };
+            return self
+                .inner
+                .write_in_folder(folder, name, contents, exclusive)
+                .await;
+        }
+        if exclusive {
+            self.inner.write_new(target, contents).await
+        } else {
+            self.inner.write(target, contents).await
         }
     }
 
@@ -503,7 +540,7 @@ impl<F: FsReadDyn + FsWriteDyn + FsMetaDyn> FsWriteDyn for JudgedFs<'_, F> {
         self.halted()?;
         self.state_write(path).await?;
         let landing = self.before_write(path).await?;
-        (self.inner.write(&landing.target, contents).await)
+        (self.land(path, &landing.target, contents, false).await)
             .map_err(|error| landing.spelled(error, path))?;
         self.after_write(path, &landing).await?;
         self.state_landed(path, contents).await
@@ -514,7 +551,7 @@ impl<F: FsReadDyn + FsWriteDyn + FsMetaDyn> FsWriteDyn for JudgedFs<'_, F> {
         self.halted()?;
         self.state_write(path).await?;
         let landing = self.before_write(path).await?;
-        (self.inner.write_new(&landing.target, contents).await)
+        (self.land(path, &landing.target, contents, true).await)
             .map_err(|error| landing.spelled(error, path))?;
         self.after_write(path, &landing).await?;
         self.state_landed(path, contents).await
@@ -529,6 +566,7 @@ impl<F: FsReadDyn + FsWriteDyn + FsMetaDyn> FsWriteDyn for JudgedFs<'_, F> {
 
     async fn remove_file(&self, path: &Path) -> Result<(), FsError> {
         self.halted()?;
+        self.state_write(path).await?;
         self.inner.remove_file(path).await
     }
 
@@ -537,6 +575,7 @@ impl<F: FsReadDyn + FsWriteDyn + FsMetaDyn> FsWriteDyn for JudgedFs<'_, F> {
     /// [`JudgedFs::remove_regular`], which re-judges the write boundary first.
     async fn remove_regular_file(&self, path: &Path) -> Result<(), FsError> {
         self.halted()?;
+        self.state_write(path).await?;
         self.inner.remove_regular_file(path).await
     }
 }

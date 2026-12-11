@@ -171,3 +171,38 @@ async fn an_undeclared_boundary_reaches_no_state_folder_and_none_the_engine_fold
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A closed run's write in its own folder replaces a hard link planted at the name: the file it
+/// led to, outside the folder, keeps its bytes, and the record holds the new ones.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_hard_link_planted_in_the_own_folder_is_replaced_never_written_through() {
+    let root = project();
+    let outside = root.join("outside.json");
+    std::fs::write(&outside, b"kept").unwrap();
+    std::fs::hard_link(&outside, root.join(".nika/state/me/out.json")).unwrap();
+    let d = dispatcher(
+        &root,
+        StateRecord::new(StateFiles::new(), StateWrites::Recorded, None),
+    );
+    let path = "./.nika/state/me/out.json";
+    let write = call(
+        &d,
+        "nika:write",
+        serde_json::json!({ "path": path, "content": "{\"seen\":2}", "overwrite": true }),
+    )
+    .await;
+    assert!(!write.is_error, "{write:?}");
+    assert_eq!(
+        std::fs::read(&outside).unwrap(),
+        b"kept",
+        "the outside file is untouched"
+    );
+    assert_eq!(
+        std::fs::read(root.join(".nika/state/me/out.json")).unwrap(),
+        b"{\"seen\":2}"
+    );
+    let read = call(&d, "nika:read", serde_json::json!({ "path": path })).await;
+    assert!(!read.is_error, "the recorded bytes are served: {read:?}");
+    let _ = std::fs::remove_dir_all(&root);
+}

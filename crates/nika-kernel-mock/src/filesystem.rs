@@ -117,6 +117,23 @@ impl FsReadDyn for MockFs {
 }
 
 impl FsWriteDyn for MockFs {
+    /// A virtual folder has no descriptor to hold and no link to swap: the entry is written as
+    /// [`Self::write`] or, `exclusive`, as [`Self::write_new`] writes it.
+    async fn write_in_folder(
+        &self,
+        folder: &Path,
+        name: &str,
+        contents: &[u8],
+        exclusive: bool,
+    ) -> Result<(), FsError> {
+        let path = folder.join(name);
+        if exclusive {
+            self.write_new(&path, contents).await
+        } else {
+            self.write(&path, contents).await
+        }
+    }
+
     async fn write_new(&self, path: &Path, contents: &[u8]) -> Result<(), FsError> {
         let mut files = self.files.write();
         let prefix = format!("{}/", path.display());

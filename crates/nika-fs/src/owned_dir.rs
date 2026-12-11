@@ -527,11 +527,25 @@ impl OwnedDir {
         if self.read_optional(name)?.as_deref() == Some(body) {
             return Ok(());
         }
+        self.write_atomic_bytes(name, body.as_bytes())
+    }
+
+    /// Replace the entry `name` with `body` through a descriptor-relative rename: a new
+    /// temporary entry is created exclusively beside it (never opening a planted entry or
+    /// following a link), written and synchronized, then renamed over `name` on the same held
+    /// descriptor, which is synchronized too. A link or a hard link at `name` is replaced,
+    /// never written through.
+    ///
+    /// # Errors
+    /// Returns an error when the replacement cannot be written, renamed, or synchronized; the
+    /// temporary entry is then removed.
+    pub fn write_atomic_bytes(&self, name: &str, body: &[u8]) -> io::Result<()> {
+        validate_component(name)?;
         // A random temporary name (`tmp_sibling`'s), never the pid: a
         // predictable name lets an entry planted there refuse every write.
         let (tmp, mut file) = self.create_spare(name)?;
         let result = (|| {
-            file.write_all(body.as_bytes())?;
+            file.write_all(body)?;
             file.sync_all()?;
             renameat(&self.fd, tmp.as_str(), &self.fd, name).map_err(io_error)?;
             self.fd.sync_all()

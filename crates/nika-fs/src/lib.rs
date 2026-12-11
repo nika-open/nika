@@ -320,6 +320,35 @@ fn read_final_nofollow(path: &Path) -> Result<(Bytes, Option<(u64, u64)>), FsErr
 }
 
 impl FsWriteDyn for TokioFs {
+    /// A write held to its folder: a missing folder is made as [`Self::write`] makes a missing
+    /// parent, then [`OwnedDir::open`] walks `folder` refusing a link at every component, and
+    /// the entry is replaced through the held descriptor ([`OwnedDir::write_atomic_bytes`]), or
+    /// created only where absent ([`OwnedDir::write_once_bytes`]).
+    async fn write_in_folder(
+        &self,
+        folder: &Path,
+        name: &str,
+        contents: &[u8],
+        exclusive: bool,
+    ) -> Result<(), FsError> {
+        let (folder, name, contents) = (folder.to_path_buf(), name.to_owned(), contents.to_vec());
+        tokio::task::spawn_blocking(move || {
+            let made = std::fs::create_dir_all(&folder);
+            made.map_err(|e| FsError::from_io(&e, &folder))?;
+            let dir = OwnedDir::open(&folder).map_err(|e| FsError::from_io(&e, &folder))?;
+            let written = if exclusive {
+                dir.write_once_bytes(&name, &contents)
+            } else {
+                dir.write_atomic_bytes(&name, &contents)
+            };
+            written.map_err(|e| FsError::from_io(&e, &folder.join(&name)))
+        })
+        .await
+        .map_err(|error| FsError::Io {
+            reason: format!("folder write worker failed: {error}"),
+        })?
+    }
+
     /// Publish a completed sibling file with an exclusive hard link.
     /// No fsync is added. The owned blocking operation can finish after its
     /// future is dropped; cleanup of the temporary name is best-effort.

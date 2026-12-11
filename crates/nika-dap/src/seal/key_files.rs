@@ -94,12 +94,12 @@ fn select(
 /// Refuse lexical aliases, resolved path aliases (including absent files in
 /// existing aliased directories), and existing Unix hard links. This probe is
 /// not a filesystem lock: an adversary can still change a parent afterwards.
-fn known_aliases(secret: &Path, public: &Path) -> bool {
-    if secret == public {
+fn known_aliases(key: &Path, public: &Path) -> bool {
+    if key == public {
         return true;
     }
-    if let (Some(secret), Some(public)) = (resolved_slot(secret), resolved_slot(public))
-        && secret == public
+    if let (Some(key), Some(public)) = (resolved_slot(key), resolved_slot(public))
+        && key == public
     {
         return true;
     }
@@ -107,8 +107,8 @@ fn known_aliases(secret: &Path, public: &Path) -> bool {
     {
         use std::os::unix::fs::MetadataExt as _;
         // seam-bypass-ok: run-key custody metadata, never workflow I/O
-        if let (Ok(secret), Ok(public)) = (std::fs::metadata(secret), std::fs::metadata(public)) {
-            return secret.dev() == public.dev() && secret.ino() == public.ino();
+        if let (Ok(key), Ok(public)) = (std::fs::metadata(key), std::fs::metadata(public)) {
+            return key.dev() == public.dev() && key.ino() == public.ino();
         }
     }
     false

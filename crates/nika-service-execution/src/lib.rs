@@ -197,6 +197,21 @@ fn operator_home() -> Option<nika_runtime::guard_ledger::GuardHome> {
 
 /// A unit test's driver reads one scratch home of its test process instead, so no test reads or
 /// writes the operator's own.
+/// The places of the operator's engine folder a run's file builtins never reach. An absent
+/// `~/.nika` (a first run on the machine) is reserved at its spelling, so nothing is made under
+/// it, and a link whose folder does not exist yet at that folder's place too. A link that cannot
+/// be read, or followed to its folder, leaves that folder unknown: the root of the file system
+/// is reserved then, and the run reaches no file until `~/.nika` is fixed.
+fn reserved_engine_places(
+    home: Option<&nika_runtime::guard_ledger::GuardHome>,
+) -> Vec<std::path::PathBuf> {
+    let Some(home) = home else {
+        return Vec::new();
+    };
+    home.engine_places()
+        .unwrap_or_else(|_| vec![std::path::PathBuf::from("/")])
+}
+
 #[cfg(test)]
 fn operator_home() -> Option<nika_runtime::guard_ledger::GuardHome> {
     static HOME: OnceLock<Option<tempfile::TempDir>> = OnceLock::new();
@@ -537,14 +552,9 @@ impl ServiceExecutionDriver {
         })
     }
 
-    /// Each place the operator's engine folder is at: no workflow reads or writes there. When its
-    /// link cannot be followed, the home spelling alone, which still holds every path below it.
+    /// Each place the operator's engine folder is at: no workflow reads or writes there.
     fn engine_places(&self) -> Vec<std::path::PathBuf> {
-        let Some(home) = &self.guard_home else {
-            return Vec::new();
-        };
-        home.engine_places()
-            .unwrap_or_else(|_| vec![home.engine_folder()])
+        reserved_engine_places(self.guard_home.as_ref())
     }
 
     fn base_runtime(
@@ -1792,3 +1802,6 @@ mod tests;
 
 #[cfg(test)]
 mod rehearsal_tests;
+
+#[cfg(test)]
+mod engine_places_tests;

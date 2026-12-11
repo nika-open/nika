@@ -384,8 +384,9 @@ impl FsBoundary {
             return Err(BuiltinFailure::new(
                 AUTH_STORE,
                 format!(
-                    "`{path}` resolves to `{}`, in the engine's own folder · a workflow never \
-                     reads or writes there",
+                    "`{path}` resolves to `{}`, in the engine's own folder, or `~/.nika` cannot \
+                     be followed to its folder · a workflow never reads or writes there; fix \
+                     `~/.nika` when it is a link",
                     effective.display()
                 ),
             ));

@@ -503,7 +503,8 @@ fn shell_script(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Optio
             let script = words.get(k + 1)?;
             return Some(judge_line_at(&script.text, cwd.as_deref(), ctx.depth));
         }
-        if text.starts_with('-') && !text.starts_with("--") {
+        // `+c` is `-c` too: bash and dash read both signs of an option cluster.
+        if text.starts_with(['-', '+']) && !text.starts_with("--") {
             let cluster = &text[1..];
             if let Some(pos) = cluster.find('c') {
                 let attached = &cluster[pos + 1..];
@@ -517,8 +518,8 @@ fn shell_script(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Optio
                 return Some(judge_line_at(&script.text, cwd.as_deref(), ctx.depth));
             }
         }
-        // The two long options that swallow the NEXT word as their file.
-        k += if matches!(text, "--rcfile" | "--init-file") {
+        // A long option that swallows the NEXT word as its value.
+        k += if LONG_OPTIONS_WITH_A_VALUE.contains(&text) {
             2
         } else {
             1
@@ -529,7 +530,7 @@ fn shell_script(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Optio
     // bash -s`) runs bytes the line does not show — unseeable, so
     // VISIBLE. A NAMED script file (`bash foo.sh < in.txt`) reads stdin
     // as data only: no verdict, the same as `bash foo.sh`.
-    if !reads_script_from_stdin(words) {
+    if !reads_script_from_stdin(words, cwd.as_deref()) {
         return None;
     }
     if ctx.fed_by_pipe {
@@ -547,14 +548,19 @@ fn shell_script(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Optio
     None
 }
 
+/// The long shell options that take the NEXT word as their value: bash's
+/// `--rcfile` and `--init-file`, zsh's `--emulate`.
+const LONG_OPTIONS_WITH_A_VALUE: [&str; 3] = ["--rcfile", "--init-file", "--emulate"];
+
 /// Whether a shell reads its SCRIPT from stdin (bash/sh argument
 /// parsing): no script operand after the options, an `s` in an option
-/// cluster (`-s` · `-es` · `+s`), or an operand that names stdin. Each
-/// `o`/`O` in a cluster (`-o pipefail` · `+O extglob` · `-eo pipefail`)
-/// and `--rcfile`/`--init-file` take the NEXT word; any other long
-/// option takes none; a lone `--` or `-` ends the options. An expansion
-/// may become any word, or none: it counts as stdin, never as a file.
-fn reads_script_from_stdin(words: &[&Tok]) -> bool {
+/// cluster (`-s` · `-es` · `+s`), or an operand that may name stdin
+/// ([`names_stdin`]). Each `o`/`O` in a cluster (`-o pipefail` · `+O
+/// extglob` · `-eo pipefail`) and each [`LONG_OPTIONS_WITH_A_VALUE`] take
+/// the NEXT word; any other long option takes none; a lone `--` or `-`
+/// ends the options. An expansion may become any word, or none: it counts
+/// as stdin, never as a file.
+fn reads_script_from_stdin(words: &[&Tok], cwd: Option<&Path>) -> bool {
     let mut k = 1;
     while let Some(w) = words.get(k) {
         if w.dynamic {
@@ -573,7 +579,7 @@ fn reads_script_from_stdin(words: &[&Tok]) -> bool {
         if !long && cluster.contains('s') {
             return true;
         }
-        let values = if matches!(text, "--rcfile" | "--init-file") {
+        let values = if LONG_OPTIONS_WITH_A_VALUE.contains(&text) {
             1
         } else if long {
             0
@@ -587,16 +593,31 @@ fn reads_script_from_stdin(words: &[&Tok]) -> bool {
     }
     words
         .get(k)
-        .is_none_or(|w| w.dynamic || names_stdin(&w.text))
+        .is_none_or(|w| w.dynamic || names_stdin(&w.text, cwd))
 }
 
-/// A script operand that names the shell's own stdin: `-`,
-/// `/dev/stdin`, or an fd path (`/dev/fd/0` · `/proc/self/fd/0`) — any
-/// fd, since a line can dup stdin onto another (`bash /dev/fd/3 3<&0`).
-fn names_stdin(operand: &str) -> bool {
-    matches!(operand, "-" | "/dev/stdin")
-        || operand.starts_with("/dev/fd/")
-        || (operand.starts_with("/proc/") && operand.contains("/fd/"))
+/// A script operand that may name the shell's own stdin: `-`, a path
+/// whose last segment is `stdin` (`/dev/stdin`), or an fd path
+/// (`/dev/fd/0` · `/proc/self/fd/0`) — any fd, since a line can dup stdin
+/// onto another (`bash /dev/fd/3 3<&0`). The path is read after empty and
+/// `.` segments fold (`//dev/stdin` · `/dev/./stdin`), a relative one
+/// placed under the tracked `cd` (`cd /dev/fd && bash 0`). A path the
+/// judge cannot place without the filesystem (a `..` segment, a `~` home)
+/// counts as stdin. What a named file holds is the file's business, as
+/// for `bash foo.sh`.
+fn names_stdin(operand: &str, cwd: Option<&Path>) -> bool {
+    if operand == "-" || operand.starts_with('~') {
+        return true;
+    }
+    let placed = match cwd {
+        Some(dir) if !operand.starts_with('/') => format!("{}/{operand}", dir.display()),
+        _ => operand.to_owned(),
+    };
+    let segments: Vec<&str> = placed
+        .split('/')
+        .filter(|segment| !segment.is_empty() && *segment != ".")
+        .collect();
+    segments.contains(&"..") || matches!(segments.as_slice(), [.., "stdin"] | [.., "fd", _])
 }
 
 /// `env [opts] [VAR=x …] cmd …` — the real command sits after the

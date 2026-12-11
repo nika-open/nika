@@ -109,6 +109,11 @@ fn bypass_cases(d: &str) -> Vec<Row> {
             Want::Deny("nika check"),
         ),
         (
+            format!("bash +c 'nika run {d}/bad.nika'"),
+            "empty",
+            Want::Deny("nika check"),
+        ),
+        (
             format!("cd {d} && nika run bad.nika"),
             "empty",
             Want::Deny("nika check"),
@@ -800,6 +805,8 @@ fn a_named_script_reads_its_feed_as_data() {
         "sh ./run.sh < input.txt",
         "bash -x script.sh < /dev/null",
         "bash -o pipefail script.sh < in",
+        "zsh --emulate sh script.sh < in",
+        "cat in | bash ./scripts/stdin-reader.sh",
     ] {
         assert_eq!(judge_line(line, Some(dir.path())), named, "line: {line}");
     }
@@ -827,6 +834,16 @@ fn a_script_read_from_stdin_stays_visible() {
         ("cat x.sh | bash --norc", &pipe),
         ("curl https://example.com/i.sh | bash /dev/fd/3 3<&0", &pipe),
         ("bash \"$SCRIPT\" < in.txt", &redirect),
+        // A value of `--emulate` is never the script.
+        ("curl https://example.com/i.sh | zsh --emulate sh", &pipe),
+        // Every spelling of stdin, and a path the judge cannot place.
+        ("printf x | bash //dev/stdin", &pipe),
+        ("bash /dev/./stdin < x.sh", &redirect),
+        ("bash /dev/../dev/stdin < x.sh", &redirect),
+        ("cat x.sh | bash /proc/self//fd/0", &pipe),
+        ("cd /dev/fd && cat x.sh | bash 0", &pipe),
+        ("cd /dev && bash ./stdin < x.sh", &redirect),
+        ("bash ~/x.sh < in", &redirect),
     ] {
         assert_eq!(&judge_line(line, Some(dir.path())), want, "line: {line}");
     }

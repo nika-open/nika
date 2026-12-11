@@ -148,11 +148,60 @@ impl<T> typenum::type_operators::Same for nika_builtin::live::LiveInspect
 pub type nika_builtin::live::LiveInspect::Output = T
 pub mod nika_builtin::net
 pub mod nika_builtin::permits
+pub enum nika_builtin::permits::StateWrites
+pub nika_builtin::permits::StateWrites::Recorded
+pub nika_builtin::permits::StateWrites::Refused
+pub nika_builtin::permits::StateWrites::Unrecorded
+impl core::clone::Clone for nika_builtin::StateWrites
+pub fn nika_builtin::StateWrites::clone(&self) -> nika_builtin::StateWrites
+impl core::cmp::Eq for nika_builtin::StateWrites
+impl core::cmp::PartialEq for nika_builtin::StateWrites
+pub fn nika_builtin::StateWrites::eq(&self, other: &nika_builtin::StateWrites) -> bool
+impl core::fmt::Debug for nika_builtin::StateWrites
+pub fn nika_builtin::StateWrites::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_builtin::StateWrites
+impl core::marker::StructuralPartialEq for nika_builtin::StateWrites
+impl<D> owo_colors::OwoColorize for nika_builtin::StateWrites
+impl<Q, K> equivalent::Equivalent<K> for nika_builtin::StateWrites where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_builtin::StateWrites::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_builtin::StateWrites where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_builtin::StateWrites::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_builtin::StateWrites where U: core::convert::From<T>
+pub fn nika_builtin::StateWrites::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_builtin::StateWrites where U: core::convert::Into<T>
+pub type nika_builtin::StateWrites::Error = core::convert::Infallible
+pub fn nika_builtin::StateWrites::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_builtin::StateWrites where U: core::convert::TryFrom<T>
+pub type nika_builtin::StateWrites::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_builtin::StateWrites::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_builtin::StateWrites where T: core::clone::Clone
+pub type nika_builtin::StateWrites::Owned = T
+pub fn nika_builtin::StateWrites::clone_into(&self, target: &mut T)
+pub fn nika_builtin::StateWrites::to_owned(&self) -> T
+impl<T> core::any::Any for nika_builtin::StateWrites where T: 'static + ?core::marker::Sized
+pub fn nika_builtin::StateWrites::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_builtin::StateWrites where T: ?core::marker::Sized
+pub fn nika_builtin::StateWrites::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_builtin::StateWrites where T: ?core::marker::Sized
+pub fn nika_builtin::StateWrites::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_builtin::StateWrites where T: core::clone::Clone
+pub unsafe fn nika_builtin::StateWrites::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_builtin::StateWrites
+pub fn nika_builtin::StateWrites::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_builtin::StateWrites where T: core::clone::Clone
+pub fn nika_builtin::StateWrites::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_builtin::StateWrites where T: 'static
+pub fn nika_builtin::StateWrites::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> outref::AsOut<T> for nika_builtin::StateWrites where T: core::marker::Copy
+pub fn nika_builtin::StateWrites::as_out(&mut self) -> outref::Out<'_, T>
+impl<T> typenum::type_operators::Same for nika_builtin::StateWrites
+pub type nika_builtin::StateWrites::Output = T
 pub struct nika_builtin::permits::FsBoundary
 impl nika_builtin::permits::FsBoundary
 pub fn nika_builtin::permits::FsBoundary::declared(read: alloc::vec::Vec<alloc::string::String>, write: alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn nika_builtin::permits::FsBoundary::is_declared(&self) -> bool
 pub fn nika_builtin::permits::FsBoundary::keeping(self, files: alloc::vec::Vec<nika_builtin::permits::WithheldFile>) -> Self
+pub fn nika_builtin::permits::FsBoundary::reserving(self, places: alloc::vec::Vec<std::path::PathBuf>) -> Self
 pub fn nika_builtin::permits::FsBoundary::unbounded() -> Self
 pub fn nika_builtin::permits::FsBoundary::withholding(self, files: alloc::vec::Vec<nika_builtin::permits::WithheldFile>, environ: bool) -> Self
 impl core::clone::Clone for nika_builtin::permits::FsBoundary
@@ -190,6 +239,34 @@ impl<T> nika_error::traits::AsAny for nika_builtin::permits::FsBoundary where T:
 pub fn nika_builtin::permits::FsBoundary::as_any(&self) -> &(dyn core::any::Any + 'static)
 impl<T> typenum::type_operators::Same for nika_builtin::permits::FsBoundary
 pub type nika_builtin::permits::FsBoundary::Output = T
+pub struct nika_builtin::permits::StateRecord
+impl nika_builtin::StateRecord
+pub fn nika_builtin::StateRecord::files(&self) -> nika_builtin::StateFiles
+pub fn nika_builtin::StateRecord::new(files: nika_builtin::StateFiles, writes: nika_builtin::StateWrites, store: core::option::Option<alloc::sync::Arc<dyn nika_builtin::StateRecordStore>>) -> Self
+pub fn nika_builtin::StateRecord::refuse_writes(&self)
+impl core::fmt::Debug for nika_builtin::StateRecord
+pub fn nika_builtin::StateRecord::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_builtin::StateRecord
+impl<T, U> core::convert::Into<U> for nika_builtin::StateRecord where U: core::convert::From<T>
+pub fn nika_builtin::StateRecord::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_builtin::StateRecord where U: core::convert::Into<T>
+pub type nika_builtin::StateRecord::Error = core::convert::Infallible
+pub fn nika_builtin::StateRecord::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_builtin::StateRecord where U: core::convert::TryFrom<T>
+pub type nika_builtin::StateRecord::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_builtin::StateRecord::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_builtin::StateRecord where T: 'static + ?core::marker::Sized
+pub fn nika_builtin::StateRecord::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_builtin::StateRecord where T: ?core::marker::Sized
+pub fn nika_builtin::StateRecord::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_builtin::StateRecord where T: ?core::marker::Sized
+pub fn nika_builtin::StateRecord::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_builtin::StateRecord
+pub fn nika_builtin::StateRecord::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_builtin::StateRecord where T: 'static
+pub fn nika_builtin::StateRecord::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> typenum::type_operators::Same for nika_builtin::StateRecord
+pub type nika_builtin::StateRecord::Output = T
 pub struct nika_builtin::permits::WithheldFile
 impl nika_builtin::permits::WithheldFile
 pub fn nika_builtin::permits::WithheldFile::identity(&self) -> core::option::Option<(u64, u64)>
@@ -237,8 +314,11 @@ impl<T> nika_error::traits::AsAny for nika_builtin::permits::WithheldFile where 
 pub fn nika_builtin::permits::WithheldFile::as_any(&self) -> &(dyn core::any::Any + 'static)
 impl<T> typenum::type_operators::Same for nika_builtin::permits::WithheldFile
 pub type nika_builtin::permits::WithheldFile::Output = T
+pub trait nika_builtin::permits::StateRecordStore: core::marker::Send + core::marker::Sync + core::fmt::Debug
+pub fn nika_builtin::permits::StateRecordStore::save(&self, written: &nika_builtin::StateFiles) -> core::io::error::Result<()>
 pub fn nika_builtin::permits::is_proc_device(dev: u64) -> bool
 pub fn nika_builtin::permits::is_process_environment(path: &std::path::Path) -> bool
+pub type nika_builtin::permits::StateFiles = alloc::collections::btree::map::BTreeMap<alloc::string::String, [u8; 32]>
 pub mod nika_builtin::tts
 #[non_exhaustive] pub enum nika_builtin::tts::SystemSynth
 pub nika_builtin::tts::SystemSynth::EspeakNg
@@ -542,6 +622,54 @@ impl<T> nika_error::traits::AsAny for nika_builtin::InventoryRefused where T: 's
 pub fn nika_builtin::InventoryRefused::as_any(&self) -> &(dyn core::any::Any + 'static)
 impl<T> typenum::type_operators::Same for nika_builtin::InventoryRefused
 pub type nika_builtin::InventoryRefused::Output = T
+pub enum nika_builtin::StateWrites
+pub nika_builtin::StateWrites::Recorded
+pub nika_builtin::StateWrites::Refused
+pub nika_builtin::StateWrites::Unrecorded
+impl core::clone::Clone for nika_builtin::StateWrites
+pub fn nika_builtin::StateWrites::clone(&self) -> nika_builtin::StateWrites
+impl core::cmp::Eq for nika_builtin::StateWrites
+impl core::cmp::PartialEq for nika_builtin::StateWrites
+pub fn nika_builtin::StateWrites::eq(&self, other: &nika_builtin::StateWrites) -> bool
+impl core::fmt::Debug for nika_builtin::StateWrites
+pub fn nika_builtin::StateWrites::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_builtin::StateWrites
+impl core::marker::StructuralPartialEq for nika_builtin::StateWrites
+impl<D> owo_colors::OwoColorize for nika_builtin::StateWrites
+impl<Q, K> equivalent::Equivalent<K> for nika_builtin::StateWrites where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_builtin::StateWrites::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_builtin::StateWrites where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_builtin::StateWrites::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_builtin::StateWrites where U: core::convert::From<T>
+pub fn nika_builtin::StateWrites::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_builtin::StateWrites where U: core::convert::Into<T>
+pub type nika_builtin::StateWrites::Error = core::convert::Infallible
+pub fn nika_builtin::StateWrites::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_builtin::StateWrites where U: core::convert::TryFrom<T>
+pub type nika_builtin::StateWrites::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_builtin::StateWrites::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_builtin::StateWrites where T: core::clone::Clone
+pub type nika_builtin::StateWrites::Owned = T
+pub fn nika_builtin::StateWrites::clone_into(&self, target: &mut T)
+pub fn nika_builtin::StateWrites::to_owned(&self) -> T
+impl<T> core::any::Any for nika_builtin::StateWrites where T: 'static + ?core::marker::Sized
+pub fn nika_builtin::StateWrites::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_builtin::StateWrites where T: ?core::marker::Sized
+pub fn nika_builtin::StateWrites::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_builtin::StateWrites where T: ?core::marker::Sized
+pub fn nika_builtin::StateWrites::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_builtin::StateWrites where T: core::clone::Clone
+pub unsafe fn nika_builtin::StateWrites::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_builtin::StateWrites
+pub fn nika_builtin::StateWrites::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_builtin::StateWrites where T: core::clone::Clone
+pub fn nika_builtin::StateWrites::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_builtin::StateWrites where T: 'static
+pub fn nika_builtin::StateWrites::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> outref::AsOut<T> for nika_builtin::StateWrites where T: core::marker::Copy
+pub fn nika_builtin::StateWrites::as_out(&mut self) -> outref::Out<'_, T>
+impl<T> typenum::type_operators::Same for nika_builtin::StateWrites
+pub type nika_builtin::StateWrites::Output = T
 #[non_exhaustive] pub enum nika_builtin::SystemSynth
 pub nika_builtin::SystemSynth::EspeakNg
 pub nika_builtin::SystemSynth::EspeakNg::program: std::path::PathBuf
@@ -648,6 +776,7 @@ pub fn nika_builtin::BuiltinDispatcher<F, H, C, Em, P, W>::with_fs_boundary(self
 pub fn nika_builtin::BuiltinDispatcher<F, H, C, Em, P, W>::with_image_plane(self, http: alloc::sync::Arc<H>, keys: nika_builtin::image::ImageKeys) -> Self
 pub fn nika_builtin::BuiltinDispatcher<F, H, C, Em, P, W>::with_jq_clock(self, clock: nika_cap::expr::JqClock) -> Self
 pub fn nika_builtin::BuiltinDispatcher<F, H, C, Em, P, W>::with_standing_world(self, world: &nika_builtin::StandingWorld) -> Self
+pub fn nika_builtin::BuiltinDispatcher<F, H, C, Em, P, W>::with_state_record(self, record: core::option::Option<alloc::sync::Arc<nika_builtin::StateRecord>>) -> Self
 pub fn nika_builtin::BuiltinDispatcher<F, H, C, Em, P, W>::with_system_voice(self, voice: nika_builtin::SystemVoice) -> Self
 pub fn nika_builtin::BuiltinDispatcher<F, H, C, Em, P, W>::with_tts_plane(self, http: alloc::sync::Arc<H>, keys: nika_builtin::tts::TtsKeys) -> Self
 pub fn nika_builtin::BuiltinDispatcher<F, H, C, Em, P, W>::with_write_origins(self, origins: core::option::Option<alloc::sync::Arc<nika_builtin::write_origins::WriteOrigins>>) -> Self
@@ -822,6 +951,7 @@ impl nika_builtin::permits::FsBoundary
 pub fn nika_builtin::permits::FsBoundary::declared(read: alloc::vec::Vec<alloc::string::String>, write: alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn nika_builtin::permits::FsBoundary::is_declared(&self) -> bool
 pub fn nika_builtin::permits::FsBoundary::keeping(self, files: alloc::vec::Vec<nika_builtin::permits::WithheldFile>) -> Self
+pub fn nika_builtin::permits::FsBoundary::reserving(self, places: alloc::vec::Vec<std::path::PathBuf>) -> Self
 pub fn nika_builtin::permits::FsBoundary::unbounded() -> Self
 pub fn nika_builtin::permits::FsBoundary::withholding(self, files: alloc::vec::Vec<nika_builtin::permits::WithheldFile>, environ: bool) -> Self
 impl core::clone::Clone for nika_builtin::permits::FsBoundary
@@ -1300,6 +1430,34 @@ impl<T> nika_error::traits::AsAny for nika_builtin::StandingWorld where T: 'stat
 pub fn nika_builtin::StandingWorld::as_any(&self) -> &(dyn core::any::Any + 'static)
 impl<T> typenum::type_operators::Same for nika_builtin::StandingWorld
 pub type nika_builtin::StandingWorld::Output = T
+pub struct nika_builtin::StateRecord
+impl nika_builtin::StateRecord
+pub fn nika_builtin::StateRecord::files(&self) -> nika_builtin::StateFiles
+pub fn nika_builtin::StateRecord::new(files: nika_builtin::StateFiles, writes: nika_builtin::StateWrites, store: core::option::Option<alloc::sync::Arc<dyn nika_builtin::StateRecordStore>>) -> Self
+pub fn nika_builtin::StateRecord::refuse_writes(&self)
+impl core::fmt::Debug for nika_builtin::StateRecord
+pub fn nika_builtin::StateRecord::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_builtin::StateRecord
+impl<T, U> core::convert::Into<U> for nika_builtin::StateRecord where U: core::convert::From<T>
+pub fn nika_builtin::StateRecord::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_builtin::StateRecord where U: core::convert::Into<T>
+pub type nika_builtin::StateRecord::Error = core::convert::Infallible
+pub fn nika_builtin::StateRecord::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_builtin::StateRecord where U: core::convert::TryFrom<T>
+pub type nika_builtin::StateRecord::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_builtin::StateRecord::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_builtin::StateRecord where T: 'static + ?core::marker::Sized
+pub fn nika_builtin::StateRecord::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_builtin::StateRecord where T: ?core::marker::Sized
+pub fn nika_builtin::StateRecord::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_builtin::StateRecord where T: ?core::marker::Sized
+pub fn nika_builtin::StateRecord::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_builtin::StateRecord
+pub fn nika_builtin::StateRecord::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_builtin::StateRecord where T: 'static
+pub fn nika_builtin::StateRecord::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> typenum::type_operators::Same for nika_builtin::StateRecord
+pub type nika_builtin::StateRecord::Output = T
 pub struct nika_builtin::SystemVoice
 impl nika_builtin::SystemVoice
 pub fn nika_builtin::SystemVoice::new(runner: alloc::sync::Arc<dyn nika_builtin::SpeechRunner>, synth: nika_builtin::SystemSynth) -> Self
@@ -1458,6 +1616,8 @@ pub trait nika_builtin::SpeechRunner: core::marker::Send + core::marker::Sync
 pub fn nika_builtin::SpeechRunner::run_speech(&self, command: nika_kernel_core::io::process::ShellCommand) -> nika_builtin::SpeechFuture<'_>
 impl<T: nika_kernel_core::io::process::ShellRunDyn + core::marker::Sync> nika_builtin::SpeechRunner for T
 pub fn T::run_speech(&self, command: nika_kernel_core::io::process::ShellCommand) -> nika_builtin::SpeechFuture<'_>
+pub trait nika_builtin::StateRecordStore: core::marker::Send + core::marker::Sync + core::fmt::Debug
+pub fn nika_builtin::StateRecordStore::save(&self, written: &nika_builtin::StateFiles) -> core::io::error::Result<()>
 pub trait nika_builtin::WorkflowIntrospect: core::marker::Send + core::marker::Sync
 pub fn nika_builtin::WorkflowIntrospect::cost(&self) -> serde_json::value::Value
 pub fn nika_builtin::WorkflowIntrospect::dag_info(&self) -> serde_json::value::Value
@@ -1481,3 +1641,4 @@ pub fn nika_builtin::tools_json() -> serde_json::value::Value
 pub type nika_builtin::BuiltinOutcome = core::result::Result<nika_builtin::BuiltinValue, nika_builtin::BuiltinFailure>
 pub type nika_builtin::BuiltinValue = serde_json::value::Value
 pub type nika_builtin::SpeechFuture<'a> = core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<nika_kernel_core::io::process::ShellResult, nika_kernel_core::io::process::ShellError>> + core::marker::Send + 'a)>>
+pub type nika_builtin::StateFiles = alloc::collections::btree::map::BTreeMap<alloc::string::String, [u8; 32]>

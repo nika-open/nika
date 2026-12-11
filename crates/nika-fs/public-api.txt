@@ -293,6 +293,7 @@ pub async fn nika_fs::AnchoredFs::create_dir_all(&self, path: &std::path::Path) 
 pub async fn nika_fs::AnchoredFs::remove_file(&self, path: &std::path::Path) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
 pub async fn nika_fs::AnchoredFs::remove_regular_file(&self, path: &std::path::Path) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
 pub async fn nika_fs::AnchoredFs::write(&self, path: &std::path::Path, contents: &[u8]) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
+pub async fn nika_fs::AnchoredFs::write_in_folder(&self, folder: &std::path::Path, name: &str, contents: &[u8], exclusive: bool) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
 pub async fn nika_fs::AnchoredFs::write_new(&self, path: &std::path::Path, contents: &[u8]) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
 impl<D> owo_colors::OwoColorize for nika_fs::AnchoredFs
 impl<T, U> core::convert::Into<U> for nika_fs::AnchoredFs where U: core::convert::From<T>
@@ -339,6 +340,7 @@ pub async fn nika_fs::AnchoredFs::create_dir_all(&self, path: &std::path::Path) 
 pub async fn nika_fs::AnchoredFs::remove_file(&self, path: &std::path::Path) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
 pub fn nika_fs::AnchoredFs::remove_regular_file(&self, path: &std::path::Path) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub async fn nika_fs::AnchoredFs::write(&self, path: &std::path::Path, contents: &[u8]) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
+pub fn nika_fs::AnchoredFs::write_in_folder(&self, folder: &std::path::Path, name: &str, contents: &[u8], exclusive: bool) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub fn nika_fs::AnchoredFs::write_new(&self, path: &std::path::Path, contents: &[u8]) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send
 #[non_exhaustive] pub struct nika_fs::Capped
 pub nika_fs::Capped::bytes: bytes::bytes::Bytes
@@ -504,6 +506,7 @@ pub fn nika_fs::OwnedDir::read_private_capped(&self, name: &str, cap: u64) -> co
 pub fn nika_fs::OwnedDir::remove(&self, name: &str) -> core::io::error::Result<()>
 pub fn nika_fs::OwnedDir::try_clone(&self) -> core::io::error::Result<Self>
 pub fn nika_fs::OwnedDir::write_atomic(&self, name: &str, body: &str) -> core::io::error::Result<()>
+pub fn nika_fs::OwnedDir::write_atomic_bytes(&self, name: &str, body: &[u8]) -> core::io::error::Result<()>
 pub fn nika_fs::OwnedDir::write_once(&self, name: &str, body: &str) -> core::io::error::Result<()>
 pub fn nika_fs::OwnedDir::write_once_bytes(&self, name: &str, body: &[u8]) -> core::io::error::Result<()>
 pub fn nika_fs::OwnedDir::write_once_linked(&self, name: &str, body: &[u8]) -> core::io::error::Result<()>
@@ -643,6 +646,7 @@ pub async fn nika_fs::RootedFs::create_dir_all(&self, path: &std::path::Path) ->
 pub async fn nika_fs::RootedFs::remove_file(&self, path: &std::path::Path) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
 pub async fn nika_fs::RootedFs::remove_regular_file(&self, path: &std::path::Path) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
 pub async fn nika_fs::RootedFs::write(&self, path: &std::path::Path, contents: &[u8]) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
+pub async fn nika_fs::RootedFs::write_in_folder(&self, folder: &std::path::Path, name: &str, contents: &[u8], exclusive: bool) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
 pub async fn nika_fs::RootedFs::write_new(&self, path: &std::path::Path, contents: &[u8]) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
 impl<D> owo_colors::OwoColorize for nika_fs::RootedFs
 impl<T, U> core::convert::Into<U> for nika_fs::RootedFs where U: core::convert::From<T>
@@ -683,6 +687,7 @@ pub async fn nika_fs::RootedFs::create_dir_all(&self, path: &std::path::Path) ->
 pub async fn nika_fs::RootedFs::remove_file(&self, path: &std::path::Path) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
 pub fn nika_fs::RootedFs::remove_regular_file(&self, path: &std::path::Path) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub async fn nika_fs::RootedFs::write(&self, path: &std::path::Path, contents: &[u8]) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
+pub fn nika_fs::RootedFs::write_in_folder(&self, folder: &std::path::Path, name: &str, contents: &[u8], exclusive: bool) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub fn nika_fs::RootedFs::write_new(&self, path: &std::path::Path, contents: &[u8]) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub struct nika_fs::TokioFs
 impl core::clone::Clone for nika_fs::TokioFs
@@ -711,6 +716,7 @@ pub async fn nika_fs::TokioFs::create_dir_all(&self, path: &std::path::Path) -> 
 pub async fn nika_fs::TokioFs::remove_file(&self, path: &std::path::Path) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
 pub async fn nika_fs::TokioFs::remove_regular_file(&self, path: &std::path::Path) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
 pub async fn nika_fs::TokioFs::write(&self, path: &std::path::Path, contents: &[u8]) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
+pub async fn nika_fs::TokioFs::write_in_folder(&self, folder: &std::path::Path, name: &str, contents: &[u8], exclusive: bool) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
 pub async fn nika_fs::TokioFs::write_new(&self, path: &std::path::Path, contents: &[u8]) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
 impl<D> owo_colors::OwoColorize for nika_fs::TokioFs
 impl<T, U> core::convert::Into<U> for nika_fs::TokioFs where U: core::convert::From<T>
@@ -757,6 +763,7 @@ pub async fn nika_fs::TokioFs::create_dir_all(&self, path: &std::path::Path) -> 
 pub async fn nika_fs::TokioFs::remove_file(&self, path: &std::path::Path) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
 pub fn nika_fs::TokioFs::remove_regular_file(&self, path: &std::path::Path) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub async fn nika_fs::TokioFs::write(&self, path: &std::path::Path, contents: &[u8]) -> core::result::Result<(), nika_kernel_core::io::fs::FsError>
+pub fn nika_fs::TokioFs::write_in_folder(&self, folder: &std::path::Path, name: &str, contents: &[u8], exclusive: bool) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub fn nika_fs::TokioFs::write_new(&self, path: &std::path::Path, contents: &[u8]) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send
 pub const nika_fs::MAX_LINKS: usize
 pub fn nika_fs::contained_reader(base: &std::path::Path, limit: u64) -> impl core::ops::function::FnMut(&str) -> core::result::Result<alloc::vec::Vec<u8>, nika_fs::ContainedRead> + use<>

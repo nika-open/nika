@@ -305,8 +305,10 @@ pub fn nika_runtime_guard::guard_ledger::GuardFolder::private(&self) -> core::re
 pub fn nika_runtime_guard::guard_ledger::GuardFolder::root(&self) -> &std::path::Path
 pub fn nika_runtime_guard::guard_ledger::GuardFolder::standing<T: serde_core::de::DeserializeOwned>(&self) -> core::result::Result<core::option::Option<T>, nika_runtime_guard::guard_ledger::LedgerError>
 pub fn nika_runtime_guard::guard_ledger::GuardFolder::standing_key(&self, fresh: impl core::ops::function::FnOnce() -> [u8; 32]) -> core::result::Result<[u8; 32], nika_runtime_guard::guard_ledger::LedgerError>
+pub fn nika_runtime_guard::guard_ledger::GuardFolder::state_writes<T: serde_core::de::DeserializeOwned>(&self) -> core::result::Result<core::option::Option<T>, nika_runtime_guard::guard_ledger::LedgerError>
 pub fn nika_runtime_guard::guard_ledger::GuardFolder::write_approved<T: serde_core::ser::Serialize>(&self, body: &T) -> core::result::Result<(), nika_runtime_guard::guard_ledger::LedgerError>
 pub fn nika_runtime_guard::guard_ledger::GuardFolder::write_standing<T: serde_core::ser::Serialize>(&self, body: &T) -> core::result::Result<(), nika_runtime_guard::guard_ledger::LedgerError>
+pub fn nika_runtime_guard::guard_ledger::GuardFolder::write_state_writes<T: serde_core::ser::Serialize>(&self, body: &T) -> core::result::Result<(), nika_runtime_guard::guard_ledger::LedgerError>
 impl core::fmt::Debug for nika_runtime_guard::guard_ledger::GuardFolder
 pub fn nika_runtime_guard::guard_ledger::GuardFolder::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<D> owo_colors::OwoColorize for nika_runtime_guard::guard_ledger::GuardFolder
@@ -340,6 +342,7 @@ pub fn nika_runtime_guard::guard_ledger::GuardHome::from_env() -> core::option::
 pub fn nika_runtime_guard::guard_ledger::GuardHome::open(&self, root: &std::path::Path) -> core::result::Result<nika_runtime_guard::guard_ledger::GuardFolder, nika_runtime_guard::guard_ledger::LedgerError>
 pub fn nika_runtime_guard::guard_ledger::GuardHome::path(&self) -> &std::path::Path
 pub fn nika_runtime_guard::guard_ledger::GuardHome::said(&self, error: &nika_runtime_guard::guard_ledger::LedgerError) -> alloc::string::String
+pub fn nika_runtime_guard::guard_ledger::GuardHome::state_write_roots(&self) -> core::result::Result<alloc::vec::Vec<std::path::PathBuf>, nika_runtime_guard::guard_ledger::LedgerError>
 impl core::clone::Clone for nika_runtime_guard::guard_ledger::GuardHome
 pub fn nika_runtime_guard::guard_ledger::GuardHome::clone(&self) -> nika_runtime_guard::guard_ledger::GuardHome
 impl core::cmp::Eq for nika_runtime_guard::guard_ledger::GuardHome
@@ -460,6 +463,7 @@ pub fn nika_runtime_guard::guard_ledger::SealRecord::as_any(&self) -> &(dyn core
 impl<T> serde_core::de::DeserializeOwned for nika_runtime_guard::guard_ledger::SealRecord where T: for<'de> serde_core::de::Deserialize<'de>
 impl<T> typenum::type_operators::Same for nika_runtime_guard::guard_ledger::SealRecord
 pub type nika_runtime_guard::guard_ledger::SealRecord::Output = T
+pub const nika_runtime_guard::guard_ledger::STATE_ROOTS_CAP: usize
 pub fn nika_runtime_guard::guard_ledger::held_refusal(home: &nika_runtime_guard::guard_ledger::GuardHome, sealed: &nika_runtime_guard::guard::SealedFiles) -> core::option::Option<nika_runtime_laws::errors::RuntimeError>
 pub fn nika_runtime_guard::guard_ledger::hold(home: core::option::Option<&nika_runtime_guard::guard_ledger::GuardHome>, sealed: &nika_runtime_guard::guard::SealedFiles, breaches: &[nika_runtime_guard::guard::Breach], refusal: nika_runtime_laws::errors::RuntimeError) -> nika_runtime_laws::errors::RuntimeError
 pub mod nika_runtime_guard::secret_resolver
@@ -505,3 +509,5 @@ impl<T> outref::AsOut<T> for nika_runtime_guard::secret_resolver::EnvFileSecretR
 pub fn nika_runtime_guard::secret_resolver::EnvFileSecretResolver::as_out(&mut self) -> outref::Out<'_, T>
 impl<T> typenum::type_operators::Same for nika_runtime_guard::secret_resolver::EnvFileSecretResolver
 pub type nika_runtime_guard::secret_resolver::EnvFileSecretResolver::Output = T
+pub mod nika_runtime_guard::state_writes
+pub fn nika_runtime_guard::state_writes::state_record(home: &nika_runtime_guard::guard_ledger::GuardHome, root: &std::path::Path, closed: bool) -> core::result::Result<nika_builtin::permits::state_record::StateRecord, nika_runtime_guard::guard_ledger::LedgerError>

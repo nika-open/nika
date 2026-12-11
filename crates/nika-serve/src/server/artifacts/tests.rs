@@ -14,7 +14,7 @@ use nika_types::timestamp::Timestamp;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
-use super::journal::sealed_tier;
+use super::journal::{intact_unsealed, sealed_tier};
 use super::manifest::{Artifact, Kind, contained, derive};
 use super::stream::{VerifiedBody, verify_whole};
 use super::{MAX_LISTED, ManifestBody, Verified, decode_name, digest_bytes, route};
@@ -623,6 +623,41 @@ fn only_an_intact_sealed_journal_with_the_receipts_head_holds() {
         (0, "not json".to_owned(), "no document"),
     ] {
         assert_eq!(sealed_tier(code, &doc, "h1"), None, "{why}");
+    }
+}
+
+/// #2141 · only an intact chain with the receipt's head and no seal at all reads as a journal
+/// no key signed; every other refusal keeps the unverified words.
+#[test]
+fn only_an_intact_journal_with_no_seal_reads_unsealed() {
+    assert!(intact_unsealed(
+        &document("ok", 3, "intact", "unsealed", "h1"),
+        "h1"
+    ));
+    for (doc, why) in [
+        (
+            document("ok", 3, "intact", "unsealed", "h2"),
+            "another head",
+        ),
+        (
+            document("ok", 5, "incomplete", "unsealed", "h1"),
+            "incomplete",
+        ),
+        (document("ok", 3, "torn", "unsealed", "h1"), "a torn tail"),
+        (document("ok", 2, "intact", "forged", "h1"), "a forged seal"),
+        (document("ok", 2, "intact", "buried", "h1"), "a buried seal"),
+        (
+            document("ok", 2, "intact", "unattributable", "h1"),
+            "an unknown key",
+        ),
+        (document("sealed", 0, "intact", "sealed", "h1"), "sealed"),
+        (
+            document("broken", 2, "intact", "unsealed", "h1"),
+            "another tier",
+        ),
+        ("not json".to_owned(), "no document"),
+    ] {
+        assert!(!intact_unsealed(&doc, "h1"), "{why}");
     }
 }
 

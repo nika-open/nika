@@ -202,6 +202,60 @@ fn a_proven_denial_outranks_a_per_user_temp_failure_line() {
     );
 }
 
+/// #2144 · on macOS, `mktemp` with no template writes in the per-user temp folder whatever
+/// `TMPDIR` says, and a confined spawn is denied there. The denial keeps its own words and
+/// adds the folder and the template form that stays in the task's `TMPDIR`. The stderr is
+/// the shape `mktemp` printed under a deny-default profile on macOS 27.
+#[test]
+fn a_denial_in_the_per_user_temp_folder_names_it_and_the_mktemp_template() {
+    let teaching = |reason: &str| reason.contains("is the macOS per-user temp folder");
+    let file = format!("{TEMP}/tmp.AbCdEf01");
+    let mktemp = format!("mktemp: mkstemp failed on {file}: Operation not permitted\n");
+    let reason = blocked(1, &mktemp);
+    for fact in [
+        &format!(
+            "seatbelt refused the confined process (status 1): stderr reports `mkstemp failed on {file}` was denied · "
+        ),
+        &format!("`{TEMP}` is the macOS per-user temp folder"),
+        "whatever `TMPDIR` says",
+        "only through `permits.fs`",
+        "mktemp \"${TMPDIR:-/tmp}/name.XXXXXX\"",
+    ] {
+        assert!(reason.contains(fact), "`{fact}` missing: {reason}");
+    }
+    // A denial elsewhere, deeper in the folder (a directory someone made there) or in the
+    // runner's own scratch folder adds nothing.
+    for stderr in [
+        "cat: ./vault/key.pem: Operation not permitted\n".to_owned(),
+        format!("cp: {TEMP}/room/x: Operation not permitted\n"),
+        format!("touch: {TEMP}/nika-scratch-0a1b: Operation not permitted\n"),
+        format!("sandbox-exec: deny(1) file-write-create {TEMP}/../x\n"),
+        format!("sandbox-exec: deny(1) file-write-create {TEMP}/..\n"),
+    ] {
+        let reason = blocked(1, &stderr);
+        assert!(!teaching(&reason), "{reason}");
+    }
+    // A write denial `sandbox-exec` names on the temp file carries the same lines.
+    let written = blocked(
+        1,
+        &format!("sandbox-exec: deny(1) file-write-create {TEMP}/tmp.AbCdEf01\n"),
+    );
+    assert!(
+        written.contains(&format!("a write denial of `{TEMP}/tmp.AbCdEf01`")) && teaching(&written),
+        "{written}"
+    );
+    // A proven denial of the temp file by its own name carries the same lines.
+    let denied = blocked(
+        1,
+        &format!("touch: {TEMP}/cache.db: Operation not permitted\n"),
+    );
+    assert!(
+        denied.contains(&format!("stderr reports `{TEMP}/cache.db` was denied · "))
+            && teaching(&denied),
+        "{denied}"
+    );
+}
+
 #[test]
 fn a_line_outside_the_measured_shape_stays_the_process_outcome() {
     let folders = "/var/folders";

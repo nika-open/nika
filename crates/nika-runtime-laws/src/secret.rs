@@ -43,8 +43,10 @@ const WIDE_SCRUB_MIN: usize = 8;
 /// and `seat_notices` the words its harness sent apart from that text.
 /// `tool_call_id` is the id a seat's harness gave a tool call, which an
 /// ask's decision names and the call's row holds: masked the same way on
-/// both, so the two still join.
-const PAYLOAD_FIELDS: [&str; 10] = [
+/// both, so the two still join. `parked` holds the errors of the recoveries
+/// a pause left waiting, and `recovered_from` the error a recovery repaired,
+/// on the failed frame of a recovered task a resume settled.
+const PAYLOAD_FIELDS: [&str; 12] = [
     "outcome",
     crate::resume_fields::fields::OUTPUT,
     "detail",
@@ -55,6 +57,8 @@ const PAYLOAD_FIELDS: [&str; 10] = [
     "seat_transcript",
     "seat_notices",
     "tool_call_id",
+    crate::resume_fields::fields::PARKED,
+    crate::resume_fields::fields::RECOVERED_FROM,
 ];
 
 /// The dynamic-flow backstop (S1). The static IFC sanctions every
@@ -129,6 +133,40 @@ impl<'a> RedactingSink<'a> {
     /// trace reader resolves each as a file in the trace directory, so a
     /// short needle that happens to occur inside one must not rewrite it.
     fn scrub_items<'t>(&self, text: &'t str) -> Cow<'t, str> {
+        self.scrub_rows("items", text, &["item", "message"])
+    }
+
+    /// The rows of the recoveries a pause left waiting hold hashes the next
+    /// leg compares, counts and engine codes beside each error's message:
+    /// only the message is scrubbed as a value, so a short needle cannot
+    /// rewrite a hash.
+    fn scrub_parked<'t>(&self, text: &'t str) -> Cow<'t, str> {
+        self.scrub_rows(crate::resume_fields::fields::PARKED, text, &["message"])
+    }
+
+    /// The error a recovered task's failed frame names: its code and its
+    /// message are scrubbed as values, as a `task_completed`'s whole outcome
+    /// is (a code may come from a tool's own error, not only the engine's),
+    /// and its flag is kept. Anything but one such object is withheld whole.
+    fn scrub_recovered_from<'t>(&self, text: &'t str) -> Cow<'t, str> {
+        let rows = format!("[{text}]");
+        let field = crate::resume_fields::fields::RECOVERED_FROM;
+        match self.scrub_rows(field, &rows, &["code", "message"]) {
+            Cow::Borrowed(_) => Cow::Borrowed(text),
+            Cow::Owned(scrubbed) => Cow::Owned(
+                (scrubbed
+                    .strip_prefix('[')
+                    .and_then(|row| row.strip_suffix(']')))
+                .map_or_else(|| REDACTED.to_owned(), str::to_owned),
+            ),
+        }
+    }
+
+    /// The rows of the JSON array `text`, field `field`, with the string
+    /// `values` of each row scrubbed as values of that field and nothing
+    /// else rewritten. Anything but an array of objects whose `values` are
+    /// strings is withheld whole.
+    fn scrub_rows<'t>(&self, field: &str, text: &'t str, values: &[&str]) -> Cow<'t, str> {
         let Ok(mut rows) = serde_json::from_str::<Vec<Value>>(text) else {
             return Cow::Owned(REDACTED.to_owned());
         };
@@ -137,10 +175,10 @@ impl<'a> RedactingSink<'a> {
             let Some(row) = row.as_object_mut() else {
                 return Cow::Owned(REDACTED.to_owned());
             };
-            for key in ["item", "message"] {
-                match row.get_mut(key) {
+            for key in values {
+                match row.get_mut(*key) {
                     Some(Value::String(value)) => {
-                        if let Cow::Owned(scrubbed) = self.scrub("items", value) {
+                        if let Cow::Owned(scrubbed) = self.scrub(field, value) {
                             *value = scrubbed;
                             changed = true;
                         }
@@ -318,6 +356,10 @@ impl EventSink for RedactingSink<'_> {
                 if let FieldValue::String(text) = &mut kv.value {
                     let scrubbed = match kv.key.as_str() {
                         "items" => self.scrub_items(text),
+                        crate::resume_fields::fields::PARKED => self.scrub_parked(text),
+                        crate::resume_fields::fields::RECOVERED_FROM => {
+                            self.scrub_recovered_from(text)
+                        }
                         // A session folder's entries are masked by the id rule first.
                         "harness_image_folder" => self.folder_read(text),
                         "harness_image" => self.image_observation(text),
@@ -631,6 +673,117 @@ mod tests {
                 "malformed item content was not masked"
             );
         }
+    }
+
+    #[test]
+    fn short_secrets_are_masked_in_parked_rows_and_their_hashes_kept() {
+        let secret = "827351";
+        let hash = format!("{secret}{}", "a".repeat(58));
+        let rows = serde_json::json!([{
+            "task": "risky",
+            "code": "NIKA-EXEC-001",
+            "message": format!("exit 1: {secret}"),
+            "transient": false,
+            "attempts": 1,
+            "def_hash": hash,
+            "input_hash": hash,
+        }])
+        .to_string();
+        let event = Event::new(
+            EventId::new(uuid::Uuid::nil()),
+            Timestamp::from_unix_ms(0),
+            EventKind::WorkflowPaused,
+        )
+        .with_field(KeyValue::new(
+            crate::resume_fields::fields::PARKED,
+            FieldValue::String(rows),
+        ));
+        let events = scrubbed(secret, event);
+        let kept: Value = serde_json::from_str(field_text(&events[0], "parked")).expect("JSON");
+        assert_eq!(kept[0]["message"], "exit 1: ***");
+        assert_eq!(
+            kept[0]["def_hash"],
+            hash.as_str(),
+            "a hash is never rewritten"
+        );
+        assert_eq!(kept[0]["input_hash"], hash.as_str());
+    }
+
+    #[test]
+    fn short_and_long_secrets_are_masked_in_a_failed_recovery_error() {
+        for (label, secret) in [
+            ("short", "827351"),
+            ("long", "a-long-resolved-secret-value"),
+        ] {
+            let error = serde_json::json!({
+                "code": "NIKA-EXEC-001",
+                "message": format!("exit 1: {secret}"),
+                "transient": false,
+            })
+            .to_string();
+            let hash = format!("{secret}{}", "a".repeat(40));
+            let event = Event::new(
+                EventId::new(uuid::Uuid::nil()),
+                Timestamp::from_unix_ms(0),
+                EventKind::TaskFailed,
+            )
+            .with_field(KeyValue::new(
+                crate::resume_fields::fields::RECOVERED_FROM,
+                FieldValue::String(error),
+            ))
+            .with_field(KeyValue::new(
+                crate::resume_fields::fields::DEF_HASH_CORE,
+                FieldValue::String(hash.clone()),
+            ));
+            let events = scrubbed(secret, event);
+            let field = crate::resume_fields::fields::RECOVERED_FROM;
+            let kept: Value = serde_json::from_str(field_text(&events[0], field)).expect("JSON");
+            assert_eq!(kept["message"], "exit 1: ***", "a {label} secret");
+            assert_eq!(
+                kept["code"], "NIKA-EXEC-001",
+                "a code the secret is not in stays"
+            );
+            assert_eq!(kept["transient"], false);
+            let core = field_text(&events[0], crate::resume_fields::fields::DEF_HASH_CORE);
+            if secret.len() < WIDE_SCRUB_MIN {
+                assert_eq!(core, hash, "a {label} needle never rewrites a hash");
+            }
+        }
+    }
+
+    #[test]
+    fn a_secret_inside_a_recovered_from_code_is_masked() {
+        let error = serde_json::json!({"code": "TOOL-827351", "message": "m", "transient": true});
+        let event = Event::new(
+            EventId::new(uuid::Uuid::nil()),
+            Timestamp::from_unix_ms(0),
+            EventKind::TaskFailed,
+        )
+        .with_field(KeyValue::new(
+            crate::resume_fields::fields::RECOVERED_FROM,
+            FieldValue::String(error.to_string()),
+        ));
+        let events = scrubbed("827351", event);
+        let field = crate::resume_fields::fields::RECOVERED_FROM;
+        let kept: Value = serde_json::from_str(field_text(&events[0], field)).expect("JSON");
+        assert_eq!(kept["code"], "TOOL-***");
+        assert_eq!(kept["transient"], true);
+    }
+
+    #[test]
+    fn a_recovered_from_that_is_not_one_error_object_is_withheld_whole() {
+        let event = Event::new(
+            EventId::new(uuid::Uuid::nil()),
+            Timestamp::from_unix_ms(0),
+            EventKind::TaskFailed,
+        )
+        .with_field(KeyValue::new(
+            crate::resume_fields::fields::RECOVERED_FROM,
+            FieldValue::String(r#"{"code":"X","message":["827351"]}"#.to_owned()),
+        ));
+        let events = scrubbed("827351", event);
+        let field = crate::resume_fields::fields::RECOVERED_FROM;
+        assert_eq!(field_text(&events[0], field), REDACTED);
     }
 
     #[test]

@@ -50,11 +50,17 @@
 //! Boundaries (pinned by tests) · a `for_each` ITERATION never parks
 //! (the fan-out settles as one task — its collector downgrades a pending
 //! classification to the immediate render failure) · a run that PAUSES
-//! (ADR-099) drops its parks and holds unemitted — those tasks simply
-//! have not happened yet and re-run on `--resume`, like the blocked
-//! prompt itself · at the budget or operator boundary the parks resolve
-//! against what ran, then every held task settles cancelled with the
-//! other unstarted ones, one frame each.
+//! (ADR-099) journals each park at the pause ([`pause`]): what the task
+//! ran, before `workflow_paused`, and a row of that frame's `parked` array
+//! with its error, attempts, hashes and spend; it has no terminal frame in
+//! that leg, and the leg that resumes evaluates its `recover:` again and
+//! never runs its action (spec 17 §a recovered task on resume). The tasks
+//! held behind a park have not happened yet: they get no frame and run on
+//! `--resume`, like the blocked prompt itself · at the budget or operator
+//! boundary the parks resolve against what ran, then every held task
+//! settles cancelled with the other unstarted ones, one frame each. A
+//! recovery evaluated again on resume parks and resolves like a live one
+//! ([`replayed`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -71,7 +77,7 @@ use crate::resume::ResumeContext;
 use crate::stamp::{EventSink, Stamper};
 use crate::task::{
     FailedOutcome, FanItems, Finish, RanTask, RetryStamp, RunResult, SettleAs, bind_outputs,
-    runtime_error_record, success_output,
+    runtime_error_record,
 };
 
 /// A recovery whose render awaits not-yet-terminal referents (spec 05
@@ -119,21 +125,64 @@ struct Parked {
     /// The task's index in `wf.tasks` — re-borrows the `RawTask` at
     /// resolution (the recover template + the `output:` bindings).
     task_index: usize,
-    note: String,
-    retries: Vec<RetryStamp>,
-    agent_events: Vec<crate::agent_events::StampedAgentEvent>,
-    duration_ms: u64,
-    /// The fan-out's item table + repair count (#1276), carried to
-    /// resolution.
-    items: Option<FanItems>,
     resume: Option<crate::resume::ResumeStamp>,
-    /// The dispatch boundary's permit decisions recorded before the park
-    /// (NEP-0007) — they ride to resolution like the declassify events.
-    decisions: Vec<crate::witness::PermitDecision>,
-    /// The `declassify:` receipt evidence computed when the task ran —
-    /// the door opened BEFORE the park; the events ride to resolution.
-    declassified: Vec<crate::task::DeclassifyEvidence>,
-    pending: Box<PendingRecovery>,
+    /// Where the waiting recovery comes from.
+    origin: Origin,
+}
+
+/// Where a parked recovery comes from.
+enum Origin {
+    /// The task ran in this leg and its `on_error.recover` waits.
+    Live {
+        note: String,
+        retries: Vec<RetryStamp>,
+        agent_events: Vec<crate::agent_events::StampedAgentEvent>,
+        duration_ms: u64,
+        /// The fan-out's item table + repair count (#1276), carried to
+        /// resolution.
+        items: Option<FanItems>,
+        /// The dispatch boundary's permit decisions recorded before the
+        /// park (NEP-0007) — they ride to resolution like the declassify
+        /// events.
+        decisions: Vec<crate::witness::PermitDecision>,
+        /// The `declassify:` receipt evidence computed when the task ran —
+        /// the door opened BEFORE the park; the events ride to resolution.
+        declassified: Vec<crate::task::DeclassifyEvidence>,
+        pending: Box<PendingRecovery>,
+    },
+    /// The journal records the task recovered, and its `recover:`,
+    /// evaluated again on resume, waits (spec 17 §a recovered task on
+    /// resume): nothing ran in this leg.
+    Replayed(Box<crate::task::Recorded>),
+}
+
+impl Parked {
+    /// The `tasks.<id>` roots the recovery waits for.
+    fn awaiting(&self) -> &BTreeSet<String> {
+        match &self.origin {
+            Origin::Live { pending, .. } => &pending.awaiting,
+            Origin::Replayed(recorded) => &recorded.awaiting,
+        }
+    }
+
+    /// The attempts the recovery repairs, the settling one included: those
+    /// this leg made, or those the journal recorded.
+    fn attempts(&self) -> u32 {
+        match &self.origin {
+            Origin::Live { retries, .. } => (u32::try_from(retries.len()))
+                .unwrap_or(u32::MAX)
+                .saturating_add(1),
+            Origin::Replayed(recorded) => recorded.mark.attempts,
+        }
+    }
+
+    /// The error the recovery repairs.
+    fn failure(&self) -> &TaskErrorRecord {
+        match &self.origin {
+            Origin::Live { pending, .. } => &pending.failed.record,
+            Origin::Replayed(recorded) => &recorded.mark.recovered_from,
+        }
+    }
 }
 
 impl ParkedRecoveries {
@@ -187,7 +236,7 @@ pub(crate) fn classify_await(template: &Value, scope: &Scope<'_>) -> Option<BTre
 
 /// String leaves of a recover template, in the order the render visits
 /// them (values only — object keys are never rendered).
-fn string_leaves<'v>(value: &'v Value, out: &mut Vec<&'v str>) {
+pub(crate) fn string_leaves<'v>(value: &'v Value, out: &mut Vec<&'v str>) {
     match value {
         Value::String(s) => out.push(s),
         Value::Array(items) => items.iter().for_each(|v| string_leaves(v, out)),
@@ -251,11 +300,14 @@ fn finish_with(
 /// (not a pending recovery), or its immediate failure when an awaited
 /// root is NOT a declared task (such a root can never reach a terminal
 /// state — the recovery fails exactly as if nothing had parked · spec 05).
+/// A recovery evaluated again on resume parks the same way
+/// ([`replayed::try_park`]).
 fn try_park(
     finish: Finish,
     scope: &ResolveScope<'_>,
     parked: &mut ParkedRecoveries,
 ) -> Option<Finish> {
+    let finish = replayed::try_park(finish, scope, parked)?;
     let Finish {
         id,
         settle: settled_as,
@@ -294,21 +346,22 @@ fn try_park(
     if let Some(task_index) =
         task_index(scope.wf, &id).filter(|_| pending.awaiting.iter().all(declared))
     {
-        parked.entries.insert(
-            id,
-            Parked {
-                task_index,
-                note,
-                retries,
-                agent_events,
-                duration_ms,
-                items,
-                resume,
-                decisions,
-                declassified,
-                pending,
-            },
-        );
+        let origin = Origin::Live {
+            note,
+            retries,
+            agent_events,
+            duration_ms,
+            items,
+            decisions,
+            declassified,
+            pending,
+        };
+        let park = Parked {
+            task_index,
+            resume,
+            origin,
+        };
+        parked.entries.insert(id, park);
         return None;
     }
     // An awaited root that is NOT a declared task can never reach a terminal
@@ -369,8 +422,7 @@ fn drain_ready(
             .entries
             .iter()
             .find(|(_, p)| {
-                p.pending
-                    .awaiting
+                p.awaiting()
                     .iter()
                     .all(|t| prior.contains_key(t) || live.contains_key(t))
             })
@@ -534,8 +586,10 @@ fn force_resolve(
     }
     let mut view = records.clone();
     for (id, park) in &parked.entries {
-        let failed = failed_view_record(&park.pending.failed.record, park.retries.len());
-        view.insert(id.clone(), failed);
+        view.insert(
+            id.clone(),
+            failed_view_record(park.failure(), park.attempts()),
+        );
     }
     let mut resolved = Vec::with_capacity(ids.len());
     for id in ids {
@@ -552,8 +606,7 @@ fn force_resolve(
 /// pre-recovery failure (status + the original typed error + the
 /// outcome axis — a recover template may read `tasks.<parked>.cause`,
 /// so the view triages exactly like a live settle · spec 13).
-fn failed_view_record(error: &TaskErrorRecord, retries: usize) -> TaskRecord {
-    let attempts = u32::try_from(retries).unwrap_or(u32::MAX).saturating_add(1);
+fn failed_view_record(error: &TaskErrorRecord, attempts: u32) -> TaskRecord {
     let mut record = TaskRecord::unran(
         TaskStatus::Failure,
         crate::record::failure_cause(error, attempts),
@@ -569,7 +622,8 @@ fn failed_view_record(error: &TaskErrorRecord, retries: usize) -> TaskRecord {
 /// takes the normal recovery-failed path. `output:` bindings re-evaluate
 /// over the FINAL value (the recovery substitutes the raw output BEFORE
 /// binding extraction · spec 05), and the ADR-099 resume stamp passes
-/// the same secret-leak filter the live pipeline applies.
+/// the same secret-leak filter the live pipeline applies. A recovery
+/// evaluated again on resume resolves the same way ([`replayed::resolve`]).
 fn resolve_parked(
     id: String,
     park: Parked,
@@ -578,61 +632,42 @@ fn resolve_parked(
 ) -> Finish {
     let Parked {
         task_index,
-        note,
-        retries,
-        agent_events,
-        decisions,
-        duration_ms,
-        items,
         resume,
-        declassified,
-        pending,
+        origin,
     } = park;
+    let (note, retries, agent_events, duration_ms, items, decisions, declassified, pending) =
+        match origin {
+            Origin::Live {
+                note,
+                retries,
+                agent_events,
+                duration_ms,
+                items,
+                decisions,
+                declassified,
+                pending,
+            } => (
+                note,
+                retries,
+                agent_events,
+                duration_ms,
+                items,
+                decisions,
+                declassified,
+                pending,
+            ),
+            Origin::Replayed(recorded) => {
+                return replayed::resolve((id, task_index), *recorded, resume, scope, view);
+            }
+        };
     let PendingRecovery {
-        failed,
+        mut failed,
         render_error,
         awaiting: _,
         with_ns,
     } = *pending;
-    let FailedOutcome {
-        operator_cancelled: _,
-        record,
-        cost_usd,
-        cost_unpriced,
-        evidence,
-        access,
-        usage,
-        access_refused,
-        child,
-    } = failed;
-    let result = match recover_template(scope.wf, task_index) {
-        Some(template) => {
-            let render_scope = parked_render_scope(scope, view, &with_ns);
-            match expr::render_json(template, &render_scope) {
-                Ok(value) => {
-                    RunResult::recovered(value, record, (cost_usd, cost_unpriced), child.clone())
-                }
-                Err(err) => RunResult::Failed {
-                    error: runtime_error_record(&RuntimeError::from(err)),
-                    cost_usd,
-                    cost_unpriced,
-                    access: access.clone(),
-                    access_refused: access_refused.clone(),
-                    child: child.clone(),
-                },
-            }
-        }
-        // Total-function backstop (a park is only ever built FROM the
-        // recover arm): no template ⇒ the classification-time failure.
-        None => RunResult::Failed {
-            error: render_error,
-            cost_usd,
-            cost_unpriced,
-            access: access.clone(),
-            access_refused: access_refused.clone(),
-            child: child.clone(),
-        },
-    };
+    let (evidence, usage) = (failed.evidence.take(), failed.usage.take());
+    let result = parked_result(scope, view, (task_index, &with_ns), failed, render_error);
     let mut settled_as = SettleAs::Ran(Box::new(RanTask {
         note,
         retries,
@@ -651,11 +686,7 @@ fn resolve_parked(
         Some(task) => bind_outputs(&task.value, &mut settled_as, scope.jq_clock),
         None => BTreeMap::new(),
     };
-    let resume = resume.filter(|_| {
-        success_output(&settled_as)
-            .and_then(|v| serde_json::to_string(v).ok())
-            .is_none_or(|text| !scope.resume_ctx.leaks_secret(&text))
-    });
+    let resume = crate::task::filter_leaky_resume(resume, &settled_as, scope.resume_ctx);
     let integrity = parked_integrity(scope, task_index, view);
     finish_with(
         id,
@@ -668,6 +699,61 @@ fn resolve_parked(
         // prompter — there is no approval decision to attest (NEP-0013).
         None,
     )
+}
+
+/// The result a park settles with: its `recover:` rendered against `view`
+/// with the task's rendered `with:` (the recovered path: `recovered_from`
+/// marks the original error, the failed attempts' spend rides), or the
+/// failure of that render. Split out of [`resolve_parked`] for the 100-line
+/// fn ratchet; the parked failure's evidence and usage stay with the caller.
+fn parked_result(
+    scope: &ResolveScope<'_>,
+    view: &BTreeMap<String, TaskRecord>,
+    (task_index, with_ns): (usize, &BTreeMap<String, Value>),
+    failed: FailedOutcome,
+    render_error: TaskErrorRecord,
+) -> RunResult {
+    let FailedOutcome {
+        operator_cancelled: _,
+        record,
+        cost_usd,
+        cost_unpriced,
+        evidence: _,
+        access,
+        usage: _,
+        access_refused,
+        child,
+    } = failed;
+    match recover_template(scope.wf, task_index) {
+        Some(template) => {
+            let render_scope = parked_render_scope(scope, view, with_ns);
+            match expr::render_json(template, &render_scope) {
+                Ok(value) => {
+                    let tasks = &scope.wf.tasks;
+                    let identity = crate::resume::recover_identity(template, &render_scope, tasks);
+                    RunResult::recovered(value, record, (cost_usd, cost_unpriced), child, identity)
+                }
+                Err(err) => RunResult::Failed {
+                    error: runtime_error_record(&RuntimeError::from(err)),
+                    cost_usd,
+                    cost_unpriced,
+                    access,
+                    access_refused,
+                    child,
+                },
+            }
+        }
+        // Total-function backstop (a park is only ever built FROM the
+        // recover arm): no template ⇒ the classification-time failure.
+        None => RunResult::Failed {
+            error: render_error,
+            cost_usd,
+            cost_unpriced,
+            access,
+            access_refused,
+            child,
+        },
+    }
 }
 
 /// The F-O1 label over the FINAL view (the recover template's own reads
@@ -703,6 +789,8 @@ fn task_index(wf: &RawWorkflow, id: &str) -> Option<usize> {
 }
 
 mod hold;
+mod pause;
+mod replayed;
 
 #[cfg(test)]
 mod tests;

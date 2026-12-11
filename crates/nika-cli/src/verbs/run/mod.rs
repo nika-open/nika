@@ -54,6 +54,8 @@ mod heartbeat;
 mod literal_inputs;
 #[cfg(test)]
 mod resume_facts;
+#[cfg(test)]
+mod resume_recovered;
 mod resume_setup;
 mod teardown;
 mod thread;

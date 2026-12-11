@@ -130,7 +130,7 @@ impl ParkedRecoveries {
         let waiting = waiting_ids(&self.entries, &self.held, wf);
         let mut next: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for (id, park) in &self.entries {
-            let awaited = park.pending.awaiting.iter().map(String::as_str);
+            let awaited = park.awaiting().iter().map(String::as_str);
             next.insert(id, awaited.filter(|t| waiting.contains(t)).collect());
         }
         for task in self.held.iter().filter_map(|&index| wf.tasks.get(index)) {

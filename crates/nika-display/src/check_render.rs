@@ -1093,6 +1093,18 @@ pub fn host_voice_unpriced(wf: &RawWorkflow) -> Option<&'static str> {
     starts_host_voice(wf).then_some("system voice local work unpriced")
 }
 
+/// What rides beside a bounded inference figure, one clause each, to join with ` + `: the paid
+/// media calls and the least the priced `mcp:` calls cost. The audited line and `nika inspect`
+/// (the header `run --dry-run` prints) say them in one voice.
+#[must_use]
+pub fn beside_estimate_clauses(
+    ceiling: &nika_check::CostCeiling,
+    wf: &RawWorkflow,
+    t: Theme,
+) -> Vec<String> {
+    cost::beside_estimate(ceiling, wf, t)
+}
+
 /// `≤ N Wh` at a ceiling-honest display grain: a tiny bound rounds UP
 /// to 0.001 — this rung never prints `0.0 Wh` (a zero would claim free
 /// inference · NEP-0018 « unknown stays unknown »).

@@ -76,6 +76,14 @@ pub(crate) fn render_pair(
     }
     let doc = project(wf, report);
 
+    // The paid media and priced `mcp:` calls the inference figure leaves
+    // out, in the audited line's words: a dry-run that named only the seat
+    // hid a draw `check` prices.
+    let beside: String =
+        nika_display::check_render::beside_estimate_clauses(&report.cost, wf, theme)
+            .iter()
+            .flat_map(|clause| [" + ", clause.as_str()])
+            .collect();
     let ceiling = if report.cost.tasks.is_empty() {
         // One voice with the COST rung (`check/render.rs`), narrowed for
         // the same measured reason: this lane prices `infer:`/`agent:`
@@ -83,7 +91,7 @@ pub(crate) fn render_pair(
         // saw. A lone `exec: ["claude", "-p", …]` reaches here.
         // …and a host-synthesizer voice is local work it never prices.
         format!(
-            "no infer/agent tasks · $0.00 · exec + mcp spend unpriced{}",
+            "no infer/agent tasks · $0.00{beside} · exec + mcp spend unpriced{}",
             nika_display::check_render::host_voice_unpriced(wf)
                 .map(|clause| format!(" · {clause}"))
                 .unwrap_or_default()
@@ -104,7 +112,7 @@ pub(crate) fn render_pair(
         // hardcoded `≤` leaked unicode under `--ascii` (the same class
         // as the verdict glyph the card already fixed).
         format!(
-            "est out {}${}",
+            "est out {}${}{beside}",
             crate::display::vocab::at_most(theme.ascii),
             crate::text::usd(report.cost.bounded_total_usd)
         )
@@ -411,6 +419,48 @@ mod tests {
         ));
         std::fs::write(&path, content).expect("fixture written");
         path
+    }
+
+    /// A dry-run named the seat and hid a paid media call `check` prices: the header carries
+    /// those calls in the audited line's words, beside a bounded figure and beside the `$0.00`
+    /// of a file with no inference.
+    #[test]
+    fn the_header_names_the_paid_media_calls_check_prices() {
+        let header = |src: &str| {
+            let wf = nika_schema::parse(
+                src,
+                nika_schema::source::FileId::new(0),
+                nika_schema::ParseMode::Strict,
+            )
+            .expect("the fixture parses");
+            let report = nika_check::check(&wf);
+            assert!(report.conformance.is_empty(), "{:?}", report.conformance);
+            let floor = report.cost.media[0]
+                .usd_per_call
+                .expect("tts-1 is floored per character");
+            let text = render_pair(&wf, &report, Theme::new(false, false, false)).text;
+            let first = text.lines().next().unwrap_or_default().to_owned();
+            (first, nika_display::vocab::usd(floor))
+        };
+        let say = "  say:\n    invoke: { tool: \"nika:tts_generate\", args: { model: tts-1, \
+                   text: \"hello there\", output_dir: ./out } }\n";
+        let head = "nika: speak\npermits: { tools: [\"nika:tts_generate\"] }\ntasks:\n";
+        let (line, floor) = header(&[head, say].concat());
+        assert!(
+            line.contains(&format!(
+                "no infer/agent tasks · $0.00 + 1 paid media call from ${floor} · exec + mcp spend \
+                 unpriced"
+            )),
+            "{line}"
+        );
+        let ask = "  ask:\n    infer: { prompt: hi, max_tokens: 100, model: \
+                   \"anthropic/claude-sonnet-5\" }\n";
+        let (line, floor) = header(&[head, ask, say].concat());
+        assert!(line.contains("est out ≤$"), "{line}");
+        assert!(
+            line.contains(&format!(" + 1 paid media call from ${floor}")),
+            "{line}"
+        );
     }
 
     /// a persona wave (the operations sceptic), verbatim: « `--dry-run` looked

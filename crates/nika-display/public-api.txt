@@ -892,6 +892,7 @@ pub type nika_display::check_render::VerdictLayers::Output = T
 impl<T> zvariant::optional::NoneValue for nika_display::check_render::VerdictLayers where T: core::default::Default
 pub type nika_display::check_render::VerdictLayers::NoneType = T
 pub fn nika_display::check_render::VerdictLayers::null_value() -> T
+pub fn nika_display::check_render::beside_estimate_clauses(ceiling: &nika_check::cost::CostCeiling, wf: &nika_schema::raw::workflow::RawWorkflow, t: nika_display::theme::Theme) -> alloc::vec::Vec<alloc::string::String>
 pub fn nika_display::check_render::boundary_clauses(report: &nika_check::CheckReport) -> (alloc::string::String, alloc::string::String)
 pub fn nika_display::check_render::connections(out: &mut alloc::string::String, report: &nika_check::CheckReport, t: nika_display::theme::Theme)
 pub fn nika_display::check_render::host_voice_unpriced(wf: &nika_schema::raw::workflow::RawWorkflow) -> core::option::Option<&'static str>

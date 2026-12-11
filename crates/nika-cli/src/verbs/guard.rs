@@ -484,7 +484,9 @@ fn apply_cd(target: Option<&Tok>, cwd: &mut Option<PathBuf>) {
 /// foo.sh` hides its commands in a file the guard cannot see — no
 /// verdict, like any non-nika command). A heredoc, pipe- or
 /// redirect-fed script is bytes the line does not show — VISIBLE
-/// degradation, never the silent pass (audit 2026-07-31).
+/// degradation, never the silent pass (audit 2026-07-31). A pipe or a
+/// redirect into a shell that runs a NAMED script file is that script's
+/// data, never its commands (2026-12-11).
 fn shell_script(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Option<Verdict> {
     // A heredoc fed to a shell IS its script — bytes the lexer keeps as
     // the command's data, never as commands: unjudgeable, full stop.
@@ -522,11 +524,14 @@ fn shell_script(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Optio
             1
         };
     }
-    // No `-c` script: a shell whose stdin rides a pipe or an input
-    // redirect (`sh < run.sh`) reads its commands from bytes the line
-    // does not show — unseeable, so VISIBLE. (A NAMED script file —
-    // `bash foo.sh` — at least declares its intent; the redirect shows
-    // nothing.)
+    // No `-c` script: a shell that reads its SCRIPT from stdin while
+    // stdin rides a pipe or an input redirect (`sh < run.sh` · `curl … |
+    // bash -s`) runs bytes the line does not show — unseeable, so
+    // VISIBLE. A NAMED script file (`bash foo.sh < in.txt`) reads stdin
+    // as data only: no verdict, the same as `bash foo.sh`.
+    if !reads_script_from_stdin(words) {
+        return None;
+    }
     if ctx.fed_by_pipe {
         return Some(Verdict::Unavailable(
             "a script rides the pipe into the shell — the guard cannot see the bytes it would run"
@@ -540,6 +545,58 @@ fn shell_script(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Optio
         ));
     }
     None
+}
+
+/// Whether a shell reads its SCRIPT from stdin (bash/sh argument
+/// parsing): no script operand after the options, an `s` in an option
+/// cluster (`-s` · `-es` · `+s`), or an operand that names stdin. Each
+/// `o`/`O` in a cluster (`-o pipefail` · `+O extglob` · `-eo pipefail`)
+/// and `--rcfile`/`--init-file` take the NEXT word; any other long
+/// option takes none; a lone `--` or `-` ends the options. An expansion
+/// may become any word, or none: it counts as stdin, never as a file.
+fn reads_script_from_stdin(words: &[&Tok]) -> bool {
+    let mut k = 1;
+    while let Some(w) = words.get(k) {
+        if w.dynamic {
+            return true;
+        }
+        let text = w.text.as_str();
+        if !text.starts_with(['-', '+']) {
+            break; // the script operand
+        }
+        if text == "--" || text == "-" {
+            k += 1;
+            break;
+        }
+        let long = text.starts_with("--");
+        let cluster = &text[1..];
+        if !long && cluster.contains('s') {
+            return true;
+        }
+        let values = if matches!(text, "--rcfile" | "--init-file") {
+            1
+        } else if long {
+            0
+        } else {
+            cluster.matches(['o', 'O']).count()
+        };
+        if words.iter().skip(k + 1).take(values).any(|v| v.dynamic) {
+            return true;
+        }
+        k += 1 + values;
+    }
+    words
+        .get(k)
+        .is_none_or(|w| w.dynamic || names_stdin(&w.text))
+}
+
+/// A script operand that names the shell's own stdin: `-`,
+/// `/dev/stdin`, or an fd path (`/dev/fd/0` · `/proc/self/fd/0`) — any
+/// fd, since a line can dup stdin onto another (`bash /dev/fd/3 3<&0`).
+fn names_stdin(operand: &str) -> bool {
+    matches!(operand, "-" | "/dev/stdin")
+        || operand.starts_with("/dev/fd/")
+        || (operand.starts_with("/proc/") && operand.contains("/fd/"))
 }
 
 /// `env [opts] [VAR=x …] cmd …` — the real command sits after the

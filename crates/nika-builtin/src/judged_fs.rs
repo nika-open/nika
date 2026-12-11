@@ -468,7 +468,7 @@ impl<F: FsReadDyn + FsWriteDyn + FsMetaDyn> JudgedFs<'_, F> {
     }
 
     /// Before a write: a resumed run never writes a state folder.
-    async fn state_write(&self, path: &Path) -> Result<(), FsError> {
+    pub(crate) async fn state_write(&self, path: &Path) -> Result<(), FsError> {
         match self.state {
             Some(state) => state.check_write(self.inner, path).await,
             None => Ok(()),
@@ -522,6 +522,8 @@ impl<F: FsReadDyn + FsWriteDyn + FsMetaDyn> FsWriteDyn for JudgedFs<'_, F> {
 
     async fn create_dir_all(&self, path: &Path) -> Result<(), FsError> {
         self.halted()?;
+        // A resumed run makes no folder in a state folder, as it writes no file there.
+        self.state_write(path).await?;
         self.inner.create_dir_all(path).await
     }
 

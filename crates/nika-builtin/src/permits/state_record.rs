@@ -28,10 +28,9 @@ pub type StateFiles = BTreeMap<String, [u8; 32]>;
 
 /// Where the record lives between runs: the engine's own folder for the project root.
 pub trait StateRecordStore: Send + Sync + std::fmt::Debug {
-    /// Save `written`, the files this run wrote and their digests, into the record of the project
-    /// root, atomically: each entry replaces the record's entry of its file, and every other
-    /// entry of the record stays as the store holds it, so a write another run saved since this
-    /// run read the record is never undone.
+    /// Save `written`, the file this run just wrote and its digest, into the record of the project
+    /// root, atomically: its entry replaces the record's entry of that file, and every other
+    /// entry stays as the store holds it, so no write another run saved is ever undone.
     ///
     /// # Errors
     /// The engine's folder cannot be written.
@@ -54,8 +53,6 @@ pub enum StateWrites {
 #[derive(Debug)]
 pub struct StateRecord {
     files: Mutex<StateFiles>,
-    /// The files this run wrote, with their digests: all it ever saves.
-    written: Mutex<StateFiles>,
     writes: StateWrites,
     /// Set once the run is known to be resumed: its writes there are refused from then on.
     resumed: AtomicBool,
@@ -73,7 +70,6 @@ impl StateRecord {
     ) -> Self {
         Self {
             files: Mutex::new(files),
-            written: Mutex::new(StateFiles::new()),
             writes,
             resumed: AtomicBool::new(writes == StateWrites::Refused),
             store,
@@ -137,9 +133,10 @@ impl StateRecord {
         )))
     }
 
-    /// A write of `bytes` landed at `path`: a closed run that is not resumed records their
-    /// digest and saves the record. A record that cannot be saved refuses the write's outcome:
-    /// the file is then unrecorded, and no later read is served its bytes.
+    /// A write of `bytes` landed at `path`: a closed run that is not resumed saves their digest,
+    /// that file's alone, into the record, and only once it is saved does the record serve them.
+    /// A record that cannot be saved refuses the write's outcome: the file stays unrecorded, and
+    /// no read, in this run or a later one, is served its bytes.
     pub(crate) async fn landed<F: FsReadDyn>(
         &self,
         fs: &F,
@@ -153,19 +150,19 @@ impl StateRecord {
             return Ok(());
         };
         let digest: [u8; 32] = Sha256::digest(bytes).into();
-        self.lock().insert(key.clone(), digest);
-        let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
-        written.insert(key, digest);
-        let Some(store) = &self.store else {
-            return Ok(());
-        };
-        store.save(&written).map_err(|error| {
-            refusal(&format!(
-                "the engine's record of `{}` could not be saved ({error}): the file is not \
-                 recorded",
-                path.display()
-            ))
-        })
+        if let Some(store) = &self.store {
+            let written = StateFiles::from([(key.clone(), digest)]);
+            store.save(&written).map_err(|error| {
+                self.lock().remove(&key);
+                refusal(&format!(
+                    "the engine's record of `{}` could not be saved ({error}): the file is not \
+                     recorded",
+                    path.display()
+                ))
+            })?;
+        }
+        self.lock().insert(key, digest);
+        Ok(())
     }
 }
 

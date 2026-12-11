@@ -180,8 +180,8 @@ async fn a_link_into_a_state_folder_is_judged_under_the_file_it_reaches() {
     let record = StateRecord::new(held, StateWrites::Recorded, None);
     let path = Path::new("./alias.json");
     assert!(record.check_read(&fs, path, b"{\"seen\":1}").await.is_ok());
-    let forged = record.check_read(&fs, path, b"forged").await;
-    assert!(refused_with_state_code(&forged), "{forged:?}");
+    let planted = record.check_read(&fs, path, b"planted").await;
+    assert!(refused_with_state_code(&planted), "{planted:?}");
 }
 
 #[tokio::test]

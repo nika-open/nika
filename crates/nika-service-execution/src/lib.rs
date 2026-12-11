@@ -537,6 +537,16 @@ impl ServiceExecutionDriver {
         })
     }
 
+    /// Each place the operator's engine folder is at: no workflow reads or writes there. When its
+    /// link cannot be followed, the home spelling alone, which still holds every path below it.
+    fn engine_places(&self) -> Vec<std::path::PathBuf> {
+        let Some(home) = &self.guard_home else {
+            return Vec::new();
+        };
+        home.engine_places()
+            .unwrap_or_else(|_| vec![home.engine_folder()])
+    }
+
     fn base_runtime(
         &self,
         default_model: &str,
@@ -548,7 +558,8 @@ impl ServiceExecutionDriver {
         caps.fs = caps
             .fs
             .withholding(self.withheld.files(), self.withheld.environ())
-            .keeping(self.withheld.projects());
+            .keeping(self.withheld.projects())
+            .reserving(self.engine_places());
         let emitter = match self.surface {
             DriverSurface::Service => StderrEmitter::metadata_only(),
             DriverSurface::Local => StderrEmitter::default(),

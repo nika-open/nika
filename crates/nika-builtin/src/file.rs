@@ -104,21 +104,27 @@ async fn read_contained<F: FsReadDyn>(fs: &F, path: &str, limit: u64) -> Builtin
     }
 }
 
-/// How the judged view spells a `NIKA-AUTH-012` refusal inside an `Io` error: its code, then
-/// ` · `, then its message.
-const STORE_REFUSED: &str = "NIKA-AUTH-012 · ";
-
-/// A refusal the judged view carried inside an `Io` error, back under its own code: a withheld
-/// credential store read, or a project file written under any name (`NIKA-AUTH-012`).
+/// A refusal the judged view carried inside an `Io` error, back under its own code (the code,
+/// ` · `, then the message): a withheld credential store read or a project file written under
+/// any name (`NIKA-AUTH-012`), or a state folder's bytes the engine's record does not hold or a
+/// resumed run's write there (`NIKA-AUTH-013`). Both stay security refusals, never an I/O
+/// failure the op maps.
 fn store_refusal(error: &FsError) -> Option<BuiltinFailure> {
     let FsError::Io { reason } = error else {
         return None;
     };
-    let message = reason.strip_prefix(STORE_REFUSED)?;
-    Some(BuiltinFailure::new(crate::permits::AUTH_STORE, message))
+    [crate::permits::AUTH_STORE, crate::permits::AUTH_STATE]
+        .into_iter()
+        .find_map(|code| {
+            let message = reason.strip_prefix(code)?.strip_prefix(" · ")?;
+            Some(BuiltinFailure::new(code, message))
+        })
 }
 
 fn read_failure(e: FsError, path: &str) -> BuiltinFailure {
+    if let Some(refused) = store_refusal(&e) {
+        return refused;
+    }
     match e {
         FsError::NotFound { .. } => {
             BuiltinFailure::new("NIKA-BUILTIN-READ-001", format!("file not found: {path}"))
@@ -376,10 +382,10 @@ pub(crate) async fn edit_landing<F: FsReadDyn + FsWriteDyn>(
         ));
     }
 
-    let original = fs
-        .read_to_string(Path::new(path))
-        .await
-        .map_err(|e| BuiltinFailure::new(C2, format!("read for edit failed: {e}")))?;
+    let original = fs.read_to_string(Path::new(path)).await.map_err(|e| {
+        store_refusal(&e)
+            .unwrap_or_else(|| BuiltinFailure::new(C2, format!("read for edit failed: {e}")))
+    })?;
     if !original.contains(find) {
         return Err(BuiltinFailure::new(
             C1,

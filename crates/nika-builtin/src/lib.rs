@@ -761,6 +761,17 @@ where
             // declared-intent case now matches `nika:chart`. Only for WRITE
             // access; a read op never materializes a directory.
             if accesses.contains(&permits::FsAccess::Write) {
+                // A resumed run never writes a state folder, its folders included: refused before
+                // any is made (spec 10 §The state folder).
+                let judged = self.judged();
+                judged
+                    .state_write(std::path::Path::new(path))
+                    .await
+                    .map_err(|error| {
+                        judged_fs::judged_refusal(&error).unwrap_or_else(|| {
+                            BuiltinFailure::new(permits::AUTH_STATE, error.to_string())
+                        })
+                    })?;
                 self.fs_boundary
                     .ensure_write_parent(self.boundary_fs(), path)
                     .await;
@@ -1669,3 +1680,6 @@ mod standing_dispatch_tests;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod standing_witness_tests;
+/// The state folder record's refusal keeps its code through every file builtin.
+#[cfg(test)]
+mod state_record_dispatch_tests;

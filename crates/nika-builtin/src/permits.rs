@@ -208,6 +208,9 @@ pub struct FsBoundary {
     /// say (ADR-157): a run that rewrote one could drop a connection, or hand its credential to
     /// a workflow, for every later run.
     kept: std::sync::Arc<[WithheldFile]>,
+    /// Each place the engine's own folder is at (`~/.nika`, and the folder it names when it is a
+    /// link): no workflow reads or writes there, whatever the globs say (`NIKA-AUTH-012`).
+    engine: std::sync::Arc<[std::path::PathBuf]>,
     /// The run's reads under a standing consent record: a READ this boundary refuses on a path
     /// the record holds is a difference from the record's world (a held file replaced by a link
     /// out of the boundary, say), judged before the refusal returns, whichever builtin asked.
@@ -252,6 +255,15 @@ impl FsBoundary {
     pub fn withholding(mut self, files: Vec<WithheldFile>, environ: bool) -> Self {
         self.withheld = files.into();
         self.withhold_environ = environ;
+        self
+    }
+
+    /// This boundary, refusing every read and write that reaches the engine's own folder at any
+    /// of `places` (its home spelling, and where it leads when it is a link), whatever the globs
+    /// say, declared or not.
+    #[must_use]
+    pub fn reserving(mut self, places: Vec<std::path::PathBuf>) -> Self {
+        self.engine = places.into();
         self
     }
 
@@ -350,6 +362,42 @@ impl FsBoundary {
                 format!(
                     "`{path}` is a process environment, where a project connection's credential \
                      lives · a workflow never reads it"
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// `Err` when `path` reaches a folder no workflow reaches without a grant naming it, declared
+    /// boundary or not: the engine's own folder (`NIKA-AUTH-012`), and, under a boundary that
+    /// declares no grant at all, any state folder (`NIKA-AUTH-013`), as named or as resolved.
+    async fn refuse_reserved<F: FsReadDyn>(
+        &self,
+        fs: &F,
+        path: &str,
+    ) -> Result<(), BuiltinFailure> {
+        if self.engine.is_empty() && self.declared {
+            return Ok(());
+        }
+        let effective = lexical_only(&resolve_effective(fs, Path::new(path)).await);
+        if self.engine.iter().any(|place| effective.starts_with(place)) {
+            return Err(BuiltinFailure::new(
+                AUTH_STORE,
+                format!(
+                    "`{path}` resolves to `{}`, in the engine's own folder · a workflow never \
+                     reads or writes there",
+                    effective.display()
+                ),
+            ));
+        }
+        let in_state = nika_cap::names_state_folder(path)
+            || nika_cap::names_state_folder(&effective.to_string_lossy());
+        if !self.declared && in_state {
+            return Err(BuiltinFailure::new(
+                AUTH_STATE,
+                format!(
+                    "`{path}` lies in a `.nika/state` folder · a workflow reaches its own only \
+                     through a literal `permits.fs` entry naming it, and this one declares none"
                 ),
             ));
         }
@@ -478,6 +526,7 @@ impl FsBoundary {
         if matches!(access, FsAccess::Write) {
             self.refuse_kept(fs, path).await?;
         }
+        self.refuse_reserved(fs, path).await?;
         if !self.declared {
             return Ok(()); // no boundary in force · no decision to witness
         }

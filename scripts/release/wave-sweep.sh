@@ -67,11 +67,15 @@ TODAY="$(date +%Y-%m-%d)"
 
 run() { if [ "$DRY" = "--dry" ]; then echo "DRY · $*"; else "$@"; fi; }
 
-# 1 · workspace + crate manifests: each package's own version, then each
-#     INTERNAL pin, a dependency with a `path = "../…"` (a workspace member).
-#     An external crate's number is never the engine's: the 0.126.0
-#     rehearsal measured candle's `0.11.1` turned into `0.126.0`.
-run perl -pi -e "s/^(version\s*=\s*)\"$V\"/\${1}\"$VER\"/" Cargo.toml crates/*/Cargo.toml
+# 1 · workspace + crate manifests: each package's own version (the
+#     `version` line of `[package]` or `[workspace.package]`, never one of a
+#     dotted dependency table), then each INTERNAL pin, written inline with
+#     a `path = "../…"` (a workspace member). An external crate's number is
+#     never the engine's: the 0.126.0 rehearsal measured candle's `0.11.1`
+#     turned into `0.126.0`.
+run perl -pi -e "\$s = '' if \$ARGV ne \$f; \$f = \$ARGV; \$s = \$1 if /^\\s*\\[([^\\]]+)\\]/;
+  s/^(version\\s*=\\s*)\"$V\"/\${1}\"$VER\"/ if \$s eq 'package' || \$s eq 'workspace.package'" \
+  Cargo.toml crates/*/Cargo.toml
 run perl -pi -e "s/(version = )\"$V\"/\${1}\"$VER\"/g if /path\\s*=\\s*\"\\.\\.\\//" \
   crates/*/Cargo.toml
 

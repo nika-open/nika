@@ -238,8 +238,8 @@ if [ "$JSON" -eq 1 ]; then
     printf '%s"%s"' "$sep" "$f"
     sep=","
   done <<<"$RELEASE_FEATURES"
-  printf '],"changelog_unreleased":%s,"ledger_rows":%s,"ci_jobs":%s,"estate_stale":%s,"unproven":%s}\n' \
-    "$CLAIM_N" "$CAP_N" "$JOB_N" "$ESTATE_STALE" "$UNPROVEN"
+  printf '],"changelog_unreleased":%s,"changelog_section":"%s","ledger_rows":%s,"ci_jobs":%s,"estate_stale":%s,"unproven":%s}\n' \
+    "$CLAIM_N" "$CLAIM_SECTION" "$CAP_N" "$JOB_N" "$ESTATE_STALE" "$UNPROVEN"
 else
   printf 'next-tag-project · %s\n' "$ENGINE"
   printf 'scope · release.yml build line · wiring.yaml · CHANGELOG %s · CI job keys · estate.yaml\n' "$CLAIM_SECTION"

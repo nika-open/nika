@@ -100,9 +100,13 @@ edition = "2021"
 [dependencies]
 nika-core = { path = "../nika-core", version = "0.114.0" }
 
-# A number that is not the engine's: the sweep moves internal pins only.
+# Numbers that are not the engine's: the sweep moves internal pins only,
+# and a line-start `version` only in `[package]`.
 [package.metadata.fixture]
 external = { version = "0.11.1" }
+
+[package.metadata.fixture.dotted]
+version = "0.11.1"
 EOF
 printf '' >"$FIXTURE/crates/nika-acp/src/lib.rs"
 cat >"$FIXTURE/fuzz/Cargo.toml" <<'EOF'
@@ -205,6 +209,9 @@ grep -qF 'nika-core = { path = "../nika-core", version = "0.115.0" }' \
   || fail 'a release sweep did not move an internal pin'
 grep -qF 'external = { version = "0.11.1" }' "$FIXTURE/crates/nika-acp/Cargo.toml" \
   || fail 'a release sweep rewrote a version that is not the engine'"'"'s'
+grep -qxF 'version = "0.11.1"' \
+  <<<"$(grep -A1 -F '[package.metadata.fixture.dotted]' "$FIXTURE/crates/nika-acp/Cargo.toml")" \
+  || fail 'a release sweep rewrote the version of a dotted table'
 
 CARGO_NET_OFFLINE=true SPN_WAVE_REPO="$FIXTURE" \
   bash "$ROOT/scripts/release/wave-sweep.sh" 0.115.0 >/dev/null

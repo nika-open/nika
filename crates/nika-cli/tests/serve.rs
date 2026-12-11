@@ -389,12 +389,86 @@ fn missing_project_refuses_before_binding_or_creating_resident_state() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(out.status.code(), Some(1), "{text}");
+    assert!(
+        out.stdout.is_empty(),
+        "a refusal of the resident goes to stderr: {text}"
+    );
     assert!(text.contains("nothing armed"), "{text}");
     assert!(
         text.contains("fix: `nika init` writes the project's starter files, a commented `nika.yaml` among them"),
         "{text}"
     );
     assert!(!text.contains("--project-file"), "{text}");
+    assert!(
+        !dir.path().join(".nika").exists(),
+        "refusal creates no resident state"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_workflows_path_the_registry_cannot_open_is_refused_on_stderr_by_flag_and_path() {
+    use std::os::unix::fs::PermissionsExt as _;
+    /// Gives the locked directory its mode back on every exit, so the tempdir can be removed.
+    struct Unlock(std::path::PathBuf);
+    impl Drop for Unlock {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+        }
+    }
+    let dir = tempfile::tempdir().expect("isolated project");
+    std::fs::write(dir.path().join("nika.yaml"), "nika: proj\n").expect("registry");
+    std::fs::write(dir.path().join("a-file"), "").expect("a file, not a directory");
+    std::fs::create_dir(dir.path().join("real")).expect("a real directory");
+    std::os::unix::fs::symlink("real", dir.path().join("a-link")).expect("a link to it");
+    let locked = dir.path().join("locked");
+    std::fs::create_dir(&locked).expect("a directory to lock");
+    let _unlock = Unlock(locked.clone());
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("lock");
+    let token = dir.path().join("token");
+    std::fs::write(&token, "test-only-credential-material-0123456789").expect("token");
+    std::fs::set_permissions(&token, std::fs::Permissions::from_mode(0o600))
+        .expect("private token");
+    // Keep this port occupied: reaching bind would produce the wrong refusal.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("port canary");
+    let address = listener.local_addr().expect("local address").to_string();
+    let mut cases = vec![
+        ("./nowhere", "no such directory"),
+        ("a-file", "not a directory"),
+        ("a-link", "`./a-link` is a symbolic link: "),
+    ];
+    // A process that may read a mode-0 directory anyway (root) cannot witness that case.
+    if std::fs::read_dir(&locked).is_err() {
+        cases.push(("locked", "cannot be opened (permission denied)"));
+    }
+    for (given, cause) in cases {
+        let out = bin()
+            .args([
+                "serve",
+                "--bind",
+                &address,
+                "--workflows",
+                given,
+                "--token-file",
+                "token",
+            ])
+            .current_dir(dir.path())
+            .env("NIKA_KEYCHAIN", "off")
+            .output()
+            .expect("serve refusal");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{given}: {stderr}");
+        assert!(
+            out.stdout.is_empty(),
+            "{given}: stdout stays empty: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        let refusal = format!("serve · --workflows {given}: {cause}");
+        assert!(
+            stderr.lines().any(|line| line.starts_with(&refusal)),
+            "{given}: the refusal names the flag, the path as given and the cause: {stderr}"
+        );
+    }
     assert!(
         !dir.path().join(".nika").exists(),
         "refusal creates no resident state"

@@ -11,9 +11,10 @@
 //!
 //! This test measures sizes, not stack use. The sizes are read from the futures' types on the
 //! production runtime's spelling: no future is built or polled. Each is compared with one
-//! dispatch future, a relative yardstick. A passing run in the test profile reads, in bytes:
-//! dispatch 13040, attempt loop 1352, fan-out iteration 3016. With the attempts inline, the
-//! attempt loop was 41248 and the iteration 82816.
+//! dispatch future, a relative yardstick, and with a fixed ceiling of its own. On 11 December
+//! 2026, in the test profile on aarch64 macOS, a run reads, in bytes: dispatch 15200, attempt
+//! loop 1400, fan-out iteration 3144, the whole run 5104, with or without `access-harness`.
+//! With the attempts inline, the attempt loop was 41248 and the iteration 82816.
 
 use std::collections::BTreeMap;
 
@@ -32,6 +33,7 @@ use crate::integrity::ValueTaint;
 use crate::ledger::RunLedger;
 use crate::record::TaskRecord;
 use crate::witness::PermitWitness;
+use crate::{EventSink, Stamper};
 
 type Types = BTreeMap<String, nika_types::types::NikaType>;
 
@@ -69,6 +71,15 @@ type Iteration<'a> = (
     ToolRunStart,
 );
 
+/// What `Runtime::run` takes.
+type Run<'a> = (
+    &'a ProdRuntime,
+    &'a RawWorkflow,
+    &'a nika_check::CheckReport,
+    &'a mut dyn Stamper,
+    &'a mut dyn EventSink,
+);
+
 /// The size of the future `make` returns, from its type alone: `make` is never called.
 fn future_size<A, F: Future>(_make: impl FnOnce(A) -> F) -> usize {
     std::mem::size_of::<F>()
@@ -93,6 +104,14 @@ fn sizes() -> [usize; 3] {
     [dispatch, attempt_loop, iteration]
 }
 
+/// The size of a whole run's future, the one a host polls on its own thread.
+fn run_size() -> usize {
+    future_size(|args: Run<'static>| {
+        let (rt, wf, report, stamper, sink) = args;
+        rt.run(wf, report, stamper, sink)
+    })
+}
+
 #[test]
 fn a_task_attempt_loop_holds_no_dispatch_future() {
     let [dispatch, attempt_loop, iteration] = sizes();
@@ -106,4 +125,30 @@ fn a_task_attempt_loop_holds_no_dispatch_future() {
         "a fan-out iteration's future ({iteration} bytes) holds a dispatch future \
          ({dispatch} bytes)"
     );
+}
+
+/// Each future stays under a fixed ceiling, in bytes, in the test profile: a growth that would
+/// bring a thread's stack closer to its end is a decision a reviewer makes, never a slip. Each
+/// ceiling is the size measured on 11 December 2026 (module doc), rounded up to the next KiB,
+/// plus 2 KiB for the targets the measurement did not run on (`x86_64` Linux lays some futures
+/// out differently). A ceiling moves only with the measurement that justifies it, written here.
+#[test]
+fn each_future_stays_under_its_ceiling() {
+    const DISPATCH: usize = 17 * 1024; // 15200 measured
+    const ATTEMPT_LOOP: usize = 4 * 1024; // 1400 measured
+    const ITERATION: usize = 6 * 1024; // 3144 measured
+    const RUN: usize = 7 * 1024; // 5104 measured
+    let [dispatch, attempt_loop, iteration] = sizes();
+    let run = run_size();
+    for (name, size, ceiling) in [
+        ("dispatch", dispatch, DISPATCH),
+        ("attempt loop", attempt_loop, ATTEMPT_LOOP),
+        ("fan-out iteration", iteration, ITERATION),
+        ("run", run, RUN),
+    ] {
+        assert!(
+            size <= ceiling,
+            "the {name} future is {size} bytes, over its ceiling of {ceiling}"
+        );
+    }
 }

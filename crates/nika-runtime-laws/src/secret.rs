@@ -711,7 +711,10 @@ mod tests {
 
     #[test]
     fn short_and_long_secrets_are_masked_in_a_failed_recovery_error() {
-        for secret in ["827351", "a-long-resolved-secret-value"] {
+        for (label, secret) in [
+            ("short", "827351"),
+            ("long", "a-long-resolved-secret-value"),
+        ] {
             let error = serde_json::json!({
                 "code": "NIKA-EXEC-001",
                 "message": format!("exit 1: {secret}"),
@@ -735,7 +738,7 @@ mod tests {
             let events = scrubbed(secret, event);
             let field = crate::resume_fields::fields::RECOVERED_FROM;
             let kept: Value = serde_json::from_str(field_text(&events[0], field)).expect("JSON");
-            assert_eq!(kept["message"], "exit 1: ***", "{secret}");
+            assert_eq!(kept["message"], "exit 1: ***", "a {label} secret");
             assert_eq!(
                 kept["code"], "NIKA-EXEC-001",
                 "a code the secret is not in stays"
@@ -743,7 +746,7 @@ mod tests {
             assert_eq!(kept["transient"], false);
             let core = field_text(&events[0], crate::resume_fields::fields::DEF_HASH_CORE);
             if secret.len() < WIDE_SCRUB_MIN {
-                assert_eq!(core, hash, "a short needle never rewrites a hash");
+                assert_eq!(core, hash, "a {label} needle never rewrites a hash");
             }
         }
     }

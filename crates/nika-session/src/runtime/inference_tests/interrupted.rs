@@ -104,6 +104,22 @@ impl Drop for HeldPeer {
 }
 
 /// Headers and the declared body; `false` for a probe that sent nothing.
+/// The stack of a test thread that drives a whole turn or reasoning: 8 MiB, the size of a process's
+/// main thread on Linux and macOS. A plain spawned thread gets 2 MiB, which a turn's preparation
+/// (compile, then check) comes close to in a debug build; how deep a turn may go is judged by the
+/// runtime's future-size guard, never by where this thread happens to overflow.
+const TURN_STACK: usize = 8 << 20;
+
+/// Runs `turn` on a thread holding [`TURN_STACK`].
+fn turn_thread<T: Send + 'static>(
+    turn: impl FnOnce() -> T + Send + 'static,
+) -> std::thread::JoinHandle<T> {
+    std::thread::Builder::new()
+        .stack_size(TURN_STACK)
+        .spawn(turn)
+        .expect("a thread for the turn")
+}
+
 fn read_request(stream: &mut TcpStream) -> bool {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let mut data = Vec::new();
@@ -219,7 +235,7 @@ fn a_request_in_flight_is_recorded_before_transport_and_its_restart_replays_noth
     asked_cost(&first.turn("hello"));
     assert_eq!(peer.requests(), 0, "nothing before the one-time yes");
     let url = peer.url.clone();
-    let worker = std::thread::spawn(move || {
+    let worker = turn_thread(move || {
         let _transport = test_transport::install(&url);
         let out = first.turn("yes");
         (first, out)
@@ -383,7 +399,7 @@ fn a_catalog_request_is_recorded_before_transport_and_settles_either_way() {
             "nothing is written before a dispatch"
         );
         let url = peer.url.clone();
-        let worker = std::thread::spawn(move || {
+        let worker = turn_thread(move || {
             let _transport = test_transport::install(&url);
             let reply = s.reason_with_money("hello", false).map(|r| r.text);
             (s, reply)
@@ -430,7 +446,7 @@ fn a_no_budget_request_in_flight_is_recorded_and_its_restart_keeps_the_model() {
     let mut first = open(dir.path());
     first.enable_history(home.path()).unwrap();
     let url = peer.url.clone();
-    let worker = std::thread::spawn(move || {
+    let worker = turn_thread(move || {
         let _transport = test_transport::install(&url);
         let out = first.turn("hello");
         (first, out)

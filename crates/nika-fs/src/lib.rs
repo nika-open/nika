@@ -319,11 +319,48 @@ fn read_final_nofollow(path: &Path) -> Result<(Bytes, Option<(u64, u64)>), FsErr
     Ok((Bytes::from(contents), identity))
 }
 
+/// `folder`, held by a descriptor: its deepest existing ancestor is walked from the root refusing
+/// a link at every component ([`OwnedDir::open`]), then each missing folder below it is made and
+/// opened through the held descriptor ([`OwnedDir::create_below`], owner-only). A folder swapped
+/// for a link is refused before anything is made where the link leads.
+///
+/// # Errors
+/// A component is a link or not a folder, a name is not UTF-8, or a folder cannot be made.
+fn held_folder(folder: &Path) -> std::io::Result<OwnedDir> {
+    let mut existing = folder;
+    let mut missing = Vec::new();
+    // A look at names only: nothing is opened or followed here.
+    while std::fs::symlink_metadata(existing).is_err() {
+        let (Some(parent), Some(name)) = (existing.parent(), existing.file_name()) else {
+            break;
+        };
+        missing.push(name.to_str().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "a folder name is not UTF-8",
+            )
+        })?);
+        existing = parent;
+    }
+    let existing = if existing.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        existing
+    };
+    let held = OwnedDir::open(existing)?;
+    if missing.is_empty() {
+        return Ok(held);
+    }
+    missing.reverse();
+    held.create_below(&missing)
+}
+
 impl FsWriteDyn for TokioFs {
-    /// A write held to its folder: a missing folder is made as [`Self::write`] makes a missing
-    /// parent, then [`OwnedDir::open`] walks `folder` refusing a link at every component, and
-    /// the entry is replaced through the held descriptor ([`OwnedDir::write_atomic_bytes`]), or
-    /// created only where absent ([`OwnedDir::write_once_bytes`]).
+    /// A write held to its folder: its deepest existing ancestor is walked refusing a link at
+    /// every component and each missing folder is made through the held descriptor, owner-only;
+    /// then the entry is replaced through the folder's descriptor
+    /// ([`OwnedDir::write_atomic_bytes`]), or created only where absent
+    /// ([`OwnedDir::write_once_bytes`]).
     async fn write_in_folder(
         &self,
         folder: &Path,
@@ -333,9 +370,7 @@ impl FsWriteDyn for TokioFs {
     ) -> Result<(), FsError> {
         let (folder, name, contents) = (folder.to_path_buf(), name.to_owned(), contents.to_vec());
         tokio::task::spawn_blocking(move || {
-            let made = std::fs::create_dir_all(&folder);
-            made.map_err(|e| FsError::from_io(&e, &folder))?;
-            let dir = OwnedDir::open(&folder).map_err(|e| FsError::from_io(&e, &folder))?;
+            let dir = held_folder(&folder).map_err(|e| FsError::from_io(&e, &folder))?;
             let written = if exclusive {
                 dir.write_once_bytes(&name, &contents)
             } else {

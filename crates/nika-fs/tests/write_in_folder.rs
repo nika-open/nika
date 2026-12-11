@@ -100,3 +100,37 @@ async fn a_folder_reached_through_a_link_is_refused_and_nothing_lands_where_it_l
         );
     }
 }
+
+#[tokio::test]
+async fn a_missing_folder_behind_a_swapped_link_is_never_made_where_the_link_leads() {
+    // `.nika/state` swapped for a link to a folder that holds no `me`: the walk refuses the link
+    // before any folder is made, so the link's target stays empty.
+    let dir = scratch();
+    let root = canonical(&dir);
+    let elsewhere = root.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::create_dir_all(root.join("project/.nika")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, root.join("project/.nika/state")).unwrap();
+    let folder = root.join("project/.nika/state/me");
+    let refused = TokioFs
+        .write_in_folder(&folder, "out.json", b"x", false)
+        .await;
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(
+        std::fs::read_dir(&elsewhere).unwrap().count(),
+        0,
+        "nothing made at the target"
+    );
+}
+
+#[tokio::test]
+async fn missing_folders_are_made_through_the_held_ancestor() {
+    let dir = scratch();
+    let root = canonical(&dir);
+    let folder = root.join("project/.nika/state/me");
+    TokioFs
+        .write_in_folder(&folder, "out.json", b"x", false)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(folder.join("out.json")).unwrap(), b"x");
+}

@@ -128,6 +128,7 @@ api.deals.investors	api	proven	fundable	deals.investors	d-p-r+s-w-	priced	Apache
 api.decision-makers.reveal	api	proven	contactout	decision_makers.reveal	d-p-r+s-w-	priced	Apache-2.0	Find company decision makers and reveal contacts
 api.deep.status	api	proven	valyu	deep.status	d-p-r+s-w-	free	Apache-2.0	Check a deep research task
 api.deepcrawl.status	api	proven	search1api	deepcrawl.status	d-p-r+s-w-	free	Apache-2.0	Check a site crawl
+api.deny-rules.delete	api	proven	openmart	deny_rules.delete	d+p-r+s+w+	free	Apache-2.0	Delete deny rules
 api.documentation.search	api	proven	sumble	documentation.search	d-p-r+s-w-	free	Apache-2.0	Search Sumble's product documentation
 api.domain.ad-history	api	proven	spyfu	ad.history	d-p-r+s-w-	priced	Apache-2.0	Google Ads history by domain
 api.domain.disposable	api	proven	tomba	domain.disposable	d-p-r+s-w-	free	Apache-2.0	Check email domain status
@@ -178,7 +179,6 @@ api.financials.cash-flow-statements	api	probed	financial-datasets	cash.flow_stat
 api.financials.income-statements	api	probed	financial-datasets	income.statements	d-p-r+s-w-	priced	Apache-2.0	US company income statements
 api.find.author	api	probed	tomba	find.author	d-p-r+s+w-	priced	Apache-2.0	Find an article author's email from its URL
 api.find.get	api	probed	enrow	find.get	d-p-r+s+w-	free	Apache-2.0	Get an email search result
-api.find.personal	api	probed	unknown	find.personal	d?p?r+s+w+	priced	Apache-2.0	people.email.find.personal — routed: best of 7 providers, own keys first
 api.finnhub.quote	api	probed	finnhub	finnhub.quote	d-p-r+s-w-	free	Apache-2.0	Real time stock quote by ticker
 api.gemini.scrape	api	probed	unknown	gemini.scrape	d?p?r+s+w?	priced	Apache-2.0	ai-search.gemini.scrape — routed: best of 2 providers, own keys first
 api.geo.regions	api	probed	companyenrich	geo.regions	d-p-r+s-w-	free	Apache-2.0	List world regions (free)
@@ -196,7 +196,6 @@ api.group.search	api	probed	harvestapi	group.search	d-p-r+s-w-	priced	Apache-2.0
 api.hashtag.detail	api	probed	tikhub	hashtag.detail	d-p-r+s-w-	priced	Apache-2.0	TikTok hashtag details by tag name
 api.hashtag.posts	api	probed	unknown	hashtag.posts	d?p?r+s+w+	priced	Apache-2.0	instagram.hashtag.posts — routed: best of 4 providers, own keys first
 api.hashtag.videos	api	probed	tikhub	hashtag.videos	d-p-r+s+w-	priced	Apache-2.0	TikTok hashtag videos by challenge id
-api.identity.resolve	api	probed	unknown	identity.resolve	d?p?r+s+w+	priced	Apache-2.0	people.identity.resolve — routed: best of 4 providers, own keys first
 api.iex.latest	api	probed	tiingo	iex.latest	d-p-r+s-w-	free	Apache-2.0	Latest stock quote by ticker from the IEX feed
 api.income-statements.segments	api	probed	financial-datasets	income_statements.segments	d-p-r+s-w-	priced	Apache-2.0	US company income statement segments
 api.industries.autocomplete	api	probed	forager	industries.autocomplete	d-p-r+s-w-	free	Apache-2.0	Look up industry IDs by name
@@ -259,6 +258,7 @@ api.meta-ads.insights	api	probed	meta-ads	meta_ads.insights	d-p-r+s-w-	free	Apac
 api.metrics.basic	api	probed	finnhub	metrics.basic	d-p-r+s-w-	free	Apache-2.0	Stock fundamentals by ticker
 api.models.list	api	probed	openrouter	models.list	d-p-r+s-w-	free	Apache-2.0	List current video generation models
 api.monitor.activity	api	probed	scrapegraphai	monitor.activity	d-p-r+s-w-	free	Apache-2.0	Read page monitor activity
+api.monitor.delete	api	probed	scrapegraphai	monitor.delete	d+p-r+s+w+	free	Apache-2.0	Delete a page monitor
 api.monitor.get	api	probed	scrapegraphai	monitor.get	d-p-r+s-w-	free	Apache-2.0	Get one page monitor
 api.news.detail	api	probed	predictleads	news.detail	d-p-r+s-w-	priced	Apache-2.0	Get a news event by ID
 api.note.detail	api	probed	just-one-api	note.detail	d-p-r+s-w-	priced	Apache-2.0	Xiaohongshu note details by note id or URL
@@ -299,6 +299,7 @@ api.polygon.prev-close	api	probed	polygon-io	prev.close	d-p-r+s-w-	unpriced	Apac
 api.positions.autocomplete	api	probed	companyenrich	positions.autocomplete	d-p-r+s-w-	free	Apache-2.0	Autocomplete job titles (free)
 api.post.comment-replies	api	probed	harvestapi	comment.replies	d-p-r+s+w-	priced	Apache-2.0	Get replies to a LinkedIn comment
 api.post.comments	api	probed	unknown	post.comments	d?p?r+s+w+	priced	Apache-2.0	instagram.post.comments — routed: best of 4 providers, own keys first
+api.post.delete	api	probed	postiz	post.delete	d+p-r+s+w+	free	Apache-2.0	Delete a Postiz post by id
 api.post.detail	api	probed	unknown	post.detail	d?p?r+s+w+	priced	Apache-2.0	instagram.post.detail — routed: best of 6 providers, own keys first
 api.post.get	api	probed	harvestapi	post.get	d-p-r+s+w-	priced	Apache-2.0	Get a LinkedIn post
 api.post.insights	api	probed	postiz	post.insights	d-p-r+s+w-	free	Apache-2.0	Postiz post analytics by post id
@@ -378,6 +379,57 @@ api.technologies.search	api	probed	findymail	technologies.search	d-p-r+s-w-	free
 api.technologies.users	api	probed	predictleads	technologies.users	d-p-r+s-w-	priced	Apache-2.0	Companies using a given technology
 api.thread.replies	api	probed	slack	thread.replies	d-p-r+s-w-	free	Apache-2.0	Read the replies in a Slack message thread
 api.ticker.details	api	probed	polygon-io	ticker.details	d-p-r+s-w-	unpriced	Apache-2.0	Company details by stock ticker
+api.tikhub.api-v1-bilibili-app-fetch-bangumi-tab	api	probed	tikhub	api.app.fetch_bangumi_tab	d-p-r+s-w-	priced	MIT	Fetch app api
+api.tikhub.api-v1-bilibili-app-fetch-cinema-tab	api	probed	tikhub	api.app.fetch_cinema_tab	d-p-r+s-w-	priced	MIT	Fetch app api
+api.tikhub.api-v1-bilibili-app-fetch-home-feed	api	probed	tikhub	api.app.fetch_home_feed	d-p-r+s-w-	priced	MIT	Fetch app api
+api.tikhub.api-v1-bilibili-app-fetch-one-video	api	probed	tikhub	api.app.fetch_one_video	d-p-r+s-w-	priced	MIT	Fetch app api
+api.tikhub.api-v1-bilibili-app-fetch-popular-feed	api	probed	tikhub	api.app.fetch_popular_feed	d-p-r+s-w-	priced	MIT	Fetch app api
+api.tikhub.api-v1-bilibili-app-fetch-reply-detail	api	probed	tikhub	api.app.fetch_reply_detail	d-p-r+s+w-	priced	MIT	Fetch app api
+api.tikhub.api-v1-bilibili-app-fetch-search-all	api	probed	tikhub	api.app.fetch_search_all	d-p-r+s-w-	priced	MIT	Fetch app api
+api.tikhub.api-v1-bilibili-app-fetch-search-by-type	api	probed	tikhub	api.app.fetch_search_by_type	d-p-r+s-w-	priced	MIT	Fetch app api
+api.tikhub.api-v1-bilibili-app-fetch-user-info	api	probed	tikhub	api.app.fetch_user_info	d-p-r+s-w-	priced	MIT	Fetch app api
+api.tikhub.api-v1-bilibili-app-fetch-user-videos	api	probed	tikhub	api.app.fetch_user_videos	d-p-r+s-w-	priced	MIT	Fetch app api
+api.tikhub.api-v1-bilibili-app-fetch-video-comments	api	probed	tikhub	api.app.fetch_video_comments	d-p-r+s-w-	priced	MIT	Fetch app api
+api.tikhub.api-v1-bilibili-web-bv-to-aid	api	probed	tikhub	api.web.bv_to_aid	d-p-r+s-w-	priced	MIT	Bv web api
+api.tikhub.api-v1-bilibili-web-fetch-all-live-areas	api	probed	tikhub	api.web.fetch_all_live_areas	d-p-r+s-w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-collect-folders	api	probed	tikhub	api.web.fetch_collect_folders	d-p-r+s-w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-com-popular	api	probed	tikhub	api.web.fetch_com_popular	d-p-r+s-w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-comment-reply	api	probed	tikhub	api.web.fetch_comment_reply	d-p-r+s+w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-dynamic-comments	api	probed	tikhub	api.web.fetch_dynamic_comments	d-p-r+s-w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-dynamic-detail	api	probed	tikhub	api.web.fetch_dynamic_detail	d-p-r+s-w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-dynamic-detail-v2	api	probed	tikhub	api.web.fetch_dynamic_detail_v2	d-p-r+s-w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-general-search	api	probed	tikhub	api.web.fetch_general_search	d-p-r+s-w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-get-user-id	api	probed	tikhub	api.web.fetch_get_user_id	d-p-r+s-w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-hot-search	api	probed	tikhub	api.web.fetch_hot_search	d-p-r+s-w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-live-room-detail	api	probed	tikhub	api.web.fetch_live_room_detail	d-p-r+s-w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-live-streamers	api	probed	tikhub	api.web.fetch_live_streamers	d-p-r+s-w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-live-videos	api	probed	tikhub	api.web.fetch_live_videos	d-p-r+s-w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-one-video	api	probed	tikhub	api.web.fetch_one_video	d-p-r+s-w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-one-video-v2	api	probed	tikhub	api.web.fetch_one_video_v2	d-p-r+s-w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-one-video-v3	api	probed	tikhub	api.web.fetch_one_video_v3	d-p-r+s-w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-user-collection-videos	api	probed	tikhub	api.web.fetch_user_collection_videos	d-p-r+s-w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-user-dynamic	api	probed	tikhub	api.web.fetch_user_dynamic	d-p-r+s-w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-user-post-videos	api	probed	tikhub	api.web.fetch_user_post_videos	d-p-r+s+w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-user-post-videos-v2	api	probed	tikhub	api.web.fetch_user_post_videos_v2	d-p-r+s+w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-user-profile	api	probed	tikhub	api.web.fetch_user_profile	d-p-r+s-w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-user-relation-stat	api	probed	tikhub	api.web.fetch_user_relation_stat	d-p-r+s-w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-user-up-stat	api	probed	tikhub	api.web.fetch_user_up_stat	d-p-r+s-w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-video-comments	api	probed	tikhub	api.web.fetch_video_comments	d-p-r+s-w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-video-danmaku	api	probed	tikhub	api.web.fetch_video_danmaku	d-p-r+s-w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-video-detail	api	probed	tikhub	api.web.fetch_video_detail	d-p-r+s-w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-video-parts	api	probed	tikhub	api.web.fetch_video_parts	d-p-r+s-w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-video-play-info	api	probed	tikhub	api.web.fetch_video_play_info	d-p-r+s-w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-video-playurl	api	probed	tikhub	api.web.fetch_video_playurl	d-p-r+s-w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-video-subtitle	api	probed	tikhub	api.web.fetch_video_subtitle	d-p-r+s-w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-bilibili-web-fetch-vip-video-playurl	api	probed	tikhub	api.web.fetch_vip_video_playurl	d-p-r+s-w-	priced	MIT	Fetch web api
+api.tikhub.api-v1-douyin-app-v3-fetch-hashtag-detail	api	probed	tikhub	api.app.fetch_hashtag_detail	d-p-r+s-w-	priced	MIT	Fetch app api
+api.tikhub.api-v1-douyin-app-v3-fetch-hashtag-video-list	api	probed	tikhub	api.app.fetch_hashtag_video_list	d-p-r+s-w-	priced	MIT	Fetch app api
+api.tikhub.api-v1-douyin-app-v3-fetch-music-video-list	api	probed	tikhub	api.app.fetch_music_video_list	d-p-r+s-w-	priced	MIT	Fetch app api
+api.tikhub.api-v1-douyin-app-v3-fetch-video-mix-detail	api	probed	tikhub	api.app.fetch_video_mix_detail	d-p-r+s-w-	priced	MIT	Fetch app api
+api.tikhub.api-v1-douyin-app-v3-fetch-video-mix-post-list	api	probed	tikhub	api.app.fetch_video_mix_post_list	d-p-r+s+w-	priced	MIT	Fetch app api
+api.tikhub.api-v1-douyin-billboard-fetch-hot-account-fans-interest-topic-list	api	probed	tikhub	api.billboard.fetch_hot_account_fans_interest_topic_list	d-p-r+s-w-	priced	MIT	Fetch billboard api
+api.tikhub.api-v1-douyin-billboard-fetch-hot-account-search-list	api	probed	tikhub	api.billboard.fetch_hot_account_search_list	d-p-r+s-w-	priced	MIT	Fetch billboard api
+api.tikhub.api-v1-douyin-billboard-fetch-hot-category-list	api	probed	tikhub	api.billboard.fetch_hot_category_list	d-p-r+s-w-	priced	MIT	Fetch billboard api
 api.tiktok-ads.accounts	api	probed	tiktok-ads	tiktok_ads.accounts	d-p-r+s-w-	free	Apache-2.0	TikTok ad accounts this connection manages
 api.tiktok-ads.adgroups	api	probed	tiktok-ads	tiktok_ads.adgroups	d-p-r+s-w-	free	Apache-2.0	Ad groups in your TikTok ad account
 api.tiktok-ads.ads	api	probed	tiktok-ads	tiktok_ads.ads	d-p-r+s-w-	free	Apache-2.0	Ads in your TikTok ad account, with creatives
@@ -403,9 +455,11 @@ api.verify.waterfall	api	probed	bounceban	verify.waterfall	d-p-r+s+w-	priced	Apa
 api.video.comments	api	probed	unknown	video.comments	d?p?r+s+w+	priced	Apache-2.0	douyin.video.comments — routed: best of 3 providers, own keys first
 api.video.detail	api	probed	unknown	video.detail	d?p?r+s+w?	priced	Apache-2.0	douyin.video.detail — routed: best of 8 providers, own keys first
 api.videos.uploads	api	probed	youtube	videos.uploads	d-p-r+s-w-	free	Apache-2.0	List a channel's videos via its uploads playlist id
+api.voices.delete	api	probed	fish-audio	voices.delete	d+p-r+s+w+	free	Apache-2.0	Fish Audio: delete private voice
 api.voices.discover	api	probed	fish-audio	voices.discover	d-p-r+s-w-	free	Apache-2.0	Fish Audio: discover public voices
 api.voices.list	api	probed	fish-audio	voices.list	d-p-r+s-w-	free	Apache-2.0	Fish Audio: list managed voices
 api.watch.changes	api	probed	crawl4ai	watch.changes	d-p-r+s-w-	free	Apache-2.0	Read your watched changes
+api.watch.delete	api	probed	crawl4ai	watch.delete	d+p-r+s+w+	free	Apache-2.0	Stop watching a page
 api.watch.events	api	probed	crawl4ai	watch.events	d-p-r+s-w-	free	Apache-2.0	A page monitor's timeline
 api.watch.get	api	probed	crawl4ai	watch.get	d-p-r+s-w-	free	Apache-2.0	One page monitor
 api.watch.list	api	probed	crawl4ai	watch.list	d-p-r+s-w-	free	Apache-2.0	Your team's page monitors
@@ -414,6 +468,7 @@ api.web.crawl	api	probed	unknown	web.crawl	d?p?r+s+w+	priced	Apache-2.0	web.craw
 api.web.extract	api	probed	unknown	web.extract	d?p?r+s+w+	priced	Apache-2.0	web.extract — routed: best of 15 providers, own keys first
 api.web.map	api	probed	unknown	web.map	d?p?r+s+w+	priced	Apache-2.0	web.map — routed: best of 7 providers, own keys first
 api.web.search	api	probed	unknown	web.search	d?p?r+s+w?	priced	Apache-2.0	web.search — routed: best of 19 providers, own keys first
+api.webhook.delete	api	probed	dropcontact	webhook.delete	d+p-r+s+w+	free	Apache-2.0	Delete your default webhook URL
 api.work-email.available	api	probed	contactout	work_email.available	d-p-r+s+w-	free	Apache-2.0	Check work email availability
 api.x.1688-get-item-detail-v1	api	probed	just-one-api	1688.get_item_detail_v1	d-p-r+s-w-	priced	Apache-2.0	1688 product details by item id
 api.x.1688-search-item-list-v1	api	probed	just-one-api	1688.search_item_list_v1	d-p-r+s-w-	priced	Apache-2.0	Search 1688 wholesale products by keyword
@@ -451,22 +506,30 @@ api.x.amazon-get-product-top-reviews-v1	api	probed	just-one-api	amazon.get_produ
 api.x.amazon-product	api	probed	serpapi	amazon.product	d-p-r+s-w-	priced	Apache-2.0	Amazon product page by ASIN
 api.x.amazon-search	api	probed	serpapi	amazon.search	d-p-r+s-w-	priced	Apache-2.0	Amazon product search by keyword
 api.x.amazon-search-products-v1	api	probed	just-one-api	amazon.search_products_v1	d-p-r+s-w-	priced	Apache-2.0	Search Amazon products by keyword or ASIN
+api.x.analyticsadmin-accounts-delete	api	probed	google-analytics	analyticsadmin.accounts_delete	d+p-r+s+w+	free	Apache-2.0	Soft delete a GA4 account by account id
 api.x.analyticsadmin-accounts-get	api	probed	google-analytics	analyticsadmin.accounts_get	d-p-r+s-w-	free	Apache-2.0	GA4 account details by account id
 api.x.analyticsadmin-accounts-getdatasharingsettings	api	probed	google-analytics	analyticsadmin.accounts_getdatasharingsettings	d-p-r+s-w-	free	Apache-2.0	GA4 account data sharing settings by account id
+api.x.analyticsadmin-properties-conversionevents-delete	api	probed	google-analytics	analyticsadmin.properties_conversionevents_delete	d+p-r+s+w+	free	Apache-2.0	Delete a GA4 conversion event (deprecated)
 api.x.analyticsadmin-properties-conversionevents-get	api	probed	google-analytics	analyticsadmin.properties_conversionevents_get	d-p-r+s-w-	free	Apache-2.0	GA4 conversion event details (deprecated)
 api.x.analyticsadmin-properties-conversionevents-list	api	probed	google-analytics	analyticsadmin.properties_conversionevents_list	d-p-r+s-w-	free	Apache-2.0	List GA4 conversion events (deprecated)
 api.x.analyticsadmin-properties-customdimensions-get	api	probed	google-analytics	analyticsadmin.properties_customdimensions_get	d-p-r+s-w-	free	Apache-2.0	GA4 custom dimension details by dimension id
 api.x.analyticsadmin-properties-customdimensions-list	api	probed	google-analytics	analyticsadmin.properties_customdimensions_list	d-p-r+s-w-	free	Apache-2.0	List custom dimensions on your GA4 property
 api.x.analyticsadmin-properties-custommetrics-get	api	probed	google-analytics	analyticsadmin.properties_custommetrics_get	d-p-r+s-w-	free	Apache-2.0	GA4 custom metric details by metric id
 api.x.analyticsadmin-properties-custommetrics-list	api	probed	google-analytics	analyticsadmin.properties_custommetrics_list	d-p-r+s-w-	free	Apache-2.0	List custom metrics on your GA4 property
+api.x.analyticsadmin-properties-datastreams-delete	api	probed	google-analytics	analyticsadmin.properties_datastreams_delete	d+p-r+s+w+	free	Apache-2.0	Delete a data stream from your GA4 property
 api.x.analyticsadmin-properties-datastreams-get	api	probed	google-analytics	analyticsadmin.properties_datastreams_get	d-p-r+s-w-	free	Apache-2.0	GA4 data stream details by stream id
 api.x.analyticsadmin-properties-datastreams-list	api	probed	google-analytics	analyticsadmin.properties_datastreams_list	d-p-r+s-w-	free	Apache-2.0	List data streams on your GA4 property
+api.x.analyticsadmin-properties-datastreams-measurementprotocolsecrets-delete	api	probed	google-analytics	analyticsadmin.properties_datastreams_measurementprotocolsecrets_delete	d+p-r+s+w+	free	Apache-2.0	Delete a Measurement Protocol secret from a GA4 stream
 api.x.analyticsadmin-properties-datastreams-measurementprotocolsecrets-get	api	probed	google-analytics	analyticsadmin.properties_datastreams_measurementprotocolsecrets_get	d-p-r+s-w-	free	Apache-2.0	GA4 Measurement Protocol secret by secret id
 api.x.analyticsadmin-properties-datastreams-measurementprotocolsecrets-list	api	probed	google-analytics	analyticsadmin.properties_datastreams_measurementprotocolsecrets_list	d-p-r+s-w-	free	Apache-2.0	List Measurement Protocol secrets on a GA4 stream
+api.x.analyticsadmin-properties-delete	api	probed	google-analytics	analyticsadmin.properties_delete	d+p-r+s+w+	free	Apache-2.0	Soft delete a GA4 property by property id
+api.x.analyticsadmin-properties-firebaselinks-delete	api	probed	google-analytics	analyticsadmin.properties_firebaselinks_delete	d+p-r+s+w+	free	Apache-2.0	Delete a Firebase link from your GA4 property
 api.x.analyticsadmin-properties-firebaselinks-list	api	probed	google-analytics	analyticsadmin.properties_firebaselinks_list	d-p-r+s-w-	free	Apache-2.0	List Firebase links on your GA4 property
 api.x.analyticsadmin-properties-get	api	probed	google-analytics	analyticsadmin.properties_get	d-p-r+s-w-	free	Apache-2.0	GA4 property details by property id
 api.x.analyticsadmin-properties-getdataretentionsettings	api	probed	google-analytics	analyticsadmin.properties_getdataretentionsettings	d-p-r+s-w-	free	Apache-2.0	GA4 property data retention settings
+api.x.analyticsadmin-properties-googleadslinks-delete	api	probed	google-analytics	analyticsadmin.properties_googleadslinks_delete	d+p-r+s+w+	free	Apache-2.0	Delete a Google Ads link from your GA4 property
 api.x.analyticsadmin-properties-googleadslinks-list	api	probed	google-analytics	analyticsadmin.properties_googleadslinks_list	d-p-r+s-w-	free	Apache-2.0	List Google Ads links on your GA4 property
+api.x.analyticsadmin-properties-keyevents-delete	api	probed	google-analytics	analyticsadmin.properties_keyevents_delete	d+p-r+s+w+	free	Apache-2.0	Delete a key event from your GA4 property
 api.x.analyticsadmin-properties-keyevents-get	api	probed	google-analytics	analyticsadmin.properties_keyevents_get	d-p-r+s-w-	free	Apache-2.0	GA4 key event details by key event id
 api.x.analyticsadmin-properties-keyevents-list	api	probed	google-analytics	analyticsadmin.properties_keyevents_list	d-p-r+s-w-	free	Apache-2.0	List key events on your GA4 property
 api.x.analyticsdata-properties-audienceexports-get	api	probed	google-analytics	analyticsdata.properties_audienceexports_get	d-p-r+s-w-	free	Apache-2.0	GA4 audience export metadata by export id
@@ -556,8 +619,10 @@ api.x.business-owned-ad-accounts	api	probed	meta-ads	business.owned_ad_accounts	
 api.x.campaign	api	probed	meta-ads	meta_ads.campaign	d-p-r+s-w-	free	Apache-2.0	One Meta campaign
 api.x.campaign-ads	api	probed	meta-ads	campaign.ads	d-p-r+s-w-	free	Apache-2.0	Ads inside one Meta campaign
 api.x.campaigns-recipients-list	api	probed	hunter	campaigns.recipients_list	d-p-r+s-w-	free	Apache-2.0	List a campaign's recipients
+api.x.campaigns-recipients-remove	api	probed	hunter	campaigns.recipients_remove	d+p-r+s+w+	free	Apache-2.0	Cancel campaign recipients
 api.x.chat-media-download	api	probed	x-twitter	chat.media_download	d-p-r+s+w-	priced	Apache-2.0	Download a chat media file by id
 api.x.combined-find	api	probed	hunter	combined.find	d-p-r+s-w-	priced	Apache-2.0	Enrich a person and their company by email
+api.x.comment-delete	api	probed	instagram	comment.delete	d+p-r+s+w+	free	Apache-2.0	Delete a comment on your Instagram media
 api.x.companies-prospecting-filters	api	probed	lusha	companies.prospecting_filters	d-p-r+s-w-	free	Apache-2.0	List company filter values
 api.x.company-services	api	probed	quickenrich	company.services	d-p-r+s-w-	free	Apache-2.0	List company services
 api.x.company-signal-filter-values	api	probed	lusha	company.signal_filter_values	d-p-r+s-w-	free	Apache-2.0	List accepted values for one company signal filter
@@ -567,9 +632,26 @@ api.x.contact-signal-types	api	probed	lusha	contact.signal_types	d-p-r+s-w-	free
 api.x.contacts-prospecting-filters	api	probed	lusha	contacts.prospecting_filters	d-p-r+s-w-	free	Apache-2.0	List contact filter values
 api.x.country-codes	api	probed	quickenrich	country.codes	d-p-r+s-w-	free	Apache-2.0	List countries
 api.x.crawl-data	api	probed	diffbot	crawl.data	d-p-r+s-w-	unpriced	Apache-2.0	Download a crawl job's results as JSON or CSV
+api.x.custom-attributes-delete	api	probed	hunter	custom.attributes_delete	d+p-r+s+w+	free	Apache-2.0	Delete a custom lead attribute
 api.x.dataforseo-labs-google-available-history	api	probed	dataforseo	dataforseo.labs_google_available_history	d-p-r+s-w-	free	Apache-2.0	Available dates for domain metrics history
+api.x.delete-account-activity-subscription	api	probed	x-twitter	delete.account_activity_subscription	d+p+r+s+w+	priced	Apache-2.0	Remove a user's Account Activity subscription
+api.x.delete-activity-subscription	api	probed	x-twitter	delete.activity_subscription	d+p+r+s+w+	priced	Apache-2.0	Delete an activity subscription by subscription id
+api.x.delete-activity-subscriptions-by-ids	api	probed	x-twitter	delete.activity_subscriptions_by_ids	d+p+r+s+w+	priced	Apache-2.0	Delete activity subscriptions by subscription ids
+api.x.delete-all-connections	api	probed	x-twitter	delete.all_connections	d+p-r+s+w+	priced	Apache-2.0	Terminate all streaming connections
+api.x.delete-community-notes	api	probed	x-twitter	delete.community_notes	d+p-r+s+w+	priced	Apache-2.0	Delete a Community Note by id
+api.x.delete-connections-by-endpoint	api	probed	x-twitter	delete.connections_by_endpoint	d+p-r+s+w+	priced	Apache-2.0	Terminate streaming connections by endpoint id
+api.x.delete-connections-by-uuids	api	probed	x-twitter	delete.connections_by_uuids	d+p-r+s+w+	priced	Apache-2.0	Terminate streaming connections by uuid
+api.x.delete-direct-messages-events	api	probed	x-twitter	delete.direct_messages_events	d+p-r+s+w+	priced	Apache-2.0	Delete a direct message event by event id
+api.x.delete-lists	api	probed	x-twitter	delete.lists	d+p-r+s+w+	priced	Apache-2.0	Delete a List by list id
+api.x.delete-media-subtitles	api	probed	x-twitter	delete.media_subtitles	d+p-r+s+w+	priced	Apache-2.0	Delete subtitles from uploaded media
+api.x.delete-posts	api	probed	x-twitter	delete.posts	d+p-r+s+w+	priced	Apache-2.0	Delete a tweet by post id
+api.x.delete-scheduled-broadcast	api	probed	x-twitter	delete.scheduled_broadcast	d+p-r+s+w+	priced	Apache-2.0	Delete a scheduled broadcast by id
+api.x.delete-users-bookmark	api	probed	x-twitter	delete.users_bookmark	d+p-r+s+w+	priced	Apache-2.0	Remove a bookmark by post id
+api.x.delete-webhooks	api	probed	x-twitter	delete.webhooks	d+p-r+s+w+	priced	Apache-2.0	Delete a webhook by webhook id
+api.x.delete-webhooks-stream-link	api	probed	x-twitter	delete.webhooks_stream_link	d+p-r+s+w+	priced	Apache-2.0	Delete a filtered stream webhook link by webhook id
 api.x.dewu-search-item-list-v1	api	probed	just-one-api	dewu.search_item_list_v1	d-p-r+s-w-	unpriced	Apache-2.0	Search Dewu (Poizon) products by keyword
 api.x.discover-people	api	probed	hunter	discover.people	d-p-r+s-w-	free	Apache-2.0	Discover companies with their email counts
+api.x.discover-views-delete	api	probed	hunter	discover.views_delete	d+p-r+s+w+	free	Apache-2.0	Delete a saved Discover search
 api.x.discover-views-get	api	probed	hunter	discover.views_get	d-p-r+s-w-	free	Apache-2.0	Get a saved Discover search
 api.x.dm-conversations-media-download	api	probed	x-twitter	dm.conversations_media_download	d-p-r+s-w-	priced	Apache-2.0	Download media from a direct message
 api.x.domain-analytics-technologies-technologies	api	probed	dataforseo	domain.analytics_technologies_technologies	d-p-r+s-w-	free	Apache-2.0	Website technology list
@@ -1043,7 +1125,9 @@ api.x.kuaishou-web-fetch-user-collect	api	probed	tikhub	kuaishou.web_fetch_user_
 api.x.kuaishou-web-fetch-user-info	api	probed	tikhub	kuaishou.web_fetch_user_info	d-p-r+s-w-	priced	Apache-2.0	Kuaishou user profile by user id
 api.x.kuaishou-web-fetch-user-live-replay	api	probed	tikhub	kuaishou.web_fetch_user_live_replay	d-p-r+s-w-	priced	Apache-2.0	Kuaishou user's live replays by user id
 api.x.kuaishou-web-generate-share-short-url	api	probed	tikhub	kuaishou.web_generate_share_short_url	d-p-r+s+w-	priced	Apache-2.0	Kuaishou short share URL from video id
+api.x.leads-delete	api	probed	hunter	leads.delete	d+p-r+s+w+	free	Apache-2.0	Delete a saved lead
 api.x.leads-get	api	probed	hunter	leads.get	d-p-r+s-w-	free	Apache-2.0	Get a saved lead
+api.x.leads-lists-delete	api	probed	hunter	leads.lists_delete	d+p-r+s+w+	free	Apache-2.0	Delete a lead list
 api.x.leads-lists-get	api	probed	hunter	leads.lists_get	d-p-r+s-w-	free	Apache-2.0	Get a lead list
 api.x.lemon8-app-fetch-discover-banners	api	probed	tikhub	lemon8.app_fetch_discover_banners	d-p-r+s-w-	priced	Apache-2.0	Lemon8 discover tab banners
 api.x.lemon8-app-fetch-discover-tab	api	probed	tikhub	lemon8.app_fetch_discover_tab	d-p-r+s-w-	priced	Apache-2.0	Lemon8 discover tab feed
@@ -1116,6 +1200,7 @@ api.x.pipixia-app-fetch-user-info	api	probed	tikhub	pipixia.app_fetch_user_info	
 api.x.pipixia-app-fetch-user-post-list	api	probed	tikhub	pipixia.app_fetch_user_post_list	d-p-r+s+w-	priced	Apache-2.0	Pipixia user's posts by user id
 api.x.post	api	probed	facebook-pages	facebook.post	d-p-r+s+w-	free	Apache-2.0	One Facebook Page post
 api.x.post-comments	api	probed	facebook-pages	post.comments	d-p-r+s+w-	free	Apache-2.0	Comments on a Facebook Page post
+api.x.post-delete	api	probed	facebook-pages	post.delete	d+p-r+s+w+	free	Apache-2.0	Delete a post from your Facebook Page
 api.x.post-insights	api	probed	facebook-pages	post.insights	d-p-r+s+w-	free	Apache-2.0	One Facebook post's reach, impressions and clicks
 api.x.post-likes	api	probed	facebook-pages	post.likes	d-p-r+s+w-	free	Apache-2.0	Who liked a Facebook Page post
 api.x.post-reactions	api	probed	facebook-pages	post.reactions	d-p-r+s+w-	free	Apache-2.0	Reactions on a Facebook Page post, by type
@@ -1152,6 +1237,7 @@ api.x.reddit-app-fetch-user-trophies	api	probed	tikhub	reddit.app_fetch_user_tro
 api.x.reddit-get-post-comments-v1	api	probed	just-one-api	reddit.get_post_comments_v1	d-p-r+s+w-	priced	Apache-2.0	Reddit post comments by post id
 api.x.reddit-get-post-detail-v1	api	probed	just-one-api	reddit.get_post_detail_v1	d-p-r+s+w-	priced	Apache-2.0	Reddit post details by post id
 api.x.reddit-search-v1	api	probed	just-one-api	reddit.search_v1	d-p-r+s-w-	priced	Apache-2.0	Search Reddit posts by keyword
+api.x.remove-lists-member-by-user-id	api	probed	x-twitter	remove.lists_member_by_user_id	d+p-r+s+w+	priced	Apache-2.0	Remove a member from a List by user id
 api.x.request-status	api	probed	akta-by-wokelo	request.status	d-p-r+s-w-	free	Apache-2.0	Check an async Akta request by request id
 api.x.revenue-ranges	api	probed	quickenrich	revenue.ranges	d-p-r+s-w-	free	Apache-2.0	List revenue ranges
 api.x.search-communities	api	probed	x-twitter	search.communities	d-p-r+s-w-	priced	Apache-2.0	Search Communities by keyword
@@ -1183,36 +1269,51 @@ api.x.stream-posts-compliance	api	probed	x-twitter	stream.posts_compliance	d-p-r
 api.x.stream-posts-firehose-pt	api	probed	x-twitter	stream.posts_firehose_pt	d-p-r+s-w-	priced	Apache-2.0	Firehose stream of Portuguese tweets
 api.x.stream-posts-sample10	api	probed	x-twitter	stream.posts_sample10	d-p-r+s-w-	priced	Apache-2.0	Stream a 10% sample of tweets
 api.x.stream-users-compliance	api	probed	x-twitter	stream.users_compliance	d-p-r+s-w-	priced	Apache-2.0	Stream Users compliance events
+api.x.tagmanager-accounts-containers-delete	api	probed	google-tag-manager	tagmanager.accounts_containers_delete	d+p-r+s+w+	free	Apache-2.0	Containers delete
 api.x.tagmanager-accounts-containers-destinations-get	api	probed	google-tag-manager	tagmanager.accounts_containers_destinations_get	d-p-r+s-w-	free	Apache-2.0	Destinations get
 api.x.tagmanager-accounts-containers-destinations-list	api	probed	google-tag-manager	tagmanager.accounts_containers_destinations_list	d-p-r+s-w-	free	Apache-2.0	Destinations list
+api.x.tagmanager-accounts-containers-environments-delete	api	probed	google-tag-manager	tagmanager.accounts_containers_environments_delete	d+p-r+s+w+	free	Apache-2.0	Environments delete
 api.x.tagmanager-accounts-containers-environments-get	api	probed	google-tag-manager	tagmanager.accounts_containers_environments_get	d-p-r+s-w-	free	Apache-2.0	Environments get
 api.x.tagmanager-accounts-containers-environments-list	api	probed	google-tag-manager	tagmanager.accounts_containers_environments_list	d-p-r+s-w-	free	Apache-2.0	Environments list
 api.x.tagmanager-accounts-containers-get	api	probed	google-tag-manager	tagmanager.accounts_containers_get	d-p-r+s-w-	free	Apache-2.0	Containers get
 api.x.tagmanager-accounts-containers-snippet	api	probed	google-tag-manager	tagmanager.accounts_containers_snippet	d-p-r+s-w-	free	Apache-2.0	Containers snippet
 api.x.tagmanager-accounts-containers-version-headers-latest	api	probed	google-tag-manager	tagmanager.accounts_containers_version_headers_latest	d-p-r+s-w-	free	Apache-2.0	Version_headers latest
 api.x.tagmanager-accounts-containers-version-headers-list	api	probed	google-tag-manager	tagmanager.accounts_containers_version_headers_list	d-p-r+s-w-	free	Apache-2.0	Version_headers list
+api.x.tagmanager-accounts-containers-versions-delete	api	probed	google-tag-manager	tagmanager.accounts_containers_versions_delete	d+p-r+s+w+	free	Apache-2.0	Versions delete
 api.x.tagmanager-accounts-containers-versions-get	api	probed	google-tag-manager	tagmanager.accounts_containers_versions_get	d-p-r+s-w-	free	Apache-2.0	Versions get
+api.x.tagmanager-accounts-containers-workspaces-built-in-variables-delete	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_built_in_variables_delete	d+p-r+s+w+	free	Apache-2.0	Built_in_variables delete
 api.x.tagmanager-accounts-containers-workspaces-built-in-variables-list	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_built_in_variables_list	d-p-r+s-w-	free	Apache-2.0	Built_in_variables list
+api.x.tagmanager-accounts-containers-workspaces-clients-delete	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_clients_delete	d+p-r+s+w+	free	Apache-2.0	Clients delete
 api.x.tagmanager-accounts-containers-workspaces-clients-get	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_clients_get	d-p-r+s-w-	free	Apache-2.0	Clients get
 api.x.tagmanager-accounts-containers-workspaces-clients-list	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_clients_list	d-p-r+s-w-	free	Apache-2.0	Clients list
+api.x.tagmanager-accounts-containers-workspaces-delete	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_delete	d+p-r+s+w+	free	Apache-2.0	Workspaces delete
+api.x.tagmanager-accounts-containers-workspaces-folders-delete	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_folders_delete	d+p-r+s+w+	free	Apache-2.0	Folders delete
 api.x.tagmanager-accounts-containers-workspaces-folders-get	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_folders_get	d-p-r+s-w-	free	Apache-2.0	Folders get
 api.x.tagmanager-accounts-containers-workspaces-folders-list	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_folders_list	d-p-r+s-w-	free	Apache-2.0	Folders list
 api.x.tagmanager-accounts-containers-workspaces-get	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_get	d-p-r+s-w-	free	Apache-2.0	Workspaces get
 api.x.tagmanager-accounts-containers-workspaces-getstatus	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_getstatus	d-p-r+s-w-	free	Apache-2.0	Workspaces getStatus
+api.x.tagmanager-accounts-containers-workspaces-gtag-config-delete	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_gtag_config_delete	d+p-r+s+w+	free	Apache-2.0	Gtag_config delete
 api.x.tagmanager-accounts-containers-workspaces-gtag-config-get	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_gtag_config_get	d-p-r+s-w-	free	Apache-2.0	Gtag_config get
 api.x.tagmanager-accounts-containers-workspaces-gtag-config-list	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_gtag_config_list	d-p-r+s-w-	free	Apache-2.0	Gtag_config list
+api.x.tagmanager-accounts-containers-workspaces-tags-delete	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_tags_delete	d+p-r+s+w+	free	Apache-2.0	Tags delete
 api.x.tagmanager-accounts-containers-workspaces-tags-get	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_tags_get	d-p-r+s-w-	free	Apache-2.0	Tags get
+api.x.tagmanager-accounts-containers-workspaces-templates-delete	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_templates_delete	d+p-r+s+w+	free	Apache-2.0	Templates delete
 api.x.tagmanager-accounts-containers-workspaces-templates-get	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_templates_get	d-p-r+s-w-	free	Apache-2.0	Templates get
 api.x.tagmanager-accounts-containers-workspaces-templates-list	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_templates_list	d-p-r+s-w-	free	Apache-2.0	Templates list
+api.x.tagmanager-accounts-containers-workspaces-transformations-delete	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_transformations_delete	d+p-r+s+w+	free	Apache-2.0	Transformations delete
 api.x.tagmanager-accounts-containers-workspaces-transformations-get	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_transformations_get	d-p-r+s-w-	free	Apache-2.0	Transformations get
 api.x.tagmanager-accounts-containers-workspaces-transformations-list	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_transformations_list	d-p-r+s-w-	free	Apache-2.0	Transformations list
+api.x.tagmanager-accounts-containers-workspaces-triggers-delete	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_triggers_delete	d+p-r+s+w+	free	Apache-2.0	Triggers delete
 api.x.tagmanager-accounts-containers-workspaces-triggers-get	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_triggers_get	d-p-r+s-w-	free	Apache-2.0	Triggers get
 api.x.tagmanager-accounts-containers-workspaces-triggers-list	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_triggers_list	d-p-r+s-w-	free	Apache-2.0	Triggers list
+api.x.tagmanager-accounts-containers-workspaces-variables-delete	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_variables_delete	d+p-r+s+w+	free	Apache-2.0	Variables delete
 api.x.tagmanager-accounts-containers-workspaces-variables-get	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_variables_get	d-p-r+s-w-	free	Apache-2.0	Variables get
 api.x.tagmanager-accounts-containers-workspaces-variables-list	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_variables_list	d-p-r+s-w-	free	Apache-2.0	Variables list
+api.x.tagmanager-accounts-containers-workspaces-zones-delete	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_zones_delete	d+p-r+s+w+	free	Apache-2.0	Zones delete
 api.x.tagmanager-accounts-containers-workspaces-zones-get	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_zones_get	d-p-r+s-w-	free	Apache-2.0	Zones get
 api.x.tagmanager-accounts-containers-workspaces-zones-list	api	probed	google-tag-manager	tagmanager.accounts_containers_workspaces_zones_list	d-p-r+s-w-	free	Apache-2.0	Zones list
 api.x.tagmanager-accounts-get	api	probed	google-tag-manager	tagmanager.accounts_get	d-p-r+s-w-	free	Apache-2.0	Accounts get
+api.x.tagmanager-accounts-user-permissions-delete	api	probed	google-tag-manager	tagmanager.accounts_user_permissions_delete	d+p-r+s+w+	free	Apache-2.0	User_permissions delete
 api.x.tagmanager-accounts-user-permissions-get	api	probed	google-tag-manager	tagmanager.accounts_user_permissions_get	d-p-r+s-w-	free	Apache-2.0	User_permissions get
 api.x.tagmanager-accounts-user-permissions-list	api	probed	google-tag-manager	tagmanager.accounts_user_permissions_list	d-p-r+s-w-	free	Apache-2.0	User_permissions list
 api.x.taobao-get-item-comment-v3	api	probed	just-one-api	taobao.get_item_comment_v3	d-p-r+s+w-	priced	Apache-2.0	Taobao and Tmall product reviews by item id
@@ -1368,6 +1469,8 @@ api.x.twitter-web-fetch-tweet-detail	api	probed	tikhub	twitter.web_fetch_tweet_d
 api.x.twitter-web-fetch-user-followers	api	probed	tikhub	twitter.web_fetch_user_followers	d-p-r+s-w-	priced	Apache-2.0	X (Twitter) user's followers by handle
 api.x.twitter-web-fetch-user-followings	api	probed	tikhub	twitter.web_fetch_user_followings	d-p-r+s-w-	priced	Apache-2.0	X (Twitter) accounts a user follows by handle
 api.x.twitter-web-fetch-user-media	api	probed	tikhub	twitter.web_fetch_user_media	d-p-r+s-w-	priced	Apache-2.0	X (Twitter) user's media posts by handle
+api.x.unfollow-user	api	probed	x-twitter	unfollow.user	d+p-r+s+w+	priced	Apache-2.0	Unfollow a user by user id
+api.x.unmute-user	api	probed	x-twitter	unmute.user	d+p-r+s+w+	priced	Apache-2.0	Unmute a user by user id
 api.x.v1-amazon-shop	api	probed	scrapecreators	amazon.shop	d-p-r+s-w-	priced	Apache-2.0	Amazon Shop storefront by URL
 api.x.v1-apple-music-album	api	probed	scrapecreators	apple.music_album	d-p-r+s-w-	priced	Apache-2.0	Apple Music album by id or URL
 api.x.v1-apple-music-artist	api	probed	scrapecreators	apple.music_artist	d-p-r+s-w-	priced	Apache-2.0	Apple Music artist by id or URL
@@ -1523,7 +1626,9 @@ api.x.walmart-product	api	probed	serpapi	walmart.product	d-p-r+s-w-	priced	Apach
 api.x.walmart-search	api	probed	serpapi	walmart.search	d-p-r+s-w-	priced	Apache-2.0	Walmart product search by keyword
 api.x.web-search	api	probed	diffbot	web.search	d-p-r+s-w-	priced	Apache-2.0	Web search shaped for an LLM context window
 api.x.webhook-subscription-get	api	probed	lusha	webhook.subscription_get	d-p-r+s+w-	unpriced	Apache-2.0	Get a webhook subscription by id
+api.x.webmasters-sitemaps-delete	api	probed	google-search-console	webmasters.sitemaps_delete	d+p-r+s+w+	free	Apache-2.0	Remove a sitemap from your Search Console report
 api.x.webmasters-sitemaps-get	api	probed	google-search-console	webmasters.sitemaps_get	d-p-r+s-w-	free	Apache-2.0	Sitemap details by site URL and feed path
+api.x.webmasters-sites-delete	api	probed	google-search-console	webmasters.sites_delete	d+p-r+s+w+	free	Apache-2.0	Remove a site from your Search Console
 api.x.webmasters-sites-get	api	probed	google-search-console	webmasters.sites_get	d-p-r+s-w-	free	Apache-2.0	Your Search Console site details by site URL
 api.x.website-traffic	api	probed	akta-by-wokelo	website.traffic	d-p-r+s-w-	priced	Apache-2.0	Company website traffic
 api.x.weibo-app-fetch-ai-smart-search	api	probed	tikhub	weibo.app_fetch_ai_smart_search	d-p-r+s-w-	priced	Apache-2.0	Weibo AI smart search by keyword
@@ -1671,9 +1776,12 @@ api.x.yandex-videos	api	probed	serpapi	yandex.videos	d-p-r+s-w-	priced	Apache-2.
 api.x.yelp-search	api	probed	serpapi	yelp.search	d-p-r+s-w-	priced	Apache-2.0	Yelp business search by description and location
 api.x.youku-get-video-detail-v1	api	probed	just-one-api	youku.get_video_detail_v1	d-p-r+s-w-	priced	Apache-2.0	Youku video details by video id
 api.x.youtube-activities-list	api	probed	youtube	youtube.activities_list	d-p-r+s-w-	free	Apache-2.0	List a YouTube channel's recent activities
+api.x.youtube-captions-delete	api	probed	youtube	youtube.captions_delete	d+p-r+s+w+	free	Apache-2.0	Delete a caption track from your YouTube video
 api.x.youtube-captions-download	api	probed	youtube	youtube.captions_download	d-p-r+s-w-	free	Apache-2.0	Download a YouTube caption track by caption id
 api.x.youtube-captions-list	api	probed	youtube	youtube.captions_list	d-p-r+s-w-	free	Apache-2.0	List a YouTube video's caption tracks by video id
+api.x.youtube-channelsections-delete	api	probed	youtube	youtube.channelsections_delete	d+p-r+s+w+	free	Apache-2.0	Delete a section from your YouTube channel page
 api.x.youtube-channelsections-list	api	probed	youtube	youtube.channelsections_list	d-p-r+s-w-	free	Apache-2.0	List a YouTube channel's page sections
+api.x.youtube-comments-delete	api	probed	youtube	youtube.comments_delete	d+p-r+s+w+	free	Apache-2.0	Delete a YouTube comment
 api.x.youtube-comments-list	api	probed	youtube	youtube.comments_list	d-p-r+s-w-	free	Apache-2.0	List YouTube comments by id or parent comment id
 api.x.youtube-get-channel-videos-v1	api	probed	just-one-api	youtube.get_channel_videos_v1	d-p-r+s-w-	priced	Apache-2.0	YouTube channel videos by channel id
 api.x.youtube-get-video-captions-v1	api	probed	just-one-api	youtube.get_video_captions_v1	d-p-r+s-w-	priced	Apache-2.0	YouTube video captions by video id
@@ -1681,19 +1789,30 @@ api.x.youtube-get-video-comment-v1	api	probed	just-one-api	youtube.get_video_com
 api.x.youtube-get-video-sub-comment-v1	api	probed	just-one-api	youtube.get_video_sub_comment_v1	d-p-r+s+w-	priced	Apache-2.0	YouTube comment replies by reply cursor
 api.x.youtube-i18nlanguages-list	api	probed	youtube	youtube.i18nlanguages_list	d-p-r+s-w-	free	Apache-2.0	List YouTube interface languages
 api.x.youtube-i18nregions-list	api	probed	youtube	youtube.i18nregions_list	d-p-r+s-w-	free	Apache-2.0	List YouTube content regions
+api.x.youtube-livebroadcasts-delete	api	probed	youtube	youtube.livebroadcasts_delete	d+p-r+s+w+	free	Apache-2.0	Delete your YouTube live broadcast
 api.x.youtube-livebroadcasts-list	api	probed	youtube	youtube.livebroadcasts_list	d-p-r+s-w-	free	Apache-2.0	List your YouTube live broadcasts
+api.x.youtube-livechatbans-delete	api	probed	youtube	youtube.livechatbans_delete	d+p-r+s+w+	free	Apache-2.0	Lift a YouTube live chat ban
+api.x.youtube-livechatmessages-delete	api	probed	youtube	youtube.livechatmessages_delete	d+p-r+s+w+	free	Apache-2.0	Delete a YouTube live chat message
 api.x.youtube-livechatmessages-list	api	probed	youtube	youtube.livechatmessages_list	d-p-r+s+w-	free	Apache-2.0	List YouTube live chat messages by chat id
+api.x.youtube-livechatmoderators-delete	api	probed	youtube	youtube.livechatmoderators_delete	d+p-r+s+w+	free	Apache-2.0	Remove a moderator from your YouTube live chat
 api.x.youtube-livechatmoderators-list	api	probed	youtube	youtube.livechatmoderators_list	d-p-r+s+w-	free	Apache-2.0	List moderators of your YouTube live chat
+api.x.youtube-livestreams-delete	api	probed	youtube	youtube.livestreams_delete	d+p-r+s+w+	free	Apache-2.0	Delete your YouTube live stream
 api.x.youtube-livestreams-list	api	probed	youtube	youtube.livestreams_list	d-p-r+s-w-	free	Apache-2.0	List your YouTube live streams
 api.x.youtube-members-list	api	probed	youtube	youtube.members_list	d-p-r+s-w-	free	Apache-2.0	List a YouTube channel's members
 api.x.youtube-membershipslevels-list	api	probed	youtube	youtube.membershipslevels_list	d-p-r+s-w-	free	Apache-2.0	List your YouTube membership pricing levels
+api.x.youtube-playlistimages-delete	api	probed	youtube	youtube.playlistimages_delete	d+p-r+s+w+	free	Apache-2.0	Delete your YouTube playlist's cover image
+api.x.youtube-playlistitems-delete	api	probed	youtube	youtube.playlistitems_delete	d+p-r+s+w+	free	Apache-2.0	Remove a video from your YouTube playlist
+api.x.youtube-playlists-delete	api	probed	youtube	youtube.playlists_delete	d+p-r+s+w+	free	Apache-2.0	Delete your YouTube playlist
 api.x.youtube-playlists-list	api	probed	youtube	youtube.playlists_list	d-p-r+s-w-	free	Apache-2.0	List a channel's YouTube playlists
 api.x.youtube-search-v1	api	probed	just-one-api	youtube.search_v1	d-p-r+s-w-	priced	Apache-2.0	Search YouTube by keyword
+api.x.youtube-subscriptions-delete	api	probed	youtube	youtube.subscriptions_delete	d+p+r+s+w+	free	Apache-2.0	Unsubscribe from a YouTube channel
 api.x.youtube-subscriptions-list	api	probed	youtube	youtube.subscriptions_list	d-p-r+s-w-	free	Apache-2.0	List YouTube channel subscriptions
 api.x.youtube-superchatevents-list	api	probed	youtube	youtube.superchatevents_list	d-p-r+s+w-	free	Apache-2.0	List Super Chat events on your YouTube channel
+api.x.youtube-thirdpartylinks-delete	api	probed	youtube	youtube.thirdpartylinks_delete	d+p-r+s+w+	free	Apache-2.0	Delete a third party link from your YouTube channel
 api.x.youtube-thirdpartylinks-list	api	probed	youtube	youtube.thirdpartylinks_list	d-p-r+s-w-	free	Apache-2.0	List third party links on your YouTube channel
 api.x.youtube-videoabusereportreasons-list	api	probed	youtube	youtube.videoabusereportreasons_list	d-p-r+s-w-	free	Apache-2.0	List YouTube video abuse report reasons
 api.x.youtube-videocategories-list	api	probed	youtube	youtube.videocategories_list	d-p-r+s-w-	free	Apache-2.0	List YouTube video categories by region
+api.x.youtube-videos-delete	api	probed	youtube	youtube.videos_delete	d+p-r+s+w+	free	Apache-2.0	Delete your YouTube video
 api.x.youtube-videos-getrating	api	probed	youtube	youtube.videos_getrating	d-p-r+s-w-	free	Apache-2.0	Your ratings on YouTube videos by video id
 api.x.youtube-web-get-channel-id	api	probed	tikhub	youtube.web_get_channel_id	d-p-r+s-w-	priced	Apache-2.0	YouTube channel id from channel name
 api.x.youtube-web-get-channel-id-v2	api	probed	tikhub	youtube.web_get_channel_id_v2	d-p-r+s-w-	priced	Apache-2.0	YouTube channel id from channel URL

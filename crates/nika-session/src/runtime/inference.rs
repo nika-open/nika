@@ -88,7 +88,7 @@ impl SessionRuntime {
         if self.money.preparation.is_some() {
             return PreparationCosts::summary(&self.cost_observations());
         }
-        let admission_summary = nika_providers::admission::account_status(
+        let admission_summary = nika_providers::admission::admission_status(
             self.inference_receipt().map_err(|error| error.to_string()),
             self.money.reconfirm,
             self.unknown_cost.observations.len(),

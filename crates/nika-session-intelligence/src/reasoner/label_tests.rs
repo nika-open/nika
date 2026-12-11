@@ -519,7 +519,7 @@ fn a_key_check_without_a_key_sends_nothing() {
     let checked = check_api_key("anthropic").unwrap();
     assert!(
         matches!(checked, nika_providers::KeyCheck::Unknown { ref why } if why.contains("no key")),
-        "{checked:?}"
+        "with no key configured, the check must answer Unknown and say « no key »"
     );
     assert!(peer.bodies().is_empty());
 }

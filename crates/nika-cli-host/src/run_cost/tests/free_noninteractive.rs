@@ -100,8 +100,7 @@ fn assert_admission_observation(cost: &RunCost, positive_charge: bool) {
             .note
             .contains("the catalogue tariff is below the provider's charge; refresh it"),
         positive_charge,
-        "{}",
-        receipt.attempts[0].note
+        "the tariff note asks for a refresh only when the provider charged more than the catalogue"
     );
     assert_eq!(
         receipt.billed, None,

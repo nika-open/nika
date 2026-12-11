@@ -253,7 +253,7 @@ pub fn observation_details(costs: &[Value], history: &[Value], decision_schema: 
 
 /// Presentation of a host's retained account facts; this never admits a request.
 #[must_use]
-pub fn account_status(
+pub fn admission_status(
     receipt: Result<Option<InferenceReceipt>, String>,
     reconfirm: bool,
     historical: usize,

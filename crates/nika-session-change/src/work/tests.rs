@@ -797,13 +797,13 @@ fn the_stage_times_ride_the_snapshot_as_the_decision_record_states_them() {
     ]);
     assert_eq!(stages["trials"], trials, "in the order run, never summed");
     let text = snapshot.to_string();
-    for secret in [
+    for marker in [
         "SECRET-REFERENCE-ID",
         "SECRET-OUTPUT",
         "SECRET-READ-BACK",
         "SECRET-FAILURE",
     ] {
-        assert!(!text.contains(secret), "{secret} leaked");
+        assert!(!text.contains(marker), "{marker} is in the snapshot");
     }
     let unseated = serde_json::json!({"knowledge_qualification": {"by": null, "found": 3}});
     outcome.provenance.decision = Some(unseated);

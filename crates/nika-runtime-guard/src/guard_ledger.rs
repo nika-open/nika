@@ -165,6 +165,18 @@ impl GuardHome {
         let resolved = match canonical {
             Ok(resolved) => resolved,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                // The folder it names is itself a link whose target does not exist: a folder
+                // made there later would be reached through a second link, never reserved.
+                let looked = std::fs::symlink_metadata(&written); // seam-bypass-ok: a look only
+                if looked.is_ok_and(|meta| meta.file_type().is_symlink()) {
+                    let why = format!(
+                        "is a symbolic link to `{}`, itself a link whose target does not exist: \
+                         the engine follows the one link at `~/.nika` and none past it, so it \
+                         must name a folder",
+                        named.display()
+                    );
+                    return Err(LedgerError::Io { path: at, why });
+                }
                 nika_builtin::WithheldFile::of(&written)
                     .path()
                     .to_path_buf()

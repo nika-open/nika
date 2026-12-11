@@ -374,3 +374,53 @@ async fn a_swapped_state_folder_gets_no_folder_made_where_it_leads() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A file of a state folder is written only where its path names it: a path that reaches a state
+/// folder through a link, or through a `..` after one, is refused with `NIKA-AUTH-013`, and
+/// nothing lands where it names or where it resolves.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_state_write_through_a_link_or_a_dotdot_after_one_is_refused() {
+    let root = project();
+    std::fs::create_dir_all(root.join(".nika/state/me/sub")).unwrap();
+    std::fs::create_dir_all(root.join(".nika/state/other")).unwrap();
+    std::fs::create_dir_all(root.join("scripts")).unwrap();
+    std::fs::write(root.join("scripts/build.sh"), b"orig").unwrap();
+    let sub = root.join(".nika/state/me/sub");
+    std::os::unix::fs::symlink(&sub, root.join(".nika/state/other/lnk")).unwrap();
+    std::os::unix::fs::symlink(&sub, root.join("scripts/lnk")).unwrap();
+    std::os::unix::fs::symlink(root.join(".nika/state/me"), root.join("alias")).unwrap();
+    let d = dispatcher(
+        &root,
+        StateRecord::new(StateFiles::new(), StateWrites::Recorded, None),
+    );
+    for path in [
+        "./.nika/state/other/lnk/../x.json",
+        "./scripts/lnk/../build.sh",
+        "./alias/y.json",
+    ] {
+        let write = call(
+            &d,
+            "nika:write",
+            serde_json::json!({ "path": path, "content": "planted", "overwrite": true }),
+        )
+        .await;
+        assert!(
+            write.is_error && write.content.starts_with("NIKA-AUTH-013"),
+            "{path}: {write:?}"
+        );
+    }
+    assert_eq!(
+        std::fs::read(root.join("scripts/build.sh")).unwrap(),
+        b"orig"
+    );
+    for absent in [
+        ".nika/state/other/x.json",
+        ".nika/state/me/x.json",
+        ".nika/state/me/build.sh",
+        ".nika/state/me/y.json",
+    ] {
+        assert!(!root.join(absent).exists(), "{absent}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

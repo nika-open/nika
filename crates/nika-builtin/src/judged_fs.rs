@@ -443,17 +443,23 @@ impl<F: FsReadDyn> FsReadDyn for JudgedFs<'_, F> {
 }
 
 impl<F: FsReadDyn> JudgedFs<'_, F> {
-    /// `path` as named, its `.` and `..` folded, under the canonical project root when relative:
-    /// never the place its folders resolve to, so the held walk meets a link on the way.
-    async fn named_place(&self, path: &Path) -> std::path::PathBuf {
+    /// `path` as named, its `.` and `..` folded, under the canonical project root when relative,
+    /// with the walk's own macOS aliases expanded: never the place its folders resolve to, so the
+    /// held walk meets a link on the way. A root that cannot be resolved refuses the write.
+    async fn named_place(&self, path: &Path) -> Result<std::path::PathBuf, FsError> {
         let folded = crate::permits::lexical_only(path);
-        if folded.is_absolute() {
-            return folded;
-        }
-        match self.inner.canonicalize(Path::new(".")).await {
-            Ok(root) => root.join(folded),
-            Err(_) => folded,
-        }
+        let named = if folded.is_absolute() {
+            folded
+        } else {
+            let root = self.inner.canonicalize(Path::new(".")).await;
+            let root = root.map_err(|error| {
+                state_refusal(&format!(
+                    "the project root cannot be resolved ({error}): no state folder is written"
+                ))
+            })?;
+            root.join(folded)
+        };
+        Ok(alias_expanded(named))
     }
 
     /// Before a write: a resumed run never writes a state folder.
@@ -483,6 +489,27 @@ impl<F: FsReadDyn> JudgedFs<'_, F> {
     }
 }
 
+/// The judged view's carrier of an `NIKA-AUTH-013` refusal: `judged_refusal` reads it back under
+/// its code.
+fn state_refusal(message: &str) -> FsError {
+    FsError::Io {
+        reason: format!("{} · {message}", crate::permits::AUTH_STATE),
+    }
+}
+
+/// `path` with macOS's inherited `/var`, `/tmp` and `/etc` aliases expanded to their fixed
+/// `/private/*` targets, as the held walk expands them; unchanged elsewhere.
+fn alias_expanded(path: std::path::PathBuf) -> std::path::PathBuf {
+    if cfg!(target_os = "macos") {
+        for alias in ["/var", "/tmp", "/etc"] {
+            if path.starts_with(alias) {
+                return Path::new("/private").join(path.strip_prefix("/").unwrap_or(&path));
+            }
+        }
+    }
+    path
+}
+
 impl<F: FsReadDyn + FsWriteDyn + FsMetaDyn> JudgedFs<'_, F> {
     /// Before a write: the coded refusal (flattened as every judged refusal
     /// is) when `path` is a project file under any name; otherwise where the
@@ -494,11 +521,12 @@ impl<F: FsReadDyn + FsWriteDyn + FsMetaDyn> JudgedFs<'_, F> {
             .map_err(|denied| PinError::Denied(denied).into_fs())
     }
 
-    /// Land `contents` at `target`, the canonical place the judgment found for `path`, or, for a
-    /// file of a state folder, at `path` as named ([`Self::named_place`]) through a descriptor
-    /// held on its folder, opened without following a link: a folder swapped for a link, before
-    /// or after the judgment, never redirects the write, and a link at the name is replaced.
-    /// `exclusive` creates only where absent.
+    /// Land `contents` at `target`, the canonical place the judgment found for `path`. A file of a
+    /// state folder lands there only when `path` as named ([`Self::named_place`]) is that place,
+    /// with no link and no `..` after one on the way (`NIKA-AUTH-013` otherwise), and through a
+    /// descriptor held on its folder, opened without following a link: a folder swapped for a
+    /// link, before or after the judgment, never redirects the write, and a link at the name is
+    /// replaced. `exclusive` creates only where absent.
     async fn land(
         &self,
         path: &Path,
@@ -507,7 +535,15 @@ impl<F: FsReadDyn + FsWriteDyn + FsMetaDyn> JudgedFs<'_, F> {
         exclusive: bool,
     ) -> Result<(), FsError> {
         if crate::permits::in_state_folder(self.inner, &path.to_string_lossy()).await {
-            let named = self.named_place(path).await;
+            let named = self.named_place(path).await?;
+            if crate::permits::lexical_only(&named) != crate::permits::lexical_only(target) {
+                return Err(state_refusal(&format!(
+                    "`{}` reaches a state folder through a link or a `..` after one, at `{}`: a \
+                     state folder's file is written only where its path names it",
+                    path.display(),
+                    target.display()
+                )));
+            }
             let name = named.file_name().and_then(|name| name.to_str());
             let (Some(folder), Some(name)) = (named.parent(), name) else {
                 return Err(FsError::InvalidData {

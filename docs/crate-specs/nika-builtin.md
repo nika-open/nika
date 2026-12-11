@@ -304,8 +304,11 @@ served only the bytes the engine's record holds (`NIKA-AUTH-013`). A file
 its folder: the folder is walked from the root refusing a link at every
 component, a missing folder is made through the held descriptor, owner-only,
 and the file is renamed into place on that descriptor, so a folder swapped for
-a link never redirects the write and a link at the name is replaced. A backend
-that cannot hold a folder refuses such a write. `nika:chart`, `nika:image_fx`,
+a link never redirects the write and a link at the name is replaced. The file
+lands only where its path names it: a path that reaches a state folder through
+a link, or through a `..` after one, is refused with `NIKA-AUTH-013`. A backend
+that cannot hold a folder refuses such a write, and a room (`RootedFs`) takes
+no absolute folder, so a state folder's write fails closed in one. `nika:chart`, `nika:image_fx`,
 `nika:image_compose`, `nika:image_generate` and `nika:tts_generate` never land
 an output in a state folder: one helper refuses such an `out:` or
 `output_dir:` with `NIKA-AUTH-013` before any work, a provider call included,

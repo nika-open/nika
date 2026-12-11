@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use crate::display::theme::{Role, Theme};
 use crate::verbs::{VerbOutput, exit};
 
+mod cwd;
 mod lex;
 
 use lex::{Op, Seg, Tok, lex, segments, strip_redirects};
@@ -109,7 +110,17 @@ fn basename(t: &str) -> &str {
 /// must pass — the worst verdict wins (a deny anywhere denies; an
 /// unjudgeable run is visible; a judged-clean run flows).
 fn judge_line(line: &str, cwd: Option<&Path>) -> Verdict {
-    judge_line_at(line, cwd, 0)
+    judge_line_at(line, cwd, 0, Within::default())
+}
+
+/// What a line inherits from where it runs: inside `sh -c` / `dash -c`
+/// (dash has no `pushd`, `builtin` or `time` keyword; the line a hook
+/// sends runs in bash or zsh), and whether an enclosing line sets
+/// `CDPATH`.
+#[derive(Debug, Clone, Copy, Default)]
+struct Within {
+    posix: bool,
+    cdpath: bool,
 }
 
 /// How deep a line may nest — substitutions, wrappers, `sh -c` and
@@ -123,36 +134,49 @@ fn too_deep() -> Verdict {
     ))
 }
 
-/// [`judge_line`] at a nesting `depth`. Every command substitution is
-/// judged where it sits (it runs before its command: `X=$(nika run x)`),
-/// and a `cd` inside `( … )` ends at the closing paren.
-fn judge_line_at(line: &str, cwd: Option<&Path>, depth: usize) -> Verdict {
+/// [`judge_line`] at a nesting `depth`, from a copy of `cwd`: what the
+/// line does to its directory stays inside it (a substitution · `sh -c`).
+fn judge_line_at(line: &str, cwd: Option<&Path>, depth: usize, within: Within) -> Verdict {
+    let mut eff = cwd.map(Path::to_path_buf);
+    judge_line_in(line, &mut eff, depth, within)
+}
+
+/// Judge a line that runs in the shell whose directory `eff` holds, and
+/// leave `eff` where the line leaves that shell, or `None` (see [`cwd`]).
+/// Every command substitution is judged where it sits (it runs before its
+/// command: `X=$(nika run x)`).
+fn judge_line_in(line: &str, eff: &mut Option<PathBuf>, depth: usize, within: Within) -> Verdict {
     if depth > MAX_NESTING {
+        *eff = None;
         return too_deep();
     }
-    let mut eff = cwd.map(Path::to_path_buf);
-    let mut opened: Vec<Option<PathBuf>> = Vec::new();
+    let segs = segments(&lex(line));
+    let shape = cwd::Shape::of(line, &segs, within.posix);
+    let within = Within {
+        cdpath: within.cdpath || shape.cdpath,
+        ..within
+    };
+    let mut track = cwd::Track::default();
+    if shape.in_shell {
+        track.lose(eff);
+    }
     let mut verdicts = Vec::new();
-    for seg in &segments(&lex(line)) {
-        for sub in seg.toks.iter().flat_map(|t| &t.subs) {
-            verdicts.push(judge_line_at(sub, eff.as_deref(), depth + 1));
-        }
-        let parens = |which: &str| seg.toks.iter().filter(|t| is_paren(t, which)).count();
-        let opening = parens("(");
-        if opened.len() + opening > MAX_NESTING {
+    for (i, seg) in segs.iter().enumerate() {
+        if !track.enter(seg, MAX_NESTING, eff) {
             verdicts.push(too_deep());
             break;
         }
-        opened.extend(std::iter::repeat_n(eff.clone(), opening));
-        if let Some(v) = analyze_segment(seg, &mut eff, depth) {
+        for sub in seg.toks.iter().flat_map(|t| &t.subs) {
+            verdicts.push(judge_line_at(sub, eff.as_deref(), depth + 1, within));
+        }
+        let mut here = eff.clone();
+        if let Some(v) = analyze_segment(seg, &mut here, depth, within) {
             verdicts.push(v);
         }
-        for _ in 0..parens(")") {
-            if let Some(before) = opened.pop() {
-                eff = before;
-            }
-        }
+        let background = cwd::list_end(&segs, i) == Some(Op::Background);
+        track.leave(seg, shape, background, here, eff);
     }
+    track.close(eff);
     fold(verdicts)
 }
 
@@ -188,6 +212,23 @@ struct SegCtx {
     fed_by_pipe: bool,
     feed: Option<Feed>,
     depth: usize,
+    /// The command reached the line's own shell as its bare name, with no
+    /// prefix assignment, no wrapper but `builtin`, and no redirect that
+    /// can fail: only then does a `cd` move the directory the guard
+    /// follows ([`cwd`]).
+    plain: bool,
+    within: Within,
+}
+
+impl SegCtx {
+    /// The command runs under a wrapper (another program, a subshell, or
+    /// a word the shells read differently).
+    fn wrapped(self) -> Self {
+        Self {
+            plain: false,
+            ..self
+        }
+    }
 }
 
 /// The unseeable-bytes feed a segment carries, if any: a heredoc body
@@ -203,7 +244,12 @@ enum Feed {
 /// dispatch on the basename. Returns `None` when the segment is no
 /// affair of the guard's (a non-nika command is never judged — the
 /// echo/comment false-denial class, P0-15).
-fn analyze_segment(seg: &Seg, cwd: &mut Option<PathBuf>, depth: usize) -> Option<Verdict> {
+fn analyze_segment(
+    seg: &Seg,
+    cwd: &mut Option<PathBuf>,
+    depth: usize,
+    within: Within,
+) -> Option<Verdict> {
     let is_redirect = |t: &Tok| t.op == Some(Op::Redirect);
     let ctx = SegCtx {
         piped: seg.before == Some(Op::Pipe) || seg.after == Some(Op::Pipe),
@@ -225,6 +271,8 @@ fn analyze_segment(seg: &Seg, cwd: &mut Option<PathBuf>, depth: usize) -> Option
             None
         },
         depth,
+        plain: cwd::sure_redirects(&seg.toks),
+        within,
     };
     let words = strip_redirects(&seg.toks);
     analyze_command(&words, ctx, cwd)
@@ -241,15 +289,18 @@ fn analyze_segment(seg: &Seg, cwd: &mut Option<PathBuf>, depth: usize) -> Option
 /// `f() { …` · a `case` arm — is re-dispatched.
 fn analyze_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Option<Verdict> {
     if ctx.depth > MAX_NESTING {
+        *cwd = None;
         return Some(too_deep());
     }
-    let ctx = SegCtx {
+    let mut ctx = SegCtx {
         depth: ctx.depth + 1,
         ..ctx
     };
     let mut words = words;
     let name = loop {
         while words.first().is_some_and(|w| is_assignment(&w.text)) {
+            // A prefix assignment can stop the command (a readonly name).
+            ctx = ctx.wrapped();
             words = &words[1..];
         }
         let first = words.first()?;
@@ -261,6 +312,8 @@ fn analyze_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Op
         // `"$N" check wf.nika` were refused, and the refusal taught agents
         // to hide their commands in script files the guard never sees).
         if first.dynamic {
+            // It may be a `cd`: the directory is unknown after it.
+            *cwd = None;
             let may_run = ctx.fed_by_pipe
                 || ctx.feed.is_some()
                 || words[1..]
@@ -284,10 +337,9 @@ fn analyze_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Op
         // the same way) and the precommand words (`coproc` · zsh's
         // `noglob` · `nocorrect` · `-`) carry no command of their own:
         // strip them and read on.
-        if !matches!(
+        let opener = matches!(
             name.as_str(),
-            "(" | "{"
-                | "then"
+            "{" | "then"
                 | "do"
                 | "else"
                 | "elif"
@@ -299,8 +351,19 @@ fn analyze_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Op
                 | "noglob"
                 | "nocorrect"
                 | "-"
-        ) {
+        ) || (name == "(" && first.op == Some(Op::Paren));
+        if !opener {
+            // Only the bare lowercase name is the shell's own builtin: a
+            // path, another case or zsh's `=name` runs a program.
+            if first.text != name {
+                ctx = ctx.wrapped();
+            }
             break name;
+        }
+        // `coproc` runs its command in a subshell; zsh's precommand words
+        // are no command in bash; `!` may be a quoted word.
+        if matches!(name.as_str(), "coproc" | "noglob" | "nocorrect" | "-" | "!") {
+            ctx = ctx.wrapped();
         }
         words = &words[1..];
     };
@@ -318,14 +381,17 @@ fn analyze_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Op
 /// non-nika command: their bodies are segments of their own).
 fn dispatch(name: &str, words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Option<Verdict> {
     match name {
-        "cd" => {
-            // A cd inside a pipeline runs in a subshell — the parent's
-            // cwd (what later segments see) never changes.
-            if !ctx.piped {
-                apply_cd(words.get(1).copied(), cwd);
-            }
+        // Tracked, never judged ([`cwd`]).
+        "cd" | "pushd" | "popd" | "chdir" => {
+            cwd::apply_dir(name, words, ctx, cwd);
             None
         }
+        // A file the shell runs: the directory is unknown after it.
+        "source" | "." => {
+            *cwd = None;
+            None
+        }
+        "builtin" => builtin_command(words, ctx, cwd),
         "sh" | "bash" | "zsh" | "dash" => shell_script(words, ctx, cwd),
         "env" => env_command(words, ctx, cwd),
         // `nika-cli` is the same binary under its cargo target name —
@@ -336,13 +402,24 @@ fn dispatch(name: &str, words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) 
         "nika" | "nika-cli" => nika_command(words, cwd),
         // The value-free wrappers — the first non-option word is the
         // real command (the `env` unwrap's sibling).
-        "nice" | "nohup" | "sudo" | "time" | "command" | "exec" | "stdbuf" | "setsid" => {
-            wrapper_command(words, ctx, cwd)
+        // `time` is a keyword in one place and a program in another;
+        // `command` runs a builtin in bash and the program of that name in
+        // zsh; the others start another program.
+        // `exec` replaces the shell or changes its descriptors: the
+        // directory is unknown after it.
+        "exec" => {
+            let verdict = wrapper_command(words, ctx.wrapped(), cwd);
+            *cwd = None;
+            verdict
+        }
+        "time" => time_command(words, ctx.wrapped(), cwd),
+        "command" | "nice" | "nohup" | "sudo" | "stdbuf" | "setsid" => {
+            wrapper_command(words, ctx.wrapped(), cwd)
         }
         // `timeout DURATION cmd …` (`gtimeout`: Homebrew coreutils) and
         // zsh's `repeat N cmd …` — the command follows one value.
-        "timeout" | "gtimeout" => timeout_command(words, ctx, cwd),
-        "repeat" => analyze_command(words.get(2..).unwrap_or_default(), ctx, cwd),
+        "timeout" | "gtimeout" => timeout_command(words, ctx.wrapped(), cwd),
+        "repeat" => analyze_command(words.get(2..).unwrap_or_default(), ctx.wrapped(), cwd),
         "eval" => eval_command(words, ctx, cwd),
         // Executors whose argv rides stdin or a find expression.
         "xargs" => xargs_command(words, ctx, cwd.as_deref()),
@@ -372,6 +449,24 @@ fn trailing_body(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Opti
 /// `timeout [opts] DURATION cmd …` — the options with a value (`-s` ·
 /// `-k` and their long forms) swallow the next word; the command
 /// follows the duration.
+/// `time [opts] cmd …` — the keyword's `-p`, and the `time` program's
+/// options, of which `-f` · `-o` and their long forms take a value.
+fn time_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Option<Verdict> {
+    let mut k = 1;
+    while let Some(w) = words.get(k) {
+        match w.text.as_str() {
+            "--" => {
+                k += 1;
+                break;
+            }
+            "-f" | "-o" | "--format" | "--output" => k += 2,
+            t if t.starts_with('-') => k += 1,
+            _ => break,
+        }
+    }
+    analyze_command(words.get(k..).unwrap_or_default(), ctx, cwd)
+}
+
 fn timeout_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Option<Verdict> {
     let mut k = 1;
     while let Some(w) = words.get(k)
@@ -462,22 +557,27 @@ fn xargs_command(words: &[&Tok], ctx: SegCtx, cwd: Option<&Path>) -> Option<Verd
     })
 }
 
-/// `cd <dir>` — absolute replaces, relative joins, a dynamic or missing
-/// target makes the cwd UNKNOWN (a relative workflow then resolves to
-/// `guard_unavailable`, never to a guess).
-fn apply_cd(target: Option<&Tok>, cwd: &mut Option<PathBuf>) {
-    match target {
-        Some(t) if !t.dynamic => {
-            let p = Path::new(t.text.as_str());
-            if p.is_absolute() {
-                *cwd = Some(p.to_path_buf());
-            } else if let Some(base) = cwd {
-                *base = base.join(p);
-            }
-        }
-        // `$SOMEWHERE` · a glob · bare `cd` (HOME unknown to the judge).
-        _ => *cwd = None,
-    }
+/// `builtin cmd …` runs the shell's own `cmd` (bash and zsh; dash has no
+/// `builtin`): the command follows the word, after an optional `--`. A
+/// keyword after it (`time` · `if` …) is no builtin, and runs nothing.
+fn builtin_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Option<Verdict> {
+    let rest = words.get(1..).unwrap_or_default();
+    let rest = match rest.first() {
+        Some(w) if w.text == "--" && !w.dynamic => &rest[1..],
+        _ => rest,
+    };
+    let keyword = rest.first().is_some_and(|w| {
+        matches!(
+            w.text.as_str(),
+            "time" | "coproc" | "if" | "while" | "until" | "for" | "case" | "select" | "!" | "{"
+        )
+    });
+    let ctx = if ctx.within.posix || keyword {
+        ctx.wrapped()
+    } else {
+        ctx
+    };
+    analyze_command(rest, ctx, cwd)
 }
 
 /// A shell wrapper: only the `-c` script string is judgeable (`bash
@@ -488,6 +588,13 @@ fn apply_cd(target: Option<&Tok>, cwd: &mut Option<PathBuf>) {
 /// redirect into a shell that runs a NAMED script file is that script's
 /// data, never its commands (2026-12-11).
 fn shell_script(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Option<Verdict> {
+    let shell = words
+        .first()
+        .map(|w| basename(&w.text).to_ascii_lowercase());
+    let within = Within {
+        posix: matches!(shell.as_deref(), Some("sh" | "dash")),
+        ..ctx.within
+    };
     // A heredoc fed to a shell IS its script — bytes the lexer keeps as
     // the command's data, never as commands: unjudgeable, full stop.
     if matches!(ctx.feed, Some(Feed::Heredoc)) {
@@ -501,7 +608,12 @@ fn shell_script(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Optio
         let text = words[k].text.as_str();
         if text == "-c" {
             let script = words.get(k + 1)?;
-            return Some(judge_line_at(&script.text, cwd.as_deref(), ctx.depth));
+            return Some(judge_line_at(
+                &script.text,
+                cwd.as_deref(),
+                ctx.depth,
+                within,
+            ));
         }
         // `+c` is `-c` too: bash and dash read both signs of an option cluster.
         if text.starts_with(['-', '+']) && !text.starts_with("--") {
@@ -512,10 +624,15 @@ fn shell_script(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Optio
                     // The attached form — `-cSCRIPT` · `bash -xcSCRIPT`
                     // (real getopt semantics: the rest of the cluster
                     // after `c` IS the script).
-                    return Some(judge_line_at(attached, cwd.as_deref(), ctx.depth));
+                    return Some(judge_line_at(attached, cwd.as_deref(), ctx.depth, within));
                 }
                 let script = words.get(k + 1)?;
-                return Some(judge_line_at(&script.text, cwd.as_deref(), ctx.depth));
+                return Some(judge_line_at(
+                    &script.text,
+                    cwd.as_deref(),
+                    ctx.depth,
+                    within,
+                ));
             }
         }
         // A long option that swallows the NEXT word as its value.
@@ -642,9 +759,14 @@ fn env_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Option
         } else if t == "-S" || t == "--split-string" {
             // The NEXT word is the split string — judge its content.
             let script = words.get(k + 1)?;
-            return Some(judge_line_at(&script.text, cwd.as_deref(), ctx.depth));
+            return Some(judge_line_at(
+                &script.text,
+                cwd.as_deref(),
+                ctx.depth,
+                ctx.within,
+            ));
         } else if let Some(split) = t.strip_prefix("--split-string=") {
-            return Some(judge_line_at(split, cwd.as_deref(), ctx.depth));
+            return Some(judge_line_at(split, cwd.as_deref(), ctx.depth, ctx.within));
         } else if t.starts_with('-')
             && !t.starts_with("--")
             && let Some(pos) = t[1..].find('S')
@@ -656,17 +778,28 @@ fn env_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Option
             // closes the cluster (`-iS 'cmd'`).
             let attached = &t[1..][pos + 1..];
             if !attached.is_empty() {
-                return Some(judge_line_at(attached, cwd.as_deref(), ctx.depth));
+                return Some(judge_line_at(
+                    attached,
+                    cwd.as_deref(),
+                    ctx.depth,
+                    ctx.within,
+                ));
             }
             let script = words.get(k + 1)?;
-            return Some(judge_line_at(&script.text, cwd.as_deref(), ctx.depth));
+            return Some(judge_line_at(
+                &script.text,
+                cwd.as_deref(),
+                ctx.depth,
+                ctx.within,
+            ));
         } else if t.starts_with('-') || is_assignment(t) {
             k += 1;
         } else {
             break;
         }
     }
-    analyze_command(&words[k..], ctx, cwd)
+    // `env` starts the program it names: never the shell's own builtin.
+    analyze_command(&words[k..], ctx.wrapped(), cwd)
 }
 
 /// The wrapper options that swallow the NEXT word as their value
@@ -717,12 +850,15 @@ fn wrapper_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Op
 
 /// `eval` with static text judges the text itself — the same bytes the
 /// shell would re-parse (the arguments join on spaces, as eval does). A
-/// dynamic or missing string is unknowable, VISIBLE.
+/// dynamic or missing string is unknowable, VISIBLE. The directory is
+/// unknown after it.
 fn eval_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Option<Verdict> {
     let rest = &words[1..];
     if rest.is_empty() {
         return None; // a bare `eval` runs nothing
     }
+    // The text may move the shell: the directory is unknown after it.
+    let start = cwd.take();
     if rest.iter().any(|w| w.dynamic) {
         return Some(Verdict::Unavailable(
             "eval rides an expansion — the guard judges static text, it never guesses".to_owned(),
@@ -733,7 +869,8 @@ fn eval_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Optio
         .map(|w| w.text.as_str())
         .collect::<Vec<_>>()
         .join(" ");
-    Some(judge_line_at(&joined, cwd.as_deref(), ctx.depth))
+    let mut here = start;
+    Some(judge_line_in(&joined, &mut here, ctx.depth, ctx.within))
 }
 
 /// A `nika …` invocation: skip the global flags (`--plain` · `--color
@@ -1309,5 +1446,7 @@ pub fn run(
     evaluate(&input, human, theme)
 }
 
+#[cfg(test)]
+mod cwd_tests;
 #[cfg(test)]
 mod tests;

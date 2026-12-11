@@ -21,13 +21,13 @@
 # Each carrier below is matched by ROLE — whatever number it holds today
 # becomes the wave number.
 #
-# Carriers: root+crate manifests · all three lock families (workspace · fuzz
-# · every excluded crate lock) · the
-# Dockerfile teaching comment · live status rows (ROADMAP + .claude/CLAUDE.md)
-# · the kit trio + native kit CHANGELOG heading insert · the engine
-# CHANGELOG Unreleased fold. Frozen surfaces (crate-spec admission facts ·
-# doctor/banner test fixtures · .pre-commit-hooks marker · docs/) are never
-# touched.
+# Carriers: root+crate manifests (internal pins only) · all three lock
+# families (workspace · fuzz · every excluded crate lock) · the compile
+# contract fixtures of nika-compile · the Dockerfile teaching comment · live
+# status rows (ROADMAP + .claude/CLAUDE.md) · the kit trio + native kit
+# CHANGELOG heading insert · the engine CHANGELOG Unreleased fold. Frozen
+# surfaces (crate-spec admission facts · doctor/banner test fixtures ·
+# .pre-commit-hooks marker · docs/) are never touched.
 set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 ROOT="${SPN_WAVE_REPO:-$(cd -- "$SCRIPT_DIR/../.." && pwd -P)}"
@@ -67,9 +67,13 @@ TODAY="$(date +%Y-%m-%d)"
 
 run() { if [ "$DRY" = "--dry" ]; then echo "DRY · $*"; else "$@"; fi; }
 
-# 1 · workspace + crate manifests (any literal version = the workspace's)
+# 1 · workspace + crate manifests: each package's own version, then each
+#     INTERNAL pin, a dependency with a `path = "../…"` (a workspace member).
+#     An external crate's number is never the engine's: the 0.126.0
+#     rehearsal measured candle's `0.11.1` turned into `0.126.0`.
 run perl -pi -e "s/^(version\s*=\s*)\"$V\"/\${1}\"$VER\"/" Cargo.toml crates/*/Cargo.toml
-run perl -pi -e "s/(version = )\"$V\"/\${1}\"$VER\"/g" crates/*/Cargo.toml
+run perl -pi -e "s/(version = )\"$V\"/\${1}\"$VER\"/g if /path\\s*=\\s*\"\\.\\.\\//" \
+  crates/*/Cargo.toml
 
 # 2 · locks — never hand-edited. THREE, not two: the workspace lock, the
 #     fuzz lock, and the lock of every crate the workspace EXCLUDES but
@@ -90,6 +94,22 @@ if [ "$DRY" != "--dry" ]; then
   done
 else
   echo "DRY · cargo update --workspace (the workspace lock · the fuzz lock · every excluded crate's own lock)"
+fi
+
+# 2b · the compile contract fixtures record the compiler version that wrote
+#      them. A sweep that leaves them behind turns `nika-compile`'s
+#      `compile_contract_fixtures` red, a test the local gate never runs: the
+#      0.126.0 rehearsal and the 0.127.0 release re-recorded them by hand.
+#      They are re-recorded here, from the swept tree, on every sweep.
+CONTRACT_FIXTURES_TEST=crates/nika-compile/tests/compile_contract_fixtures.rs
+if [ -f "$CONTRACT_FIXTURES_TEST" ]; then
+  if [ "$DRY" != "--dry" ]; then
+    NIKA_CONTRACT_FIXTURES='write' cargo test --locked -q -p nika-compile \
+      --test compile_contract_fixtures
+  else
+    echo "DRY · NIKA_CONTRACT_FIXTURES=write cargo test --locked -p nika-compile" \
+      "--test compile_contract_fixtures"
+  fi
 fi
 
 # 3 · teaching comment + live status rows. The Dockerfile comment teaches

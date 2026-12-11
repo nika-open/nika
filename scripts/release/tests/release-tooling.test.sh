@@ -98,7 +98,11 @@ version = "0.114.0"
 edition = "2021"
 
 [dependencies]
-nika-core = { path = "../nika-core" }
+nika-core = { path = "../nika-core", version = "0.114.0" }
+
+# A number that is not the engine's: the sweep moves internal pins only.
+[package.metadata.fixture]
+external = { version = "0.11.1" }
 EOF
 printf '' >"$FIXTURE/crates/nika-acp/src/lib.rs"
 cat >"$FIXTURE/fuzz/Cargo.toml" <<'EOF'
@@ -196,6 +200,11 @@ CARGO_NET_OFFLINE=true SPN_WAVE_REPO="$FIXTURE" \
   || fail 'a release sweep must consume the folded fragments'
 grep -q '^D' < <(git -C "$FIXTURE" diff --cached --name-status -- changelog.d/1.changed.md) \
   || fail 'a release sweep must stage each consumed fragment deletion'
+grep -qF 'nika-core = { path = "../nika-core", version = "0.115.0" }' \
+  "$FIXTURE/crates/nika-acp/Cargo.toml" \
+  || fail 'a release sweep did not move an internal pin'
+grep -qF 'external = { version = "0.11.1" }' "$FIXTURE/crates/nika-acp/Cargo.toml" \
+  || fail 'a release sweep rewrote a version that is not the engine'"'"'s'
 
 CARGO_NET_OFFLINE=true SPN_WAVE_REPO="$FIXTURE" \
   bash "$ROOT/scripts/release/wave-sweep.sh" 0.115.0 >/dev/null
@@ -768,6 +777,8 @@ python3 "$ROOT/scripts/release/tests/test-oci-index.py" \
   || fail 'OCI runnable platforms or attestation bindings were not judged'
 bash "$ROOT/scripts/release/tests/next-tag-estate.test.sh" >/dev/null \
   || fail 'the pre-tag estate question regression failed'
+bash "$ROOT/scripts/release/tests/next-tag-folded.test.sh" >/dev/null \
+  || fail 'the pre-tag projection judged no claim after the changelog fold'
 grep -q 'TAP_DEPLOY_KEY' "$ROOT/docs/RELEASING.md" \
   || fail 'the operator guide does not name the release workflow deploy key'
 if grep -q 'HOMEBREW_TAP_TOKEN' "$ROOT/docs/RELEASING.md"; then

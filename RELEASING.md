@@ -34,6 +34,12 @@ without an explicit operator decision.
    lives. `CHANGELOG.md` stays the single source the release body renders
    from.
 
+   The sweep moves each package version and each internal pin (a dependency
+   with a `path = "../…"`), never an external crate's number. It also
+   re-records the compile contract fixtures of `nika-compile`, which carry the
+   compiler version and which the local gate never tests: commit them with the
+   sweep.
+
    **Why fragments.** `CHANGELOG.md` was a shared append target, so two
    branches that shared no source file still collided there — measured
    2026-08-24 on four security pull requests (#1162 #1163 #1164 #1165):
@@ -126,6 +132,9 @@ without an explicit operator decision.
    ```
 
    `--check` exits 1 on UNPROVEN claims. Do not tag while it is red.
+   After the fold of step 1, `[Unreleased]` and `changelog.d/` are empty: the
+   projection then judges the section of the workspace version, the one the
+   tag will ship, and its report names the section it read.
    A `✅` in `[Unreleased]` without a release build line and a named CI
    job is a `🟡`.
 
@@ -157,7 +166,9 @@ without an explicit operator decision.
    download, and the tag reaches the remote only after it. Export the lane's
    `CARGO_TARGET_DIR` first, so it reuses the warm build instead of the shared
    one, and raise `HYGIENE_VECTOR_TIMEOUT_SECS` when the machine is loaded: a
-   vector that times out fails the gate like a real red.
+   vector that times out fails the gate like a real red. Push from a shell in
+   the foreground, never from a background job: a background job starts with
+   SIGINT ignored, and a `nika-session-host` test fails when it inherits that.
 
    Nothing else. `workflow_dispatch` can replay an existing tag. Dispatch it
    from the current workflow on `main`, while the `tag` input identifies the

@@ -107,7 +107,19 @@ if [[ "$QUICK" == "--quick" ]]; then
   LIB_TESTS="(skipped — pass --no-quick to compute)"
   CLIPPY_STATUS="(skipped)"
 else
-  LIB_TESTS=$(cargo test --workspace --lib 2>&1 | grep "test result" | awk '{sum+=$4; fail+=$6} END {print sum" passed, "fail" failed"}')
+  # A red test run stops this script out loud. Under `pipefail` it used to
+  # end with rc 101 and nothing on screen, the output swallowed by the
+  # substitution (the 0.126.0 rehearsal). The run is logged; a failure names
+  # the failing tests and the log, and writes no block.
+  TEST_LOG="$(mktemp "${TMPDIR:-/tmp}/refresh-status-tests.XXXXXX")"
+  if ! cargo test --workspace --lib >"$TEST_LOG" 2>&1; then
+    echo "refresh-status: cargo test --workspace --lib failed; no status block is written" >&2
+    grep -E '^test .* FAILED$|^error(\[|:)' "$TEST_LOG" | head -n 20 >&2 || true
+    echo "refresh-status: the full output is in $TEST_LOG" >&2
+    exit 1
+  fi
+  LIB_TESTS=$(grep "test result" "$TEST_LOG" | awk '{sum+=$4; fail+=$6} END {print sum" passed, "fail" failed"}')
+  rm -f "$TEST_LOG"
   if cargo clippy --workspace --all-targets -- -D warnings >/dev/null 2>&1; then
     CLIPPY_STATUS="0 warnings"
   else

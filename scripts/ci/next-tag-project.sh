@@ -8,7 +8,8 @@
 # Reads (all derived, never typed) ·
 #   release.yml          the features the downloadable binary is built with
 #   wiring.yaml          declared capabilities + proven_by job keys
-#   CHANGELOG.md         the [Unreleased] section
+#   CHANGELOG.md         the [Unreleased] section, or after the fold the
+#                        section of the workspace version
 #   .github/workflows    CI job keys (the judge that would prove a claim)
 #   estate.yaml          the manifest the tag gate will compare the tree to
 #
@@ -160,6 +161,25 @@ if [ -d "$ENGINE/changelog.d" ]; then
     UNRELEASED="${UNRELEASED:+$UNRELEASED$'\n'}$FRAGMENT_CLAIMS"
   fi
 fi
+# After the fold (RELEASING step 1) the claims sit under `## [<version>]`, and
+# `[Unreleased]` and `changelog.d/` are empty: read that way, step 4 judged
+# zero claims (0 instead of 58, the 0.126.0 rehearsal). The projection then
+# reads the section the tag will ship, the workspace's own version.
+CLAIM_SECTION="[Unreleased]"
+if [ -z "$UNRELEASED" ] && [ -f "$ENGINE/CHANGELOG.md" ]; then
+  TAG_VERSION="$(sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' \
+    "$ENGINE/Cargo.toml" | head -n 1)"
+  if [ -n "$TAG_VERSION" ]; then
+    UNRELEASED="$(
+      awk -v heading="## [$TAG_VERSION]" '
+        index($0, heading) == 1 { grab=1; next }
+        grab && /^## \[/{exit}
+        grab && /^- \*\*/ { print }
+      ' "$ENGINE/CHANGELOG.md"
+    )"
+    [ -z "$UNRELEASED" ] || CLAIM_SECTION="[$TAG_VERSION]"
+  fi
+fi
 
 has_line() { grep -qxF "$1" <<<"$2"; }
 
@@ -185,7 +205,7 @@ done <<<"$CAP_IDS"
 if grep -qiE 'access-harness|harness access|access class' <<<"$UNRELEASED"; then
   if ! has_line "access-harness" "$RELEASE_FEATURES"; then
     UNPROVEN=$((UNPROVEN + 1))
-    UNPROVEN_ROWS="${UNPROVEN_ROWS}CHANGELOG [Unreleased] names the harness · release.yml does not build --features access-harness"$'\n'
+    UNPROVEN_ROWS="${UNPROVEN_ROWS}CHANGELOG ${CLAIM_SECTION} names the harness · release.yml does not build --features access-harness"$'\n'
   fi
 fi
 
@@ -222,10 +242,10 @@ if [ "$JSON" -eq 1 ]; then
     "$CLAIM_N" "$CAP_N" "$JOB_N" "$ESTATE_STALE" "$UNPROVEN"
 else
   printf 'next-tag-project · %s\n' "$ENGINE"
-  printf 'scope · release.yml build line · wiring.yaml · CHANGELOG [Unreleased] · CI job keys · estate.yaml\n'
+  printf 'scope · release.yml build line · wiring.yaml · CHANGELOG %s · CI job keys · estate.yaml\n' "$CLAIM_SECTION"
   printf 'NOT covered · G5/G6 source drops · website · docs\n\n'
   printf 'IN THE BINARY     %s\n' "${FEAT_CSV:-NONE}"
-  printf 'CHANGELOG claims  %s Unreleased bullet(s)\n' "$CLAIM_N"
+  printf 'CHANGELOG claims  %s bullet(s) in %s\n' "$CLAIM_N" "$CLAIM_SECTION"
   printf 'LEDGER rows       %s\n' "$CAP_N"
   printf 'CI job keys       %s\n' "$JOB_N"
   printf '\n'

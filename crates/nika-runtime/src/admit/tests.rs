@@ -1250,6 +1250,31 @@ fn breakdown_counts_only_the_unbounded_tasks() {
     assert!(msg.contains("unpriced model"));
 }
 
+#[test]
+fn breakdown_names_the_call_whose_child_has_no_ceiling() {
+    // The parent has no inference of its own: all its uncapped spend sits
+    // in the child it calls, so the call is counted and named, never
+    // « 0 task(s) … () ».
+    let parent =
+        parse("nika: parent\ntasks:\n  call:\n    invoke:\n      workflow: \"./child.nika\"\n");
+    let child = "nika: child\ntasks:\n  \
+                 a:\n    infer: { prompt: hi, model: \"anthropic/claude-sonnet-5\" }\n";
+    let report = nika_check::check_composed(&parent, "parent.nika", &mut |_| Ok(child.to_owned()));
+    assert!(
+        report.cost.has_unbounded,
+        "the child's uncapped spend reaches the parent"
+    );
+    assert!(
+        report.cost.tasks.iter().all(|t| t.usd.is_some()),
+        "{:?}",
+        report.cost.tasks
+    );
+    assert_eq!(
+        unbounded_breakdown(&report.cost),
+        "1 task(s) have no static ceiling (1 with an uncapped child workflow call: call)"
+    );
+}
+
 /// Spec 02 §Project files: a run never starts on a project file no compose step read; the
 /// launch refuses before the prologue, and the composed workflow clears that gate.
 #[test]

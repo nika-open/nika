@@ -38,6 +38,9 @@ const HELD: &str = "held.json";
 const STANDING: &str = "standing.json";
 /// The key the project's standing consent records hash their values with.
 const STANDING_KEY: &str = "standing.key";
+/// The digest of every file a closed run wrote into one of the project's state folders (spec 10
+/// §The state folder): a file, never a folder named `state`.
+const STATE_WRITES: &str = "state-writes.json";
 /// What a standing consent folder or key shared with another user is told.
 const ALONE: &str = "must belong to you alone (no group or other permission)";
 /// The lock every read-modify-write of the folder holds.
@@ -377,6 +380,28 @@ impl GuardFolder {
     /// [`LedgerError::Io`] when it cannot be written.
     pub fn write_approved<T: Serialize>(&self, body: &T) -> Result<(), LedgerError> {
         self.write(APPROVED, body)
+    }
+
+    /// The engine's record of closed runs' writes into this project's state folders
+    /// (`state-writes.json`), read as `T`, the body its owner defines; `None` when nothing is
+    /// recorded.
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerError::Io`] when the record cannot be read · [`LedgerError::Corrupt`] when it is
+    /// not a record of this project in this format, or not a `T`.
+    pub fn state_writes<T: DeserializeOwned>(&self) -> Result<Option<T>, LedgerError> {
+        self.read::<T>(STATE_WRITES)
+    }
+
+    /// Replace the engine's record of closed runs' writes into this project's state folders
+    /// with `body`, as one new file. Hold [`Self::lock`] around the read and the write.
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerError::Io`] when it cannot be written.
+    pub fn write_state_writes<T: Serialize>(&self, body: &T) -> Result<(), LedgerError> {
+        self.write(STATE_WRITES, body)
     }
 
     /// The operator's copy of this project's standing consent records (`standing.json`), read as

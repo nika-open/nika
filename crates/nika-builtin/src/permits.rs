@@ -34,9 +34,11 @@ use crate::BuiltinFailure;
 
 mod project_file;
 mod state_folder;
+mod state_record;
 
 pub(crate) use project_file::Landing;
 pub(crate) use state_folder::in_state_folder;
+pub use state_record::{StateFiles, StateRecord, StateRecordStore, StateWrites};
 
 /// The spec-canonical code for an effect outside the declared `permits:`
 /// boundary (`05-errors.md` · `security_error` · never retryable, never

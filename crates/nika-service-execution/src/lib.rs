@@ -458,6 +458,7 @@ impl ServiceExecutionDriver {
         let mut runner = self.clone();
         runner.child_account = config.as_ref().and_then(|c| c.inference_admission.clone());
         runner.child_gate = config.as_ref().and_then(|c| c.provider_gate.clone());
+        let config = self.with_state_record(config);
         let runtime = self.base_runtime(default_model, caps, run, config)?;
         let raw_sha = sha256_hex(self.root_source.as_bytes());
         let lf_sha = sha256_hex(lf_normal_form(&self.root_source).as_bytes());
@@ -508,6 +509,27 @@ impl ServiceExecutionDriver {
             config.standing_world = world.cloned();
             config
         })
+    }
+
+    /// `config` carrying the engine's record of closed runs' writes into this project's state
+    /// folders (spec 10 §The state folder), read from the operator's guard folder for the run
+    /// root: a closed workflow's run saves each write it lands there. Without an operator home,
+    /// or when that record cannot be read, the run keeps a record of its own writes only (the
+    /// composition's default): it is served no file an earlier run left.
+    fn with_state_record(&self, config: Option<RuntimeConfig>) -> Option<RuntimeConfig> {
+        let Some(home) = &self.guard_home else {
+            return config;
+        };
+        let closed = nika_check::analyzer::state_folder::closed(&self.workflow);
+        let root = self.sandbox_root();
+        let Ok(record) = nika_runtime::state_writes::state_record(home, &root, closed) else {
+            return config;
+        };
+        let config = config.unwrap_or_else(|| {
+            let run = self.workflow.run.as_ref().map(|run| &run.value);
+            RuntimeConfig::new(None, nika_runtime::compose::RunSeams::of(run).jitter_seed)
+        });
+        Some(config.with_state_record(Arc::new(record)))
     }
 
     fn base_runtime(
@@ -1423,6 +1445,9 @@ impl ChildRunner for ServiceExecutionDriver {
     ) -> Pin<Box<dyn Future<Output = Result<ChildOutcome, ChildRunRefusal>> + 'a>> {
         Box::pin(async move {
             let (logical, source, workflow, report) = self.load_child(&call)?;
+            if let Some(refused) = state_folder_child_refusal(&workflow, &logical) {
+                return Err(refused);
+            }
             let plan = self.child_access_plan(&workflow, &report);
             if let Some(error) = nika_runtime::plan_refusal(&plan)
                 .or_else(|| nika_runtime::modelless_refusal(&workflow, &plan))
@@ -1664,6 +1689,23 @@ fn first_finding(report: &nika_check::CheckReport) -> (String, String) {
             )
         },
     )
+}
+
+/// A workflow that names a state folder is never called as a child (spec 10 §The state folder):
+/// the refusal of such a child, `logical`, at admission, before any task of it runs. The check
+/// refuses a parent whose child resolves statically; this judges the child the run loads.
+fn state_folder_child_refusal(workflow: &RawWorkflow, logical: &str) -> Option<ChildRunRefusal> {
+    let named = nika_check::analyzer::state_folder::names_own_state_folder(workflow)
+        || !nika_check::analyzer::state_folder::scan(workflow).is_empty();
+    named.then(|| {
+        refusal(
+            "NIKA-AUTH-013",
+            format!(
+                "the child workflow `{logical}` names a state folder, and a workflow that names \
+                 one is never called as a child"
+            ),
+        )
+    })
 }
 
 fn refusal(code: &str, message: String) -> ChildRunRefusal {

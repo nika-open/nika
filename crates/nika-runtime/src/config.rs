@@ -64,6 +64,11 @@ pub struct RuntimeConfig {
     /// run's teardown moves only what the run created. `None` = nothing
     /// recorded (the teardown then moves nothing it cannot place).
     pub write_origins: Option<std::sync::Arc<nika_builtin::WriteOrigins>>,
+    /// The engine's record of closed runs' writes into the project's state folders (spec 10
+    /// §The state folder): the builtin plane serves a state folder read only the bytes it
+    /// holds, refuses a resumed run's write there, and adds a closed run's write. `None` = no
+    /// record, so no state folder read is judged by one (a run with no project root).
+    pub state_record: Option<std::sync::Arc<nika_builtin::StateRecord>>,
     /// The reads of a run under a standing consent record (spec 10, standing consent (b)):
     /// the builtin plane judges every read against them, a gate passes on the record only
     /// while they agree, and the run stops at its next wave boundary once a read after a gate
@@ -113,6 +118,7 @@ impl RuntimeConfig {
             sandbox_waived: false,
             project_root_fingerprint: None,
             write_origins: None,
+            state_record: None,
             standing_world: None,
             standing_admission: None,
             provider_gate: None,
@@ -144,6 +150,13 @@ impl RuntimeConfig {
         admission: crate::approval::standing::StandingAdmission,
     ) -> Self {
         self.standing_admission = Some(admission);
+        self
+    }
+
+    /// Judge the run's state folder reads and writes against the engine's record (builder).
+    #[must_use]
+    pub fn with_state_record(mut self, record: std::sync::Arc<nika_builtin::StateRecord>) -> Self {
+        self.state_record = Some(record);
         self
     }
 

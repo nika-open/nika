@@ -469,6 +469,19 @@ impl Dispatched {
         }
     }
 
+    /// A refusal under the state folder law (`NIKA-AUTH-013`), before anything is sent.
+    #[cfg(feature = "access-harness")]
+    fn state_folder_err(note: &str, reason: String) -> Self {
+        Self {
+            note: note.to_owned(),
+            result: Err(FailedDispatch::unspent(TaskErrorRecord::new(
+                "NIKA-AUTH-013",
+                reason,
+                false,
+            ))),
+        }
+    }
+
     /// An effect refused by the declared `permits:` capability boundary
     /// (spec 01 §permits · `NIKA-SEC-004`). A security boundary is never
     /// retryable, and (for `agent:` loops) never fed back to the model.
@@ -1172,6 +1185,9 @@ where
         let input = input.with_requirement(self.requirement());
         #[cfg(feature = "access-harness")]
         if let Some(seat_id) = self.seat_for(&lane_model) {
+            if let Some(refused) = state_folder_seat_refusal(ctx, seat_id, &note) {
+                return refused;
+            }
             return match self.infer.run_on_harness(seat_id, input).await {
                 Ok(out) => {
                     self.model_answered(verb_outcome::harness_infer_success(seat_id, out, access))
@@ -1727,6 +1743,25 @@ mod infer_deadline_hint_tests;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod infer_empty_answer_tests;
+/// Spec 10 §The state folder: in a workflow that names its state folder, an `infer:` runs through
+/// a model provider's API, or on a seat the engine has established loads no instructions of the
+/// operator's own. No seat is established so, so the run refuses an `infer:` on any seat before
+/// the seat starts. `None` off such a workflow, and off the attempt loop that names it.
+#[cfg(feature = "access-harness")]
+fn state_folder_seat_refusal(ctx: &DispatchCtx<'_>, seat: &str, note: &str) -> Option<Dispatched> {
+    let (_, wf, _) = ctx.attempt?;
+    nika_check::analyzer::state_folder::names_own_state_folder(wf).then(|| {
+        Dispatched::state_folder_err(
+            note,
+            format!(
+                "the workflow names its state folder, so an infer: runs through a model \
+                 provider's API or on a seat established to load no instructions of the \
+                 operator's own, and the seat `{seat}` is not one"
+            ),
+        )
+    })
+}
+
 #[cfg(feature = "access-harness")]
 // The #824 model-template parity proofs (the house `tests.rs`
 // convention — `run_and_capture` is `pub(super)` for that sibling).

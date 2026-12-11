@@ -82,7 +82,10 @@ pub use defs::{TOOLS_EXPORT_VERSION, tool_defs, tools_json};
 pub use image::ImageKeys;
 pub use live::LiveInspect;
 pub use net_echo::ConnectionEcho;
-pub use permits::{FsBoundary, WithheldFile, is_proc_device, is_process_environment};
+pub use permits::{
+    FsBoundary, StateFiles, StateRecord, StateRecordStore, StateWrites, WithheldFile,
+    is_proc_device, is_process_environment,
+};
 pub use standing_inventory::{InventoryBounds, InventoryRefused, LeftOut};
 pub use standing_listing::LISTING_FORMAT;
 pub use standing_world::{Inventory, ReachRefused, StandingWorld};
@@ -332,6 +335,9 @@ pub struct BuiltinDispatcher<F, H, C, Em, P, W> {
     /// gate, every later call refuses. `None` outside such a run (no production door sets it
     /// yet).
     standing_reads: Option<Arc<standing_reads::StandingReads>>,
+    /// The engine's record of closed runs' writes into state folders (spec 10 §The state
+    /// folder), judged on every read and write of the run's builtins. `None`: no record.
+    state_record: Option<Arc<permits::StateRecord>>,
 }
 
 impl<F, H, C, Em, P, W> BuiltinDispatcher<F, H, C, Em, P, W> {
@@ -361,6 +367,7 @@ impl<F, H, C, Em, P, W> BuiltinDispatcher<F, H, C, Em, P, W> {
             system_voice: None,
             write_origins: None,
             standing_reads: None,
+            state_record: None,
         }
     }
 
@@ -423,6 +430,15 @@ impl<F, H, C, Em, P, W> BuiltinDispatcher<F, H, C, Em, P, W> {
     #[must_use]
     pub fn with_write_origins(mut self, origins: Option<Arc<WriteOrigins>>) -> Self {
         self.write_origins = origins;
+        self
+    }
+
+    /// Judge every read and write of this run in a state folder against the engine's record of
+    /// closed runs' writes: a read is served only the bytes it holds, a resumed run's write is
+    /// refused, and a closed run's write joins it.
+    #[must_use]
+    pub fn with_state_record(mut self, record: Option<Arc<permits::StateRecord>>) -> Self {
+        self.state_record = record;
         self
     }
 
@@ -769,6 +785,7 @@ where
     fn judged(&self) -> judged_fs::JudgedFs<'_, F> {
         judged_fs::JudgedFs::new(self.fs.as_ref(), &self.fs_boundary)
             .with_standing(self.standing_reads.as_deref())
+            .with_state(self.state_record.as_deref())
     }
 
     /// `nika:read` under the boundary: the early coded gate, then the

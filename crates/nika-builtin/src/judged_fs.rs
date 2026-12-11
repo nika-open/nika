@@ -50,7 +50,7 @@ use nika_kernel::io::fs::{
 };
 
 use crate::BuiltinFailure;
-use crate::permits::{FsAccess, FsBoundary, Landing, SEC_DENIED};
+use crate::permits::{FsAccess, FsBoundary, Landing, SEC_DENIED, StateRecord};
 use crate::standing_reads::StandingReads;
 
 /// The hard bound on the re-judge loop · a path that keeps resolving to a
@@ -68,6 +68,10 @@ pub(crate) struct JudgedFs<'a, F> {
     /// existence probe and listing is checked against its inventory, on the bytes before any
     /// decoding. `None` outside such a run.
     standing: Option<&'a StandingReads>,
+    /// The engine's record of closed runs' writes into state folders: every read of a state
+    /// folder is served only the bytes it holds, a resumed run's write there is refused, and a
+    /// closed run's write adds its bytes. `None` outside a run that carries one.
+    state: Option<&'a StateRecord>,
 }
 
 impl<'a, F> JudgedFs<'a, F> {
@@ -78,12 +82,19 @@ impl<'a, F> JudgedFs<'a, F> {
             inner,
             boundary,
             standing: None,
+            state: None,
         }
     }
 
     /// The same view, its reads also checked against a standing consent record's inventory.
     pub(crate) fn with_standing(mut self, standing: Option<&'a StandingReads>) -> Self {
         self.standing = standing;
+        self
+    }
+
+    /// The same view, its state folder reads and writes judged against the engine's record.
+    pub(crate) fn with_state(mut self, state: Option<&'a StateRecord>) -> Self {
+        self.state = state;
         self
     }
 
@@ -155,7 +166,8 @@ impl<F: FsReadDyn> JudgedFs<'_, F> {
             }
         };
         let bytes = self.unless_failed(path, read)?;
-        self.checked(path, bytes)
+        let bytes = self.checked(path, bytes)?;
+        self.state_checked(path, bytes).await
     }
 
     /// The judged string read · same delegation law, then the pinned
@@ -168,7 +180,7 @@ impl<F: FsReadDyn> JudgedFs<'_, F> {
         } else {
             match self.read_withheld(path).await {
                 Ok(Some(bytes)) => Ok(bytes),
-                Ok(None) if self.standing.is_none() => {
+                Ok(None) if self.standing.is_none() && self.state.is_none() => {
                     return self.inner.read_to_string(path).await;
                 }
                 // Under a record the bytes are checked before they are decoded.
@@ -178,10 +190,19 @@ impl<F: FsReadDyn> JudgedFs<'_, F> {
         };
         let bytes = self.unless_failed(path, read)?;
         let bytes = self.checked(path, bytes)?;
+        let bytes = self.state_checked(path, bytes).await?;
         String::from_utf8(bytes.to_vec()).map_err(|e| FsError::InvalidData {
             path: path.display().to_string(),
             reason: e.to_string(),
         })
+    }
+
+    /// The bytes a read hands the workflow, once the state folder record holds them.
+    async fn state_checked(&self, path: &Path, bytes: Bytes) -> Result<Bytes, FsError> {
+        if let Some(state) = self.state {
+            state.check_read(self.inner, path, &bytes).await?;
+        }
+        Ok(bytes)
     }
 
     /// The read under an UNDECLARED boundary that withholds a credential
@@ -261,8 +282,9 @@ impl<F: FsReadDyn> JudgedFs<'_, F> {
 }
 
 /// A refusal the judged view carried inside an `Io` error, back under its own code: the
-/// boundary's `NIKA-SEC-004`, a withheld credential store's `NIKA-AUTH-012`, or a standing
-/// consent record's world changed (`NIKA-SEC-010`). Every other error stays the op's to map.
+/// boundary's `NIKA-SEC-004`, a withheld credential store's `NIKA-AUTH-012`, the state folder
+/// record's `NIKA-AUTH-013`, or a standing consent record's world changed (`NIKA-SEC-010`).
+/// Every other error stays the op's to map.
 pub(crate) fn judged_refusal(error: &FsError) -> Option<BuiltinFailure> {
     if let Some(changed) = crate::standing_reads::world_changed_refusal(error) {
         return Some(changed);
@@ -270,12 +292,16 @@ pub(crate) fn judged_refusal(error: &FsError) -> Option<BuiltinFailure> {
     let FsError::Io { reason } = error else {
         return None;
     };
-    [SEC_DENIED, crate::permits::AUTH_STORE]
-        .into_iter()
-        .find_map(|code| {
-            let message = reason.strip_prefix(code)?.strip_prefix(" · ")?;
-            Some(BuiltinFailure::new(code, message))
-        })
+    [
+        SEC_DENIED,
+        crate::permits::AUTH_STORE,
+        crate::permits::AUTH_STATE,
+    ]
+    .into_iter()
+    .find_map(|code| {
+        let message = reason.strip_prefix(code)?.strip_prefix(" · ")?;
+        Some(BuiltinFailure::new(code, message))
+    })
 }
 
 /// The pin's own coded refusal for the path that cannot be resolved at
@@ -403,6 +429,9 @@ impl<F: FsReadDyn> FsReadDyn for JudgedFs<'_, F> {
                 _ => standing.unknown_read(path)?,
             }
         }
+        if let (Some(state), BoundedRead::Whole(bytes)) = (self.state, &read) {
+            state.check_read(self.inner, path, bytes).await?;
+        }
         Ok(read)
     }
 }
@@ -438,6 +467,22 @@ impl<F: FsReadDyn + FsWriteDyn + FsMetaDyn> JudgedFs<'_, F> {
             .map_err(|denied| PinError::Denied(denied).into_fs())
     }
 
+    /// Before a write: a resumed run never writes a state folder.
+    async fn state_write(&self, path: &Path) -> Result<(), FsError> {
+        match self.state {
+            Some(state) => state.check_write(self.inner, path).await,
+            None => Ok(()),
+        }
+    }
+
+    /// After a write landed: a closed run's bytes join the state folder record.
+    async fn state_landed(&self, path: &Path, contents: &[u8]) -> Result<(), FsError> {
+        match self.state {
+            Some(state) => state.landed(self.inner, path, contents).await,
+            None => Ok(()),
+        }
+    }
+
     /// After the write landed: the coded refusal when it created a file no
     /// workflow writes (removed first, while still the file judged).
     async fn after_write(&self, path: &Path, landing: &Landing) -> Result<(), FsError> {
@@ -456,19 +501,23 @@ impl<F: FsReadDyn + FsWriteDyn + FsMetaDyn> FsWriteDyn for JudgedFs<'_, F> {
     /// it; an error of the write names the path as written.
     async fn write(&self, path: &Path, contents: &[u8]) -> Result<(), FsError> {
         self.halted()?;
+        self.state_write(path).await?;
         let landing = self.before_write(path).await?;
         (self.inner.write(&landing.target, contents).await)
             .map_err(|error| landing.spelled(error, path))?;
-        self.after_write(path, &landing).await
+        self.after_write(path, &landing).await?;
+        self.state_landed(path, contents).await
     }
 
     /// The exclusive write, judged as `write` is.
     async fn write_new(&self, path: &Path, contents: &[u8]) -> Result<(), FsError> {
         self.halted()?;
+        self.state_write(path).await?;
         let landing = self.before_write(path).await?;
         (self.inner.write_new(&landing.target, contents).await)
             .map_err(|error| landing.spelled(error, path))?;
-        self.after_write(path, &landing).await
+        self.after_write(path, &landing).await?;
+        self.state_landed(path, contents).await
     }
 
     async fn create_dir_all(&self, path: &Path) -> Result<(), FsError> {

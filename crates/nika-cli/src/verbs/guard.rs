@@ -603,14 +603,17 @@ fn reads_script_from_stdin(words: &[&Tok], cwd: Option<&Path>) -> bool {
 /// `.` segments fold (`//dev/stdin` · `/dev/./stdin`), a relative one
 /// placed under the tracked `cd` (`cd /dev/fd && bash 0`). A path the
 /// judge cannot place without the filesystem (a `..` segment, a `~` home,
-/// a relative name after a `cd` it could not follow) counts as stdin. What
-/// a named file holds is the file's business, as for `bash foo.sh`.
+/// a relative name after a `cd` it could not follow) counts as stdin, and so
+/// does a relative name whose last segment is a bare number (`0` · `./0`),
+/// an fd name in any directory the line may sit in. What a named file holds
+/// is the file's business, as for `bash foo.sh`.
 fn names_stdin(operand: &str, cwd: Option<&Path>) -> bool {
     if operand == "-" || operand.starts_with('~') {
         return true;
     }
+    let relative = !operand.starts_with('/');
     let placed = match cwd {
-        _ if operand.starts_with('/') => operand.to_owned(),
+        _ if !relative => operand.to_owned(),
         Some(dir) => format!("{}/{operand}", dir.display()),
         None => return true,
     };
@@ -618,7 +621,10 @@ fn names_stdin(operand: &str, cwd: Option<&Path>) -> bool {
         .split('/')
         .filter(|segment| !segment.is_empty() && *segment != ".")
         .collect();
-    segments.contains(&"..") || matches!(segments.as_slice(), [.., "stdin"] | [.., "fd", _])
+    let bare_number = |segment: &&str| segment.bytes().all(|b| b.is_ascii_digit());
+    (relative && segments.last().is_some_and(bare_number))
+        || segments.contains(&"..")
+        || matches!(segments.as_slice(), [.., "stdin"] | [.., "fd", _])
 }
 
 /// `env [opts] [VAR=x …] cmd …` — the real command sits after the

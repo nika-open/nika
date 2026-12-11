@@ -844,6 +844,10 @@ fn a_script_read_from_stdin_stays_visible() {
         ("cd /dev/fd && cat x.sh | bash 0", &pipe),
         ("cd /dev && bash ./stdin < x.sh", &redirect),
         ("cd \"$D\" && cat x.sh | bash 0", &pipe),
+        ("pushd /dev/fd && cat x.sh | bash 0", &pipe),
+        ("pushd /dev/fd && cat x.sh | bash ./0", &pipe),
+        ("pushd /dev/fd && bash .//3 < x.sh", &redirect),
+        ("builtin cd /dev/fd; bash 0 < x.sh", &redirect),
         ("bash ~/x.sh < in", &redirect),
     ] {
         assert_eq!(&judge_line(line, Some(dir.path())), want, "line: {line}");

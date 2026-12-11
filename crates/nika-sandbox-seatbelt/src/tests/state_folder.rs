@@ -37,7 +37,8 @@ fn the_state_folder_deny_reads_and_writes_in_every_letter_case() {
             .contains("(deny file-write-unlink (regex #\"/\\.[nN][iI](k|K|\u{212A})[aA]$\"))")
     );
     for part in [
-        "[nN]", "[iI]", "\u{212A}", "[aA]", "\u{17F}", "[tT]", "[eE]", "(/|$)",
+        "[nN]", "[iI]", "\u{212A}", "[aA]", "\u{17F}", "\u{FB05}", "\u{FB06}", "[tT]", "[eE]",
+        "(/|$)",
     ] {
         assert!(STATE_FOLDER_DENY.contains(part), "{part}");
     }

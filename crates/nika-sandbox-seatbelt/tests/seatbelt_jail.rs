@@ -554,7 +554,8 @@ fn every_state_folder_stays_out_of_the_jail() {
     let project = Project::new("state");
     let state = project.0.join(".nika/state/w");
     let deep = project.0.join("sub/inner/.nika/state/v");
-    for folder in [&state, &deep] {
+    let ligature = project.0.join("lig/.nika/\u{FB06}ate/v");
+    for folder in [&state, &deep, &ligature] {
         std::fs::create_dir_all(folder).expect("mkdir state");
         std::fs::write(folder.join("f"), "kept\n").expect("state file");
     }
@@ -571,10 +572,11 @@ fn every_state_folder_stays_out_of_the_jail() {
         "ln -s .nika/state/w/f soft && cat soft",
         "mv sub/inner/.nika sub/inner/.moved && cat sub/inner/.moved/state/v/f",
         "rm -r sub/inner/.nika",
+        "cat lig/.nika/\u{FB06}ate/v/f",
     ] {
         project.refuses(line);
     }
-    for folder in [&state, &deep] {
+    for folder in [&state, &deep, &ligature] {
         assert_eq!(
             std::fs::read(folder.join("f")).expect("still there"),
             b"kept\n",
@@ -587,5 +589,13 @@ fn every_state_folder_stays_out_of_the_jail() {
     assert!(
         fresh.status.success(),
         "a fresh .nika folder is made: {fresh:?}"
+    );
+    // A folder renamed into place as `.nika` is not refused here: its bytes are unrecorded, so
+    // the next closed run's read of them is refused by the engine's record (NIKA-AUTH-013).
+    let placed = project
+        .run("mkdir -p x/state/w && echo y > x/state/w/f && mkdir -p fresh2 && mv x fresh2/.nika");
+    assert!(
+        placed.status.success(),
+        "a rename into place is the record's to refuse: {placed:?}"
     );
 }

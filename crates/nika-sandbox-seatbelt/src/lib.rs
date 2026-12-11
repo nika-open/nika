@@ -503,14 +503,15 @@ fn build_profile(spec: &SandboxSpec, cwd: Option<&Path>) -> Result<String, Comma
 
 /// The state folder deny (spec 10 §The state folder): every `.nika/state` folder at any depth, in
 /// any letter case under full Unicode case folding (U+212A KELVIN SIGN folds to `k`, U+017F LATIN
-/// SMALL LETTER LONG S to `s`), and everything in it, for reading and for writing, creating
-/// included; and every `.nika` folder's own entry for removal and renaming, so no move of it
-/// takes a state folder out from under the first rule, while a fresh `.nika` folder (a nested
-/// run's own traces) is still made. They are the profile's last rules:
-/// in SBPL the last matching rule wins, so no allow written before them reopens a state folder,
+/// SMALL LETTER LONG S to `s`, U+FB05 and U+FB06, the `st` ligatures, to `st`), and everything
+/// in it, for reading and for writing, creating included; and every `.nika` folder's own entry
+/// for removal and renaming, so no move of it takes a state folder out from under the first
+/// rule, while a fresh `.nika` folder (a nested run's own traces) is still made. They are the
+/// profile's last rules: in SBPL the last matching rule wins, so no allow written before them
+/// reopens a state folder,
 /// whenever the folder appears.
 const STATE_FOLDER_DENY: &str = "(deny file-read* file-write* (regex \
-     #\"/\\.[nN][iI](k|K|\u{212A})[aA]/(s|S|\u{17F})[tT][aA][tT][eE](/|$)\"))\n\
+     #\"/\\.[nN][iI](k|K|\u{212A})[aA]/((s|S|\u{17F})[tT]|\u{FB05}|\u{FB06})[aA][tT][eE](/|$)\"))\n\
      (deny file-write-unlink (regex #\"/\\.[nN][iI](k|K|\u{212A})[aA]$\"))\n";
 
 /// The paths no write grant opens ([`SandboxSpec::fs_write_denied`]): one

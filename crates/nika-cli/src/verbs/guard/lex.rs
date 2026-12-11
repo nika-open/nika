@@ -12,12 +12,15 @@
 /// The shell operators the lexer emits. `Redirect` and `Paren` stay
 /// inside a segment (a redirect's target is never the workflow; a
 /// subshell paren is a word-like marker); the rest separate the simple
-/// commands of a `;`/newline/`&&`/`||`/`|` line.
+/// commands of a `;`/newline/`&`/`&&`/`||`/`|` line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Op {
     And,
     Or,
     Seq,
+    /// A lone `&`: the and-or list before it runs in the background, in a
+    /// subshell of its own, and the next command starts at once.
+    Background,
     Pipe,
     Redirect,
     /// `(` or `)` — the metacharacters: `(nika run x)` is a subshell.
@@ -299,19 +302,28 @@ fn operator_at(chars: &[char], i: usize) -> Option<(Op, usize)> {
     let two = chars.get(i + 1);
     match c {
         '&' if two == Some(&'&') => Some((Op::And, 2)),
-        // A background `&` sequences just like `;` for the guard.
-        '&' | ';' => Some((Op::Seq, 1)),
+        // `&>` · `&>>` send both streams to a file: a redirect, never a
+        // background job.
+        '&' if two == Some(&'>') => Some((Op::Redirect, redirect_len(chars, i))),
+        '&' => Some((Op::Background, 1)),
+        ';' => Some((Op::Seq, 1)),
         '|' if two == Some(&'|') => Some((Op::Or, 2)),
+        // `|&` pipes stderr with stdout: a pipe all the same.
+        '|' if two == Some(&'&') => Some((Op::Pipe, 2)),
         '|' => Some((Op::Pipe, 1)),
-        '>' | '<' => {
-            let mut j = i;
-            while j < chars.len() && matches!(chars[j], '>' | '<' | '&' | '0'..='9') {
-                j += 1;
-            }
-            Some((Op::Redirect, j - i))
-        }
+        '>' | '<' => Some((Op::Redirect, redirect_len(chars, i))),
         _ => None,
     }
+}
+
+/// The length of the redirect cluster starting at `i` (`>` · `2>>` ·
+/// `>&2` · `&>`).
+fn redirect_len(chars: &[char], i: usize) -> usize {
+    let mut j = i;
+    while j < chars.len() && matches!(chars[j], '>' | '<' | '&' | '0'..='9') {
+        j += 1;
+    }
+    j - i
 }
 
 /// A single-quoted span from the quote at `i` — literal, never dynamic.

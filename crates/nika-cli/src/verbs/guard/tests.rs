@@ -843,6 +843,7 @@ fn a_script_read_from_stdin_stays_visible() {
         ("cat x.sh | bash /proc/self//fd/0", &pipe),
         ("cd /dev/fd && cat x.sh | bash 0", &pipe),
         ("cd /dev && bash ./stdin < x.sh", &redirect),
+        ("cd \"$D\" && cat x.sh | bash 0", &pipe),
         ("bash ~/x.sh < in", &redirect),
     ] {
         assert_eq!(&judge_line(line, Some(dir.path())), want, "line: {line}");

@@ -602,16 +602,17 @@ fn reads_script_from_stdin(words: &[&Tok], cwd: Option<&Path>) -> bool {
 /// onto another (`bash /dev/fd/3 3<&0`). The path is read after empty and
 /// `.` segments fold (`//dev/stdin` · `/dev/./stdin`), a relative one
 /// placed under the tracked `cd` (`cd /dev/fd && bash 0`). A path the
-/// judge cannot place without the filesystem (a `..` segment, a `~` home)
-/// counts as stdin. What a named file holds is the file's business, as
-/// for `bash foo.sh`.
+/// judge cannot place without the filesystem (a `..` segment, a `~` home,
+/// a relative name after a `cd` it could not follow) counts as stdin. What
+/// a named file holds is the file's business, as for `bash foo.sh`.
 fn names_stdin(operand: &str, cwd: Option<&Path>) -> bool {
     if operand == "-" || operand.starts_with('~') {
         return true;
     }
     let placed = match cwd {
-        Some(dir) if !operand.starts_with('/') => format!("{}/{operand}", dir.display()),
-        _ => operand.to_owned(),
+        _ if operand.starts_with('/') => operand.to_owned(),
+        Some(dir) => format!("{}/{operand}", dir.display()),
+        None => return true,
     };
     let segments: Vec<&str> = placed
         .split('/')

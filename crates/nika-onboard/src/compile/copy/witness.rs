@@ -19,7 +19,7 @@ use nika_compile_cognition::rehearse::Digest;
 use nika_fs::{EffectLedger, OwnedDir, RoomLimits, RootedFs};
 use nika_kernel::fs::{FsError, FsListDyn as _, FsMetaDyn as _, FsReadDyn as _};
 
-use crate::compile::room::{ObservedRoom, ROOM_FILES, spelled, split_pattern};
+use crate::compile::room::{ObservedRoom, REHEARSAL_STACK, ROOM_FILES, spelled, split_pattern};
 
 mod world;
 pub use world::WorldBefore;
@@ -420,21 +420,26 @@ fn same_path(left: &str, right: &str) -> bool {
 }
 
 /// Run the future `make` gives to completion on a thread and an executor of its own, never
-/// inside a caller's runtime: `None` when the executor could not start or the thread panicked.
+/// inside a caller's runtime: `None` when the thread or the executor could not start, or the
+/// thread panicked. The thread has an explicit stack ([`REHEARSAL_STACK`]): it drives the copy
+/// gate's rounds, whose rehearsals each run on a worker of their own.
 pub(super) fn on_worker<T, F>(make: impl FnOnce() -> F + Send) -> Option<T>
 where
     T: Send,
     F: Future<Output = T>,
 {
     std::thread::scope(|scope| {
-        scope
-            .spawn(move || {
+        std::thread::Builder::new()
+            .name("nika-copy-gate".to_owned())
+            .stack_size(REHEARSAL_STACK)
+            .spawn_scoped(scope, move || {
                 let executor = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
                     .ok()?;
                 Some(executor.block_on(make()))
             })
+            .ok()?
             .join()
             .ok()
             .flatten()

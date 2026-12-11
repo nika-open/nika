@@ -355,15 +355,32 @@ impl Rehearse for ObservedRoom {
         };
         Box::pin(async move {
             let candidate_sha256 = job.candidate_sha256.clone();
-            // The whole rehearsal runs on a worker and an executor of its own: the run is driven
-            // there, and its room is drained and removed before the worker answers.
-            match tokio::task::spawn_blocking(move || job.run()).await {
-                Ok(report) => report,
-                Err(_) => lost(candidate_sha256),
+            // The whole rehearsal runs on a worker of its own, with a stack of its own whatever
+            // executor asks for it, and an executor of its own: the run is driven there, and its
+            // room is drained and removed before the worker answers. A blocking-pool thread only
+            // waits for that worker to finish.
+            let worker = std::thread::Builder::new()
+                .name("nika-rehearsal".to_owned())
+                .stack_size(REHEARSAL_STACK)
+                .spawn(move || job.run());
+            let Ok(worker) = worker else {
+                return lost(candidate_sha256);
+            };
+            match tokio::task::spawn_blocking(move || worker.join()).await {
+                Ok(Ok(report)) => report,
+                _ => lost(candidate_sha256),
             }
         })
     }
 }
+
+/// The stack of a thread that drives a whole rehearsal or the copy gate's rounds: 8 MiB, the
+/// size of a process's main thread, as a session turn's thread has. A rehearsal runs a whole
+/// workflow; on 11 December 2026 one needed about 940 KiB, measured in a debug build only
+/// (aarch64 macOS, `RUST_MIN_STACK` bisected on a room test): 8 MiB is about eight times that
+/// need. A default thread is 2 MiB, and a blocking-pool thread takes its executor's default,
+/// which the room does not choose.
+pub(crate) const REHEARSAL_STACK: usize = 8 << 20;
 
 /// The report of a worker that stopped before it answered: no run it can vouch for, and no
 /// verified cleanup.
@@ -412,7 +429,9 @@ impl Job {
             .enable_all()
             .build();
         match executor {
-            Ok(executor) => executor.block_on(self.rehearse(&screened)),
+            // Boxed: the rehearsal's future holds a whole engine run, so the worker's frame
+            // carries a pointer to it rather than the future itself.
+            Ok(executor) => executor.block_on(Box::pin(self.rehearse(&screened))),
             Err(error) => record::refused(
                 self.candidate_sha256,
                 Refused::new(

@@ -157,9 +157,39 @@ fn classify_terminal_outcome(status: i32, stderr: &str) -> ShellAdapterOutcome {
 
 /// Name what the jail denied when stderr identifies it. Unknown operations
 /// stay unknown: never recommend `permits.fs.read` unless the line is a
-/// read denial.
+/// read denial. A denial of a direct child of the macOS per-user temp folder
+/// also says why a tool lands there ([`user_temp_denial_teaching`]).
 fn confinement_refusal_reason(status: i32, stderr: &str) -> String {
-    match classify_denial(stderr) {
+    let denial = classify_denial(stderr);
+    let denied = match &denial {
+        Denial::SandboxRead(path) | Denial::SandboxWrite(path) | Denial::Named(path) => {
+            user_temp_denied(path)
+        }
+        Denial::Socket(_) | Denial::Unknown => None,
+    };
+    let reason = denial_reason(status, &denial);
+    match denied {
+        Some(folder) => format!("{reason} · {}", user_temp_denial_teaching(folder)),
+        None => reason,
+    }
+}
+
+/// What a denial of a direct child of the macOS per-user temp folder adds (#2144): `mktemp`
+/// with no template lands there whatever `TMPDIR` says, and a template under `TMPDIR` does not.
+fn user_temp_denial_teaching(folder: &str) -> String {
+    format!(
+        "`{folder}` is the macOS per-user temp folder: `mktemp` with no template (or with \
+         `-t`) writes there whatever `TMPDIR` says, and the confinement admits that folder \
+         only through `permits.fs` (an entry for that folder opens every file in it to the \
+         task). A confined task's `TMPDIR` is a folder it may write, \
+         unless the task sets its own: give `mktemp` a template there, \
+         `mktemp \"${{TMPDIR:-/tmp}}/name.XXXXXX\"`"
+    )
+}
+
+/// The denial's own words, by the class stderr proved.
+fn denial_reason(status: i32, denial: &Denial<'_>) -> String {
+    match denial {
         Denial::SandboxRead(path) => format!(
             "seatbelt refused the confined process (status {status}): stderr reports a read denial of `{path}` — check `permits.fs.read` and OS access"
         ),
@@ -247,12 +277,7 @@ fn user_temp_failure(stderr: &str) -> Option<(&str, &str)> {
 }
 
 fn user_temp_failure_line(line: &str) -> Option<(&str, &str)> {
-    let (root, at) = USER_FOLDER_ROOTS.iter().find_map(|root| {
-        line.match_indices(root)
-            .map(|(at, _)| at)
-            .find(|&at| starts_a_path(line, at))
-            .map(|at| (*root, at))
-    })?;
+    let (root, at) = user_folder_root_at(line)?;
     let (path, after) = path_at(line, at)?;
     // What the line says about the path, never what the path's name holds.
     let said = [line.get(..at)?, after].map(str::to_ascii_lowercase);
@@ -264,6 +289,31 @@ fn user_temp_failure_line(line: &str) -> Option<(&str, &str)> {
     if !says(&FAILURE_WORDS) || says(&OTHER_CAUSES) {
         return None;
     }
+    Some((path, user_temp_folder_of(path, root)?))
+}
+
+/// The per-user temp folder whose direct child a proven denial names (#2144): the root,
+/// path and shape [`user_temp_failure_line`] reads, without its failure words, since the
+/// denial already says the access failed.
+fn user_temp_denied(denied: &str) -> Option<&str> {
+    let (root, at) = user_folder_root_at(denied)?;
+    let (path, _) = path_at(denied, at)?;
+    user_temp_folder_of(path, root)
+}
+
+/// The first place a path under a macOS per-user folder root starts in `text`, with its root.
+fn user_folder_root_at(text: &str) -> Option<(&'static str, usize)> {
+    USER_FOLDER_ROOTS.iter().find_map(|root| {
+        text.match_indices(root)
+            .map(|(at, _)| at)
+            .find(|&at| starts_a_path(text, at))
+            .map(|at| (*root, at))
+    })
+}
+
+/// The per-user temp folder `path` is a direct child of (`<root><xx>/<id>/T/<name>`), under
+/// `root`; `None` for any other shape.
+fn user_temp_folder_of<'a>(path: &'a str, root: &str) -> Option<&'a str> {
     let mut parts = path.strip_prefix(root)?.split('/');
     let (Some(bucket), Some(id), Some("T"), Some(name), None) = (
         parts.next(),
@@ -280,8 +330,7 @@ fn user_temp_failure_line(line: &str) -> Option<(&str, &str)> {
     if dots(bucket) || dots(id) || dots(name) || name.starts_with("nika-scratch-") {
         return None;
     }
-    let folder = path.strip_suffix(name)?.strip_suffix('/')?;
-    Some((path, folder))
+    path.strip_suffix(name)?.strip_suffix('/')
 }
 
 /// Whether a path can start at byte `at` of `line`: at its head, or after a

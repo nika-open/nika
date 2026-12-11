@@ -854,9 +854,12 @@ never reaches into one. Case folding decides what is reserved, not the workflow'
 path whose parts match `.nika/state` in any letter case, under full Unicode case folding, is a
 state folder, and an entry that spells one other than byte for byte as above is refused. At
 run, the engine judges a path by file identity: a path that reaches a file in a state folder by
-another name, a link included, is that folder. The confinement the engine applies to a program
-it launches and the folder it gives a stdio MCP server leave every state folder out, for
-reading and for writing. A parent never holds a grant to a child's state folder
+another name, a link included, is that folder. That judgment takes the whole path, from the root
+of the file system: at run, in a project whose root is or lies in a state folder, every path under
+that root, the workflow's own folder included, is in that folder, which is never its own. The
+confinement the engine applies to a program it launches and the folder it gives a
+stdio MCP server leave every state folder out, for reading and for writing. A parent never
+holds a grant to a child's state folder
 ([14](./14-composition.md)), so a workflow that names its state folder is never called as a
 child workflow. A grant that reaches a state folder in any other way, another workflow's
 included, and such a call are refused with `NIKA-AUTH-013`: at check where the child resolves

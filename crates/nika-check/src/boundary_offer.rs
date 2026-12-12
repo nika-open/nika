@@ -91,6 +91,16 @@ pub(super) fn lane(
     if judged && escapes_empty {
         offer_tightest(&effective, hints);
     }
+    // An `exec:` host only the run resolves is named before it, unless `*` admits every host;
+    // with no block, the zero-authority refusal owns the repair (no double-teaching).
+    let silent = (effective.declared.as_ref()).is_none_or(|p| {
+        (p.net.as_ref()).is_some_and(|net| net.http.iter().any(|entry| entry == "*"))
+    });
+    if !silent {
+        for (task, note) in crate::permits_infer::exec_computed_hosts(wf, flow) {
+            hints.push(crate::hints::hint("permits", &task, note));
+        }
+    }
     effective
 }
 
@@ -226,6 +236,67 @@ mod tests {
                 .iter()
                 .any(|h| h.kind == "permits" && h.advice.contains("pure compute")),
             "the pure body keeps its pure-compute hint"
+        );
+    }
+
+    /// Issue 1597 · a plain check names the host of an `exec:` that only the run resolves, with
+    /// the note `--infer-permits` prints for it, as a `permits` hint on its task: an HTTP client
+    /// handed a computed URL, and a URL whose authority a template writes. The exec egress proxy
+    /// admits only `permits.net.http`, so a check silent on that host read run-ready while the
+    /// run refused it. A literal URL and a grant of every host need no hint, and with no block
+    /// the zero-authority refusal owns the repair.
+    #[test]
+    fn an_exec_host_only_the_run_resolves_is_named_before_the_run() {
+        let permits_hints = |net: &str, url: &str| -> Vec<(String, String)> {
+            check_yaml(&format!(
+                "nika: w\ninputs:\n  url: {{ type: string, required: true }}\npermits:\n  \
+                 exec: [\"curl\"]\n{net}tasks:\n  get:\n    exec: {{ command: [\"curl\", \"-s\", \
+                 \"{url}\"] }}\n"
+            ))
+            .hints
+            .iter()
+            .filter(|h| h.kind == "permits")
+            .map(|h| (h.task.clone(), h.advice.clone()))
+            .collect()
+        };
+        let client = "task `get` hands `curl` a computed argument and no literal URL — the host \
+                      it reaches is resolved at run, and the exec egress proxy admits only \
+                      `permits.net.http`; add that host before running";
+        let authority = "task `get` runs a URL whose host is computed — `net.http` cannot \
+                         express 'any host'; add the resolved host(s) before running";
+        for net in ["", "  net: { http: [\"api.example.com\"] }\n"] {
+            for (url, note) in [
+                ("${{ inputs.url }}", client),
+                ("https://${{ inputs.url }}/v1", authority),
+            ] {
+                assert_eq!(
+                    permits_hints(net, url),
+                    [("get".to_owned(), note.to_owned())],
+                    "{net}{url}"
+                );
+            }
+        }
+        let none: Vec<(String, String)> = Vec::new();
+        let literal = "  net: { http: [\"api.example.com\"] }\n";
+        assert_eq!(
+            permits_hints(literal, "https://api.example.com/v1"),
+            none,
+            "a literal host is judged by the fit lane, never hinted"
+        );
+        let every_host = "  net: { http: [\"*\"] }\n";
+        assert_eq!(
+            permits_hints(every_host, "${{ inputs.url }}"),
+            none,
+            "a grant of every host admits the host the run resolves"
+        );
+        let absent = check_yaml(
+            "nika: w\ninputs:\n  url: { type: string, required: true }\ntasks:\n  get:\n    exec: { command: [\"curl\", \"${{ inputs.url }}\"] }\n",
+        );
+        assert!(!absent.is_clean(), "no block is zero authority");
+        assert_eq!(
+            absent.hints.iter().filter(|h| h.kind == "permits").count(),
+            0,
+            "the zero-authority refusal owns the repair"
         );
     }
 

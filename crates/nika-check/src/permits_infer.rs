@@ -249,14 +249,7 @@ fn infer_block_reaching(
             }
         }
     }
-    for (idx, task, host) in std::mem::take(&mut c.host_notes) {
-        if let Some(undecided) = destinations.undecided(&task) {
-            c.notes[idx] =
-                crate::destination::withheld_host_note(&task, &undecided, host.as_deref());
-        } else if let Some(name) = destinations.bounded_self_url(&task) {
-            c.notes[idx] = crate::destination::bounded_self_url_note(&task, name);
-        }
-    }
+    reword_host_notes(&mut c, &destinations);
     let block = finish(c);
     let mut needed = block.permits.clone();
     if !withheld.is_empty() {
@@ -268,6 +261,46 @@ fn infer_block_reaching(
         needed,
         partial,
     }
+}
+
+/// Leave each host note's grant to the owner of a secret when its destination is theirs to
+/// decide, and hand the notes back as `(index, task, host)`.
+fn reword_host_notes(
+    c: &mut Collector,
+    destinations: &crate::destination::Destinations<'_>,
+) -> Vec<(usize, String, Option<String>)> {
+    let host_notes = std::mem::take(&mut c.host_notes);
+    for (idx, task, host) in &host_notes {
+        if let Some(undecided) = destinations.undecided(task) {
+            c.notes[*idx] =
+                crate::destination::withheld_host_note(task, &undecided, host.as_deref());
+        } else if let Some(name) = destinations.bounded_self_url(task) {
+            c.notes[*idx] = crate::destination::bounded_self_url_note(task, name);
+        }
+    }
+    host_notes
+}
+
+/// Each `exec:` task whose host only the run resolves, with the note `--infer-permits` prints
+/// for it (issue 1597): a plain check names that host as a hint before the run.
+pub(super) fn exec_computed_hosts(
+    wf: &RawWorkflow,
+    flow: &FlowFacts,
+) -> BTreeSet<(String, String)> {
+    let mut c = Collector {
+        consts: ConstStrings::of(wf),
+        ..Collector::default()
+    };
+    for task in &wf.tasks {
+        if let RawAction::Exec(a) = &task.value.action {
+            collect_exec_net(&mut c, &task.value.id.value, &a.command);
+        }
+    }
+    let destinations = crate::destination::Destinations::of(wf, flow);
+    (reword_host_notes(&mut c, &destinations).into_iter())
+        .filter(|(_, _, host)| host.is_none())
+        .filter_map(|(idx, task, _)| Some((task, c.notes.get(idx)?.clone())))
+        .collect()
 }
 
 impl Collector {

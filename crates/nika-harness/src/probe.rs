@@ -1575,6 +1575,7 @@ mod tests {
         let root = std::fs::canonicalize(std::env::temp_dir())
             .expect("the test temp root canonicalizes")
             .join(format!("nika-kimi-auth-roots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
         let home = root.join("home");
         let relocated = root.join("relocated");
         std::fs::create_dir_all(relocated.join("credentials")).expect("relocated credentials");

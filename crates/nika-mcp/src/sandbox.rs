@@ -1149,6 +1149,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"ping","descri
     #[test]
     fn a_project_folder_reaching_where_the_engine_folder_links_starts_no_server() {
         let base = std::env::temp_dir().join(format!("nika-mcp-home-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(base.join("home")).unwrap();
         std::fs::create_dir_all(base.join("data/nika/guard")).unwrap();
         std::fs::create_dir_all(base.join("data/beside")).unwrap();

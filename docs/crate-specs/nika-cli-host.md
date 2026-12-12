@@ -532,10 +532,12 @@ human rows state that inference was not tested. No opt-in leaves observations ab
 The existing `Probe` and render function signatures remain compatible.
 
 A harness seat row reads its login check from the harness probe (`AdapterProbeRow::login`):
-a check that did not answer within its deadline is `sign-in unknown` in the harness's words,
-an `unknown` row (glyph `?`, counted in `summary.unknown`, the exit code unchanged) that
-teaches no sign-in, never `not signed in`. A check that answers stays as it was: signed in is
-`ok`, signed out a warning that teaches the sign-in.
+a check that did not answer within its deadline, or that failed from an environment naming no
+account (`USER is not set and the system names no account for this process`), is
+`sign-in unknown` in the harness's words, an `unknown` row (glyph `?`, counted in
+`summary.unknown`, the exit code unchanged) that teaches no sign-in, never `not signed in`. A
+check that answers stays as it was: signed in is `ok`, signed out a warning that teaches the
+sign-in.
 
 ## Doctor seat offers
 

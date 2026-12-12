@@ -50,6 +50,7 @@ pub mod edges;
 pub mod exec_read_path;
 pub mod gates;
 pub mod hint_catalog;
+pub mod journey_types;
 mod jq_lint;
 mod mcp_cost;
 mod media_quote;

@@ -138,7 +138,7 @@ fn a_secret_in_a_seated_prompt_flows_to_the_seat() {
         "tasks:\n  ask:\n    agent:\n      prompt: \"use ${{ secrets.tok }}\"\n",
     ));
     let [secret] = j.secrets_used.as_slice() else {
-        panic!("one secret: {:?}", j.secrets_used);
+        panic!("one used secret, found {}", j.secrets_used.len());
     };
     assert_eq!(secret.flows_to, ["seat opencode"]);
     assert_eq!(j.classification, DataClassification::Regulated);
@@ -181,7 +181,7 @@ fn a_secret_reaches_the_seat_whatever_its_model_runs_on() {
         "tasks:\n  ask:\n    agent:\n      prompt: \"use ${{ secrets.tok }}\"\n",
     ));
     let [secret] = j.secrets_used.as_slice() else {
-        panic!("one secret: {:?}", j.secrets_used);
+        panic!("one used secret, found {}", j.secrets_used.len());
     };
     assert_eq!(secret.flows_to, ["seat codex"]);
     assert_eq!(j.classification, DataClassification::Regulated);

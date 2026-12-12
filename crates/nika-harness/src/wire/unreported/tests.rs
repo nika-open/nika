@@ -28,6 +28,7 @@ fn reason(turn: &EndedTurn<'_>) -> String {
             category: TurnFailureCategory::Unknown,
             retry_offered: false,
             reason,
+            ..
         }) => reason,
         other => panic!("an unclassified failed turn that offers no retry, got {other:?}"),
     }

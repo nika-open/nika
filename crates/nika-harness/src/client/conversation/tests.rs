@@ -794,6 +794,7 @@ async fn a_rejected_model_fails_the_turn_with_the_offered_models_and_the_talk_go
             category,
             retry_offered,
             reason,
+            ..
         }),
     ] = seen.as_slice()
     else {

@@ -306,6 +306,7 @@ fn a_failed_turn_is_its_own_class_and_the_offered_retry_is_its_transience() {
         category,
         retry_offered,
         reason: "the harness reported a failed turn".into(),
+        quota: None,
     };
     for category in [
         TurnFailureCategory::Limit,

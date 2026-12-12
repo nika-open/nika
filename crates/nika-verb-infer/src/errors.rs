@@ -246,7 +246,9 @@ impl VerbInferError {
 /// `class` and the `diagnostic` number `nika explain` knows it by. The task's code is the
 /// spec's `NIKA-INFER-001` whatever the class, so this is where a reader tells them apart. A
 /// failed turn adds the adapter's `category`, whether it offered a retry (`retry_offered`)
-/// and, for a limit, `limit: unattributed`: the adapter does not say which limit it reached.
+/// and, for a limit, which one: `limit: quota` for a spent usage quota the seat's report
+/// marks by its shape, with `resets_at` (RFC 3339, UTC) and `reset_zone` when the seat dated
+/// the reset; `limit: unattributed` when the adapter does not say which limit it reached.
 fn access_details(source: &HarnessError) -> serde_json::Value {
     let mut access = serde_json::json!({
         "class": source.class(),
@@ -255,6 +257,7 @@ fn access_details(source: &HarnessError) -> serde_json::Value {
     if let HarnessError::TurnFailed {
         category,
         retry_offered,
+        quota,
         ..
     } = source
     {
@@ -267,7 +270,18 @@ fn access_details(source: &HarnessError) -> serde_json::Value {
         });
         access["retry_offered"] = serde_json::json!(retry_offered);
         if *category == TurnFailureCategory::Limit {
-            access["limit"] = serde_json::json!("unattributed");
+            match quota {
+                Some(quota) => {
+                    access["limit"] = serde_json::json!("quota");
+                    if let Some(at) = &quota.resets_at {
+                        access["resets_at"] = serde_json::json!(at);
+                    }
+                    if let Some(zone) = &quota.reset_zone {
+                        access["reset_zone"] = serde_json::json!(zone);
+                    }
+                }
+                None => access["limit"] = serde_json::json!("unattributed"),
+            }
         }
     }
     serde_json::json!({ "access": access })
@@ -626,6 +640,7 @@ mod tests {
                 category,
                 retry_offered,
                 reason: "the harness reported a failed turn".to_owned(),
+                quota: None,
             },
         };
         let limit = failed(TurnFailureCategory::Limit, false);
@@ -660,5 +675,43 @@ mod tests {
                 "{word}"
             );
         }
+    }
+
+    /// A spent quota the seat's report marks is detailed as a quota, with its reset when the
+    /// seat dated it; the task's code and its permanence do not change.
+    #[test]
+    fn a_spent_quota_is_detailed_with_its_reset() {
+        use nika_kernel::ai::harness::SeatQuota;
+        let spent = |quota| VerbInferError::Harness {
+            source: HarnessError::TurnFailed {
+                category: TurnFailureCategory::Limit,
+                retry_offered: false,
+                reason: "the harness reported its usage quota is spent".to_owned(),
+                quota: Some(quota),
+            },
+        };
+        let dated = spent(SeatQuota::resetting(
+            "2026-12-13T11:05:00Z".to_owned(),
+            "Europe/Paris".to_owned(),
+        ));
+        assert_eq!(dated.spec_code(), "NIKA-INFER-001");
+        assert!(!dated.is_transient());
+        assert_eq!(
+            VerbInferError::details_of(&dated),
+            Some(
+                serde_json::json!({"access": {"class": "turn_failed", "category": "limit",
+                "limit": "quota", "resets_at": "2026-12-13T11:05:00Z",
+                "reset_zone": "Europe/Paris", "retry_offered": false,
+                "diagnostic": "NIKA-1805"}})
+            )
+        );
+        let undated = spent(SeatQuota::unread());
+        assert_eq!(
+            VerbInferError::details_of(&undated),
+            Some(
+                serde_json::json!({"access": {"class": "turn_failed", "category": "limit",
+                "limit": "quota", "retry_offered": false, "diagnostic": "NIKA-1805"}})
+            )
+        );
     }
 }

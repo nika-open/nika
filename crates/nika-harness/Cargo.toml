@@ -34,6 +34,9 @@ tempfile     = { workspace = true }
 # generator) and the constant-time compare of what a request sends (draw_server.rs).
 uuid         = { workspace = true }
 subtle       = { workspace = true }
+# A spent Codex quota's reset: Codex's wall-clock time read in the system's zone, from its tzif
+# file (wire/codex_quota.rs), never from `TZ`.
+jiff         = { workspace = true }
 
 [dev-dependencies]
 futures-core = { workspace = true }

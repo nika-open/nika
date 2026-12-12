@@ -848,8 +848,9 @@ async fn the_codex_profile_admits_only_codex_acp() {
 
 /// NIK-275 · an `infer:` turn Codex could not complete is never an answer: the client
 /// advertises codex-acp's typed `sessionFailure`, and the failure the adapter then reports on
-/// the prompt result fails the call as a failed turn. Both are limits the adapter does not
-/// attribute: the gauntlet's 429 retry exhaustion offers a retry, an exhausted quota does not.
+/// the prompt result fails the call as a failed turn. The gauntlet's 429 retry exhaustion
+/// offers a retry and stays a limit the adapter does not attribute; an exhausted quota, an
+/// error that offers no action on the measured release, reads as a spent quota.
 #[tokio::test]
 async fn a_failed_codex_turn_fails_the_infer_with_the_adapters_error() {
     use nika_kernel::ai::harness::TurnFailureCategory;
@@ -873,6 +874,7 @@ async fn a_failed_codex_turn_fails_the_infer_with_the_adapters_error() {
             category: TurnFailureCategory::Limit,
             retry_offered: true,
             reason,
+            ..
         }) => assert_eq!(
             reason,
             unattributed("exceeded retry limit, last status: 429 Too Many Requests")
@@ -897,7 +899,15 @@ async fn a_failed_codex_turn_fails_the_infer_with_the_adapters_error() {
             category: TurnFailureCategory::Limit,
             retry_offered: false,
             reason,
-        }) => assert_eq!(reason, unattributed("usage limit reached")),
+            quota,
+        }) => {
+            assert_eq!(
+                reason,
+                "the harness reported its usage quota is spent; its report: \"usage limit \
+                 reached\""
+            );
+            assert_eq!(quota, Some(nika_kernel::ai::harness::SeatQuota::unread()));
+        }
         other => panic!("an exhausted quota must fail the infer: {other:?}"),
     }
 }

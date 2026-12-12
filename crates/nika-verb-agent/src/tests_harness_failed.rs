@@ -107,6 +107,7 @@ impl futures_core::Stream for Playback {
                 category: nika_kernel::ai::harness::TurnFailureCategory::Limit,
                 retry_offered: false,
                 reason: reason.to_owned(),
+                quota: None,
             }),
             Beat::Died(reason) => Err(HarnessError::Session {
                 reason: reason.to_owned(),

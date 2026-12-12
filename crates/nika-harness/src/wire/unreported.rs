@@ -96,6 +96,7 @@ pub(crate) fn unreported_failure(ended: &EndedTurn<'_>) -> Option<HarnessError> 
             "the harness ended the turn as finished and counted no token for it, where a turn \
              it ran reports its counts, so the turn did not run; {left}{carried}"
         ),
+        quota: None,
     })
 }
 

@@ -198,6 +198,7 @@ async fn a_turn_the_adapter_fails_sends_what_it_left_before_its_error() {
         category: nika_kernel::ai::harness::TurnFailureCategory::Limit,
         retry_offered: false,
         reason,
+        ..
     }) = played.error
     else {
         panic!("the turn fails as a failed turn, got {:?}", played.error);
@@ -449,6 +450,7 @@ fn unreported(played: Played, notice: &str, reason: &str) {
         category: nika_kernel::ai::harness::TurnFailureCategory::Unknown,
         retry_offered: false,
         reason: told,
+        ..
     }) = played.error
     else {
         panic!("the turn fails as a failed turn, got {:?}", played.error);

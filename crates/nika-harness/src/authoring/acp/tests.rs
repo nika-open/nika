@@ -502,6 +502,7 @@ fn a_failed_turn_is_told_by_its_category_and_keeps_its_class() {
         category,
         retry_offered,
         reason: "its report: \"private-key-test-marker\"".into(),
+        quota: None,
     };
     let limit = failed(TurnFailureCategory::Limit, false);
     let why = safe_error(&limit);

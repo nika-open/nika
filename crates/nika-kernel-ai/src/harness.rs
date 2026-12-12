@@ -1089,7 +1089,39 @@ pub enum HarnessError {
         /// What the harness reported, on one bounded line: Nika's words around the adapter's
         /// title.
         reason: String,
+        /// The limit is a spent usage quota, when the adapter's report says so by its shape
+        /// (never by its title): with the instant the quota comes back, when it was read.
+        quota: Option<SeatQuota>,
     },
+}
+
+/// A spent usage quota a seat reported (the `quota` of [`HarnessError::TurnFailed`]), and when it
+/// comes back, when the seat said so in a form that reads to one instant.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct SeatQuota {
+    /// The instant the quota comes back, in RFC 3339, in UTC.
+    pub resets_at: Option<String>,
+    /// The time zone the seat's wall-clock time was read in (an IANA name, or `localtime` when
+    /// the system names none).
+    pub reset_zone: Option<String>,
+}
+
+impl SeatQuota {
+    /// A spent quota whose reset was not read.
+    #[must_use]
+    pub fn unread() -> Self {
+        Self::default()
+    }
+
+    /// A spent quota that comes back at `resets_at` (RFC 3339, UTC), read in `reset_zone`.
+    #[must_use]
+    pub fn resetting(resets_at: String, reset_zone: String) -> Self {
+        Self {
+            resets_at: Some(resets_at),
+            reset_zone: Some(reset_zone),
+        }
+    }
 }
 
 /// How an adapter classifies a turn it reports as failed ([`HarnessError::TurnFailed`]).

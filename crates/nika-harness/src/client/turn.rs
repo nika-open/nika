@@ -480,18 +480,27 @@ impl<R, W> Driver<R, W> {
     }
 
     /// The failure of the turn the prompt's answer `result` closes, when it failed: the one
-    /// the adapter reports ([`wire::turn_failure`]), else the one its dialect ends as a
-    /// finished turn ([`wire::unreported_failure`], Antigravity's).
+    /// the adapter reports ([`wire::turn_failure`], a spent Codex quota marked), else
+    /// the one its dialect ends as a finished turn ([`wire::unreported_failure`], Antigravity's).
     pub(super) fn failed_turn(&self, result: &Value) -> Option<HarnessError> {
-        wire::turn_failure(result).or_else(|| {
-            wire::unreported_failure(&wire::EndedTurn {
-                seat: self.seat.as_deref(),
-                agent: self.agent_name.as_deref(),
-                release: self.agent_version.as_deref(),
-                result,
-                text: &self.output,
+        wire::turn_failure(result)
+            .map(|failure| {
+                wire::with_codex_quota(
+                    failure,
+                    result,
+                    self.agent_name.as_deref(),
+                    self.agent_version.as_deref(),
+                )
             })
-        })
+            .or_else(|| {
+                wire::unreported_failure(&wire::EndedTurn {
+                    seat: self.seat.as_deref(),
+                    agent: self.agent_name.as_deref(),
+                    release: self.agent_version.as_deref(),
+                    result,
+                    text: &self.output,
+                })
+            })
     }
 }
 

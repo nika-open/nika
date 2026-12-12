@@ -863,7 +863,8 @@ pub(crate) fn failure_capabilities() -> Value {
 ///
 /// A `limit` failure does not say which limit was reached: a turn limit, a quota, a full
 /// context and a retry limit share the category, and the title is the adapter's prose, never
-/// parsed. Its words say so and quote the title; they name no cause.
+/// parsed here. Its words say so and quote the title; they name no cause. A spent Codex quota
+/// is marked afterwards, from the report's shape on the measured release ([`with_codex_quota`]).
 pub(crate) fn turn_failure(result: &Value) -> Option<HarnessError> {
     let failure = result
         .pointer("/_meta/jetbrains/air/sessionFailure")
@@ -910,6 +911,7 @@ pub(crate) fn turn_failure(result: &Value) -> Option<HarnessError> {
         category,
         retry_offered: offers("retry"),
         reason,
+        quota: None,
     })
 }
 
@@ -924,6 +926,12 @@ pub(crate) use notice::{is_notice, notice};
 /// The reading of a turn an adapter ends as finished without running it.
 mod unreported;
 pub(crate) use unreported::{EndedTurn, unreported_failure};
+
+// ─── A spent Codex quota ─────────────────────────────────────────────
+
+/// The Codex seat's spent usage quota, read from a failed turn's shape and dated by its title.
+mod codex_quota;
+pub(crate) use codex_quota::marked as with_codex_quota;
 
 // ─── Wire error ─────────────────────────────────────────────────────
 
@@ -1520,6 +1528,7 @@ mod tests {
                 category,
                 retry_offered,
                 reason,
+                ..
             }) => (category, retry_offered, reason),
             other => panic!("a failed turn, got {other:?}"),
         };
@@ -1698,6 +1707,7 @@ mod tests {
             category: TurnFailureCategory::Service,
             retry_offered: true,
             reason,
+            ..
         }) = turn_failure(&overloaded)
         else {
             panic!("an overload is a failed turn that offers a retry");

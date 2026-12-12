@@ -2026,6 +2026,7 @@ mod transience_tests {
             category,
             retry_offered,
             reason: "the harness reported a limit it reached and does not say which".to_owned(),
+            quota: None,
         };
         for typed in [false, true] {
             for retry_offered in [false, true] {
@@ -2053,6 +2054,45 @@ mod transience_tests {
             Some(
                 serde_json::json!({"access": {"class": "turn_failed", "category": "service",
                 "retry_offered": true, "diagnostic": "NIKA-1804"}})
+            )
+        );
+    }
+
+    /// A spent quota the seat's report marks is detailed as a quota, with its reset when the
+    /// seat dated it; the task's code and its permanence do not change.
+    #[test]
+    fn a_spent_quota_is_detailed_with_its_reset() {
+        use nika_kernel::ai::harness::{SeatQuota, TurnFailureCategory};
+        let spent = |quota| HarnessError::TurnFailed {
+            category: TurnFailureCategory::Limit,
+            retry_offered: false,
+            reason: "the harness reported its usage quota is spent".to_owned(),
+            quota: Some(quota),
+        };
+        let dated = harness_err(
+            spent(SeatQuota::resetting(
+                "2026-12-13T11:05:00Z".to_owned(),
+                "Europe/Paris".to_owned(),
+            )),
+            true,
+        );
+        assert_eq!(dated.spec_code(), "NIKA-INFER-001");
+        assert!(!dated.is_transient());
+        assert_eq!(
+            VerbAgentError::details_of(&dated),
+            Some(
+                serde_json::json!({"access": {"class": "turn_failed", "category": "limit",
+                "limit": "quota", "resets_at": "2026-12-13T11:05:00Z",
+                "reset_zone": "Europe/Paris", "retry_offered": false,
+                "diagnostic": "NIKA-1805"}})
+            )
+        );
+        let undated = harness_err(spent(SeatQuota::unread()), true);
+        assert_eq!(
+            VerbAgentError::details_of(&undated),
+            Some(
+                serde_json::json!({"access": {"class": "turn_failed", "category": "limit",
+                "limit": "quota", "retry_offered": false, "diagnostic": "NIKA-1805"}})
             )
         );
     }

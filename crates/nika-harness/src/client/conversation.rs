@@ -241,6 +241,7 @@ impl Turn {
                 category,
                 retry_offered,
                 reason,
+                quota,
             } if category != TurnFailureCategory::Limit && !self.offered.is_empty() => {
                 HarnessError::TurnFailed {
                     category,
@@ -249,6 +250,7 @@ impl Turn {
                         "{reason} · the models this session offers: {}",
                         self.offered
                     ),
+                    quota,
                 }
             }
             other => other,

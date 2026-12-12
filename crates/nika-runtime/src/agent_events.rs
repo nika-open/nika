@@ -555,7 +555,19 @@ fn harness_fields(event: &AgentEvent) -> Option<(EventKind, Vec<(&'static str, F
         ),
         _ => return None,
     };
-    Some((kind, vec![(field, s(&record.to_string()))]))
+    let mut fields = vec![(field, s(&record.to_string()))];
+    // How the application named itself on `initialize` rides beside the session's record, as
+    // the record a completed task's terminal carries (`access_adapter`): the same bytes.
+    if let AgentEvent::HarnessSessionOpened { session } = event
+        && let Some(info) = &session.agent_info
+    {
+        let adapter = nika_types::access::AdapterIdentity::received(
+            info.name.as_deref(),
+            info.version.as_deref(),
+        );
+        fields.push(("access_adapter", s(&adapter.to_json().to_string())));
+    }
+    Some((kind, fields))
 }
 
 /// `PermissionJudged` → the `permit_checked` frame fields (SAME kind +
@@ -729,6 +741,44 @@ mod tests {
             record, r#"{"schema":"nika/harness-session@1","session_id":"01JD7-agy"}"#,
             "compact JSON text, its two keys only"
         );
+    }
+
+    /// A session whose application answered `initialize` carries, beside its two-key record,
+    /// how it named itself (`access_adapter`), as a completed task's terminal does: a member
+    /// its answer did not carry is `null`.
+    #[test]
+    fn a_session_names_the_adapter_beside_its_record() {
+        use nika_kernel::ai::harness::{AgentInfo, HarnessSession};
+        for (info, adapter) in [
+            (
+                AgentInfo::new(
+                    Some("Antigravity ACP Server".to_owned()),
+                    Some("1.5.29".to_owned()),
+                ),
+                r#"{"name":"Antigravity ACP Server","schema":"nika/access-adapter@1","version":"1.5.29"}"#,
+            ),
+            (
+                AgentInfo::new(None, None),
+                r#"{"name":null,"schema":"nika/access-adapter@1","version":null}"#,
+            ),
+        ] {
+            let session = HarnessSession::new("01JD7-agy").with_agent_info(Some(info));
+            let event = AgentEvent::HarnessSessionOpened { session };
+            let (kind, fields) = fields_of(&event).expect("a frame");
+            assert_eq!(kind, EventKind::AgentSessionOpened);
+            let [
+                ("harness_session", FieldValue::String(record)),
+                ("access_adapter", FieldValue::String(named)),
+            ] = fields.as_slice()
+            else {
+                panic!("two fields: {fields:?}");
+            };
+            assert_eq!(
+                record,
+                r#"{"schema":"nika/harness-session@1","session_id":"01JD7-agy"}"#
+            );
+            assert_eq!(named, adapter);
+        }
     }
 
     /// Spec 17 §Harness image requests · a request's frame carries its record whole under

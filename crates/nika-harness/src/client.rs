@@ -283,7 +283,8 @@ where
         if !request.announce_session || self.completion.is_some() {
             return;
         }
-        let session = nika_kernel::ai::harness::HarnessSession::new(session_id);
+        let session = nika_kernel::ai::harness::HarnessSession::new(session_id)
+            .with_agent_info(self.agent_info.clone());
         // Best effort, as every beat: a stream no one reads drops it.
         let _ = self
             .event_tx

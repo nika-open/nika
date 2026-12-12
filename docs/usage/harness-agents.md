@@ -431,7 +431,9 @@ direct command does not meet the task's grade or failed.
   named itself when it answered `initialize` (`agentInfo`), each at most
   256 bytes (a longer one cut on a character and ending in `…`), and
   `null` for a member its answer did not carry. The key is absent when no
-  answer to `initialize` was read, and on a failed task.
+  answer to `initialize` was read, and on a failed task; an `agent:` task's
+  `agent_session_opened` frame carries the same record once its session
+  opened.
 - The run's closing lines suggest a seat to pin only where a pin can change
   the outcome. They do not for a failed task whose record's class is
   `turn_failed` (a seat already ran it), nor for a seat failure when the file
@@ -1374,7 +1376,11 @@ never by the `task_retrying` frames before it:
   `schema` (`nika/harness-session@1`) and `session_id`, the id the
   application gave (at most 256 bytes, a longer one cut and ending in `…`,
   each run secret in it masked). It names the session in the application's
-  own records; Nika opens none of them for it. An attempt refused before its
+  own records; Nika opens none of them for it. Beside it, `access_adapter`
+  names the adapter the session runs on, as the application named itself
+  when it answered `initialize`: the same record, byte for byte, that a
+  completed task's frame carries, so a task that fails once its session
+  opened still names its adapter there. An attempt refused before its
   session opened has none;
 - one `permit_checked` with plane `agent`, gate `session mode · <mode>` and
   decision `confine` (the measured mode was selected) or `unmeasured` (the

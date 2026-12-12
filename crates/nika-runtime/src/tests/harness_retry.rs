@@ -477,3 +477,60 @@ async fn an_image_request_then_a_lost_session_is_never_replayed() {
         assert_eq!(records, expected, "request {request}: the request's record");
     }
 }
+
+/// A seat whose every turn fails on a spent quota that comes back at a known instant, counting
+/// the sessions it is asked for.
+struct SpentQuota {
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+impl DynAgentBackend for SpentQuota {
+    fn run_agent_boxed(
+        &self,
+        _request: HarnessRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<HarnessEventStream, HarnessError>> + Send + '_>> {
+        use nika_kernel::ai::harness::{SeatQuota, TurnFailureCategory};
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async move {
+            let spent = HarnessError::TurnFailed {
+                category: TurnFailureCategory::Limit,
+                retry_offered: false,
+                reason: "the harness reported its usage quota is spent until \
+                         2026-12-13T11:05:00Z; its report: \"You’ve hit your usage limit.\""
+                    .to_owned(),
+                quota: Some(SeatQuota::resetting(
+                    "2026-12-13T11:05:00Z".to_owned(),
+                    "Europe/Paris".to_owned(),
+                )),
+            };
+            Ok(Box::pin(futures_util::stream::iter([Err(spent)])) as HarnessEventStream)
+        })
+    }
+}
+
+/// A spent quota on the declared codex route: the record reads it as a quota with its reset,
+/// under the code a workflow names, and a plain `retry:` does not replay it.
+#[tokio::test]
+async fn a_spent_quota_is_recorded_with_its_reset_and_never_replayed() {
+    let seat = Arc::new(SpentQuota {
+        asked: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let (error, attempts) = run_on(Arc::clone(&seat) as Arc<dyn DynAgentBackend>).await;
+    assert_eq!(error.code, "NIKA-INFER-001");
+    assert!(!error.transient, "{}", error.message);
+    assert_eq!(
+        error.to_value()["details"]["access"],
+        json!({"class": "turn_failed", "category": "limit", "limit": "quota",
+            "resets_at": "2026-12-13T11:05:00Z", "reset_zone": "Europe/Paris",
+            "retry_offered": false, "diagnostic": "NIKA-1805"})
+    );
+    assert!(
+        error
+            .message
+            .contains("usage quota is spent until 2026-12-13T11:05:00Z"),
+        "{}",
+        error.message
+    );
+    assert_eq!(attempts, json!(1), "a spent quota is never replayed");
+    assert_eq!(seat.asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+}

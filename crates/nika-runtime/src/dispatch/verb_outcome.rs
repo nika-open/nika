@@ -487,6 +487,7 @@ mod proven_refusal_tests {
             category,
             retry_offered: false,
             reason: "the harness reported a limit it reached".to_owned(),
+            quota: None,
         };
         let agent = |source| VerbAgentError::Harness {
             source,

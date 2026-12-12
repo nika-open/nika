@@ -376,15 +376,37 @@ direct command does not meet the task's grade or failed.
 | `diagnostic` | `NIKA-1803`, `NIKA-1804` or `NIKA-1805` |
 | `category` | on `turn_failed`: the harness's own word, `limit`, `request`, `service` or `access`; `unknown` for any other, and for a turn Antigravity did not run |
 | `retry_offered` | on `turn_failed`: whether the harness offered to retry the turn. This is what makes the failure transient |
-| `limit` | on a `limit` category only: `unattributed` |
+| `limit` | on a `limit` category only: `quota` (a spent usage quota, read on the Codex seat) or `unattributed` |
+| `resets_at` | with `limit: quota`, when the seat dated the reset: the instant the quota comes back, RFC 3339 in UTC |
+| `reset_zone` | with `resets_at`: the time zone the seat's wall-clock time was read in, an IANA name (`localtime` when the system names none) |
 
 - A limit the harness reports does not say which limit it was. A turn limit,
   an exhausted quota or budget, a full context and a retry limit all arrive
   under the category `limit`, and the title beside it is the harness's
-  prose, which Nika does not parse. The message says so and quotes the
-  title: `the harness reported a limit it reached and does not say which
-  (turns, budget, context or retries); its report: "…"`. It never says the
-  access was refused, and never names `max_turns` as the cause.
+  prose, which Nika does not parse to find the cause. The message says so
+  and quotes the title: `the harness reported a limit it reached and does not
+  say which (turns, budget, context or retries); its report: "…"`. It never
+  says the access was refused, and never names `max_turns` as the cause.
+- codex-acp 1.13.1, the release the Codex seat is measured on, is the one
+  exception: a `limit` it reports as an `error` that offers no action is its
+  spent usage quota, and nothing else. The record reads
+  `limit: quota`, and the message `the harness reported its usage quota is
+  spent until <instant>; its report: "…"`. Codex's own sentence ends with
+  `try again at` and a time, which Nika reads to date `resets_at`:
+  - Codex writes that time to the minute, so the quota can come back up to a
+    minute after `resets_at`.
+  - It writes it in the machine's time zone, so Nika reads it in the zone
+    `/etc/localtime` names, never in a `TZ` Nika itself runs with.
+  - A time with no date falls on the day the failure is read: a failure
+    written just before local midnight and read just after dates its reset a
+    day late.
+  - A time a daylight-saving change repeats reads as the earlier of the two.
+    One it skips, which Codex writes only from zone data that differs from
+    the system's, reads with the offset in force before the change.
+  - A sentence with no time (`Try again later.`) leaves `limit: quota`
+    without `resets_at`.
+
+  The task's code stays `NIKA-INFER-001` and the failure stays permanent.
 - A plain `retry:` replays only a transient failure: the `session` class,
   and a `turn_failed` whose `retry_offered` is true.
 - `retry.on_codes: [NIKA-INFER-001]` replays every class, a lost sign-in or

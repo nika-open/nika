@@ -97,6 +97,7 @@ impl DynAgentBackend for Seat {
                 category: nika_kernel::ai::harness::TurnFailureCategory::Limit,
                 retry_offered: false,
                 reason: reason.to_owned(),
+                quota: None,
             }),
             First::Stopped(stop) => {
                 let outcome = Box::new(

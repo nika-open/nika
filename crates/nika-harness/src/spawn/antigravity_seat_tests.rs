@@ -98,6 +98,7 @@ async fn a_renamed_server_on_the_antigravity_row_still_fails_its_unrun_turn() {
             category: TurnFailureCategory::Unknown,
             retry_offered: false,
             reason,
+            ..
         } = error
         else {
             panic!("{name}: the turn fails as a failed turn, got {error:?}");

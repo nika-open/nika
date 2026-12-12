@@ -109,6 +109,14 @@ module reads and which reads none of them back:
   `const.*` alone for that). Carved out of `nika-check`'s `data_sink.rs`
   at its 25k wall (ADR-154 · 2026-12-07); the data-as-code law, its
   classes, its door and its refusal (`NIKA-SEC-008`) stay in `nika-check`
+- `journey_types` · the data journey's endpoint records (`EndpointLocus`,
+  `ModelEndpoint`), moved verbatim out of `nika-check`'s `data_journey.rs` at
+  its 25k wall (ADR-154 · 2026-12-12), a pure move with their docs and serde
+  attributes, to give room to the seat a journey names; and `journey_seat` ·
+  the seat a file declares and the tasks it serves (`Seated`, `JourneySeat`,
+  `SeatTerms`), with the seat's own terms read from its row. `nika-check`
+  re-exports both at their historical paths and keeps the journey's
+  projection and its classification
 
 The boundary was measured, not themed · **33** edges point into this
 plane from the rest of `nika-check`, and **0** point back out.

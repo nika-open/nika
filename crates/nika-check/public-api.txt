@@ -6,15 +6,20 @@ pub use nika_check::ConnectionFinding
 pub use nika_check::ConnectionMap
 pub use nika_check::ConnectionOffer
 pub use nika_check::ERROR_DOCS_BASE
+pub use nika_check::EndpointLocus
+pub use nika_check::JourneySeat
 pub use nika_check::MIN_REASONING_MAX_TOKENS
 pub use nika_check::McpCalls
 pub use nika_check::McpCatalogLookup
 pub use nika_check::McpCost
 pub use nika_check::McpCostClass
 pub use nika_check::McpPriceData
+pub use nika_check::ModelEndpoint
 pub use nika_check::REASONING_COMFORT_MAX_TOKENS
 pub use nika_check::SchemaLintFinding
 pub use nika_check::SchemaTypeFinding
+pub use nika_check::SeatRef
+pub use nika_check::SeatTerms
 pub use nika_check::StateFolderFinding
 pub use nika_check::ThinkingFinding
 pub use nika_check::UnverifiableOutputRef
@@ -259,56 +264,6 @@ impl<T> nika_error::traits::AsAny for nika_check::DataClassification where T: 's
 pub fn nika_check::DataClassification::as_any(&self) -> &(dyn core::any::Any + 'static)
 impl<T> outref::AsOut<T> for nika_check::DataClassification where T: core::marker::Copy
 pub fn nika_check::DataClassification::as_out(&mut self) -> outref::Out<'_, T>
-#[non_exhaustive] pub enum nika_check::EndpointLocus
-pub nika_check::EndpointLocus::Cloud
-pub nika_check::EndpointLocus::Local
-pub nika_check::EndpointLocus::Unknown
-impl core::clone::Clone for nika_check::EndpointLocus
-pub fn nika_check::EndpointLocus::clone(&self) -> nika_check::EndpointLocus
-impl core::cmp::Eq for nika_check::EndpointLocus
-impl core::cmp::PartialEq for nika_check::EndpointLocus
-pub fn nika_check::EndpointLocus::eq(&self, other: &nika_check::EndpointLocus) -> bool
-impl core::default::Default for nika_check::EndpointLocus
-pub fn nika_check::EndpointLocus::default() -> nika_check::EndpointLocus
-impl core::fmt::Debug for nika_check::EndpointLocus
-pub fn nika_check::EndpointLocus::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for nika_check::EndpointLocus
-impl core::marker::StructuralPartialEq for nika_check::EndpointLocus
-impl serde_core::ser::Serialize for nika_check::EndpointLocus
-pub fn nika_check::EndpointLocus::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<D> owo_colors::OwoColorize for nika_check::EndpointLocus
-impl<Q, K> equivalent::Equivalent<K> for nika_check::EndpointLocus where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_check::EndpointLocus::equivalent(&self, key: &K) -> bool
-impl<Q, K> hashbrown::Equivalent<K> for nika_check::EndpointLocus where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_check::EndpointLocus::equivalent(&self, key: &K) -> bool
-impl<T, U> core::convert::Into<U> for nika_check::EndpointLocus where U: core::convert::From<T>
-pub fn nika_check::EndpointLocus::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_check::EndpointLocus where U: core::convert::Into<T>
-pub type nika_check::EndpointLocus::Error = core::convert::Infallible
-pub fn nika_check::EndpointLocus::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_check::EndpointLocus where U: core::convert::TryFrom<T>
-pub type nika_check::EndpointLocus::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_check::EndpointLocus::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_check::EndpointLocus where T: core::clone::Clone
-pub type nika_check::EndpointLocus::Owned = T
-pub fn nika_check::EndpointLocus::clone_into(&self, target: &mut T)
-pub fn nika_check::EndpointLocus::to_owned(&self) -> T
-impl<T> core::any::Any for nika_check::EndpointLocus where T: 'static + ?core::marker::Sized
-pub fn nika_check::EndpointLocus::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_check::EndpointLocus where T: ?core::marker::Sized
-pub fn nika_check::EndpointLocus::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_check::EndpointLocus where T: ?core::marker::Sized
-pub fn nika_check::EndpointLocus::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_check::EndpointLocus where T: core::clone::Clone
-pub unsafe fn nika_check::EndpointLocus::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_check::EndpointLocus
-pub fn nika_check::EndpointLocus::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_check::EndpointLocus where T: core::clone::Clone
-pub fn nika_check::EndpointLocus::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_check::EndpointLocus where T: 'static
-pub fn nika_check::EndpointLocus::as_any(&self) -> &(dyn core::any::Any + 'static)
-impl<T> outref::AsOut<T> for nika_check::EndpointLocus where T: core::marker::Copy
-pub fn nika_check::EndpointLocus::as_out(&mut self) -> outref::Out<'_, T>
 #[non_exhaustive] pub enum nika_check::FindingSeverity
 pub nika_check::FindingSeverity::Error
 pub nika_check::FindingSeverity::Info
@@ -1364,7 +1319,8 @@ pub fn nika_check::DagAnalysis::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub nika_check::DataJourney::classification: nika_check::DataClassification
 pub nika_check::DataJourney::consents: alloc::vec::Vec<nika_check::JourneyConsent>
 pub nika_check::DataJourney::destinations: alloc::vec::Vec<nika_check::JourneyEndpoint>
-pub nika_check::DataJourney::model_endpoints: alloc::vec::Vec<nika_check::ModelEndpoint>
+pub nika_check::DataJourney::model_endpoints: alloc::vec::Vec<nika_check_analyzer::journey_types::ModelEndpoint>
+pub nika_check::DataJourney::seats: alloc::vec::Vec<nika_check_analyzer::journey_seat::JourneySeat>
 pub nika_check::DataJourney::secrets_used: alloc::vec::Vec<nika_check::SecretUse>
 pub nika_check::DataJourney::sources: alloc::vec::Vec<nika_check::JourneyEndpoint>
 pub nika_check::DataJourney::trace_retention: alloc::vec::Vec<nika_check::RetentionFact>
@@ -2201,56 +2157,6 @@ impl<T> dyn_clone::DynClone for nika_check::MissingArg where T: core::clone::Clo
 pub fn nika_check::MissingArg::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
 impl<T> nika_error::traits::AsAny for nika_check::MissingArg where T: 'static
 pub fn nika_check::MissingArg::as_any(&self) -> &(dyn core::any::Any + 'static)
-#[non_exhaustive] pub struct nika_check::ModelEndpoint
-pub nika_check::ModelEndpoint::locus: nika_check::EndpointLocus
-pub nika_check::ModelEndpoint::model: alloc::string::String
-pub nika_check::ModelEndpoint::priced: bool
-pub nika_check::ModelEndpoint::provider: alloc::string::String
-pub nika_check::ModelEndpoint::recognized: bool
-pub nika_check::ModelEndpoint::retention: core::option::Option<alloc::string::String>
-pub nika_check::ModelEndpoint::task: alloc::string::String
-pub nika_check::ModelEndpoint::trains: core::option::Option<alloc::string::String>
-impl core::clone::Clone for nika_check::ModelEndpoint
-pub fn nika_check::ModelEndpoint::clone(&self) -> nika_check::ModelEndpoint
-impl core::cmp::Eq for nika_check::ModelEndpoint
-impl core::cmp::PartialEq for nika_check::ModelEndpoint
-pub fn nika_check::ModelEndpoint::eq(&self, other: &nika_check::ModelEndpoint) -> bool
-impl core::fmt::Debug for nika_check::ModelEndpoint
-pub fn nika_check::ModelEndpoint::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for nika_check::ModelEndpoint
-impl serde_core::ser::Serialize for nika_check::ModelEndpoint
-pub fn nika_check::ModelEndpoint::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<D> owo_colors::OwoColorize for nika_check::ModelEndpoint
-impl<Q, K> equivalent::Equivalent<K> for nika_check::ModelEndpoint where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_check::ModelEndpoint::equivalent(&self, key: &K) -> bool
-impl<Q, K> hashbrown::Equivalent<K> for nika_check::ModelEndpoint where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_check::ModelEndpoint::equivalent(&self, key: &K) -> bool
-impl<T, U> core::convert::Into<U> for nika_check::ModelEndpoint where U: core::convert::From<T>
-pub fn nika_check::ModelEndpoint::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_check::ModelEndpoint where U: core::convert::Into<T>
-pub type nika_check::ModelEndpoint::Error = core::convert::Infallible
-pub fn nika_check::ModelEndpoint::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_check::ModelEndpoint where U: core::convert::TryFrom<T>
-pub type nika_check::ModelEndpoint::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_check::ModelEndpoint::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_check::ModelEndpoint where T: core::clone::Clone
-pub type nika_check::ModelEndpoint::Owned = T
-pub fn nika_check::ModelEndpoint::clone_into(&self, target: &mut T)
-pub fn nika_check::ModelEndpoint::to_owned(&self) -> T
-impl<T> core::any::Any for nika_check::ModelEndpoint where T: 'static + ?core::marker::Sized
-pub fn nika_check::ModelEndpoint::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_check::ModelEndpoint where T: ?core::marker::Sized
-pub fn nika_check::ModelEndpoint::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_check::ModelEndpoint where T: ?core::marker::Sized
-pub fn nika_check::ModelEndpoint::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_check::ModelEndpoint where T: core::clone::Clone
-pub unsafe fn nika_check::ModelEndpoint::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_check::ModelEndpoint
-pub fn nika_check::ModelEndpoint::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_check::ModelEndpoint where T: core::clone::Clone
-pub fn nika_check::ModelEndpoint::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_check::ModelEndpoint where T: 'static
-pub fn nika_check::ModelEndpoint::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub struct nika_check::ModelRequirement
 pub nika_check::ModelRequirement::model: alloc::string::String
 pub nika_check::ModelRequirement::tasks: alloc::vec::Vec<alloc::string::String>

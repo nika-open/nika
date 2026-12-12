@@ -344,7 +344,7 @@ fn a_smaller_bound_fan_is_admitted_where_its_default_is_refused() {
     );
     assert_eq!(out.status.code(), Some(3), "{}", text(&out));
     assert!(
-        text(&out).contains("does not conform to its declared type"),
+        text(&out).contains("input `xs` is declared array, found string"),
         "{}",
         text(&out)
     );

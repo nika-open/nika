@@ -120,3 +120,40 @@ fn canonical_fit_required_and_origins_are_used() {
         );
     }
 }
+
+const CARD: &str = "nika: card\ninputs:\n  card:\n    type:\n      object:\n        name: string\n        tags: { array: string }\n        owner:\n          object:\n            name: string\n            age: number\n    required: true\ntasks:\n  echo:\n    infer: {prompt: hi}\n";
+
+/// #2228 · a typed input that does not conform names the input, the path of the first value
+/// that does not, what was declared there and the kind found, never the value.
+#[test]
+fn a_misfit_names_the_input_and_the_path_of_the_first_value_that_does_not_conform() {
+    let wf = nika_schema::parse(
+        CARD,
+        nika_schema::FileId::new(0),
+        nika_schema::ParseMode::Strict,
+    )
+    .expect("fixture");
+    for (bytes, message) in [
+        (
+            br#"{"card":{"name":"a","tags":["x"],"owner":{"name":"b","age":"hunter2"}}}"#
+                .as_slice(),
+            "input `card`: `owner.age` is declared number, found string",
+        ),
+        (
+            br#"{"card":{"name":"a","tags":["x",7],"owner":{"name":"b","age":3}}}"#,
+            "input `card`: `tags[1]` is declared string, found number",
+        ),
+        (
+            br#"{"card":{"name":"a","tags":["x"],"owner":{"age":3}}}"#,
+            "input `card`: `owner.name` is required and absent",
+        ),
+        (
+            br#"{"card":"a card"}"#,
+            "input `card` is declared object, found string",
+        ),
+    ] {
+        let refusal = validate(&parse(bytes).expect("JSON"), &wf).expect_err("refuse");
+        assert_eq!(refusal.code, "input_type_mismatch");
+        assert_eq!(refusal.message, message);
+    }
+}

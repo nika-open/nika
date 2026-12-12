@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use crate::display::theme::{Role, Theme};
 use crate::verbs::{VerbOutput, exit};
 
+mod arm;
 mod cwd;
 mod lex;
 
@@ -296,6 +297,9 @@ fn analyze_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Op
         depth: ctx.depth + 1,
         ..ctx
     };
+    if let Some((before, after)) = arm::split(words) {
+        return arm::judge(before, after, ctx, cwd);
+    }
     let mut words = words;
     let name = loop {
         while words.first().is_some_and(|w| is_assignment(&w.text)) {
@@ -314,17 +318,8 @@ fn analyze_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Op
         if first.dynamic {
             // It may be a `cd`: the directory is unknown after it.
             *cwd = None;
-            let may_run = ctx.fed_by_pipe
-                || ctx.feed.is_some()
-                || words[1..]
-                    .iter()
-                    .any(|w| w.dynamic || w.text.to_ascii_lowercase().contains("run"));
-            return may_run.then(|| {
-                Verdict::Unavailable(format!(
-                    "the command word rides an expansion (`{}`) — the guard judges the command a line names, it never guesses an expansion",
-                    first.text
-                ))
-            });
+            let may_run = ctx.fed_by_pipe || ctx.feed.is_some() || may_carry_a_run(&words[1..]);
+            return may_run.then(|| rides_an_expansion(&first.text));
         }
         // The basename compare is case-insensitive: APFS runs `NIKA` as
         // nika, so the match must see it (a literal `NIKA` binary on a
@@ -351,7 +346,7 @@ fn analyze_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Op
                 | "noglob"
                 | "nocorrect"
                 | "-"
-        ) || (name == "(" && first.op == Some(Op::Paren));
+        ) || (matches!(name.as_str(), "(" | ")") && first.op == Some(Op::Paren));
         if !opener {
             // Only the bare lowercase name is the shell's own builtin: a
             // path, another case or zsh's `=name` runs a program.
@@ -374,6 +369,22 @@ fn analyze_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Op
         .position(|w| is_paren(w, ")"))
         .unwrap_or(words.len());
     dispatch(&name, &words[..close], ctx, cwd).or_else(|| trailing_body(words, ctx, cwd))
+}
+
+/// Whether the words after a dynamic command word could make it a run:
+/// another expansion, or a `run` word.
+fn may_carry_a_run(words: &[&Tok]) -> bool {
+    words
+        .iter()
+        .any(|w| w.dynamic || w.text.to_ascii_lowercase().contains("run"))
+}
+
+/// The answer to a command word that rides an expansion: the guard never
+/// guesses one into an allow.
+fn rides_an_expansion(word: &str) -> Verdict {
+    Verdict::Unavailable(format!(
+        "the command word rides an expansion (`{word}`) — the guard judges the command a line names, it never guesses an expansion"
+    ))
 }
 
 /// The dispatch on the command's basename — `None` when the command is
@@ -1446,6 +1457,8 @@ pub fn run(
     evaluate(&input, human, theme)
 }
 
+#[cfg(test)]
+mod case_tests;
 #[cfg(test)]
 mod cwd_tests;
 #[cfg(test)]

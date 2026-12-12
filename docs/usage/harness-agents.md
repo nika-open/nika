@@ -1346,8 +1346,22 @@ MCP server. So Nika looks for no sign-in on this seat: an installed
   use what it receives to improve it ([OpenCode's model
   page](https://opencode.ai/docs/console/models)). So Nika never picks this
   seat on its own: it runs only when you name it, with `run.access.via:
-  opencode` or `--access opencode`. `nika check` refuses an `opencode/…`
-  model, so name the seat and leave the model to OpenCode.
+  opencode` or `--access opencode`. On this seat `nika check` takes a model
+  named under `opencode/` (`opencode/big-pickle`), and OpenCode's own session
+  accepts or refuses the name.
+- `nika check` counts a declared seat in its JOURNEY line and names it: the
+  task data leaves the machine through the seat, under the seat's own terms,
+  and a secret in a seated prompt flows to the seat. A file held to
+  `protocol: acp`, or to a `profile:`, with no `via:` runs on a seat chosen
+  at launch, and the row names it so. For a free model whose terms
+  OpenCode's model page states, read on 12 December 2026
+  (`opencode/big-pickle` among them: what it receives may be used to improve
+  the model), the JOURNEY rung and `nika run`, before the first prompt,
+  print that sentence with its source. For any other model the seat's terms
+  read unknown. When every task on the seat names a local model, the row
+  says the data goes through the seat to a local model. A seat that only
+  `--access` names, on a file that declares no access, is not in the file,
+  and the JOURNEY line does not name it yet.
 - `--access harness` and a plan that names no seat skip it. When OpenCode is
   the only ready seat, `--access harness` is refused and names
   `--access opencode`. The seat escape line and the readiness ladder of

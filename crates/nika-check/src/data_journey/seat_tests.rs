@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
+
+//! A declared seat in the journey: named, or chosen at launch, counted, its tasks listed, the
+//! destination of a secret in a seated prompt, never its API provider's terms, its own only where
+//! a dated source states them; a journey without one keeps its wire byte for byte.
+
+#![allow(clippy::expect_used, clippy::panic)]
+
+use nika_schema::parser::{ParseMode, parse};
+use nika_schema::source::FileId;
+use serde_json::json;
+
+use crate::{DataClassification, DataJourney};
+
+fn journey_of(yaml: &str) -> DataJourney {
+    let wf = parse(yaml, FileId::new(0), ParseMode::Strict).expect("fixture parses");
+    crate::check(&wf).data_journey
+}
+
+/// One `agent:` task under the `run.access` lines given, the model line written as given.
+fn seated_by(access: &str, model_line: &str) -> String {
+    format!(
+        "nika: seat\n{model_line}permits: {{}}\nrun:\n  access:\n{access}tasks:\n  ask:\n    \
+         agent:\n      prompt: \"audit the parser\"\n"
+    )
+}
+
+/// One `agent:` task on the seat `via`, over `acp`.
+fn seated(via: &str, model_line: &str) -> String {
+    seated_by(&format!("    via: {via}\n    protocol: acp\n"), model_line)
+}
+
+fn wire<T: serde::Serialize>(value: &T) -> serde_json::Value {
+    serde_json::to_value(value).expect("serializes")
+}
+
+/// The dated terms `OpenCode`'s model page states for `opencode/big-pickle`.
+fn big_pickle_terms() -> serde_json::Value {
+    json!({
+        "model": "opencode/big-pickle",
+        "says": "what it receives may be used to improve the model",
+        "source": "https://opencode.ai/docs/console/models",
+        "read_on": "2026-12-12"})
+}
+
+#[test]
+fn a_seat_with_no_model_is_named_and_counted() {
+    let j = journey_of(&seated("opencode", ""));
+    assert!(j.model_endpoints.is_empty(), "{:?}", j.model_endpoints);
+    assert_eq!(
+        wire(&j.seats),
+        json!([{"seat": {"id": "opencode"}, "tasks": ["ask"], "terms_unknown_for": ["ask"]}])
+    );
+}
+
+#[test]
+fn a_seat_with_an_api_model_never_carries_the_api_terms() {
+    let j = journey_of(&seated("codex", "model: openai/gpt-5.5\n"));
+    let [ep] = j.model_endpoints.as_slice() else {
+        panic!("one endpoint: {:?}", j.model_endpoints);
+    };
+    assert_eq!(wire(ep)["seat"], json!({"id": "codex"}));
+    assert_eq!(ep.retention, None, "never the API's retention");
+    assert_eq!(ep.trains, None, "never the API's training class");
+    assert!(j.trace_retention.is_empty(), "{:?}", j.trace_retention);
+    assert_eq!(
+        wire(&j.seats),
+        json!([{"seat": {"id": "codex"}, "tasks": ["ask"], "terms_unknown_for": ["ask"]}])
+    );
+}
+
+/// A run held to `acp` that names no seat, by its protocol or by a profile, which selects `acp`,
+/// runs on a seat a launch chooses: seated, its id null, never the API's terms.
+#[test]
+fn a_seat_the_file_does_not_name_is_chosen_at_launch() {
+    for access in ["    protocol: acp\n", "    profile: reviewer\n"] {
+        let j = journey_of(&seated_by(access, "model: openai/gpt-5.5\n"));
+        let [ep] = j.model_endpoints.as_slice() else {
+            panic!("{access}: one endpoint: {:?}", j.model_endpoints);
+        };
+        assert_eq!(wire(ep)["seat"], json!({"id": null}), "{access}");
+        assert_eq!((&ep.retention, &ep.trains), (&None, &None), "{access}");
+        assert!(
+            j.trace_retention.is_empty(),
+            "{access}: {:?}",
+            j.trace_retention
+        );
+        assert_eq!(
+            wire(&j.seats),
+            json!([{"seat": {"id": null}, "tasks": ["ask"], "terms_unknown_for": ["ask"]}]),
+            "{access}"
+        );
+    }
+}
+
+#[test]
+fn a_free_model_on_opencode_carries_its_dated_terms() {
+    let j = journey_of(&seated("opencode", "model: opencode/big-pickle\n"));
+    assert_eq!(
+        wire(&j.seats),
+        json!([{"seat": {"id": "opencode"}, "tasks": ["ask"], "terms": [big_pickle_terms()]}])
+    );
+    // Another model on the same seat: its terms stay unknown.
+    let other = journey_of(&seated("opencode", "model: opencode/some-paid-model\n"));
+    assert_eq!(
+        wire(&other.seats),
+        json!([{"seat": {"id": "opencode"}, "tasks": ["ask"], "terms_unknown_for": ["ask"]}])
+    );
+}
+
+/// Terms a source states for one task's model never cover the seat's other tasks.
+#[test]
+fn a_seat_states_terms_only_for_the_tasks_its_source_covers() {
+    let j = journey_of(
+        "nika: mixed\npermits: {}\nrun:\n  access:\n    via: opencode\n    protocol: acp\ntasks:\n  \
+         a:\n    agent:\n      model: opencode/big-pickle\n      prompt: \"audit\"\n  b:\n    \
+         agent:\n      prompt: \"fix\"\n",
+    );
+    assert_eq!(
+        wire(&j.seats),
+        json!([{
+            "seat": {"id": "opencode"},
+            "tasks": ["a", "b"],
+            "terms_unknown_for": ["b"],
+            "terms": [big_pickle_terms()]}])
+    );
+}
+
+/// A secret in a seated prompt goes through the seat: it flows there, and the journey is
+/// regulated, even with no model named.
+#[test]
+fn a_secret_in_a_seated_prompt_flows_to_the_seat() {
+    let j = journey_of(concat!(
+        "nika: secret\npermits: {}\n",
+        "secrets:\n  tok: { source: env, key: TOK, egress: [{ to: agent }] }\n",
+        "run:\n  access:\n    via: opencode\n    protocol: acp\n",
+        "tasks:\n  ask:\n    agent:\n      prompt: \"use ${{ secrets.tok }}\"\n",
+    ));
+    let [secret] = j.secrets_used.as_slice() else {
+        panic!("one secret: {:?}", j.secrets_used);
+    };
+    assert_eq!(secret.flows_to, ["seat opencode"]);
+    assert_eq!(j.classification, DataClassification::Regulated);
+}
+
+/// A seat whose every task names a model that executes on this machine keeps the task data
+/// here, and a secret in its prompt reaches no external destination; one cloud model is enough to
+/// lose that.
+#[test]
+fn a_local_model_through_a_seat_stays_on_this_machine() {
+    let local = journey_of(&seated("opencode", "model: ollama/llama3.2\n"));
+    assert_eq!(
+        wire(&local.seats),
+        json!([{
+            "seat": {"id": "opencode"},
+            "tasks": ["ask"],
+            "terms_unknown_for": ["ask"],
+            "stays_local": true}])
+    );
+    let mixed = journey_of(
+        "nika: mixed\npermits: {}\nrun:\n  access:\n    via: opencode\n    protocol: acp\ntasks:\n  \
+         a:\n    agent:\n      model: ollama/llama3.2\n      prompt: \"audit\"\n  b:\n    \
+         agent:\n      model: openai/gpt-5.5\n      prompt: \"fix\"\n",
+    );
+    assert_eq!(
+        wire(&mixed.seats)[0].get("stays_local"),
+        None,
+        "{:?}",
+        mixed.seats
+    );
+}
+
+#[test]
+fn a_declared_api_protocol_seats_no_session() {
+    let yaml = "nika: api\nmodel: openai/gpt-5.5\npermits: {}\nrun:\n  access:\n    via: codex\n    \
+                protocol: api\ntasks:\n  ask:\n    infer:\n      prompt: \"hi\"\n";
+    let j = journey_of(yaml);
+    assert!(j.seats.is_empty(), "{:?}", j.seats);
+    assert_eq!(wire(&j.model_endpoints[0]).get("seat"), None);
+}
+
+/// A journey without a seat keeps its wire byte for byte: the bytes `nika check --json` 0.126.1
+/// and 0.127.0 write for it, its keys sorted as the report writes them.
+#[test]
+fn a_journey_without_a_seat_keeps_its_wire() {
+    let j = journey_of(
+        "nika: wire\nmodel: openai/gpt-4o-mini\npermits: {}\ntasks:\n  t:\n    infer: { prompt: \"x\", max_tokens: 5 }\n",
+    );
+    assert_eq!(
+        serde_json::to_string(&wire(&j)).expect("serializes"),
+        concat!(
+            r#"{"classification":"internal","consents":[],"destinations":[],"#,
+            r#""model_endpoints":[{"locus":"cloud","model":"openai/gpt-4o-mini","priced":true,"#,
+            r#""provider":"openai","recognized":true,"retention":"30","task":"t","trains":"no"}],"#,
+            r#""secrets_used":[],"sources":[],"#,
+            r#""trace_retention":[{"provider":"openai","retention":"30","trains":"no"}],"#,
+            r#""writes":[]}"#,
+        )
+    );
+}

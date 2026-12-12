@@ -24,11 +24,15 @@ use nika_schema::raw::{
 };
 
 use super::flow::{FlowFacts, Route, action_effect_fields, collect_json_strings, refs_in_str};
+
 use super::permits_fit::{
     BuiltinEffect, ConstStrings, builtin_effect, chart_vl_sibling, judgeable_arg, raw_arg,
     static_program, templated_url_host, url_host,
 };
 use super::walk::static_literal_of;
+use nika_check_analyzer::journey_seat::Seated;
+pub use nika_check_analyzer::journey_seat::{JourneySeat, SeatTerms};
+pub use nika_check_analyzer::journey_types::{EndpointLocus, ModelEndpoint, SeatRef};
 
 /// The journey's data classification — derived, never declared (the
 /// author cannot talk their way down a class). Conservative by law:
@@ -61,24 +65,6 @@ impl DataClassification {
     }
 }
 
-/// Where one model endpoint executes, statically — the catalog's
-/// sovereignty facts (deployment tags · the sourced `zdr`), never a
-/// ping. `Unknown` is a stance, not a guess: an unrecognized provider
-/// is never promoted to `Cloud` (no over-claim) and never excused to
-/// `Local`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-#[non_exhaustive]
-pub enum EndpointLocus {
-    /// Runs on the operator's machine (local deployment tag · mock).
-    #[default]
-    Local,
-    /// A recognized third-party cloud endpoint — data leaves the machine.
-    Cloud,
-    /// The provider resolved to nothing the catalog knows.
-    Unknown,
-}
-
 /// One named endpoint of the journey — a path, a host, or a program,
 /// with the tasks that touch it. `target` is a CLASS (the declared
 /// path/host/program), never a value.
@@ -91,30 +77,6 @@ pub struct JourneyEndpoint {
     pub target: String,
     /// The tasks touching it.
     pub tasks: Vec<String>,
-}
-
-/// One model endpoint a task resolves to — the provider's identity and
-/// its SOURCED data facts (the catalog's vendored policy). An absent
-/// policy stays absent (never a fabricated "safe").
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[non_exhaustive]
-pub struct ModelEndpoint {
-    /// The task resolving to this model.
-    pub task: String,
-    /// The resolved `<provider>/<model>` (task override ?? envelope).
-    pub model: String,
-    /// The provider id (`openai` · `ollama` · …).
-    pub provider: String,
-    /// The catalog knows this provider.
-    pub recognized: bool,
-    /// The catalog carries an output price for the model.
-    pub priced: bool,
-    /// Where the call executes.
-    pub locus: EndpointLocus,
-    /// The sourced API-payload retention, as the policy states it.
-    pub retention: Option<String>,
-    /// The sourced training class (`no` · `opt-out` · `split` · …).
-    pub trains: Option<String>,
 }
 
 /// One declared secret the workflow USES — the NAME only (law 13),
@@ -207,6 +169,9 @@ pub struct DataJourney {
     pub secrets_used: Vec<SecretUse>,
     /// The author's declared clearances (the `egress:` receipts).
     pub consents: Vec<JourneyConsent>,
+    /// The seat the file declares for its model calls and its tasks; absent when none is.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub seats: Vec<JourneySeat>,
 }
 
 /// The PII-shaped path tokens — a CLOSED list, matched on path segments
@@ -230,7 +195,7 @@ pub(crate) fn collect(wf: &RawWorkflow, flow: &FlowFacts) -> DataJourney {
     let mut endpoints: BTreeMap<(&'static str, String), BTreeSet<String>> = BTreeMap::new();
     let mut model_endpoints = Vec::new();
     // task → the external destinations it reaches (provider ids · public
-    // hosts · MCP tool ids).
+    // hosts · MCP tool ids · the seat its prompt goes through).
     let mut task_external: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     // secret name → where the flow found it, task by task (nowhere for a
     // secret the body names but never sends).
@@ -238,6 +203,7 @@ pub(crate) fn collect(wf: &RawWorkflow, flow: &FlowFacts) -> DataJourney {
     let declared: BTreeSet<&str> = wf.secrets.iter().map(|(n, _)| n.value.as_str()).collect();
 
     let permits = wf.permits.as_ref().map(|p| &p.value);
+    let mut seated = Seated::declared(wf);
     for (idx, task) in wf.tasks.iter().enumerate() {
         let t = &task.value;
         let id = t.id.value.clone();
@@ -250,11 +216,14 @@ pub(crate) fn collect(wf: &RawWorkflow, flow: &FlowFacts) -> DataJourney {
             &mut endpoints,
             &mut external,
         );
-        if let Some(ep) = model_endpoint_of(wf, t, envelope.as_deref()) {
+        let ep = model_endpoint_of(wf, t, envelope.as_deref());
+        let through_seat = Seated::note_on(seated.as_mut(), &id, &t.action, ep.as_ref());
+        external.extend(through_seat);
+        if let Some(ep) = ep {
             if ep.locus == EndpointLocus::Cloud {
                 external.insert(ep.provider.clone());
             }
-            model_endpoints.push(ep);
+            model_endpoints.push(Seated::place(seated.as_ref(), ep));
         }
         if !external.is_empty() {
             task_external.insert(id.clone(), external);
@@ -299,6 +268,7 @@ pub(crate) fn collect(wf: &RawWorkflow, flow: &FlowFacts) -> DataJourney {
         trace_retention,
         secrets_used,
         consents,
+        seats: seated.map(Seated::finish).unwrap_or_default(),
     }
 }
 
@@ -499,41 +469,7 @@ fn model_endpoint_of(
     } else {
         declared.to_owned()
     };
-    let provider = model
-        .split_once('/')
-        .map_or(model.as_str(), |(p, _)| p)
-        .to_owned();
-    let known = nika_catalog::find_provider(&provider);
-    let locus = known.map_or(EndpointLocus::Unknown, locus_of);
-    let priced = nika_catalog::find_pricing_for(&model).is_some();
-    Some(ModelEndpoint {
-        task: task.id.value.clone(),
-        model,
-        provider,
-        recognized: known.is_some(),
-        priced,
-        locus,
-        retention: known
-            .and_then(|p| p.data_policy)
-            .map(|d| d.retention.to_owned()),
-        trains: known
-            .and_then(|p| p.data_policy)
-            .map(|d| d.trains.to_owned()),
-    })
-}
-
-/// The catalog's sovereignty facts → the execution locus: a local
-/// deployment tag, or a sourced `zdr: local` (the mock's structural
-/// « never leaves the process »), is LOCAL; any other recognized
-/// provider is CLOUD. Unrecognized stays UNKNOWN — never promoted,
-/// never excused.
-fn locus_of(p: &nika_catalog::Provider) -> EndpointLocus {
-    if p.tags.contains(&nika_catalog::Tag::Local) || p.data_policy.is_some_and(|d| d.zdr == "local")
-    {
-        EndpointLocus::Local
-    } else {
-        EndpointLocus::Cloud
-    }
+    Some(ModelEndpoint::resolved(task.id.value.clone(), model))
 }
 
 /// Every DECLARED secret one task names in its request, its `with:` or its
@@ -797,6 +733,9 @@ fn pii_shaped(path: &str) -> bool {
         PII_PATH_TOKENS.iter().any(|t| seg.starts_with(t))
     })
 }
+
+#[cfg(test)]
+mod seat_tests;
 
 #[cfg(test)]
 mod tests {

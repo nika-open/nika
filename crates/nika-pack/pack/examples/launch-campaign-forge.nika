@@ -18,7 +18,8 @@
 #     variants and the three channel posts
 #   - the law in jq · lengths against `const.limits`, tracked links built
 #     from the inputs alone, credits computed before any paid call; the law
-#     is proven on hand-computed cases and `nika:assert`ed with the budget
+#     is proven on hand-computed cases and `nika:assert`ed with the budget;
+#     on a red proof the run report is the one `nika:write` that runs
 #   - two branches · copy that fails a length rule lands in
 #     qa-failures.json and stops the run before any paid call; QR codes
 #     the API refused stay in the manifest as labelled holes
@@ -293,7 +294,9 @@ tasks:
           | . + {all_ok: ((.failed_locales | length) == 0 and (.failed_posts | length) == 0)}
 
   # The law still fails what it must, and the plan fits the budget, before
-  # the first paid call.
+  # the first paid call. The `nika:write` tasks below wait for it
+  # (`after: { proven: success }`), except the run report: admitted on
+  # `terminal`, it keeps its file from a red run to say why nothing was paid.
   proven:
     with:
       law: ${{ tasks.law.output }}
@@ -307,6 +310,7 @@ tasks:
 
   # Branch one · copy that breaks a limit, for a person to fix.
   qa_failures:
+    after: { proven: success }   # a law that failed its proof is not trusted to name failing copy
     with:
       law: ${{ tasks.law.output }}
     when: ${{ with.law != null && with.law[0].all_ok == false }}
@@ -417,6 +421,7 @@ tasks:
           }
 
   save_manifest:
+    after: { proven: success }
     with:
       manifest: ${{ tasks.manifest.output }}
     when: ${{ with.manifest != null }}
@@ -442,6 +447,7 @@ tasks:
         formula_guard: true
 
   save_csv:
+    after: { proven: success }
     with:
       csv: ${{ tasks.locales_csv.output }}
     when: ${{ with.csv != null }}
@@ -504,6 +510,7 @@ tasks:
 
   # Only on a yes · what happened to the publish, next to the key it used.
   receipt:
+    after: { proven: success }
     with:
       go: ${{ tasks.approve.output }}
       status: ${{ tasks.publish.status }}
@@ -526,6 +533,7 @@ tasks:
   report:
     with:
       cost: ${{ tasks.cost.output }}
+      proof: ${{ tasks.proven.status }}   # a status read · the report runs on a red proof too
       law: ${{ tasks.law.output }}
       links: ${{ tasks.links.output }}
       manifest: ${{ tasks.manifest.output }}
@@ -534,6 +542,7 @@ tasks:
       args:
         input:
           law: "${{ with.law }}"
+          proof: "${{ with.proof }}"
           links: "${{ with.links }}"
           manifest: "${{ with.manifest }}"
           cost: "${{ with.cost }}"
@@ -550,13 +559,17 @@ tasks:
               credits_planned: .links.credits,
               hero_image: (.manifest.hero_image // null),
               decision: (if $t == null then "no copy to judge"
+                         elif .proof != "success" then "no manifest · the law's proof or the credit budget failed · nothing paid for"
                          elif $t.all_ok != true then "copy failed a length rule · see qa-failures.json · nothing paid for, nothing offered"
-                         elif .manifest == null then "no manifest · the law's proof or the credit budget failed · nothing paid for"
+                         elif .manifest == null then "no manifest · nothing offered"
                          else "offered for publishing · the outcome is in publish-receipt.json" end),
               cost
             }
 
+  # `terminal` on purpose · a red proof is one of the outcomes this report
+  # records, so it runs whatever `proven` settled and keeps its file.
   save_report:
+    after: { proven: terminal }
     with:
       report: ${{ tasks.report.output }}
     invoke:

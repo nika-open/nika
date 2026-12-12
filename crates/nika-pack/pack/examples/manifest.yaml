@@ -23,7 +23,7 @@ foundation:
   - file: examples/08-config-values.nika
     sha256_16: 51d6368c9128d967
   - file: examples/09-returns-typed-door.nika
-    sha256_16: d57b44378107c9e6
+    sha256_16: ff0564c58dbba37e
   - file: examples/10-compose-child.nika
     sha256_16: 35eb1003f1e0090c
   - file: examples/10-compose-pipeline.nika
@@ -31,7 +31,7 @@ foundation:
   - file: examples/11-lift-the-door.nika
     sha256_16: 2218cb468ee87a52
   - file: examples/12-failure-routing.nika
-    sha256_16: dec596bc0ed21038
+    sha256_16: faac597bc2fce083
   - file: examples/13-extract-then-law.nika
     sha256_16: 6dfd53623b10317f
   - file: examples/14-decide-publish.nika
@@ -127,7 +127,7 @@ showcase:
   - file: examples/config-drift-sentinel.nika
     name: config-drift-sentinel
     constructs: [local_model, on_error, outputs, retry, secrets, typed_inputs, when, with]
-    sha256_16: 3c25d14bae64ec7e
+    sha256_16: 2253afd1e59a4ab2
   - file: examples/contract-guard.nika
     name: contract-guard
     constructs: [local_model, outputs, schema, typed_inputs, with]
@@ -135,11 +135,11 @@ showcase:
   - file: examples/corpus-digest.nika
     name: corpus-digest
     constructs: [fail_fast, for_each, local_model, max_parallel, on_error, outputs, schema, timeout, typed_inputs, when, with]
-    sha256_16: 6e6ef94ca12fe32c
+    sha256_16: 66528280dffed634
   - file: examples/csv-chart-report.nika
     name: csv-chart-report
     constructs: [outputs, with]
-    sha256_16: bef2fcf4d65c86b1
+    sha256_16: 2ec96a9d2b130f5c
   - file: examples/deep-research-brief.nika
     name: deep-research-brief
     constructs: [agent_tools, local_model, outputs, schema, typed_inputs, with]
@@ -179,11 +179,11 @@ showcase:
   - file: examples/launch-campaign-forge.nika
     name: launch-campaign-forge
     constructs: [fail_fast, for_each, max_parallel, on_error, outputs, retry, schema, secrets, timeout, typed_inputs, when, with]
-    sha256_16: e857919737301f8d
+    sha256_16: 24366af6f1463c43
   - file: examples/lead-enrichment.nika
     name: lead-enrichment
     constructs: [extract, fail_fast, for_each, local_model, max_parallel, on_error, outputs, retry, schema, secrets, typed_inputs, when, with]
-    sha256_16: fb2be02ea7cc7eaf
+    sha256_16: a8d5fd269c23aa77
   - file: examples/listing-link-audit.nika
     name: listing-link-audit
     constructs: [fail_fast, for_each, max_parallel, on_error, outputs, retry, timeout, typed_inputs, when, with]
@@ -191,7 +191,7 @@ showcase:
   - file: examples/localization-factory.nika
     name: localization-factory
     constructs: [fail_fast, for_each, local_model, max_parallel, on_error, outputs, with]
-    sha256_16: db85f860ff4ed46e
+    sha256_16: ec656743e18ad5b4
   - file: examples/meeting-actions.nika
     name: meeting-actions
     constructs: [local_model, outputs, schema, typed_inputs, with]
@@ -199,7 +199,7 @@ showcase:
   - file: examples/model-bench.nika
     name: model-bench
     constructs: [outputs, with]
-    sha256_16: 1f0b438583f42852
+    sha256_16: df3e397f62cd6f26
   - file: examples/og-images.nika
     name: og-images
     constructs: [outputs]
@@ -207,7 +207,7 @@ showcase:
   - file: examples/pr-review-fanout.nika
     name: pr-review-fanout
     constructs: [agent_tools, fail_fast, for_each, local_model, max_parallel, on_error, outputs, schema, when, with]
-    sha256_16: 09a5dd34c2e2e96e
+    sha256_16: a85244c3ad401274
   - file: examples/price-watch.nika
     name: price-watch
     constructs: [extract, on_error, outputs, secrets, when, with]
@@ -223,7 +223,7 @@ showcase:
   - file: examples/quote-compare-decide.nika
     name: quote-compare-decide
     constructs: [fail_fast, for_each, local_model, max_parallel, on_error, outputs, retry, schema, timeout, typed_inputs, when, with]
-    sha256_16: 308e81634c1313db
+    sha256_16: fae7e37637e7c885
   - file: examples/receipt-ledger.nika
     name: receipt-ledger
     constructs: [extract, fail_fast, for_each, local_model, max_parallel, on_error, outputs, retry, schema, secrets, typed_inputs, when, with]
@@ -235,7 +235,7 @@ showcase:
   - file: examples/release-notes.nika
     name: release-notes
     constructs: [local_model, on_error, outputs, schema, secrets, typed_inputs, when, with]
-    sha256_16: 1e179c7ac0571dab
+    sha256_16: 96d2a4c2d132f274
   - file: examples/release-radar.nika
     name: release-radar
     constructs: [extract, local_model, on_error, outputs, when, with]
@@ -243,7 +243,7 @@ showcase:
   - file: examples/release-train.nika
     name: release-train
     constructs: [outputs, retry, timeout, typed_inputs, when, with]
-    sha256_16: 052afffd8b71dba8
+    sha256_16: cda4722076cffa35
   - file: examples/remove-owned-file.nika
     name: remove-owned-file
     constructs: [outputs]
@@ -251,7 +251,7 @@ showcase:
   - file: examples/resume-screener.nika
     name: resume-screener
     constructs: [fail_fast, for_each, local_model, max_parallel, on_error, outputs, schema, when, with]
-    sha256_16: f15005da735eaa13
+    sha256_16: 643d0fc037773315
   - file: examples/seo-content-brief.nika
     name: seo-content-brief
     constructs: [extract, local_model, on_error, outputs, schema, typed_inputs, with]
@@ -279,11 +279,11 @@ showcase:
   - file: examples/support-triage.nika
     name: support-triage
     constructs: [local_model, outputs, schema, secrets, when, with]
-    sha256_16: e0aec8779d8c38dd
+    sha256_16: 86d2cc21dae0cbb1
   - file: examples/transcript-shownotes.nika
     name: transcript-shownotes
     constructs: [local_model, outputs, schema, with]
-    sha256_16: 690f91c3f06d114d
+    sha256_16: 71db89fa6221866f
   - file: examples/workflow-watchdog.nika
     name: workflow-watchdog
     constructs: [for_each, local_model, max_parallel, on_error, outputs, schema, secrets, typed_inputs, when, with]

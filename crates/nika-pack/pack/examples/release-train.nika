@@ -221,12 +221,18 @@ tasks:
         timeout: "48h"             # `timeout:` caps an absolute wait · until-only
 
   # ── the irreversible step · armed, and only after the hold ──
+  #
+  # The conductor's answer is bound and tested HERE, first, not only upstream
+  # through the hold: a « no » already skips `signed_at` and the hold after
+  # it, so this task cannot run, but only a guard that reads the yes itself
+  # lets `nika check` prove it (the human-gated-ship pattern).
   ship:
     after:
       hold: success
     with:
+      go: ${{ tasks.conductor.output }}
       depart: ${{ inputs.depart }}
-    when: ${{ with.depart == true }}   # dry-run by default · a rehearsal ships nothing
+    when: ${{ with.go == true && with.depart == true }}   # signed, then armed · a rehearsal ships nothing
     exec:
       # argv, never a shell string: `${{ inputs.version }}` is substituted as ONE
       # argument and cannot break out into a second command.
@@ -243,6 +249,9 @@ tasks:
   verify:
     after:
       ship: success                  # never probe prod for a release that did not go out
+    with:
+      go: ${{ tasks.conductor.output }}
+    when: ${{ with.go == true }}     # the same signature, tested by the probe itself
     invoke:
       tool: "nika:fetch"
       args:

@@ -20,6 +20,8 @@
 #     string: once the items are objects, field access works
 #   - `ltrimstr` · the source root comes off the path so the mirror is
 #     `./i18n/fr/guides/deploying.md`, not the source tree nested twice
+#   - the fan-in law proven on a case worked out by hand, and the mirror
+#     written only once it holds · `nika:assert` + `after: { proven: success }`
 #
 # Run · nika run examples/localization-factory.nika
 #         (from the repo root on the committed fixture · the translate wave
@@ -39,9 +41,19 @@ const:
   # The committed rehearsal tree. Point this at ./docs (or wherever yours
   # lives) and change `permits.fs.read` to match, in the same edit.
   source_root: "./examples/fixtures/docs"
+  # A known answer for the fan-in law below, worked out by hand and never by
+  # a model: the failed translation (null) leaves the batch by value, and
+  # each survivor keeps the path of its own source file.
+  bundle_case:
+    case:
+      - [{ path: "a.md", text: "hello" }, { path: "guides/b.md", text: "bye" }, { path: "c.md", text: "lost" }]
+      - ["bonjour", "au revoir", null]
+    want:
+      - { path: "a.md", text: "bonjour" }
+      - { path: "guides/b.md", text: "au revoir" }
 
 permits:
-  tools: ["nika:glob", "nika:jq", "nika:read", "nika:write"]
+  tools: ["nika:assert", "nika:glob", "nika:jq", "nika:read", "nika:write"]
   fs:
     # `nika:glob` opens the ROOT of its pattern, so the bound has to cover
     # the directory AND everything under it — `**` does both (it matches the
@@ -128,8 +140,33 @@ tasks:
           | map(select(.[1] != null))
           | map({ path: .[0].path, text: .[1] })
 
+  # ── the proof · the same law on the case worked out by hand ────────
+  prove:
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: "${{ const.bundle_case }}"
+        expression: >-
+          (.case
+           | transpose
+           | map(select(.[1] != null))
+           | map({ path: .[0].path, text: .[1] }))
+          == .want
+  proven:
+    with:
+      ok: ${{ tasks.prove.output }}
+    invoke:
+      tool: "nika:assert"
+      args:
+        condition: "${{ with.ok }}"
+        message: "the fan-in law drifted from its hand-computed case"
+
   # ── stage 3 · write the mirror ─────────────────────────────────────
+  # A law that drifted could file one locale's text under another file's
+  # path, so the mirror waits for the proof: a red assert stops it before
+  # a single file is written.
   mirror:
+    after: { proven: success }
     with:
       bundle: ${{ tasks.bundle.output }}
     for_each:

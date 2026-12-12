@@ -91,9 +91,11 @@ tasks:
   # bare `after:` admits the refusal: it settles success with value
   # false). Under `--answer approve=true` the CI one-pass answers it here.
   # The gate declares no `default:` on purpose: a default would answer for
-  # the human it exists to ask. The one hint `nika check` prints, [consent]
-  # on `save`, is the checker unable to prove the answer reaches the write
-  # through `summary`; it does, through `todo_sweep`, so a « no » closes it.
+  # the human it exists to ask. Every task whose `when:` reads the diff, or
+  # what came of it, binds the answer too and tests it FIRST
+  # (`with.go == true && …`): the content can then only cancel what the
+  # person approved, never start it, and `nika check` proves that a « no »
+  # closes every one of them, the write included.
   approve:
     invoke:
       tool: "nika:prompt"
@@ -118,8 +120,9 @@ tasks:
 
   files:
     with:
+      go: ${{ tasks.approve.output }}
       changed: ${{ tasks.changed.output }}
-    when: ${{ with.changed != null && size(with.changed) > 0 }}  # a refused gate skips the diff (null) · an empty diff has nothing to split
+    when: ${{ with.go == true && with.changed != null && size(with.changed) > 0 }}  # the yes first · then an empty diff has nothing to split
     invoke:
       tool: "nika:jq"
       args:
@@ -146,10 +149,11 @@ tasks:
 
   reviews:
     with:
+      go: ${{ tasks.approve.output }}
       files: ${{ tasks.files.output }}
     # « no » at the gate skips `files` (null), and a fan-out over null fails
-    # (NIKA-VAR-006): the swarm closes instead.
-    when: ${{ with.files != null }}
+    # (NIKA-VAR-006): the swarm closes instead, on the answer it tests first.
+    when: ${{ with.go == true && with.files != null }}
     for_each:
       items: ${{ with.files }}
       max_parallel: 4                    # four reviewers in flight · not forty
@@ -231,8 +235,9 @@ tasks:
 
   save:
     with:
+      go: ${{ tasks.approve.output }}
       summary: ${{ tasks.summary.output }}
-    when: ${{ with.summary != null && size(with.summary) > 0 }}   # skipped (null) or an EMPTY answer · never a 0-byte REVIEW.md
+    when: ${{ with.go == true && with.summary != null && size(with.summary) > 0 }}   # the yes · then skipped (null) or an EMPTY answer: never a 0-byte REVIEW.md
     invoke:
       tool: "nika:write"
       args:

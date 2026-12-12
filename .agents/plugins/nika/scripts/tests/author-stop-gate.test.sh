@@ -50,11 +50,16 @@ if grep -q broken "$2" 2>/dev/null; then
   printf '%s\n' '{"clean":false,"findings":[{"code":"NIKA-AUTH-006","message":"no grant for this write"}]}'
   exit 2
 fi
+if grep -q overcap "$2" 2>/dev/null; then
+  printf '%s\n' '{"clean":false,"findings":[{"kind":"model","gate":"MODELS","severity":"error","task":"t","message":"model `openai/gpt-4o-mini`: max_tokens above its cap"}],"verdicts":{"blockers":["capacity: openai/gpt-4o-mini · max_tokens above its cap"]}}'
+  exit 2
+fi
 printf '%s\n' '{"clean":true,"findings":[]}'
 STUB
 chmod +x "$ROOT/bin/nika"
 printf 'nika: good\ntasks: {}\n' >"$ROOT/proj/workflows/good.nika"
 printf 'nika: bad\n# broken\ntasks: {}\n' >"$ROOT/proj/workflows/bad.nika"
+printf 'nika: cap\n# overcap\ntasks: {}\n' >"$ROOT/proj/workflows/cap.nika"
 
 transcript() { # transcript <name> <written path or empty>
   : >"$ROOT/$1.jsonl"
@@ -70,6 +75,7 @@ gate() { env -u CARGO_TARGET_DIR NIKA_BIN="$ROOT/bin/nika" CLAUDE_PLUGIN_DATA="$
 transcript t-good "$ROOT/proj/workflows/good.nika"
 transcript t-bad "$ROOT/proj/workflows/bad.nika"
 transcript t-none ""
+transcript t-cap "$ROOT/proj/workflows/cap.nika"
 
 out="$(payload "nika:nika-debugger" a0 t-bad "see workflows/bad.nika" | gate)"
 expect "another subagent is not judged" 0 $? "$out$(cat "$ROOT/err")" ""
@@ -86,6 +92,12 @@ out="$(payload "nika:nika-author" a2 t-bad "Wrote workflows/bad.nika." | gate)"
 expect "a second round is still sent back" 2 $? "$(cat "$ROOT/err")" "bad.nika does not pass"
 out="$(payload "nika:nika-author" a2 t-bad "Wrote workflows/bad.nika." | gate)"
 expect "after two rounds the author is let through with a warning" 0 $? "$out" "systemMessage"
+
+out="$(payload "nika:nika-author" a6 t-cap "Wrote workflows/cap.nika." | gate)"
+expect "a row with no code is named by its kind" 2 $? "$(cat "$ROOT/err")" "model: model \`openai/gpt-4o-mini\`"
+if grep -qF "None:" "$ROOT/err" || grep -qF "capacity: openai" "$ROOT/err"; then
+  bad "a codeless row reads None, or its capacity blocker repeats it"
+else ok "a codeless row is never None, and its capacity blocker is not said twice"; fi
 
 out="$(payload "nika:nika-author" a3 t-good "All done, the file is ready." | gate)"
 expect "a written workflow that is not named sends the author back" 2 $? "$(cat "$ROOT/err")" "names no such path"

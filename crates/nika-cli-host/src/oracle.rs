@@ -755,57 +755,104 @@ pub fn model_finding_rows(findings: &[ModelFinding]) -> Vec<Value> {
         .collect()
 }
 
-/// The MODELS and SKILLS rungs' refusals as `findings[]` rows: `clean` reads both rungs, so the
-/// aggregation names them too, in the unified shape, one row per finding and task (a finding that
-/// names no task keeps one row). `model_findings` and `skill_findings` stay the rungs' detail.
+/// A rung whose refusals `clean` reads beside the report's own: each is a `findings[]` kind of
+/// its own (`snake_case`, a closed set that only grows), filed under the rung's ladder keyword.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rung {
+    /// The MODELS rung: a model that does not resolve, or a capacity or thinking limit.
+    Models,
+    /// The SKILLS rung: a `skills:` reference that does not load.
+    Skills,
+}
+
+impl Rung {
+    const fn kind(self) -> &'static str {
+        match self {
+            Self::Models => "model",
+            Self::Skills => "skill",
+        }
+    }
+
+    const fn gate(self) -> &'static str {
+        match self {
+            Self::Models => "MODELS",
+            Self::Skills => "SKILLS",
+        }
+    }
+}
+
+/// The rows `clean` reads beyond the report's own, in order: the lane refusals, then the MODELS
+/// and SKILLS rungs, so `findings[]` names every reason the verdict is false.
+fn verdict_rows(
+    verdict: &Verdict,
+    report: &CheckReport,
+    lanes: Lanes,
+    skills: &ResolvedSkills,
+) -> Vec<Value> {
+    let mut rows: Vec<Value> = (verdict.lane_findings(report, lanes).iter())
+        .map(LaneFinding::row)
+        .collect();
+    rows.extend(rung_rows(&verdict.models.findings, &skills.findings));
+    rows
+}
+
+/// The MODELS and SKILLS rungs' refusals as `findings[]` rows, in the unified shape: one per
+/// finding and task (a finding that names no task keeps one row). `model_findings` and
+/// `skill_findings` stay the rungs' detail.
 fn rung_rows(models: &[ModelFinding], skills: &[nika_schema::skill::SkillFinding]) -> Vec<Value> {
     let mut rows = Vec::new();
     for finding in models {
         let message = format!("model `{}`: {}", finding.model, finding.why);
         let code = finding.code.as_deref();
         if finding.tasks.is_empty() {
-            rows.push(rung_row("model", "MODELS", code, &message, None));
+            rows.push(rung_row(Rung::Models, code, &message, None));
         }
         for task in &finding.tasks {
-            rows.push(rung_row("model", "MODELS", code, &message, Some(task)));
+            rows.push(rung_row(Rung::Models, code, &message, Some(task)));
         }
     }
     for finding in skills {
         let message = format!("skill `{}`: {}", finding.path, finding.detail);
-        rows.push(rung_row(
-            "skill",
-            "SKILLS",
-            Some(finding.code),
-            &message,
-            Some(&finding.task),
-        ));
+        let task = Some(finding.task.as_str());
+        rows.push(rung_row(Rung::Skills, Some(finding.code), &message, task));
     }
     rows
 }
 
-/// One rung refusal in the unified `findings[]` shape; `code` and `docs_url` ride only when the
-/// rung named a code.
-fn rung_row(
-    kind: &str,
-    gate: &str,
-    code: Option<&str>,
-    message: &str,
-    task: Option<&str>,
-) -> Value {
+/// One rung refusal in the unified `findings[]` shape. `code` rides when the rung named one, and
+/// `docs_url` only when that code is in the registry, so a bare namespace never links a page
+/// that does not exist.
+fn rung_row(rung: Rung, code: Option<&str>, message: &str, task: Option<&str>) -> Value {
     let mut row = serde_json::json!({
-        "kind": kind,
-        "gate": gate,
+        "kind": rung.kind(),
+        "gate": rung.gate(),
         "severity": "error",
         "message": message,
     });
     if let Some(code) = code {
         row["code"] = Value::String(code.to_owned());
-        row["docs_url"] = Value::String(format!("{}/{code}", nika_schema::error::ERROR_DOCS_BASE));
+        if nika_pack::error_codes()
+            .iter()
+            .any(|known| known.code == code)
+        {
+            let url = format!("{}/{code}", nika_schema::error::ERROR_DOCS_BASE);
+            row["docs_url"] = Value::String(url);
+        }
     }
     if let Some(task) = task {
         row["task"] = Value::String(task.to_owned());
     }
     row
+}
+
+/// Append `rows` to the report's `findings[]`, creating it when the report wrote none.
+fn fold_rows(obj: &mut Map<String, Value>, rows: Vec<Value>) {
+    match obj.get_mut("findings").and_then(Value::as_array_mut) {
+        Some(findings) => findings.extend(rows),
+        None => {
+            obj.insert("findings".to_owned(), Value::Array(rows));
+        }
+    }
 }
 
 /// Presence-gated model truth on the verdict object — `models_unjudged`
@@ -911,18 +958,7 @@ pub fn audit_json(
     }
     // The lane refusals and the MODELS and SKILLS rungs ride `findings[]`, and `clean` reads
     // them all: the same rows, the same predicate the exit code reads.
-    let mut lane_rows: Vec<Value> = verdict
-        .lane_findings(report, lanes)
-        .iter()
-        .map(LaneFinding::row)
-        .collect();
-    lane_rows.extend(rung_rows(&verdict.models.findings, &skills.findings));
-    match obj.get_mut("findings").and_then(Value::as_array_mut) {
-        Some(findings) => findings.extend(lane_rows),
-        None => {
-            obj.insert("findings".to_owned(), Value::Array(lane_rows));
-        }
-    }
+    fold_rows(&mut obj, verdict_rows(verdict, report, lanes, skills));
     let strict_clean = verdict.strict_clean(report, lanes);
     obj.insert("clean".to_owned(), Value::Bool(strict_clean));
     obj.insert(

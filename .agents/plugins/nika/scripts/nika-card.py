@@ -223,9 +223,15 @@ def depth(graph, report):
 
 def verdict(report):
     rows = []
-    for finding in report.get("findings") or []:
-        rows.append(f"{finding.get('code')}: {str(finding.get('message') or '')[:160]}")
+    findings = [f for f in report.get("findings") or [] if isinstance(f, dict)]
+    for finding in findings:
+        label = finding.get("code") or finding.get("kind") or "finding"
+        rows.append(f"{label}: {str(finding.get('message') or '')[:160]}")
+    # A capacity limit is already a MODELS row: its blocker would say it twice.
+    model_rows = any(f.get("kind") == "model" for f in findings)
     for blocker in (report.get("verdicts") or {}).get("blockers") or []:
+        if model_rows and str(blocker).startswith("capacity:"):
+            continue
         rows.append(f"blocker: {str(blocker)[:200]}")
     return {
         "clean": bool(report.get("clean")),

@@ -6594,8 +6594,44 @@ pub unsafe fn nika_types::types::StrBounds::clone_to_uninit(&self, dest: *mut u8
 impl<T> core::convert::From<T> for nika_types::types::StrBounds
 pub fn nika_types::types::StrBounds::from(t: T) -> T
 impl<T> serde_core::de::DeserializeOwned for nika_types::types::StrBounds where T: for<'de> serde_core::de::Deserialize<'de>
+#[non_exhaustive] pub struct nika_types::types::TypeMisfit
+pub nika_types::types::TypeMisfit::path: alloc::string::String
+pub nika_types::types::TypeMisfit::why: alloc::string::String
+impl nika_types::types::TypeMisfit
+pub fn nika_types::types::TypeMisfit::for_input(&self, input: &str) -> alloc::string::String
+impl core::clone::Clone for nika_types::types::TypeMisfit
+pub fn nika_types::types::TypeMisfit::clone(&self) -> nika_types::types::TypeMisfit
+impl core::cmp::Eq for nika_types::types::TypeMisfit
+impl core::cmp::PartialEq for nika_types::types::TypeMisfit
+pub fn nika_types::types::TypeMisfit::eq(&self, other: &nika_types::types::TypeMisfit) -> bool
+impl core::fmt::Debug for nika_types::types::TypeMisfit
+pub fn nika_types::types::TypeMisfit::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_types::types::TypeMisfit
+impl<T, U> core::convert::Into<U> for nika_types::types::TypeMisfit where U: core::convert::From<T>
+pub fn nika_types::types::TypeMisfit::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_types::types::TypeMisfit where U: core::convert::Into<T>
+pub type nika_types::types::TypeMisfit::Error = core::convert::Infallible
+pub fn nika_types::types::TypeMisfit::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_types::types::TypeMisfit where U: core::convert::TryFrom<T>
+pub type nika_types::types::TypeMisfit::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_types::types::TypeMisfit::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_types::types::TypeMisfit where T: core::clone::Clone
+pub type nika_types::types::TypeMisfit::Owned = T
+pub fn nika_types::types::TypeMisfit::clone_into(&self, target: &mut T)
+pub fn nika_types::types::TypeMisfit::to_owned(&self) -> T
+impl<T> core::any::Any for nika_types::types::TypeMisfit where T: 'static + ?core::marker::Sized
+pub fn nika_types::types::TypeMisfit::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_types::types::TypeMisfit where T: ?core::marker::Sized
+pub fn nika_types::types::TypeMisfit::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_types::types::TypeMisfit where T: ?core::marker::Sized
+pub fn nika_types::types::TypeMisfit::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_types::types::TypeMisfit where T: core::clone::Clone
+pub unsafe fn nika_types::types::TypeMisfit::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_types::types::TypeMisfit
+pub fn nika_types::types::TypeMisfit::from(t: T) -> T
 pub fn nika_types::types::assignable(a: &nika_types::types::NikaType, b: &nika_types::types::NikaType, named: &alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_types::types::NikaType>) -> bool
 pub fn nika_types::types::consistent(a: &nika_types::types::NikaType, b: &nika_types::types::NikaType, named: &alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_types::types::NikaType>) -> bool
+pub fn nika_types::types::first_misfit(value: &serde_json::value::Value, t: &nika_types::types::NikaType, named: &alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_types::types::NikaType>) -> core::option::Option<nika_types::types::TypeMisfit>
 pub fn nika_types::types::fits(value: &serde_json::value::Value, t: &nika_types::types::NikaType, named: &alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_types::types::NikaType>) -> bool
 pub fn nika_types::types::is_type_name(s: &str) -> bool
 pub fn nika_types::types::join(a: nika_types::types::NikaType, b: nika_types::types::NikaType) -> nika_types::types::NikaType

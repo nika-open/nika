@@ -86,6 +86,22 @@ pub fn verdict_layers(
 const SEAT_SIGNED_IN: &str = "seat signed in (by its login command or its sign-in file) · \
     the model is proven only by the run";
 
+/// What the access line says of a seat whose application answers without an account
+/// ([`nika_types::access::HarnessRuntime::needs_account`] is `false`): no sign-in was read,
+/// so none is claimed.
+const SEAT_NEEDS_NO_ACCOUNT: &str = "seat installed · needs no account · the model is proven only \
+    by the run";
+
+/// The access line's words for the seat `seat`: [`SEAT_NEEDS_NO_ACCOUNT`] on a seat that needs
+/// no account, [`SEAT_SIGNED_IN`] on every other.
+fn seat_note(seat: &str) -> &'static str {
+    if nika_types::access::HarnessRuntime::lookup(seat).is_some_and(|row| !row.needs_account) {
+        SEAT_NEEDS_NO_ACCOUNT
+    } else {
+        SEAT_SIGNED_IN
+    }
+}
+
 /// [`verdict_layers`] with the model-less task the seat must serve
 /// (W3-F13): `modelless` names the first `infer:`/`agent:` task whose
 /// effective model is empty, including alongside explicit model lanes.
@@ -116,7 +132,7 @@ pub fn verdict_layers_for(
     }
     for (model, lane) in plan.admitted() {
         let note = match lane.plan.chosen {
-            nika_types::access::AccessClass::Harness => SEAT_SIGNED_IN,
+            nika_types::access::AccessClass::Harness => seat_note(&lane.plan.access),
             nika_types::access::AccessClass::Api => {
                 "key present · not validated (check never dials)"
             }
@@ -157,7 +173,8 @@ pub fn verdict_layers_for(
         // W3-F13 · a model-less infer rides a seat or nothing.
         if let Some(seat) = &plan.seat {
             lines.push(format!(
-                "`{task}` → {seat} (harness · seat) · pinned · {SEAT_SIGNED_IN}"
+                "`{task}` → {seat} (harness · seat) · pinned · {}",
+                seat_note(seat)
             ));
             true
         } else {
@@ -542,6 +559,24 @@ mod tests {
                     .contains("seat signed in (by its login command or its sign-in file)"),
             "{:?}",
             layers.access_lines
+        );
+    }
+
+    /// A seat whose application answers without an account claims no sign-in: its line says
+    /// it needs none.
+    #[test]
+    fn a_seat_that_needs_no_account_claims_no_sign_in() {
+        let layers = verdict_layers_for(
+            &plan(Some("opencode"), Some("opencode"), None),
+            true,
+            &[],
+            Some("answer"),
+        );
+        assert_eq!(layers.access_ready, Some(true));
+        assert_eq!(
+            layers.access_lines[0],
+            "`answer` → opencode (harness · seat) · pinned · seat installed · needs no account · \
+             the model is proven only by the run"
         );
     }
 

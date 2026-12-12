@@ -169,6 +169,12 @@ pub struct HarnessRuntime {
     /// provider may use what it receives to improve them, so no default ever picks it: it is
     /// used only when the person names it.
     pub needs_account: bool,
+    /// Whether the provider id this seat serves is also a namespace of models of its own
+    /// (`opencode/big-pickle`, `github/gpt-5`), so a model named under it on this seat is the
+    /// seat's to accept or refuse in its session. `true` on every seat but `antigravity`, whose
+    /// served id names the seat and no model: its models keep their provider's name
+    /// (`gemini/<id>`), and `nika check` refuses a model named `antigravity/<id>`.
+    pub served_id_is_model_namespace: bool,
     /// What still serves this seat, when its sign-in file cannot say whether the account behind
     /// it is one its service still serves (`gemini-cli`: Google stopped serving personal accounts
     /// on 2026-06-18, a company licence and an API key still served). `None` on every other
@@ -196,6 +202,7 @@ impl HarnessRuntime {
         image_channel: None,
         serves_engine_tools: false,
         needs_account: true,
+        served_id_is_model_namespace: true,
         sign_in_unjudged: Some(GEMINI_CLI_SERVED),
     };
     /// Qwen Code (native ACP).
@@ -208,6 +215,7 @@ impl HarnessRuntime {
         image_channel: None,
         serves_engine_tools: false,
         needs_account: true,
+        served_id_is_model_namespace: true,
         sign_in_unjudged: None,
     };
     /// Kimi Code (native ACP).
@@ -220,6 +228,7 @@ impl HarnessRuntime {
         image_channel: None,
         serves_engine_tools: false,
         needs_account: true,
+        served_id_is_model_namespace: true,
         sign_in_unjudged: None,
     };
     /// `OpenCode` (native ACP · `opencode acp`).
@@ -232,6 +241,7 @@ impl HarnessRuntime {
         image_channel: None,
         serves_engine_tools: false,
         needs_account: false,
+        served_id_is_model_namespace: true,
         sign_in_unjudged: None,
     };
     /// Codex (ACP speaker is `codex-acp`).
@@ -244,6 +254,7 @@ impl HarnessRuntime {
         image_channel: Some(SeatImageChannel::SessionBytes),
         serves_engine_tools: false,
         needs_account: true,
+        served_id_is_model_namespace: true,
         sign_in_unjudged: None,
     };
     /// GitHub Copilot CLI (native ACP · `copilot --acp`).
@@ -256,6 +267,7 @@ impl HarnessRuntime {
         image_channel: None,
         serves_engine_tools: false,
         needs_account: true,
+        served_id_is_model_namespace: true,
         sign_in_unjudged: None,
     };
     /// Grok Build (native ACP · `grok agent stdio`).
@@ -268,6 +280,7 @@ impl HarnessRuntime {
         image_channel: None,
         serves_engine_tools: false,
         needs_account: true,
+        served_id_is_model_namespace: true,
         sign_in_unjudged: None,
     };
     /// Google Antigravity (native ACP · `agy acp`).
@@ -280,6 +293,7 @@ impl HarnessRuntime {
         image_channel: Some(SeatImageChannel::SessionFolder),
         serves_engine_tools: false,
         needs_account: true,
+        served_id_is_model_namespace: false,
         sign_in_unjudged: None,
     };
     /// Claude Code (ACP speaker is `claude-agent-acp`).
@@ -292,6 +306,7 @@ impl HarnessRuntime {
         image_channel: None,
         serves_engine_tools: true,
         needs_account: true,
+        served_id_is_model_namespace: true,
         sign_in_unjudged: None,
     };
 

@@ -248,6 +248,10 @@ const UNKNOWN: &[(&str, Lands)] = &[
         "case x in (x) cd {T};; esac; nika run wf.nika",
         Lands::Unknown,
     ),
+    (
+        "case x in y) ;; x) cd {T};; esac; nika run wf.nika",
+        Lands::Unknown,
+    ),
     ("{ cd {T}; }; nika run wf.nika", Lands::Unknown),
     ("{ cd {T}; } | cat; nika run wf.nika", Lands::Unknown),
     (

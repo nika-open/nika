@@ -54,10 +54,10 @@ unpack_result() {
 # check (schema validity, layer discipline, …) whose only failure mode should be
 # a real violation. A vector timing out under load (e.g. a concurrent sibling
 # `cargo` build pinning the CPU) is a FALSE red that blocks a correct push — the
-# very "social noise" ADR-090 exists to kill. So the ceiling is generous (60s,
-# ~5x the slowest vector's ~12s baseline) and env-overridable for extreme load.
+# very "social noise" ADR-090 exists to kill. So the ceiling is generous (the
+# defaults below) and env-overridable for extreme load.
 # Still bounded so a genuinely-hung vector can't wedge the suite.
-# 300s default · the 60s floor then the 120s floor both produced false-RED
+# 300s, the earlier default · the 60s floor then the 120s floor both produced false-RED
 # timeouts on the cargo-walking vectors (adr-schema-valid · doc-private-items):
 # `cargo doc --document-private-items` over 37 crates is ~128s cold and exceeds
 # 120s under any concurrent compile, false-RED-ing the pre-push gate (the

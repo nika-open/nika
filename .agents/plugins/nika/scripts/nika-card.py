@@ -311,6 +311,8 @@ def render(card):
     lines.append(row("leaves the machine", eff["leaves_the_machine"]))
     if any(item.startswith("host ") for item in eff["leaves_the_machine"]):
         lines.append("    check names the host, not whether a call there reads or sends")
+    if any(item.startswith(("seat ", "a seat ")) for item in eff["leaves_the_machine"]):
+        lines.append("    a seat receives the task data; check cannot know whether it sends it on")
     lines.append(row("spends", eff["spends"]))
     if eff["unpriced_models"]:
         lines.append(row("unpriced, never free", eff["unpriced_models"]))

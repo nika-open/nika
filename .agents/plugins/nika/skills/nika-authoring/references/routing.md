@@ -70,14 +70,16 @@ candidate in the task's `infer:` and read `nika check <file> --json`:
   (on this machine or not), `priced`, and what the provider keeps
   (`retention`, `trains`). A step that goes through a seat carries a
   `seat` (`{"id": "codex"}`, or `{"id": null}` for a seat a launch
-  chooses) and no `retention` or `trains`: the API's terms do not govern a
-  seat.
+  chooses), and its `retention` and `trains` are `null`: the API's terms
+  do not govern a seat.
 - `data_journey.seats[]` gives each seat the file declares: its `seat`, its
   `tasks`, the `terms` a dated source states for a model it runs, the tasks
   whose terms stay unknown (`terms_unknown_for`), and `local_models` when
   every task names a model that runs on this machine. The seat receives the
-  task data in every case. A binary older than these fields leaves them
-  out.
+  task data in every case. The report leaves out `seats`, `terms` and
+  `terms_unknown_for` when they are empty, `local_models` when it is false,
+  and `seat` on a step that goes through none; a binary older than these
+  fields never writes them.
 
 Compare two routes by changing one task's `infer.model` and reading those two
 places again. `usd` covers the output side only: input billing is not in

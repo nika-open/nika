@@ -130,6 +130,7 @@ fi
 # ── a declared seat receives the task data whatever model it runs
 out="$(card "$ROOT/seated.nika")"
 check "a named seat leaves the machine, even with a local model" "$out" "seat codex (ask)"
+check "and the card says what it cannot know of a seat" "$out" "a seat receives the task data; check cannot know whether it sends it on"
 check "and asks for a review" "$out" "an effect leaves the machine"
 out="$(card "$ROOT/launch.nika")"
 check "a seat a launch chooses is named so" "$out" "a seat chosen at launch (ask)"

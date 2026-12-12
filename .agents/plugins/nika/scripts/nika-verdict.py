@@ -161,7 +161,11 @@ def seat_lines(journey):
         else:
             says = "its terms are below"
         count = f"{len(tasks)} task" + ("" if len(tasks) == 1 else "s")
-        text = f"{seat_name(seat.get('seat'))}, for {count}: the task data goes to it, and {says}"
+        if seat.get("local_models"):
+            goes = "the task data goes to it"
+        else:
+            goes = "the task data leaves this machine through it"
+        text = f"{seat_name(seat.get('seat'))}, for {count}: {goes}, and {says}"
         if seat.get("local_models"):
             text += "; its model runs on this machine, but the seat still receives the data"
         lines.append("Goes through: " + text)
@@ -192,7 +196,11 @@ def verdict(report):
     if writes:
         lines.append("Writes: " + writes)
     reach = list(net.get("http", []))
-    lines.append("Can reach: " + listing(reach, "nothing outside this machine"))
+    # A declared seat receives the task data: no host of the file's own is not « nothing ».
+    nothing = "nothing outside this machine"
+    if journey.get("seats"):
+        nothing = "no host of its own (the seat below receives the task data)"
+    lines.append("Can reach: " + listing(reach, nothing))
     if mcp_tools:
         lines.append(
             "Uses connected tools: "

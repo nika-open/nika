@@ -157,6 +157,34 @@ fn the_seat_fix_names_the_live_pin_never_teaches_the_wrapper_as_a_pin() {
     assert!(matches!(unknown.level, super::Level::Unknown), "{detail}");
 }
 
+/// #2224 · a login check from an environment that names no account reads unknown in the
+/// harness's own words, never « not signed in », and teaches no sign-in.
+#[cfg(feature = "access-harness")]
+#[test]
+fn a_login_check_with_no_account_name_reads_unknown() {
+    let words = nika_harness::LoginCheck::Unnamed
+        .unknown_words()
+        .expect("unknown words");
+    let finding = super::harness_finding_from_parts(
+        "claude-code",
+        Some((0, 23)),
+        None,
+        "@agentclientprotocol/claude-agent-acp",
+        true,
+        Some(&words),
+    );
+    let detail = &finding.detail;
+    assert!(
+        detail.contains(
+            "sign-in unknown: USER is not set and the system names no account for this process"
+        ),
+        "{detail}"
+    );
+    assert!(!detail.contains("not signed in"), "{detail}");
+    assert_eq!(finding.fix, None);
+    assert!(matches!(finding.level, super::Level::Unknown), "{detail}");
+}
+
 /// A login check that did not answer in time is a typed unknown,
 /// never a warning and never a failure. The exit code stays 0, and the
 /// machine lane counts it apart in `summary.unknown`.

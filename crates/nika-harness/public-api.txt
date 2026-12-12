@@ -934,6 +934,7 @@ pub nika_harness::probe::LoginCheck::SignedIn
 pub nika_harness::probe::LoginCheck::SignedOut
 pub nika_harness::probe::LoginCheck::Unanswered
 pub nika_harness::probe::LoginCheck::Unanswered::within: core::time::Duration
+pub nika_harness::probe::LoginCheck::Unnamed
 pub nika_harness::probe::LoginCheck::Unreadable
 impl nika_harness::probe::LoginCheck
 pub const fn nika_harness::probe::LoginCheck::signed_in(self) -> core::option::Option<bool>
@@ -2015,6 +2016,7 @@ pub nika_harness::LoginCheck::SignedIn
 pub nika_harness::LoginCheck::SignedOut
 pub nika_harness::LoginCheck::Unanswered
 pub nika_harness::LoginCheck::Unanswered::within: core::time::Duration
+pub nika_harness::LoginCheck::Unnamed
 pub nika_harness::LoginCheck::Unreadable
 impl nika_harness::probe::LoginCheck
 pub const fn nika_harness::probe::LoginCheck::signed_in(self) -> core::option::Option<bool>

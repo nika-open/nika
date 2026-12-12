@@ -126,12 +126,14 @@ const UTILITY_PROGRAMS: [(&str, &str); 13] = [
     ),
     (
         "sha256sum",
-        "a digest is `nika:hash` (`algo: blake3|sha256|sha512` · hex or base64) — in-process, \
-         no subprocess and no platform-dependent output format",
+        "a digest is `nika:hash` (`algo: blake3|sha256|sha384|sha512` · a file read with \
+         `binary: true` is hashed with `content_encoding: base64`) — in-process, no subprocess \
+         and no platform-dependent output format",
     ),
     (
         "shasum",
-        "a digest is `nika:hash` (`algo: sha256` · hex or base64)",
+        "a digest is `nika:hash` (`algo: sha256` · a binary file: `content_encoding: base64` \
+         over its binary read)",
     ),
     (
         "md5sum",
@@ -143,7 +145,8 @@ const UTILITY_PROGRAMS: [(&str, &str); 13] = [
     ),
     (
         "b3sum",
-        "a digest is `nika:hash` (`algo: blake3` is the default)",
+        "a digest is `nika:hash` (`algo: blake3` is the default · a binary file: \
+         `content_encoding: base64` over its binary read)",
     ),
     (
         "yq",

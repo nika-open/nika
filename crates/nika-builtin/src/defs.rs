@@ -7,7 +7,7 @@
 //! only guide to WHEN to reach for each tool, so they read like the spec's
 //! one-line summaries (stdlib §each builtin · cited, condensed).
 
-use nika_cap::{HashAlgorithm, HashEncoding};
+use nika_cap::{HashAlgorithm, HashContentEncoding, HashEncoding};
 use nika_kernel::ai::provider::ToolDef;
 
 /// A small JSON-Schema object builder — keeps the defs declarative.
@@ -238,14 +238,21 @@ fn remove_file_def() -> ToolDef {
 fn hash_def() -> ToolDef {
     def(
         "hash",
-        "Content hashing · blake3 (default) | sha256 | sha512 · hex (default) or base64.",
+        "Content hashing · blake3 (default) | sha256 | sha384 | sha512 · hex (default), base64, \
+         sri (<algo>-<base64>) or oci (<algo>:<hex>) · content_encoding: base64|hex hashes the \
+         bytes a binary read or a hex string carries, as shasum or b3sum would.",
         serde_json::json!({
             // Not `type: string`. Runtime hashes a string as-is and any
             // other JSON value as compact JSON — a string-only schema
             // taught authors to `| tojson` a roster (2026-08-19).
             "content": {
                 "not": { "type": "null" },
-                "description": "bytes to hash — a string is hashed as-is; any other JSON value (object · array · number · bool) is compact JSON. Do not pre-pipe | tojson."
+                "description": "bytes to hash — a string is hashed as-is; any other JSON value (object · array · number · bool) is compact JSON. Do not pre-pipe | tojson. With content_encoding, the bytes it carries: a base64 string or a binary read's {bytes_base64, len} value (base64), or hex digits (hex)."
+            },
+            "content_encoding": {
+                "type": "string",
+                "enum": HashContentEncoding::ALL.map(HashContentEncoding::as_str),
+                "description": "absent: hash the text or compact JSON. base64: hash the decoded bytes of a base64 string or of a binary read's value, so a file read with binary: true gets the digest shasum prints. hex: hash the bytes of a hex string."
             },
             "algo": {
                 "type": "string",

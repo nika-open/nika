@@ -153,6 +153,35 @@ fn hash_literal_acceptance_matches_schema_and_check() {
         ),
         (serde_json::json!({"content": "", "encoding": null}), false),
         (serde_json::json!({"content": "", "encoding": false}), false),
+        (serde_json::json!({"content": "", "algo": "sha384"}), true),
+        (
+            serde_json::json!({"content": "", "algo": "sha256", "encoding": "sri"}),
+            true,
+        ),
+        (
+            serde_json::json!({"content": "", "algo": "blake3", "encoding": "oci"}),
+            true,
+        ),
+        (
+            serde_json::json!({"content": "YWJj", "content_encoding": "base64"}),
+            true,
+        ),
+        (
+            serde_json::json!({"content": "616263", "content_encoding": "hex"}),
+            true,
+        ),
+        (
+            serde_json::json!({"content": "", "content_encoding": "utf16"}),
+            false,
+        ),
+        (
+            serde_json::json!({"content": "", "content_encoding": null}),
+            false,
+        ),
+        (
+            serde_json::json!({"content": "", "content_encoding": 64}),
+            false,
+        ),
     ] {
         assert_eq!(
             hash(&args(input.clone())).is_ok(),
@@ -192,7 +221,7 @@ fn hash_preserves_null_errors_and_optional_type_precedence() {
         ),
         (
             serde_json::json!({"content": "", "algo": "md5", "encoding": "rot13"}),
-            "unsupported algo `md5` (blake3|sha256|sha512 · md5/sha1 are broken)",
+            "unsupported algo `md5` (blake3|sha256|sha384|sha512 · md5/sha1 are broken)",
         ),
     ] {
         let err = hash(&args(input)).expect_err("invalid args");
@@ -252,6 +281,11 @@ fn hash_empty_digest_vectors_cover_every_algorithm_and_encoding() {
             "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
         ),
         (
+            "sha384",
+            "38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b",
+            "OLBgp1GsljhM2TJ+sbHjaiH9txEUvgdDTAzHv2P24donTt6/529l+9Ua0vFImLlb",
+        ),
+        (
             "sha512",
             "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
             "z4PhNX7vuL3xVChQ1m2AB9Yg5AULVxXcg/SpIdNs6c5H0NE8XYXysP+DGNKHfuwvY7kxvUdBeoGlODJ6+SfaPg==",
@@ -264,17 +298,28 @@ fn hash_empty_digest_vectors_cover_every_algorithm_and_encoding() {
     let schema = jsonschema::validator_for(&definition.parameters).expect("schema");
     assert_eq!(vectors.len(), HashAlgorithm::ALL.len());
     for (algo, expected, expected_base64) in vectors {
+        let choice = HashAlgorithm::parse(algo).expect("a supported algorithm");
         for encoding in HashEncoding::ALL {
             let input =
                 serde_json::json!({"content": "", "algo": algo, "encoding": encoding.as_str()});
+            // The model-facing schema cannot express a pairing; check and
+            // the run refuse the pairs a labelled form does not define.
             assert!(schema.is_valid(&input));
-            let output = hash(&args(input)).expect("digest");
-            let text = output.as_str().expect("digest string");
-            if encoding == HashEncoding::Hex {
-                assert_eq!(text, expected);
-            } else {
-                assert_eq!(text, expected_base64);
+            let outcome = hash(&args(input));
+            if !encoding.defines(choice) {
+                let err = outcome.expect_err("an undefined pairing is refused");
+                assert_eq!(err.code, "NIKA-BUILTIN-HASH-001");
+                continue;
             }
+            let output = outcome.expect("digest");
+            let text = output.as_str().expect("digest string");
+            let wanted = match encoding.as_str() {
+                "hex" => expected.to_owned(),
+                "base64" => expected_base64.to_owned(),
+                "sri" => format!("{algo}-{expected_base64}"),
+                _ => format!("{algo}:{expected}"),
+            };
+            assert_eq!(text, wanted, "{algo} {}", encoding.as_str());
         }
     }
 }
@@ -639,5 +684,128 @@ mod expression_boundary {
             live.difference(&withheld).copied().collect();
         assert_eq!(compiled, expected, "the filter is not the subtraction");
         assert!(!compiled.contains("env"), "env reached the compiler");
+    }
+}
+
+#[test]
+fn hash_digests_the_bytes_a_value_carries_under_content_encoding() {
+    // FIPS 180-4's sha256("abc") and BLAKE3's own vector for "abc": the value
+    // shasum -a 256 / b3sum print for a file holding those three bytes.
+    let sha256_abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    for (content, scheme) in [
+        (serde_json::json!("YWJj"), "base64"),
+        (
+            serde_json::json!({"bytes_base64": "YWJj", "len": 3}),
+            "base64",
+        ),
+        (serde_json::json!("616263"), "hex"),
+        (serde_json::json!("616263".to_uppercase()), "hex"),
+    ] {
+        let output = hash(&args(serde_json::json!({
+            "content": content, "content_encoding": scheme, "algo": "sha256"
+        })))
+        .expect("decoded content digests");
+        assert_eq!(
+            output,
+            serde_json::json!(sha256_abc),
+            "{content} as {scheme}"
+        );
+    }
+    // Without the argument nothing changes: the wrapper is still its JSON
+    // text, so a digest a workflow already records keeps its value.
+    let wrapper = hash(&args(serde_json::json!({
+        "content": {"bytes_base64": "YWJj", "len": 3}, "algo": "sha256"
+    })))
+    .expect("compact JSON digests");
+    assert_eq!(
+        wrapper,
+        serde_json::json!("bb35199277a3cbeeff99dc5cb10cafe85434398201a6f0ea41f162c8363b759b")
+    );
+    let empty = hash(&args(serde_json::json!({
+        "content": "", "content_encoding": "base64", "algo": "sha256"
+    })))
+    .expect("zero bytes digest");
+    assert_eq!(
+        empty,
+        serde_json::json!("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+    );
+}
+
+#[test]
+fn hash_labelled_forms_name_the_algorithm_in_front_of_the_digest() {
+    for (algo, encoding, expected) in [
+        (
+            "sha256",
+            "sri",
+            "sha256-ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=",
+        ),
+        (
+            "sha384",
+            "sri",
+            "sha384-ywB1P0WjXou1oD1pmsZQBycsMqsO3tFjGotgWkP/W+2AhgcroefMI1i67KE0yCWn",
+        ),
+        (
+            "blake3",
+            "oci",
+            "blake3:6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85",
+        ),
+        (
+            "sha256",
+            "oci",
+            "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        ),
+    ] {
+        let output = hash(&args(
+            serde_json::json!({"content": "abc", "algo": algo, "encoding": encoding}),
+        ))
+        .expect("labelled digest");
+        assert_eq!(output, serde_json::json!(expected));
+    }
+}
+
+#[test]
+fn hash_refuses_what_check_refuses_under_content_encoding_and_pairing() {
+    // The schema cannot see these; `nika check` and the run read them the
+    // same way, through `nika_cap`, so a literal fails before the run and a
+    // resolved value fails when it resolves.
+    for (input, said) in [
+        (
+            serde_json::json!({"content": "YWJ", "content_encoding": "base64"}),
+            "base64 length must be a multiple of 4",
+        ),
+        (
+            serde_json::json!({
+                "content": {"bytes_base64": "YWJj", "len": 4}, "content_encoding": "base64"
+            }),
+            "`len: 4` is not the 3 byte(s) `bytes_base64` decodes to",
+        ),
+        (
+            serde_json::json!({"content": "61626", "content_encoding": "hex"}),
+            "hex content must have an even number of digits",
+        ),
+        (
+            serde_json::json!({"content": true, "content_encoding": "hex"}),
+            "`content:` under `content_encoding: hex` must be a string of hex digits",
+        ),
+        (
+            serde_json::json!({"content": "abc", "content_encoding": "utf16"}),
+            "`content_encoding:` must be base64|hex, got utf16",
+        ),
+        (
+            serde_json::json!({"content": "abc", "encoding": "sri"}),
+            "`encoding: sri` defines sha256|sha384|sha512 — not `algo: blake3`",
+        ),
+        (
+            serde_json::json!({"content": "abc", "algo": "sha384", "encoding": "oci"}),
+            "`encoding: oci` defines blake3|sha256|sha512 — not `algo: sha384`",
+        ),
+    ] {
+        let err = hash(&args(input.clone())).expect_err("refused at run");
+        assert_eq!(err.code, "NIKA-BUILTIN-HASH-001");
+        assert_eq!(err.message, said, "{input}");
+        assert!(
+            !nika_cap::builtin_shape_findings("nika:hash", Some(&input)).is_empty(),
+            "check refuses the literal too: {input}"
+        );
     }
 }

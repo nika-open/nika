@@ -22,7 +22,7 @@
 use nika_types::extract::{EXTRACT_MODE_NAMES, ExtractMode};
 use nika_types::net::{MAX_TRAVERSE_PAGES, TRAVERSE_EXCLUDED_KEYS};
 
-use crate::{HashAlgorithm, HashEncoding};
+use crate::{HashAlgorithm, HashContentEncoding, HashEncoding};
 
 /// Why a builtin cannot be called by a standalone `invoke`, when it needs
 /// the agent loop. This context law also feeds discovery; argument validity
@@ -141,6 +141,9 @@ fn removal_path_refusal(raw: &str) -> Option<&'static str> {
 
 /// Judge literal choices independently: one templated argument does not
 /// hide an invalid literal sibling. Resolved values are re-vetted at runtime.
+/// A literal `content` under a literal `content_encoding` is decoded by the
+/// reading the run uses, and a literal `algo`/`encoding` pair a labelled
+/// form does not define is refused, the default `blake3` included.
 fn check_hash_shape(args: Option<&serde_json::Value>, out: &mut Vec<String>) {
     let Some(map) = args.and_then(serde_json::Value::as_object) else {
         return;
@@ -150,7 +153,7 @@ fn check_hash_shape(args: Option<&serde_json::Value>, out: &mut Vec<String>) {
             "`content:` must be a non-null JSON value (builtins-v0.1.md §nika:hash)".to_owned(),
         );
     }
-    for key in ["algo", "encoding"] {
+    for key in ["algo", "encoding", "content_encoding"] {
         let Some(value) = map.get(key) else { continue };
         let Some(text) = value.as_str() else {
             out.push(format!(
@@ -163,13 +166,82 @@ fn check_hash_shape(args: Option<&serde_json::Value>, out: &mut Vec<String>) {
         }
         let valid = match key {
             "algo" => HashAlgorithm::parse(text).is_some(),
-            _ => HashEncoding::parse(text).is_some(),
+            "encoding" => HashEncoding::parse(text).is_some(),
+            _ => HashContentEncoding::parse(text).is_some(),
         };
         if !valid {
             out.push(format!(
                 "unsupported hash `{key}: {text}` (builtins-v0.1.md §nika:hash)"
             ));
         }
+    }
+    check_hash_pairing(map, out);
+    let literal = |key: &str| {
+        map.get(key)
+            .and_then(serde_json::Value::as_str)
+            .filter(|text| !text.contains("${{"))
+    };
+    if let Some(scheme) = literal("content_encoding").and_then(HashContentEncoding::parse)
+        && let Some(content) = map.get("content")
+        && !content.is_null()
+        && !holds_template(content)
+        && let Err(why) = scheme.decode(content)
+    {
+        out.push(format!("{why} (builtins-v0.1.md §nika:hash)"));
+    }
+}
+
+/// A literal `algo`/`encoding` pair a labelled output form does not define:
+/// SRI has no BLAKE3 token and OCI registers no SHA-384. An absent `algo` is
+/// the default `blake3`; a templated or invalid choice makes no claim here.
+fn check_hash_pairing(map: &serde_json::Map<String, serde_json::Value>, out: &mut Vec<String>) {
+    let choice = |key: &str| match map.get(key) {
+        None => Some(None),
+        Some(value) => value
+            .as_str()
+            .filter(|text| !text.contains("${{"))
+            .map(Some),
+    };
+    let algo = match choice("algo") {
+        Some(None) => Some(HashAlgorithm::default()),
+        Some(Some(text)) => HashAlgorithm::parse(text),
+        None => None,
+    };
+    let encoding = match choice("encoding") {
+        Some(None) => Some(HashEncoding::default()),
+        Some(Some(text)) => HashEncoding::parse(text),
+        None => None,
+    };
+    if let (Some(algo), Some(encoding)) = (algo, encoding)
+        && !encoding.defines(algo)
+    {
+        let defined: Vec<&str> = HashAlgorithm::ALL
+            .into_iter()
+            .filter(|candidate| encoding.defines(*candidate))
+            .map(HashAlgorithm::as_str)
+            .collect();
+        out.push(format!(
+            "`encoding: {}` defines {} — not `algo: {}`{} (builtins-v0.1.md §nika:hash)",
+            encoding.as_str(),
+            defined.join(" · "),
+            algo.as_str(),
+            if map.contains_key("algo") {
+                ""
+            } else {
+                ", the default"
+            },
+        ));
+    }
+}
+
+/// Whether a `${{ … }}` sits anywhere inside `value`: such a value is only
+/// known at run time, so no static claim is made about it.
+fn holds_template(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::String(text) => text.contains("${{"),
+        serde_json::Value::Array(items) => items.iter().any(holds_template),
+        serde_json::Value::Object(map) => map.values().any(holds_template),
+        _ => false,
     }
 }
 

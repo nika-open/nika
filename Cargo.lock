@@ -1474,7 +1474,7 @@ dependencies = [
  "mio",
  "parking_lot",
  "rustix 1.1.6",
- "signal-hook",
+ "signal-hook 0.3.18",
  "signal-hook-mio",
  "winapi",
 ]
@@ -4539,7 +4539,7 @@ dependencies = [
  "serde_json",
  "serde_yaml_bw",
  "sha2 0.10.9",
- "signal-hook",
+ "signal-hook 0.4.6",
  "tempfile",
  "tokio",
  "unicode-width 0.2.3",
@@ -8029,7 +8029,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a1ec1f5cac0eb96063c64b28705255a7ed6e7d77f95c1d25e9f8b8c928006ce1"
 dependencies = [
  "annotate-snippets 0.12.18",
- "base64 0.22.1",
+ "base64 0.23.1",
  "encoding_rs_io",
  "granit-parser 1.1.0",
  "miette",
@@ -8131,7 +8131,7 @@ version = "2.5.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c13c4d01d9dbfac2bedfe2feaa1b423593b75b012b5b6c926d3cbcfbc381657"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "granit-parser 3.0.1",
  "indexmap",
  "itoa",
@@ -8209,6 +8209,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "signal-hook"
+version = "0.4.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "49f7447afd772ca79ad17ae0a3972a6b0df0cb4b80990fd82707593e9e012a74"
+dependencies = [
+ "libc",
+ "signal-hook-registry",
+]
+
+[[package]]
 name = "signal-hook-mio"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8216,7 +8226,7 @@ checksum = "b75a19a7a740b25bc7944bdee6172368f988763b744e3d4dfe753f6b4ece40cc"
 dependencies = [
  "libc",
  "mio",
- "signal-hook",
+ "signal-hook 0.3.18",
 ]
 
 [[package]]
@@ -8552,7 +8562,7 @@ dependencies = [
  "bitflags 2.13.2",
  "parking_lot",
  "rustix 1.1.6",
- "signal-hook",
+ "signal-hook 0.3.18",
  "windows-sys 0.61.2",
 ]
 
@@ -8623,7 +8633,7 @@ dependencies = [
  "pest_derive",
  "phf 0.11.3",
  "sha2 0.10.9",
- "signal-hook",
+ "signal-hook 0.3.18",
  "siphasher",
  "terminfo",
  "termios",

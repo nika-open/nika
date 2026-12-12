@@ -27,7 +27,7 @@ sha2        = { workspace = true }
 # net: the engine's image tool server listens on a loopback port for one attempt (draw_server.rs).
 tokio       = { workspace = true, features = ["io-util", "sync", "rt", "macros", "process", "time", "net"] }
 rustix      = { workspace = true }  # kill the probe's whole process group: an npm wrapper's grandchild dies with it
-nix         = { workspace = true, features = ["fs"] }  # look at a session folder's entry without following a link (fstatat · AT_SYMLINK_NOFOLLOW), as nika-fs does
+nix         = { workspace = true, features = ["fs", "user"] }  # look at a session folder's entry without following a link (fstatat · AT_SYMLINK_NOFOLLOW), as nika-fs does · the account name a seat's USER falls back to (#2139)
 futures-core = { workspace = true }
 tempfile     = { workspace = true }
 # The engine's image tool server: its per-attempt bearer (two v4 UUIDs from the system's

@@ -754,8 +754,7 @@ fn unwrap_nested_message(message: &str) -> String {
 }
 
 fn codex_env() -> BTreeMap<String, String> {
-    #[allow(clippy::disallowed_methods)] // process boundary; filtered below
-    let parent: BTreeMap<String, String> = std::env::vars().collect();
+    let parent = crate::spawn::process_parent();
     crate::compose_env(&parent, &["CODEX_HOME".to_owned()])
 }
 

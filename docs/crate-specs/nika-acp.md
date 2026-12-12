@@ -151,7 +151,9 @@ Lifted from `nika-mcp/src/client.rs:559-604` (the confined-spawn seam):
 **The difference (A-3):** NO `apply_env_scrub` of the harness's own auth
 store — the harness MUST read its own credentials; scrubbing its env would
 break the whole legitimacy model. The child env is: the runner floor ∪ the
-adapter's declared passthrough ∪ nothing of nika's secrets. The Claude Code row
+adapter's declared passthrough ∪ nothing of nika's secrets. An account variable
+(`USER`, `LOGNAME`) the parent lacks takes the other one, or else the name of the
+account the process runs as when the system names it. The Claude Code row
 passes its config home and the machine's proxy and certificate bundle
 (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, their lower-case forms and
 `NODE_EXTRA_CA_CERTS`): a session opened without the settings files (§6, 1bis)

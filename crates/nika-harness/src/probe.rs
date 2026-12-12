@@ -514,7 +514,7 @@ async fn probe_auth_with(
 
 /// The login command's answer under this process's environment, composed as the ACP spawn's.
 async fn login_of(command: &str, args: &[&str], passthrough: &[String]) -> LoginCheck {
-    let parent: std::collections::BTreeMap<String, String> = std::env::vars().collect();
+    let parent = crate::spawn::process_parent();
     let hosts = Hosts::from_env();
     login_check(
         command,
@@ -961,6 +961,32 @@ mod tests {
                 "{id} must select its own account, without keys or the other seat root"
             );
         }
+    }
+
+    /// #2139 · a login command run from a parent with no account variable finds the account
+    /// the process runs as under both names; from the bare parent it finds neither.
+    #[tokio::test]
+    async fn a_login_check_from_a_parent_with_no_account_variable_sees_the_account() {
+        use std::collections::BTreeMap;
+        let minimal = BTreeMap::from([
+            ("HOME".to_owned(), "/fixture/home".to_owned()),
+            ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+        ]);
+        let script = ["-c", "test \"$USER\" = ada && test \"$LOGNAME\" = ada"];
+        let check = |parent: BTreeMap<String, String>| async move {
+            login_check(
+                "/bin/sh",
+                &script,
+                &parent,
+                &[],
+                LOGIN_CHECK_DEADLINE,
+                Hosts::Off,
+            )
+            .await
+        };
+        let filled = crate::spawn::with_account(minimal.clone(), || Some("ada".to_owned()));
+        assert_eq!(check(filled).await, LoginCheck::SignedIn);
+        assert_eq!(check(minimal).await, LoginCheck::SignedOut);
     }
 
     /// The real sync probe reads the exit code like the async one —

@@ -103,11 +103,8 @@ pub fn validate(
                         "declared input type could not be resolved",
                     )
                 })?;
-            if !nika_types::types::fits(value, &ty, &BTreeMap::new()) {
-                return Err(Refusal::new(
-                    "input_type_mismatch",
-                    "input JSON value does not conform to its declared type",
-                ));
+            if let Some(misfit) = nika_types::types::first_misfit(value, &ty, &BTreeMap::new()) {
+                return Err(Refusal::new("input_type_mismatch", misfit.for_input(name)));
             }
         }
     }

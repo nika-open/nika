@@ -79,7 +79,7 @@ pub fn fits(value: &Value, t: &NikaType, named: &BTreeMap<String, NikaType>) -> 
 
 /// An integer value — a JSON int, or a float with zero fractional part
 /// (`3.0` inhabits `integer` · `3.5` does not · a bool never does).
-fn is_integerish(value: &Value) -> bool {
+pub(super) fn is_integerish(value: &Value) -> bool {
     if value.is_boolean() {
         return false;
     }

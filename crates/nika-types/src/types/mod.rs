@@ -36,11 +36,13 @@
 mod fit;
 mod lattice;
 mod lower;
+mod misfit;
 mod parse;
 
 pub use fit::fits;
 pub use lattice::{assignable, consistent, join, meet, subtype};
 pub use lower::lower;
+pub use misfit::{Misfit, first_misfit};
 pub use parse::{
     ParseTypeError, is_type_name, parse_type, regex_dialect_violation, type_name_refs,
 };

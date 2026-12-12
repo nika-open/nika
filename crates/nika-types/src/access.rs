@@ -672,6 +672,12 @@ pub struct AccessPlan {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub selection: Option<alloc::boxed::Box<SelectionEvidence>>,
+    /// The adapter ONE seat call ran on, as it named itself (a task terminal's copy only).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub adapter: Option<alloc::boxed::Box<AdapterIdentity>>,
 }
 
 impl AccessPlan {
@@ -698,6 +704,7 @@ impl AccessPlan {
             trust: Trust::Declared,
             requirement: None,
             selection: None,
+            adapter: None,
         }
     }
 
@@ -728,7 +735,18 @@ impl AccessPlan {
         self.selection = selection.map(alloc::boxed::Box::new);
         self
     }
+
+    /// Attach the adapter one seat call ran on (a task terminal's copy).
+    #[must_use]
+    pub fn with_adapter(mut self, adapter: Option<AdapterIdentity>) -> Self {
+        self.adapter = adapter.map(alloc::boxed::Box::new);
+        self
+    }
 }
+
+// The adapter one seat call ran on, as it named itself (`access_adapter`).
+mod adapter;
+pub use adapter::AdapterIdentity;
 
 // The authored selection vocabulary (`run.access` · `run.reasoning`) and the
 // receipt of one call live in their own module; the paths stay `access::*`.
@@ -1067,6 +1085,35 @@ mod plan_tests {
         assert!(json.contains("\"chosen\":\"mock\""), "{json}");
         assert!(json.contains("\"billing\":\"local\""), "{json}");
         assert!(json.contains("\"pinned\":true"), "{json}");
+    }
+
+    /// The plan's wire (`check --json`, the trace prologue, the lock) is byte for byte the
+    /// one before a terminal's adapter existed: a plan that carries none writes no key for
+    /// it. Only a terminal's copy, which carries one, would.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn a_plan_without_an_adapter_keeps_its_wire_byte_for_byte() {
+        let plan = AccessPlan::new(
+            "mock/echo",
+            "mock",
+            "mock",
+            AccessClass::Mock,
+            BillingClass::Local,
+            true,
+            Vec::new(),
+        );
+        assert_eq!(
+            serde_json::to_string(&plan).expect("serialize"),
+            "{\"model\":\"mock/echo\",\"provider\":\"mock\",\"access\":\"mock\",\
+             \"chosen\":\"mock\",\"billing\":\"local\",\"pinned\":true,\"rejected\":[],\
+             \"outranked\":[],\"trust\":\"declared\"}"
+        );
+        let carried = plan.with_adapter(Some(AdapterIdentity::received(Some("OpenCode"), None)));
+        let json = serde_json::to_string(&carried).expect("serialize");
+        assert!(
+            json.ends_with(",\"adapter\":{\"name\":\"OpenCode\",\"version\":null}}"),
+            "{json}"
+        );
     }
 }
 

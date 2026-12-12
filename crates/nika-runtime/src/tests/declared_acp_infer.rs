@@ -456,6 +456,14 @@ async fn one_declaration_serves_infer_and_agent_over_acp() {
             }),
             "{task}"
         );
+        let adapter: Value =
+            serde_json::from_str(text(done, "access_adapter").expect("adapter")).expect("json");
+        assert_eq!(
+            adapter,
+            json!({"schema": "nika/access-adapter@1",
+                "name": "@agentclientprotocol/claude-agent-acp", "version": "0.81.1"}),
+            "{task}: the adapter its session ran on, as it named itself"
+        );
     }
     assert!(
         agent[5]["params"]["prompt"][0]["text"]

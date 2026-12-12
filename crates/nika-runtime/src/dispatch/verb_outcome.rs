@@ -203,7 +203,7 @@ pub(super) fn harness_infer_success(
         None,
         Some(UnpricedReason::SubscriptionQuota),
     )
-    .with_access(access.map(|lane| lane.with_selection(out.selection)))
+    .with_access(access.map(|lane| lane.with_selection(out.selection).with_adapter(out.adapter)))
 }
 
 /// An `agent:` loop that settled — BOTH spend channels ride: the loop's
@@ -212,7 +212,7 @@ pub(super) fn harness_infer_success(
 /// absorbed usage split via the same resolver `infer` uses (the seam
 /// closed 2026-07-08). Either alone still rides; an unpriced LLM leg
 /// names its reason next to whatever tool spend DID meter.
-pub(super) fn agent_success(out: AgentOutput, access: Option<AccessPlan>) -> Dispatched {
+pub(super) fn agent_success(mut out: AgentOutput, access: Option<AccessPlan>) -> Dispatched {
     let note = format!("agent · {} turns", out.turns);
     let value = match out.output {
         AgentValue::Text(text) => Value::String(text),
@@ -254,6 +254,9 @@ pub(super) fn agent_success(out: AgentOutput, access: Option<AccessPlan>) -> Dis
                 .map_or("unspecified", ModelProvenance::as_str),
         )
     });
+    // The adapter the seat ran on rides the lane, beside the selection; the rest of its
+    // report rides the split.
+    let adapter = (out.seat.as_mut()).and_then(|seat| seat.adapter.take());
     split.seat = out.seat.map(seat_facts);
     let split = split.carried();
     // C-D3 · a paid media tool call that billed with no reported spend, and
@@ -276,7 +279,7 @@ pub(super) fn agent_success(out: AgentOutput, access: Option<AccessPlan>) -> Dis
         unpriced,
     )
     .with_usage(split)
-    .with_access(access.map(|lane| lane.with_selection(out.selection)));
+    .with_access(access.map(|lane| lane.with_selection(out.selection).with_adapter(adapter)));
     if let Ok(ok) = &mut dispatched.result {
         ok.unpriced_inner_calls = u32::try_from(out.tools_unpriced.len()).unwrap_or(u32::MAX);
     }

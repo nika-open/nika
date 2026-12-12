@@ -425,6 +425,13 @@ direct command does not meet the task's grade or failed.
   record names no class, an `infer:` seat whose direct command does not meet
   the task's grade or failed carries the row without a `class`; an `agent:`
   seat failure without a declaration carries none.
+- A task a seat completed records the adapter its session ran on, in
+  `access_adapter` beside `access` and `access_id`: `schema`
+  (`nika/access-adapter@1`), then `name` and `version` as the application
+  named itself when it answered `initialize` (`agentInfo`), each at most
+  256 bytes (a longer one cut on a character and ending in `…`), and
+  `null` for a member its answer did not carry. The key is absent when no
+  answer to `initialize` was read, and on a failed task.
 - The run's closing lines suggest a seat to pin only where a pin can change
   the outcome. They do not for a failed task whose record's class is
   `turn_failed` (a seat already ran it), nor for a seat failure when the file

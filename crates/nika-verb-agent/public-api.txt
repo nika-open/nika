@@ -1402,6 +1402,7 @@ pub fn nika_verb_agent::config::RouterConfig::__clone_box(&self, _: dyn_clone::s
 impl<T> nika_error::traits::AsAny for nika_verb_agent::config::RouterConfig where T: 'static
 pub fn nika_verb_agent::config::RouterConfig::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_verb_agent::SeatReport
+pub nika_verb_agent::SeatReport::adapter: core::option::Option<nika_types::access::adapter::AdapterIdentity>
 pub nika_verb_agent::SeatReport::context: core::option::Option<nika_kernel_ai::harness::turn::HarnessContext>
 pub nika_verb_agent::SeatReport::cost_estimate: core::option::Option<nika_kernel_ai::harness::turn::HarnessCostEstimate>
 pub nika_verb_agent::SeatReport::last_message: core::option::Option<alloc::string::String>

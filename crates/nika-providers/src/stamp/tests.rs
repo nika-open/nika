@@ -99,6 +99,53 @@ fn the_requirement_and_the_selection_ride_as_exact_json() {
     );
 }
 
+/// The adapter a seat ran on rides as one exact JSON text after the historical keys, a member
+/// it did not name `null`; a lane that carries none stamps no key.
+#[test]
+fn the_adapter_a_seat_ran_on_rides_as_exact_json() {
+    use nika_types::access::AdapterIdentity;
+    let named = lane().with_adapter(Some(AdapterIdentity::received(
+        Some("@agentclientprotocol/codex-acp"),
+        Some("1.13.1"),
+    )));
+    let mut fields = Vec::new();
+    push_access_fields(&mut fields, None, Some(&named), None);
+    assert_eq!(
+        keys(&fields),
+        [
+            "model",
+            "provider",
+            "access",
+            "access_id",
+            "billing",
+            "access_adapter"
+        ]
+    );
+    let adapter: serde_json::Value =
+        serde_json::from_str(text(&fields, "access_adapter")).expect("json");
+    assert_eq!(
+        adapter,
+        serde_json::json!({"schema": "nika/access-adapter@1",
+            "name": "@agentclientprotocol/codex-acp", "version": "1.13.1"})
+    );
+    let nameless = lane().with_adapter(Some(AdapterIdentity::received(None, None)));
+    let mut fields = Vec::new();
+    push_access_fields(&mut fields, None, Some(&nameless), None);
+    let adapter: serde_json::Value =
+        serde_json::from_str(text(&fields, "access_adapter")).expect("json");
+    assert_eq!(
+        adapter,
+        serde_json::json!({"schema": "nika/access-adapter@1", "name": null, "version": null})
+    );
+    let mut fields = Vec::new();
+    push_access_fields(&mut fields, None, Some(&lane().with_adapter(None)), None);
+    assert!(
+        !keys(&fields).contains(&"access_adapter"),
+        "{:?}",
+        keys(&fields)
+    );
+}
+
 #[test]
 fn a_planless_model_still_derives_from_its_prefix() {
     let mut fields = Vec::new();

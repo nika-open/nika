@@ -28,6 +28,8 @@ use std::sync::Arc;
 use nika_harness::{AcpOneShot, SpawnedHarness, StructuredOutputGrade};
 use nika_kernel::ai::harness::{DynAgentBackend, HarnessError, HarnessOutcome, HarnessRequest};
 
+use nika_types::access::AdapterIdentity;
+
 use crate::{HarnessInferOutput, InferInput, InferVerb, VerbInferError, selection, structured};
 
 /// A lent ACP one-shot transport (an embedder's or a test's). It must drive
@@ -164,7 +166,11 @@ impl<H> InferVerb<H> {
         let evidence = requirement
             .as_ref()
             .map(|r| selection::acp_evidence(r, &requested_model, &outcome));
-        Ok(HarnessInferOutput::new(value, requested_model).with_selection(evidence))
+        let adapter = (outcome.agent_info.as_ref())
+            .map(|info| AdapterIdentity::received(info.name.as_deref(), info.version.as_deref()));
+        Ok(HarnessInferOutput::new(value, requested_model)
+            .with_selection(evidence)
+            .with_adapter(adapter))
     }
 }
 

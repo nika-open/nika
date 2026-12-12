@@ -575,6 +575,7 @@ pub fn nika_types::access::Trust::from(t: T) -> T
 impl<T> serde_core::de::DeserializeOwned for nika_types::access::Trust where T: for<'de> serde_core::de::Deserialize<'de>
 #[non_exhaustive] pub struct nika_types::access::AccessPlan
 pub nika_types::access::AccessPlan::access: alloc::string::String
+pub nika_types::access::AccessPlan::adapter: core::option::Option<alloc::boxed::Box<nika_types::access::AdapterIdentity>>
 pub nika_types::access::AccessPlan::billing: nika_types::access::BillingClass
 pub nika_types::access::AccessPlan::chosen: nika_types::access::AccessClass
 pub nika_types::access::AccessPlan::model: alloc::string::String
@@ -587,6 +588,7 @@ pub nika_types::access::AccessPlan::selection: core::option::Option<alloc::boxed
 pub nika_types::access::AccessPlan::trust: nika_types::access::Trust
 impl nika_types::access::AccessPlan
 pub fn nika_types::access::AccessPlan::new(model: impl core::convert::Into<alloc::string::String>, provider: impl core::convert::Into<alloc::string::String>, access: impl core::convert::Into<alloc::string::String>, chosen: nika_types::access::AccessClass, billing: nika_types::access::BillingClass, pinned: bool, rejected: alloc::vec::Vec<nika_types::access::AccessRejection>) -> Self
+pub fn nika_types::access::AccessPlan::with_adapter(self, adapter: core::option::Option<nika_types::access::AdapterIdentity>) -> Self
 pub fn nika_types::access::AccessPlan::with_outranked(self, outranked: alloc::vec::Vec<nika_types::access::AccessRejection>) -> Self
 pub fn nika_types::access::AccessPlan::with_requirement(self, requirement: core::option::Option<nika_types::access::AccessRequirement>) -> Self
 pub fn nika_types::access::AccessPlan::with_selection(self, selection: core::option::Option<nika_types::access::SelectionEvidence>) -> Self
@@ -772,6 +774,54 @@ pub unsafe fn nika_types::access::AccessRequirement::clone_to_uninit(&self, dest
 impl<T> core::convert::From<T> for nika_types::access::AccessRequirement
 pub fn nika_types::access::AccessRequirement::from(t: T) -> T
 impl<T> serde_core::de::DeserializeOwned for nika_types::access::AccessRequirement where T: for<'de> serde_core::de::Deserialize<'de>
+#[non_exhaustive] pub struct nika_types::access::AdapterIdentity
+pub nika_types::access::AdapterIdentity::name: core::option::Option<alloc::string::String>
+pub nika_types::access::AdapterIdentity::version: core::option::Option<alloc::string::String>
+impl nika_types::access::AdapterIdentity
+pub const nika_types::access::AdapterIdentity::MARKER: char
+pub const nika_types::access::AdapterIdentity::MAX_BYTES: usize
+pub const nika_types::access::AdapterIdentity::SCHEMA: &'static str
+pub fn nika_types::access::AdapterIdentity::received(name: core::option::Option<&str>, version: core::option::Option<&str>) -> Self
+pub fn nika_types::access::AdapterIdentity::to_json(&self) -> serde_json::value::Value
+impl core::clone::Clone for nika_types::access::AdapterIdentity
+pub fn nika_types::access::AdapterIdentity::clone(&self) -> nika_types::access::AdapterIdentity
+impl core::cmp::Eq for nika_types::access::AdapterIdentity
+impl core::cmp::PartialEq for nika_types::access::AdapterIdentity
+pub fn nika_types::access::AdapterIdentity::eq(&self, other: &nika_types::access::AdapterIdentity) -> bool
+impl core::default::Default for nika_types::access::AdapterIdentity
+pub fn nika_types::access::AdapterIdentity::default() -> nika_types::access::AdapterIdentity
+impl core::fmt::Debug for nika_types::access::AdapterIdentity
+pub fn nika_types::access::AdapterIdentity::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for nika_types::access::AdapterIdentity
+pub fn nika_types::access::AdapterIdentity::hash<__H: core::hash::Hasher>(&self, state: &mut __H)
+impl core::marker::StructuralPartialEq for nika_types::access::AdapterIdentity
+impl serde_core::ser::Serialize for nika_types::access::AdapterIdentity
+pub fn nika_types::access::AdapterIdentity::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for nika_types::access::AdapterIdentity
+pub fn nika_types::access::AdapterIdentity::deserialize<__D>(__deserializer: __D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl<T, U> core::convert::Into<U> for nika_types::access::AdapterIdentity where U: core::convert::From<T>
+pub fn nika_types::access::AdapterIdentity::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_types::access::AdapterIdentity where U: core::convert::Into<T>
+pub type nika_types::access::AdapterIdentity::Error = core::convert::Infallible
+pub fn nika_types::access::AdapterIdentity::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_types::access::AdapterIdentity where U: core::convert::TryFrom<T>
+pub type nika_types::access::AdapterIdentity::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_types::access::AdapterIdentity::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_types::access::AdapterIdentity where T: core::clone::Clone
+pub type nika_types::access::AdapterIdentity::Owned = T
+pub fn nika_types::access::AdapterIdentity::clone_into(&self, target: &mut T)
+pub fn nika_types::access::AdapterIdentity::to_owned(&self) -> T
+impl<T> core::any::Any for nika_types::access::AdapterIdentity where T: 'static + ?core::marker::Sized
+pub fn nika_types::access::AdapterIdentity::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_types::access::AdapterIdentity where T: ?core::marker::Sized
+pub fn nika_types::access::AdapterIdentity::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_types::access::AdapterIdentity where T: ?core::marker::Sized
+pub fn nika_types::access::AdapterIdentity::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_types::access::AdapterIdentity where T: core::clone::Clone
+pub unsafe fn nika_types::access::AdapterIdentity::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_types::access::AdapterIdentity
+pub fn nika_types::access::AdapterIdentity::from(t: T) -> T
+impl<T> serde_core::de::DeserializeOwned for nika_types::access::AdapterIdentity where T: for<'de> serde_core::de::Deserialize<'de>
 #[non_exhaustive] pub struct nika_types::access::AdapterRelease
 pub nika_types::access::AdapterRelease::major: u32
 pub nika_types::access::AdapterRelease::minor: u32

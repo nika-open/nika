@@ -102,6 +102,7 @@ where
             start: None,
             agent_name: None,
             agent_version: None,
+            agent_info: None,
             confined: None,
             turn: super::turn::TurnLedger::default(),
             title_offered: false,

@@ -28,7 +28,7 @@ use agent_client_protocol::{Agent, ByteStreams};
 use futures_core::Stream as _;
 use nika_harness::TurnEnd;
 use nika_kernel::ai::harness::{
-    HarnessEvent, HarnessEventStream, HarnessOutcome, HarnessRequest, HarnessStopReason,
+    AgentInfo, HarnessEvent, HarnessEventStream, HarnessOutcome, HarnessRequest, HarnessStopReason,
 };
 use serde_json::error::Category;
 use serde_json::json;
@@ -135,7 +135,11 @@ async fn turn_ending_with(stop: StopReason) -> Vec<Seen> {
 fn completed_with_the_chunk_and(stop: HarnessStopReason) -> Vec<Seen> {
     vec![
         Seen::Chunk(CHUNK.to_owned()),
-        Seen::Completed(Box::new(HarnessOutcome::new(CHUNK).with_stop_reason(stop))),
+        Seen::Completed(Box::new(
+            HarnessOutcome::new(CHUNK)
+                .with_stop_reason(stop)
+                .with_agent_info(Some(AgentInfo::new(None, None))),
+        )),
     ]
 }
 

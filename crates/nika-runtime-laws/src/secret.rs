@@ -20,6 +20,8 @@ pub use nika_secret::{REDACTED, resolve_secrets};
 
 use crate::stamp::EventSink;
 
+#[cfg(test)]
+mod access_adapter_tests;
 mod folder_entries;
 mod hits;
 mod image_requests;

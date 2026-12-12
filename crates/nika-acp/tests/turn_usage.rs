@@ -23,8 +23,8 @@ use agent_client_protocol::v1::schema::{
 use agent_client_protocol::{Agent, ByteStreams};
 use futures_core::Stream as _;
 use nika_kernel::ai::harness::{
-    AdapterReport, HarnessContext, HarnessCostEstimate, HarnessEvent, HarnessEventStream,
-    HarnessOutcome, HarnessRequest, HarnessStopReason, TokenUsage,
+    AdapterReport, AgentInfo, HarnessContext, HarnessCostEstimate, HarnessEvent,
+    HarnessEventStream, HarnessOutcome, HarnessRequest, HarnessStopReason, TokenUsage,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream};
@@ -243,7 +243,9 @@ async fn the_engine_keeps_both_usage_reports_apart() {
         cost.is_some(),
         "an amount of zero or more in a currency code is kept"
     );
-    let mut kept = HarnessOutcome::new(CHUNK).with_stop_reason(HarnessStopReason::EndTurn);
+    let mut kept = HarnessOutcome::new(CHUNK)
+        .with_stop_reason(HarnessStopReason::EndTurn)
+        .with_agent_info(Some(AgentInfo::new(None, None)));
     kept.usage = Some(tokens);
     kept.usage_source = Some(AdapterReport::PromptResult);
     kept.context = Some(HarnessContext::new(1_200, 200_000));

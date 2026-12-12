@@ -241,6 +241,14 @@ async fn a_declared_acp_infer_rides_the_one_shot_and_keeps_its_receipt() {
     );
     assert_eq!(seen[3]["params"]["configId"], "effort");
     assert_eq!(seen[3]["params"]["value"], "max");
+    assert_eq!(
+        out.adapter
+            .as_ref()
+            .map(nika_types::access::AdapterIdentity::to_json),
+        Some(json!({"schema": "nika/access-adapter@1",
+            "name": "@agentclientprotocol/claude-agent-acp", "version": "0.81.1"})),
+        "the adapter the one-shot ran on, as it named itself"
+    );
     let receipt = out.selection.expect("a declared run carries its receipt");
     assert_eq!(
         receipt.to_json(),

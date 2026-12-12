@@ -492,6 +492,11 @@ async fn a_limit_reported_on_a_declared_seat_is_not_an_access_refusal() {
     assert_eq!(frame.str_field("access_refused"), None, "{detail}");
     assert_eq!(frame.str_field("access"), Some("harness"));
     assert_eq!(frame.str_field("access_id"), Some("claude-code"));
+    assert_eq!(
+        frame.str_field("access_adapter"),
+        None,
+        "a failed task names no adapter: {detail}"
+    );
     let outcome: Value =
         serde_json::from_str(frame.str_field("outcome").expect("outcome")).expect("JSON");
     let access = json!({"class": "turn_failed", "category": "limit", "limit": "unattributed",
@@ -501,4 +506,35 @@ async fn a_limit_reported_on_a_declared_seat_is_not_an_access_refusal() {
     assert_eq!(error.code, "NIKA-INFER-001");
     assert!(!error.transient, "the adapter offered no retry");
     assert_eq!(error.to_value()["details"]["access"], access);
+}
+
+/// A task a declared seat completed names the adapter its session ran on, as the adapter
+/// named itself on `initialize`, beside the rest of its access facts.
+#[tokio::test]
+async fn a_completed_seat_task_names_the_adapter_it_ran_on() {
+    const MODEL: &str = "anthropic/claude-opus-5-5";
+    let yaml = format!(
+        "nika: seat-adapter\nmodel: {MODEL}\npermits: {{}}\nrun:\n  access:\n    via: \
+         claude-code\n    protocol: acp\n    fallback: none\ntasks:\n  ask:\n    agent:\n      \
+         prompt: \"audit the parser\"\n"
+    );
+    let wf = nika_schema::parse(
+        &yaml,
+        nika_schema::FileId::new(0),
+        nika_schema::ParseMode::Strict,
+    )
+    .expect("fixture parses");
+    let plan = declared_claude_plan(&wf, MODEL);
+    let ran = run_yaml(&yaml, MODEL, "claude-code", claude(), ended(), Some(plan)).await;
+    assert!(ran.outcome.ok, "the task completes");
+    let frame = (ran.events.iter().rev())
+        .find(|e| e.kind == EventKind::TaskCompleted && e.str_field("task") == Some("ask"))
+        .expect("the task_completed frame");
+    let adapter: Value =
+        serde_json::from_str(frame.str_field("access_adapter").expect("access_adapter"))
+            .expect("JSON");
+    assert_eq!(
+        adapter,
+        json!({"schema": "nika/access-adapter@1", "name": claude(), "version": "0.81.1"})
+    );
 }

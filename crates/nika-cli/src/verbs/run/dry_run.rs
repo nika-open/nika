@@ -284,6 +284,40 @@ mod tests {
         )
     }
 
+    /// The sentence a run and its dry run print before the first prompt, for a free model a
+    /// dated source of the seat's terms lists; a seat whose terms no source states prints none.
+    #[test]
+    fn a_free_model_on_opencode_prints_its_dated_terms_before_the_first_prompt() {
+        let model = "opencode/big-pickle";
+        let lane = ResolvedLane::new(
+            AccessPlan::new(
+                model,
+                "opencode",
+                "opencode",
+                AccessClass::Harness,
+                BillingClass::Unknown,
+                true,
+                Vec::new(),
+            ),
+            1,
+        );
+        let plan = ExecutionAccessPlan::new(
+            BTreeMap::from([(model.to_owned(), LaneVerdict::Admitted(lane))]),
+            Some("opencode".to_owned()),
+            Some("opencode".to_owned()),
+            None,
+        );
+        assert_eq!(
+            super::super::seat_terms_lines(&plan),
+            [
+                "seat opencode · opencode/big-pickle is one of its free models: what it receives \
+                 may be used to improve the model (https://opencode.ai/docs/console/models, read \
+                 2026-12-12)"
+            ]
+        );
+        assert!(super::super::seat_terms_lines(&seated_plan()).is_empty());
+    }
+
     #[test]
     fn a_wrong_seat_refuses_the_preview_on_its_selected_harness() {
         // This verdict is independent of ambient API configuration: the chosen

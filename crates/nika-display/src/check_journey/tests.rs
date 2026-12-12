@@ -1013,12 +1013,17 @@ fn a_keyed_fetch_response_is_named_as_a_result_not_as_the_secret() {
     );
 }
 
-/// One `agent:` task under `run.access`, the model line written as given.
-fn seated(via: &str, model_line: &str) -> String {
+/// One `agent:` task under the `run.access` lines given, the model line written as given.
+fn seated_by(access: &str, model_line: &str) -> String {
     format!(
-        "nika: seat\n{model_line}permits: {{}}\nrun:\n  access:\n    via: {via}\n    protocol: \
-         acp\ntasks:\n  ask:\n    agent:\n      prompt: \"audit the parser\"\n"
+        "nika: seat\n{model_line}permits: {{}}\nrun:\n  access:\n{access}tasks:\n  ask:\n    \
+         agent:\n      prompt: \"audit the parser\"\n"
     )
+}
+
+/// One `agent:` task on the seat `via`, over `acp`.
+fn seated(via: &str, model_line: &str) -> String {
+    seated_by(&format!("    via: {via}\n    protocol: acp\n"), model_line)
 }
 
 /// A declared seat with no model is counted and named: its task data leaves the machine
@@ -1066,6 +1071,80 @@ fn a_free_model_on_opencode_prints_its_dated_terms() {
             " ✔ JOURNEY seat opencode · opencode/big-pickle is one of its free models: what it \
              receives may be used to improve the model (https://opencode.ai/docs/console/models, \
              read 2026-12-12)",
+        ]
+    );
+}
+
+/// A run held to `acp` that names no seat runs on one a launch chooses: named so, its terms
+/// unknown, never its API model's.
+#[test]
+fn a_seat_chosen_at_launch_is_named_so() {
+    let out = console(&seated_by("    protocol: acp\n", "model: openai/gpt-5.5\n"));
+    assert_eq!(
+        rung(&out, "JOURNEY"),
+        [
+            " ✔ JOURNEY internal · 0 sources · 0 destinations · 1 model endpoint · 1 seat · no \
+             secret reaches an external destination",
+            " ✔ JOURNEY a seat chosen at launch · 1 task · task data leaves this machine through \
+             the seat · its terms: unknown",
+        ]
+    );
+}
+
+/// A source that states the terms of one task's model leaves the seat's other tasks unknown.
+#[test]
+fn a_seat_whose_source_covers_some_models_says_the_rest_are_unknown() {
+    let out = console(
+        "nika: mixed\npermits: {}\nrun:\n  access:\n    via: opencode\n    protocol: acp\ntasks:\n  \
+         a:\n    agent:\n      model: opencode/big-pickle\n      prompt: \"audit\"\n  b:\n    \
+         agent:\n      prompt: \"fix\"\n",
+    );
+    assert_eq!(
+        rung(&out, "JOURNEY"),
+        [
+            " ✔ JOURNEY internal · 0 sources · 0 destinations · 1 model endpoint · 1 seat · no \
+             secret reaches an external destination",
+            " ✔ JOURNEY seat opencode · 2 tasks · task data leaves this machine through the seat · \
+             its terms: unknown, except the models below",
+            " ✔ JOURNEY seat opencode · opencode/big-pickle is one of its free models: what it \
+             receives may be used to improve the model (https://opencode.ai/docs/console/models, \
+             read 2026-12-12)",
+        ]
+    );
+}
+
+/// A secret in a seated prompt flows to the seat: never « no secret reaches an external
+/// destination » above the row that says the task data leaves through it.
+#[test]
+fn a_secret_in_a_seated_prompt_is_a_flow_to_the_seat() {
+    let out = console(concat!(
+        "nika: secret\npermits: {}\n",
+        "secrets:\n  tok: { source: env, key: TOK, egress: [{ to: agent }] }\n",
+        "run:\n  access:\n    via: opencode\n    protocol: acp\n",
+        "tasks:\n  ask:\n    agent:\n      prompt: \"use ${{ secrets.tok }}\"\n",
+    ));
+    assert_eq!(
+        rung(&out, "JOURNEY"),
+        [
+            " ⚠ JOURNEY regulated · 0 sources · 0 destinations · 0 model endpoints · 1 seat",
+            " ⚠ JOURNEY secret `tok` flows to seat opencode · review consent before the run",
+            " ✔ JOURNEY seat opencode · 1 task · task data leaves this machine through the seat · \
+             its terms: unknown",
+        ]
+    );
+}
+
+/// A seat whose every task runs a local model does not say the data leaves this machine.
+#[test]
+fn a_local_model_through_a_seat_stays_on_this_machine() {
+    let out = console(&seated("opencode", "model: ollama/llama3.2\n"));
+    assert_eq!(
+        rung(&out, "JOURNEY"),
+        [
+            " ✔ JOURNEY internal · 0 sources · 0 destinations · 1 model endpoint · 1 seat · no \
+             secret reaches an external destination",
+            " ✔ JOURNEY seat opencode · 1 task · task data goes through the seat to a local model \
+             · its terms: unknown",
         ]
     );
 }

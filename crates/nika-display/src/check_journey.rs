@@ -415,24 +415,33 @@ fn reaches_hosts(to: &str) -> bool {
 fn seat_rows(j: &nika_check::DataJourney) -> Vec<(String, bool)> {
     let mut rows = Vec::new();
     for seat in &j.seats {
-        let terms = if seat.terms.is_empty() {
-            "its terms: unknown"
+        // A dated source may state the terms of some of its models only: the rest stay unknown.
+        let terms = match (seat.terms.is_empty(), seat.terms_unknown_for.is_empty()) {
+            (true, _) => "its terms: unknown",
+            (false, true) => "its terms: below",
+            (false, false) => "its terms: unknown, except the models below",
+        };
+        let path = if seat.stays_local {
+            "task data goes through the seat to a local model"
         } else {
-            "its terms: below"
+            "task data leaves this machine through the seat"
         };
         rows.push((
             format!(
-                "seat {} · {} · task data leaves this machine through the seat · {terms}",
-                seat.seat,
+                "{} · {} · {path} · {terms}",
+                seat.seat.label(),
                 crate::vocab::count(seat.tasks.len(), "task"),
             ),
             true,
         ));
         // The same words a run prints before its first prompt: one sentence, built by the row.
-        let row = nika_types::access::HarnessRuntime::lookup(&seat.seat);
+        let Some(id) = seat.seat.id.as_deref() else {
+            continue;
+        };
+        let row = nika_types::access::HarnessRuntime::lookup(id);
         for known in &seat.terms {
             if let Some(terms) = row.and_then(|row| row.free_model_terms) {
-                rows.push((terms.sentence(&seat.seat, &known.model), true));
+                rows.push((terms.sentence(id, &known.model), true));
             }
         }
     }

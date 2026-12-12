@@ -189,7 +189,7 @@ pub use consent::ConsentFinding;
 pub use cost::{ComposedCost, CostCeiling, MediaCost, TaskCost, UnboundedReason, floor_refusal};
 pub use data_journey::{
     DataClassification, DataJourney, EndpointLocus, JourneyConsent, JourneyEndpoint, JourneySeat,
-    ModelEndpoint, RetentionFact, SeatTerms, SecretUse,
+    ModelEndpoint, RetentionFact, SeatRef, SeatTerms, SecretUse,
 };
 pub use data_sink::SinkFinding;
 pub use declass::LeakReason;

@@ -49,7 +49,34 @@ pub struct ModelEndpoint {
     pub trains: Option<String>,
     /// The seat the call goes through, when the file declares one: never the API's terms.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub seat: Option<String>,
+    pub seat: Option<SeatRef>,
+}
+
+/// The seat a model call goes through: the one the file names (`run.access.via`), or the one a
+/// launch chooses when the file holds the run to `acp` without naming a seat. Present only on a
+/// seated call, so a reader never takes a seat it cannot name for no seat at all.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct SeatRef {
+    /// The seat (`opencode` · `codex` · …); null when a launch chooses it.
+    pub id: Option<String>,
+}
+
+impl SeatRef {
+    /// The seat named `id`, or the one a launch chooses when `id` is `None`.
+    #[must_use]
+    pub const fn new(id: Option<String>) -> Self {
+        Self { id }
+    }
+
+    /// How a row and a secret's destination name it: `seat <id>`, or `a seat chosen at launch`.
+    #[must_use]
+    pub fn label(&self) -> String {
+        self.id.as_ref().map_or_else(
+            || "a seat chosen at launch".to_owned(),
+            |id| format!("seat {id}"),
+        )
+    }
 }
 
 impl ModelEndpoint {

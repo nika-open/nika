@@ -1495,6 +1495,7 @@ mod tests {
         let root = std::fs::canonicalize(std::env::temp_dir())
             .expect("the test temp root canonicalizes")
             .join(format!("nika-kimi-auth-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
         let home = root.join("home");
         let default_credentials = home.join(".kimi-code/credentials");
         std::fs::create_dir_all(&default_credentials).expect("default credentials dir");
@@ -1901,6 +1902,7 @@ mod tests {
         let ids: Vec<String> = rows().into_iter().map(|row| row.adapter.id).collect();
         assert_eq!(ids, ["opencode"]);
         let dir = std::env::temp_dir().join(format!("nika-no-account-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("dir");
         let path = Some(dir.as_os_str());
 

@@ -137,10 +137,13 @@ fn a_secret_in_a_seated_prompt_flows_to_the_seat() {
         "run:\n  access:\n    via: opencode\n    protocol: acp\n",
         "tasks:\n  ask:\n    agent:\n      prompt: \"use ${{ secrets.tok }}\"\n",
     ));
-    let [secret] = j.secrets_used.as_slice() else {
-        panic!("one used secret, found {}", j.secrets_used.len());
+    let [used] = j.secrets_used.as_slice() else {
+        panic!("expected exactly one used secret");
     };
-    assert_eq!(secret.flows_to, ["seat opencode"]);
+    assert!(
+        used.flows_to == ["seat opencode"],
+        "the used secret flows to the seat opencode"
+    );
     assert_eq!(j.classification, DataClassification::Regulated);
 }
 
@@ -180,10 +183,13 @@ fn a_secret_reaches_the_seat_whatever_its_model_runs_on() {
         "run:\n  access:\n    via: codex\n    protocol: acp\n",
         "tasks:\n  ask:\n    agent:\n      prompt: \"use ${{ secrets.tok }}\"\n",
     ));
-    let [secret] = j.secrets_used.as_slice() else {
-        panic!("one used secret, found {}", j.secrets_used.len());
+    let [used] = j.secrets_used.as_slice() else {
+        panic!("expected exactly one used secret");
     };
-    assert_eq!(secret.flows_to, ["seat codex"]);
+    assert!(
+        used.flows_to == ["seat codex"],
+        "the used secret flows to the seat codex"
+    );
     assert_eq!(j.classification, DataClassification::Regulated);
     assert_eq!(wire(&j.seats)[0]["local_models"], json!(true));
 }

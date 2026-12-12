@@ -47,12 +47,15 @@ pub struct ModelEndpoint {
     pub retention: Option<String>,
     /// The sourced training class (`no` · `opt-out` · `split` · …).
     pub trains: Option<String>,
+    /// The seat the call goes through, when the file declares one: never the API's terms.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seat: Option<String>,
 }
 
 impl ModelEndpoint {
     /// The endpoint the task `task` resolves to for `model`, with the catalog's sourced facts of
     /// its provider: recognized or not, priced or not, where it executes, its retention and its
-    /// training class.
+    /// training class. No seat: the journey places it on one ([`crate::journey_seat`]).
     #[must_use]
     pub fn resolved(task: String, model: String) -> Self {
         let provider = model
@@ -75,6 +78,7 @@ impl ModelEndpoint {
             trains: known
                 .and_then(|p| p.data_policy)
                 .map(|d| d.trains.to_owned()),
+            seat: None,
         }
     }
 }

@@ -1012,3 +1012,81 @@ fn a_keyed_fetch_response_is_named_as_a_result_not_as_the_secret() {
         "{rows:?}"
     );
 }
+
+/// One `agent:` task under `run.access`, the model line written as given.
+fn seated(via: &str, model_line: &str) -> String {
+    format!(
+        "nika: seat\n{model_line}permits: {{}}\nrun:\n  access:\n    via: {via}\n    protocol: \
+         acp\ntasks:\n  ask:\n    agent:\n      prompt: \"audit the parser\"\n"
+    )
+}
+
+/// A declared seat with no model is counted and named: its task data leaves the machine
+/// through it, under terms Nika does not know.
+#[test]
+fn a_seat_with_no_model_is_a_counted_destination() {
+    let out = console(&seated("opencode", ""));
+    assert_eq!(
+        rung(&out, "JOURNEY"),
+        [
+            " ✔ JOURNEY internal · 0 sources · 0 destinations · 0 model endpoints · 1 seat · no \
+             secret reaches an external destination",
+            " ✔ JOURNEY seat opencode · 1 task · task data leaves this machine through the seat · \
+             its terms: unknown",
+        ]
+    );
+}
+
+/// A seat that runs an API model never prints that API's retention or training terms.
+#[test]
+fn a_seat_with_an_api_model_prints_no_api_terms() {
+    let out = console(&seated("codex", "model: openai/gpt-5.5\n"));
+    assert_eq!(
+        rung(&out, "JOURNEY"),
+        [
+            " ✔ JOURNEY internal · 0 sources · 0 destinations · 1 model endpoint · 1 seat · no \
+             secret reaches an external destination",
+            " ✔ JOURNEY seat codex · 1 task · task data leaves this machine through the seat · \
+             its terms: unknown",
+        ]
+    );
+}
+
+/// `OpenCode`'s free model: the seat's row, then the dated sentence its terms source states.
+#[test]
+fn a_free_model_on_opencode_prints_its_dated_terms() {
+    let out = console(&seated("opencode", "model: opencode/big-pickle\n"));
+    assert_eq!(
+        rung(&out, "JOURNEY"),
+        [
+            " ✔ JOURNEY internal · 0 sources · 0 destinations · 1 model endpoint · 1 seat · no \
+             secret reaches an external destination",
+            " ✔ JOURNEY seat opencode · 1 task · task data leaves this machine through the seat · \
+             its terms: below",
+            " ✔ JOURNEY seat opencode · opencode/big-pickle is one of its free models: what it \
+             receives may be used to improve the model (https://opencode.ai/docs/console/models, \
+             read 2026-12-12)",
+        ]
+    );
+}
+
+/// A task with no seat keeps its line and its cloud endpoint's sourced terms.
+#[test]
+fn an_api_task_without_a_seat_keeps_its_journey() {
+    let out = console(
+        "nika: api\nmodel: openai/gpt-4o-mini\npermits: {}\ntasks:\n  t:\n    infer: { prompt: \"x\", max_tokens: 5 }\n",
+    );
+    let lines = rung(&out, "JOURNEY");
+    assert_eq!(
+        lines[0],
+        " ✔ JOURNEY internal · 0 sources · 0 destinations · 1 model endpoint · no secret reaches \
+         an external destination"
+    );
+    assert!(
+        lines[1].starts_with(
+            " ✔ JOURNEY cloud endpoint openai · task data leaves this machine · retention "
+        ),
+        "{lines:?}"
+    );
+    assert!(lines.iter().all(|line| !line.contains("seat")), "{lines:?}");
+}

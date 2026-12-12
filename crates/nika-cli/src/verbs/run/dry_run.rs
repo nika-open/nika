@@ -201,6 +201,9 @@ fn verdict(
             lane.plan.billing.as_str()
         );
     }
+    for line in super::seat_terms_lines(plan) {
+        println!("{line}");
+    }
     println!("\n  dry-run · plan only · no effects executed");
     if refusal.is_some() {
         return exit::ENV;

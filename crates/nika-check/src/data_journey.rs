@@ -24,11 +24,14 @@ use nika_schema::raw::{
 };
 
 use super::flow::{FlowFacts, Route, action_effect_fields, collect_json_strings, refs_in_str};
+
 use super::permits_fit::{
     BuiltinEffect, ConstStrings, builtin_effect, chart_vl_sibling, judgeable_arg, raw_arg,
     static_program, templated_url_host, url_host,
 };
 use super::walk::static_literal_of;
+use nika_check_analyzer::journey_seat;
+pub use nika_check_analyzer::journey_seat::{JourneySeat, SeatTerms};
 pub use nika_check_analyzer::journey_types::{EndpointLocus, ModelEndpoint};
 
 /// The journey's data classification — derived, never declared (the
@@ -166,6 +169,9 @@ pub struct DataJourney {
     pub secrets_used: Vec<SecretUse>,
     /// The author's declared clearances (the `egress:` receipts).
     pub consents: Vec<JourneyConsent>,
+    /// The seat the file declares for its model calls and its tasks; absent when none is.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub seats: Vec<JourneySeat>,
 }
 
 /// The PII-shaped path tokens — a CLOSED list, matched on path segments
@@ -197,6 +203,7 @@ pub(crate) fn collect(wf: &RawWorkflow, flow: &FlowFacts) -> DataJourney {
     let declared: BTreeSet<&str> = wf.secrets.iter().map(|(n, _)| n.value.as_str()).collect();
 
     let permits = wf.permits.as_ref().map(|p| &p.value);
+    let mut seated = journey_seat::Seated::declared(wf);
     for (idx, task) in wf.tasks.iter().enumerate() {
         let t = &task.value;
         let id = t.id.value.clone();
@@ -209,11 +216,13 @@ pub(crate) fn collect(wf: &RawWorkflow, flow: &FlowFacts) -> DataJourney {
             &mut endpoints,
             &mut external,
         );
-        if let Some(ep) = model_endpoint_of(wf, t, envelope.as_deref()) {
+        let ep = model_endpoint_of(wf, t, envelope.as_deref());
+        journey_seat::Seated::note_on(seated.as_mut(), &id, &t.action, ep.as_ref());
+        if let Some(ep) = ep {
             if ep.locus == EndpointLocus::Cloud {
                 external.insert(ep.provider.clone());
             }
-            model_endpoints.push(ep);
+            model_endpoints.push(journey_seat::Seated::place(seated.as_ref(), ep));
         }
         if !external.is_empty() {
             task_external.insert(id.clone(), external);
@@ -258,6 +267,7 @@ pub(crate) fn collect(wf: &RawWorkflow, flow: &FlowFacts) -> DataJourney {
         trace_retention,
         secrets_used,
         consents,
+        seats: seated.map(journey_seat::Seated::finish).unwrap_or_default(),
     }
 }
 
@@ -722,6 +732,9 @@ fn pii_shaped(path: &str) -> bool {
         PII_PATH_TOKENS.iter().any(|t| seg.starts_with(t))
     })
 }
+
+#[cfg(test)]
+mod seat_tests;
 
 #[cfg(test)]
 mod tests {

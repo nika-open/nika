@@ -409,6 +409,36 @@ fn reaches_hosts(to: &str) -> bool {
         )
 }
 
+/// One row per seat the file declares: task data leaves the machine through it, under its own
+/// terms, which are unknown unless a dated source states them for a model a task names; then
+/// one row per model such a source covers.
+fn seat_rows(j: &nika_check::DataJourney) -> Vec<(String, bool)> {
+    let mut rows = Vec::new();
+    for seat in &j.seats {
+        let terms = if seat.terms.is_empty() {
+            "its terms: unknown"
+        } else {
+            "its terms: below"
+        };
+        rows.push((
+            format!(
+                "seat {} · {} · task data leaves this machine through the seat · {terms}",
+                seat.seat,
+                crate::vocab::count(seat.tasks.len(), "task"),
+            ),
+            true,
+        ));
+        // The same words a run prints before its first prompt: one sentence, built by the row.
+        let row = nika_types::access::HarnessRuntime::lookup(&seat.seat);
+        for known in &seat.terms {
+            if let Some(terms) = row.and_then(|row| row.free_model_terms) {
+                rows.push((terms.sentence(&seat.seat, &known.model), true));
+            }
+        }
+    }
+    rows
+}
+
 /// JOURNEY rung (P0-18 · audit UX 2026-07-30) — the data voyage made
 /// visible BEFORE the run: the derived class and the counts, then one ⚠
 /// row per secret reaching an external destination, NAMED. Advisory by
@@ -423,13 +453,18 @@ fn reaches_hosts(to: &str) -> bool {
 pub(crate) fn journey_rung(out: &mut String, report: &CheckReport, t: Theme) {
     let j = &report.data_journey;
     let flows = named_flows(j);
-    let summary = format!(
+    let mut summary = format!(
         "{} · {} · {} · {}",
         j.classification.as_str(),
         crate::vocab::count(j.sources.len(), "source"),
         crate::vocab::count(j.destinations.len(), "destination"),
         crate::vocab::count(j.model_endpoints.len(), "model endpoint"),
     );
+    // A declared seat is where model calls leave the machine: counted only when there is one,
+    // so a journey without a seat keeps its line.
+    if !j.seats.is_empty() {
+        let _ = write!(summary, " · {}", crate::vocab::count(j.seats.len(), "seat"));
+    }
     // The local→cloud flip must be READABLE, not a JSON-only fact
     // (gauntlet 08-01, Aïcha: the --plain line was byte-identical for
     // mock and mistral while the machine lane knew locus, retention
@@ -437,8 +472,9 @@ pub(crate) fn journey_rung(out: &mut String, report: &CheckReport, t: Theme) {
     // sourced facts beside it — an unknown stays the word `unknown`.
     // Each row with whether it is in order: a refused connection is not.
     let mut rows: Vec<(String, bool)> = Vec::new();
+    // A call that goes through a seat is the seat's row, never its API provider's terms.
     for e in &j.model_endpoints {
-        if e.locus != nika_check::EndpointLocus::Cloud {
+        if e.locus != nika_check::EndpointLocus::Cloud || e.seat.is_some() {
             continue;
         }
         let retention = e.retention.as_deref().unwrap_or("unknown");
@@ -451,6 +487,7 @@ pub(crate) fn journey_rung(out: &mut String, report: &CheckReport, t: Theme) {
             rows.push((row, true));
         }
     }
+    rows.extend(seat_rows(j));
     // Then one row per remote MCP server a task reaches (ADR-158 §9).
     rows.extend(remote_mcp_rows(report));
     if flows.is_empty() {

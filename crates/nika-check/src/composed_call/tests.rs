@@ -261,6 +261,31 @@ fn the_witness_walks_down_to_a_grandchild() {
     );
 }
 
+/// A run refuses a child workflow that names a project file, as it refuses the root: the call
+/// names the first one its closure names, through every workflow on the way down, and a call
+/// whose closure names none names nothing.
+#[test]
+fn a_call_names_the_project_file_its_closure_names() {
+    let brief = "nika: brief\nmodel: mock/echo\npermits: { fs: { read: [\"./prompts/**\"] } }\ntasks:\n  brief:\n    infer:\n      prompt: { file: ./prompts/brief.md }\n      max_tokens: 8\n";
+    let child = calls("./brief.nika", &[("brief.nika", brief)]);
+    assert_eq!(
+        only(&child).project_file.as_deref(),
+        Some("`./brief.nika` · task `brief` prompt `./prompts/brief.md`")
+    );
+    let middle =
+        "nika: middle\ntasks:\n  inner:\n    invoke: { workflow: \"./deep/brief.nika\" }\n";
+    let below = calls(
+        "./middle.nika",
+        &[("middle.nika", middle), ("deep/brief.nika", brief)],
+    );
+    assert_eq!(
+        only(&below).project_file.as_deref(),
+        Some("`./middle.nika` → `./deep/brief.nika` · task `brief` prompt `./prompts/brief.md`")
+    );
+    let pure = calls("./pure.nika", &[("pure.nika", PURE)]);
+    assert_eq!(only(&pure).project_file, None);
+}
+
 #[test]
 fn an_unresolvable_child_is_ingress_and_holds_the_whole_block() {
     let found = calls("./ghost.nika", &[]);

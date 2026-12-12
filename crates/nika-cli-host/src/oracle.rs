@@ -503,6 +503,7 @@ pub fn judge(
     if let Some(blocker) = project_files_blocker(wf, judged) {
         layers.blockers.push(blocker);
     }
+    layers.blockers.extend(child_project_files_blockers(report));
     // What a seat cannot honour blocks RUN READY here, as it refuses the run (D2).
     let seats = seat_fields::judge(wf, report, &plan);
     layers.blockers.extend(seats.blockers);
@@ -566,6 +567,21 @@ fn project_files_blocker(wf: &RawWorkflow, judged: Judged) -> Option<String> {
     } else {
         "project files: not read on this door (their path, boundary, read and content laws are unjudged), and a run does not carry them yet".to_owned()
     })
+}
+
+/// The run refuses a child workflow naming a project file as it refuses the root (spec 02
+/// §Project files): each call whose closure names one blocks RUN READY, with the path down to it.
+/// A door that read no child lists no call, and its verdict says composition went unjudged.
+fn child_project_files_blockers(report: &CheckReport) -> Vec<String> {
+    (report.composed_calls.iter())
+        .filter_map(|call| {
+            let file = call.project_file.as_ref()?;
+            Some(format!(
+                "project files: task `{}` calls {file}; a run does not carry them yet and refuses this workflow before any task",
+                call.task
+            ))
+        })
+        .collect()
 }
 
 /// One past the project-file cap: a reader handing over more says the file is over it.
@@ -1472,6 +1488,53 @@ mod tests {
                 && said.contains("cannot be read or does not parse"),
             "{said}"
         );
+    }
+
+    /// `nika run` and `nika serve` refuse a child workflow that names a project file, as they
+    /// refuse the root: a door that reads the child says so on the caller, whose RUN READY names
+    /// the call, the child and the file. A child that names none blocks nothing.
+    #[test]
+    fn a_child_naming_a_project_file_blocks_its_callers_run_ready() {
+        let child = "nika: child\nmodel: mock/echo\npermits: { fs: { read: [\"./prompts/**\"] } }\ntasks:\n  brief:\n    infer:\n      prompt: { file: ./prompts/brief.md }\n      max_tokens: 8\n";
+        let parent = "nika: parent\ntasks:\n  call:\n    invoke: { workflow: ./child.nika }\n";
+        let project_blockers = |child: &str| -> (Vec<String>, Option<bool>) {
+            let mut read = |path: &str| {
+                if path == "child.nika" {
+                    Ok(child.to_owned())
+                } else {
+                    Err(format!("no such file: {path}"))
+                }
+            };
+            let audit = audit_source(
+                parent,
+                "w.nika",
+                Some(&mut read),
+                None,
+                AuditOptions::default(),
+            )
+            .expect("parses");
+            assert!(audit.verdict.judged.composition, "the child was read");
+            let layers = &audit.verdict.layers;
+            let found = (layers.blockers.iter())
+                .filter(|b| b.starts_with("project files"))
+                .cloned()
+                .collect();
+            (found, layers.run_ready())
+        };
+        assert_eq!(
+            project_blockers(child),
+            (
+                vec![
+                    "project files: task `call` calls `./child.nika` · task `brief` prompt \
+                     `./prompts/brief.md`; a run does not carry them yet and refuses this \
+                     workflow before any task"
+                        .to_owned()
+                ],
+                Some(false)
+            )
+        );
+        let inline = child.replace("prompt: { file: ./prompts/brief.md }", "prompt: hi");
+        assert_eq!(project_blockers(inline.as_str()).0, Vec::<String>::new());
     }
 
     /// A model override never repairs an invalid access pin. Without the

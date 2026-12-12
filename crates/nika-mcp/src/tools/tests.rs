@@ -687,6 +687,85 @@ fn the_clean_verdict_names_the_risk_grade() {
     );
 }
 
+/// The file as this oracle judges it: no reader, no base, the default options.
+fn oracle_audit(wf: &str) -> nika_cli_host::oracle::Audit {
+    nika_cli_host::oracle::audit_source(
+        wf,
+        "-",
+        None,
+        None,
+        nika_cli_host::oracle::AuditOptions::default(),
+    )
+    .expect("the fixture parses")
+}
+
+/// A clean file that a run still refuses never reads green. The headline says `run ready ✖`
+/// the way the `nika check` card's layers line does, and the body names every blocker that
+/// layer names: here the project file this door cannot read and a run does not carry.
+#[test]
+fn a_clean_file_a_run_refuses_reads_run_ready_and_names_its_blockers() {
+    let wf = "nika: w\nmodel: mock/echo\npermits:\n  fs: { read: [\"docs/**\"] }\ntasks:\n  t:\n    infer:\n      prompt: { file: docs/a.md }\n      max_tokens: 5\n";
+    let audit = oracle_audit(wf);
+    assert!(audit.verdict.clean, "the fixture is clean");
+    assert_eq!(audit.verdict.layers.run_ready(), Some(false));
+    let blockers = &audit.verdict.layers.blockers;
+    assert!(
+        blockers
+            .iter()
+            .any(|b| b.starts_with("project files: not read on this door")),
+        "{blockers:?}"
+    );
+    let out = execute("nika_check", &json!({ "workflow": wf })).expect("clean stays an Ok answer");
+    let head = out.lines().next().unwrap_or_default();
+    assert!(
+        head.starts_with("⚠ clean · run ready ✖ — audited before a single token was spent · risk "),
+        "{out}"
+    );
+    assert!(!out.contains("✔ clean"), "{out}");
+    assert!(out.contains("\nrun ready ✖ · blocked by:"), "{out}");
+    for blocker in blockers {
+        assert!(
+            out.contains(&format!("\n  · {blocker}")),
+            "{blocker}\n{out}"
+        );
+    }
+}
+
+/// A clean file a run admits keeps the green headline and no `run ready` row.
+#[test]
+fn a_clean_run_ready_file_keeps_the_green_headline() {
+    let wf = "nika: t\npermits: { exec: [\"echo\"] }\ntasks:\n  a:\n    exec: { command: [\"echo\", \"hi\"] }\n";
+    let audit = oracle_audit(wf);
+    assert!(audit.verdict.clean, "the fixture is clean");
+    assert_eq!(audit.verdict.layers.run_ready(), Some(true));
+    let out = execute("nika_check", &json!({ "workflow": wf })).expect("clean");
+    assert!(
+        out.starts_with("✔ clean — audited before a single token was spent · risk supervised"),
+        "{out}"
+    );
+    assert!(!out.contains("run ready ✖"), "{out}");
+}
+
+/// The advisory paid-run line under a file a run refuses is not green either: neither line of
+/// the answer reads `✔ clean`, and the blockers still follow.
+#[test]
+fn the_advisory_line_of_a_file_a_run_refuses_is_not_green() {
+    let wf = "nika: t\nmodel: mock/echo\npermits:\n  fs: { read: [\"docs/**\"] }\ntasks:\n  judge:\n    infer:\n      prompt: |\n        Read the note and assign a belt.\n      system: { file: docs/a.md }\n      max_tokens: 32\noutputs:\n  r: ${{ tasks.judge.output }}\n";
+    assert_eq!(oracle_audit(wf).verdict.layers.run_ready(), Some(false));
+    let out = execute(
+        "nika_check",
+        &json!({ "workflow": wf, "native_strict": false }),
+    )
+    .expect("advisory mode returns a verdict");
+    assert!(
+        out.starts_with("⚠ clean · run ready ✖ — ")
+            && out.contains("\n⚠ clean (advisory) — paid_ready is false; ")
+            && out.contains("\nrun ready ✖ · blocked by:")
+            && !out.contains("✔ clean"),
+        "{out}"
+    );
+}
+
 /// The dirty lane IS the machine contract (a model repairs from this
 /// JSON) — it must carry the same `risk_grade` key the CLI `--json`
 /// verdict stamps (lowercase, like `check --json`), or the two machine

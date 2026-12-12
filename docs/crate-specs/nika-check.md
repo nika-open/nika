@@ -32,7 +32,10 @@ depend on without pulling the CLI:
   its files meet the ordinary check one at a time, and a finding a file
   brings is reported with the child, task, field and path
   (`CheckReport::project_files`). A child's own read boundary stays its own
-  check's. A plain `check()` reads no files.
+  check's. A run does not carry project files yet and refuses a workflow
+  whose root or any child names one, so `ComposedCall::project_file` names
+  the first one a call's closure names, with the path down to it: the RUN
+  READY layer of the host blocks on it. A plain `check()` reads no files.
 - **composed calls** (spec 14 · NIK-273) — `check_composed` and
   `check_project` resolve every direct `invoke: workflow:` call through the
   composition walk (one parse per file, its file cap) and list it in

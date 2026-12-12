@@ -948,6 +948,7 @@ pub nika_check::ComposedCall::files: nika_check::CallFlow
 pub nika_check::ComposedCall::grants: nika_cap::permits::Permits
 pub nika_check::ComposedCall::ingress: core::option::Option<alloc::string::String>
 pub nika_check::ComposedCall::net: core::option::Option<alloc::string::String>
+pub nika_check::ComposedCall::project_file: core::option::Option<alloc::string::String>
 pub nika_check::ComposedCall::shell: core::option::Option<alloc::string::String>
 pub nika_check::ComposedCall::shell_after_net: core::option::Option<alloc::string::String>
 pub nika_check::ComposedCall::target: alloc::string::String

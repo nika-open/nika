@@ -340,6 +340,16 @@ fn run_verdict_closer(code: &str) -> Option<&'static str> {
             "`nika check` catches a project file whose path breaks the path law before a run; \
              a symbolic link on the way to an agent's `vision:` file is the RUN's verdict."
         }
+        // service.rs `refuse_project_files`: a captured world does not carry project files, and
+        // check names that refusal as a blocker, never as a finding.
+        "NIKA-FILE-002" => {
+            "`nika check` catches a project file that is missing, unreadable or not a regular \
+             file before a run where it reads the project; the RUN refuses a workflow whose root \
+             or any child workflow names a project file with this code, before any task, because \
+             a captured world does not carry project files yet. `nika check` on a file names \
+             that refusal under `run ready ✖`, not as a finding, for the root and each child it \
+             reads; the MCP oracle reads no child and reports them as composition unjudged."
+        }
         // schema_typing.rs: check refuses a `for_each` over a declared non-array.
         "NIKA-VAR-006" => {
             "`nika check` catches a `for_each` over a constant or an input declared as a \
@@ -966,6 +976,30 @@ mod tests {
             assert!(
                 rows.iter().any(|row| row.code == code),
                 "{code} left the canon"
+            );
+        }
+    }
+
+    /// A run refuses a workflow whose root or any child workflow names a project file, with
+    /// `NIKA-FILE-002`, before any task, and no check finding raises that refusal: the closer
+    /// says what check catches, what the run refuses and where check names it, never
+    /// « `nika check` catches this before a run ever starts ».
+    #[test]
+    fn the_project_file_refusal_of_a_run_is_taught_as_the_runs() {
+        for door in [Door::Cli, Door::Oracle] {
+            let out = super::run_for("NIKA-FILE-002", Theme::new(false, false, false), door);
+            assert_eq!(out.code, exit::OK, "{}", out.text);
+            assert!(
+                out.text.contains(
+                    "the RUN refuses a workflow whose root or any child workflow names a \
+                     project file with this code, before any task"
+                ) && out.text.contains(
+                    "`nika check` on a file names that refusal under `run ready ✖`, not as a \
+                     finding, for the root and each child it reads; the MCP oracle reads no \
+                     child and reports them as composition unjudged."
+                ) && !out.text.contains("catches this before a run ever starts"),
+                "{}",
+                out.text
             );
         }
     }

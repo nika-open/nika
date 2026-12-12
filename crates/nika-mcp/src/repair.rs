@@ -158,13 +158,16 @@ pub(crate) fn rollback_if_broken(
 /// audit). `Ok` when the re-audit is green, `Err` (→ `isError: true`)
 /// while findings remain — the same exit-code mirror the plain tool
 /// keeps — and the SAME JSON rides both, so the caller writes `workflow`
-/// back either way and repairs the rest from `verdict`.
+/// back either way and repairs the rest from `verdict`. A clean re-audit a
+/// run refuses is never green: it says `run ready ✖`, and `verdict` keeps
+/// each blocker.
 pub(crate) fn check_fix(original: &str, native_strict: bool) -> Result<String, String> {
     let outcome = repair(original);
-    let (clean, verdict) = match crate::tools::audit(&outcome.round.source, native_strict) {
-        Ok(text) => (true, text),
-        Err(text) => (false, text),
-    };
+    let (clean, run_ready, verdict) =
+        match crate::tools::audit(&outcome.round.source, native_strict) {
+            Ok(audit) => (true, audit.run_ready, audit.text),
+            Err(text) => (false, false, text),
+        };
     let applied = outcome.applied();
     let changed = outcome.round.source != original;
     let mut next_actions: Vec<String> = Vec::new();
@@ -198,8 +201,13 @@ pub(crate) fn check_fix(original: &str, native_strict: bool) -> Result<String, S
     let detail = serde_json::to_string_pretty(&payload)
         .map_err(|e| format!("fix answer serialization failed: {e}"))?;
     if clean {
+        let (mark, reaudit) = if run_ready {
+            ("✔", "green")
+        } else {
+            ("⚠", "clean · run ready ✖")
+        };
         Ok(format!(
-            "✔ fixed — {applied} repair(s) applied in memory and the re-audit is green; \
+            "{mark} fixed — {applied} repair(s) applied in memory and the re-audit is {reaudit}; \
              write `workflow` back verbatim:\n{detail}"
         ))
     } else {
@@ -291,6 +299,41 @@ mod tests {
         assert!(
             out["verdict"].as_str().expect("verdict").contains("NIKA-"),
             "the remaining findings ride the verdict: {out:#}"
+        );
+    }
+
+    /// A clean re-audit a run still refuses never opens green: the answer says `run ready ✖`
+    /// and `verdict` keeps the blocker rows. A run-ready file keeps `✔ fixed`.
+    #[test]
+    fn a_fixed_file_a_run_refuses_never_opens_green() {
+        let refused = "nika: w\nmodel: mock/echo\npermits:\n  fs: { read: [\"docs/**\"] }\ntasks:\n  t:\n    infer:\n      prompt: { file: docs/a.md }\n      max_tokens: 5\n";
+        let out = execute("nika_check", &json!({ "workflow": refused, "fix": true }))
+            .expect("a clean re-audit stays an Ok answer");
+        assert!(
+            out.starts_with(
+                "⚠ fixed — 0 repair(s) applied in memory and the re-audit is clean · run ready \
+                 ✖; write `workflow` back verbatim:\n"
+            ) && !out.contains("✔ fixed"),
+            "{out}"
+        );
+        let start = out.find('{').expect("the fix answer is a JSON object");
+        let payload: Value = serde_json::from_str(&out[start..]).expect("valid fix JSON");
+        assert_eq!(payload["clean"], true, "{payload:#}");
+        let verdict = payload["verdict"].as_str().expect("verdict text");
+        assert!(
+            verdict.contains("\nrun ready ✖ · blocked by:")
+                && verdict.contains("\n  · project files: not read on this door"),
+            "{verdict}"
+        );
+        let ready = "nika: t\npermits: { exec: [\"echo\"] }\ntasks:\n  a:\n    exec: { command: [\"echo\", \"hi\"] }\n";
+        let out = execute("nika_check", &json!({ "workflow": ready, "fix": true }))
+            .expect("a run-ready file is an Ok answer");
+        assert!(
+            out.starts_with(
+                "✔ fixed — 0 repair(s) applied in memory and the re-audit is green; write \
+                 `workflow` back verbatim:\n"
+            ),
+            "{out}"
         );
     }
 

@@ -1471,12 +1471,8 @@ mod tests {
             (&[], None, (None, None), true),
             (&[], Some(""), (None, None), true),
         ];
-        for (pairs, account, (user, logname), asked) in cases {
-            assert_eq!(
-                with(pairs, account),
-                (user, logname, asked),
-                "{pairs:?} with account {account:?}"
-            );
+        for (row, (pairs, account, (user, logname), asked)) in cases.into_iter().enumerate() {
+            assert_eq!(with(pairs, account), (user, logname, asked), "case {row}");
         }
     }
 

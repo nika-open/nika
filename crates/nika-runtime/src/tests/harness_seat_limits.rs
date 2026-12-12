@@ -497,6 +497,17 @@ async fn a_limit_reported_on_a_declared_seat_is_not_an_access_refusal() {
         None,
         "a failed task names no adapter: {detail}"
     );
+    // Its session opened before the turn failed: that frame names the adapter.
+    let opened = (ran.events.iter())
+        .find(|e| e.kind == EventKind::AgentSessionOpened && e.str_field("task") == Some("ask"))
+        .expect("the agent_session_opened frame");
+    let adapter: Value =
+        serde_json::from_str(opened.str_field("access_adapter").expect("access_adapter"))
+            .expect("JSON");
+    assert_eq!(
+        adapter,
+        json!({"schema": "nika/access-adapter@1", "name": claude(), "version": "0.81.1"})
+    );
     let outcome: Value =
         serde_json::from_str(frame.str_field("outcome").expect("outcome")).expect("JSON");
     let access = json!({"class": "turn_failed", "category": "limit", "limit": "unattributed",
@@ -536,5 +547,14 @@ async fn a_completed_seat_task_names_the_adapter_it_ran_on() {
     assert_eq!(
         adapter,
         json!({"schema": "nika/access-adapter@1", "name": claude(), "version": "0.81.1"})
+    );
+    // The session's frame names the same adapter, byte for byte.
+    let opened = (ran.events.iter())
+        .find(|e| e.kind == EventKind::AgentSessionOpened && e.str_field("task") == Some("ask"))
+        .expect("the agent_session_opened frame");
+    assert_eq!(
+        opened.str_field("access_adapter"),
+        frame.str_field("access_adapter"),
+        "one record in both frames"
     );
 }

@@ -8,7 +8,7 @@
 //! masked by whatever records it by the id rule. Opening none of those records, and no
 //! permission decision.
 
-use super::HarnessToolCall;
+use super::{AgentInfo, HarnessToolCall};
 
 /// The session an attempt opened with an agent application (the `harness_session` record).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,6 +16,9 @@ use super::HarnessToolCall;
 pub struct HarnessSession {
     /// The id the application answered the opening with, under the id's receive bound.
     pub session_id: String,
+    /// How the application named itself when it answered `initialize`, once that answer was
+    /// read: it rides beside the record, never inside it.
+    pub agent_info: Option<AgentInfo>,
 }
 
 impl HarnessSession {
@@ -29,7 +32,15 @@ impl HarnessSession {
     pub fn new(session_id: &str) -> Self {
         Self {
             session_id: super::tool_call::bounded(session_id, HarnessToolCall::MAX_ID_BYTES),
+            agent_info: None,
         }
+    }
+
+    /// Attach how the application named itself on `initialize`.
+    #[must_use]
+    pub fn with_agent_info(mut self, agent_info: Option<AgentInfo>) -> Self {
+        self.agent_info = agent_info;
+        self
     }
 
     /// The frame's `harness_session` object, with exactly the spec's two keys.
@@ -42,6 +53,19 @@ impl HarnessSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How the application named itself rides beside the record, never inside it: the record
+    /// keeps exactly the spec's two keys.
+    #[test]
+    fn the_agent_info_stays_out_of_the_record() {
+        let info = AgentInfo::new(Some("OpenCode".to_owned()), Some("2.4.4".to_owned()));
+        let session = HarnessSession::new("s-1").with_agent_info(Some(info.clone()));
+        assert_eq!(session.agent_info, Some(info));
+        assert_eq!(
+            session.record(),
+            serde_json::json!({"schema": "nika/harness-session@1", "session_id": "s-1"})
+        );
+    }
 
     /// The record holds exactly `schema` and `session_id`; an id past the receive bound keeps
     /// its longest head of whole characters, then the marker, 256 bytes at most.

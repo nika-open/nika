@@ -94,6 +94,11 @@ async fn an_opened_session_is_announced_once_before_its_prompt_brings_anything()
         session.record(),
         json!({"schema": "nika/harness-session@1", "session_id": "s-42"})
     );
+    assert_eq!(
+        session.agent_info,
+        Some(AgentInfo::new(None, None)),
+        "the session keeps how the application named itself on `initialize`: here, nothing"
+    );
     assert!(
         matches!(beats.last(), Some(Ok(HarnessEvent::Completed { .. }))),
         "the turn completes after it: {beats:?}"

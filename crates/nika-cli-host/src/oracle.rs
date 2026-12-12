@@ -755,6 +755,59 @@ pub fn model_finding_rows(findings: &[ModelFinding]) -> Vec<Value> {
         .collect()
 }
 
+/// The MODELS and SKILLS rungs' refusals as `findings[]` rows: `clean` reads both rungs, so the
+/// aggregation names them too, in the unified shape, one row per finding and task (a finding that
+/// names no task keeps one row). `model_findings` and `skill_findings` stay the rungs' detail.
+fn rung_rows(models: &[ModelFinding], skills: &[nika_schema::skill::SkillFinding]) -> Vec<Value> {
+    let mut rows = Vec::new();
+    for finding in models {
+        let message = format!("model `{}`: {}", finding.model, finding.why);
+        let code = finding.code.as_deref();
+        if finding.tasks.is_empty() {
+            rows.push(rung_row("model", "MODELS", code, &message, None));
+        }
+        for task in &finding.tasks {
+            rows.push(rung_row("model", "MODELS", code, &message, Some(task)));
+        }
+    }
+    for finding in skills {
+        let message = format!("skill `{}`: {}", finding.path, finding.detail);
+        rows.push(rung_row(
+            "skill",
+            "SKILLS",
+            Some(finding.code),
+            &message,
+            Some(&finding.task),
+        ));
+    }
+    rows
+}
+
+/// One rung refusal in the unified `findings[]` shape; `code` and `docs_url` ride only when the
+/// rung named a code.
+fn rung_row(
+    kind: &str,
+    gate: &str,
+    code: Option<&str>,
+    message: &str,
+    task: Option<&str>,
+) -> Value {
+    let mut row = serde_json::json!({
+        "kind": kind,
+        "gate": gate,
+        "severity": "error",
+        "message": message,
+    });
+    if let Some(code) = code {
+        row["code"] = Value::String(code.to_owned());
+        row["docs_url"] = Value::String(format!("{}/{code}", nika_schema::error::ERROR_DOCS_BASE));
+    }
+    if let Some(task) = task {
+        row["task"] = Value::String(task.to_owned());
+    }
+    row
+}
+
 /// Presence-gated model truth on the verdict object — `models_unjudged`
 /// · `model_findings` · `models_catalog_warnings`; `clean` never reads
 /// the warnings.
@@ -856,13 +909,14 @@ pub fn audit_json(
         hints.retain(|hint| !verdict.withholds_row(hint));
         push_advisory_hints(hints, &verdict.drift, &verdict.harness, wf);
     }
-    // The lane refusals ride `findings[]` and `clean` reads them: the
-    // same rows, the same predicate the exit code reads.
-    let lane_rows: Vec<Value> = verdict
+    // The lane refusals and the MODELS and SKILLS rungs ride `findings[]`, and `clean` reads
+    // them all: the same rows, the same predicate the exit code reads.
+    let mut lane_rows: Vec<Value> = verdict
         .lane_findings(report, lanes)
         .iter()
         .map(LaneFinding::row)
         .collect();
+    lane_rows.extend(rung_rows(&verdict.models.findings, &skills.findings));
     match obj.get_mut("findings").and_then(Value::as_array_mut) {
         Some(findings) => findings.extend(lane_rows),
         None => {
@@ -1720,6 +1774,8 @@ mod harness_tests;
 /// What a mock lane does not stub: the tasks whose own effects can reach the network (#1605).
 mod network;
 
+#[cfg(test)]
+mod findings_fold_tests;
 #[cfg(test)]
 mod network_tests;
 

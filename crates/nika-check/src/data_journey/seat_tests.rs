@@ -144,11 +144,10 @@ fn a_secret_in_a_seated_prompt_flows_to_the_seat() {
     assert_eq!(j.classification, DataClassification::Regulated);
 }
 
-/// A seat whose every task names a model that executes on this machine keeps the task data
-/// here, and a secret in its prompt reaches no external destination; one cloud model is enough to
-/// lose that.
+/// A seat whose every task names a model that executes on this machine says so; one cloud model
+/// is enough to lose that.
 #[test]
-fn a_local_model_through_a_seat_stays_on_this_machine() {
+fn a_local_model_through_a_seat_is_named_local() {
     let local = journey_of(&seated("opencode", "model: ollama/llama3.2\n"));
     assert_eq!(
         wire(&local.seats),
@@ -156,7 +155,7 @@ fn a_local_model_through_a_seat_stays_on_this_machine() {
             "seat": {"id": "opencode"},
             "tasks": ["ask"],
             "terms_unknown_for": ["ask"],
-            "stays_local": true}])
+            "local_models": true}])
     );
     let mixed = journey_of(
         "nika: mixed\npermits: {}\nrun:\n  access:\n    via: opencode\n    protocol: acp\ntasks:\n  \
@@ -164,11 +163,29 @@ fn a_local_model_through_a_seat_stays_on_this_machine() {
          agent:\n      model: openai/gpt-5.5\n      prompt: \"fix\"\n",
     );
     assert_eq!(
-        wire(&mixed.seats)[0].get("stays_local"),
+        wire(&mixed.seats)[0].get("local_models"),
         None,
         "{:?}",
         mixed.seats
     );
+}
+
+/// A local model never keeps a seated prompt on this machine: the seat, a third-party
+/// application, receives it and its own tools can carry it, so a secret in it flows to the seat.
+#[test]
+fn a_secret_reaches_the_seat_whatever_its_model_runs_on() {
+    let j = journey_of(concat!(
+        "nika: local\nmodel: ollama/llama3.2\npermits: {}\n",
+        "secrets:\n  tok: { source: env, key: TOK, egress: [{ to: agent }] }\n",
+        "run:\n  access:\n    via: codex\n    protocol: acp\n",
+        "tasks:\n  ask:\n    agent:\n      prompt: \"use ${{ secrets.tok }}\"\n",
+    ));
+    let [secret] = j.secrets_used.as_slice() else {
+        panic!("one secret: {:?}", j.secrets_used);
+    };
+    assert_eq!(secret.flows_to, ["seat codex"]);
+    assert_eq!(j.classification, DataClassification::Regulated);
+    assert_eq!(wire(&j.seats)[0]["local_models"], json!(true));
 }
 
 #[test]

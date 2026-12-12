@@ -33,10 +33,11 @@ pub struct JourneySeat {
     /// covers; empty when no source covers one: the terms are then unknown.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub terms: Vec<SeatTerms>,
-    /// Whether every task it serves names a model that executes on this machine: the task data
-    /// then goes through the seat to a local model and does not leave the machine.
+    /// Whether every task it serves names a model that executes on this machine. The model then
+    /// runs here, but the seat, a third-party application, still receives the task data, and its
+    /// own tools can carry it elsewhere: Nika cannot know that the data stays.
     #[serde(skip_serializing_if = "core::ops::Not::not")]
-    pub stays_local: bool,
+    pub local_models: bool,
 }
 
 /// What a seat's terms say of what one model receives, in Nika's words, with its source and the
@@ -62,7 +63,7 @@ pub struct Seated {
     tasks: Vec<String>,
     terms_unknown_for: Vec<String>,
     terms: Vec<SeatTerms>,
-    stays_local: bool,
+    local_models: bool,
 }
 
 impl Seated {
@@ -86,14 +87,14 @@ impl Seated {
             tasks: Vec::new(),
             terms_unknown_for: Vec::new(),
             terms: Vec::new(),
-            stays_local: true,
+            local_models: true,
         })
     }
 
     /// Note the task `id`, whose action is `action` and whose model endpoint is `endpoint`, on the
     /// declared seat when there is one and the task calls a model (`infer:` or `agent:`). Returns
-    /// where that task's prompt goes through the seat ([`SeatRef::label`]), unless its model
-    /// executes on this machine.
+    /// where that task's prompt goes: the seat ([`SeatRef::label`]), whatever its model, since the
+    /// seat receives the prompt whether the model runs on this machine or not.
     #[must_use]
     pub fn note_on(
         seated: Option<&mut Self>,
@@ -105,7 +106,7 @@ impl Seated {
             seated.filter(|_| matches!(action, RawAction::Infer(_) | RawAction::Agent(_)))?;
         seated.tasks.push(id.to_owned());
         let local = endpoint.is_some_and(|ep| ep.locus == EndpointLocus::Local);
-        seated.stays_local &= local;
+        seated.local_models &= local;
         let free_terms = seated.seat.and_then(|seat| seat.free_model_terms);
         match endpoint
             .zip(free_terms)
@@ -123,7 +124,7 @@ impl Seated {
             }
             None => seated.terms_unknown_for.push(id.to_owned()),
         }
-        (!local).then(|| seated.reference().label())
+        Some(seated.reference().label())
     }
 
     /// The endpoint `ep` as the journey records it: on the declared seat when there is one,
@@ -150,7 +151,7 @@ impl Seated {
             tasks: self.tasks,
             terms_unknown_for: self.terms_unknown_for,
             terms: self.terms,
-            stays_local: self.stays_local,
+            local_models: self.local_models,
         }]
     }
 

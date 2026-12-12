@@ -9,9 +9,9 @@
   its model page lists as possibly used to improve the model (read
   2026-12-12) print that sentence with its source, in the JOURNEY rung and
   before a run's first prompt. A secret in a seated prompt flows to the
-  seat, and a seat whose every task names a local model says the data
-  stays on this machine. `check --json` gains `data_journey.seats` and a
-  `seat` (`{"id": …}`, its id null for a seat chosen at launch) on each
-  seated model endpoint, both absent when no seat is declared.
-  `nika_types::access::HarnessRuntime` gains `free_model_terms`, a new
-  `SeatModelTerms`.
+  seat, whatever its model, and a seat whose every task names a local
+  model says that model runs on this machine. `check --json` gains
+  `data_journey.seats` and a `seat` (`{"id": …}`, its id null for a seat
+  chosen at launch) on each seated model endpoint, both absent when no
+  seat is declared. `nika_types::access::HarnessRuntime` gains
+  `free_model_terms`, a new `SeatModelTerms`.

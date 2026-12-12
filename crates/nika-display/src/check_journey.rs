@@ -421,7 +421,7 @@ fn seat_rows(j: &nika_check::DataJourney) -> Vec<(String, bool)> {
             (false, true) => "its terms: below",
             (false, false) => "its terms: unknown, except the models below",
         };
-        let path = if seat.stays_local {
+        let path = if seat.local_models {
             "task data goes through the seat to a local model"
         } else {
             "task data leaves this machine through the seat"

@@ -1134,9 +1134,10 @@ fn a_secret_in_a_seated_prompt_is_a_flow_to_the_seat() {
     );
 }
 
-/// A seat whose every task runs a local model does not say the data leaves this machine.
+/// A seat whose every task names a local model says the model runs here, never that the data
+/// stays: the seat itself still receives it.
 #[test]
-fn a_local_model_through_a_seat_stays_on_this_machine() {
+fn a_local_model_through_a_seat_is_named_local() {
     let out = console(&seated("opencode", "model: ollama/llama3.2\n"));
     assert_eq!(
         rung(&out, "JOURNEY"),

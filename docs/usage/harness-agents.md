@@ -1359,7 +1359,8 @@ MCP server. So Nika looks for no sign-in on this seat: an installed
   the model), the JOURNEY rung and `nika run`, before the first prompt,
   print that sentence with its source. For any other model the seat's terms
   read unknown. When every task on the seat names a local model, the row
-  says the data goes through the seat to a local model. A seat that only
+  says the data goes through the seat to a local model: the seat still
+  receives it, so a secret in its prompt still flows to the seat. A seat that only
   `--access` names, on a file that declares no access, is not in the file,
   and the JOURNEY line does not name it yet.
 - `--access harness` and a plan that names no seat skip it. When OpenCode is

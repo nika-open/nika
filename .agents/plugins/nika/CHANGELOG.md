@@ -181,6 +181,16 @@ JPEGs, prompts that asked for a PNG included. The recipe's
 it reads as input. A fifth image delivered to a save fails `NIKA-AGENT-007`
 on every seat.
 
+The plain verdict and the effect card now read the seat a file declares,
+from a binary whose `nika check --json` names it in `data_journey.seats`.
+The verdict says which seat the task data goes through, or that a launch
+chooses it, quotes the seat's dated terms for a model it lists and says
+the rest are unknown, and names a seated model as going through its seat,
+never as in the cloud with its API's terms. The card counts a seat among
+what leaves the machine, a seat whose model runs on this machine
+included, so a seated job asks for a review. The routing reference
+documents both fields. A report from an older binary reads as before.
+
 ## 0.127.0 — 2026-12-09
 
 Lockstep on the engine wave.

@@ -409,9 +409,10 @@ fn reaches_hosts(to: &str) -> bool {
         )
 }
 
-/// One row per seat the file declares: task data leaves the machine through it, under its own
-/// terms, which are unknown unless a dated source states them for a model a task names; then
-/// one row per model such a source covers.
+/// One row per seat the file declares: task data goes through it, under its own terms, which are
+/// unknown unless a dated source states them for a model a task names. The row says the data
+/// leaves this machine, unless every task names a local model; the seat receives it either way.
+/// Then one row per model such a source covers.
 fn seat_rows(j: &nika_check::DataJourney) -> Vec<(String, bool)> {
     let mut rows = Vec::new();
     for seat in &j.seats {

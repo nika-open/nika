@@ -320,18 +320,23 @@ pub fn resolve_refusal_at(model: &str, effective_endpoint: Option<&str>) -> Opti
             let guess = nika_types::suggest::did_you_mean(provider, CANONICAL_IDS)
                 .map(|p| format!(" — did you mean `{p}`?"))
                 .unwrap_or_default();
+            // Spec claim: the prefix is not a known vendor at all, and the
+            // catalog lists it nowhere. Engine-local: the vendor is cataloged
+            // but this binary cannot drive it (azure), listed under CATALOG ONLY.
+            let cataloged = nika_catalog::find_provider(provider).is_some();
+            let where_listed = if cataloged {
+                "this one under CATALOG ONLY); a cataloged vendor is not a runnable one"
+            } else {
+                "and lists this one nowhere)"
+            };
             let why = format!(
                 "provider `{provider}` does not resolve in THIS binary \
                  ({} — `nika catalog` names them under LOCAL and \
-                 CLOUD, this one under CATALOG ONLY); a cataloged vendor \
-                 is not a runnable one{guess}",
+                 CLOUD, {where_listed}{guess}",
                 wired_facet_of_this_build()
             );
             let mut refusal = ResolveRefusal::new(why);
-            // Spec claim: the prefix is not a known vendor at all.
-            // Engine-local: the vendor is cataloged but this binary
-            // cannot drive it (azure).
-            if nika_catalog::find_provider(provider).is_none() {
+            if !cataloged {
                 refusal = refusal.with_code(PREFIX_REFUSAL_CODE);
             }
             Some(refusal)
@@ -370,6 +375,11 @@ pub fn resolve_refusal_over(
 /// A configured API endpoint cannot justify a model on a selected harness or
 /// other non-direct path. Without a plan this remains a configuration-only
 /// judgment, as [`resolve_refusal_over`]; execution must judge its actual plan.
+///
+/// On a seat whose served id is a namespace of models of its own, a model named
+/// under that id (`opencode/big-pickle` on `opencode`) is the seat's: its session
+/// accepts or refuses the name, as it does any model it does not list, so it is
+/// not refused here. It carries no price: a seat's lane is billed by its seat.
 #[must_use]
 pub fn resolve_refusal_for_plan(
     model: &str,
@@ -386,9 +396,38 @@ pub fn resolve_refusal_for_plan(
     });
     if direct {
         resolve_refusal_over(model, probes)
+    } else if seat_names(model, probes, plan) {
+        None
     } else {
         resolve_refusal(model)
     }
+}
+
+/// Whether the seat `plan` runs `model` on serves `model`'s provider prefix as a namespace of
+/// models of its own: its static row says its served id is one
+/// ([`nika_types::access::HarnessRuntime::served_id_is_model_namespace`]), and its probe serves
+/// that prefix.
+fn seat_names(
+    model: &str,
+    probes: &[crate::probe::ProviderProbe],
+    plan: Option<&crate::ExecutionAccessPlan>,
+) -> bool {
+    use nika_types::access::{AccessClass, HarnessRuntime};
+
+    let (Some((prefix, _)), Some(plan)) = (model.split_once('/'), plan) else {
+        return false;
+    };
+    let seat = plan.seat_for(model).or_else(|| {
+        plan.lane(model)
+            .filter(|lane| lane.plan.chosen == AccessClass::Harness)
+            .map(|lane| lane.plan.access.as_str())
+    });
+    let Some(seat) = seat else {
+        return false;
+    };
+    HarnessRuntime::lookup(seat).is_some_and(|row| row.served_id_is_model_namespace)
+        && (probes.iter())
+            .any(|probe| probe.id == seat && probe.serves.iter().any(|id| id == prefix))
 }
 
 fn custom_compat_endpoint(provider: &str, effective: Option<&str>) -> bool {
@@ -748,6 +787,93 @@ pub fn seed() -> Vec<Profile> {
 
 #[cfg(test)]
 mod tests {
+    /// A plan whose pin seats every model on `seat`, and the seat's probe serving `serves`.
+    fn seated(
+        seat: &str,
+        serves: &[&str],
+    ) -> (crate::ExecutionAccessPlan, crate::probe::ProviderProbe) {
+        let plan = crate::ExecutionAccessPlan::new(
+            std::collections::BTreeMap::new(),
+            Some(seat.into()),
+            Some(seat.into()),
+            None,
+        );
+        let serves = serves.iter().map(|id| (*id).to_owned()).collect();
+        let probe = crate::probe::harness_access_probe(seat, serves, true, true, true);
+        (plan, probe)
+    }
+
+    /// A seat whose served id is a namespace of models of its own takes a model named under
+    /// it: its session accepts or refuses the name. Its served id elsewhere, and another
+    /// prefix on it, stay refused.
+    #[test]
+    fn a_seat_takes_a_model_named_under_its_own_served_id() {
+        for (seat, model) in [
+            ("opencode", "opencode/big-pickle"),
+            ("copilot", "github/gpt-5"),
+            ("qwen-code", "qwen/qwen3-coder"),
+        ] {
+            let serves = [model.split_once('/').map_or("", |(prefix, _)| prefix)];
+            let (plan, probe) = seated(seat, &serves);
+            assert_eq!(
+                resolve_refusal_for_plan(model, std::slice::from_ref(&probe), Some(&plan)),
+                None,
+                "{model} on {seat}"
+            );
+            assert!(
+                resolve_refusal_for_plan(model, std::slice::from_ref(&probe), None).is_some(),
+                "{model} with no seat stays refused"
+            );
+        }
+        let (codex, probe) = seated("codex", &["openai"]);
+        assert!(
+            resolve_refusal_for_plan("opencode/big-pickle", &[probe], Some(&codex)).is_some(),
+            "another seat's namespace stays refused"
+        );
+    }
+
+    /// The Antigravity seat's served id names the seat and no model (docs/usage/harness-agents.md
+    /// · The Antigravity seat: "`antigravity` is a seat, not a model provider, and `nika check`
+    /// refuses a model named `antigravity/<id>`"): its models keep `gemini/<id>`.
+    #[test]
+    fn the_antigravity_seat_still_refuses_a_model_named_after_it() {
+        let (plan, probe) = seated("antigravity", &["antigravity"]);
+        assert!(
+            resolve_refusal_for_plan("antigravity/gemini-4-neon", &[probe], Some(&plan)).is_some()
+        );
+        let antigravity = nika_types::access::HarnessRuntime::lookup("antigravity").expect("a row");
+        assert!(!antigravity.served_id_is_model_namespace);
+        for row in nika_types::access::HarnessRuntime::ALL {
+            assert_eq!(
+                row.served_id_is_model_namespace,
+                row.id != "antigravity",
+                "{}: only antigravity's served id names no model",
+                row.id
+            );
+        }
+    }
+
+    /// A provider the catalog lists nowhere is not said to be listed under CATALOG ONLY; a
+    /// cataloged vendor this binary cannot drive still is.
+    #[test]
+    fn a_refusal_says_where_the_catalog_lists_the_provider() {
+        let unknown = resolve_refusal("opencode/big-pickle").expect("refused");
+        assert!(
+            unknown.why.contains("lists this one nowhere"),
+            "{}",
+            unknown.why
+        );
+        assert!(!unknown.why.contains("CATALOG ONLY"), "{}", unknown.why);
+        assert_eq!(unknown.code, Some(PREFIX_REFUSAL_CODE));
+        let cataloged = resolve_refusal("azure/gpt-4o").expect("refused");
+        assert!(
+            cataloged.why.contains("this one under CATALOG ONLY"),
+            "{}",
+            cataloged.why
+        );
+        assert_eq!(cataloged.code, None);
+    }
+
     #[test]
     fn selected_harness_cannot_borrow_an_unused_api_endpoint() {
         use crate::ExecutionAccessPlan;

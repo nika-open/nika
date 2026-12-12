@@ -401,6 +401,277 @@ pub fn nika_check_analyzer::gates::parse_gate(src: &str) -> core::option::Option
 pub fn nika_check_analyzer::gates::reads_inputs_only(task: &nika_schema::raw::task::RawTask) -> bool
 pub mod nika_check_analyzer::hint_catalog
 pub fn nika_check_analyzer::hint_catalog::hint_help(token: &str) -> core::option::Option<&'static str>
+pub mod nika_check_analyzer::journey_seat
+#[non_exhaustive] pub struct nika_check_analyzer::journey_seat::JourneySeat
+pub nika_check_analyzer::journey_seat::JourneySeat::local_models: bool
+pub nika_check_analyzer::journey_seat::JourneySeat::seat: nika_check_analyzer::journey_types::SeatRef
+pub nika_check_analyzer::journey_seat::JourneySeat::tasks: alloc::vec::Vec<alloc::string::String>
+pub nika_check_analyzer::journey_seat::JourneySeat::terms: alloc::vec::Vec<nika_check_analyzer::journey_seat::SeatTerms>
+pub nika_check_analyzer::journey_seat::JourneySeat::terms_unknown_for: alloc::vec::Vec<alloc::string::String>
+impl core::clone::Clone for nika_check_analyzer::journey_seat::JourneySeat
+pub fn nika_check_analyzer::journey_seat::JourneySeat::clone(&self) -> nika_check_analyzer::journey_seat::JourneySeat
+impl core::cmp::Eq for nika_check_analyzer::journey_seat::JourneySeat
+impl core::cmp::PartialEq for nika_check_analyzer::journey_seat::JourneySeat
+pub fn nika_check_analyzer::journey_seat::JourneySeat::eq(&self, other: &nika_check_analyzer::journey_seat::JourneySeat) -> bool
+impl core::fmt::Debug for nika_check_analyzer::journey_seat::JourneySeat
+pub fn nika_check_analyzer::journey_seat::JourneySeat::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_check_analyzer::journey_seat::JourneySeat
+impl serde_core::ser::Serialize for nika_check_analyzer::journey_seat::JourneySeat
+pub fn nika_check_analyzer::journey_seat::JourneySeat::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<D> owo_colors::OwoColorize for nika_check_analyzer::journey_seat::JourneySeat
+impl<Q, K> equivalent::Equivalent<K> for nika_check_analyzer::journey_seat::JourneySeat where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check_analyzer::journey_seat::JourneySeat::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_check_analyzer::journey_seat::JourneySeat where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check_analyzer::journey_seat::JourneySeat::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_check_analyzer::journey_seat::JourneySeat where U: core::convert::From<T>
+pub fn nika_check_analyzer::journey_seat::JourneySeat::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_check_analyzer::journey_seat::JourneySeat where U: core::convert::Into<T>
+pub type nika_check_analyzer::journey_seat::JourneySeat::Error = core::convert::Infallible
+pub fn nika_check_analyzer::journey_seat::JourneySeat::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_check_analyzer::journey_seat::JourneySeat where U: core::convert::TryFrom<T>
+pub type nika_check_analyzer::journey_seat::JourneySeat::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_check_analyzer::journey_seat::JourneySeat::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_check_analyzer::journey_seat::JourneySeat where T: core::clone::Clone
+pub type nika_check_analyzer::journey_seat::JourneySeat::Owned = T
+pub fn nika_check_analyzer::journey_seat::JourneySeat::clone_into(&self, target: &mut T)
+pub fn nika_check_analyzer::journey_seat::JourneySeat::to_owned(&self) -> T
+impl<T> core::any::Any for nika_check_analyzer::journey_seat::JourneySeat where T: 'static + ?core::marker::Sized
+pub fn nika_check_analyzer::journey_seat::JourneySeat::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_check_analyzer::journey_seat::JourneySeat where T: ?core::marker::Sized
+pub fn nika_check_analyzer::journey_seat::JourneySeat::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_check_analyzer::journey_seat::JourneySeat where T: ?core::marker::Sized
+pub fn nika_check_analyzer::journey_seat::JourneySeat::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_check_analyzer::journey_seat::JourneySeat where T: core::clone::Clone
+pub unsafe fn nika_check_analyzer::journey_seat::JourneySeat::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_check_analyzer::journey_seat::JourneySeat
+pub fn nika_check_analyzer::journey_seat::JourneySeat::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_check_analyzer::journey_seat::JourneySeat where T: core::clone::Clone
+pub fn nika_check_analyzer::journey_seat::JourneySeat::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_check_analyzer::journey_seat::JourneySeat where T: 'static
+pub fn nika_check_analyzer::journey_seat::JourneySeat::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_check_analyzer::journey_seat::SeatTerms
+pub nika_check_analyzer::journey_seat::SeatTerms::model: alloc::string::String
+pub nika_check_analyzer::journey_seat::SeatTerms::read_on: alloc::string::String
+pub nika_check_analyzer::journey_seat::SeatTerms::says: alloc::string::String
+pub nika_check_analyzer::journey_seat::SeatTerms::source: alloc::string::String
+impl core::clone::Clone for nika_check_analyzer::journey_seat::SeatTerms
+pub fn nika_check_analyzer::journey_seat::SeatTerms::clone(&self) -> nika_check_analyzer::journey_seat::SeatTerms
+impl core::cmp::Eq for nika_check_analyzer::journey_seat::SeatTerms
+impl core::cmp::PartialEq for nika_check_analyzer::journey_seat::SeatTerms
+pub fn nika_check_analyzer::journey_seat::SeatTerms::eq(&self, other: &nika_check_analyzer::journey_seat::SeatTerms) -> bool
+impl core::fmt::Debug for nika_check_analyzer::journey_seat::SeatTerms
+pub fn nika_check_analyzer::journey_seat::SeatTerms::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_check_analyzer::journey_seat::SeatTerms
+impl serde_core::ser::Serialize for nika_check_analyzer::journey_seat::SeatTerms
+pub fn nika_check_analyzer::journey_seat::SeatTerms::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<D> owo_colors::OwoColorize for nika_check_analyzer::journey_seat::SeatTerms
+impl<Q, K> equivalent::Equivalent<K> for nika_check_analyzer::journey_seat::SeatTerms where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check_analyzer::journey_seat::SeatTerms::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_check_analyzer::journey_seat::SeatTerms where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check_analyzer::journey_seat::SeatTerms::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_check_analyzer::journey_seat::SeatTerms where U: core::convert::From<T>
+pub fn nika_check_analyzer::journey_seat::SeatTerms::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_check_analyzer::journey_seat::SeatTerms where U: core::convert::Into<T>
+pub type nika_check_analyzer::journey_seat::SeatTerms::Error = core::convert::Infallible
+pub fn nika_check_analyzer::journey_seat::SeatTerms::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_check_analyzer::journey_seat::SeatTerms where U: core::convert::TryFrom<T>
+pub type nika_check_analyzer::journey_seat::SeatTerms::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_check_analyzer::journey_seat::SeatTerms::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_check_analyzer::journey_seat::SeatTerms where T: core::clone::Clone
+pub type nika_check_analyzer::journey_seat::SeatTerms::Owned = T
+pub fn nika_check_analyzer::journey_seat::SeatTerms::clone_into(&self, target: &mut T)
+pub fn nika_check_analyzer::journey_seat::SeatTerms::to_owned(&self) -> T
+impl<T> core::any::Any for nika_check_analyzer::journey_seat::SeatTerms where T: 'static + ?core::marker::Sized
+pub fn nika_check_analyzer::journey_seat::SeatTerms::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_check_analyzer::journey_seat::SeatTerms where T: ?core::marker::Sized
+pub fn nika_check_analyzer::journey_seat::SeatTerms::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_check_analyzer::journey_seat::SeatTerms where T: ?core::marker::Sized
+pub fn nika_check_analyzer::journey_seat::SeatTerms::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_check_analyzer::journey_seat::SeatTerms where T: core::clone::Clone
+pub unsafe fn nika_check_analyzer::journey_seat::SeatTerms::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_check_analyzer::journey_seat::SeatTerms
+pub fn nika_check_analyzer::journey_seat::SeatTerms::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_check_analyzer::journey_seat::SeatTerms where T: core::clone::Clone
+pub fn nika_check_analyzer::journey_seat::SeatTerms::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_check_analyzer::journey_seat::SeatTerms where T: 'static
+pub fn nika_check_analyzer::journey_seat::SeatTerms::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub struct nika_check_analyzer::journey_seat::Seated
+impl nika_check_analyzer::journey_seat::Seated
+pub fn nika_check_analyzer::journey_seat::Seated::declared(wf: &nika_schema::raw::workflow::RawWorkflow) -> core::option::Option<Self>
+pub fn nika_check_analyzer::journey_seat::Seated::finish(self) -> alloc::vec::Vec<nika_check_analyzer::journey_seat::JourneySeat>
+pub fn nika_check_analyzer::journey_seat::Seated::note_on(seated: core::option::Option<&mut Self>, id: &str, action: &nika_schema::raw::action::RawAction, endpoint: core::option::Option<&nika_check_analyzer::journey_types::ModelEndpoint>) -> core::option::Option<alloc::string::String>
+pub fn nika_check_analyzer::journey_seat::Seated::place(seated: core::option::Option<&Self>, ep: nika_check_analyzer::journey_types::ModelEndpoint) -> nika_check_analyzer::journey_types::ModelEndpoint
+impl core::fmt::Debug for nika_check_analyzer::journey_seat::Seated
+pub fn nika_check_analyzer::journey_seat::Seated::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_check_analyzer::journey_seat::Seated
+impl<T, U> core::convert::Into<U> for nika_check_analyzer::journey_seat::Seated where U: core::convert::From<T>
+pub fn nika_check_analyzer::journey_seat::Seated::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_check_analyzer::journey_seat::Seated where U: core::convert::Into<T>
+pub type nika_check_analyzer::journey_seat::Seated::Error = core::convert::Infallible
+pub fn nika_check_analyzer::journey_seat::Seated::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_check_analyzer::journey_seat::Seated where U: core::convert::TryFrom<T>
+pub type nika_check_analyzer::journey_seat::Seated::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_check_analyzer::journey_seat::Seated::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_check_analyzer::journey_seat::Seated where T: 'static + ?core::marker::Sized
+pub fn nika_check_analyzer::journey_seat::Seated::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_check_analyzer::journey_seat::Seated where T: ?core::marker::Sized
+pub fn nika_check_analyzer::journey_seat::Seated::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_check_analyzer::journey_seat::Seated where T: ?core::marker::Sized
+pub fn nika_check_analyzer::journey_seat::Seated::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_check_analyzer::journey_seat::Seated
+pub fn nika_check_analyzer::journey_seat::Seated::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_check_analyzer::journey_seat::Seated where T: 'static
+pub fn nika_check_analyzer::journey_seat::Seated::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub mod nika_check_analyzer::journey_types
+#[non_exhaustive] pub enum nika_check_analyzer::journey_types::EndpointLocus
+pub nika_check_analyzer::journey_types::EndpointLocus::Cloud
+pub nika_check_analyzer::journey_types::EndpointLocus::Local
+pub nika_check_analyzer::journey_types::EndpointLocus::Unknown
+impl core::clone::Clone for nika_check_analyzer::journey_types::EndpointLocus
+pub fn nika_check_analyzer::journey_types::EndpointLocus::clone(&self) -> nika_check_analyzer::journey_types::EndpointLocus
+impl core::cmp::Eq for nika_check_analyzer::journey_types::EndpointLocus
+impl core::cmp::PartialEq for nika_check_analyzer::journey_types::EndpointLocus
+pub fn nika_check_analyzer::journey_types::EndpointLocus::eq(&self, other: &nika_check_analyzer::journey_types::EndpointLocus) -> bool
+impl core::default::Default for nika_check_analyzer::journey_types::EndpointLocus
+pub fn nika_check_analyzer::journey_types::EndpointLocus::default() -> nika_check_analyzer::journey_types::EndpointLocus
+impl core::fmt::Debug for nika_check_analyzer::journey_types::EndpointLocus
+pub fn nika_check_analyzer::journey_types::EndpointLocus::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_check_analyzer::journey_types::EndpointLocus
+impl core::marker::StructuralPartialEq for nika_check_analyzer::journey_types::EndpointLocus
+impl serde_core::ser::Serialize for nika_check_analyzer::journey_types::EndpointLocus
+pub fn nika_check_analyzer::journey_types::EndpointLocus::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<D> owo_colors::OwoColorize for nika_check_analyzer::journey_types::EndpointLocus
+impl<Q, K> equivalent::Equivalent<K> for nika_check_analyzer::journey_types::EndpointLocus where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check_analyzer::journey_types::EndpointLocus::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_check_analyzer::journey_types::EndpointLocus where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check_analyzer::journey_types::EndpointLocus::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_check_analyzer::journey_types::EndpointLocus where U: core::convert::From<T>
+pub fn nika_check_analyzer::journey_types::EndpointLocus::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_check_analyzer::journey_types::EndpointLocus where U: core::convert::Into<T>
+pub type nika_check_analyzer::journey_types::EndpointLocus::Error = core::convert::Infallible
+pub fn nika_check_analyzer::journey_types::EndpointLocus::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_check_analyzer::journey_types::EndpointLocus where U: core::convert::TryFrom<T>
+pub type nika_check_analyzer::journey_types::EndpointLocus::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_check_analyzer::journey_types::EndpointLocus::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_check_analyzer::journey_types::EndpointLocus where T: core::clone::Clone
+pub type nika_check_analyzer::journey_types::EndpointLocus::Owned = T
+pub fn nika_check_analyzer::journey_types::EndpointLocus::clone_into(&self, target: &mut T)
+pub fn nika_check_analyzer::journey_types::EndpointLocus::to_owned(&self) -> T
+impl<T> core::any::Any for nika_check_analyzer::journey_types::EndpointLocus where T: 'static + ?core::marker::Sized
+pub fn nika_check_analyzer::journey_types::EndpointLocus::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_check_analyzer::journey_types::EndpointLocus where T: ?core::marker::Sized
+pub fn nika_check_analyzer::journey_types::EndpointLocus::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_check_analyzer::journey_types::EndpointLocus where T: ?core::marker::Sized
+pub fn nika_check_analyzer::journey_types::EndpointLocus::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_check_analyzer::journey_types::EndpointLocus where T: core::clone::Clone
+pub unsafe fn nika_check_analyzer::journey_types::EndpointLocus::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_check_analyzer::journey_types::EndpointLocus
+pub fn nika_check_analyzer::journey_types::EndpointLocus::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_check_analyzer::journey_types::EndpointLocus where T: core::clone::Clone
+pub fn nika_check_analyzer::journey_types::EndpointLocus::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_check_analyzer::journey_types::EndpointLocus where T: 'static
+pub fn nika_check_analyzer::journey_types::EndpointLocus::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> outref::AsOut<T> for nika_check_analyzer::journey_types::EndpointLocus where T: core::marker::Copy
+pub fn nika_check_analyzer::journey_types::EndpointLocus::as_out(&mut self) -> outref::Out<'_, T>
+#[non_exhaustive] pub struct nika_check_analyzer::journey_types::ModelEndpoint
+pub nika_check_analyzer::journey_types::ModelEndpoint::locus: nika_check_analyzer::journey_types::EndpointLocus
+pub nika_check_analyzer::journey_types::ModelEndpoint::model: alloc::string::String
+pub nika_check_analyzer::journey_types::ModelEndpoint::priced: bool
+pub nika_check_analyzer::journey_types::ModelEndpoint::provider: alloc::string::String
+pub nika_check_analyzer::journey_types::ModelEndpoint::recognized: bool
+pub nika_check_analyzer::journey_types::ModelEndpoint::retention: core::option::Option<alloc::string::String>
+pub nika_check_analyzer::journey_types::ModelEndpoint::seat: core::option::Option<nika_check_analyzer::journey_types::SeatRef>
+pub nika_check_analyzer::journey_types::ModelEndpoint::task: alloc::string::String
+pub nika_check_analyzer::journey_types::ModelEndpoint::trains: core::option::Option<alloc::string::String>
+impl nika_check_analyzer::journey_types::ModelEndpoint
+pub fn nika_check_analyzer::journey_types::ModelEndpoint::resolved(task: alloc::string::String, model: alloc::string::String) -> Self
+impl core::clone::Clone for nika_check_analyzer::journey_types::ModelEndpoint
+pub fn nika_check_analyzer::journey_types::ModelEndpoint::clone(&self) -> nika_check_analyzer::journey_types::ModelEndpoint
+impl core::cmp::Eq for nika_check_analyzer::journey_types::ModelEndpoint
+impl core::cmp::PartialEq for nika_check_analyzer::journey_types::ModelEndpoint
+pub fn nika_check_analyzer::journey_types::ModelEndpoint::eq(&self, other: &nika_check_analyzer::journey_types::ModelEndpoint) -> bool
+impl core::fmt::Debug for nika_check_analyzer::journey_types::ModelEndpoint
+pub fn nika_check_analyzer::journey_types::ModelEndpoint::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_check_analyzer::journey_types::ModelEndpoint
+impl serde_core::ser::Serialize for nika_check_analyzer::journey_types::ModelEndpoint
+pub fn nika_check_analyzer::journey_types::ModelEndpoint::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<D> owo_colors::OwoColorize for nika_check_analyzer::journey_types::ModelEndpoint
+impl<Q, K> equivalent::Equivalent<K> for nika_check_analyzer::journey_types::ModelEndpoint where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check_analyzer::journey_types::ModelEndpoint::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_check_analyzer::journey_types::ModelEndpoint where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check_analyzer::journey_types::ModelEndpoint::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_check_analyzer::journey_types::ModelEndpoint where U: core::convert::From<T>
+pub fn nika_check_analyzer::journey_types::ModelEndpoint::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_check_analyzer::journey_types::ModelEndpoint where U: core::convert::Into<T>
+pub type nika_check_analyzer::journey_types::ModelEndpoint::Error = core::convert::Infallible
+pub fn nika_check_analyzer::journey_types::ModelEndpoint::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_check_analyzer::journey_types::ModelEndpoint where U: core::convert::TryFrom<T>
+pub type nika_check_analyzer::journey_types::ModelEndpoint::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_check_analyzer::journey_types::ModelEndpoint::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_check_analyzer::journey_types::ModelEndpoint where T: core::clone::Clone
+pub type nika_check_analyzer::journey_types::ModelEndpoint::Owned = T
+pub fn nika_check_analyzer::journey_types::ModelEndpoint::clone_into(&self, target: &mut T)
+pub fn nika_check_analyzer::journey_types::ModelEndpoint::to_owned(&self) -> T
+impl<T> core::any::Any for nika_check_analyzer::journey_types::ModelEndpoint where T: 'static + ?core::marker::Sized
+pub fn nika_check_analyzer::journey_types::ModelEndpoint::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_check_analyzer::journey_types::ModelEndpoint where T: ?core::marker::Sized
+pub fn nika_check_analyzer::journey_types::ModelEndpoint::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_check_analyzer::journey_types::ModelEndpoint where T: ?core::marker::Sized
+pub fn nika_check_analyzer::journey_types::ModelEndpoint::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_check_analyzer::journey_types::ModelEndpoint where T: core::clone::Clone
+pub unsafe fn nika_check_analyzer::journey_types::ModelEndpoint::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_check_analyzer::journey_types::ModelEndpoint
+pub fn nika_check_analyzer::journey_types::ModelEndpoint::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_check_analyzer::journey_types::ModelEndpoint where T: core::clone::Clone
+pub fn nika_check_analyzer::journey_types::ModelEndpoint::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_check_analyzer::journey_types::ModelEndpoint where T: 'static
+pub fn nika_check_analyzer::journey_types::ModelEndpoint::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_check_analyzer::journey_types::SeatRef
+pub nika_check_analyzer::journey_types::SeatRef::id: core::option::Option<alloc::string::String>
+impl nika_check_analyzer::journey_types::SeatRef
+pub fn nika_check_analyzer::journey_types::SeatRef::label(&self) -> alloc::string::String
+pub const fn nika_check_analyzer::journey_types::SeatRef::new(id: core::option::Option<alloc::string::String>) -> Self
+impl core::clone::Clone for nika_check_analyzer::journey_types::SeatRef
+pub fn nika_check_analyzer::journey_types::SeatRef::clone(&self) -> nika_check_analyzer::journey_types::SeatRef
+impl core::cmp::Eq for nika_check_analyzer::journey_types::SeatRef
+impl core::cmp::PartialEq for nika_check_analyzer::journey_types::SeatRef
+pub fn nika_check_analyzer::journey_types::SeatRef::eq(&self, other: &nika_check_analyzer::journey_types::SeatRef) -> bool
+impl core::fmt::Debug for nika_check_analyzer::journey_types::SeatRef
+pub fn nika_check_analyzer::journey_types::SeatRef::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_check_analyzer::journey_types::SeatRef
+impl serde_core::ser::Serialize for nika_check_analyzer::journey_types::SeatRef
+pub fn nika_check_analyzer::journey_types::SeatRef::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<D> owo_colors::OwoColorize for nika_check_analyzer::journey_types::SeatRef
+impl<Q, K> equivalent::Equivalent<K> for nika_check_analyzer::journey_types::SeatRef where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check_analyzer::journey_types::SeatRef::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_check_analyzer::journey_types::SeatRef where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check_analyzer::journey_types::SeatRef::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_check_analyzer::journey_types::SeatRef where U: core::convert::From<T>
+pub fn nika_check_analyzer::journey_types::SeatRef::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_check_analyzer::journey_types::SeatRef where U: core::convert::Into<T>
+pub type nika_check_analyzer::journey_types::SeatRef::Error = core::convert::Infallible
+pub fn nika_check_analyzer::journey_types::SeatRef::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_check_analyzer::journey_types::SeatRef where U: core::convert::TryFrom<T>
+pub type nika_check_analyzer::journey_types::SeatRef::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_check_analyzer::journey_types::SeatRef::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_check_analyzer::journey_types::SeatRef where T: core::clone::Clone
+pub type nika_check_analyzer::journey_types::SeatRef::Owned = T
+pub fn nika_check_analyzer::journey_types::SeatRef::clone_into(&self, target: &mut T)
+pub fn nika_check_analyzer::journey_types::SeatRef::to_owned(&self) -> T
+impl<T> core::any::Any for nika_check_analyzer::journey_types::SeatRef where T: 'static + ?core::marker::Sized
+pub fn nika_check_analyzer::journey_types::SeatRef::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_check_analyzer::journey_types::SeatRef where T: ?core::marker::Sized
+pub fn nika_check_analyzer::journey_types::SeatRef::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_check_analyzer::journey_types::SeatRef where T: ?core::marker::Sized
+pub fn nika_check_analyzer::journey_types::SeatRef::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_check_analyzer::journey_types::SeatRef where T: core::clone::Clone
+pub unsafe fn nika_check_analyzer::journey_types::SeatRef::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_check_analyzer::journey_types::SeatRef
+pub fn nika_check_analyzer::journey_types::SeatRef::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_check_analyzer::journey_types::SeatRef where T: core::clone::Clone
+pub fn nika_check_analyzer::journey_types::SeatRef::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_check_analyzer::journey_types::SeatRef where T: 'static
+pub fn nika_check_analyzer::journey_types::SeatRef::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub mod nika_check_analyzer::model_scope
 pub fn nika_check_analyzer::model_scope::scan(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
 pub mod nika_check_analyzer::native_first

@@ -346,18 +346,10 @@ async fn compile_inner<P: ProviderInferDyn>(
     let Input::Create(intent) = &request.input else {
         return revise(request, cognition, rehearsals).await;
     };
-    if matches!(intent.trim(), "hello" | "01-hello")
-        || nika_pack::template_names()
-            .iter()
-            .any(|name| name == intent.trim())
-    {
-        return super::compile(request);
-    }
-    if request.authoring.is_none() && cognition.seat.is_none() {
-        return super::compile(request);
-    }
     let mut out = super::initial();
-    let mut assembly_request = request.clone();
+    // A complete replacement request is read before any door is chosen, by the answer law of the
+    // core's own door (`literal_answer`, a string that is not blank): the door is the one of the
+    // words this compile reads, never of the words it replaced.
     let clarification = if let Some(raw) = request.answers.get("intent.clarification") {
         match super::literal_answer(Some(raw), "intent.clarification", &mut out) {
             Some(serde_json::Value::String(text)) if !text.trim().is_empty() => Some(text),
@@ -374,11 +366,22 @@ async fn compile_inner<P: ProviderInferDyn>(
     } else {
         None
     };
-    assembly_request.answers.remove("intent.clarification");
     // The question explicitly asks for a complete replacement, never an implicit edit.
     // Apostrophes fold once here so reading, anchoring and the proposal see one text.
     let effective_intent =
         lexicon::fold_apostrophes(&clarification.unwrap_or_else(|| intent.clone()));
+    // An exact skeleton the words name keeps its zero-call path, and a request with no seat is
+    // the core's: both hand the raw request to the core, which reads the replacement by the same
+    // law, so a skeleton the replaced words named never shadows a free replacement.
+    let skeleton = matches!(effective_intent.trim(), "hello" | "01-hello")
+        || nika_pack::template_names()
+            .iter()
+            .any(|name| name == effective_intent.trim());
+    if skeleton || (request.authoring.is_none() && cognition.seat.is_none()) {
+        return super::compile(request);
+    }
+    let mut assembly_request = request.clone();
+    assembly_request.answers.remove("intent.clarification");
     Box::pin(resolve_create(
         &effective_intent,
         request,

@@ -274,12 +274,12 @@ fn run_with_capture(
         Ok(request) => request,
         Err(failure) => return failure,
     };
-    let named = matches!(
-        args.intent.as_deref().map(str::trim),
-        Some("hello" | "01-hello")
-    ) || nika_pack::template_names()
-        .iter()
-        .any(|name| Some(name.as_str()) == args.intent.as_deref().map(str::trim));
+    // The words the compiler reads: a creation's replacement request, with or without a seat.
+    let intent = effective_intent(args, &request);
+    let named = matches!(intent.trim(), "hello" | "01-hello")
+        || nika_pack::template_names()
+            .iter()
+            .any(|name| name == intent.trim());
     let cognition = (args.authoring_model.is_some() || args.decision_model.is_some()) && !named;
     let Setup {
         config: authoring_config,
@@ -291,14 +291,14 @@ fn run_with_capture(
     // Every free-intent door grounds the keys a rule reads in what the host observes:
     // the deterministic door too, never only a seat; a named skeleton or template reads no file.
     if !named && let Ok(root) = std::env::current_dir() {
-        request = observed_world(&root, &effective_intent(args, cognition), request);
+        request = observed_world(&root, &intent, request);
     }
     // The knowledge door: the source the configuration names, its pack for the intent the
     // compiler reads composed here and stated to the seat beside the card; a source that
     // cannot be honored refuses, never a silent card alone.
     let mut lent = None;
     if let Some(config) = &authoring_config {
-        (request, lent) = match config.with_knowledge_lent(request, &effective_intent(args, true)) {
+        (request, lent) = match config.with_knowledge_lent(request, &intent) {
             Ok(composed) => composed,
             Err(error) => {
                 return render::failure("knowledge", &error.to_string(), exit::ENV, args.json);
@@ -313,8 +313,8 @@ fn run_with_capture(
     // Free intents and revisions in words carry a record (a creation's plan, a revision's
     // native candidate); a skeleton, hello or a structured edit never does.
     let sha = (!named).then(|| match revise_intent(&request) {
-        Some(intent) => intent_sha256(&intent),
-        None => intent_sha256(&effective_intent(args, cognition)),
+        Some(revised) => intent_sha256(&revised),
+        None => intent_sha256(&intent),
     });
     let (request, note) = sidecar::replay(sha.as_deref(), args, request);
     // Every compile of the intent carries the verdicts that rejected its bytes in earlier rounds.
@@ -479,22 +479,18 @@ fn build_request(args: &CompileArgs, dest: Option<&String>) -> Result<CompileReq
     Ok(request.with_stated_money())
 }
 
-/// The intent the compiler will actually read, as the sha key must see it: the
-/// `intent.clarification` answer replaces the intent, but only through the cognition
-/// door, which is the only door that consumes that answer.
-fn effective_intent(args: &CompileArgs, cognition: bool) -> String {
+/// The intent the compiler will actually read, as the skeleton test, the observation, the
+/// knowledge pack and the sha key must see it: a creation's `intent.clarification` answer
+/// replaces the intent with or without a seat; a revision's change (`--base`) is never
+/// replaced. The answer is read from the request this door built (the last one a key is given)
+/// by `reading::clarified`, the compiler's own answer law, so this door never keys a round by
+/// words the core did not read.
+fn effective_intent(args: &CompileArgs, request: &CompileRequest) -> String {
     let intent = args.intent.clone().unwrap_or_default();
-    if !cognition {
+    if args.base.is_some() {
         return intent;
     }
-    args.answers
-        .iter()
-        .filter_map(|answer| answer.split_once('='))
-        .filter(|(key, _)| *key == "intent.clarification")
-        .filter_map(|(_, literal)| serde_json::from_str::<serde_json::Value>(literal).ok())
-        .filter_map(|value| value.as_str().map(str::to_owned))
-        .find(|text| !text.trim().is_empty())
-        .unwrap_or(intent)
+    nika_onboard::compile::reading::clarified(&request.answers).unwrap_or(intent)
 }
 
 /// The shape of the files the effective request names (a header, a key set, a categorical
@@ -762,6 +758,50 @@ mod tests {
             })
         );
         assert!(Door::try_parse_from(["compile", "x", "--no-knowledge"]).is_err());
+    }
+
+    /// The words this door keys a round by (its skeleton test, observation, knowledge pack and
+    /// record) are the ones the request it built carries: the last answer a key is given, read
+    /// by the compiler's own answer law, so an expression island or a blank replaces nothing; a
+    /// revision's words are never replaced, a seat named or not.
+    #[test]
+    fn the_effective_intent_is_the_last_answer_the_core_reads() {
+        let intent = |argv: &[&str]| {
+            let args = parse(argv);
+            let dest = args.dest.as_ref().or(args.output.as_ref());
+            let request = build_request(&args, dest).expect("the request builds");
+            effective_intent(&args, &request)
+        };
+        let answer = |words: &str| format!("intent.clarification={}", serde_json::json!(words));
+        let first = answer("Read ./a.md and write it to ./b.md");
+        let last = answer("Read ./c.md and write it to ./d.md");
+        assert_eq!(
+            intent(&["free", "--answer", &first, "--answer", &last]),
+            "Read ./c.md and write it to ./d.md"
+        );
+        // The last answer replaces nothing, and the request no longer carries the first one.
+        let malformed = "intent.clarification=42";
+        assert_eq!(
+            intent(&["free", "--answer", &first, "--answer", malformed]),
+            "free"
+        );
+        let island = answer("Read ./a.md and write ${{ inputs.x }} to ./b.md");
+        assert_eq!(intent(&["free", "--answer", &island]), "free");
+        assert_eq!(
+            intent(&["free", "--answer", "intent.clarification=\"  \""]),
+            "free"
+        );
+        // A revision composes its pack and keys its record from the request its base answered.
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("base.nika");
+        std::fs::write(&base, "nika: base\n").unwrap();
+        let base = base.to_str().unwrap();
+        for seat in [&[][..], &["--authoring-model", "mock/echo"][..]] {
+            let mut argv = vec!["the original request", "--base", base];
+            argv.extend_from_slice(&["--change", "Keep three days.", "--answer", &last]);
+            argv.extend_from_slice(seat);
+            assert_eq!(intent(&argv), "the original request", "{seat:?}");
+        }
     }
 
     /// Every free-intent door carries the host observation of the files its request states:

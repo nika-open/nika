@@ -150,13 +150,17 @@ A phrase attaches to the work when its head, past the determiners, is a path or 
 A complete replacement keeps admitted monetary spans only when its input bytes are unchanged
 (`CompileRequest::with_replaced_input`). Different words clear the old ranges even when a new
 directive occupies the same offsets; the caller must admit the replacement on its own bytes.
-The cognition conflict path and source-basis replay share this rule. A stated-money door keeps
-its separate law of reading the operator's current directives.
+The cognition conflict path, the deterministic door's replacement and source-basis replay share
+this rule. A stated-money door keeps its separate law of reading the operator's current
+directives.
 
 A caller that admitted directives as its own ceiling names their exact spans
 (`CompileRequest::with_admitted_money`). The deterministic door then reads the request with
 them blanked (same bytes, same offsets), never as business clauses; `decision.money` records
-each directive and `decision.intent_sha256` stays the original request's; a diagnostic says the
+each directive (`money.read_intent_sha256` names the blanked reading) and
+`decision.intent_sha256` names the words compiled as written, money included: the request's
+own, or the replacement request's when an `intent.clarification` answer replaces it, on every
+door alike; a diagnostic says the
 ceiling is the caller's and that the compiler certifies no cap. A span that is no directive of
 the request refuses. A directive with no currency whose anchor names an observed field
 (« budget=0 » over a `budget` column) is not blanked and is asked. A request that names a
@@ -484,6 +488,37 @@ carries the stated ledger (`decision.ledger`): the contradicted effect, the unsu
 every clause beside them, typed with their states, not only the plan and the sentence. This covers the
 contradictions the reader recognizes (a request and a ban of the same effect, object or
 destination, and a ban of every write), not every semantic incompatibility a request can hold.
+
+The answer to `intent.clarification` is a complete replacement request, and it replaces a
+creation's words with or without a seat: on the deterministic door (`compile`, and the CLI
+without `--authoring-model` or `--decision-model`), on the seats' door and through a library
+caller with no seat, and on Serve's generation-1 door, which hands its answers to `compile`.
+Serve's generation 2 takes none: it refuses the key (`422 compile_new_intent_required`) and
+asks for the replacement as a new create intent. One rule reads the answer
+(`clarification::stated` and `replacement`): a JSON string that is not blank under the
+literal-answer law (`literal_answer`, which refuses an expression island), apostrophes folded,
+the answer consumed, an admitted monetary span kept only on identical bytes. In this crate the
+deterministic door, the money reading and its record (`admitted`), the source-basis judge and
+a native record's answered paths read it there; the seats' door and the hosts'
+`reading::clarified` (`nika-onboard`) apply the same predicate through `literal_answer`. A
+semantic record's answer round and the rehearsal's stated paths keep their own reading, reached
+only with an answer that law admitted. The core applies the rule before the money step, so a
+replacement states its own money and the words it replaced grant none, then compiles the
+replacement in their place: the outcome is the replacement's own, byte for byte. A replacement
+the reader still cannot admit is answered by its own findings and its own `intent.clarification`
+question, never by a substitute workflow or by the outcome of the words it replaced, and
+`decision.intent_sha256` names the replacement, money words included, on every door alike. An
+answer that is no nonempty JSON string replaces nothing: it is asked again, with the seats'
+door's words and nothing read (beside a skeleton or a request the reader admits too, whose
+candidate it withholds), a literal the answer law refuses is stated beside the question, and
+the request's own money is recorded. The seats' door chooses its door on the replacement: a
+skeleton a replacement names keeps its zero-call path, and a skeleton's name the replacement
+replaced never shadows a free replacement. A replacement over pending transform field choices
+invalidates them. A revision's change is never replaced; its clarification stays an answer no
+question owns. The CLI keys the plan record, the host observation, the knowledge pack and its
+skeleton test by the same words (`reading::clarified` over the request it built, so the last
+answer a key is given), so the next answer round of the same replacement replays the
+replacement's record.
 
 The READY law realizes typed duties against the emitted computation (R4 A3).
 `decision.ledger` states one duty per operation the parts state (`filter`, `count`,

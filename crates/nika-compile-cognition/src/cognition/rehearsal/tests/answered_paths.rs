@@ -220,7 +220,12 @@ fn cold_plan() -> String {
 /// The private plan's own door: `off` names it (under `escalate` a fresh CREATE composes the
 /// complete document instead).
 fn escalated() -> CompileRequest {
-    CompileRequest::create(OPEN_DESTINATION).with_authoring_policy(
+    under_the_plan_door(CompileRequest::create(OPEN_DESTINATION))
+}
+
+/// `request` under the private plan's own door.
+fn under_the_plan_door(request: CompileRequest) -> CompileRequest {
+    request.with_authoring_policy(
         AuthoringPolicy::new("mock/author", 4096, Duration::from_secs(2))
             .with_native(NativeMode::Off)
             .with_repairs(0),
@@ -229,9 +234,15 @@ fn escalated() -> CompileRequest {
 
 /// The waiting COLD round (its one plan call), continued by its answer round's request.
 async fn cold_waiting() -> CompileRequest {
+    cold_waiting_from(escalated()).await
+}
+
+/// The waiting COLD round of `first` (its one plan call), continued by its answer round's
+/// request.
+async fn cold_waiting_from(first: CompileRequest) -> CompileRequest {
     let author = Author::new(vec![cold_plan()]);
     let host = Host::new(Mode::NotRun);
-    let waiting = compiled(&escalated(), &author, &host).await;
+    let waiting = compiled(&first, &author, &host).await;
     assert_eq!(waiting.status, CompileStatus::Incomplete, "{waiting:#?}");
     let record = waiting.provenance.plan.clone().unwrap();
     assert_eq!(record["strategy"], "cold", "{record:#}");
@@ -241,7 +252,7 @@ async fn cold_waiting() -> CompileRequest {
         host.candidates.lock().unwrap().is_empty(),
         "nothing to rehearse yet"
     );
-    escalated().with_plan(record)
+    first.with_plan(record)
 }
 
 /// The answer round through the public entry: no authoring call, and what the host received.
@@ -282,6 +293,38 @@ async fn a_cold_answered_destination_reaches_the_host_as_a_target_only() {
             .iter()
             .any(|i| i.trim_start_matches("./") == "entree.txt"),
         "{inputs:?}"
+    );
+}
+
+/// A replacement request is the request the rebuild reads: the core compiles the record's plan
+/// against the words that replaced the request, so a clarified round's answered destination
+/// binds and reaches the host as a target. (The core used to replay the record against the
+/// replaced words, refuse the rebuild and stop the round before any host call.)
+#[tokio::test]
+async fn a_replacement_requests_cold_answers_rebuild_from_the_replacement() {
+    let clarified = under_the_plan_door(
+        CompileRequest::create("Fais la copie.")
+            .answer("intent.clarification", json!(OPEN_DESTINATION).to_string()),
+    );
+    let answered = cold_waiting_from(clarified)
+        .await
+        .answer("const.output_path", "\"./archive/copie.txt\"");
+    let (out, host) = cold_answered(&answered).await;
+    assert_eq!(out.status, CompileStatus::Ready, "{out:#?}");
+    let record = out.provenance.plan.clone().unwrap();
+    let candidate = out.candidate.as_deref().unwrap();
+    assert_eq!(
+        cold_answered_paths(&record, &answered, candidate),
+        Some((Vec::new(), vec!["./archive/copie.txt".to_owned()])),
+        "the asked destination once, a target only"
+    );
+    let targets = host.targets.lock().unwrap().clone();
+    assert_eq!(targets.len(), 1, "{targets:?}");
+    assert!(
+        targets[0]
+            .iter()
+            .any(|t| t.trim_start_matches("./") == "archive/copie.txt"),
+        "{targets:?}"
     );
 }
 

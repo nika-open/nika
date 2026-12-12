@@ -73,6 +73,7 @@ mod approval;
 mod assemble;
 use nika_compile_fidelity::binding;
 mod bindings;
+mod clarification;
 mod doors;
 mod edit;
 mod edit_source;
@@ -180,6 +181,15 @@ pub fn compile_judged(
 /// [`compile`] after its caller guard: the money recursion compiles the normalized request
 /// without comparing it with the raw caller again.
 fn compile_admitted(request: &CompileRequest) -> Result<CompileOutcome, CompileError> {
+    let mut outcome = initial();
+    // A creation's complete replacement request is read in place of the words it replaces and
+    // before their money, since a replacement states its own: the answer is consumed, so this
+    // recursion is one step deep too. An answer that replaces nothing is asked again below.
+    let malformed = match clarification::replacement(request, &mut outcome) {
+        Ok(Some(replaced)) => return replace(&replaced, outcome),
+        Ok(None) => false,
+        Err(clarification::Malformed) => true,
+    };
     // The monetary directives the caller admitted are read as its ceiling, never as business
     // clauses (R4 A6): the reading has none left, so this recursion is one step deep.
     match admitted::read(request) {
@@ -191,7 +201,10 @@ fn compile_admitted(request: &CompileRequest) -> Result<CompileOutcome, CompileE
         Ok(None) => {}
         Err(why) => return Ok(admitted::refused(&why)),
     }
-    let mut outcome = initial();
+    if malformed {
+        clarification::ask(&mut outcome);
+        return Ok(outcome);
+    }
     if let Some(record) = request
         .plan
         .as_ref()
@@ -239,6 +252,24 @@ fn compile_admitted(request: &CompileRequest) -> Result<CompileOutcome, CompileE
     }
     observed::record(request, &mut outcome);
     Ok(outcome)
+}
+
+/// A creation compiled from its complete replacement request, as the seats' door reads it: the
+/// replacement's own outcome, so one the reader still cannot admit asks its own question, never
+/// a substitute workflow nor the outcome of the words it replaced. Pending transform field
+/// choices belong to the request replaced: invalidated, nothing read.
+fn replace(
+    replaced: &CompileRequest,
+    mut outcome: CompileOutcome,
+) -> Result<CompileOutcome, CompileError> {
+    if (replaced.plan.as_ref()).is_some_and(pending_transform::present) {
+        pending_transform::invalid(
+            &mut outcome,
+            "A replacement request invalidates pending transform field choices; compile afresh.",
+        );
+        return Ok(outcome);
+    }
+    compile_admitted(replaced)
 }
 
 /// The intent a revision in words reads under a seat: the original request when the caller

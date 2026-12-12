@@ -14,6 +14,9 @@ use std::process::{Command, Output, Stdio};
 /// Every clause explicit: the deterministic reader admits it and asks only for the model.
 const INTENT: &str = "Read ./notes/brief.md, summarize it in three bullets, and write the summary to ./out/summary.md";
 
+/// A free intent the deterministic reader cannot admit: it asks for a complete replacement.
+const FREE: &str = "Read ./a.md and do something clever with it, then write ./b.md";
+
 fn command(room: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_nika"));
     cmd.env_clear()
@@ -546,4 +549,81 @@ fn an_incomplete_compile_names_the_destination_it_left_in_place() {
     );
     assert!(!text.contains("nika run"), "{text}");
     assert_eq!(std::fs::read(at("earlier.nika")).expect("kept"), earlier);
+}
+
+/// With no seat, the replacement a free intent asks for is the request: the deterministic reader
+/// reads it in place of the words it replaces, the plan is recorded under the replacement's
+/// digest and replayed by the next round of the same answers, and the file written is the
+/// replacement's own, which passes the real host Check.
+#[test]
+fn a_replacement_request_is_read_without_a_seat() {
+    let room = tempfile::tempdir().expect("room");
+    let asked = call(room.path(), &["compile", FREE, "--json"]);
+    let doc = result(&asked);
+    assert_eq!(asked.status.code(), Some(2), "{doc}");
+    assert_eq!(doc["status"], "incomplete");
+    assert_eq!(doc["questions"][0]["key"], "intent.clarification", "{doc}");
+    let replacement = format!(
+        "intent.clarification={}",
+        serde_json::to_string(INTENT).expect("json")
+    );
+    let round = |dest: &str, force: bool| {
+        let mut args = vec![
+            "compile",
+            FREE,
+            dest,
+            "--json",
+            "--answer",
+            replacement.as_str(),
+            "--answer",
+            "model=\"mock/echo\"",
+        ];
+        if force {
+            args.push("--force");
+        }
+        call(room.path(), &args)
+    };
+    let answered = round("out/summary.nika", false);
+    let doc = result(&answered);
+    assert_eq!(answered.status.code(), Some(0), "{doc}");
+    assert_eq!(doc["status"], "ready");
+    assert_eq!(doc["written"], "out/summary.nika");
+    assert_eq!(doc["provenance"]["cognition"], "deterministicOnly");
+    assert!(doc["provenance"].get("authoring").is_none(), "{doc}");
+    assert_eq!(doc["provenance"]["strategy"], "hot");
+    assert_eq!(doc["provenance"]["decision"]["route"], json!(["hot"]));
+    let sha = intent_sha256(INTENT);
+    assert_eq!(doc["provenance"]["decision"]["intent_sha256"], sha);
+    let record = read_json(&sidecar(room.path(), &sha));
+    assert_eq!(record["intent_sha256"], sha);
+    assert_eq!(record["plan"], doc["provenance"]["plan"]);
+    assert!(
+        !sidecar(room.path(), &intent_sha256(FREE)).exists(),
+        "never keyed by the words replaced"
+    );
+    let expected = compile(
+        &CompileRequest::create(INTENT)
+            .with_workflow_id("summary")
+            .answer("model", "\"mock/echo\""),
+    )
+    .expect("core")
+    .candidate
+    .expect("candidate");
+    let written = || std::fs::read_to_string(room.path().join("out/summary.nika")).expect("file");
+    assert_eq!(written(), expected);
+    // The next round of the same answers finds that record and replays it, the same bytes.
+    let replayed = round("out/summary.nika", true);
+    let doc = result(&replayed);
+    assert_eq!(replayed.status.code(), Some(0), "{doc}");
+    assert_eq!(
+        doc["provenance"]["decision"]["route"],
+        json!(["replayed plan"])
+    );
+    assert_eq!(written(), expected);
+    let check = call(room.path(), &["check", "out/summary.nika", "--json"]);
+    assert!(
+        check.status.success(),
+        "{}",
+        String::from_utf8_lossy(&check.stdout)
+    );
 }

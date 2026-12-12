@@ -33,6 +33,14 @@ fn project() -> PathBuf {
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
     let root =
         std::env::temp_dir().join(format!("nika-builtin-standing-{}-{n}", std::process::id()));
+    project_at(root)
+}
+
+/// The project built at `root`, which is removed first. The name carries the process id, and a
+/// root an earlier process with the same id left behind keeps its links: a test that links the
+/// same name again would fail with `AlreadyExists`.
+fn project_at(root: PathBuf) -> PathBuf {
+    let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("data/deep")).unwrap();
     std::fs::create_dir_all(root.join("out")).unwrap();
     std::fs::write(root.join("data/notes.txt"), b"alpha\n").unwrap();
@@ -150,6 +158,36 @@ async fn a_latched_judged_view_refuses_even_a_read_that_agrees() {
         super::standing_reads::world_changed_refusal(&error).is_some(),
         "{error}"
     );
+}
+
+/// A root left behind with the link a test makes does not break the next project built there.
+#[test]
+fn a_root_left_behind_is_removed_before_the_project_is_built() {
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    let root = std::env::temp_dir().join(format!(
+        "nika-builtin-standing-left-{}-{n}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("data")).unwrap();
+    std::os::unix::fs::symlink(root.join("outside/rows.json"), root.join("data/rows.json"))
+        .unwrap();
+
+    let root = project_at(root);
+    assert_eq!(
+        std::fs::symlink_metadata(root.join("data/rows.json"))
+            .map_err(|error| error.kind())
+            .err(),
+        Some(std::io::ErrorKind::NotFound),
+        "the link left behind is gone"
+    );
+    assert_eq!(
+        std::fs::read(root.join("data/notes.txt")).unwrap(),
+        b"alpha\n"
+    );
+    std::os::unix::fs::symlink(root.join("outside/rows.json"), root.join("data/rows.json"))
+        .expect("the same link can be made again");
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// The moved doors map a refusal their judged read met back to its code. Called directly with

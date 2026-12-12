@@ -261,6 +261,11 @@ fn announce_access(
              (nika doctor lists them)"
         );
     }
+    // What a seat's own terms say of a free model a lane runs on, before the first prompt: the
+    // run asks nothing, the seat was named, this states a fact (the check's JOURNEY words).
+    for line in seat_terms_lines(plan) {
+        eprintln!("{line}");
+    }
     // R-4 · the rich announce: only when a real choice existed (>1
     // candidate row). Feature-off the rows carry providers only, so
     // this stays silent exactly as before (one candidate per provider).
@@ -281,6 +286,20 @@ fn announce_access(
             )
         );
     }
+}
+
+/// One line per admitted lane a seat serves whose model a dated source of the seat's terms covers
+/// ([`nika_types::access::SeatModelTerms`]): the sentence the check's JOURNEY rung prints.
+pub(super) fn seat_terms_lines(plan: &nika_providers::ExecutionAccessPlan) -> Vec<String> {
+    plan.admitted()
+        .filter(|(_, lane)| lane.plan.chosen == nika_types::access::AccessClass::Harness)
+        .filter_map(|(model, lane)| {
+            let terms = nika_types::access::HarnessRuntime::lookup(&lane.plan.access)?
+                .free_model_terms
+                .filter(|terms| terms.covers(model))?;
+            Some(terms.sentence(&lane.plan.access, model))
+        })
+        .collect()
 }
 
 /// The first leg + the terminal ask (ADR-099 · "interactively it asks").

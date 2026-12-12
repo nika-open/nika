@@ -137,6 +137,59 @@ impl SeatImageChannel {
     }
 }
 
+/// What a seat's own terms say of what some of its free models receive, in Nika's words, with
+/// the source that states it and the day it was read: an unknown stays unknown, never the API
+/// provider's terms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct SeatModelTerms {
+    /// The models the words hold for, as a workflow names them (`opencode/big-pickle`).
+    pub models: &'static [&'static str],
+    /// What may happen to what such a model receives.
+    pub says: &'static str,
+    /// Where the seat states it.
+    pub source: &'static str,
+    /// The day that source was read (ISO 8601).
+    pub read_on: &'static str,
+}
+
+impl SeatModelTerms {
+    /// Whether the words hold for `model`.
+    #[must_use]
+    pub fn covers(&self, model: &str) -> bool {
+        self.models.contains(&model)
+    }
+
+    /// The one line a check, a run and a dry run print for `model` on the seat `seat`.
+    #[must_use]
+    pub fn sentence(&self, seat: &str, model: &str) -> alloc::string::String {
+        alloc::format!(
+            "seat {seat} · {model} is one of its free models: {} ({}, read {})",
+            self.says,
+            self.source,
+            self.read_on
+        )
+    }
+}
+
+/// `OpenCode`'s free models whose terms say that what they receive may be used to improve them:
+/// its models page, read on 2026-12-12 (the free period of each model, logged or retained use
+/// to improve the model or its provider's products).
+const OPENCODE_FREE_MODEL_TERMS: SeatModelTerms = SeatModelTerms {
+    models: &[
+        "opencode/big-pickle",
+        "opencode/flint-v1.1-free",
+        "opencode/tidepool-alpha-free",
+        "opencode/seaglass-alpha-free",
+        "opencode/iceman-free",
+        "opencode/nemotron-3.5-lightning-free",
+        "opencode/nemotron-3.5-super-vl-free",
+    ],
+    says: "what it receives may be used to improve the model",
+    source: "https://opencode.ai/docs/console/models",
+    read_on: "2026-12-12",
+};
+
 /// One shipped agentic CLI runtime `--access` can name (product token).
 ///
 /// The id is the pin token (`claude-code`). Spawn may use a different
@@ -169,6 +222,10 @@ pub struct HarnessRuntime {
     /// provider may use what it receives to improve them, so no default ever picks it: it is
     /// used only when the person names it.
     pub needs_account: bool,
+    /// What the seat's own terms say of what some of its free models receive, as a dated source
+    /// states it: read where a task on the seat names one of them (`opencode`). `None` on every
+    /// other seat, whose terms stay unknown to Nika: never the API provider's.
+    pub free_model_terms: Option<SeatModelTerms>,
     /// Whether the provider id this seat serves is also a namespace of models of its own
     /// (`opencode/big-pickle`, `github/gpt-5`), so a model named under it on this seat is the
     /// seat's to accept or refuse in its session. `true` on every seat but `antigravity`, whose
@@ -202,6 +259,7 @@ impl HarnessRuntime {
         image_channel: None,
         serves_engine_tools: false,
         needs_account: true,
+        free_model_terms: None,
         served_id_is_model_namespace: true,
         sign_in_unjudged: Some(GEMINI_CLI_SERVED),
     };
@@ -215,6 +273,7 @@ impl HarnessRuntime {
         image_channel: None,
         serves_engine_tools: false,
         needs_account: true,
+        free_model_terms: None,
         served_id_is_model_namespace: true,
         sign_in_unjudged: None,
     };
@@ -228,6 +287,7 @@ impl HarnessRuntime {
         image_channel: None,
         serves_engine_tools: false,
         needs_account: true,
+        free_model_terms: None,
         served_id_is_model_namespace: true,
         sign_in_unjudged: None,
     };
@@ -241,6 +301,7 @@ impl HarnessRuntime {
         image_channel: None,
         serves_engine_tools: false,
         needs_account: false,
+        free_model_terms: Some(OPENCODE_FREE_MODEL_TERMS),
         served_id_is_model_namespace: true,
         sign_in_unjudged: None,
     };
@@ -254,6 +315,7 @@ impl HarnessRuntime {
         image_channel: Some(SeatImageChannel::SessionBytes),
         serves_engine_tools: false,
         needs_account: true,
+        free_model_terms: None,
         served_id_is_model_namespace: true,
         sign_in_unjudged: None,
     };
@@ -267,6 +329,7 @@ impl HarnessRuntime {
         image_channel: None,
         serves_engine_tools: false,
         needs_account: true,
+        free_model_terms: None,
         served_id_is_model_namespace: true,
         sign_in_unjudged: None,
     };
@@ -280,6 +343,7 @@ impl HarnessRuntime {
         image_channel: None,
         serves_engine_tools: false,
         needs_account: true,
+        free_model_terms: None,
         served_id_is_model_namespace: true,
         sign_in_unjudged: None,
     };
@@ -293,6 +357,7 @@ impl HarnessRuntime {
         image_channel: Some(SeatImageChannel::SessionFolder),
         serves_engine_tools: false,
         needs_account: true,
+        free_model_terms: None,
         served_id_is_model_namespace: false,
         sign_in_unjudged: None,
     };
@@ -306,6 +371,7 @@ impl HarnessRuntime {
         image_channel: None,
         serves_engine_tools: true,
         needs_account: true,
+        free_model_terms: None,
         served_id_is_model_namespace: true,
         sign_in_unjudged: None,
     };
@@ -1081,6 +1147,32 @@ mod plan_tests {
         assert_eq!(plan.chosen, AccessClass::Api);
         assert!(!plan.pinned);
         assert_eq!(plan.rejected.len(), 1);
+    }
+
+    /// `OpenCode`'s free-model terms hold for the models its dated source lists and no other, and
+    /// read as one sentence; every other seat states none.
+    #[test]
+    fn only_opencode_states_terms_for_its_listed_free_models() {
+        let terms = HarnessRuntime::OPENCODE
+            .free_model_terms
+            .expect("OpenCode's sourced terms");
+        assert!(terms.covers("opencode/big-pickle"));
+        assert!(!terms.covers("opencode/deepseek-v4.1-flash-free"));
+        assert!(!terms.covers("big-pickle"));
+        assert_eq!(
+            terms.sentence("opencode", "opencode/big-pickle"),
+            "seat opencode · opencode/big-pickle is one of its free models: what it receives may \
+             be used to improve the model (https://opencode.ai/docs/console/models, read \
+             2026-12-12)"
+        );
+        for row in HarnessRuntime::ALL {
+            assert_eq!(
+                row.free_model_terms.is_some(),
+                row.id == "opencode",
+                "{}",
+                row.id
+            );
+        }
     }
 
     #[cfg(feature = "serde")]

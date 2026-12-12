@@ -983,6 +983,7 @@ mod tests {
     #[test]
     fn an_unacquirable_sidecar_is_unavailable_never_forged() {
         let dir = std::env::temp_dir().join(format!("nika-q17-unavailable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("dir");
         let trace = dir.join("fixture.ndjson");
         std::fs::write(&trace, FIXTURE_JOURNAL).expect("journal");

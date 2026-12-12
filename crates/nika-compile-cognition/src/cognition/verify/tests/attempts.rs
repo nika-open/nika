@@ -154,7 +154,7 @@ async fn a_judge_that_answered_nothing_and_another_judge_are_asked_again() {
     let policy = AuthoringPolicy::new(MODEL, 256, Duration::from_secs(2));
     let authority = Arc::new(Envelope::new(0, "authorize judge calls"));
     let refusing = Seat::new(Approving::default(), authority.clone());
-    let (unanswered, verdict) = declined(judged(&refusing, &policy, ready(), 0).await);
+    let (unanswered, verdict) = declined(Box::pin(judged(&refusing, &policy, ready(), 0)).await);
     assert_eq!(authority.account(), json!({"sent": 0, "refused": 1}));
     assert_eq!(verdict.unknown, [INTENT]);
     assert!(verdict.stopped && verdict.declined == Declined::No);
@@ -367,7 +367,7 @@ async fn a_refused_call_is_journaled_but_never_counted_as_a_request() {
     let policy = AuthoringPolicy::new(MODEL, 256, Duration::from_secs(2));
     let authority = Arc::new(Envelope::new(2, "authorize more judge calls"));
     let bounded = Seat::new(doubting(), authority.clone());
-    let (out, verdict) = declined(judged(&bounded, &policy, ready(), 0).await);
+    let (out, verdict) = declined(Box::pin(judged(&bounded, &policy, ready(), 0)).await);
     assert_eq!(authority.account(), json!({"sent": 2, "refused": 1}));
     assert_eq!(journaled(&out), 3);
     let receipt = out.provenance.authoring.as_ref().unwrap();

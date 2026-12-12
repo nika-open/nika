@@ -174,8 +174,11 @@ fn a_root_left_behind_is_removed_before_the_project_is_built() {
         .unwrap();
 
     let root = project_at(root);
-    assert!(
-        std::fs::symlink_metadata(root.join("data/rows.json")).is_err(),
+    assert_eq!(
+        std::fs::symlink_metadata(root.join("data/rows.json"))
+            .map_err(|error| error.kind())
+            .err(),
+        Some(std::io::ErrorKind::NotFound),
         "the link left behind is gone"
     );
     assert_eq!(

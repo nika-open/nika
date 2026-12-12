@@ -1209,6 +1209,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"ping","descri
     #[test]
     fn a_project_folder_linked_to_the_home_starts_no_server() {
         let base = std::env::temp_dir().join(format!("nika-mcp-home-alias-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(base.join("home")).unwrap();
         let base = std::fs::canonicalize(&base).unwrap();
         std::os::unix::fs::symlink(base.join("home"), base.join("project")).unwrap();

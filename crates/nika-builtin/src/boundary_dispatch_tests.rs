@@ -28,6 +28,7 @@ static SEQ: AtomicU64 = AtomicU64::new(0);
 fn scratch() -> std::path::PathBuf {
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
     let root = std::env::temp_dir().join(format!("nika-builtin-bnd-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("allowed")).unwrap();
     std::fs::write(root.join("allowed/in.txt"), b"inside").unwrap();
     std::fs::write(root.join("secret.txt"), b"OUTSIDE").unwrap();

@@ -23,6 +23,7 @@ static SEQ: AtomicU64 = AtomicU64::new(0);
 fn project() -> std::path::PathBuf {
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
     let root = std::env::temp_dir().join(format!("nika-builtin-state-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join(".nika/state/me")).unwrap();
     std::fs::write(root.join(".nika/state/me/cursor.json"), b"{\"seen\":1}").unwrap();
     std::fs::canonicalize(root).unwrap()
@@ -344,6 +345,7 @@ async fn no_media_output_lands_in_a_state_folder() {
 fn swapped() -> (std::path::PathBuf, std::path::PathBuf) {
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
     let root = std::env::temp_dir().join(format!("nika-builtin-swap-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join(".nika")).unwrap();
     std::fs::create_dir_all(root.join("elsewhere")).unwrap();
     let root = std::fs::canonicalize(root).unwrap();

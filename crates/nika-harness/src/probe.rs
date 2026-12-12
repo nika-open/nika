@@ -1575,6 +1575,7 @@ mod tests {
         let root = std::fs::canonicalize(std::env::temp_dir())
             .expect("the test temp root canonicalizes")
             .join(format!("nika-kimi-auth-roots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
         let home = root.join("home");
         let relocated = root.join("relocated");
         std::fs::create_dir_all(relocated.join("credentials")).expect("relocated credentials");
@@ -1624,6 +1625,7 @@ mod tests {
         let root = std::fs::canonicalize(std::env::temp_dir())
             .expect("the test temp root canonicalizes")
             .join(format!("nika-kimi-auth-shape-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
         let credentials = root.join("credentials");
         std::fs::create_dir_all(credentials.join("mcp")).expect("credential directories");
         std::fs::write(credentials.join(".DS_Store"), b"finder metadata").expect("metadata");
@@ -1677,6 +1679,7 @@ mod tests {
         let root = std::fs::canonicalize(std::env::temp_dir())
             .expect("the test temp root canonicalizes")
             .join(format!("nika-kimi-auth-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).expect("fixture directory");
         let candidate = root.join("account.json");
         let replacement = root.join("other.json");
@@ -1703,6 +1706,7 @@ mod tests {
                 "nika-kimi-auth-post-open-race-{}",
                 std::process::id()
             ));
+        let _ = std::fs::remove_dir_all(&root);
         let credentials = root.join("credentials");
         let replacement = root.join("replacement.json");
         std::fs::create_dir_all(&credentials).expect("credential directory");
@@ -1733,6 +1737,7 @@ mod tests {
         let root = std::fs::canonicalize(std::env::temp_dir())
             .expect("the test temp root canonicalizes")
             .join(format!("nika-kimi-auth-dir-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
         let credentials = root.join("credentials");
         let original = root.join("credentials-original");
         let replacement = root.join("credentials-replacement");

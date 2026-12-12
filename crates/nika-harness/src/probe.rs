@@ -124,6 +124,10 @@ pub enum LoginCheck {
     },
     /// It could not run here (an absent binary, a refused spawn): unknown.
     Unreadable,
+    /// It exited with another code from an environment that names no account (`USER` and
+    /// `LOGNAME` unset or empty, and none the system gives for this process): a seat that files
+    /// its sign-in under the account name could not look it up, so the code says nothing.
+    Unnamed,
 }
 
 impl LoginCheck {
@@ -134,7 +138,7 @@ impl LoginCheck {
         match self {
             Self::SignedIn => Some(true),
             Self::SignedOut => Some(false),
-            Self::Unanswered { .. } | Self::Unreadable => None,
+            Self::Unanswered { .. } | Self::Unreadable | Self::Unnamed => None,
         }
     }
 
@@ -148,6 +152,9 @@ impl LoginCheck {
                 within.as_secs()
             )),
             Self::Unreadable => Some("the login check could not run here".to_owned()),
+            Self::Unnamed => {
+                Some("USER is not set and the system names no account for this process".to_owned())
+            }
             Self::SignedIn | Self::SignedOut => None,
         }
     }
@@ -531,7 +538,9 @@ async fn login_of(command: &str, args: &[&str], passthrough: &[String]) -> Login
 /// does not answer in time is killed and stays unknown, never signed out. The command uses the
 /// same declared account roots and credential filter as the ACP spawn; the injected parent keeps
 /// process tests isolated. A host's login command does not start while the host switch is off
-/// ([`crate::hosts`]): it reads as a command that could not run, never as signed out.
+/// ([`crate::hosts`]): it reads as a command that could not run, never as signed out. A failing
+/// code from an environment that names no account is unknown too ([`LoginCheck::Unnamed`]):
+/// a zero still reads signed in.
 async fn login_check(
     command: &str,
     args: &[&str],
@@ -544,6 +553,9 @@ async fn login_check(
         return LoginCheck::Unreadable;
     }
     let env = compose_env(parent, passthrough);
+    let named = ["USER", "LOGNAME"]
+        .iter()
+        .any(|key| env.get(*key).is_some_and(|value| !value.is_empty()));
     let child = tokio::process::Command::new(command)
         .args(args)
         .env_clear()
@@ -557,6 +569,7 @@ async fn login_check(
         Err(_) => LoginCheck::Unanswered { within: deadline },
         Ok(Err(_)) => LoginCheck::Unreadable,
         Ok(Ok(status)) if status.success() => LoginCheck::SignedIn,
+        Ok(Ok(_)) if !named => LoginCheck::Unnamed,
         Ok(Ok(_)) => LoginCheck::SignedOut,
     }
 }
@@ -964,7 +977,9 @@ mod tests {
     }
 
     /// #2139 · a login command run from a parent with no account variable finds the account
-    /// the process runs as under both names; from the bare parent it finds neither.
+    /// the process runs as under both names. #2224 · from a parent that names no account, a
+    /// failing code is unknown in Nika's words while a zero still reads signed in; a parent that
+    /// names one keeps a failing code signed out.
     #[tokio::test]
     async fn a_login_check_from_a_parent_with_no_account_variable_sees_the_account() {
         use std::collections::BTreeMap;
@@ -972,11 +987,10 @@ mod tests {
             ("HOME".to_owned(), "/fixture/home".to_owned()),
             ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
         ]);
-        let script = ["-c", "test \"$USER\" = ada && test \"$LOGNAME\" = ada"];
-        let check = |parent: BTreeMap<String, String>| async move {
+        let check = |parent: BTreeMap<String, String>, script: &'static str| async move {
             login_check(
                 "/bin/sh",
-                &script,
+                &["-c", script],
                 &parent,
                 &[],
                 LOGIN_CHECK_DEADLINE,
@@ -984,9 +998,21 @@ mod tests {
             )
             .await
         };
+        let wants_ada = "test \"$USER\" = ada && test \"$LOGNAME\" = ada";
         let filled = crate::spawn::with_account(minimal.clone(), || Some("ada".to_owned()));
-        assert_eq!(check(filled).await, LoginCheck::SignedIn);
-        assert_eq!(check(minimal).await, LoginCheck::SignedOut);
+        assert_eq!(check(filled.clone(), wants_ada).await, LoginCheck::SignedIn);
+        assert_eq!(check(filled, "exit 1").await, LoginCheck::SignedOut);
+        let bare = check(minimal.clone(), wants_ada).await;
+        assert_eq!(bare, LoginCheck::Unnamed);
+        assert_eq!(bare.signed_in(), None, "unknown, never signed out");
+        assert_eq!(
+            bare.unknown_words().as_deref(),
+            Some("USER is not set and the system names no account for this process")
+        );
+        let mut blank = minimal.clone();
+        blank.insert("USER".to_owned(), String::new());
+        assert_eq!(check(blank, "exit 1").await, LoginCheck::Unnamed);
+        assert_eq!(check(minimal, "exit 0").await, LoginCheck::SignedIn);
     }
 
     /// The real sync probe reads the exit code like the async one —
@@ -1017,7 +1043,7 @@ mod tests {
     /// 25.8 s, beyond the former 10 s.
     #[tokio::test]
     async fn a_login_check_that_does_not_answer_in_time_is_unknown_never_signed_out() {
-        let parent = std::collections::BTreeMap::new();
+        let parent = std::collections::BTreeMap::from([("USER".to_owned(), "ada".to_owned())]);
         let check = |script: &'static str, deadline: std::time::Duration| {
             let parent = &parent;
             async move {

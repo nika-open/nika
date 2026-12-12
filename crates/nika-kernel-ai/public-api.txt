@@ -2009,11 +2009,13 @@ pub fn nika_kernel_ai::harness::HarnessServing::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_kernel_ai::harness::HarnessServing where T: 'static
 pub fn nika_kernel_ai::harness::HarnessServing::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_kernel_ai::harness::HarnessSession
+pub nika_kernel_ai::harness::HarnessSession::agent_info: core::option::Option<nika_kernel_ai::harness::AgentInfo>
 pub nika_kernel_ai::harness::HarnessSession::session_id: alloc::string::String
 impl nika_kernel_ai::harness::HarnessSession
 pub const nika_kernel_ai::harness::HarnessSession::SCHEMA: &'static str
 pub fn nika_kernel_ai::harness::HarnessSession::new(session_id: &str) -> Self
 pub fn nika_kernel_ai::harness::HarnessSession::record(&self) -> serde_json::value::Value
+pub fn nika_kernel_ai::harness::HarnessSession::with_agent_info(self, agent_info: core::option::Option<nika_kernel_ai::harness::AgentInfo>) -> Self
 impl core::clone::Clone for nika_kernel_ai::harness::HarnessSession
 pub fn nika_kernel_ai::harness::HarnessSession::clone(&self) -> nika_kernel_ai::harness::HarnessSession
 impl core::cmp::Eq for nika_kernel_ai::harness::HarnessSession

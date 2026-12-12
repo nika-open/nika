@@ -409,7 +409,8 @@ Timestamp arithmetic · op-discriminated single builtin · timezone-aware (IANA 
 
 > **Reference-engine availability at `6ac427c5e62dc450d1d2393e3eec169e9566f6a3`:**
 > digest calls accept `content`, `algo` and `encoding`. The `op` argument,
-> including explicit `op: hash`, and the `sign`/`verify` forms below are
+> including explicit `op: hash`, the `sign`/`verify` forms below,
+> `content_encoding`, `algo: sha384` and `encoding: sri | oci` are
 > **spec-ahead of this engine pin**. Their normative contract is retained;
 > these examples do not announce implementation availability.
 
@@ -417,13 +418,36 @@ Timestamp arithmetic · op-discriminated single builtin · timezone-aware (IANA 
 with: { report: "${{ tasks.X.output }}" }
 invoke: { tool: "nika:hash", args: { algo: blake3, content: "${{ with.report }}", encoding: hex } }
 
+# The bytes of a file: a binary read, then its decoded bytes
+with: { image: "${{ tasks.read_image.output }}" }      # nika:read · binary: true
+invoke: { tool: "nika:hash", args: { algo: sha256, content: "${{ with.image }}", content_encoding: base64 } }
+# → the digest `shasum -a 256` prints for the file
+
+# A digest that names its algorithm
+invoke: { tool: "nika:hash", args: { algo: sha384, content: "${{ with.bundle }}", encoding: sri } }   # sha384-…
+invoke: { tool: "nika:hash", args: { algo: sha256, content: "${{ with.layer }}", encoding: oci } }    # sha256:…
+
 # Normative op forms · spec-ahead at the engine pin named above
 invoke: { tool: "nika:hash", args: { op: sign,   content: "${{ with.manifest }}", key: "${{ secrets.release_key }}" } }
 invoke: { tool: "nika:hash", args: { op: verify, content: "${{ with.manifest }}", public_key: "${{ const.release_pub }}", signature: "${{ with.sig }}" } }
 ```
-Content hashing · default **blake3** (fastest modern cryptographic hash · parallel · secure) · or `sha256`/`sha512`. md5/sha1 NOT supported (cryptographically broken · `NIKA-BUILTIN-HASH-001` `validation_error` on an unsupported algo). `encoding:` `hex` (default) | `base64`. Use cases · cache keys · content addressing · provenance. `content:` accepts a string **or** a structured value (an object/array is hashed as compact JSON — do not pre-pipe `| tojson`).
+Content hashing · default **blake3** (fastest modern cryptographic hash · parallel · secure) · or `sha256`/`sha384`/`sha512`. md5/sha1 NOT supported (cryptographically broken · `NIKA-BUILTIN-HASH-001` `validation_error` on an unsupported algo). `encoding:` `hex` (default) | `base64` | `sri` | `oci`. Use cases · cache keys · content addressing · provenance. `content:` accepts a string **or** a structured value (an object/array is hashed as compact JSON — do not pre-pipe `| tojson`).
 
 **Digest arguments (`op` omitted or `op: hash`).** `content` MUST be present and non-null. Strings are hashed verbatim; every other non-null JSON value (object, array, number or boolean) is hashed as compact JSON. An empty string, `0`, `false`, an empty object or array, and null members inside an object or array are valid content. `algo` and `encoding` use their defaults only when absent. When present, each MUST be a string in its listed closed set; null, another JSON type, an empty string or an unsupported value is a validation error (`NIKA-BUILTIN-HASH-001`). Statically known invalid literals MUST be refused before execution. A valid substitution expression whose result is not yet known is checked after resolution; it does not exempt other, independently decidable arguments from validation.
+
+**Binary content (`content_encoding`, `op: hash` only).** Without `content_encoding`, nothing above changes: a digest a workflow already records keeps its value, and an object that happens to carry a `bytes_base64` member is still hashed as compact JSON. With it, the digest is computed over the **decoded bytes**, never over the text that carries them. The set is closed:
+
+- `base64` · `content` MUST be a string in standard base64 (RFC 4648 §4: the `+` `/` alphabet, `=` padding, no whitespace, a length that is a multiple of 4), **or** the value a binary read returns (`nika:read` with `binary: true`): an object with exactly the two members `bytes_base64` (such a string) and `len` (an integer), whose `len` MUST equal the number of decoded bytes. A binary read hashed this way gives the digest `shasum -a 256` (or `b3sum`) prints for the file.
+- `hex` · `content` MUST be a string of an even number of hexadecimal digits (`0-9`, `a-f`, `A-F`), with no prefix and no whitespace. This hashes bytes another digest printed, for a digest of digests.
+
+An empty string decodes to zero bytes and is valid content. Any other value under `content_encoding` (another JSON type, a string that does not decode, an object of another shape, a `len` that disagrees with the bytes) is `NIKA-BUILTIN-HASH-001`, and so is a `content_encoding` value outside the set. A literal that is decidable before the run is refused before execution.
+
+**Digests that name their algorithm (`encoding: sri | oci`, `op: hash` only).** A bare digest does not say how it was made; these two forms do, in the shapes other tools already read and compare:
+
+- `sri` · the W3C Subresource Integrity form `<algo>-<base64 digest>` (standard alphabet, padded), as browsers, npm lockfiles and Nix read it. SRI defines `sha256`, `sha384` and `sha512` only, so `encoding: sri` with `blake3`, including the default `blake3` when `algo` is absent, is `NIKA-BUILTIN-HASH-001`.
+- `oci` · the OCI image-spec digest form `<algo>:<lowercase hex digest>`, as container registries and OCI descriptors read it. OCI registers `sha256`, `sha512` and `blake3` (256-bit output), so `encoding: oci` with `sha384` is `NIKA-BUILTIN-HASH-001`.
+
+A combination of `algo` and `encoding` decidable before the run is refused before execution.
 
 **`op:` · `hash` (default) · `sign` · `verify` (normative · v0.1 surface).**
 The engine already signs and verifies Ed25519 — the run seal is one Ed25519
@@ -435,8 +459,9 @@ so `op:` exposes it through the builtin that already owns the digest.
 | Arg | Ops | Notes |
 |---|---|---|
 | `content` | all | required · the bytes under the operation |
-| `algo` | `hash` | `blake3` (default) · `sha256` · `sha512` |
-| `encoding` | `hash` · `sign` | `hex` (default) · `base64` — the output encoding |
+| `algo` | `hash` | `blake3` (default) · `sha256` · `sha384` · `sha512` |
+| `content_encoding` | `hash` | absent (default) · `base64` · `hex` — how `content` carries bytes |
+| `encoding` | `hash` · `sign` | `hex` (default) · `base64` — the output encoding · `sri` · `oci` under `hash` only |
 | `key` | `sign` | required · the Ed25519 private key · **MUST be a `${{ secrets.X }}` reference** |
 | `public_key` | `verify` | required · the Ed25519 public key (a `const:`/`inputs:` value — a public key is not a secret) |
 | `signature` | `verify` | required · the signature to check, in `encoding:` |

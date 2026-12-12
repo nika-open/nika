@@ -123,7 +123,12 @@ pub static ALL_BUILTINS: &[Builtin] = &[
         &["pattern", "path", "case_insensitive"],
         &["pattern"],
     ),
-    Builtin::with_required("hash", Data, &["content", "algo", "encoding"], &["content"]),
+    Builtin::with_required(
+        "hash",
+        Data,
+        &["content", "content_encoding", "algo", "encoding"],
+        &["content"],
+    ),
     // `image_compose` (stdlib §Media graduate #5 · an ordered PNG list → ONE
     // PNG · grid/row/column · byte-identical · every input an fs.read the
     // check judges · NIKA-BUILTIN-IMAGE_COMPOSE-001..006). The closed arg set

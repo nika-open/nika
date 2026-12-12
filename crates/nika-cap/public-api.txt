@@ -176,9 +176,10 @@ pub fn nika_cap::HarnessGate::from(t: T) -> T
 #[non_exhaustive] pub enum nika_cap::HashAlgorithm
 pub nika_cap::HashAlgorithm::Blake3
 pub nika_cap::HashAlgorithm::Sha256
+pub nika_cap::HashAlgorithm::Sha384
 pub nika_cap::HashAlgorithm::Sha512
 impl nika_cap::HashAlgorithm
-pub const nika_cap::HashAlgorithm::ALL: [Self; 3]
+pub const nika_cap::HashAlgorithm::ALL: [Self; 4]
 pub const fn nika_cap::HashAlgorithm::as_str(self) -> &'static str
 pub fn nika_cap::HashAlgorithm::parse(value: &str) -> core::option::Option<Self>
 impl core::clone::Clone for nika_cap::HashAlgorithm
@@ -214,12 +215,54 @@ impl<T> core::clone::CloneToUninit for nika_cap::HashAlgorithm where T: core::cl
 pub unsafe fn nika_cap::HashAlgorithm::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_cap::HashAlgorithm
 pub fn nika_cap::HashAlgorithm::from(t: T) -> T
+#[non_exhaustive] pub enum nika_cap::HashContentEncoding
+pub nika_cap::HashContentEncoding::Base64
+pub nika_cap::HashContentEncoding::Hex
+impl nika_cap::HashContentEncoding
+pub const nika_cap::HashContentEncoding::ALL: [Self; 2]
+pub const fn nika_cap::HashContentEncoding::as_str(self) -> &'static str
+pub fn nika_cap::HashContentEncoding::decode(self, content: &serde_json::value::Value) -> core::result::Result<alloc::vec::Vec<u8>, alloc::string::String>
+pub fn nika_cap::HashContentEncoding::parse(value: &str) -> core::option::Option<Self>
+impl core::clone::Clone for nika_cap::HashContentEncoding
+pub fn nika_cap::HashContentEncoding::clone(&self) -> nika_cap::HashContentEncoding
+impl core::cmp::Eq for nika_cap::HashContentEncoding
+impl core::cmp::PartialEq for nika_cap::HashContentEncoding
+pub fn nika_cap::HashContentEncoding::eq(&self, other: &nika_cap::HashContentEncoding) -> bool
+impl core::fmt::Debug for nika_cap::HashContentEncoding
+pub fn nika_cap::HashContentEncoding::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_cap::HashContentEncoding
+impl core::marker::StructuralPartialEq for nika_cap::HashContentEncoding
+impl<T, U> core::convert::Into<U> for nika_cap::HashContentEncoding where U: core::convert::From<T>
+pub fn nika_cap::HashContentEncoding::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_cap::HashContentEncoding where U: core::convert::Into<T>
+pub type nika_cap::HashContentEncoding::Error = core::convert::Infallible
+pub fn nika_cap::HashContentEncoding::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_cap::HashContentEncoding where U: core::convert::TryFrom<T>
+pub type nika_cap::HashContentEncoding::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_cap::HashContentEncoding::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_cap::HashContentEncoding where T: core::clone::Clone
+pub type nika_cap::HashContentEncoding::Owned = T
+pub fn nika_cap::HashContentEncoding::clone_into(&self, target: &mut T)
+pub fn nika_cap::HashContentEncoding::to_owned(&self) -> T
+impl<T> core::any::Any for nika_cap::HashContentEncoding where T: 'static + ?core::marker::Sized
+pub fn nika_cap::HashContentEncoding::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_cap::HashContentEncoding where T: ?core::marker::Sized
+pub fn nika_cap::HashContentEncoding::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_cap::HashContentEncoding where T: ?core::marker::Sized
+pub fn nika_cap::HashContentEncoding::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_cap::HashContentEncoding where T: core::clone::Clone
+pub unsafe fn nika_cap::HashContentEncoding::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_cap::HashContentEncoding
+pub fn nika_cap::HashContentEncoding::from(t: T) -> T
 #[non_exhaustive] pub enum nika_cap::HashEncoding
 pub nika_cap::HashEncoding::Base64
 pub nika_cap::HashEncoding::Hex
+pub nika_cap::HashEncoding::Oci
+pub nika_cap::HashEncoding::Sri
 impl nika_cap::HashEncoding
-pub const nika_cap::HashEncoding::ALL: [Self; 2]
+pub const nika_cap::HashEncoding::ALL: [Self; 4]
 pub const fn nika_cap::HashEncoding::as_str(self) -> &'static str
+pub const fn nika_cap::HashEncoding::defines(self, algo: nika_cap::HashAlgorithm) -> bool
 pub fn nika_cap::HashEncoding::parse(value: &str) -> core::option::Option<Self>
 impl core::clone::Clone for nika_cap::HashEncoding
 pub fn nika_cap::HashEncoding::clone(&self) -> nika_cap::HashEncoding
@@ -1223,6 +1266,7 @@ pub const nika_cap::RUNNER_FLOOR_ENV_VARS: &[&str]
 pub const nika_cap::SYSTEM_VOICE_ESPEAK: &str
 pub const nika_cap::SYSTEM_VOICE_SAY: &str
 pub const nika_cap::WITHHELD_JQ_NATIVES: &[nika_cap::WithheldNative]
+pub fn nika_cap::base64_decode(text: &str) -> core::result::Result<alloc::vec::Vec<u8>, alloc::string::String>
 pub fn nika_cap::binds_proc(prefix: &str) -> bool
 pub fn nika_cap::builtin_effect(tool: &str, args: core::option::Option<&serde_json::value::Value>) -> core::option::Option<nika_cap::BuiltinEffect>
 pub fn nika_cap::builtin_egresses(tool: &str) -> bool

@@ -94,6 +94,103 @@ fn hash_accepts_json_and_defers_only_the_templated_choice() {
 }
 
 #[test]
+fn hash_decodes_literal_content_by_the_run_reading() {
+    for args in [
+        json!({"content": "YWJj", "content_encoding": "base64"}),
+        json!({"content": {"bytes_base64": "YWJj", "len": 3}, "content_encoding": "base64"}),
+        json!({"content": "", "content_encoding": "base64"}),
+        json!({"content": "616263", "content_encoding": "hex"}),
+        json!({"content": "${{ tasks.read.output }}", "content_encoding": "base64"}),
+        json!({"content": {"bytes_base64": "${{ with.b }}", "len": 9}, "content_encoding": "base64"}),
+        json!({"content": "YWJ", "content_encoding": "${{ inputs.scheme }}"}),
+        // Without content_encoding an object is compact JSON, as before.
+        json!({"content": {"bytes_base64": "YWJj", "len": 4}}),
+    ] {
+        silent("nika:hash", &args);
+    }
+    for (args, said) in [
+        (
+            json!({"content": "YWJ", "content_encoding": "base64"}),
+            "multiple of 4",
+        ),
+        (
+            json!({"content": {"bytes_base64": "YWJj", "len": 4}, "content_encoding": "base64"}),
+            "`len: 4` is not the 3 byte(s)",
+        ),
+        (
+            json!({"content": {"data": "YWJj"}, "content_encoding": "base64"}),
+            "{bytes_base64, len}",
+        ),
+        (
+            json!({"content": 42, "content_encoding": "base64"}),
+            "base64 string",
+        ),
+        (
+            json!({"content": "61626", "content_encoding": "hex"}),
+            "even number",
+        ),
+        (
+            json!({"content": "abc", "content_encoding": "utf16"}),
+            "content_encoding",
+        ),
+        (
+            json!({"content": "abc", "content_encoding": 64}),
+            "content_encoding",
+        ),
+    ] {
+        let found = only("nika:hash", &args);
+        assert!(found.contains(said), "{args} → {found}");
+        assert!(found.contains("§nika:hash"), "{found}");
+    }
+}
+
+#[test]
+fn hash_refuses_a_labelled_form_its_standard_does_not_define() {
+    for (algo, encoding) in [
+        ("sha256", "sri"),
+        ("sha384", "sri"),
+        ("sha512", "sri"),
+        ("sha256", "oci"),
+        ("sha512", "oci"),
+        ("blake3", "oci"),
+        ("sha384", "hex"),
+        ("sha384", "base64"),
+    ] {
+        silent(
+            "nika:hash",
+            &json!({"content": "abc", "algo": algo, "encoding": encoding}),
+        );
+    }
+    let blake3_sri = only("nika:hash", &json!({"content": "abc", "encoding": "sri"}));
+    assert!(
+        blake3_sri.contains("`encoding: sri` defines sha256 · sha384 · sha512"),
+        "{blake3_sri}"
+    );
+    assert!(
+        blake3_sri.contains("`algo: blake3`, the default"),
+        "{blake3_sri}"
+    );
+    let sha384_oci = only(
+        "nika:hash",
+        &json!({"content": "abc", "algo": "sha384", "encoding": "oci"}),
+    );
+    assert!(
+        sha384_oci.contains("`encoding: oci` defines blake3 · sha256 · sha512"),
+        "{sha384_oci}"
+    );
+    // A templated side makes no pairing claim; an invalid one is reported once.
+    silent(
+        "nika:hash",
+        &json!({"content": "abc", "algo": "${{ inputs.algo }}", "encoding": "sri"}),
+    );
+    let md5 = only(
+        "nika:hash",
+        &json!({"content": "abc", "algo": "md5", "encoding": "sri"}),
+    );
+    assert!(!md5.contains("defines"), "{md5}");
+}
+
+#[test]
 fn wait_takes_duration_xor_until() {
     // Neither and both are the two failures; exactly one is the contract.
     assert!(only("nika:wait", &json!({})).contains("XOR"));

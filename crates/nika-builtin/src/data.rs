@@ -11,7 +11,7 @@
 use jaq_core::load::{Arena, Error as JqLoadError, File, Loader};
 use jaq_core::{Compiler, Vars};
 use jaq_json::{Val, read};
-use nika_cap::{HashAlgorithm, HashEncoding, JqClock, JqNoAnswer};
+use nika_cap::{HashAlgorithm, HashContentEncoding, HashEncoding, JqClock, JqNoAnswer};
 use nika_dataflow::jq::{
     Segment, answer_binding, answer_isolated, check_input, guarded, is_isolated, natives, render,
     render_error,
@@ -1044,14 +1044,14 @@ fn content_bytes(args: &Args, code: &'static str) -> Result<String, BuiltinFailu
 const HASH_CODE: &str = "NIKA-BUILTIN-HASH-001";
 
 struct HashArgs {
-    content: String,
+    content: Vec<u8>,
     algorithm: HashAlgorithm,
     encoding: HashEncoding,
 }
 
 impl HashArgs {
     fn parse(args: &Args) -> Result<Self, BuiltinFailure> {
-        let content = content_bytes(args, HASH_CODE)?;
+        let content = hash_content(args)?;
         // Preserve type-error precedence and absence versus null. Serde's
         // Option<T> would silently treat explicit null as the default.
         let algo = opt_str(args, "algo", HASH_CODE)?;
@@ -1068,6 +1068,9 @@ impl HashArgs {
             }
             None => HashEncoding::default(),
         };
+        if !encoding.defines(algorithm) {
+            return Err(undefined_hash_pairing(algorithm, encoding));
+        }
         Ok(Self {
             content,
             algorithm,
@@ -1076,21 +1079,64 @@ impl HashArgs {
     }
 }
 
+/// The bytes under the digest. Without `content_encoding:` a string is its
+/// UTF-8 and any other value its compact JSON, as before. With it, the bytes
+/// the value carries, read by the one reading `nika check` uses
+/// (builtins-v0.1.md §nika:hash · binary content).
+fn hash_content(args: &Args) -> Result<Vec<u8>, BuiltinFailure> {
+    let content = match args.get("content") {
+        None | Some(serde_json::Value::Null) => {
+            return Err(BuiltinFailure::new(HASH_CODE, "`content:` is required"));
+        }
+        Some(value) => value,
+    };
+    let Some(scheme) = opt_str(args, "content_encoding", HASH_CODE)? else {
+        return Ok(content_bytes(args, HASH_CODE)?.into_bytes());
+    };
+    let scheme = HashContentEncoding::parse(scheme).ok_or_else(|| {
+        BuiltinFailure::new(
+            HASH_CODE,
+            format!("`content_encoding:` must be base64|hex, got {scheme}"),
+        )
+    })?;
+    scheme
+        .decode(content)
+        .map_err(|why| BuiltinFailure::new(HASH_CODE, why))
+}
+
+fn undefined_hash_pairing(algorithm: HashAlgorithm, encoding: HashEncoding) -> BuiltinFailure {
+    let defined: Vec<&str> = HashAlgorithm::ALL
+        .into_iter()
+        .filter(|choice| encoding.defines(*choice))
+        .map(HashAlgorithm::as_str)
+        .collect();
+    BuiltinFailure::new(
+        HASH_CODE,
+        format!(
+            "`encoding: {}` defines {} — not `algo: {}`",
+            encoding.as_str(),
+            defined.join("|"),
+            algorithm.as_str()
+        ),
+    )
+}
+
 fn unsupported_hash_algo(value: &str) -> BuiltinFailure {
     BuiltinFailure::new(
         HASH_CODE,
-        format!("unsupported algo `{value}` (blake3|sha256|sha512 · md5/sha1 are broken)"),
+        format!("unsupported algo `{value}` (blake3|sha256|sha384|sha512 · md5/sha1 are broken)"),
     )
 }
 
 fn unsupported_hash_encoding(value: &str) -> BuiltinFailure {
     BuiltinFailure::new(
         HASH_CODE,
-        format!("`encoding:` must be hex|base64, got {value}"),
+        format!("`encoding:` must be hex|base64|sri|oci, got {value}"),
     )
 }
 
-/// Hash `content:` (blake3 default · sha256/sha512). md5/sha1 refused.
+/// Hash `content:` (blake3 default · sha256/sha384/sha512). md5/sha1
+/// refused. `sri` and `oci` put the algorithm in front of the digest.
 pub(crate) fn hash(args: &Args) -> BuiltinOutcome {
     let HashArgs {
         content,
@@ -1098,9 +1144,10 @@ pub(crate) fn hash(args: &Args) -> BuiltinOutcome {
         encoding,
     } = HashArgs::parse(args)?;
     let digest: Vec<u8> = match algorithm {
-        HashAlgorithm::Blake3 => blake3::hash(content.as_bytes()).as_bytes().to_vec(),
-        HashAlgorithm::Sha256 => sha2::Sha256::digest(content.as_bytes()).to_vec(),
-        HashAlgorithm::Sha512 => sha2::Sha512::digest(content.as_bytes()).to_vec(),
+        HashAlgorithm::Blake3 => blake3::hash(&content).as_bytes().to_vec(),
+        HashAlgorithm::Sha256 => sha2::Sha256::digest(&content).to_vec(),
+        HashAlgorithm::Sha384 => sha2::Sha384::digest(&content).to_vec(),
+        HashAlgorithm::Sha512 => sha2::Sha512::digest(&content).to_vec(),
         other => {
             return Err(unsupported_hash_algo(other.as_str()));
         }
@@ -1108,6 +1155,8 @@ pub(crate) fn hash(args: &Args) -> BuiltinOutcome {
     let encoded = match encoding {
         HashEncoding::Hex => hex_encode(&digest),
         HashEncoding::Base64 => base64_encode(&digest),
+        HashEncoding::Sri => format!("{}-{}", algorithm.as_str(), base64_encode(&digest)),
+        HashEncoding::Oci => format!("{}:{}", algorithm.as_str(), hex_encode(&digest)),
         other => {
             return Err(unsupported_hash_encoding(other.as_str()));
         }
@@ -1154,63 +1203,9 @@ pub(crate) fn base64_encode(bytes: &[u8]) -> String {
     out
 }
 
-/// Standard base64 decode (RFC 4648 · the encoder's mirror) — strict:
-/// canonical alphabet only, correct `=` padding, no whitespace. The
-/// consumer is `nika:write`'s binary-content clause, whose input is OUR
-/// OWN `base64_encode` output (`nika:read binary: true`) — strictness
-/// is therefore a round-trip invariant, not user hostility.
-pub(crate) fn base64_decode(text: &str) -> Result<Vec<u8>, String> {
-    fn val(c: u8) -> Result<u32, String> {
-        match c {
-            b'A'..=b'Z' => Ok(u32::from(c - b'A')),
-            b'a'..=b'z' => Ok(u32::from(c - b'a') + 26),
-            b'0'..=b'9' => Ok(u32::from(c - b'0') + 52),
-            b'+' => Ok(62),
-            b'/' => Ok(63),
-            other => Err(format!("invalid base64 byte 0x{other:02x}")),
-        }
-    }
-    let bytes = text.as_bytes();
-    if !bytes.len().is_multiple_of(4) {
-        return Err("base64 length must be a multiple of 4".to_owned());
-    }
-    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
-    for (i, quad) in bytes.chunks_exact(4).enumerate() {
-        let last = (i + 1) * 4 == bytes.len();
-        // 4-byte window — a bytecount dep for this is the lint's blind
-        // spot, not ours.
-        #[allow(clippy::naive_bytecount)]
-        let pads = quad.iter().filter(|&&c| c == b'=').count();
-        // `=` is legal only as the final 1-2 bytes of the final quad.
-        let pads_ok = match pads {
-            0 => true,
-            1 => last && quad[3] == b'=',
-            2 => last && quad[2] == b'=' && quad[3] == b'=',
-            _ => false,
-        };
-        if !pads_ok {
-            return Err("malformed base64 padding".to_owned());
-        }
-        // MUTATION (equivalent): `|` vs `^` — the four 6-bit values land
-        // on DISJOINT bit ranges (<<18, <<12, <<6, <<0), so OR and XOR
-        // pack identically (the encoder's documented mirror class).
-        let n = (val(quad[0])? << 18)
-            | (val(quad[1])? << 12)
-            | (if pads >= 2 { 0 } else { val(quad[2])? << 6 })
-            | (if pads >= 1 { 0 } else { val(quad[3])? });
-        #[allow(clippy::cast_possible_truncation)] // each shift isolates one byte
-        {
-            out.push((n >> 16) as u8);
-            if pads < 2 {
-                out.push((n >> 8) as u8);
-            }
-            if pads < 1 {
-                out.push(n as u8);
-            }
-        }
-    }
-    Ok(out)
-}
+/// The strict standard base64 decoder (RFC 4648 §4): one decoder for the
+/// engine, shared with `nika:hash` and `nika check` (`nika_cap`).
+pub(crate) use nika_cap::base64_decode;
 
 #[cfg(test)]
 mod tests;

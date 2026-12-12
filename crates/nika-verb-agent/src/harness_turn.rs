@@ -78,6 +78,9 @@ pub(crate) fn report(outcome: &HarnessOutcome, input: &AgentInput) -> SeatReport
     seat.cost_estimate.clone_from(&outcome.cost_estimate);
     seat.last_message.clone_from(&outcome.last_message);
     seat.notices = outcome.notices;
+    seat.adapter = (outcome.agent_info.as_ref()).map(|info| {
+        nika_types::access::AdapterIdentity::received(info.name.as_deref(), info.version.as_deref())
+    });
     seat
 }
 

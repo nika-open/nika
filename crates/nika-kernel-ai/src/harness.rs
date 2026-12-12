@@ -743,6 +743,29 @@ pub struct HarnessOutcome {
     /// How many notices the harness sent during this turn, those past the surfaced bound
     /// included ([`HarnessEvent::Notice`]): none of them is part of `output`.
     pub notices: u32,
+    /// How the agent application named itself when it answered `initialize`. `None`: no
+    /// answer was read, so nothing is known of it.
+    pub agent_info: Option<AgentInfo>,
+}
+
+/// How an agent application named itself in its `initialize` answer (`agentInfo.name` ·
+/// `agentInfo.version`), as received: never parsed or compared here. A member the answer did
+/// not carry, or carried as anything but a string, is `None`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct AgentInfo {
+    /// `agentInfo.name`.
+    pub name: Option<String>,
+    /// `agentInfo.version`.
+    pub version: Option<String>,
+}
+
+impl AgentInfo {
+    /// The application that answered `initialize` with `name` and `version`.
+    #[must_use]
+    pub fn new(name: Option<String>, version: Option<String>) -> Self {
+        Self { name, version }
+    }
 }
 
 impl HarnessOutcome {
@@ -762,6 +785,7 @@ impl HarnessOutcome {
             images: Vec::new(),
             selection: HarnessSelection::default(),
             notices: 0,
+            agent_info: None,
         }
     }
 
@@ -782,6 +806,13 @@ impl HarnessOutcome {
     #[must_use]
     pub fn with_stop_reason(mut self, stop_reason: HarnessStopReason) -> Self {
         self.stop_reason = Some(stop_reason);
+        self
+    }
+
+    /// Attach how the agent application named itself on `initialize`.
+    #[must_use]
+    pub fn with_agent_info(mut self, agent_info: Option<AgentInfo>) -> Self {
+        self.agent_info = agent_info;
         self
     }
 

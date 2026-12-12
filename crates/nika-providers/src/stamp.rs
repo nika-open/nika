@@ -33,6 +33,11 @@ fn s(v: &str) -> FieldValue {
 /// `access_requirement` (the author's words) and, when the call reported
 /// it, `access_selection` (what was requested, sent, read back and
 /// attested — `nika/access-selection@1`). Both are absent otherwise.
+///
+/// A lane a seat served stamps `access_adapter` (`nika/access-adapter@1`):
+/// the adapter its session ran on, as it named itself on `initialize`, a
+/// member it did not name `null`. Absent when no answer to `initialize`
+/// was read, on a lane no seat served, and on a failed task.
 pub fn push_access_fields(
     fields: &mut Vec<(&'static str, FieldValue)>,
     model: Option<&str>,
@@ -66,10 +71,10 @@ pub fn push_access_fields(
     }
 }
 
-/// The authored requirement and the call's selection evidence, each as
-/// ONE compact JSON text (the `outcome` precedent) — absent when the lane
-/// carries none, so a file without `run.access`/`run.reasoning` keeps its
-/// frames byte-identical.
+/// The authored requirement, the call's selection evidence and the adapter
+/// a seat ran on, each as ONE compact JSON text (the `outcome` precedent) —
+/// absent when the lane carries none, so a file without
+/// `run.access`/`run.reasoning` keeps its frames byte-identical.
 fn push_selection_fields(
     fields: &mut Vec<(&'static str, FieldValue)>,
     lane: &nika_types::access::AccessPlan,
@@ -79,6 +84,9 @@ fn push_selection_fields(
     }
     if let Some(selection) = &lane.selection {
         fields.push(("access_selection", s(&selection.to_json().to_string())));
+    }
+    if let Some(adapter) = &lane.adapter {
+        fields.push(("access_adapter", s(&adapter.to_json().to_string())));
     }
 }
 

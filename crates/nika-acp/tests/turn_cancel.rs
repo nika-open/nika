@@ -31,7 +31,7 @@ use agent_client_protocol::{Agent, ByteStreams};
 use futures_core::Stream as _;
 use nika_harness::wire;
 use nika_kernel::ai::harness::{
-    HarnessEvent, HarnessEventStream, HarnessOutcome, HarnessRequest, HarnessStop,
+    AgentInfo, HarnessEvent, HarnessEventStream, HarnessOutcome, HarnessRequest, HarnessStop,
     HarnessStopReason, ToolCallStatus,
 };
 use serde_json::Value;
@@ -321,7 +321,9 @@ async fn a_stopped_turn_cancels_once_and_completes_with_the_partial_text() {
     assert_eq!(
         rest,
         vec![Seen::Completed(Box::new(
-            HarnessOutcome::new(PARTIAL).with_stop_reason(HarnessStopReason::Cancelled),
+            HarnessOutcome::new(PARTIAL)
+                .with_stop_reason(HarnessStopReason::Cancelled)
+                .with_agent_info(Some(AgentInfo::new(None, None))),
         ))]
     );
 }
@@ -385,7 +387,9 @@ async fn a_stop_answers_the_pending_permission_cancelled() {
         vec![
             Seen::Call("call-1".to_owned(), ToolCallStatus::Pending, true),
             Seen::Completed(Box::new(
-                HarnessOutcome::new(PARTIAL).with_stop_reason(HarnessStopReason::Cancelled),
+                HarnessOutcome::new(PARTIAL)
+                    .with_stop_reason(HarnessStopReason::Cancelled)
+                    .with_agent_info(Some(AgentInfo::new(None, None))),
             )),
         ]
     );

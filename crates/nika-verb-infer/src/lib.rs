@@ -203,6 +203,9 @@ pub struct HarnessInferOutput {
     pub observed_model: Option<String>,
     /// How the authored selection travelled — set only under a requirement.
     pub selection: Option<nika_types::access::SelectionEvidence>,
+    /// The adapter the seat's session ran on, as it named itself on `initialize`; `None` when
+    /// no answer to it was read.
+    pub adapter: Option<nika_types::access::AdapterIdentity>,
 }
 
 #[cfg(feature = "access-harness")]
@@ -215,7 +218,15 @@ impl HarnessInferOutput {
             requested_model: requested_model.into(),
             observed_model: None,
             selection: None,
+            adapter: None,
         }
+    }
+
+    /// Attach the adapter the seat's session ran on.
+    #[must_use]
+    pub fn with_adapter(mut self, adapter: Option<nika_types::access::AdapterIdentity>) -> Self {
+        self.adapter = adapter;
+        self
     }
 
     /// Attach the responder the seat named.

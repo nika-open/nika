@@ -12,7 +12,7 @@
 use std::pin::Pin;
 
 use futures_core::Stream;
-use nika_kernel::ai::harness::{HarnessEvent, HarnessRequest};
+use nika_kernel::ai::harness::{AgentInfo, HarnessEvent, HarnessRequest};
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, ReadHalf, WriteHalf};
 
@@ -71,6 +71,13 @@ async fn session_on(
     answer: Value,
 ) -> Played {
     let mut initialized = json!({"result":{"protocolVersion":1,"agentCapabilities":{}}});
+    let member = |info: &Option<Value>, key: &str| {
+        (info.as_ref())
+            .and_then(|info| info.get(key))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    let answered = AgentInfo::new(member(&agent_info, "name"), member(&agent_info, "version"));
     if let Some(agent_info) = agent_info {
         initialized["result"]["agentInfo"] = agent_info;
     }
@@ -128,6 +135,7 @@ async fn session_on(
         beats,
         error,
         methods,
+        answered,
     }
 }
 
@@ -142,17 +150,21 @@ struct Played {
     beats: Vec<Beat>,
     error: Option<HarnessError>,
     methods: Vec<String>,
+    /// How the scripted adapter named itself on `initialize`: what each outcome carries.
+    answered: AgentInfo,
 }
 
 fn opened() -> Value {
     json!({"result":{"sessionId":SESSION}})
 }
 
-/// The outcome a failed turn leaves: its text, no stop reason, and `usage` when reported.
+/// The outcome a failed turn leaves: its text, no stop reason, and `usage` when reported, on an
+/// adapter whose `initialize` answer named nothing of itself.
 fn failed_outcome(text: &str, usage: Option<TokenUsage>) -> HarnessOutcome {
     let mut outcome = HarnessOutcome::new(text);
     outcome.usage_source = usage.as_ref().map(|_| AdapterReport::PromptResult);
     outcome.usage = usage;
+    outcome.agent_info = Some(AgentInfo::default());
     outcome
 }
 
@@ -438,6 +450,7 @@ fn unrun(notice: &str) -> Vec<Value> {
 fn unreported(played: Played, notice: &str, reason: &str) {
     let mut expected = failed_outcome(notice, None);
     expected.context = Some(HarnessContext::new(0, 1_048_576));
+    expected.agent_info = Some(played.answered.clone());
     assert_eq!(
         played.beats,
         vec![
@@ -577,5 +590,37 @@ async fn an_unrun_turn_of_the_antigravity_seat_fails_whatever_the_server_names_i
         )
         .await;
         unreported(played, notice, reason);
+    }
+}
+
+/// Each outcome carries how the adapter named itself on `initialize`, as received: a member it
+/// named is kept, one it left out or sent as anything but a string is `None`.
+#[tokio::test]
+async fn an_outcome_carries_how_the_adapter_named_itself() {
+    let answer = json!({"result":{"stopReason":"end_turn",
+        "_meta":{"jetbrains":{"air":{"version":1,"sessionFailure":{"id":"t:error",
+        "revision":1,"category":"service","severity":"error","title":"down",
+        "actions":["retry"]}}}}}});
+    for (agent_info, expected) in [
+        (
+            Some(json!({"name":"@agentclientprotocol/codex-acp","version":"1.13.1"})),
+            AgentInfo::new(
+                Some("@agentclientprotocol/codex-acp".to_owned()),
+                Some("1.13.1".to_owned()),
+            ),
+        ),
+        (
+            Some(json!({"name":"OpenCode","version":2})),
+            AgentInfo::new(Some("OpenCode".to_owned()), None),
+        ),
+        (Some(json!({})), AgentInfo::new(None, None)),
+        (None, AgentInfo::new(None, None)),
+    ] {
+        let played = session_of(agent_info.clone(), opened(), working(), answer.clone()).await;
+        let failed = (played.beats.iter()).find_map(|beat| match beat {
+            Beat::Failed(outcome) => Some(outcome.agent_info.clone()),
+            _ => None,
+        });
+        assert_eq!(failed, Some(Some(expected)), "{agent_info:?}");
     }
 }

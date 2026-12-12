@@ -30,7 +30,7 @@ use agent_client_protocol::v1::schema::{
 use agent_client_protocol::{Agent, ByteStreams, Client};
 use futures_core::Stream as _;
 use nika_kernel::ai::harness::{
-    HarnessEvent, HarnessEventStream, HarnessOutcome, HarnessRequest, HarnessStopReason,
+    AgentInfo, HarnessEvent, HarnessEventStream, HarnessOutcome, HarnessRequest, HarnessStopReason,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream};
@@ -255,7 +255,9 @@ fn answered_turn() -> Vec<Seen> {
     vec![
         Seen::Chunk(CHUNK.to_owned()),
         Seen::Completed(Box::new(
-            HarnessOutcome::new(CHUNK).with_stop_reason(HarnessStopReason::EndTurn),
+            HarnessOutcome::new(CHUNK)
+                .with_stop_reason(HarnessStopReason::EndTurn)
+                .with_agent_info(Some(AgentInfo::new(None, None))),
         )),
     ]
 }

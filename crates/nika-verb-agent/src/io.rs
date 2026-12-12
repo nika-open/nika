@@ -341,6 +341,9 @@ pub struct SeatReport {
     /// How many notices the harness sent apart from its answer during the session's turns
     /// (`AgentEvent::HarnessNotice`): none of them is part of the value.
     pub notices: u32,
+    /// The adapter the session ran on, as it named itself on `initialize`; `None` when no
+    /// answer to it was read.
+    pub adapter: Option<nika_types::access::AdapterIdentity>,
 }
 
 impl SeatReport {

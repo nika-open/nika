@@ -93,7 +93,8 @@ where
     W: AsyncWrite + Unpin + Send,
 {
     /// Keep the adapter's own identity from its `initialize` answer: the name its measured
-    /// rows are keyed by and the release a measured speed control holds for.
+    /// rows are keyed by and the release a measured speed control holds for, and both as the
+    /// answer named them, which every outcome then carries.
     pub(super) fn record_agent(&mut self, initialize: &Value) {
         let field = |pointer: &str| {
             initialize
@@ -103,6 +104,10 @@ where
         };
         self.agent_name = field("/agentInfo/name");
         self.agent_version = field("/agentInfo/version");
+        self.agent_info = Some(nika_kernel::ai::harness::AgentInfo::new(
+            self.agent_name.clone(),
+            self.agent_version.clone(),
+        ));
     }
 
     /// The selections that depend on the model, in order: the effort, then the

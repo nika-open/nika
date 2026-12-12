@@ -25,9 +25,9 @@ use std::task::{Context, Poll};
 
 use futures_core::Stream;
 use nika_kernel::ai::harness::{
-    FollowUpReply, HarnessError, HarnessEvent, HarnessEventStream, HarnessOutcome, HarnessRequest,
-    HarnessSelection, HarnessStopReason, ModelProvenance, PermissionDecision, PermissionReply,
-    TokenUsage,
+    AgentInfo, FollowUpReply, HarnessError, HarnessEvent, HarnessEventStream, HarnessOutcome,
+    HarnessRequest, HarnessSelection, HarnessStopReason, ModelProvenance, PermissionDecision,
+    PermissionReply, TokenUsage,
 };
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
@@ -150,6 +150,7 @@ where
             start,
             agent_name: None,
             agent_version: None,
+            agent_info: None,
             confined: None,
             turn: turn::TurnLedger::default(),
             title_offered: false,
@@ -220,6 +221,9 @@ struct Driver<R, W> {
     /// The adapter's own release (`agentInfo.version`): what a measured speed control holds for,
     /// and whether the measured confinement row was made on it (measured or carried).
     agent_version: Option<String>,
+    /// How the application named itself in its `initialize` answer, once one was read: each
+    /// outcome carries it ([`HarnessOutcome::agent_info`]).
+    agent_info: Option<AgentInfo>,
     /// The mode the session was confined to before the prompt (NIK-266): held for the whole
     /// turn, a reported change away from it ends the session.
     confined: Option<String>,
@@ -675,6 +679,7 @@ where
         outcome.observed_model.clone_from(&self.observed_model);
         outcome.observed_model_source = self.observed_source;
         outcome.images = self.media.images();
+        outcome.agent_info.clone_from(&self.agent_info);
         outcome.selection = self.selection.clone();
         outcome
             .selection

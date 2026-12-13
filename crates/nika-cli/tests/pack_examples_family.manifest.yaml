@@ -267,10 +267,12 @@ entries:
   - { slug: launch-campaign-forge, expect: { rc: 3, finding: NIKA-1801 } }
   # model-bench: each ask pins its own ollama seat (the bench IS the seats),
   # and a task's own `model:` outranks the mock seat, so the try door refuses
-  # the rehearsal before any call (exit 3, no typed code), names the three
-  # pinned tasks and ends on a line that opens with `nothing ran.`. Its real
-  # run (`--model self`) needs the models it names.
-  - { slug: model-bench, expect: { rc: 3, refusal: "nothing ran." } }
+  # the rehearsal before any call (exit 3, no typed code) and names the three
+  # pinned tasks. The row passes when stderr contains `cannot rehearse on
+  # mock/echo`, words only that refusal prints: a run that failed after a
+  # call does not print them. Its real run (`--model self`) needs the models
+  # it names.
+  - { slug: model-bench, expect: { rc: 3, refusal: "cannot rehearse on mock/echo" } }
 
   # ── The honest skips — launched by no hermetic gate, named and counted ──
   # delegate: its agent holds the three legs of the lethal trifecta, so a

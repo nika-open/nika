@@ -884,7 +884,7 @@ fn line_col(source: &str, at: usize) -> (usize, usize) {
     (line, column + 1)
 }
 
-/// Shared `--json` MODELS row shape. `code` rides only when the refusal/// `--json` — the ONE verdict object (`nika_cli_host::oracle::audit_json`
+/// `--json` — the ONE verdict object (`nika_cli_host::oracle::audit_json`
 /// · the same keys the MCP oracle emits · ADR-124) plus this door's own
 /// decoration: the ambient budget the cwd can see.
 fn json_verdict(

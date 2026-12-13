@@ -90,18 +90,27 @@ fn finding_row(kind: &str, gate: &str, source: &str, e: &SchemaError) -> serde_j
 /// A leading byte-order mark is not a column (#1608): the span indexes the
 /// caller's text, mark included, and an editor shows line 1 from the
 /// character after it, as the CLI's frame does.
+///
+/// A line ends where the YAML scanner ends one, as the CLI counts it: at
+/// `\n`, at `\r\n` once, or at a lone `\r`. A `\r` whose `\n` lies past the
+/// offset has not ended its line yet.
 fn line_col(source: &str, byte: usize) -> (usize, usize) {
     let mut at = byte.min(source.len());
     while at > 0 && !source.is_char_boundary(at) {
         at -= 1;
     }
-    let head = &source[..at];
-    let head = head.strip_prefix('\u{feff}').unwrap_or(head);
-    let line_start = head.rfind('\n').map_or(0, |i| i + 1);
-    (
-        head.matches('\n').count() + 1,
-        head[line_start..].chars().count() + 1,
-    )
+    let body = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let mark = source.len() - body.len();
+    let head = body.get(..at.saturating_sub(mark)).unwrap_or_default();
+    let (mut line, mut line_start) = (1, 0);
+    for (i, c) in head.char_indices() {
+        let crlf_head = c == '\r' && body.as_bytes().get(i + 1) == Some(&b'\n');
+        if (c == '\n' || c == '\r') && !crlf_head {
+            (line, line_start) = (line + 1, i + 1);
+        }
+    }
+    let column = head.get(line_start..).unwrap_or_default().chars().count();
+    (line, column + 1)
 }
 
 /// The verdict payload. `legs` is the closed list of passes this build
@@ -283,26 +292,76 @@ mod tests {
         /// Gate-6 property · for ANY unicode source and ANY byte offset,
         /// line_col agrees with a naive char-walking reference and never
         /// panics — mid-char offsets, past-end offsets, empty sources,
-        /// newline-at-offset included. The walker is a DIFFERENT algorithm
-        /// (one pass over chars, counting) so a shared blind spot would
+        /// a break at the offset included. The source mixes `\n`, `\r` and
+        /// `\r\n` breaks among its characters. The walker is a DIFFERENT
+        /// algorithm (one pass over chars, counting, a `\r` held until the
+        /// next char says whether it was lone) so a shared blind spot would
         /// need the same bug written twice. A leading byte-order mark is
         /// not a column (#1608): the walker skips it as its first char.
         #[test]
         fn line_col_agrees_with_a_char_walker(
             marked in proptest::bool::ANY,
-            body in "\\PC{0,120}",
+            body in "[\\PC\\r\\n]{0,120}",
             raw_offset in 0usize..200,
         ) {
             let source = if marked { format!("\u{feff}{body}") } else { body };
             let (line, col) = line_col(&source, raw_offset);
             let mut at = raw_offset.min(source.len());
             while at > 0 && !source.is_char_boundary(at) { at -= 1; }
-            let (mut rl, mut rc) = (1usize, 1usize);
+            let (mut rl, mut rc, mut held_cr) = (1usize, 1usize, false);
             for (i, c) in source[..at].chars().enumerate() {
                 if i == 0 && c == '\u{feff}' { continue; }
+                if held_cr && c != '\n' { rl += 1; rc = 1; }
+                held_cr = c == '\r';
                 if c == '\n' { rl += 1; rc = 1; } else { rc += 1; }
             }
+            if held_cr && !source[at..].starts_with('\n') { rl += 1; rc = 1; }
             proptest::prop_assert_eq!((line, col), (rl, rc));
+        }
+    }
+
+    /// The CLI's own position cases (`nika check --json`), asserted here on
+    /// the browser checker's arithmetic: a byte inside a character floors to
+    /// it, past the end clamps, a byte-order mark is no column, and a line
+    /// ends at `\n`, `\r\n` once, or a lone `\r`.
+    #[test]
+    fn line_col_counts_lines_as_the_cli_counts_them() {
+        let text = "ab\né: x";
+        assert_eq!(line_col(text, 4), (2, 1), "byte 4 sits inside `é`");
+        assert_eq!(line_col(text, 5), (2, 2));
+        assert_eq!(line_col(text, 999), (2, 5));
+        assert_eq!(line_col("\u{feff}ab", 3), (1, 1));
+        assert_eq!(line_col("\u{feff}ab", 4), (1, 2));
+        assert_eq!(line_col("a: 1\r\nbé: x", 9), (2, 3), "CRLF is one break");
+        assert_eq!(line_col("a: 1\rbé: x", 8), (2, 3), "a lone CR is a break");
+        assert_eq!(line_col("a\r\r\nb", 4), (3, 1), "a lone CR, then CRLF");
+        assert_eq!(line_col("a\r\nb", 2), (1, 3), "a CR before its LF");
+        assert_eq!(
+            line_col("\u{feff}a\r\nb: c", 7),
+            (2, 2),
+            "a mark, then CRLF"
+        );
+    }
+
+    /// The fixture the CLI's `--json` lane pins too, with the same position:
+    /// lines ended by a lone `\r`, then by mixed breaks, put the colon the
+    /// scanner stops at on line 6, column 19, and the span on its byte.
+    #[test]
+    fn a_lone_carriage_return_source_names_the_position_the_cli_names() {
+        for source in [
+            "nika: p\rmodel: mock/echo\rtasks:\r  a:\r    infer:\r      prompt: Note: here\r",
+            "nika: p\rmodel: mock/echo\r\ntasks:\n  a:\r    infer:\r\n      prompt: Note: here\r",
+        ] {
+            let v: serde_json::Value = serde_json::from_str(&check(source)).unwrap();
+            let row = &v["findings"][0];
+            assert_eq!(row["code"], "NIKA-PARSE-001", "{source:?}: {row}");
+            let colon = source.find(": here").unwrap();
+            assert_eq!(row["span"]["start"], colon, "{source:?}: {row}");
+            assert_eq!(
+                (&row["line"], &row["col"]),
+                (&serde_json::json!(6), &serde_json::json!(19)),
+                "{source:?}: {row}"
+            );
         }
     }
 

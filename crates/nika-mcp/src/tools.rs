@@ -312,16 +312,24 @@ pub(crate) fn execute(name: &str, args: &Value) -> Result<String, String> {
 /// may still leave the native path. Split out of `check` to stay under
 /// the house function cap. The risk grade rides every arm — the CLI card
 /// shows it on every audited card (P0-6: « clean » alone never names the
-/// rope a declared grant hands over).
+/// rope a declared grant hands over). A clean file a run refuses is never
+/// green: `ready` false marks it `⚠` and says `run ready ✖`, as the card's
+/// layers line does.
 fn native_first_verdict(
     native: &[&str],
     strict: bool,
     grade: nika_check::RiskGrade,
+    ready: bool,
 ) -> Result<String, String> {
     let word = grade.as_str();
+    let (mark, run) = if ready {
+        ("✔", "")
+    } else {
+        ("⚠", " · run ready ✖")
+    };
     if native.is_empty() {
         return Ok(format!(
-            "✔ clean — audited before a single token was spent · risk {word}"
+            "{mark} clean{run} — audited before a single token was spent · risk {word}"
         ));
     }
     let rows = native
@@ -340,8 +348,8 @@ fn native_first_verdict(
         ));
     }
     Ok(format!(
-        "✔ clean (advisory) — audited before a single token was spent · risk {word}. {n} \
-         native-first hint(s) are NOT enforced because native_strict=false; the same \
+        "{mark} clean (advisory){run} — audited before a single token was spent · risk {word}. \
+         {n} native-first hint(s) are NOT enforced because native_strict=false; the same \
          file fails `nika check --native-strict` and the run gate:\n{rows}"
     ))
 }
@@ -352,12 +360,14 @@ fn native_first_verdict(
 /// (JSON) and the explain panel — they are not fail-set members
 /// (`glob-readme` has no FS ·
 /// `jq-as-map` is a style ratchet). This oracle is what an agent reads
-/// before handing a file to a human.
+/// before handing a file to a human. `ready` false keeps the advisory line
+/// off green, as the headline is.
 fn paid_ready_verdict(
     paid: &[&nika_check::Hint],
     strict: bool,
     grade: nika_check::RiskGrade,
     prefix: &str,
+    ready: bool,
 ) -> Result<String, String> {
     let hard: Vec<&&nika_check::Hint> = paid
         .iter()
@@ -394,8 +404,9 @@ fn paid_ready_verdict(
              (risk {word}):\n{rows}"
         ));
     }
+    let mark = if ready { "✔" } else { "⚠" };
     Ok(format!(
-        "{prefix}\n✔ clean (advisory) — paid_ready is false; {n} paid-run \
+        "{prefix}\n{mark} clean (advisory) — paid_ready is false; {n} paid-run \
          hint(s) are NOT enforced because native_strict=false. The same file \
          fails this oracle by default (risk {word}):\n{rows}"
     ))
@@ -521,16 +532,22 @@ fn media_beside_estimate(
 /// cap (the `native_first_verdict` precedent). Still carries the catalog
 /// cross-check: the ghost-model specimen IS clean (the provider
 /// resolves), and a warning that only rode the dirty path would never
-/// be seen.
+/// be seen. `layers` is the verdict's RUN READY: a clean file a run
+/// refuses says so and names each blocker, as `nika check` does.
 fn clean_verdict(
     native: &[&str],
     paid: &[&nika_check::Hint],
     strict: bool,
     grade: nika_check::RiskGrade,
     catalog_warnings: &[Value],
+    layers: &nika_cli_host::display::check_render::VerdictLayers,
 ) -> Result<String, String> {
-    let verdict = native_first_verdict(native, strict, grade)?;
-    let verdict = paid_ready_verdict(paid, strict, grade, &verdict)?;
+    let ready = runs(layers);
+    let verdict = native_first_verdict(native, strict, grade, ready)?;
+    let mut verdict = paid_ready_verdict(paid, strict, grade, &verdict, ready)?;
+    if !ready {
+        verdict.push_str(&run_blocker_rows(layers));
+    }
     if catalog_warnings.is_empty() {
         return Ok(verdict);
     }
@@ -541,6 +558,40 @@ fn clean_verdict(
         .collect::<Vec<_>>()
         .join("\n");
     Ok(format!("{verdict}\n{rows}"))
+}
+
+/// A run starts on the file: its RUN READY layer is not `✖` (unknown until
+/// admission is not a refusal).
+fn runs(layers: &nika_cli_host::display::check_render::VerdictLayers) -> bool {
+    layers.run_ready() != Some(false)
+}
+
+/// A clean audit and whether a run starts on the file ([`runs`]): the fix
+/// door words its headline from `run_ready`, never from the text.
+pub(crate) struct CleanAudit {
+    /// The clean answer, as the plain `nika_check` returns it.
+    pub(crate) text: String,
+    /// False when the RUN READY layer is `✖`.
+    pub(crate) run_ready: bool,
+}
+
+/// What keeps a clean file from running, one row each: the blockers the
+/// card's `run ready` layer names, or the ACCESS lines when access alone
+/// refused.
+fn run_blocker_rows(layers: &nika_cli_host::display::check_render::VerdictLayers) -> String {
+    let why = if layers.blockers.is_empty() {
+        &layers.access_lines
+    } else {
+        &layers.blockers
+    };
+    let mut rows = "\nrun ready ✖".to_owned();
+    if !why.is_empty() {
+        rows.push_str(" · blocked by:");
+    }
+    for line in why {
+        let _ = write!(rows, "\n  · {line}");
+    }
+    rows
 }
 
 /// Derive the repair hand-offs from the report's serialized finding surface.
@@ -584,7 +635,7 @@ fn check(args: &Value) -> Result<String, String> {
         .get("verbose")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    audit_with(yaml, native_strict, verbose)
+    audit_with(yaml, native_strict, verbose).map(|clean| clean.text)
 }
 
 /// The plain audit — the ONE facade (`nika_cli_host::oracle` · ADR-124):
@@ -593,13 +644,13 @@ fn check(args: &Value) -> Result<String, String> {
 /// (`fix: true` is check plus a pen, never a different audit). Source
 /// only: composition and skills are unjudged here, and the verdict
 /// object says so (`judged`).
-pub(crate) fn audit(yaml: &str, native_strict: bool) -> Result<String, String> {
+pub(crate) fn audit(yaml: &str, native_strict: bool) -> Result<CleanAudit, String> {
     audit_with(yaml, native_strict, false)
 }
 
 /// [`audit`] with `verbose`: a clean answer carries the verdict object too
 /// (W3-F8 · the same keys a dirty answer carries).
-fn audit_with(yaml: &str, native_strict: bool, verbose: bool) -> Result<String, String> {
+fn audit_with(yaml: &str, native_strict: bool, verbose: bool) -> Result<CleanAudit, String> {
     let audit = nika_cli_host::oracle::audit_source(
         yaml,
         "-",
@@ -632,6 +683,7 @@ fn audit_with(yaml: &str, native_strict: bool, verbose: bool) -> Result<String, 
             native_strict,
             audit.verdict.grade,
             &warnings,
+            &audit.verdict.layers,
         )?;
         let mut text = format!(
             "{verdict}\n{}",
@@ -659,7 +711,10 @@ fn audit_with(yaml: &str, native_strict: bool, verbose: bool) -> Result<String, 
                 .map_err(|e| format!("check report serialization failed: {e}"))?;
             let _ = write!(text, "\n{detail}");
         }
-        return Ok(text);
+        return Ok(CleanAudit {
+            text,
+            run_ready: runs(&audit.verdict.layers),
+        });
     }
     Err(dirty_payload(&audit, lanes))
 }

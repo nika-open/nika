@@ -9,9 +9,15 @@ checker assembled from this prose. Keep its engine/spec identity with the
 result. Judge `clean` (the exit's verdict under the flags you passed —
 under `--native-strict` an exec a builtin covers is a `findings[]` row and
 `native_strict_clean` repeats `clean`) separately from `paid_ready`:
-a file can be paid-ready and still fail a permits finding. For composition,
-inspect `judged` and the children's findings; a report that did not resolve
-children cannot certify the tree.
+a file can be paid-ready and still fail a permits finding. `findings[]`
+names every reason `clean` is false: the static checks, the lane
+refusals, and the MODELS and SKILLS rungs (`kind: model`, one row per
+task a refused model serves, and `kind: skill`, each with its code when
+the rung names one; their detail stays in `model_findings` and
+`skill_findings`). A binary before this rule could report `clean: false`
+with an empty `findings[]` when only a model or a skill was refused.
+For composition, inspect `judged` and the children's findings; a report
+that did not resolve children cannot certify the tree.
 
 Check readiness never authorizes execution, spend, a wider permit, or a
 publication. Carry out execution already authorized by the user without

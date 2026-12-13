@@ -49,6 +49,16 @@ case "$1 $(basename "$file" .nika)" in
     esac
     ;;
   "inspect small") echo '{"workflow":"small","nodes":[{"id":"a","kind":"task","tool":"nika:read"},{"id":"b","kind":"task","tool":"nika:jq"}],"edges":[{"from":"a","to":"b","kind":"data"}]}' ;;
+  "check overcap")
+    case " $* " in
+      *" --json "*)
+        echo '{"clean":false,"findings":[{"kind":"model","gate":"MODELS","severity":"error","task":"t","message":"model `openai/gpt-4o-mini`: max_tokens above its cap"}],"verdicts":{"blockers":["capacity: openai/gpt-4o-mini · max_tokens above its cap"]},"permits":{"needed":{}},"cost":{"tasks":[]},"data_journey":{"model_endpoints":[]}}'
+        exit 2
+        ;;
+      *) printf '%s\n' "  COST   no model call" ;;
+    esac
+    ;;
+  "inspect overcap") echo '{"workflow":"overcap","nodes":[{"id":"t","kind":"task"}],"edges":[]}' ;;
   "check wide")
     case " $* " in
       *" --model mock/echo "*)
@@ -63,6 +73,17 @@ case "$1 $(basename "$file" .nika)" in
     esac
     ;;
   "inspect wide") echo '{"workflow":"wide","nodes":[{"id":"t1","kind":"task","tool":"nika:fetch"},{"id":"t2","kind":"task","tool":"nika:jq","when":"x"},{"id":"t3","kind":"task","fan_out":true},{"id":"t4","kind":"task","tool":"nika:prompt"},{"id":"t5","kind":"task"},{"id":"t6","kind":"task"},{"id":"t7","kind":"task"},{"id":"t8","kind":"task"},{"id":"t9","kind":"task","tool":"nika:write"}],"edges":[{"from":"t1","to":"t9","kind":"data"},{"from":"t2","to":"t9","kind":"data"},{"from":"t1","to":"t5","kind":"control","predicate":"failure"}]}' ;;
+  "check seated" | "check launch")
+    case "$(basename "$file" .nika)" in
+      seated) ref='{"id":"codex"}' ;;
+      *) ref='{"id":null}' ;;
+    esac
+    case " $* " in
+      *" --json "*) echo '{"clean":true,"native_strict_clean":true,"paid_ready":true,"findings":[],"hints":[],"verdicts":{"blockers":[]},"permits":{"needed":{"exec":false,"fs":{"read":[],"write":[]},"net":{"http":[]},"tools":[]}},"cost":{"bounded_total_usd":0,"tasks":[]},"data_journey":{"sources":[],"writes":[],"model_endpoints":[{"model":"ollama/llama3.2","task":"ask","provider":"ollama","locus":"local","priced":false,"seat":'"$ref"'}],"seats":[{"seat":'"$ref"',"tasks":["ask"],"terms_unknown_for":["ask"],"local_models":true}]}}' ;;
+      *) printf '%s\n' "  COST   not priced" ;;
+    esac
+    ;;
+  "inspect seated" | "inspect launch") echo '{"workflow":"seat","nodes":[{"id":"ask","kind":"task"}],"edges":[]}' ;;
   "check mute") echo "this is not json" ;;
   *) exit 64 ;;
 esac
@@ -71,6 +92,8 @@ chmod +x "$ROOT/bin/nika"
 : >"$ROOT/small.nika"
 : >"$ROOT/wide.nika"
 : >"$ROOT/mute.nika"
+: >"$ROOT/seated.nika"
+: >"$ROOT/launch.nika"
 card() { env -u CARGO_TARGET_DIR NIKA_BIN="$ROOT/bin/nika" python3 "$CARD" "$@" 2>&1; }
 
 out="$(card "$ROOT/small.nika")"
@@ -81,6 +104,10 @@ check "no gate is said in plain words" "$out" "none: a run never waits for a per
 check "the cost line is the one check prints" "$out" "COST   no model call"
 check "a small local job leaves the review optional" "$out" "Review    optional"
 check "a job with no model says no model is called on mock" "$out" "called even on mock   no"
+if grep -qF "seat" <<<"$out"; then
+  echo "FAIL a report without a seat names one"
+  FAILS=$((FAILS + 1))
+else echo "ok   a report without a seat names none"; fi
 
 out="$(card "$ROOT/wide.nika")"
 rc_is "a refused check is exit 2" 2 $?
@@ -109,6 +136,14 @@ else
   echo "FAIL --json is not the expected shape"
   FAILS=$((FAILS + 1))
 fi
+
+# ── a declared seat receives the task data whatever model it runs
+out="$(card "$ROOT/seated.nika")"
+check "a named seat leaves the machine, even with a local model" "$out" "seat codex (ask)"
+check "and the card says what it cannot know of a seat" "$out" "a seat receives the task data; check cannot know whether it sends it on"
+check "and asks for a review" "$out" "an effect leaves the machine"
+out="$(card "$ROOT/launch.nika")"
+check "a seat a launch chooses is named so" "$out" "a seat chosen at launch (ask)"
 
 # ── the plan the person approved, and what was added since
 export CLAUDE_PLUGIN_DATA="$ROOT/data"
@@ -145,6 +180,15 @@ rc_is "a file that is not there is exit 3" 3 $?
 out="$(NIKA_BIN="$ROOT/bin/absent" PATH="/usr/bin:/bin" python3 "$CARD" "$ROOT/small.nika" 2>&1)"
 rc_is "a missing binary is exit 127" 127 $?
 check "and it is said plainly" "$out" "nika is not installed"
+
+# ── a row with no code, and the capacity blocker that would repeat it
+: >"$ROOT/overcap.nika"
+out="$(card "$ROOT/overcap.nika")"
+check "a row with no code is named by its kind" "$out" "model: model \`openai/gpt-4o-mini\`"
+if grep -qF "None:" <<<"$out" || grep -qF "blocker: capacity:" <<<"$out"; then
+  echo "FAIL a codeless row reads None, or its capacity blocker repeats it"
+  FAILS=$((FAILS + 1))
+else echo "ok   a codeless row is never None, and its capacity blocker is not said twice"; fi
 
 if [ "$FAILS" -eq 0 ]; then echo "all green"; else
   echo "$FAILS failure(s)"

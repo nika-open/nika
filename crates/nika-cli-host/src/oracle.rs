@@ -503,6 +503,7 @@ pub fn judge(
     if let Some(blocker) = project_files_blocker(wf, judged) {
         layers.blockers.push(blocker);
     }
+    layers.blockers.extend(child_project_files_blockers(report));
     // What a seat cannot honour blocks RUN READY here, as it refuses the run (D2).
     let seats = seat_fields::judge(wf, report, &plan);
     layers.blockers.extend(seats.blockers);
@@ -566,6 +567,21 @@ fn project_files_blocker(wf: &RawWorkflow, judged: Judged) -> Option<String> {
     } else {
         "project files: not read on this door (their path, boundary, read and content laws are unjudged), and a run does not carry them yet".to_owned()
     })
+}
+
+/// The run refuses a child workflow naming a project file as it refuses the root (spec 02
+/// §Project files): each call whose closure names one blocks RUN READY, with the path down to it.
+/// A door that read no child lists no call, and its verdict says composition went unjudged.
+fn child_project_files_blockers(report: &CheckReport) -> Vec<String> {
+    (report.composed_calls.iter())
+        .filter_map(|call| {
+            let file = call.project_file.as_ref()?;
+            Some(format!(
+                "project files: task `{}` calls {file}; a run does not carry them yet and refuses this workflow before any task",
+                call.task
+            ))
+        })
+        .collect()
 }
 
 /// One past the project-file cap: a reader handing over more says the file is over it.
@@ -755,6 +771,106 @@ pub fn model_finding_rows(findings: &[ModelFinding]) -> Vec<Value> {
         .collect()
 }
 
+/// A rung whose refusals `clean` reads beside the report's own: each is a `findings[]` kind of
+/// its own (`snake_case`, a closed set that only grows), filed under the rung's ladder keyword.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rung {
+    /// The MODELS rung: a model that does not resolve, or a capacity or thinking limit.
+    Models,
+    /// The SKILLS rung: a `skills:` reference that does not load.
+    Skills,
+}
+
+impl Rung {
+    const fn kind(self) -> &'static str {
+        match self {
+            Self::Models => "model",
+            Self::Skills => "skill",
+        }
+    }
+
+    const fn gate(self) -> &'static str {
+        match self {
+            Self::Models => "MODELS",
+            Self::Skills => "SKILLS",
+        }
+    }
+}
+
+/// The rows `clean` reads beyond the report's own, in order: the lane refusals, then the MODELS
+/// and SKILLS rungs, so `findings[]` names every reason the verdict is false.
+fn verdict_rows(
+    verdict: &Verdict,
+    report: &CheckReport,
+    lanes: Lanes,
+    skills: &ResolvedSkills,
+) -> Vec<Value> {
+    let mut rows: Vec<Value> = (verdict.lane_findings(report, lanes).iter())
+        .map(LaneFinding::row)
+        .collect();
+    rows.extend(rung_rows(&verdict.models.findings, &skills.findings));
+    rows
+}
+
+/// The MODELS and SKILLS rungs' refusals as `findings[]` rows, in the unified shape: one per
+/// finding and task (a finding that names no task keeps one row). `model_findings` and
+/// `skill_findings` stay the rungs' detail.
+fn rung_rows(models: &[ModelFinding], skills: &[nika_schema::skill::SkillFinding]) -> Vec<Value> {
+    let mut rows = Vec::new();
+    for finding in models {
+        let message = format!("model `{}`: {}", finding.model, finding.why);
+        let code = finding.code.as_deref();
+        if finding.tasks.is_empty() {
+            rows.push(rung_row(Rung::Models, code, &message, None));
+        }
+        for task in &finding.tasks {
+            rows.push(rung_row(Rung::Models, code, &message, Some(task)));
+        }
+    }
+    for finding in skills {
+        let message = format!("skill `{}`: {}", finding.path, finding.detail);
+        let task = Some(finding.task.as_str());
+        rows.push(rung_row(Rung::Skills, Some(finding.code), &message, task));
+    }
+    rows
+}
+
+/// One rung refusal in the unified `findings[]` shape. `code` rides when the rung named one, and
+/// `docs_url` only when that code is in the registry, so a bare namespace never links a page
+/// that does not exist.
+fn rung_row(rung: Rung, code: Option<&str>, message: &str, task: Option<&str>) -> Value {
+    let mut row = serde_json::json!({
+        "kind": rung.kind(),
+        "gate": rung.gate(),
+        "severity": "error",
+        "message": message,
+    });
+    if let Some(code) = code {
+        row["code"] = Value::String(code.to_owned());
+        if nika_pack::error_codes()
+            .iter()
+            .any(|known| known.code == code)
+        {
+            let url = format!("{}/{code}", nika_schema::error::ERROR_DOCS_BASE);
+            row["docs_url"] = Value::String(url);
+        }
+    }
+    if let Some(task) = task {
+        row["task"] = Value::String(task.to_owned());
+    }
+    row
+}
+
+/// Append `rows` to the report's `findings[]`, creating it when the report wrote none.
+fn fold_rows(obj: &mut Map<String, Value>, rows: Vec<Value>) {
+    match obj.get_mut("findings").and_then(Value::as_array_mut) {
+        Some(findings) => findings.extend(rows),
+        None => {
+            obj.insert("findings".to_owned(), Value::Array(rows));
+        }
+    }
+}
+
 /// Presence-gated model truth on the verdict object — `models_unjudged`
 /// · `model_findings` · `models_catalog_warnings`; `clean` never reads
 /// the warnings.
@@ -856,19 +972,9 @@ pub fn audit_json(
         hints.retain(|hint| !verdict.withholds_row(hint));
         push_advisory_hints(hints, &verdict.drift, &verdict.harness, wf);
     }
-    // The lane refusals ride `findings[]` and `clean` reads them: the
-    // same rows, the same predicate the exit code reads.
-    let lane_rows: Vec<Value> = verdict
-        .lane_findings(report, lanes)
-        .iter()
-        .map(LaneFinding::row)
-        .collect();
-    match obj.get_mut("findings").and_then(Value::as_array_mut) {
-        Some(findings) => findings.extend(lane_rows),
-        None => {
-            obj.insert("findings".to_owned(), Value::Array(lane_rows));
-        }
-    }
+    // The lane refusals and the MODELS and SKILLS rungs ride `findings[]`, and `clean` reads
+    // them all: the same rows, the same predicate the exit code reads.
+    fold_rows(&mut obj, verdict_rows(verdict, report, lanes, skills));
     let strict_clean = verdict.strict_clean(report, lanes);
     obj.insert("clean".to_owned(), Value::Bool(strict_clean));
     obj.insert(
@@ -1474,6 +1580,53 @@ mod tests {
         );
     }
 
+    /// `nika run` and `nika serve` refuse a child workflow that names a project file, as they
+    /// refuse the root: a door that reads the child says so on the caller, whose RUN READY names
+    /// the call, the child and the file. A child that names none blocks nothing.
+    #[test]
+    fn a_child_naming_a_project_file_blocks_its_callers_run_ready() {
+        let child = "nika: child\nmodel: mock/echo\npermits: { fs: { read: [\"./prompts/**\"] } }\ntasks:\n  brief:\n    infer:\n      prompt: { file: ./prompts/brief.md }\n      max_tokens: 8\n";
+        let parent = "nika: parent\ntasks:\n  call:\n    invoke: { workflow: ./child.nika }\n";
+        let project_blockers = |child: &str| -> (Vec<String>, Option<bool>) {
+            let mut read = |path: &str| {
+                if path == "child.nika" {
+                    Ok(child.to_owned())
+                } else {
+                    Err(format!("no such file: {path}"))
+                }
+            };
+            let audit = audit_source(
+                parent,
+                "w.nika",
+                Some(&mut read),
+                None,
+                AuditOptions::default(),
+            )
+            .expect("parses");
+            assert!(audit.verdict.judged.composition, "the child was read");
+            let layers = &audit.verdict.layers;
+            let found = (layers.blockers.iter())
+                .filter(|b| b.starts_with("project files"))
+                .cloned()
+                .collect();
+            (found, layers.run_ready())
+        };
+        assert_eq!(
+            project_blockers(child),
+            (
+                vec![
+                    "project files: task `call` calls `./child.nika` · task `brief` prompt \
+                     `./prompts/brief.md`; a run does not carry them yet and refuses this \
+                     workflow before any task"
+                        .to_owned()
+                ],
+                Some(false)
+            )
+        );
+        let inline = child.replace("prompt: { file: ./prompts/brief.md }", "prompt: hi");
+        assert_eq!(project_blockers(inline.as_str()).0, Vec::<String>::new());
+    }
+
     /// A model override never repairs an invalid access pin. Without the
     /// override, the missing model is also disclosed beside that refusal.
     #[test]
@@ -1720,6 +1873,8 @@ mod harness_tests;
 /// What a mock lane does not stub: the tasks whose own effects can reach the network (#1605).
 mod network;
 
+#[cfg(test)]
+mod findings_fold_tests;
 #[cfg(test)]
 mod network_tests;
 

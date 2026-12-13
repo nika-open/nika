@@ -120,6 +120,10 @@ pub struct ComposedCall {
     /// itself when set: it is both ends of the route.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shell_after_net: Option<String>,
+    /// The first project file (a `prompt` · `system` · `schema` `{ file: }`) the child or a
+    /// workflow below it names: a run does not carry project files yet and refuses the caller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_file: Option<String>,
     /// Which of the three order facts above stand for a workflow the check
     /// could not resolve: a guess (fail-closed), worded « may » by the order
     /// law, never « does ».
@@ -151,6 +155,7 @@ impl ComposedCall {
             net: Some(why.to_owned()),
             shell: Some(why.to_owned()),
             shell_after_net: Some(why.to_owned()),
+            project_file: None,
             order_guessed: OrderGuessed {
                 net: true,
                 shell: true,
@@ -347,6 +352,8 @@ struct Reach {
     /// The order law's facts ([`ComposedCall::net`] · [`ComposedCall::shell`]
     /// · [`ComposedCall::shell_after_net`]).
     order: OrderFacts,
+    /// The first project file named ([`ComposedCall::project_file`]).
+    project_file: Option<Witness>,
     /// Every workflow below resolved.
     resolved: bool,
     /// The union of each workflow's inferred needs (`super::permits_infer`).
@@ -371,6 +378,7 @@ impl Reach {
             effect: Some(Witness::here(why.to_owned())),
             effect_conditional: false,
             order: OrderFacts::everywhere(why),
+            project_file: None,
             resolved: false,
             needs: Permits::new(),
             opaque: Permits::new(),
@@ -395,6 +403,7 @@ impl Reach {
                 .shell_after_net
                 .as_ref()
                 .map(|w| w.render(target)),
+            project_file: self.project_file.as_ref().map(|w| w.render(target)),
             order_guessed: OrderGuessed {
                 net: self.order.net.as_ref().is_some_and(|w| w.guess),
                 shell: self.order.shell.as_ref().is_some_and(|w| w.guess),
@@ -499,6 +508,7 @@ fn reach_of_file(
             reach
                 .order
                 .fill(under(&below.order.net), under(&below.order.shell));
+            prefer_known(&mut reach.project_file, under(&below.project_file));
             let sink = Sink::of_closure(below.effect.is_some(), below.effect_conditional);
             acts.push((sink, below.effect.as_ref().map(|w| w.under(target))));
             reach.resolved &= below.resolved;
@@ -758,6 +768,9 @@ fn own_reach(wf: &RawWorkflow, declared: Option<&Permits>) -> Reach {
         effect: None,
         effect_conditional: false,
         order: OrderFacts::default(),
+        project_file: (nika_schema::project_file_refs(wf).first()).map(|(task, field, file)| {
+            Witness::here(format!("task `{task}` {field} `{}`", file.path.value))
+        }),
         resolved: true,
         needs: inferred.permits,
         opaque: declared.map_or_else(Permits::new, |d| faces_of(d, opaque)),

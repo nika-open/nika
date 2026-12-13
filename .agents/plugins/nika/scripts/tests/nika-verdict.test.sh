@@ -51,17 +51,57 @@ case "$2" in
     echo '{"clean":false,"findings":[{"code":"NIKA-AUTH-006","message":"this write has no grant — add it"}],"permits":{"needed":{"fs":{"read":["notes/week.md"]},"net":{"http":["example.org"]},"tools":["nika:read"]}}}'
     exit 2
     ;;
+  *seated*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"data_journey":{"model_endpoints":[{"task":"ask","model":"opencode/big-pickle","provider":"opencode","locus":"cloud","priced":false,"seat":{"id":"opencode"}}],"seats":[{"seat":{"id":"opencode"},"tasks":["ask","fix"],"terms_unknown_for":["fix"],"terms":[{"model":"opencode/big-pickle","says":"what it receives may be used to improve the model","source":"https://opencode.ai/docs/console/models","read_on":"2026-12-12"}]}]}}'
+    ;;
+  *codexseat*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"data_journey":{"model_endpoints":[{"task":"ask","model":"openai/gpt-5.5","provider":"openai","locus":"cloud","priced":true,"retention":null,"trains":null,"seat":{"id":"codex"}}],"seats":[{"seat":{"id":"codex"},"tasks":["ask"],"terms_unknown_for":["ask"]}]}}'
+    ;;
+  *covered*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"data_journey":{"model_endpoints":[{"task":"ask","model":"opencode/big-pickle","provider":"opencode","locus":"cloud","priced":false,"retention":null,"trains":null,"seat":{"id":"opencode"}}],"seats":[{"seat":{"id":"opencode"},"tasks":["ask"],"terms":[{"model":"opencode/big-pickle","says":"what it receives may be used to improve the model","source":"https://opencode.ai/docs/console/models","read_on":"2026-12-12"}]}]}}'
+    ;;
+  *cloud*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"data_journey":{"model_endpoints":[{"task":"ask","model":"openai/gpt-4o-mini","provider":"openai","locus":"cloud","priced":true,"retention":"30","trains":"no"}]}}'
+    ;;
+  *launch*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"data_journey":{"model_endpoints":[{"task":"ask","model":"ollama/llama3.2","provider":"ollama","locus":"local","priced":false,"seat":{"id":null}}],"seats":[{"seat":{"id":null},"tasks":["ask"],"terms_unknown_for":["ask"],"local_models":true}]}}'
+    ;;
   *) echo '{"clean":true,"findings":[],"permits":{"needed":{"fs":{"read":["notes/week.md"]},"tools":["nika:read"]}}}' ;;
 esac
 STUB
 chmod +x "$ROOT/bin/nika"
-for name in good bad crash slow; do printf 'nika: %s\ntasks: {}\n' "$name" >"$ROOT/$name.nika"; done
+for name in good bad crash slow seated launch codexseat covered cloud; do printf 'nika: %s\ntasks: {}\n' "$name" >"$ROOT/$name.nika"; done
 verdict() { (cd "$ROOT" && env -u CARGO_TARGET_DIR NIKA_BIN="$ROOT/bin/nika" NIKA_KIT_TIMEOUT_SECONDS=1 python3 "$VERDICT" "$@" 2>&1); }
 
 out="$(verdict good.nika)"
 rc_is "a clean check is exit 0" 0 $?
 check "what the file reads is named" "$out" "Reads: notes/week.md"
 check "and it is ready" "$out" "Verdict: ready to run"
+refuse "a report without a seat names none" "$out" "Goes through"
+
+out="$(verdict seated.nika)"
+check "a seated model goes through its seat" "$out" "opencode/big-pickle (through the seat opencode)"
+refuse "and is never said to be in the cloud" "$out" "in the cloud"
+check "the seat is named with its tasks, where the data goes and its terms" "$out" "Goes through: the seat opencode, for 2 tasks: the task data leaves this machine through it, and its terms are unknown, except for the models below"
+check "no host of its own is never called nothing outside the machine" "$out" "Can reach: no host of its own (the seat below receives the task data)"
+check "a dated term is quoted with its source" "$out" "opencode/big-pickle: what it receives may be used to improve the model (https://opencode.ai/docs/console/models, read 2026-12-12)"
+
+out="$(verdict launch.nika)"
+check "a seat a launch chooses is named so" "$out" "ollama/llama3.2 (on this machine, through a seat chosen at launch)"
+check "a local model never keeps the data from the seat" "$out" "Goes through: a seat chosen at launch, for 1 task: the task data goes to it, and its terms are unknown; its model runs on this machine, but the seat still receives the data"
+
+out="$(verdict codexseat.nika)"
+check "a seated cloud model goes through its seat" "$out" "openai/gpt-5.5 (through the seat codex)"
+check "and its data leaves this machine through the seat" "$out" "Goes through: the seat codex, for 1 task: the task data leaves this machine through it, and its terms are unknown"
+refuse "never with the API's retention" "$out" "keeps data"
+refuse "nor its training terms" "$out" "train"
+
+out="$(verdict covered.nika)"
+check "a seat whose every model a source covers points to its terms" "$out" "the task data leaves this machine through it, and its terms are below"
+
+out="$(verdict cloud.nika)"
+check "an unseated cloud model keeps its API terms" "$out" "openai/gpt-4o-mini (in the cloud, keeps data 30 days, does not train on it)"
+check "and a file with no host and no seat reaches nothing" "$out" "Can reach: nothing outside this machine"
 
 out="$(verdict bad.nika)"
 rc_is "a refusal is exit 2" 2 $?

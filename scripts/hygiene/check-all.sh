@@ -54,17 +54,19 @@ unpack_result() {
 # check (schema validity, layer discipline, …) whose only failure mode should be
 # a real violation. A vector timing out under load (e.g. a concurrent sibling
 # `cargo` build pinning the CPU) is a FALSE red that blocks a correct push — the
-# very "social noise" ADR-090 exists to kill. So the ceiling is generous (60s,
-# ~5x the slowest vector's ~12s baseline) and env-overridable for extreme load.
+# very "social noise" ADR-090 exists to kill. So the ceiling is generous (the
+# defaults below) and env-overridable for extreme load.
 # Still bounded so a genuinely-hung vector can't wedge the suite.
-# 300s default · the 60s floor then the 120s floor both produced false-RED
+# 300s, the earlier default · the 60s floor then the 120s floor both produced false-RED
 # timeouts on the cargo-walking vectors (adr-schema-valid · doc-private-items):
 # `cargo doc --document-private-items` over 37 crates is ~128s cold and exceeds
 # 120s under any concurrent compile, false-RED-ing the pre-push gate (the
 # recurring "engine red" push blocker · 2026-06-11 → 2026-06-14 stress-to-ratchet).
-# This is a HANG guard, not a perf gate, so 300s is safe. Raise per-run via
+# This is a HANG guard, not a perf gate, so 300s was safe. Raise per-run via
 # HYGIENE_VECTOR_TIMEOUT_SECS.
-VECTOR_TIMEOUT_SECS="${HYGIENE_VECTOR_TIMEOUT_SECS:-300}"
+# 900s default · on 2026-12-12 the hygiene-self-tests vector took 314s alone on
+# a quiet Mac, so 300s false-RED-ed a gate whose every test was green.
+VECTOR_TIMEOUT_SECS="${HYGIENE_VECTOR_TIMEOUT_SECS:-900}"
 TIMEOUT_CMD=""
 if command -v timeout >/dev/null 2>&1; then
   TIMEOUT_CMD="timeout $VECTOR_TIMEOUT_SECS"

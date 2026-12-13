@@ -736,16 +736,32 @@ where
             acc.first_error = Some(fan_out::deadline_record(limit, acc.outputs.len(), total));
         }
         let item_terminals = fan_out::items_json(std::mem::take(&mut acc.items), &items, &began);
-        if acc.outputs.len() < total && ledger.tripped() && acc.first_error.is_none() {
+        let withheld = acc.outputs.len() < total;
+        if withheld && ledger.tripped() && acc.first_error.is_none() {
             acc.first_error = Some(fan_out::budget_stop_record(total - acc.outputs.len()));
         }
+        let stopped = withheld && queued_stop.load(std::sync::atomic::Ordering::Relaxed);
+        let usage = fan_out::fan_usage(usages);
+        let ran = self.fan_out_ran(acc, (total, stopped), item_terminals, usage);
+        let scope = Self::fan_out_finally_scope(records, bags, permits);
+        let seams = (ledger, run_start);
+        self.settle_after_finally((task, wf, &scope), ran, integrity, seams, started)
+            .await
+    }
 
-        // A root Stop that actually withheld an item is operator control;
-        // a token set after every item completed never erases those successes.
-        let cancelled = acc.operator_cancelled.or_else(|| {
-            (acc.outputs.len() < total && queued_stop.load(std::sync::atomic::Ordering::Relaxed))
-                .then(|| Box::new(Self::fan_out_withheld_stop()))
-        });
+    /// The settled fan-out as one task record. A root Stop that actually withheld an item
+    /// (`stopped`) is operator control; a token set after every item completed never erases
+    /// those successes.
+    fn fan_out_ran(
+        &self,
+        acc: fan_out::FanOutAccum,
+        (total, stopped): (usize, bool),
+        item_terminals: String,
+        usage: Option<Box<UsageSplit>>,
+    ) -> RanTask {
+        let cancelled = acc
+            .operator_cancelled
+            .or_else(|| stopped.then(|| Box::new(Self::fan_out_withheld_stop())));
         let result = if let Some(mut stopped) = cancelled {
             stopped.cost_usd = acc.cost_sum;
             stopped.cost_unpriced = acc.unpriced;
@@ -759,7 +775,7 @@ where
                 (acc.cost_sum, acc.unpriced),
             )
         };
-        let ran = RanTask {
+        RanTask {
             note: if matches!(&result, RunResult::OperatorCancelled(_)) {
                 crate::world_stop::fan_out_stop_note(self.world_stopped())
             } else {
@@ -777,13 +793,9 @@ where
             evidence: None,
             duration_ms: 0,
             items: Some(FanItems::new(item_terminals, acc.recovered)),
-            usage: fan_out::fan_usage(usages),
+            usage,
             result,
-        };
-        let scope = Self::fan_out_finally_scope(records, bags, permits);
-        let seams = (ledger, run_start);
-        self.settle_after_finally((task, wf, &scope), ran, integrity, seams, started)
-            .await
+        }
     }
 
     /// Whether the next fan-out item may start: the budget holds and no root Stop arrived. A Stop

@@ -2,4 +2,4 @@
 # runtime trace witness are proven at.
 # Advanced by .github/workflows/spec-pin-heal.yml (PR-only · the Diamond CI
 # tests leg judges at the new pin). Consumed by diamond-ci.yml. Never HEAD.
-1a471967fb151dee2592185c49cc99fc92453cfa
+90196c8cda996051d1c55a3e1670d1eed5daf947

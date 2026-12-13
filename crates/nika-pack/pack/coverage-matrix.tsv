@@ -652,4 +652,10 @@ authority	NIKA-AUTH-013	check-reject	conformance/tests/core/authority/119-state-
 authority	NIKA-FILE-001	check-reject	conformance/tests/core/authority/119-state-folder-file-prompt-in-folder-refused
 authority	NIKA-AUTH-013	check-reject	conformance/tests/core/authority/120-state-folder-write-overwrite-yes-refused
 authority	NIKA-AUTH-013	check-reject	conformance/tests/core/authority/121-state-folder-child-named-on-refused
+authority	NIKA-SEC-004	check-reject	conformance/tests/core/authority/123-read-for-each-const-list-outside-read-refused
+authority	(positive)	positive-check	conformance/tests/core/authority/124-read-for-each-const-list-inside-read-passes
+authority	NIKA-SEC-004	check-reject	conformance/tests/core/authority/125-read-for-each-literal-list-outside-read-refused
+authority	NIKA-AUTH-006	check-reject	conformance/tests/core/authority/126-read-for-each-known-list-no-permits-block-refused
+authority	(positive)	positive-check	conformance/tests/core/authority/127-read-for-each-literal-list-inside-read-passes
+authority	(positive)	positive-check	conformance/tests/core/authority/128-read-for-each-inputs-default-list-left-to-the-run
 errors	(recovered-task-resume)	journal-evidence	DECLARED-UNQUALIFIED (engine-runtime; 17 §A recovered task on resume: a recovered task's recover: evaluated again on each resume, its task_recovered with reevaluated: true and its mark on task_completed, and where that evaluation fails or a declared compatibility refuses it, the mark with no value on its task_failed (recovered_from, def_hash, def_hash_core, input_hash, the recorded items rows, reevaluated only where it was evaluated); a resume needs a journal of an earlier leg, owed to the engine's resume tests)

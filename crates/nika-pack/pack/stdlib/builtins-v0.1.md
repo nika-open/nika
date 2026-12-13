@@ -158,6 +158,12 @@ Throws · `NIKA-BUILTIN-WAIT-001` on absolute timeout · `-002` if the timestamp
 
 ## File builtins
 
+A file builtin's target (its `path`, or for `nika:glob` the folder its
+`pattern` walks) is judged against `permits.fs` at check or at run as
+[10 §The values check can judge](../spec/10-authority.md#the-values-check-can-judge-normative)
+states, a whole `${{ item }}` over a `for_each` collection known before the
+run included.
+
 ### `nika:read`
 ```yaml
 invoke: { tool: "nika:read", args: { path: "./config.yaml" } }
@@ -828,9 +834,14 @@ invoke:
     compile_to: vega_lite                 # optional · also writes the .vl.json sibling
 ```
 
-Pure compute + ONE permit-gated write (`out:` rides `permits.fs.write` ·
-a `data.path` source rides `permits.fs.read`). No network, no clock, no
-keys — identical `(spec, data)` produce **byte-identical SVG** on every
+Pure compute + permit-gated writes: `out:` rides `permits.fs.write`, and
+with `compile_to: vega_lite` so does the second file written beside it, the
+`.vl.json` (the `out:` path with every trailing `.svg` removed and
+`.vl.json` added). Both are judged at check in the forms
+[10 §The values check can judge](../spec/10-authority.md#the-values-check-can-judge-normative)
+gives `out:`, and at run on their resolved paths before either file is
+written. A `data.path` source rides `permits.fs.read`. No network, no
+clock, no keys — identical `(spec, data)` produce **byte-identical SVG** on every
 platform, re-runs are idempotent (hash-equal artifacts are never
 rewritten), and `outputs:` carries the receipts: `path · sha256 ·
 data_sha256 · width · height · bytes · wrote · warnings`.
@@ -1196,12 +1207,15 @@ columns, rows, scale, inputs: [{ path, sha256, width, height }],
 skipped_existing }` — artifact bytes NEVER ride outputs (the disk law).
 
 **Authority.** The tool grant, `permits.fs.read` for EVERY input and
-`permits.fs.write` for `out:`. A static checker judges each literal input
-path (or whole bare `const:` reference) as a read and a literal `out:` as a
-write, before anything runs: a missing read grant is a check-time
-`NIKA-SEC-004`, never a surprise at run, and a read grant an input uses is
-a use, never `declared-but-unused` advice. A templated list or element
-defers to the run's boundary (`NIKA-SEC-004` there).
+`permits.fs.write` for `out:`, judged before anything runs in the forms
+[10 §The values check can judge](../spec/10-authority.md#the-values-check-can-judge-normative)
+gives: an input as a read when it is a literal or a whole bare const string,
+and `out:` as a write in all three forms, a whole `${{ item }}` over a known
+`for_each` collection included. A missing read grant is a check-time
+`NIKA-SEC-004`, never a surprise at run, and a read grant an input uses is a
+use, never `declared-but-unused` advice. Any other list, element or `out:`,
+an input written `${{ item }}` included, defers to the run's boundary
+(`NIKA-SEC-004` there).
 
 Determinism contract (normative) · no wall-clock · no randomness ·
 integer/fixed-point pixel math · identical `(input bytes, args)` MUST

@@ -237,12 +237,10 @@ read: an ungranted path is never opened.
 | a boundary that admits the path | read when the task runs · its bytes ride the request | — |
 | a boundary that admits the path, and no file there can be read | the read's own failure, before any provider call | `NIKA-BUILTIN-READ-001` (no file at the path) · `NIKA-BUILTIN-READ-002` (any other read failure) |
 
-**When the path is judged.** A literal path, or a whole bare `const`
-reference to a declared string, is judged at check, before any token. Any
-other form is judged at run on its rendered value, in the lexical canonical
-form every fs effect is matched in (`.` and `..` resolved, separators
-collapsed), before the file is opened: an escape fails the task
-`NIKA-SEC-004`. Whatever the form, whether the boundary admits any read at
+**When the path is judged.** A path check can judge is judged at check,
+before any token, and any other form at run, before the file is opened, as
+[10 §The values check can judge](./10-authority.md#the-values-check-can-judge-normative)
+states. Whatever the form, whether the boundary admits any read at
 all is known before the run: an entry under no `permits:` block
 (`NIKA-AUTH-006`), or under a block whose `fs.read` admits no path
 (`NIKA-SEC-004`), is refused at check, since no rendered value can fit an
@@ -279,7 +277,7 @@ A v0.1-compliant engine MUST ·
 - **Fail an answer cut at the output cap** · when the provider reports that it stopped at `max_tokens` (Anthropic `max_tokens` · OpenAI-compatible `length` · Gemini `MAX_TOKENS`), the task fails with `NIKA-INFER-005` (`budget_error` · not transient): the visible text received is preserved at `error.details.partial_output` and the stop reason at `error.details.stop_reason`. A cut answer is never the task output and is never validated against `schema:` (it would fail `NIKA-INFER-002` and hide its cause); an empty visible answer stays `NIKA-INFER-004`. On a route that reasons by default the cap also pays for the reasoning. A partial answer that is acceptable is recovered explicitly through `on_error:`
 - **Reject** any unknown field with a clear error (`NIKA-PARSE-005`) — the choice this line used to leave open is closed by [07 §unknown key](./07-conformance.md#an-unknown-key-is-an-error-at-every-level-normative--d-2026-08-11-n20): a key can REMOVE authority, so accept-and-warn fails open
 - Resolve a `{ file: }` prompt, system or schema at compose time under [§Project files](#project-files---file--normative) · the path law (`NIKA-FILE-001`), the read boundary before the read (`NIKA-AUTH-006` · `NIKA-SEC-004`), the read law (`NIKA-FILE-002` · `NIKA-FILE-003`), then the inline templating law over a text or the schema content law over a schema (`NIKA-TYPE-007`) · never start a run with an unread or unjudged project file
-- Judge every `vision:` file against the declared `permits.fs.read` boundary BEFORE opening it ([§Vision inputs](#vision-inputs--vision-normative)) · at check for a literal or whole bare `const` path (`NIKA-AUTH-006` under an absent block · `NIKA-SEC-004` outside a declared one), and for any form under a boundary that admits no read · at run for any other form (`NIKA-SEC-004`) · fail a granted file that cannot be read with the read's own code (`NIKA-BUILTIN-READ-001` · `-002`) before any provider call · treat every `vision:` entry as a provider-egress sink of the task (`NIKA-SEC-006` · `NIKA-SEC-009`) · never fetch a `source: url` image
+- Judge every `vision:` file against the declared `permits.fs.read` boundary BEFORE opening it ([§Vision inputs](#vision-inputs--vision-normative)) · at check for a path check can judge ([10 §The values check can judge](./10-authority.md#the-values-check-can-judge-normative) · `NIKA-AUTH-006` under an absent block · `NIKA-SEC-004` outside a declared one), and for any form under a boundary that admits no read · at run for any other form (`NIKA-SEC-004`) · fail a granted file that cannot be read with the read's own code (`NIKA-BUILTIN-READ-001` · `-002`) before any provider call · treat every `vision:` entry as a provider-egress sink of the task (`NIKA-SEC-006` · `NIKA-SEC-009`) · never fetch a `source: url` image
 
 ### Subscription harness access (normative)
 
@@ -1101,10 +1099,11 @@ permits:
   `infer:` `vision:` file. The table and the timing of
   [§Vision inputs](#vision-inputs--vision-normative) apply unchanged: under an
   absent `permits:` block the entry is `NIKA-AUTH-006`, and outside a declared
-  `fs.read` it is `NIKA-SEC-004`. A literal path, or a whole bare `const`
-  reference, is judged at check, and so is any form under an `fs.read` that
-  admits no path. Any other form is judged at run on its rendered value,
-  before the file is opened. A granted file that cannot be read fails
+  `fs.read` it is `NIKA-SEC-004`. A path check can judge
+  ([10 §The values check can judge](./10-authority.md#the-values-check-can-judge-normative))
+  is judged at check, and so is any form under an `fs.read` that admits no
+  path. Any other form is judged at run, before the file is opened. A
+  granted file that cannot be read fails
   `NIKA-BUILTIN-READ-001` (no file at the path) or `NIKA-BUILTIN-READ-002`
   (any other read failure). Every file is judged and read before the session
   opens. At run, each read's decision, allowed or refused, writes one
@@ -1496,7 +1495,8 @@ halftone:
   again. Every path is judged against
   `permits.fs.write` before any byte is written to it (`NIKA-AUTH-006` under
   an absent block, `NIKA-SEC-004` outside a declared one). At check: all four
-  for a literal path or a whole bare `const` reference to a declared string,
+  for a path check can judge
+  ([10 §The values check can judge](./10-authority.md#the-values-check-can-judge-normative)),
   since how many images arrive is known only at run, and a save of any form
   under a boundary whose `fs.write` admits no path. At run, before the first
   write, every path the run will write, a rendered one included, is fitted

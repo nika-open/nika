@@ -817,11 +817,13 @@ fn mock_rehearsal_note(hosts: &[String]) -> String {
 fn run_section(s: &mut String, path: &str, report: &CheckReport, hosts: &[String]) {
     let _ = writeln!(s, "\nrun it");
     let _ = writeln!(s, "  nika run {path}");
-    let all_mock = report
-        .requirements
-        .models
-        .iter()
-        .all(|m| m.model.starts_with("mock/"));
+    // A seat's provider is read as the provider registry reads it, under any
+    // letter case: `Mock/echo` runs on the mock as `mock/echo` does.
+    let all_mock = report.requirements.models.iter().all(|m| {
+        m.model
+            .split_once('/')
+            .is_some_and(|(provider, _)| nika_providers::canonical_provider(provider) == "mock")
+    });
     if !report.requirements.models.is_empty() && !all_mock {
         // A task-level `model:` pin is envelope-only at the CLI override:
         // `--model mock/echo` would leave the pinned seat live and metered

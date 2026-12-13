@@ -133,8 +133,12 @@ pub(crate) fn default_model(menu: &[(String, &'static str)]) -> String {
 }
 
 fn model_line_comment(model: &str) -> &'static str {
-    // A bare `mock` is refused as a model id: only `mock/<name>`, in any case, rehearses.
-    if model.contains('/') && nika_catalog::is_mock_model(model) {
+    // The run refuses a bare `mock` or `mock/` as a model id: only `mock/<name>`, in any letter
+    // case, rehearses.
+    let named = model
+        .split_once('/')
+        .is_some_and(|(_, name)| !name.is_empty());
+    if named && nika_catalog::is_mock_model(model) {
         "rehearsal · zero key · swap for any catalog seat"
     } else if model.starts_with("ollama/")
         || model.starts_with("llamacpp/")

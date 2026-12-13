@@ -202,11 +202,13 @@ it says the run would refuse the file and gives the check's reasons; with
 then. Its `--json` answer agrees. Its cost line names the real reason a
 cost has no limit: a step with no token cap, a step that runs once per item
 of a list known only at run, a workflow it calls, or a model with no
-catalog price, which no longer reads as a missing cap. A seated model reads
-« on this machine » only where its seat says every model runs there, and a
-seated mock, which can only be an input's default, reads as the default a
-launch replaces. A seat, endpoint or journey of an odd shape no longer
-stops the verdict.
+catalog price, which no longer reads as a missing cap. A workflow that only
+calls other workflows gets their bound instead of « no model call », and a
+proven zero reads as $0. A seated model reads « on this machine » only
+where its seat says every model runs there, and a seated mock, which can
+only be an input's default, reads as the default a launch replaces. A
+report with a value of an odd shape, in any field the verdict reads, no
+longer stops it.
 
 ## 0.128.0 — 2026-12-14
 

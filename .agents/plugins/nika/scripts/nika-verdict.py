@@ -122,11 +122,14 @@ def run_check(path, model):
         print(f"The check did not answer within {seconds():g} s, so there is no verdict on this file.")
         sys.exit(124)
     try:
-        return proc.returncode, json.loads(proc.stdout)
+        report = json.loads(proc.stdout)
     except json.JSONDecodeError:
-        tail = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or ["no output"]
-        print(f"The check could not read this file: {tail[0][:200]}")
-        sys.exit(proc.returncode or 1)
+        report = None
+    if isinstance(report, dict):
+        return proc.returncode, report
+    tail = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or ["no output"]
+    print(f"The check could not read this file: {tail[0][:200]}")
+    sys.exit(proc.returncode or 1)
 
 
 def listing(items, empty):
@@ -187,6 +190,13 @@ def seat_lines(journey):
     return lines
 
 
+def number(value):
+    """`value` when the report gives a number there, else nothing."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value
+
+
 def money(value):
     if value >= 1:
         return f"${value:.2f}"
@@ -194,22 +204,22 @@ def money(value):
 
 
 def verdict(report):
-    needed = (report.get("permits") or {}).get("needed") or {}
-    fs = needed.get("fs") or {}
-    net = needed.get("net") or {}
-    tools = needed.get("tools") or []
+    needed = as_dict(as_dict(report.get("permits")).get("needed"))
+    fs = as_dict(needed.get("fs"))
+    net = as_dict(needed.get("net"))
+    tools = [t for t in as_list(needed.get("tools")) if isinstance(t, str)]
     journey = as_dict(report.get("data_journey"))
 
     mcp_tools = [t for t in tools if t.startswith("mcp:")]
     lines = []
-    lines.append("Reads: " + listing(fs.get("read", []), "no file on your disk"))
-    writes = listing(fs.get("write", []), "")
+    lines.append("Reads: " + listing(as_list(fs.get("read")), "no file on your disk"))
+    writes = listing(as_list(fs.get("write")), "")
     if writes:
         lines.append("Writes: " + writes)
-    reach = list(net.get("http", []))
+    reach = as_list(net.get("http"))
     # A declared seat receives the task data: no host of the file's own is not « nothing ».
     nothing = "nothing outside this machine"
-    if journey.get("seats"):
+    if as_list(journey.get("seats")):
         nothing = "no host of its own (the seat below receives the task data)"
     lines.append("Can reach: " + listing(reach, nothing))
     if mcp_tools:
@@ -231,7 +241,7 @@ def verdict(report):
         if isinstance(task, str)
     }
     for endpoint in as_list(journey.get("model_endpoints")):
-        if not isinstance(endpoint, dict):
+        if not isinstance(endpoint, dict) or not isinstance(endpoint.get("task", ""), str):
             continue
         seat = endpoint.get("seat")
         if isinstance(seat, dict):
@@ -268,48 +278,67 @@ def verdict(report):
         lines.append("Model: " + listing(seen, ""))
     lines.extend(seat_lines(journey))
 
-    cost = report.get("cost") or {}
-    tasks = cost.get("tasks") or []
-    if not tasks:
+    cost = as_dict(report.get("cost"))
+    tasks = [t for t in as_list(cost.get("tasks")) if isinstance(t, dict)]
+    # A workflow it calls spends through that child: the totals already hold the child's share.
+    calls = [c for c in as_list(cost.get("composed")) if isinstance(c, dict)]
+    media = as_list(cost.get("media"))
+    if not tasks and not calls and not media:
         lines.append("Cost: no model call")
     elif cost.get("has_unbounded"):
         lines.append("Cost: " + unbounded_reason(cost, tasks))
     else:
-        top = cost.get("bounded_total_usd") or 0.0
-        if top == 0:
-            lines.append("Cost: not priced (a local or stand-in model)")
+        top = number(cost.get("bounded_total_usd"))
+        if top is None:
+            lines.append("Cost: not stated by the check (run `nika check` to read it)")
+        elif top == 0:
+            lines.append("Cost: $0 of model output per run")
         else:
             lines.append(f"Cost: at most {money(top)} of model output per run (prompts not counted)")
+        if media:
+            lines.append("  - paid media calls are priced per call, beside this total")
 
     if "nika:prompt" in tools:
-        gates = [m.get("gate") for m in report.get("trifecta_mitigations", []) if m.get("gate")]
+        gates = [
+            m.get("gate")
+            for m in as_list(report.get("trifecta_mitigations"))
+            if isinstance(m, dict) and m.get("gate")
+        ]
         which = f" (step `{gates[0]}`)" if gates else ""
         lines.append(f"Asks you first: yes{which}; with nobody there, the run waits")
     else:
         lines.append("Asks you first: no")
 
-    findings = report.get("findings") or []
+    findings = as_list(report.get("findings"))
     verdicts = as_dict(report.get("verdicts"))
     if ready(report):
         lines.append("Verdict: ready to run")
     elif report.get("clean") and not findings and verdicts.get("run_ready") is None:
         # The check cannot judge admission: a model arrives only when the run starts.
-        lines.append("Verdict: the check passes; the run decides at launch whether it admits the file")
+        lines.append(
+            "Verdict: the check passes; the run decides at launch whether it admits the file"
+        )
         lines.append("  - a model is known only when the run starts, so admission is judged then")
     elif report.get("clean") and not findings:
         # The check passes, but the run's own admission refuses: never « ready ».
-        blockers = [b for b in verdicts.get("blockers") or [] if isinstance(b, str)]
+        blockers = [b for b in as_list(verdicts.get("blockers")) if isinstance(b, str)]
         lines.append("Verdict: not ready, the run would refuse it")
         for blocker in blockers[:3]:
             lines.append(f"  - {blocker[:200]}")
         if not blockers:
-            lines.append("  - the check names no reason; run `nika check --json` to read its verdicts")
+            lines.append(
+                "  - the check names no reason; run `nika check --json` to read its verdicts"
+            )
     else:
         lines.append(f"Verdict: not ready, {len(findings)} thing(s) to fix")
         for item in findings[:3]:
-            plain = KNOWN_KINDS.get(item.get("kind"))
+            item = as_dict(item)
+            kind = item.get("kind")
+            plain = KNOWN_KINDS.get(kind) if isinstance(kind, str) else None
             if not plain:
-                plain = (item.get("message") or "").split(" — ")[0].split(" -- ")[0][:160]
+                message = item.get("message")
+                message = message if isinstance(message, str) else ""
+                plain = message.split(" — ")[0].split(" -- ")[0][:160] or "a finding"
             ref = item.get("code") or "no code"
             lines.append(f"  - {plain} (ref {ref})")
         if len(findings) > 3:
@@ -333,7 +362,9 @@ def unbounded_reason(cost, tasks):
     reasons = {
         t.get("unbounded_reason")
         for t in tasks
-        if isinstance(t, dict) and t.get("usd") is None and t.get("unbounded_reason")
+        if isinstance(t, dict)
+        and t.get("usd") is None
+        and isinstance(t.get("unbounded_reason"), str)
     }
     if "NoTokenLimit" in reasons:
         return "no upper limit, because a step has no token cap"

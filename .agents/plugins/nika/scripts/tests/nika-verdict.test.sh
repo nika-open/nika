@@ -96,6 +96,22 @@ case "$2" in
   *composedopen*)
     echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"cost":{"tasks":[{"task":"ask","usd":null,"unbounded_reason":"NoPrice"}],"composed":[{"has_unbounded":true}],"has_unbounded":true,"bounded_total_usd":0.0}}'
     ;;
+  *childonly*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"cost":{"tasks":[],"composed":[{"task":"call","target":"./child.nika","has_unbounded":true}],"has_unbounded":true,"bounded_total_usd":0.0}}'
+    ;;
+  *childpriced*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"cost":{"tasks":[],"composed":[{"task":"call","target":"./child.nika","has_unbounded":false,"bounded_total_usd":0.02}],"has_unbounded":false,"bounded_total_usd":0.02}}'
+    ;;
+  *zerospend*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"cost":{"tasks":[{"task":"ask","usd":0.0}],"has_unbounded":false,"bounded_total_usd":0.0}}'
+    ;;
+  *oddcost*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"verdicts":{"run_ready":false,"blockers":5},"data_journey":{"model_endpoints":[{"task":["ask"],"model":"ollama/llama3.2","provider":"ollama","locus":"local","seat":{"id":"codex"}}],"seats":[{"seat":{"id":"codex"},"tasks":["ask"],"local_models":true}]},"cost":{"tasks":[{"task":"ask","usd":null,"unbounded_reason":["NoPrice"]}],"has_unbounded":true,"bounded_total_usd":"x"}}'
+    ;;
+  *oddreport*)
+    echo '{"clean":false,"findings":[1,{"kind":["slot"],"message":5}],"permits":"x","trifecta_mitigations":"z","cost":[]}'
+    exit 2
+    ;;
   *rehearsal*)
     echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"data_journey":{"model_endpoints":[{"task":"ask","model":"mock/echo","provider":"mock","locus":"local","priced":false}]}}'
     ;;
@@ -103,7 +119,7 @@ case "$2" in
 esac
 STUB
 chmod +x "$ROOT/bin/nika"
-for name in good bad crash slow seated launch codexseat covered cloud mockdefault localdefault rehearsal refused unpriced uncapped mixedseat oddseats oddjourney startmodel composedopen; do printf 'nika: %s\ntasks: {}\n' "$name" >"$ROOT/$name.nika"; done
+for name in good bad crash slow seated launch codexseat covered cloud mockdefault localdefault rehearsal refused unpriced uncapped mixedseat oddseats oddjourney startmodel composedopen childonly childpriced zerospend oddcost oddreport; do printf 'nika: %s\ntasks: {}\n' "$name" >"$ROOT/$name.nika"; done
 verdict() { (cd "$ROOT" && env -u CARGO_TARGET_DIR NIKA_BIN="$ROOT/bin/nika" NIKA_KIT_TIMEOUT_SECONDS=1 python3 "$VERDICT" "$@" 2>&1); }
 
 out="$(verdict good.nika)"
@@ -182,6 +198,25 @@ check "and the JSON verdict is not ready" "$json" '"ready": false'
 
 out="$(verdict composedopen.nika)"
 check "a composed workflow's open spend is named before an unpriced model" "$out" "Cost: no upper limit, because a workflow it calls has none"
+
+out="$(verdict childonly.nika)"
+check "a workflow that only calls another names that spend's open end" "$out" "Cost: no upper limit, because a workflow it calls has none"
+refuse "and never says it calls no model" "$out" "no model call"
+
+out="$(verdict childpriced.nika)"
+check "a workflow that only calls a priced one gives its bound" "$out" "Cost: at most \$0.02 of model output per run"
+
+out="$(verdict zerospend.nika)"
+check "a proven zero is said as zero" "$out" "Cost: \$0 of model output per run"
+refuse "never called unpriced" "$out" "not priced"
+
+out="$(verdict oddcost.nika)"
+rc_is "odd cost, endpoint and blocker values never crash the verdict" 0 $?
+check "and the refusal still reads as one" "$out" "Verdict: not ready, the run would refuse it"
+
+out="$(verdict oddreport.nika)"
+rc_is "an odd report keeps the check's exit code" 2 $?
+check "and its findings are still counted" "$out" "Verdict: not ready, 2 thing(s) to fix"
 
 out="$(verdict bad.nika)"
 rc_is "a refusal is exit 2" 2 $?

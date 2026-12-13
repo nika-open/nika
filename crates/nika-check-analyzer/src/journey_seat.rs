@@ -123,7 +123,7 @@ impl Seated {
         let seated = seated?;
         let at_launch = task_model.map_or(seated.envelope_at_launch, bound_at_launch);
         let named = endpoint.filter(|_| !at_launch);
-        if named.is_some_and(|ep| ep.provider.eq_ignore_ascii_case("mock")) {
+        if named.is_some_and(|ep| nika_catalog::is_mock_model(&ep.model)) {
             return None;
         }
         seated.tasks.push(id.to_owned());

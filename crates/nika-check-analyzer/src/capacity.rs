@@ -115,7 +115,7 @@ fn known_seat(
         seat.value.clone()
     };
     let (provider, name) = judged.split_once('/')?;
-    if nika_catalog::is_mock_model(&judged) || !catalog_knows(provider, name, &judged) {
+    if !catalog_knows(provider, name, &judged) {
         return None;
     }
     // The limits live on the provider ROW (required there); a capability

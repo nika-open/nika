@@ -328,6 +328,13 @@ pub(crate) async fn render<F: FsReadDyn + FsWriteDyn, R: FsReadDyn>(
     let artifact = nika_chart::compile(&spec, &rows)
         .map_err(|e| BuiltinFailure::new(code_of(&e), e.to_string()))?;
 
+    // A shape with no Vega-Lite target refuses before anything is saved.
+    let vega = match compile_to {
+        Some(()) => Some(artifact.vega_lite.ok_or_else(|| {
+            BuiltinFailure::new(C_SPEC, "this chart shape has no Vega-Lite compile target")
+        })?),
+        None => None,
+    };
     let wrote = save(fs, out, artifact.svg.as_bytes()).await?;
 
     let mut outputs = serde_json::json!({
@@ -341,11 +348,8 @@ pub(crate) async fn render<F: FsReadDyn + FsWriteDyn, R: FsReadDyn>(
         "warnings": artifact.warnings,
     });
 
-    if compile_to.is_some() {
-        let vl = artifact.vega_lite.ok_or_else(|| {
-            BuiltinFailure::new(C_SPEC, "this chart shape has no Vega-Lite compile target")
-        })?;
-        let vl_path = format!("{}.vl.json", out.trim_end_matches(".svg"));
+    if let Some(vl) = vega {
+        let vl_path = vega_path(out);
         save(fs, &vl_path, vl.as_bytes()).await?;
         if let Some(map) = outputs.as_object_mut() {
             map.insert(
@@ -358,6 +362,20 @@ pub(crate) async fn render<F: FsReadDyn + FsWriteDyn, R: FsReadDyn>(
         }
     }
     Ok(outputs)
+}
+
+/// The second file a chart writes under `compile_to: vega_lite`: its `out` with every trailing
+/// `.svg` replaced by `.vl.json`, beside it. The run's guard and the save below read this one
+/// derivation, so the file judged is the file written.
+fn vega_path(out: &str) -> String {
+    format!("{}.vl.json", out.trim_end_matches(".svg"))
+}
+
+/// The `.vl.json` a call asks for, when it states `compile_to: vega_lite` and an `out`.
+pub(crate) fn vega_target(args: &Args) -> Option<String> {
+    let out = args.get("out").and_then(serde_json::Value::as_str)?;
+    (args.get("compile_to").and_then(serde_json::Value::as_str) == Some("vega_lite"))
+        .then(|| vega_path(out))
 }
 
 #[cfg(test)]
@@ -398,6 +416,25 @@ mod tests {
         assert_eq!(b["wrote"], false);
         assert_eq!(a["sha256"], b["sha256"]);
         assert_eq!(a["data_sha256"], b["data_sha256"]);
+    }
+
+    /// The run's derivation and the check's (`nika_cap::chart_vl_sibling`) give one path, so
+    /// the file check judges is the file the run judges and writes.
+    #[test]
+    fn the_run_and_the_check_derive_one_vega_path() {
+        for out in ["a.svg", "a.SVG", "a.svg.svg", "d/.svg.svg", "out/chart.svg"] {
+            let call = serde_json::json!({ "out": out, "compile_to": "vega_lite" });
+            assert_eq!(
+                nika_cap::chart_vl_sibling("nika:chart", Some(&call)),
+                Some(vega_path(out)),
+                "{out}"
+            );
+            assert_eq!(vega_target(&args(&call)), Some(vega_path(out)), "{out}");
+        }
+        assert_eq!(
+            vega_target(&args(&serde_json::json!({ "out": "a.svg" }))),
+            None
+        );
     }
 
     #[tokio::test]

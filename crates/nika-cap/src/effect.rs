@@ -345,7 +345,8 @@ pub fn builtin_egresses(tool: &str) -> bool {
 /// `nika:chart` with `compile_to: vega_lite` writes a SECOND gated file —
 /// the `.vl.json` sibling next to the svg. One derivation, shared by the
 /// escape scan and the boundary inference, matching the runtime byte for
-/// byte (`chart.rs`: `format!("{}.vl.json", out.trim_end_matches(".svg"))`).
+/// byte (`nika-builtin`'s `chart::vega_path`, which the run's guard and its
+/// save both read; a test there pins the two derivations equal).
 /// `None` when the tool isn't chart, either arg is dynamic/absent, or the
 /// compile target isn't the closed set's `vega_lite`.
 #[must_use]

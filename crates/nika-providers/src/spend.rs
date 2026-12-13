@@ -109,10 +109,12 @@ fn usage_has_signal(usage: &nika_kernel::provider::TokenUsage) -> bool {
         || usage.cache_creation_tokens.is_some_and(|n| n > 0)
 }
 
-/// Why a model string has no catalog price (`mock` · local · missing).
+/// Why a model string has no catalog price (`mock` · local · missing). The
+/// provider is read in any letter case, as the run's provider lookup reads
+/// it (#2304: `Mock/echo` reached the mock and was recorded as local).
 fn unpriced_reason_for(model: &str) -> UnpricedReason {
     match model.split_once('/').map(|(provider, _)| provider) {
-        Some("mock") => UnpricedReason::MockProvider,
+        Some(provider) if provider.eq_ignore_ascii_case("mock") => UnpricedReason::MockProvider,
         Some(prefix) => match nika_catalog::find_provider(prefix) {
             Some(row) if !row.requires_key => UnpricedReason::LocalModel,
             _ => UnpricedReason::MissingCatalogPrice,
@@ -180,6 +182,21 @@ mod tests {
 
     /// E17-F4: the wire clears the estimate when the admission refuses a
     /// settlement (over the output bound or the context); the tariff stays.
+    #[test]
+    fn the_mock_is_named_in_any_letter_case() {
+        for model in ["mock/echo", "Mock/echo", "MOCK/echo"] {
+            assert_eq!(
+                unpriced_reason_for(model),
+                UnpricedReason::MockProvider,
+                "{model}"
+            );
+        }
+        assert_eq!(
+            unpriced_reason_for("mockery/echo"),
+            UnpricedReason::MissingCatalogPrice
+        );
+    }
+
     #[test]
     fn a_refused_settlement_under_a_known_tariff_is_usage_rejected() {
         let mut call = observed(("deepseek", PRO, DEEPSEEK), &answered(PRO), None);

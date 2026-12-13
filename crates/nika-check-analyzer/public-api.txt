@@ -672,6 +672,9 @@ impl<T> dyn_clone::DynClone for nika_check_analyzer::journey_types::SeatRef wher
 pub fn nika_check_analyzer::journey_types::SeatRef::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
 impl<T> nika_error::traits::AsAny for nika_check_analyzer::journey_types::SeatRef where T: 'static
 pub fn nika_check_analyzer::journey_types::SeatRef::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub mod nika_check_analyzer::matching
+pub fn nika_check_analyzer::matching::hopcroft_karp(n: usize, adj: &[alloc::vec::Vec<usize>]) -> (alloc::vec::Vec<core::option::Option<usize>>, alloc::vec::Vec<core::option::Option<usize>>, usize)
+pub fn nika_check_analyzer::matching::koenig_witness(n: usize, adj: &[alloc::vec::Vec<usize>], match_left: &[core::option::Option<usize>], match_right: &[core::option::Option<usize>]) -> alloc::vec::Vec<usize>
 pub mod nika_check_analyzer::model_scope
 pub fn nika_check_analyzer::model_scope::scan(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
 pub mod nika_check_analyzer::native_first

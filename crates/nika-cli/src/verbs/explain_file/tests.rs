@@ -911,6 +911,40 @@ tasks:
     );
 }
 
+/// A seat already on the mock, in any letter case, needs no rehearsal
+/// line: the provider registry reads `Mock/echo` as it reads `mock/echo`.
+#[test]
+fn a_mock_seat_in_any_letter_case_needs_no_rehearsal_line() {
+    for seat in ["mock/echo", "Mock/echo", "MOCK/echo"] {
+        let file = tmp(
+            "cased-mock",
+            &format!(
+                "nika: cased-mock
+model: {seat}
+tasks:
+  a:
+    infer: {{ prompt: hi, max_tokens: 10 }}
+"
+            ),
+        );
+        let path = file.to_str().expect("utf8").to_owned();
+        let out = run(&path, false, false);
+        std::fs::remove_file(&file).ok();
+        assert_eq!(out.code, exit::OK, "{seat}: {}", out.text);
+        assert!(
+            out.text.contains(&format!("\n  nika run {path}\n")),
+            "{seat}: the bare run line:\n{}",
+            out.text
+        );
+        assert!(
+            !out.text
+                .contains(&format!("nika run {path} --model mock/echo")),
+            "{seat}: a mock seat is not rehearsed again:\n{}",
+            out.text
+        );
+    }
+}
+
 /// #1605 · `--model mock/echo` replaces the model, never the
 /// network: a workflow whose `permits.net.http` declares a host is told,
 /// on the rehearsal line itself, that its fetch still reaches it.

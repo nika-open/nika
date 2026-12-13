@@ -982,14 +982,15 @@ fn a_parse_refusal_keeps_its_whole_message_on_the_json_lane() {
 /// scanner stopped, beside its byte span: on `prompt: Note: here` that is the colon inside the
 /// plain value, line 6, column 19. A byte-order mark moves the span by its three bytes and the
 /// position not at all, and the column counts characters: `Né` puts the colon at byte column
-/// 18 and character column 17.
+/// 18 and character column 17. A line ends at `\n`, `\r\n` or a lone `\r`, so each file names
+/// the same line and column under all three, while its span counts every byte of its breaks.
 #[test]
 fn a_parse_refusal_names_its_line_and_column_on_the_json_lane() {
     let dir = std::env::temp_dir().join(format!("nika-cli-parse-line-col-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("tmp dir");
     let theme = Theme::new(false, true, false);
     let head = "nika: p\nmodel: mock/echo\ntasks:\n  a:\n    infer:\n";
-    for (name, body, line, col) in [
+    let fixtures = [
         (
             "plain.nika",
             format!("{head}      prompt: Note: here\n"),
@@ -1008,24 +1009,66 @@ fn a_parse_refusal_names_its_line_and_column_on_the_json_lane() {
             6,
             17,
         ),
+    ];
+    for (ending, line_break) in [("lf", "\n"), ("crlf", "\r\n"), ("cr", "\r")] {
+        for (name, body, line, col) in &fixtures {
+            let name = format!("{ending}-{name}");
+            let body = body.replace('\n', line_break);
+            let path = dir.join(&name);
+            std::fs::write(&path, &body).expect("fixture written");
+            let machine = run(path.to_str().expect("utf8 path"), true, false, None, theme);
+            assert_eq!(
+                machine.code,
+                crate::verbs::exit::FILE,
+                "{name}: {}",
+                machine.text
+            );
+            let payload: serde_json::Value =
+                serde_json::from_str(&machine.text).expect("one object");
+            assert_eq!(payload["parse_fatal"], true, "{name}");
+            let finding = &payload["findings"][0];
+            assert_eq!(finding["code"], "NIKA-PARSE-001", "{name}: {finding}");
+            let colon = body.find(": here").expect("the colon inside the value");
+            assert_eq!(finding["span"]["start"], colon, "{name}: {finding}");
+            assert_eq!(finding["line"], *line, "{name}: {finding}");
+            assert_eq!(finding["col"], *col, "{name}: {finding}");
+        }
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// #1608 · a parse refusal with no site carries neither `line` nor `col`, as it carries no
+/// `span`: a typed refusal the parser gives no span (a line indented past the parser's bound)
+/// keeps its code, and an unreadable file stays codeless.
+#[test]
+fn a_parse_refusal_without_a_site_carries_no_line_or_column() {
+    let dir = std::env::temp_dir().join(format!("nika-cli-parse-siteless-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("tmp dir");
+    let theme = Theme::new(false, true, false);
+    let deep = dir.join("deep.nika");
+    std::fs::write(&deep, format!("nika: deep\n{}x: 1\n", " ".repeat(1025)))
+        .expect("fixture written");
+    let absent = dir.join("absent.nika");
+    for (path, code, refusal_exit) in [
+        (&deep, Some("NIKA-PARSE-001"), crate::verbs::exit::FILE),
+        (&absent, None, crate::verbs::exit::ENV),
     ] {
-        let path = dir.join(name);
-        std::fs::write(&path, &body).expect("fixture written");
         let machine = run(path.to_str().expect("utf8 path"), true, false, None, theme);
-        assert_eq!(
-            machine.code,
-            crate::verbs::exit::FILE,
-            "{name}: {}",
-            machine.text
-        );
+        assert_eq!(machine.code, refusal_exit, "{}", machine.text);
         let payload: serde_json::Value = serde_json::from_str(&machine.text).expect("one object");
-        assert_eq!(payload["parse_fatal"], true, "{name}");
-        let finding = &payload["findings"][0];
-        assert_eq!(finding["code"], "NIKA-PARSE-001", "{name}: {finding}");
-        let colon = body.find(": here").expect("the colon inside the value");
-        assert_eq!(finding["span"]["start"], colon, "{name}: {finding}");
-        assert_eq!(finding["line"], line, "{name}: {finding}");
-        assert_eq!(finding["col"], col, "{name}: {finding}");
+        assert_eq!(payload["parse_fatal"], true, "{payload}");
+        let finding = payload["findings"][0].as_object().expect("one row");
+        assert_eq!(
+            finding.get("code").and_then(serde_json::Value::as_str),
+            code,
+            "{payload}"
+        );
+        for key in ["span", "line", "col"] {
+            assert!(
+                !finding.contains_key(key),
+                "`{key}` on a row with no site: {payload}"
+            );
+        }
     }
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -1045,9 +1088,32 @@ fn line_col_floors_inside_a_character_and_clamps_past_the_end() {
     assert_eq!(line_col("a: 1\r\nbé: x", 9), (2, 3), "CRLF is one break");
     assert_eq!(line_col("a: 1\rbé: x", 8), (2, 3), "a lone CR is a break");
     assert_eq!(line_col("a\r\r\nb", 4), (3, 1), "a lone CR, then CRLF");
+    assert_eq!(line_col("a\r\nb", 2), (1, 3), "a CR before its LF");
     assert_eq!(
         line_col("\u{feff}a\r\nb: c", 7),
         (2, 2),
         "a mark, then CRLF"
     );
+}
+
+/// #1608 · the fixture the browser checker (`nika-check-wasm`) pins too, with the same
+/// position: lines ended by a lone `\r`, then by mixed breaks, put the colon the scanner stops
+/// at on line 6, column 19, and the parser's span on its byte.
+#[test]
+fn a_lone_carriage_return_source_names_the_position_the_browser_checker_names() {
+    for source in [
+        "nika: p\rmodel: mock/echo\rtasks:\r  a:\r    infer:\r      prompt: Note: here\r",
+        "nika: p\rmodel: mock/echo\r\ntasks:\n  a:\r    infer:\r\n      prompt: Note: here\r",
+    ] {
+        let colon = source.find(": here").expect("the colon inside the value");
+        assert_eq!(line_col(source, colon), (6, 19), "{source:?}");
+        let refusal = nika_schema::parse(
+            source,
+            nika_schema::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect_err("a colon inside a plain value refuses");
+        let span = refusal.span().expect("the scanner names its site");
+        assert_eq!(span.start.as_usize(), colon, "{source:?}");
+    }
 }

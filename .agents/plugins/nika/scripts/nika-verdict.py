@@ -35,6 +35,7 @@ if not sys.flags.isolated:
 import json
 import math
 import re
+from fnmatch import fnmatchcase
 import subprocess
 from decimal import ROUND_CEILING, Context, Decimal
 
@@ -98,6 +99,7 @@ def nika_bin(location):
             ["bash", "-p", kit, "--path", location],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             errors="replace",
             check=False,
             timeout=15,
@@ -137,13 +139,20 @@ def run_check(path, model):
         if model:
             cmd += ["--model", model]
         proc = subprocess.run(
-            cmd, capture_output=True, text=True, errors="replace", check=False, timeout=seconds()
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=seconds(),
         )
     except FileNotFoundError:
         stop("nika is not installed: curl -LsSf https://nika.sh/install.sh | sh", 127)
     except subprocess.TimeoutExpired:
         stop(
-            f"The check did not answer within {seconds():g} s, so there is no verdict on this file.",
+            f"The check did not answer within {seconds():g} s, "
+            "so there is no verdict on this file.",
             124,
         )
     try:
@@ -263,8 +272,19 @@ def joined(named, parts):
     return ", ".join([text for text in [listing(named, "")] + parts if text])
 
 
-# A model an input names: the one only a launch binds (a `const.` is the file's own).
-LAUNCH_MODEL = re.compile(r"\$\{\{\s*inputs\s*[.\[]")
+# A model a template names, unless it is a plain `const.` reference (the file's own value):
+# an input, a task's output or any other expression is named only at launch or at run.
+CONST_MODEL = re.compile(
+    r"^\s*\$\{\{\s*const\s*"  # ${{ const
+    r"(\.[\w-]+|\[\s*(?:'[^']*'|\"[^\"]*\")\s*\])+"  # .name or ['name'], one or more
+    r"\s*\}\}\s*$"  # }}
+)
+
+
+def run_named(model):
+    """Whether `model` is a template the run resolves, not a plain `const.` reference."""
+    text = str(model or "")
+    return "${{" in text and not CONST_MODEL.match(text)
 
 
 def is_mock(provider):
@@ -340,8 +360,9 @@ def facts(report):
     cost = as_dict(report.get("cost"))
     seats = bool(as_list(journey.get("seats")))
 
-    mcp_tools = [t for t in tools if t.startswith("mcp:")]
-    any_tool = [t for t in tools if t.startswith("*")]
+    # A grant whose server part may match `mcp` reaches a connected server (`m*:x/*` too).
+    mcp_tools = [t for t in tools if ":" in t and fnmatchcase("mcp", t.split(":", 1)[0])]
+    any_tool = [t for t in tools if t == "*"]
     lines = []
     unstated = "not stated by the check"
     run_paths = partial.get("fs") is True or partial.get("exec") is True
@@ -360,8 +381,7 @@ def facts(report):
     tasks = [t for t in as_list(cost.get("tasks")) if isinstance(t, dict)]
     beyond = (
         ["the model below"] * off_machine_models(journey)
-        + ["the model a launch names"]
-        * any(LAUNCH_MODEL.search(str(t.get("model", ""))) for t in tasks)
+        + ["the model a launch or the run names"] * any(run_named(t.get("model")) for t in tasks)
         + ["the provider of a paid media call"] * bool(as_list(cost.get("media")))
         + ["the connected tools below"] * bool(mcp_tools)
         + ["any tool it is granted"] * bool(any_tool)
@@ -383,6 +403,12 @@ def facts(report):
         lines.append("Runs programs on this machine: yes")
     if called:
         lines.append("A workflow it calls has effects of its own: the check judges it on its own")
+    # A grant no step uses calls nothing today, but it stays in the boundary: name it.
+    unused = [t for t in strings(declared.get("tools")) if t not in tools]
+    if unused:
+        lines.append(
+            "Also granted: " + listing(unused, "") + " (no step the check reads uses them)"
+        )
 
     seen = []
     # The tasks of a seat whose every model runs on this machine: only there does Nika know it.
@@ -421,7 +447,10 @@ def facts(report):
             keep = endpoint.get("retention")
             trains = endpoint.get("trains")
             if keep not in (None, "", "unknown"):
-                text += f", keeps data {keep} days"
+                # The catalog states a number of days, or a sentence: quote a sentence as is.
+                text += (
+                    f", keeps data {keep} days" if str(keep).isdigit() else f", retention: {keep}"
+                )
             if trains == "no":
                 text += ", does not train on it"
             elif trains == "yes":
@@ -442,7 +471,10 @@ def facts(report):
             if isinstance(m, dict) and m.get("gate")
         ]
         which = f" (step `{gates[0]}`)" if gates else ""
-        lines.append(f"Asks you first: yes{which}; with nobody there, the run waits")
+        lines.append(
+            f"Asks you first: yes{which}; with nobody there, it takes the question's default, "
+            "or waits when it has none"
+        )
     else:
         lines.append("Asks you first: no" if stated else "Asks you first: " + unstated)
     return lines
@@ -562,19 +594,22 @@ def unbounded_reason(cost, tasks):
 
 
 def main(argv):
+    global AS_JSON
+    AS_JSON = "--json" in argv
     args = [a for a in argv if not a.startswith("--")]
-    if not args:
-        print(__doc__.strip().splitlines()[0])
-        print("usage: nika-verdict.py <file.nika> [--model <provider/model>] [--json]")
-        return 2
     model = None
     if "--model" in argv:
         index = argv.index("--model")
         if index + 1 < len(argv):
             model = argv[index + 1]
             args = [a for a in args if a != model]
-    global AS_JSON
-    AS_JSON = "--json" in argv
+    if not args:
+        usage = "usage: nika-verdict.py <file.nika> [--model <provider/model>] [--json]"
+        if AS_JSON:
+            stop(usage, 2)
+        print(__doc__.strip().splitlines()[0])
+        print(usage)
+        return 2
     # A report may carry a lone surrogate in a string: print it escaped, never a traceback.
     sys.stdout.reconfigure(errors="backslashreplace")
     code, report = run_check(args[0], model)

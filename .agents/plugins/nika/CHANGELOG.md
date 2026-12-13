@@ -215,9 +215,14 @@ connected tools, a grant of any tool, the seat, and what only the run
 knows (a computed path, host or program, or a workflow it calls); with
 nothing named it says the check names no host, never that nothing leaves
 the machine, and « Reads » says the same of files. A model whose place
-the check does not know is never called « in the cloud ». For a file
-that does not parse, or a report that leaves a fact out, it says the
-fact is not stated.
+the check does not know is never called « in the cloud », and a
+retention the catalog states in words is quoted, never read as days. A
+model a template names (anything but a plain `const.` value) is one the
+launch or the run names. A tool the file grants but no step uses is
+named apart, and never asks or calls. With nobody there, a question
+takes its default, or waits when it has none. For a file that does not
+parse, or a report that leaves a fact out, it says the fact is not
+stated.
 A seated model reads « on this machine » only where its seat says every
 model runs there, and a seated mock, which can only be an input's
 default, reads as the default a launch replaces. A report with a value of

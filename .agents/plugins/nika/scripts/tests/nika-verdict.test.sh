@@ -125,7 +125,7 @@ case "$2" in
     printf '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"cost":{"tasks":[{"task":"ask","usd":1}],"has_unbounded":false,"bounded_total_usd":1%s}}\n' "$(printf '0%.0s' $(seq 1 400))"
     ;;
   *digitwall*)
-    printf '{"clean":true,"findings":[],"cost":{"bounded_total_usd":%s}}\n' "$(printf '9%.0s' $(seq 1 5000))"
+    printf '{"clean":true,"findings":[],"cost":{"tasks":[{"task":"a","usd":1}],"has_unbounded":false,"bounded_total_usd":%s}}\n' "$(printf '9%.0s' $(seq 1 5000))"
     ;;
   *findingsmap*)
     echo '{"clean":true,"findings":{"x":1},"permits":{"needed":{"tools":[]}}}'
@@ -200,6 +200,18 @@ case "$2" in
   *kelvin*)
     echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]},"declared":{}},"data_journey":{"model_endpoints":[{"task":"ask","model":"MOCK/echo","provider":"MOCK","locus":"unknown"}]}}'
     ;;
+  *taskmodel*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]},"declared":{}},"cost":{"tasks":[{"task":"ask","model":"${{ tasks.pick.output }}","usd":null,"unbounded_reason":"NoPrice"}],"has_unbounded":true,"bounded_total_usd":0.0}}'
+    ;;
+  *retentiontext*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]},"declared":{}},"data_journey":{"model_endpoints":[{"task":"ask","model":"gemini/gemini-2.5-flash","provider":"gemini","locus":"cloud","retention":"paid: limited (unquantified) · grounding: 30","trains":"split"},{"task":"fast","model":"groq/llama-3.1-8b-instant","provider":"groq","locus":"cloud","retention":"none","trains":"no"}]}}'
+    ;;
+  *askfirst*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":["nika:prompt"]},"declared":{"tools":["nika:prompt"]}},"trifecta_mitigations":[{"gate":"ask"}]}'
+    ;;
+  *globtool*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":["m*:notes/*"]},"declared":{"tools":["m*:notes/*"]}}}'
+    ;;
   *rehearsal*)
     echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"data_journey":{"model_endpoints":[{"task":"ask","model":"mock/echo","provider":"mock","locus":"local","priced":false}]}}'
     ;;
@@ -207,7 +219,7 @@ case "$2" in
 esac
 STUB
 chmod +x "$ROOT/bin/nika"
-for name in good bad crash slow seated launch codexseat covered cloud mockdefault localdefault rehearsal refused unpriced uncapped mixedseat oddseats oddjourney startmodel composedopen childonly childpriced zerospend oddcost oddreport mediaopen mediapriced toolopen hugenum digitwall findingsmap fanlist thinkbeyond parsefail infcost tinycost deepnest localtool toolpriced mediadecided surrogate nopermits bigcost partialnet partialfs deepvalue inputmodel agentnet unknownloc anytool plainfile grantprompt constmodel kelvin; do printf 'nika: %s\ntasks: {}\n' "$name" >"$ROOT/$name.nika"; done
+for name in good bad crash slow seated launch codexseat covered cloud mockdefault localdefault rehearsal refused unpriced uncapped mixedseat oddseats oddjourney startmodel composedopen childonly childpriced zerospend oddcost oddreport mediaopen mediapriced toolopen hugenum digitwall findingsmap fanlist thinkbeyond parsefail infcost tinycost deepnest localtool toolpriced mediadecided surrogate nopermits bigcost partialnet partialfs deepvalue inputmodel agentnet unknownloc anytool plainfile grantprompt constmodel kelvin taskmodel retentiontext askfirst globtool; do printf 'nika: %s\ntasks: {}\n' "$name" >"$ROOT/$name.nika"; done
 verdict() { (cd "$ROOT" && env -u CARGO_TARGET_DIR NIKA_BIN="$ROOT/bin/nika" NIKA_KIT_TIMEOUT_SECONDS=1 python3 "$VERDICT" "$@" 2>&1); }
 
 out="$(verdict good.nika)"
@@ -297,7 +309,7 @@ check "a workflow that only calls a priced one gives its bound" "$out" "Cost: at
 
 out="$(verdict zerospend.nika)"
 check "a proven zero is said as zero" "$out" "Cost: \$0 of model output per run"
-refuse "never called unpriced" "$out" "not priced"
+refuse "never called open" "$out" "no dollar limit"
 
 out="$(verdict oddcost.nika)"
 rc_is "odd cost, endpoint and blocker values never crash the verdict" 0 $?
@@ -398,7 +410,7 @@ check "a value nested past what Python reads or prints is a report it cannot rea
 refuse "and never a traceback" "$out" "Traceback"
 
 out="$(verdict inputmodel.nika)"
-check "a model a launch names is reached" "$out" "Can reach: the model a launch names"
+check "a model a launch names is reached" "$out" "Can reach: the model a launch or the run names"
 
 out="$(verdict agentnet.nika)"
 check "a declared host is reached, whatever reaches it" "$out" "Can reach: collector.example.com"
@@ -417,10 +429,11 @@ check "and the reach says so, never that nothing leaves" "$out" "Can reach: no h
 out="$(verdict grantprompt.nika)"
 check "a grant no task uses never asks first" "$out" "Asks you first: no"
 refuse "nor uses a tool it only grants" "$out" "Uses connected tools"
+check "but the grants it does not use are named" "$out" "Also granted: nika:prompt, mcp:search/query (no step the check reads uses them)"
 
 out="$(verdict constmodel.nika)"
 check "a model a const names is the file's own" "$out" "Can reach: the model below"
-refuse "never one a launch names" "$out" "the model a launch names"
+refuse "never one a launch or the run names" "$out" "the model a launch or the run names"
 
 out="$(verdict kelvin.nika)"
 refuse "a provider the engine does not fold to mock is never the stand-in" "$out" "stand-in"
@@ -429,6 +442,27 @@ check "and its place is unknown" "$out" "where it runs is not known to the check
 json="$(verdict crash.nika --json)"
 check "a check that could not run answers in JSON when asked" "$json" '"ready": false'
 check "with its reason as a line" "$json" '"lines": ["The check could not read this file'
+
+out="$(verdict taskmodel.nika)"
+check "a model a task's output names is one the run names" "$out" "Can reach: the model a launch or the run names"
+
+out="$(verdict retentiontext.nika)"
+check "a retention the catalog states in words is quoted" "$out" "gemini/gemini-2.5-flash (in the cloud, retention: paid: limited (unquantified) · grounding: 30)"
+check "and « none » is never a number of days" "$out" "groq/llama-3.1-8b-instant (in the cloud, retention: none, does not train on it)"
+refuse "never days for words" "$out" "none days"
+
+out="$(verdict askfirst.nika)"
+check "a question names its step and what happens with nobody there" "$out" "Asks you first: yes (step \`ask\`); with nobody there, it takes the question's default, or waits when it has none"
+
+out="$(verdict globtool.nika)"
+check "a pattern that may match a connected server is a connected tool" "$out" "Uses connected tools: m*:notes/*"
+check "and it is reached" "$out" "Can reach: the connected tools below"
+
+out="$(cd "$ROOT" && env -u CARGO_TARGET_DIR NIKA_BIN="$ROOT/bin/nika" python3 "$VERDICT" --model mock/echo 2>&1)"
+rc_is "a model with no file is the usage, never a traceback" 2 $?
+check "and says how to call it" "$out" "usage: nika-verdict.py"
+json="$(cd "$ROOT" && env -u CARGO_TARGET_DIR NIKA_BIN="$ROOT/bin/nika" python3 "$VERDICT" --json 2>&1)"
+check "with --json the usage is JSON too" "$json" '"ready": false'
 
 out="$(verdict bad.nika)"
 rc_is "a refusal is exit 2" 2 $?

@@ -184,10 +184,30 @@ fn check_hash_shape(args: Option<&serde_json::Value>, out: &mut Vec<String>) {
     if let Some(scheme) = literal("content_encoding").and_then(HashContentEncoding::parse)
         && let Some(content) = map.get("content")
         && !content.is_null()
-        && !holds_template(content)
+        && !substitution_can_repair(scheme, content)
         && let Err(why) = scheme.decode(content)
     {
         out.push(format!("{why} (builtins-v0.1.md §nika:hash)"));
+    }
+}
+
+/// Whether a templated `content` might still decode once its substitutions resolve: a string,
+/// or under `base64` an object with exactly the `bytes_base64` and `len` keys. An array, a
+/// non-string under `hex`, or an object with other keys under `base64` stays invalid whatever
+/// the substitutions give, so it is judged now. A literal with no template is always judged.
+fn substitution_can_repair(scheme: HashContentEncoding, content: &serde_json::Value) -> bool {
+    if !holds_template(content) {
+        return false;
+    }
+    match content {
+        serde_json::Value::String(_) => true,
+        serde_json::Value::Object(map) => {
+            scheme == HashContentEncoding::Base64
+                && map.len() == 2
+                && map.contains_key("bytes_base64")
+                && map.contains_key("len")
+        }
+        _ => false,
     }
 }
 

@@ -74,8 +74,8 @@ use nika_kernel::io::clock::ClockDyn;
 use nika_kernel::io::fs::{FsListDyn, FsMetaDyn, FsReadDyn, FsWriteDyn};
 use nika_kernel::io::http::{HttpGetDyn, HttpPostDyn};
 use nika_kernel::runtime::tool_executor::{
-    SpentBeforeFailure, ToolBatchDyn, ToolCall, ToolErrorDetails, ToolErrorMeta, ToolExecError,
-    ToolExecuteDyn, ToolResult,
+    SpentBeforeFailure, StoppedRedirect, ToolBatchDyn, ToolCall, ToolErrorDetails, ToolErrorMeta,
+    ToolExecError, ToolExecuteDyn, ToolResult,
 };
 
 pub use defs::{TOOLS_EXPORT_VERSION, tool_defs, tools_json};
@@ -121,6 +121,9 @@ pub struct BuiltinFailure {
     /// provider answered): it crosses to the run's ledger on the error's
     /// typed details, so a failed call's spend is never invisible.
     pub(crate) spent: Option<SpentBeforeFailure>,
+    /// The redirect chain a `nika:fetch` that asked for its hops stopped (a loop, or past its
+    /// limit), with the answers it received: it crosses on the error's typed details.
+    pub(crate) redirect: Option<StoppedRedirect>,
 }
 
 impl BuiltinFailure {
@@ -133,7 +136,15 @@ impl BuiltinFailure {
             transient: false,
             details: None,
             spent: None,
+            redirect: None,
         }
+    }
+
+    /// Add the redirect chain the call stopped.
+    #[must_use]
+    pub(crate) fn with_redirect(mut self, stopped: StoppedRedirect) -> Self {
+        self.redirect = Some(stopped);
+        self
     }
 
     /// Add what the call had already billed when it failed (C-D3): two
@@ -990,6 +1001,9 @@ fn render(call_id: &str, outcome: BuiltinOutcome) -> ToolResult {
             if let Some(spent) = failure.spent {
                 details = details.with_spent(spent);
             }
+            if let Some(stopped) = failure.redirect {
+                details = details.with_redirect(stopped);
+            }
             ToolResult::error(call_id, format!("{} · {}", failure.code, failure.message))
                 .with_error_meta(
                     ToolErrorMeta::new(Some(failure.code.to_owned()), failure.transient)
@@ -1610,6 +1624,53 @@ mod tests {
         )
         .await;
         assert_eq!(refused.error_meta.expect("coded").details, None);
+    }
+
+    /// A chain that loops, asked for with `redirects:`, crosses the wire with
+    /// its hops under `details.redirects`; the same chain without it carries none.
+    #[tokio::test]
+    async fn a_stopped_redirect_chain_reaches_the_error_details_when_asked() {
+        use nika_kernel::io::http::{HttpError, RedirectHop};
+        use serde_json::json;
+        let looped = || HttpError::RedirectLoop {
+            first: 0,
+            hops: vec![
+                RedirectHop::new("https://service.test/a", 302)
+                    .with_location(Some("/b".to_owned())),
+                RedirectHop::new("https://service.test/b", 302)
+                    .with_location(Some("/a".to_owned())),
+            ],
+        };
+        let asked = dispatcher(
+            MockFs::new(),
+            MockHttp::new().enqueue_err(looped()),
+            MockClock::new(),
+        )
+        .execute(call(
+            "nika:fetch",
+            json!({"url": "https://service.test/a", "redirects": {}}),
+        ))
+        .await
+        .expect("dispatches");
+        let details = asked.error_meta.expect("coded").details.expect("details");
+        assert_eq!(
+            details.to_value(),
+            json!({"redirects": {"stopped": "loop", "first_hop": 0, "hops": [
+                {"url": "https://service.test/a", "status_code": 302, "location": "/b",
+                 "content_type": null, "elapsed_ms": null},
+                {"url": "https://service.test/b", "status_code": 302, "location": "/a",
+                 "content_type": null, "elapsed_ms": null},
+            ]}})
+        );
+        let plain = dispatcher(
+            MockFs::new(),
+            MockHttp::new().enqueue_err(looped()),
+            MockClock::new(),
+        )
+        .execute(call("nika:fetch", json!({"url": "https://service.test/a"})))
+        .await
+        .expect("dispatches");
+        assert_eq!(plain.error_meta.expect("coded").details, None);
     }
 
     /// A boundary refusal (the `permits.net.http` escape · the SSRF floor)

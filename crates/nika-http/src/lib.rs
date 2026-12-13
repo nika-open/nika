@@ -88,6 +88,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use futures_core::Stream;
 use nika_kernel::http::{HttpGetDyn, HttpPostDyn};
+use nika_kernel::io::http::{MAX_REDIRECTS_CEILING, RedirectHop};
 use nika_kernel::{HttpError, HttpMethod, HttpRequest, HttpResponse, HttpStreamResponse};
 
 /// Default request timeout.
@@ -351,7 +352,14 @@ impl ReqwestHttp {
 
     /// Drive the request including the manual redirect loop. Every hop
     /// is re-vetted; the final `reqwest::Response` is returned together
-    /// with the URL string that produced it.
+    /// with the URL string that produced it and every answer of the chain
+    /// ([`RedirectHop`], the final one last).
+    ///
+    /// The chain runs under the request's own limit when it names one
+    /// (never past [`MAX_REDIRECTS_CEILING`]), else the client's. A
+    /// redirect back to a URL the chain already requested is
+    /// [`HttpError::RedirectLoop`], before any contact; one past the limit
+    /// is [`HttpError::TooManyRedirects`]. Both keep the answers received.
     ///
     /// `total_deadline`: reqwest's per-request timeout spans "until the
     /// body has FINISHED" — correct for the buffered get/post paths,
@@ -363,10 +371,16 @@ impl ReqwestHttp {
         &self,
         request: HttpRequest,
         total_deadline: Option<Duration>,
-    ) -> Result<(reqwest::Response, String), HttpError> {
+    ) -> Result<(reqwest::Response, String, Vec<RedirectHop>), HttpError> {
         // The duration used in Timeout error MESSAGES (the idle guard
         // still bounds a deadline-less stream).
         let reported_timeout = total_deadline.unwrap_or(self.config.timeout);
+        let max_redirects = request
+            .max_redirects
+            .map_or(self.config.max_redirects, |asked| {
+                asked.min(MAX_REDIRECTS_CEILING)
+            });
+        let mut hops: Vec<RedirectHop> = Vec::new();
         let mut method = to_reqwest_method(request.method)?;
         // Move the owned fields out (field moves are legal on a foreign
         // `#[non_exhaustive]` struct — full destructuring is not); the
@@ -379,7 +393,7 @@ impl ReqwestHttp {
         connection_headers(credential.as_ref(), &mut headers)?;
 
         // First attempt + up to max_redirects follow-ups.
-        for _hop in 0..=u32::from(self.config.max_redirects) {
+        for hop in 0..=usize::from(max_redirects) {
             connection_hop(credential.as_ref(), &url)?;
             let vetted = self.vet(&url).await?;
 
@@ -393,10 +407,12 @@ impl ReqwestHttp {
                 builder = builder.body(bytes.clone());
             }
 
+            let sent = std::time::Instant::now();
             let response = builder
                 .send()
                 .await
                 .map_err(|e| map_send_error(&e, reported_timeout, vetted.as_str()))?;
+            hops.push(answer_of(vetted.as_str(), &response, sent.elapsed()));
 
             let status = response.status();
             // Only the FOLLOWABLE 3xx codes drive the loop. 300 Multiple
@@ -442,23 +458,39 @@ impl ReqwestHttp {
                     // ride along on the now-bodyless GET.
                     strip_body_headers(&mut headers);
                 }
+                // A URL the chain already requested (the fragment is never sent): the
+                // chain loops, told apart from a long chain. Both are refused before
+                // any contact, after the boundary refusals above.
+                if let Some(first) = hops
+                    .iter()
+                    .position(|seen| same_request(&seen.url, next.as_str()))
+                {
+                    return Err(HttpError::RedirectLoop { first, hops });
+                }
+                if hop == usize::from(max_redirects) {
+                    return Err(HttpError::TooManyRedirects {
+                        max: max_redirects,
+                        hops,
+                    });
+                }
                 url = next.to_string();
                 continue;
             }
 
-            return Ok((response, url));
+            return Ok((response, url, hops));
         }
 
-        Err(HttpError::Other {
-            reason: format!("too many redirects (max {})", self.config.max_redirects),
+        // Unreachable: the last hop either answers or is refused above.
+        Err(HttpError::TooManyRedirects {
+            max: max_redirects,
+            hops,
         })
     }
 
     /// Read a full response under the size cap.
     async fn read_capped(
         &self,
-        response: reqwest::Response,
-        final_url: String,
+        (response, final_url, hops): (reqwest::Response, String, Vec<RedirectHop>),
         deadline: Duration,
     ) -> Result<HttpResponse, HttpError> {
         let max = self.config.max_response_bytes;
@@ -497,12 +529,7 @@ impl ReqwestHttp {
             collected.extend_from_slice(&chunk);
         }
 
-        Ok(HttpResponse::new(
-            status,
-            headers,
-            Bytes::from(collected),
-            final_url,
-        ))
+        Ok(HttpResponse::new(status, headers, Bytes::from(collected), final_url).with_hops(hops))
     }
 }
 
@@ -514,8 +541,8 @@ impl HttpGetDyn for ReqwestHttp {
     /// bytes.
     async fn get(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
         let deadline = request.timeout.unwrap_or(self.config.timeout);
-        let (response, final_url) = self.execute(request, Some(deadline)).await?;
-        self.read_capped(response, final_url, deadline).await
+        let answered = self.execute(request, Some(deadline)).await?;
+        self.read_capped(answered, deadline).await
     }
 }
 
@@ -534,8 +561,8 @@ impl HttpPostDyn for ReqwestHttp {
     /// contract verbatim).
     async fn post(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
         let deadline = request.timeout.unwrap_or(self.config.timeout);
-        let (response, final_url) = self.execute(request, Some(deadline)).await?;
-        self.read_capped(response, final_url, deadline).await
+        let answered = self.execute(request, Some(deadline)).await?;
+        self.read_capped(answered, deadline).await
     }
 
     /// Send a request and receive a streaming response. The body stream
@@ -557,7 +584,7 @@ impl HttpPostDyn for ReqwestHttp {
         let max = self.config.max_response_bytes;
         let timeout = request.timeout.unwrap_or(self.config.timeout);
         let explicit_deadline = request.timeout;
-        let (response, final_url) = self.execute(request, explicit_deadline).await?;
+        let (response, final_url, _hops) = self.execute(request, explicit_deadline).await?;
 
         let content_length = response.content_length();
         if let Some(len) = content_length
@@ -585,6 +612,32 @@ impl HttpPostDyn for ReqwestHttp {
             Box::pin(body),
         ))
     }
+}
+
+/// Whether two URLs make the same request: equal once the fragment, which a client never sends,
+/// is set aside.
+fn same_request(a: &str, b: &str) -> bool {
+    fn sent(url: &str) -> &str {
+        url.split_once('#').map_or(url, |(sent, _)| sent)
+    }
+    sent(a) == sent(b)
+}
+
+/// One answer of a chain, as received: the URL it came from, its status, its `Location` and
+/// `Content-Type` as the server wrote them (a value that is not visible ASCII is absent), and the
+/// time to its head.
+fn answer_of(url: &str, response: &reqwest::Response, elapsed: Duration) -> RedirectHop {
+    let header = |name: reqwest::header::HeaderName| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+    };
+    RedirectHop::new(url, response.status().as_u16())
+        .with_elapsed(elapsed)
+        .with_location(header(reqwest::header::LOCATION))
+        .with_content_type(header(reqwest::header::CONTENT_TYPE))
 }
 
 // The credential-header list is the KERNEL's — one list, shared with the

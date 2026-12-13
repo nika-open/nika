@@ -26,6 +26,7 @@ mod effect;
 mod effect_vocab;
 pub mod env;
 mod expr;
+mod fetch_redirects;
 mod fetch_response;
 mod file_plumbing;
 mod fit;
@@ -92,6 +93,7 @@ pub use jq_error::jq_error_within_bound;
 pub use jq_helper::JqNoAnswer;
 // P3 B5 · the harness permission-bridge judge (the pure half — the
 // wire facts' translation into the declared boundary's verdict).
+pub use fetch_redirects::{FetchRedirects, MAX_FETCH_REDIRECTS, fetch_redirects};
 pub use fetch_response::fetch_response_statuses;
 pub use harness_gate::{HarnessAskFacts, HarnessGate, judge_harness_ask};
 pub use hash::{HashAlgorithm, HashContentEncoding, HashEncoding, base64_decode};

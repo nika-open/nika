@@ -28,6 +28,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use nika_kernel::http::HttpResponse;
+use nika_kernel::io::http::RedirectHop;
 
 use crate::{BuiltinFailure, BuiltinOutcome};
 
@@ -88,7 +89,9 @@ impl Echo {
         }
     }
 
-    /// Mask the credential in the raw response, its body and its header values.
+    /// Mask the credential in the raw response: its body, its header values, its final URL and
+    /// every answer of its redirect chain (a server may echo the credential into a `Location`,
+    /// which the next hop's URL then carries).
     pub(crate) fn mask_response(&self, mut response: HttpResponse) -> HttpResponse {
         if let Some(masked) = self.mask(&response.body) {
             response.body = masked.into();
@@ -96,7 +99,22 @@ impl Echo {
         for value in response.headers.values_mut() {
             self.mask_text(value);
         }
+        self.mask_text(&mut response.final_url);
+        self.mask_hops(&mut response.hops);
         response
+    }
+
+    /// Mask the credential in each answer of a redirect chain: its URL, `Location` and type.
+    fn mask_hops(&self, hops: &mut [RedirectHop]) {
+        for hop in hops {
+            self.mask_text(&mut hop.url);
+            for header in [&mut hop.location, &mut hop.content_type]
+                .into_iter()
+                .flatten()
+            {
+                self.mask_text(header);
+            }
+        }
     }
 
     /// Mask the credential in the value extracted from the response, then release it: with a hit,
@@ -138,6 +156,9 @@ impl Echo {
         self.mask_text(&mut failure.message);
         if let Some(details) = failure.details.as_mut() {
             self.mask_value(details);
+        }
+        if let Some(stopped) = failure.redirect.as_mut() {
+            self.mask_hops(stopped.hops_mut());
         }
         match self.release(serde_json::Value::Null) {
             (Err(refused), warning) => (Err(refused), warning),
@@ -423,6 +444,50 @@ mod tests {
             found: std::sync::Mutex::default(),
             fails,
         }
+    }
+
+    /// A server that echoes the credential into a `Location` reaches the workflow through the
+    /// hops a `redirects:` call reports, and through a stopped chain's details: both are masked,
+    /// with the final URL.
+    #[test]
+    fn an_echo_in_a_redirect_chain_is_masked_in_every_hop() {
+        use nika_kernel::runtime::tool_executor::StoppedRedirect;
+        const RAW: &str = "s3cr3t-token-0123";
+        let hops = || {
+            vec![
+                RedirectHop::new("https://api.test/v1/a", 302)
+                    .with_location(Some(format!("/v1/b?k={RAW}"))),
+                RedirectHop::new(format!("https://api.test/v1/b?k={RAW}"), 200)
+                    .with_content_type(Some(format!("text/plain; t={RAW}"))),
+            ]
+        };
+        let scan = echo(RAW, false);
+        let response = scan.mask_response(
+            HttpResponse::new(
+                200,
+                std::collections::BTreeMap::new(),
+                bytes::Bytes::new(),
+                format!("https://api.test/v1/b?k={RAW}"),
+            )
+            .with_hops(hops()),
+        );
+        let seen = format!("{} {:?}", response.final_url, response.hops);
+        assert!(!seen.contains(RAW), "{seen}");
+        assert_eq!(response.hops[0].location.as_deref(), Some("/v1/b?k=***"));
+        assert_eq!(response.hops[1].url, "https://api.test/v1/b?k=***");
+        assert_eq!(response.final_url, "https://api.test/v1/b?k=***");
+
+        let failure = BuiltinFailure::new("NIKA-BUILTIN-FETCH-001", "too many redirects (max 1)")
+            .with_redirect(StoppedRedirect::Limit {
+                max: 1,
+                hops: hops(),
+            });
+        let (outcome, warning) = echo(RAW, false).release_failure(failure);
+        let failure = outcome.expect_err("still the failure");
+        let stopped = format!("{:?}", failure.redirect);
+        assert!(!stopped.contains(RAW), "{stopped}");
+        assert!(stopped.contains("***"), "{stopped}");
+        assert!(warning.is_some_and(|w| w.contains("connection `api`")));
     }
 
     /// Each form an echo takes is masked, and the warning names the forms, never the value.

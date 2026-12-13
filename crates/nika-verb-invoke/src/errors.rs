@@ -83,7 +83,9 @@ pub enum VerbInvokeError {
         /// The tool's own failure metadata: its spec code, its retry class
         /// and its typed details, or its word that the call never left (at
         /// least one of the two present on this variant by construction).
-        meta: ToolErrorMeta,
+        /// Boxed: the details carry whole facts (a redirect chain's hops),
+        /// and every `Result` of this error pays for its largest variant.
+        meta: Box<ToolErrorMeta>,
     },
 }
 
@@ -133,7 +135,7 @@ impl VerbInvokeError {
         Self::ToolReportedDetailed {
             tool: tool.into(),
             content_tail: cap_tail(content),
-            meta,
+            meta: Box::new(meta),
         }
     }
 
@@ -216,15 +218,11 @@ impl NikaErrorCode for VerbInvokeError {
             Self::ToolReportedError {
                 spec_code: Some(code),
                 ..
-            }
-            | Self::ToolReportedDetailed {
-                meta:
-                    ToolErrorMeta {
-                        spec_code: Some(code),
-                        ..
-                    },
-                ..
             } => code.clone(),
+            Self::ToolReportedDetailed { meta, .. } if meta.spec_code.is_some() => meta
+                .spec_code
+                .clone()
+                .unwrap_or_else(|| self.nika_code().to_string()),
             Self::ToolReportedError { .. }
             | Self::ToolReportedDetailed { .. }
             | Self::Dispatch { .. } => self.nika_code().to_string(),

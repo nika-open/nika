@@ -811,6 +811,11 @@ fn check_fetch_shape(args: Option<&serde_json::Value>, out: &mut Vec<String>) {
     {
         out.push(finding);
     }
+    if let Some(redirects) = object.and_then(|map| map.get("redirects"))
+        && let Err(finding) = crate::fetch_redirects::check(redirects)
+    {
+        out.push(finding);
+    }
     let mode = match object.and_then(|map| map.get("mode")) {
         // Absent → the spec default (markdown).
         None => Some(ExtractMode::Markdown),

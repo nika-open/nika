@@ -70,7 +70,7 @@ ONE settlement; the evidence needed its own truth, kept apart from it.
 4. **The exit.** `trace verify` exits `INCOMPLETE` (5) for a journal that
    never reached a terminal frame, and names the writer's liveness; FILE
    (2) stays the broken or forged chain, ENV (3) the missing input. The
-   UNSEALED tier keeps its opt-in strictness (`--require-seal`).
+   UNSEALED tier keeps its opt-in strictness (`--sealed`).
 5. **The resident's `interrupted`** is an evidence state — ownership lost,
    effect settlement unknown, the journal INCOMPLETE — published as such
    in the OpenAPI, never mapped from a run state.

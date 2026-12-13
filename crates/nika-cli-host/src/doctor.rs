@@ -42,6 +42,8 @@ mod seat_refusal;
 /// `nika doctor --seats` (#2018): what each signed-in seat offers, read without a prompt.
 #[cfg(feature = "access-harness")]
 pub mod seats;
+/// Why a run that kept a journal left it unsealed, from the run-key reasoning.
+pub mod unsealed;
 
 #[cfg(test)]
 use doctor_view::LABEL_COL;

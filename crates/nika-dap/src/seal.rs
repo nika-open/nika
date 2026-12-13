@@ -350,6 +350,17 @@ pub fn fingerprint(pubkey_box: &str) -> String {
 /// public box contains decoded public-key material, never custody metadata.
 #[must_use]
 pub fn load_signing_key() -> Option<(minisign::SecretKey, String)> {
+    try_load_signing_key().ok()
+}
+
+/// [`load_signing_key`] that says why it found no key: the same custody
+/// walk, the same reads in the same order, the same key when there is one.
+///
+/// # Errors
+///
+/// The [`KeyMiss`] the walk met. A secret that does not open, or a public
+/// half that is not its own, outranks finding no secret at all.
+pub fn try_load_signing_key() -> Result<(minisign::SecretKey, String), KeyMiss> {
     load_signing_key_from(true)
 }
 
@@ -359,49 +370,93 @@ pub fn load_signing_key() -> Option<(minisign::SecretKey, String)> {
 /// The same 0600 rule holds for every file it reads.
 #[must_use]
 pub fn load_served_signing_key() -> Option<(minisign::SecretKey, String)> {
-    load_signing_key_from(false)
+    load_signing_key_from(false).ok()
+}
+
+/// Why custody handed the seal no key, as the signing loader met it: the
+/// reason a run that asked for a key gives when it minted no seal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum KeyMiss {
+    /// No tier this process reads holds a secret it can read, or the
+    /// explicit pair is refused: custody says which ([`quiet_custody`]).
+    Absent,
+    /// A secret is there, but it does not open with `NIKA_RUN_KEY_PASSWORD`
+    /// (another password, or a damaged secret).
+    Unopened,
+    /// The secret opens, but the public half beside it is missing or is not
+    /// its own.
+    NotOwn,
 }
 
 /// The custody order, with the keychain in it only when `keychain` allows
 /// it (and [`keychain_enabled`] still guards its every entry).
-fn load_signing_key_from(keychain: bool) -> Option<(minisign::SecretKey, String)> {
+fn load_signing_key_from(keychain: bool) -> Result<(minisign::SecretKey, String), KeyMiss> {
     // An explicit key file wins (CI injects keys this way · hermetic tests
-    // too — the OS keychain is never the only door).
-    if let Some(files) = key_files::configured().ok()? {
-        return load_from_files(&files.key, &files.public);
+    // too — the OS keychain is never the only door). A refused pair is no
+    // key, never another tier.
+    if let Some(files) = key_files::configured().map_err(|_| KeyMiss::Absent)? {
+        return load_from_files_or_miss(&files.key, &files.public);
     }
     // The keychain holds the minisign secret box as text (custody IS the
-    // keychain's own encryption).
-    if keychain
-        && let Some(text) = keychain_secret_item()
-        && let Ok(boxed) = minisign::SecretKeyBox::from_string(&text)
-        && let Some(sk) = open_secret_box(boxed, &key_password())
-        && let Some(pk_box) = keychain_public_item()
-    {
-        let pk_box = public_box::canonical(&pk_box)?;
-        if !public_box::is_own(&sk, &pk_box) {
-            return None;
+    // keychain's own encryption). A secret there that hands over no pair
+    // falls through to the files, and is the reason when they hold none.
+    let mut keychain_miss = None;
+    if keychain && let Some(text) = keychain_secret_item() {
+        let opened = minisign::SecretKeyBox::from_string(&text)
+            .ok()
+            .and_then(|boxed| open_secret_box(boxed, &key_password()));
+        match opened {
+            None => keychain_miss = Some(KeyMiss::Unopened),
+            Some(sk) => match keychain_public_item() {
+                // A public half that is not its own refuses here: no other
+                // tier signs in its place.
+                Some(pk_box) => return own_pair(sk, &pk_box),
+                None => keychain_miss = Some(KeyMiss::NotOwn),
+            },
         }
-        return Some((sk, pk_box));
     }
     // Fallback: the 0600 files (unencrypted in v1 — the encrypted upgrade
     // lands with the password/keychain-hydration pass).
-    let path = fallback_key_path()?;
-    load_from_files(&path, &path.with_extension("pub"))
+    let files = fallback_key_path()
+        .ok_or(KeyMiss::Absent)
+        .and_then(|path| load_from_files_or_miss(&path, &path.with_extension("pub")));
+    match (files, keychain_miss) {
+        (Err(KeyMiss::Absent), Some(miss)) => Err(miss),
+        (files, _) => files,
+    }
+}
+
+/// The pair of `sk` and the public box `text`, only when the box is the
+/// secret's own (in its canonical form).
+fn own_pair(sk: minisign::SecretKey, text: &str) -> Result<(minisign::SecretKey, String), KeyMiss> {
+    let pk_box = public_box::canonical(text).ok_or(KeyMiss::NotOwn)?;
+    if !public_box::is_own(&sk, &pk_box) {
+        return Err(KeyMiss::NotOwn);
+    }
+    Ok((sk, pk_box))
 }
 
 /// Load a (secret box, public box) pair from two files — `None` on any
 /// miss (absent file · unparseable box · a secret file others can read).
 fn load_from_files(key: &Path, pub_: &Path) -> Option<(minisign::SecretKey, String)> {
-    let text = read_private(key)?;
-    let boxed = minisign::SecretKeyBox::from_string(&text).ok()?;
-    let sk = open_secret_box(boxed, &key_password())?;
-    let pk_box = std::fs::read_to_string(pub_).ok()?;
-    let pk_box = public_box::canonical(&pk_box)?;
-    if !public_box::is_own(&sk, &pk_box) {
-        return None;
-    }
-    Some((sk, pk_box))
+    load_from_files_or_miss(key, pub_).ok()
+}
+
+/// [`load_from_files`] that says why it loaded nothing: no secret it can
+/// read (absent, or others can read it), a secret that does not open, or a
+/// public half that is missing or not its own.
+fn load_from_files_or_miss(
+    key: &Path,
+    pub_: &Path,
+) -> Result<(minisign::SecretKey, String), KeyMiss> {
+    let text = read_private(key).ok_or(KeyMiss::Absent)?;
+    let sk = minisign::SecretKeyBox::from_string(&text)
+        .ok()
+        .and_then(|boxed| open_secret_box(boxed, &key_password()))
+        .ok_or(KeyMiss::Unopened)?;
+    let pk_box = std::fs::read_to_string(pub_).map_err(|_| KeyMiss::NotOwn)?;
+    own_pair(sk, &pk_box)
 }
 
 /// Open a secret-key box under the custody password — plus the pre-0.9
@@ -472,31 +527,39 @@ pub fn load_public_box() -> Option<String> {
     public_box_and_tier().map(|(pk_box, _)| pk_box)
 }
 
-/// The custody tier a public half came from.
+/// Where a run-key lives, in the custody order sealing walks: the tier a
+/// public half was read from, and the place `nika key init` stored a key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Tier {
+#[non_exhaustive]
+pub enum KeyPlace {
+    /// The pair `NIKA_RUN_KEY_FILE` and `NIKA_RUN_PUB_FILE` name: the whole
+    /// custody of a process that names it.
     Explicit,
+    /// The OS keychain: what a process that names no pair and opens the
+    /// keychain seals with.
     Keychain,
+    /// The 0600 files under `~/.nika/keys`: what a process seals with when
+    /// it names no pair and finds no key in a keychain it opens.
     Files,
 }
 
-/// [`load_public_box`] with the tier it read.
-fn public_box_and_tier() -> Option<(String, Tier)> {
+/// [`load_public_box`] with the place it read.
+fn public_box_and_tier() -> Option<(String, KeyPlace)> {
     // The explicit file override IS the custody when both vars are set
     // (init writes there, load reads there) — a broken pair under it
     // answers "no usable key", never a silent fall-through to another
     // tier.
     if let Some(files) = key_files::configured().ok()? {
-        return public_from_files(&files.key, &files.public).map(|pk| (pk, Tier::Explicit));
+        return public_from_files(&files.key, &files.public).map(|pk| (pk, KeyPlace::Explicit));
     }
     // The keychain tier reads its public item alone: proving
     // the pair would open the secret item, the very prompt a public question
     // must never cost. The signing loader proves the pair when it signs.
     if let Some(pk_box) = keychain_public_item() {
-        return public_box::canonical(&pk_box).map(|pk| (pk, Tier::Keychain));
+        return public_box::canonical(&pk_box).map(|pk| (pk, KeyPlace::Keychain));
     }
     let path = fallback_key_path()?;
-    public_from_files(&path, &path.with_extension("pub")).map(|pk| (pk, Tier::Files))
+    public_from_files(&path, &path.with_extension("pub")).map(|pk| (pk, KeyPlace::Files))
 }
 
 /// Parse-only pair probe: the text has a minisign secret box's shape —
@@ -662,22 +725,15 @@ impl Custody {
 /// This process's run-key custody (see [`Custody`]).
 #[must_use]
 pub fn custody() -> Custody {
-    let explicit = match key_files::configured() {
-        Ok(None) => None,
-        Ok(Some(files)) => Some(Ok((files.key.clone(), key_file(&files.key)))),
-        Err(why) => Some(Err(why)),
-    };
-    let fallback = fallback_key_path().map(|path| {
-        let state = key_file(&path);
-        (path, state)
-    });
+    let explicit = explicit_custody();
+    let fallback = fallback_custody();
     let keychain = keychain_use();
     // One read of the tiers: the keychain's data only where this process
     // opens it anyway (a signed release reads it to sign as well).
     let signer = public_box_and_tier();
     let keychain_fingerprint = signer
         .as_ref()
-        .filter(|(_, tier)| *tier == Tier::Keychain)
+        .filter(|(_, tier)| *tier == KeyPlace::Keychain)
         .map(|(pk_box, _)| fingerprint(pk_box));
     // An explicit pair is the whole custody: the keychain is not asked.
     let item = explicit
@@ -699,6 +755,42 @@ pub fn custody() -> Custody {
             file_fingerprint,
         )
         .with_record(recorded)
+}
+
+/// This process's custody for a run that minted no seal, read without a
+/// word of keychain data: configuration, file metadata, and whether the
+/// keychain holds a run-key from the item's attributes alone, with the
+/// keychain's user interface off (no prompt, whatever this process opens).
+/// It names no key: no signer and no fingerprint, only where a key is or
+/// may be. Beside an explicit pair the keychain is not asked.
+#[must_use]
+pub fn quiet_custody() -> Custody {
+    let explicit = explicit_custody();
+    let keychain = keychain_use();
+    let keychain_key = explicit
+        .is_none()
+        .then(|| keychain_run_key(keychain))
+        .flatten()
+        .map(|item| item != signing::KeychainItem::Absent);
+    Custody::new(explicit, keychain, fallback_custody()).with_keys(None, keychain_key, None, None)
+}
+
+/// The explicit pair as custody finds it: its secret file and state, or why
+/// the pair is refused; `None` when no variable names one.
+fn explicit_custody() -> Option<Result<(PathBuf, KeyFile), String>> {
+    match key_files::configured() {
+        Ok(None) => None,
+        Ok(Some(files)) => Some(Ok((files.key.clone(), key_file(&files.key)))),
+        Err(why) => Some(Err(why)),
+    }
+}
+
+/// The 0600 fallback's secret file and its state, when a home names one.
+fn fallback_custody() -> Option<(PathBuf, KeyFile)> {
+    fallback_key_path().map(|path| {
+        let state = key_file(&path);
+        (path, state)
+    })
 }
 
 /// The keychain's run-key item, from its attributes alone (never its data,
@@ -799,6 +891,19 @@ fn key_file(path: &Path) -> KeyFile {
 /// process does not open), or when generation/storage fails (keychain
 /// unavailable AND the 0600 fallback unwritable).
 pub fn key_init(force: bool) -> Result<String, String> {
+    key_init_placed(force).map(|(fingerprint, _)| fingerprint)
+}
+
+/// [`key_init`] that also says where the key went: the explicit pair when
+/// `NIKA_RUN_KEY_FILE` and `NIKA_RUN_PUB_FILE` name one, else the OS
+/// keychain when this process opens it and it takes the pair, else the 0600
+/// files under `~/.nika/keys`. Which later runs seal with the key depends on
+/// that place, so the caller can say it.
+///
+/// # Errors
+///
+/// The refusals of [`key_init`], unchanged.
+pub fn key_init_placed(force: bool) -> Result<(String, KeyPlace), String> {
     let explicit = key_files::configured()?;
     let keychain = keychain_use();
     if !force
@@ -833,8 +938,8 @@ pub fn key_init(force: bool) -> Result<String, String> {
         .to_string()
         .trim()
         .to_owned();
-    store_key_boxes(&sk_box, &pk_box, explicit.as_ref(), force)?;
-    Ok(fingerprint(&pk_box))
+    let place = store_key_boxes(&sk_box, &pk_box, explicit.as_ref(), force)?;
+    Ok((fingerprint(&pk_box), place))
 }
 
 /// `nika key trust` — the public key + fingerprint to enroll elsewhere.
@@ -966,15 +1071,18 @@ pub fn key_align() -> Result<Alignment, String> {
 }
 
 /// Store both boxes — the env override first (init writes where load
-/// reads), then the keychain, then the 0600 files as fallback.
+/// reads), then the keychain, then the 0600 files as fallback — and say
+/// which place took them.
 fn store_key_boxes(
     sk_box: &str,
     pk_box: &str,
     explicit: Option<&key_files::KeyFiles>,
     force: bool,
-) -> Result<(), String> {
+) -> Result<KeyPlace, String> {
     if let Some(files) = explicit {
-        return files.store(sk_box, pk_box, force);
+        return files
+            .store(sk_box, pk_box, force)
+            .map(|()| KeyPlace::Explicit);
     }
     if let Some(entry) = keyring_entry(KEYRING_USER)
         && entry.set_password(sk_box).is_ok()
@@ -982,7 +1090,7 @@ fn store_key_boxes(
         && pub_entry.set_password(pk_box).is_ok()
     {
         record_keychain_key(pk_box);
-        return Ok(());
+        return Ok(KeyPlace::Keychain);
     }
     let path = fallback_key_path().ok_or("no HOME for the key fallback".to_owned())?;
     key_files::KeyFiles {
@@ -990,6 +1098,7 @@ fn store_key_boxes(
         key: path,
     }
     .store(sk_box, pk_box, force)
+    .map(|()| KeyPlace::Files)
 }
 
 /// The seal event for one finished run — the terminal line of a signed
@@ -1963,6 +2072,42 @@ mod tests {
             false,
         )
         .expect("round-trip signature verifies");
+    }
+
+    /// The file loader says why it loaded nothing, so a run that minted no
+    /// seal names the reason the seal path met rather than one a second
+    /// probe guesses: no secret it reads, a secret that does not open with
+    /// the custody password, a public half that is missing or not its own.
+    /// The test process sets no `NIKA_RUN_KEY_PASSWORD`, as the round trip
+    /// above relies on.
+    #[test]
+    fn the_file_loader_names_why_it_loaded_no_key() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let key_path = dir.path().join("run-signing.key");
+        let pub_path = dir.path().join("run-signing.pub");
+        let miss = || load_from_files_or_miss(&key_path, &pub_path).map(|_| ());
+        assert_eq!(miss(), Err(KeyMiss::Absent), "no secret file");
+
+        let locked = minisign::KeyPair::generate_encrypted_keypair(Some("locked-away".to_owned()))
+            .expect("keypair");
+        let secret = locked.sk.to_box(None).expect("sk box").to_string();
+        std::fs::write(&key_path, &secret).expect("write key");
+        private(&key_path);
+        std::fs::write(&pub_path, locked.pk.to_box().expect("pk box").to_string())
+            .expect("write pub");
+        assert_eq!(miss(), Err(KeyMiss::Unopened), "another password");
+
+        let (own_pk, sk) = keypair();
+        std::fs::write(&key_path, sk.to_box(None).expect("sk box").to_string()).expect("key");
+        private(&key_path);
+        std::fs::remove_file(&pub_path).expect("pub removed");
+        assert_eq!(miss(), Err(KeyMiss::NotOwn), "no public half");
+        let (stranger, _) = keypair();
+        std::fs::write(&pub_path, &stranger).expect("a stranger's pub");
+        assert_eq!(miss(), Err(KeyMiss::NotOwn), "a public half not its own");
+        std::fs::write(&pub_path, &own_pk).expect("its own pub");
+        assert_eq!(miss(), Ok(()), "its own pair loads");
+        assert!(load_from_files(&key_path, &pub_path).is_some());
     }
 
     /// A cargo test binary lives at `<target>/<profile>/deps/<name>-<hash>`

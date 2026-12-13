@@ -2,7 +2,7 @@
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
 //! Why a run that kept a journal left it unsealed, and what makes the next
-//! run seal. The seal path names its own reason first ([`SealOutcome`]: no
+//! run seal. The seal path names its own reason first ([`SealOutcome`](nika_dap::journal::SealOutcome): no
 //! semantic hash, a secret that does not open, a public half that is not its
 //! own, a signature that did not mint). Only where no key was handed over is
 //! custody read, and then quietly ([`nika_dap::seal::quiet_custody`]:

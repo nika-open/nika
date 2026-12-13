@@ -1349,12 +1349,12 @@ MCP server. So Nika looks for no sign-in on this seat: an installed
   opencode` or `--access opencode`. On this seat `nika check` takes a model
   named under `opencode/` (`opencode/big-pickle`), and OpenCode's own session
   accepts or refuses the name.
-- `nika check` counts a declared seat in its JOURNEY line and names it: the
-  task data leaves the machine through the seat, under the seat's own terms,
-  and a secret in a seated prompt flows to the seat. A file held to
-  `protocol: acp`, or to a `profile:`, with no `via:` runs on a seat chosen
-  at launch, and the row names it so. For a free model whose terms
-  OpenCode's model page states, read on 12 December 2026
+- `nika check` counts a declared seat a task goes through in its JOURNEY
+  line and names it: the task data leaves the machine through the seat,
+  under the seat's own terms, and a secret in a seated prompt flows to the
+  seat. A file held to `protocol: acp`, or to a `profile:`, with no `via:`
+  runs on a seat chosen at launch, and the row names it so. For a free model
+  whose terms OpenCode's model page states, read on 12 December 2026
   (`opencode/big-pickle` among them: what it receives may be used to improve
   the model), the JOURNEY rung and `nika run`, before the first prompt,
   print that sentence with its source. For any other model the seat's terms
@@ -1362,13 +1362,13 @@ MCP server. So Nika looks for no sign-in on this seat: an installed
   says the data goes through the seat to a local model: the seat still
   receives it, so a secret in its prompt still flows to the seat. A `mock`
   model the file names literally, or through a bare `${{ const.* }}`
-  reference, never goes through a seat, since the run refuses a seat for
-  it: its task is not the seat's. A model an input names stays on the
-  seat, whatever its default, since a launch may name any model: its terms
-  read unknown, and it never counts as a local model. A model the check
-  cannot resolve stays on the seat too. A seat that only
-  `--access` names, on a file that declares no access, is not in the file,
-  and the JOURNEY line does not name it yet.
+  reference, never goes through a seat, since the run refuses a seat for it:
+  its task is not the seat's. A model an input names stays on the seat,
+  whatever its default, since a launch may name any model: its terms read
+  unknown, and it never counts as a local model. A model the check cannot
+  resolve stays on the seat too. A seat that only `--access` names, on a
+  file that declares no access, is not in the file, and the JOURNEY line
+  does not name it yet.
 - `--access harness` and a plan that names no seat skip it. When OpenCode is
   the only ready seat, `--access harness` is refused and names
   `--access opencode`. The seat escape line and the readiness ladder of

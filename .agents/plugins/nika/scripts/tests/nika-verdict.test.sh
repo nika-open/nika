@@ -69,6 +69,9 @@ case "$2" in
   *mockdefault*)
     echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"data_journey":{"model_endpoints":[{"task":"ask","model":"mock/echo","provider":"mock","locus":"local","priced":false,"seat":{"id":"codex"}}],"seats":[{"seat":{"id":"codex"},"tasks":["ask"],"terms_unknown_for":["ask"]}]}}'
     ;;
+  *localdefault*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"data_journey":{"model_endpoints":[{"task":"ask","model":"ollama/llama3.2","provider":"ollama","locus":"local","priced":false,"seat":{"id":"codex"}}],"seats":[{"seat":{"id":"codex"},"tasks":["ask"],"terms_unknown_for":["ask"]}]}}'
+    ;;
   *rehearsal*)
     echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"data_journey":{"model_endpoints":[{"task":"ask","model":"mock/echo","provider":"mock","locus":"local","priced":false}]}}'
     ;;
@@ -76,7 +79,7 @@ case "$2" in
 esac
 STUB
 chmod +x "$ROOT/bin/nika"
-for name in good bad crash slow seated launch codexseat covered cloud mockdefault rehearsal; do printf 'nika: %s\ntasks: {}\n' "$name" >"$ROOT/$name.nika"; done
+for name in good bad crash slow seated launch codexseat covered cloud mockdefault localdefault rehearsal; do printf 'nika: %s\ntasks: {}\n' "$name" >"$ROOT/$name.nika"; done
 verdict() { (cd "$ROOT" && env -u CARGO_TARGET_DIR NIKA_BIN="$ROOT/bin/nika" NIKA_KIT_TIMEOUT_SECONDS=1 python3 "$VERDICT" "$@" 2>&1); }
 
 out="$(verdict good.nika)"
@@ -113,6 +116,10 @@ out="$(verdict mockdefault.nika)"
 check "a seated mock is a default a launch replaces" "$out" "mock/echo (a default: the model a launch names goes through the seat codex)"
 refuse "never a stand-in, since a launch may name any model" "$out" "stand-in"
 refuse "nor a model on this machine" "$out" "on this machine"
+
+out="$(verdict localdefault.nika)"
+check "a local default an input gives goes through its seat" "$out" "ollama/llama3.2 (through the seat codex)"
+refuse "never said to run on this machine, which the seat line contradicts" "$out" "on this machine,"
 
 out="$(verdict rehearsal.nika)"
 check "an unseated mock is the rehearsal stand-in" "$out" "mock/echo (a stand-in that repeats the prompt, for rehearsals)"

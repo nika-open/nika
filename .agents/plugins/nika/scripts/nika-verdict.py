@@ -211,6 +211,13 @@ def verdict(report):
         lines.append("Runs programs on this machine: yes")
 
     seen = []
+    # The tasks of a seat whose every model runs on this machine: only there does Nika know it.
+    local_seated = {
+        task
+        for row in journey.get("seats") or []
+        if row.get("local_models")
+        for task in row.get("tasks") or []
+    }
     for endpoint in journey.get("model_endpoints", []):
         seat = endpoint.get("seat")
         if isinstance(seat, dict):
@@ -220,7 +227,9 @@ def verdict(report):
                 # The run never seats the mock: a seated one is a default, and the model a
                 # launch names may be any model.
                 where = "a default: the model a launch names goes " + where
-            elif endpoint.get("locus") == "local":
+            elif endpoint.get("locus") == "local" and endpoint.get("task") in local_seated:
+                # A local default an input gives is not known to run here: a launch may name
+                # any model, and the seat then says the data leaves this machine.
                 where = "on this machine, " + where
         elif str(endpoint.get("provider", "")).lower() == "mock":
             where = "a stand-in that repeats the prompt, for rehearsals"

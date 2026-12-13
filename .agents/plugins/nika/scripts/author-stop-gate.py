@@ -175,8 +175,15 @@ def findings(nika, path, cwd, seconds):
         report = None
     if not isinstance(report, dict):
         return "nika check refuses it (run it for the reason)"
-    rows = [f"{f.get('code')}: {str(f.get('message') or '')[:160]}" for f in report.get("findings") or [] if isinstance(f, dict)]
-    rows += [str(b)[:200] for b in (report.get("verdicts") or {}).get("blockers") or []]
+    findings = [f for f in report.get("findings") or [] if isinstance(f, dict)]
+    rows = [f"{f.get('code') or f.get('kind') or 'finding'}: {str(f.get('message') or '')[:160]}" for f in findings]
+    # A capacity limit is already a MODELS row: its blocker would say it twice.
+    model_rows = any(f.get("kind") == "model" for f in findings)
+    rows += [
+        str(b)[:200]
+        for b in (report.get("verdicts") or {}).get("blockers") or []
+        if not (model_rows and str(b).startswith("capacity:"))
+    ]
     if not report.get("native_strict_clean", True):
         rows += [f"hint {h.get('kind')} on {h.get('task')}" for h in report.get("hints") or [] if isinstance(h, dict)]
     flat = "; ".join(rows[:3]) or "nika check refuses it (run it for the reason)"

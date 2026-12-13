@@ -49,6 +49,16 @@ case "$1 $(basename "$file" .nika)" in
     esac
     ;;
   "inspect small") echo '{"workflow":"small","nodes":[{"id":"a","kind":"task","tool":"nika:read"},{"id":"b","kind":"task","tool":"nika:jq"}],"edges":[{"from":"a","to":"b","kind":"data"}]}' ;;
+  "check overcap")
+    case " $* " in
+      *" --json "*)
+        echo '{"clean":false,"findings":[{"kind":"model","gate":"MODELS","severity":"error","task":"t","message":"model `openai/gpt-4o-mini`: max_tokens above its cap"}],"verdicts":{"blockers":["capacity: openai/gpt-4o-mini · max_tokens above its cap"]},"permits":{"needed":{}},"cost":{"tasks":[]},"data_journey":{"model_endpoints":[]}}'
+        exit 2
+        ;;
+      *) printf '%s\n' "  COST   no model call" ;;
+    esac
+    ;;
+  "inspect overcap") echo '{"workflow":"overcap","nodes":[{"id":"t","kind":"task"}],"edges":[]}' ;;
   "check wide")
     case " $* " in
       *" --model mock/echo "*)
@@ -170,6 +180,15 @@ rc_is "a file that is not there is exit 3" 3 $?
 out="$(NIKA_BIN="$ROOT/bin/absent" PATH="/usr/bin:/bin" python3 "$CARD" "$ROOT/small.nika" 2>&1)"
 rc_is "a missing binary is exit 127" 127 $?
 check "and it is said plainly" "$out" "nika is not installed"
+
+# ── a row with no code, and the capacity blocker that would repeat it
+: >"$ROOT/overcap.nika"
+out="$(card "$ROOT/overcap.nika")"
+check "a row with no code is named by its kind" "$out" "model: model \`openai/gpt-4o-mini\`"
+if grep -qF "None:" <<<"$out" || grep -qF "blocker: capacity:" <<<"$out"; then
+  echo "FAIL a codeless row reads None, or its capacity blocker repeats it"
+  FAILS=$((FAILS + 1))
+else echo "ok   a codeless row is never None, and its capacity blocker is not said twice"; fi
 
 if [ "$FAILS" -eq 0 ]; then echo "all green"; else
   echo "$FAILS failure(s)"

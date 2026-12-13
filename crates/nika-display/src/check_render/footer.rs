@@ -14,7 +14,8 @@ use super::{
 
 /// Advisory hints + the one-line verdict (the report's last words).
 /// `verdict` is the caller's ONE verdict (see [`super::render`]) — this
-/// footer shows it, it never re-decides it.
+/// footer shows it, it never re-decides it. `coded` says that a row the
+/// report printed carries a code `nika explain` teaches.
 pub(super) fn hints_and_verdict(
     out: &mut String,
     report: &CheckReport,
@@ -23,7 +24,7 @@ pub(super) fn hints_and_verdict(
     repair_target: RepairTarget,
     t: Theme,
     drift_hints: &[String],
-    (verdict, layers): (bool, &super::VerdictLayers),
+    (verdict, layers, coded): (bool, &super::VerdictLayers, bool),
 ) {
     let mut distinct_identities = render_report_hints(out, report, t);
     let mut hint_sites = report.hints.len() + drift_hints.len();
@@ -102,7 +103,7 @@ pub(super) fn hints_and_verdict(
             findings_line(report, wf, distinct_identities.len(), hint_sites, t)
         );
     }
-    render_next(out, report, path, repair_target, hint_sites, t);
+    render_next(out, report, path, repair_target, (hint_sites, coded), t);
 }
 
 /// The verdict for a scaffold whose only finding is its own unfilled
@@ -157,22 +158,26 @@ fn render_next(
     report: &CheckReport,
     path: &str,
     repair_target: RepairTarget,
-    hint_sites: usize,
+    (hint_sites, coded): (usize, bool),
     t: Theme,
 ) {
     if hint_sites == 0 {
         return;
     }
     let loops_on_itself = repair_target == RepairTarget::WorkspaceFile;
-    let next = if !loops_on_itself || has_machine_applicable_repair(report) {
-        format!(
+    let repairs = !loops_on_itself || has_machine_applicable_repair(report);
+    let next = match (repairs, coded) {
+        (true, true) => format!(
             "{} · see `nika explain` for coded findings",
             next_repair_action(path, repair_target)
-        )
-    } else {
-        "see `nika explain` for coded findings — nothing here is a typed rename, \
-         so these are yours to place"
-            .to_owned()
+        ),
+        (true, false) => next_repair_action(path, repair_target),
+        (false, true) => "see `nika explain` for coded findings — nothing here is a typed \
+                          rename, so these are yours to place"
+            .to_owned(),
+        // Nothing to repair and no code to explain: each row above names its own lever,
+        // and a NEXT line would point nowhere.
+        (false, false) => return,
     };
     let _ = writeln!(
         out,

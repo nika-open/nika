@@ -240,13 +240,13 @@ fn the_bounds_split_lines_where_the_reader_does() {
 /// lone `\r` or at `\r\n` is refused on the same line, with the same bound, as its `\n` twin.
 #[test]
 fn the_stack_safety_bounds_hold_on_every_line_end() {
-    use crate::parser::{MAX_BLOCK_DASH_RUN, MAX_INDENT_BYTES};
+    use crate::parser::{MAX_COMPACT_BLOCK_RUN, MAX_INDENT_BYTES};
     let refusal = |src: &str| match parse(src, FileId::new(0), ParseMode::Strict) {
         Err(SchemaError::YamlSyntax { message, .. }) => message,
         other => panic!("expected a bound's refusal, got {other:?}"),
     };
     for br in ["\n", "\r\n", "\r"] {
-        let dashes = format!("a:{br}{}x", "- ".repeat(MAX_BLOCK_DASH_RUN + 1));
+        let dashes = format!("a:{br}{}x", "- ".repeat(MAX_COMPACT_BLOCK_RUN + 1));
         let message = refusal(&dashes);
         assert!(
             message.starts_with("line 2 opens") && message.contains("stack-safety bound"),
@@ -273,5 +273,37 @@ fn a_broken_modeline_is_spanned_on_itself_on_every_line_end() {
             }) => assert_eq!(slice(&src, span), schema, "{br:?}"),
             other => panic!("{br:?}: expected a spanned modeline refusal, got {other:?}"),
         }
+    }
+}
+
+/// The bounds' splitter and the span table break at the same places on any text: each line
+/// starts and ends on the same character, non-ASCII text and runs of breaks included.
+#[test]
+fn the_bounds_and_the_span_table_break_at_the_same_places() {
+    assert_eq!(
+        super::yaml_lines("é\r\r\nb\r").collect::<Vec<_>>(),
+        [(0, "é"), (3, ""), (5, "b"), (7, "")]
+    );
+    for src in [
+        "é\r\r\nb\r",
+        "a\r\nb\rc\nd",
+        "",
+        "x\n",
+        "\r",
+        "\r\n",
+        "─\r─\n─\r\n·",
+    ] {
+        let byte_of = |char_idx: u32| {
+            let n = usize::try_from(char_idx).expect("a u32 fits a usize");
+            src.char_indices().map(|(b, _)| b).chain([src.len()]).nth(n)
+        };
+        let table: Vec<_> = super::line_table(src)
+            .into_iter()
+            .map(|(start, end)| (byte_of(start), byte_of(end)))
+            .collect();
+        let split: Vec<_> = super::yaml_lines(src)
+            .map(|(start, line)| (Some(start), Some(start + line.len())))
+            .collect();
+        assert_eq!(split, table, "{src:?}");
     }
 }

@@ -238,6 +238,10 @@ pub struct RawExecAction {
     /// `decode:` — how the captured bytes become a value (spec 09
     /// §decode · text default · illegal with `capture: structured`).
     pub decode: Option<Spanned<DecodeMode>>,
+    /// `ok_exit:` — the exit codes that settle as success, in every capture
+    /// mode (spec 02 §exec · #2307): 1 to 16 distinct codes in `0..=255`.
+    /// `None` keeps the default: `[0]`, or every exit under `structured`.
+    pub ok_exit: Option<Spanned<Vec<u8>>>,
 }
 
 impl RawExecAction {
@@ -257,6 +261,7 @@ impl RawExecAction {
             stdin: None,
             capture: None,
             decode: None,
+            ok_exit: None,
         }
     }
 }

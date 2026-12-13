@@ -91,6 +91,15 @@ pub struct RawTask {
     pub max_items: Option<Spanned<u32>>,
     /// `fail_fast:` — abort-on-error policy for `for_each` (default true).
     pub fail_fast: Option<Spanned<bool>>,
+    /// `for_each.min_interval:` — the least time between the starts of two
+    /// items (spec 03 · #2273): an item waits for its start, whatever
+    /// `max_parallel` admits.
+    pub min_interval: Option<Spanned<Duration>>,
+    /// `for_each.deadline:` — the whole fan's time bound from its start
+    /// (spec 03 · #2275): when it passes, no item starts, the running ones
+    /// are abandoned, and the task fails as a timeout. `timeout:` bounds
+    /// each item.
+    pub deadline: Option<Spanned<Duration>>,
     /// `retry:` — transient-error retry policy (spec 05).
     pub retry: Option<Spanned<RetryConfig>>,
     /// `on_error:` — terminal-error recovery (spec 05).
@@ -138,6 +147,8 @@ impl RawTask {
             max_parallel: None,
             max_items: None,
             fail_fast: None,
+            min_interval: None,
+            deadline: None,
             retry: None,
             on_error: None,
             timeout: None,

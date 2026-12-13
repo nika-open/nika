@@ -703,6 +703,7 @@ where
         let began = fan_out::unstarted(total, self.run_depth);
         let mut usages = BTreeMap::new(); // each yielded iteration's receipt, by index
         let queued_stop = std::sync::atomic::AtomicBool::new(false);
+        let pace = fan_out::Pace::new(task.min_interval.as_ref().map(|m| m.value));
         let mut stream = futures_util::stream::iter(
             items
                 .iter()
@@ -713,14 +714,27 @@ where
                     let iteration = self.run_iteration(
                         task, wf, records, bags, locals, permits, types, ledger, run_start,
                     );
-                    fan_out::started_on_first_poll(index, began.get(index), iteration)
+                    let item_run =
+                        fan_out::started_on_first_poll(index, began.get(index), iteration);
+                    pace.paced(&self.clock, item_run)
                 }),
         )
         .buffer_unordered(cap)
         .inspect(|(i, ran)| drop(usages.insert(*i, ran.usage.clone())));
 
-        let mut acc = fan_out::collect_fan_out(&mut stream, total, fail_fast).await;
+        let deadline = task.deadline.as_ref().map(|d| d.value);
+        let expiry = async {
+            match deadline {
+                Some(limit) => self.clock.sleep(limit).await,
+                None => std::future::pending().await,
+            }
+        };
+        let (mut acc, timed_out) =
+            fan_out::collect_fan_out(&mut stream, total, fail_fast, expiry).await;
         drop(stream);
+        if let (true, Some(limit)) = (timed_out, deadline) {
+            acc.first_error = Some(fan_out::deadline_record(limit, acc.outputs.len(), total));
+        }
         let item_terminals = fan_out::items_json(std::mem::take(&mut acc.items), &items, &began);
         if acc.outputs.len() < total && ledger.tripped() && acc.first_error.is_none() {
             acc.first_error = Some(fan_out::budget_stop_record(total - acc.outputs.len()));

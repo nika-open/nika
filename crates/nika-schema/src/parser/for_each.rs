@@ -16,15 +16,18 @@ use super::Cx;
 use super::tasks::parse_bool_field;
 use super::value::json_value;
 
-/// The parsed `for_each:` block — the collection plus the three knobs
-/// that have no meaning without it (`max_parallel` · `max_items` ·
-/// `fail_fast`).
-type ForEach = (
-    Option<Spanned<ForEachValue>>,
-    Option<Spanned<u32>>,
-    Option<Spanned<u32>>,
-    Option<Spanned<bool>>,
-);
+/// The parsed `for_each:` block — the collection plus the knobs that have
+/// no meaning without it (`max_parallel` · `max_items` · `fail_fast` ·
+/// `min_interval` · `deadline`).
+#[derive(Default)]
+pub(super) struct ForEach {
+    pub(super) collection: Option<Spanned<ForEachValue>>,
+    pub(super) max_parallel: Option<Spanned<u32>>,
+    pub(super) max_items: Option<Spanned<u32>>,
+    pub(super) fail_fast: Option<Spanned<bool>>,
+    pub(super) min_interval: Option<Spanned<std::time::Duration>>,
+    pub(super) deadline: Option<Spanned<std::time::Duration>>,
+}
 
 /// `for_each:` — ONE block, so the concurrency is visible where the
 /// fan-out is declared (spec 03 §`for_each`). `max_parallel`,
@@ -46,14 +49,22 @@ pub(super) fn parse_for_each(
     cx: &Cx<'_>,
     mapping: &MarkedMappingNode,
 ) -> Result<ForEach, SchemaError> {
-    const KEYS: &[&str] = &["items", "max_parallel", "max_items", "fail_fast"];
+    const KEYS: &[&str] = &[
+        "items",
+        "max_parallel",
+        "max_items",
+        "fail_fast",
+        "min_interval",
+        "deadline",
+    ];
     let Some(node) = mapping.get_node("for_each") else {
-        return Ok((None, None, None, None));
+        return Ok(ForEach::default());
     };
     let Some(block) = node.as_mapping() else {
         return Err(SchemaError::Validation {
             message: "`for_each` must be a block with `items:` (plus optional \
-                      `max_parallel:` / `max_items:` / `fail_fast:`)"
+                      `max_parallel:` / `max_items:` / `fail_fast:` / `min_interval:` / \
+                      `deadline:`)"
                 .to_owned(),
             span: cx.span(node.span()),
         });
@@ -95,7 +106,31 @@ pub(super) fn parse_for_each(
             span: Some(cap.span),
         });
     }
-    Ok((Some(collection), max_parallel, max_items, fail_fast))
+    Ok(ForEach {
+        collection: Some(collection),
+        max_parallel,
+        max_items,
+        fail_fast,
+        min_interval: fan_duration(cx, block, "min_interval")?,
+        deadline: fan_duration(cx, block, "deadline")?,
+    })
+}
+
+/// `min_interval:` / `deadline:` — a duration in the `timeout:` format
+/// (spec 03 §`for_each.min_interval` · §`for_each.deadline`), its refusal
+/// naming the field it judged.
+fn fan_duration(
+    cx: &Cx<'_>,
+    block: &MarkedMappingNode,
+    key: &str,
+) -> Result<Option<Spanned<std::time::Duration>>, SchemaError> {
+    super::tasks::parse_timeout(cx, block, key).map_err(|error| match error {
+        SchemaError::BadTimeout { reason, span } => SchemaError::Validation {
+            message: format!("invalid `for_each.{key}:` — {reason}"),
+            span,
+        },
+        other => other,
+    })
 }
 
 /// `max_parallel:` / `max_items:` — positive integer ≥ 1 (spec 03

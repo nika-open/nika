@@ -45,7 +45,7 @@ pub(crate) const INFER_KEYS: &[&str] = &[
 /// `exec:` fields (spec `02-verbs.md` §exec field table + `decode:` ·
 /// spec 09 §decode).
 pub(crate) const EXEC_KEYS: &[&str] = &[
-    "command", "shell", "cwd", "env", "stdin", "capture", "decode",
+    "command", "shell", "cwd", "env", "stdin", "capture", "decode", "ok_exit",
 ];
 
 /// `invoke:` fields (spec `02-verbs.md` §invoke field table + spec
@@ -169,7 +169,48 @@ fn parse_exec_body(cx: &Cx<'_>, body: &MarkedMappingNode) -> Result<RawExecActio
     action.stdin = cx.opt_scalar(body, "stdin")?;
     action.capture = parse_capture(cx, body)?;
     action.decode = parse_decode(cx, body)?;
+    action.ok_exit = parse_ok_exit(cx, body)?;
     Ok(action)
+}
+
+/// The most exit codes one `ok_exit:` lists.
+const MAX_OK_EXIT: usize = 16;
+
+/// `ok_exit:` — 1 to 16 distinct exit codes in `0..=255` (spec 02 §exec ·
+/// #2307). Never coerced: a string, a repeat or a code past 255 is refused.
+fn parse_ok_exit(
+    cx: &Cx<'_>,
+    body: &MarkedMappingNode,
+) -> Result<Option<Spanned<Vec<u8>>>, SchemaError> {
+    let Some(node) = body.get_node("ok_exit") else {
+        return Ok(None);
+    };
+    let refuse = |why: String| SchemaError::Validation {
+        message: format!(
+            "`exec.ok_exit:` {why} — the exit codes that succeed, 1 to {MAX_OK_EXIT} distinct \
+             integers in 0..=255 (`[0, 1]` for a `grep` that may match nothing)"
+        ),
+        span: cx.span(node.span()),
+    };
+    let Some(items) = node.as_sequence() else {
+        return Err(refuse("must be a list".to_owned()));
+    };
+    if items.is_empty() || items.len() > MAX_OK_EXIT {
+        return Err(refuse(format!("lists {} codes", items.len())));
+    }
+    let mut codes = Vec::with_capacity(items.len());
+    for item in items.iter() {
+        let code = item
+            .as_scalar()
+            .filter(|scalar| scalar.may_coerce())
+            .and_then(|scalar| scalar.as_str().parse::<u8>().ok())
+            .ok_or_else(|| refuse("holds a value that is not an integer in 0..=255".to_owned()))?;
+        if codes.contains(&code) {
+            return Err(refuse(format!("repeats {code}")));
+        }
+        codes.push(code);
+    }
+    Ok(Some(Spanned::new(codes, cx.span_or_zero(node.span()))))
 }
 
 /// Parse the exec body — `command:` (argv) XOR `shell:` (one /bin/sh line).
@@ -1183,6 +1224,40 @@ tasks:
                 if field == "exec.command (argv) | exec.shell"),
             "{err:?}"
         );
+    }
+
+    /// #2307 · `ok_exit:` reads 1 to 16 distinct codes in 0..=255, never
+    /// coerced.
+    #[test]
+    fn exec_ok_exit_reads_distinct_codes_and_refuses_the_rest() {
+        let parsed = |list: &str| {
+            parse_strict(&format!(
+                "tasks:\n  t:\n    exec:\n      command: [grep, x, f]\n      ok_exit: {list}\n"
+            ))
+        };
+        let wf = parsed("[0, 1]").expect("two codes");
+        let exec = match &wf.tasks[0].value.action {
+            crate::raw::RawAction::Exec(exec) => Some(exec),
+            _ => None,
+        }
+        .expect("an exec task");
+        assert_eq!(
+            exec.ok_exit.as_ref().map(|c| c.value.clone()),
+            Some(vec![0, 1])
+        );
+        for (bad, words) in [
+            ("[]", "lists 0 codes"),
+            ("[0, 256]", "not an integer in 0..=255"),
+            ("[1, 1]", "repeats 1"),
+            ("[\"1\"]", "not an integer in 0..=255"),
+            ("1", "must be a list"),
+        ] {
+            let err = parsed(bad).expect_err(bad);
+            assert!(
+                matches!(&err, SchemaError::Validation { message, .. } if message.contains(words)),
+                "{bad}: {err:?}"
+            );
+        }
     }
 
     #[test]

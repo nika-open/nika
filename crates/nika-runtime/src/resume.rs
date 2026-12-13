@@ -1067,6 +1067,14 @@ pub(crate) fn definition_value(task: &RawTask) -> Option<Value> {
     if let Some(cap) = &task.max_items {
         definition["max_items"] = json!(cap.value);
     }
+    // The fan's pace and its deadline (#2273 · #2275) change when items
+    // start and what the fan gives up: identity, keyed only when declared.
+    if let Some(pace) = &task.min_interval {
+        definition["min_interval_ms"] = json!(duration_ms(pace));
+    }
+    if let Some(deadline) = &task.deadline {
+        definition["deadline_ms"] = json!(duration_ms(deadline));
+    }
     Some(definition)
 }
 
@@ -1334,13 +1342,19 @@ fn exec_value(a: &RawExecAction, scope: Option<&Scope<'_>>) -> Option<Value> {
             Value::String(word.to_owned())
         }
     };
-    Some(json!({
+    let mut value = json!({
         "command": command,
         "cwd": opt_text(a.cwd.as_ref(), scope)?,
         "env": env,
         "stdin": opt_text(a.stdin.as_ref(), scope)?,
         "capture": capture,
-    }))
+    });
+    // `ok_exit` (#2307) changes which exits succeed: identity, keyed only
+    // when declared, so every existing definition hash is unchanged.
+    if let Some(codes) = &a.ok_exit {
+        value["ok_exit"] = json!(codes.value);
+    }
+    Some(value)
 }
 
 fn invoke_value(a: &RawInvokeAction, scope: Option<&Scope<'_>>) -> Option<Value> {

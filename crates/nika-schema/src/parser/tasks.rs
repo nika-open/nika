@@ -188,12 +188,13 @@ fn parse_task(
 
     task.after = parse_after(cx, mapping, &task_label)?;
     task.when = parse_when(cx, mapping)?;
-    let (for_each, max_parallel, max_items, fail_fast) =
-        super::for_each::parse_for_each(cx, mapping)?;
-    task.for_each = for_each;
-    task.max_parallel = max_parallel;
-    task.max_items = max_items;
-    task.fail_fast = fail_fast;
+    let fan = super::for_each::parse_for_each(cx, mapping)?;
+    task.for_each = fan.collection;
+    task.max_parallel = fan.max_parallel;
+    task.max_items = fan.max_items;
+    task.fail_fast = fan.fail_fast;
+    task.min_interval = fan.min_interval;
+    task.deadline = fan.deadline;
     task.retry = parse_retry(cx, mapping)?;
     task.on_error = parse_on_error(cx, mapping)?;
     task.timeout = parse_timeout(cx, mapping, "timeout")?;

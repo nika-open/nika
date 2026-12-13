@@ -56,6 +56,8 @@ in the published specification. Names come from `nika catalog --tools`,
 | `nika:fetch` `mode: raw` | the exact bytes matter (hash them before parsing) | `config-drift-sentinel` |
 | `nika:fetch` `mode: links`, `text`, `selector` with `selector:` | the links of a page, plain text, one CSS-selected region | stdlib extract modes |
 | `nika:fetch` `traverse: { max_pages, respect_robots }` | a bounded same-origin crawl (1 to 25 pages, robots honored) returning page digests | stdlib §`nika:fetch` |
+| `for_each: { min_interval: "1s", deadline: "2m" }` | a polite crawl one request a second, and a batch that gives up in time | spec 03 §for_each |
+| `exec:` with `ok_exit: [0, 1]` | keep a command's streams and still stop on an exit it does not allow (`capture: structured` included) | spec 02 §exec |
 | `nika:fetch` `response: { accept: [200, 404] }` | a status is an answer, not a failure (a health probe) | stdlib §`nika:fetch` |
 | `nika:fetch` `method:`, `headers:`, `body:`, `form:`, `multipart:` | an API call, a form post, a file upload (a send: propose it) | stdlib §`nika:fetch` |
 | `nika:read`, `nika:glob`, `nika:grep` | local files, a folder of them, a search across them | `image-fx-batch` |

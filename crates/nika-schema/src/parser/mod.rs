@@ -259,15 +259,15 @@ const MAX_SOURCE_BYTES: usize = 4 * 1024 * 1024;
 /// spaces is not a workflow).
 const MAX_INDENT_BYTES: usize = 1024;
 
-/// Maximum COMPACT block-sequence nesting per line — a run of inline
-/// `- ` markers (`- - - … x`) nests one YAML level EACH with ZERO
-/// leading spaces, so the indent guard above never sees it and
-/// marked-yaml recurses one frame per marker → an ~8 KB single line
-/// (≈3000 markers) overflows the 8 MB stack and ABORTS the process (a
-/// crash-DoS on every `nika check`/`run`/`lsp` over untrusted text).
-/// 512 levels mirrors the indent budget with a 4×+ margin under the
-/// empirical abort point; a real workflow never chains `- ` on one line.
-const MAX_BLOCK_DASH_RUN: usize = 512;
+/// Maximum COMPACT block nesting per line: the leading run of block
+/// indicators (`- ` a sequence entry, `? ` an explicit key, `: ` its
+/// value) opens one YAML level EACH with ZERO leading spaces, so the
+/// indent guard above never counts them, and the loader (yaml-rust2's
+/// `Parser::load`) recurses one frame per level. 512 levels mirrors the
+/// indent budget with a 4×+ margin under the empirical stack limit
+/// (~3000 levels / 8 MB stack); a real workflow never chains these
+/// indicators on one line.
+const MAX_COMPACT_BLOCK_RUN: usize = 512;
 
 /// The dead envelope forms — W1 « the map » (a stray top-level
 /// `description:`) + C2 « the E-split » (the pre-C2 `vars:`/`env:`
@@ -301,30 +301,30 @@ fn refuse_dead_envelope_forms(
     Ok(())
 }
 
-/// The pre-parse resource guards — byte size + indentation depth, both
-/// LOUD and both before marked-yaml allocates/recurses. One O(n) pass
-/// over lines (leading spaces only — YAML forbids tabs in indentation).
-/// Count the leading run of compact block-sequence markers — `- `
-/// (dash + at least one space) repeated. Each is one nesting level in
-/// YAML's compact form; a trailing `-` at EOL (no space) opens a level
-/// too, so it counts as the final one.
-fn compact_dash_run(rest: &str) -> usize {
+/// Count the leading run of compact block indicators — `- `, `? ` or
+/// `: ` (the indicator + at least one space or tab) repeated, in any
+/// mix, after any leading spaces and tabs. Each is one nesting level in
+/// YAML's compact form; an indicator at EOL opens a level too, so it
+/// counts as the final one. An indicator glued to text (`-1`, `?x`,
+/// `:x`) is a plain scalar and ends the run.
+fn compact_block_run(rest: &str) -> usize {
+    let blank = |b: &u8| matches!(b, b' ' | b'\t');
     let mut n = 0;
-    let mut b = rest.as_bytes();
+    let mut b = rest.trim_start_matches([' ', '\t']).as_bytes();
     loop {
-        if b.first() != Some(&b'-') {
+        if !matches!(b.first(), Some(b'-' | b'?' | b':')) {
             return n;
         }
         match b.get(1) {
-            Some(&b' ') => {
+            Some(next) if blank(next) => {
                 n += 1;
-                // skip the dash + all following spaces to the next marker
+                // skip the indicator + all following blanks to the next one
                 b = &b[1..];
-                while b.first() == Some(&b' ') {
+                while b.first().is_some_and(blank) {
                     b = &b[1..];
                 }
             }
-            // `-` at end of line (or `-\t`, not a marker) — the last level.
+            // An indicator at end of line — the last level.
             None => return n + 1,
             _ => return n,
         }
@@ -338,10 +338,11 @@ fn compact_dash_run(rest: &str) -> usize {
 /// the file (the modeline contract is « at the top »; 8 lines covers
 /// license headers) and returns the offending line's span + 1-based number.
 fn broken_modeline(yaml: &str, file: FileId, char_to_byte: &CharToByte) -> Option<(Span, u32)> {
-    let mut offset = char_to_byte.spanned(0);
-    for (i, line) in yaml.lines().take(8).enumerate() {
+    let origin = char_to_byte.spanned(0);
+    for (i, (start, line)) in position::yaml_lines(yaml).take(8).enumerate() {
         // Head-of-file offsets: bounded by 8 lines of a MAX_SOURCE_BYTES
         // (4 MiB) document — u32 holds by construction.
+        let offset = origin + u32::try_from(start).ok()?;
         let len = u32::try_from(line.len()).ok()?;
         let trimmed = line.trim_start();
         if trimmed.starts_with("$schema=") || trimmed.starts_with("yaml-language-server:") {
@@ -354,11 +355,14 @@ fn broken_modeline(yaml: &str, file: FileId, char_to_byte: &CharToByte) -> Optio
             let line_no = u32::try_from(i).ok()? + 1;
             return Some((span, line_no));
         }
-        offset += len + 1; // the LF the iterator swallowed
     }
     None
 }
 
+/// The pre-parse resource guards — byte size, indentation depth and the
+/// compact block run of each line, all LOUD and all before the YAML
+/// loader allocates/recurses. One O(n) pass over the lines the reader
+/// scans.
 fn check_source_bounds(source: &str) -> Result<(), SchemaError> {
     if source.len() > MAX_SOURCE_BYTES {
         return Err(SchemaError::YamlSyntax {
@@ -370,7 +374,9 @@ fn check_source_bounds(source: &str) -> Result<(), SchemaError> {
             span: None,
         });
     }
-    for (line_no, line) in source.lines().enumerate() {
+    // The lines the reader scans: a lone `\r` ends a line for it as `\n`
+    // and `\r\n` do, so the bounds split there too.
+    for (line_no, (_, line)) in position::yaml_lines(source).enumerate() {
         let indent = line.bytes().take_while(|&b| b == b' ').count();
         if indent > MAX_INDENT_BYTES {
             return Err(SchemaError::YamlSyntax {
@@ -382,17 +388,17 @@ fn check_source_bounds(source: &str) -> Result<(), SchemaError> {
                 span: None,
             });
         }
-        // Compact block-sequence depth: a leading run of `- ` markers
-        // nests one level EACH with no indentation, so the indent guard
-        // misses it (the `- - - … x` stack-overflow bomb). Count the run
-        // after leading whitespace and cap it before marked-yaml recurses.
-        let dashes = compact_dash_run(&line[indent..]);
-        if dashes > MAX_BLOCK_DASH_RUN {
+        // Compact block depth: a leading run of `- `, `? ` and `: `
+        // indicators nests one level EACH with no indentation, so the
+        // indent guard misses it. Count the run after leading blanks and
+        // cap it before the loader recurses.
+        let levels = compact_block_run(&line[indent..]);
+        if levels > MAX_COMPACT_BLOCK_RUN {
             return Err(SchemaError::YamlSyntax {
                 message: format!(
-                    "line {} opens {dashes} compact block levels (`- - …`, max \
-                     {MAX_BLOCK_DASH_RUN}) — nesting this deep is rejected \
-                     (stack-safety bound)",
+                    "line {} opens {levels} compact block levels (`- `, `? ` or \
+                     `: `, max {MAX_COMPACT_BLOCK_RUN}) — nesting this deep is \
+                     rejected (stack-safety bound)",
                     line_no + 1
                 ),
                 span: None,
@@ -1332,10 +1338,10 @@ tasks:
 
     #[test]
     fn compact_block_dash_run_at_exactly_max_is_accepted() {
-        // A run of EXACTLY MAX_BLOCK_DASH_RUN `- ` markers passes (the
+        // A run of EXACTLY MAX_COMPACT_BLOCK_RUN `- ` markers passes (the
         // `>`→`>=` mutant would reject it). Real workflows never chain
         // this many on one line, but the boundary must be exact.
-        let line = format!("{}x", "- ".repeat(MAX_BLOCK_DASH_RUN));
+        let line = format!("{}x", "- ".repeat(MAX_COMPACT_BLOCK_RUN));
         check_source_bounds(&line).expect("exactly-max compact dash run is accepted");
     }
 
@@ -1346,7 +1352,7 @@ tasks:
         // recursed to a process ABORT (stack overflow) on ~3000 markers —
         // a crash-DoS on every check/run/lsp over untrusted text. The
         // dash-run cap rejects it LOUD before marked-yaml recurses.
-        let line = format!("{}x", "- ".repeat(MAX_BLOCK_DASH_RUN + 1));
+        let line = format!("{}x", "- ".repeat(MAX_COMPACT_BLOCK_RUN + 1));
         let err = check_source_bounds(&line).expect_err("over-cap compact dash run rejects");
         assert!(
             err.to_string().contains("compact block levels")
@@ -1356,14 +1362,85 @@ tasks:
     }
 
     #[test]
-    fn compact_dash_run_counts_only_leading_markers() {
+    fn explicit_keys_and_values_count_toward_the_compact_block_bound() {
+        // `? ` (an explicit key) and `: ` (its value) open one block level
+        // each, alone or mixed with `- `: the same bound holds for every
+        // run, at exactly the cap and one over it, on its own line.
+        for unit in ["? ", ": ", "- ? ", "? - ", ": - ", "-\t", "?\t", "-\t? "] {
+            let width = unit.len() / 2;
+            let at_cap = format!("{}x", unit.repeat(MAX_COMPACT_BLOCK_RUN / width));
+            check_source_bounds(&at_cap).unwrap_or_else(|e| panic!("{unit:?} at the cap: {e}"));
+            let over = format!("? x\n{}x", unit.repeat(MAX_COMPACT_BLOCK_RUN / width + 1));
+            let Err(SchemaError::YamlSyntax {
+                message,
+                span: None,
+            }) = check_source_bounds(&over)
+            else {
+                panic!("{unit:?}: over the cap rejects with the bound's refusal");
+            };
+            assert!(
+                message.starts_with(&format!(
+                    "line 2 opens {} compact block levels",
+                    (MAX_COMPACT_BLOCK_RUN / width + 1) * width
+                )) && message.contains("stack-safety bound"),
+                "{unit:?}: {message}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_explicit_key_run_is_refused_by_the_bound_not_by_the_reader() {
+        // Through `parse` itself: the bound refuses the line before the
+        // reader loads it, with the bound's own message — after a key, and
+        // behind a leading tab.
+        let n = 4 * MAX_COMPACT_BLOCK_RUN;
+        let cases = [
+            (format!("? x\n{}x\n", "? ".repeat(n)), "line 2 opens"),
+            (format!("? x\n{}x\n", ": - ".repeat(n)), "line 2 opens"),
+            (format!("? x\n{}x\n", "-\t? - ".repeat(n)), "line 2 opens"),
+            (format!("\t{}x\n", "- ".repeat(n)), "line 1 opens"),
+        ];
+        for (src, line) in cases {
+            match crate::parser::parse(&src, FileId::new(0), ParseMode::Strict) {
+                Err(SchemaError::YamlSyntax {
+                    message,
+                    span: None,
+                }) => assert!(
+                    message.starts_with(line) && message.contains("stack-safety bound"),
+                    "{line}: {message}"
+                ),
+                other => panic!("{line}: expected the bound's refusal, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn compact_block_run_counts_only_leading_indicators() {
         // A `-` inside a value (`key: a-b`) or a lone list item (`- one`)
         // is not a nesting run — the cap must not false-fire on real YAML.
-        assert_eq!(super::compact_dash_run("- one"), 1);
-        assert_eq!(super::compact_dash_run("key: a-b-c"), 0);
-        assert_eq!(super::compact_dash_run("- - - x"), 3);
-        assert_eq!(super::compact_dash_run("-"), 1); // dash at EOL is a level
-        assert_eq!(super::compact_dash_run(""), 0);
+        assert_eq!(super::compact_block_run("- one"), 1);
+        assert_eq!(super::compact_block_run("key: a-b-c"), 0);
+        assert_eq!(super::compact_block_run("- - - x"), 3);
+        assert_eq!(super::compact_block_run("-"), 1); // dash at EOL is a level
+        assert_eq!(super::compact_block_run(""), 0);
+        // An explicit key, its value, and any mix with entries count too.
+        assert_eq!(super::compact_block_run("? a"), 1);
+        assert_eq!(super::compact_block_run(": b"), 1);
+        assert_eq!(super::compact_block_run("- ? : - x"), 4);
+        assert_eq!(super::compact_block_run("?"), 1);
+        assert_eq!(super::compact_block_run("- key: value"), 1);
+        // An indicator glued to text is a plain scalar, never a level.
+        assert_eq!(super::compact_block_run("-1"), 0);
+        assert_eq!(super::compact_block_run("?x"), 0);
+        assert_eq!(super::compact_block_run(":x"), 0);
+        assert_eq!(super::compact_block_run("- ?x"), 1);
+        // A tab separates indicators as a space does, and leading blanks
+        // (spaces or tabs) come before the run, never inside its count.
+        assert_eq!(super::compact_block_run("-\t? - x"), 3);
+        assert_eq!(super::compact_block_run("- \t? x"), 2);
+        assert_eq!(super::compact_block_run("\t- - x"), 2);
+        assert_eq!(super::compact_block_run(" \t ? x"), 1);
+        assert_eq!(super::compact_block_run("\tkey: - x"), 0);
         // A normal short workflow list never trips it.
         check_source_bounds("tasks:\n  a:\n  b:\n").expect("a real 2-item list is fine");
     }

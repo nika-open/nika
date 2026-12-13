@@ -149,6 +149,25 @@ fn line_table(source: &str) -> Vec<(u32, u32)> {
     lines
 }
 
+/// The source's lines, each with the byte offset where it starts and
+/// without its break, split where yaml-rust2 breaks a line (as
+/// [`line_table`] does): `\r\n` once, a lone `\r`, a `\n`. The pre-parse
+/// bounds judge these lines, so they judge the lines the reader scans.
+pub(super) fn yaml_lines(source: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut rest = Some((0_usize, source));
+    std::iter::from_fn(move || {
+        let (start, text) = rest?;
+        if let Some(at) = text.find(['\r', '\n']) {
+            let skip = if text[at..].starts_with("\r\n") { 2 } else { 1 };
+            rest = Some((start + at + skip, &text[at + skip..]));
+            Some((start, &text[..at]))
+        } else {
+            rest = None;
+            Some((start, text))
+        }
+    })
+}
+
 /// Convert a `marked_yaml::Span` into our span (attached to `file_id`).
 ///
 /// marked-yaml reports the start marker (and sometimes no end). When

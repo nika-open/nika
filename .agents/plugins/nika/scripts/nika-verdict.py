@@ -35,7 +35,7 @@ if not sys.flags.isolated:
 import json
 import math
 import subprocess
-from decimal import ROUND_CEILING, Decimal
+from decimal import ROUND_CEILING, Context, Decimal
 
 # >>> nika-clean-path: every kit Python script opens with this same block,
 # before it starts any program (a test keeps the copies identical). Hosts
@@ -236,12 +236,19 @@ def side_costs(cost):
     return lines
 
 
+def and_run_only(named, what):
+    """`named`, then what the check could not pin: « a, b, and hosts only the run knows »."""
+    return (named + ", and " if named else "") + what + " only the run knows"
+
+
 def money(value):
     """An upper bound in dollars, rounded up: a bound never reads lower than it is."""
     if not value:
         return "$0"
     places = Decimal("0.01") if value >= 1 else Decimal("0.0001")
-    text = f"{Decimal(repr(value)).quantize(places, rounding=ROUND_CEILING):f}"
+    # Room for every digit of the largest float and its cents: quantize never runs out.
+    room = Context(prec=400)
+    text = f"{Decimal(repr(value)).quantize(places, rounding=ROUND_CEILING, context=room):f}"
     return "$" + (text if value >= 1 else text.rstrip("0").rstrip("."))
 
 
@@ -260,6 +267,9 @@ def facts(report):
     """What the file reads, reaches, runs on and costs, as the report states it."""
     stated = isinstance(report.get("permits"), dict)
     needed = as_dict(as_dict(report.get("permits")).get("needed"))
+    # A face the check could not pin (a path, a host or a program computed at run, a workflow
+    # it calls): `needed` is then a floor, never the whole answer.
+    partial = as_dict(as_dict(report.get("permits")).get("partial"))
     fs = as_dict(needed.get("fs"))
     net = as_dict(needed.get("net"))
     tools = [t for t in as_list(needed.get("tools")) if isinstance(t, str)]
@@ -268,26 +278,41 @@ def facts(report):
     mcp_tools = [t for t in tools if t.startswith("mcp:")]
     lines = []
     unstated = "not stated by the check"
-    lines.append(
-        "Reads: " + listing(as_list(fs.get("read")), "no file on your disk" if stated else unstated)
-    )
-    writes = listing(as_list(fs.get("write")), "")
-    if writes:
-        lines.append("Writes: " + writes)
+    if partial.get("fs") is True:
+        lines.append("Reads: " + and_run_only(listing(as_list(fs.get("read")), ""), "paths"))
+        lines.append("Writes: " + and_run_only(listing(as_list(fs.get("write")), ""), "paths"))
+    else:
+        lines.append(
+            "Reads: "
+            + listing(as_list(fs.get("read")), "no file on your disk" if stated else unstated)
+        )
+        writes = listing(as_list(fs.get("write")), "")
+        if writes:
+            lines.append("Writes: " + writes)
     reach = as_list(net.get("http"))
-    # A declared seat receives the task data: no host of the file's own is not « nothing ».
-    nothing = "nothing outside this machine"
-    if as_list(journey.get("seats")):
-        nothing = "no host of its own (the seat below receives the task data)"
-    lines.append("Can reach: " + listing(reach, nothing if stated else unstated))
+    if partial.get("net") is True:
+        lines.append("Can reach: " + and_run_only(listing(reach, ""), "hosts"))
+    else:
+        # A declared seat receives the task data: no host of the file's own is not « nothing ».
+        nothing = "nothing outside this machine"
+        if as_list(journey.get("seats")):
+            nothing = "no host of its own (the seat below receives the task data)"
+        lines.append("Can reach: " + listing(reach, nothing if stated else unstated))
     if mcp_tools:
         lines.append(
             "Uses connected tools: "
             + listing(mcp_tools, "")
             + " (the check does not know what these tools read or send)"
         )
-    if needed.get("exec"):
+    if partial.get("exec") is True:
+        lines.append("Runs programs on this machine: yes, some only the run names")
+    elif needed.get("exec"):
         lines.append("Runs programs on this machine: yes")
+    if partial.get("composed") is True:
+        lines.append(
+            "A workflow it calls has effects of its own, not listed here (the check judges it "
+            "on its own)"
+        )
 
     seen = []
     # The tasks of a seat whose every model runs on this machine: only there does Nika know it.
@@ -369,7 +394,7 @@ def cost_lines(value):
     elif cost.get("has_unbounded"):
         lines.append("Cost: " + unbounded_reason(cost, tasks))
         if beyond:
-            lines.append("  - the thinking of a reasoning step is billed beyond its cap")
+            lines.append("  - a reasoning step also bills its thinking beyond what it shows")
     else:
         top = number(cost.get("bounded_total_usd"))
         if top is None or top < 0:
@@ -476,7 +501,12 @@ def main(argv):
     # A report may carry a lone surrogate in a string: print it escaped, never a traceback.
     sys.stdout.reconfigure(errors="backslashreplace")
     code, report = run_check(args[0], model)
-    lines = verdict(report)
+    try:
+        lines = verdict(report)
+    except RecursionError:
+        # A value nested past what Python can print, though it could parse it.
+        print("The check could not read this file: a value is nested too deep to print")
+        sys.exit(code or 1)
     if "--json" in argv:
         print(json.dumps({"exit": code, "ready": ready(report), "lines": lines}))
     else:

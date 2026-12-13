@@ -164,6 +164,18 @@ case "$2" in
   *nopermits*)
     echo '{"clean":true,"findings":[]}'
     ;;
+  *bigcost*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"cost":{"tasks":[{"task":"a","usd":1e26}],"has_unbounded":false,"bounded_total_usd":1e26}}'
+    ;;
+  *partialnet*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":["nika:fetch"]},"partial":{"exec":false,"net":true,"fs":false,"composed":false}}}'
+    ;;
+  *partialfs*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"fs":{"read":["notes/week.md"]},"tools":["nika:read"]},"partial":{"exec":true,"net":false,"fs":true,"composed":true}}}'
+    ;;
+  *deepvalue*)
+    printf '{"clean":true,"findings":[],"permits":{"needed":{"fs":{"read":[%s%s]}}}}\n' "$(printf '[%.0s' $(seq 1 80000))" "$(printf ']%.0s' $(seq 1 80000))"
+    ;;
   *rehearsal*)
     echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"data_journey":{"model_endpoints":[{"task":"ask","model":"mock/echo","provider":"mock","locus":"local","priced":false}]}}'
     ;;
@@ -171,7 +183,7 @@ case "$2" in
 esac
 STUB
 chmod +x "$ROOT/bin/nika"
-for name in good bad crash slow seated launch codexseat covered cloud mockdefault localdefault rehearsal refused unpriced uncapped mixedseat oddseats oddjourney startmodel composedopen childonly childpriced zerospend oddcost oddreport mediaopen mediapriced toolopen hugenum digitwall findingsmap fanlist thinkbeyond parsefail infcost tinycost deepnest localtool toolpriced mediadecided surrogate nopermits; do printf 'nika: %s\ntasks: {}\n' "$name" >"$ROOT/$name.nika"; done
+for name in good bad crash slow seated launch codexseat covered cloud mockdefault localdefault rehearsal refused unpriced uncapped mixedseat oddseats oddjourney startmodel composedopen childonly childpriced zerospend oddcost oddreport mediaopen mediapriced toolopen hugenum digitwall findingsmap fanlist thinkbeyond parsefail infcost tinycost deepnest localtool toolpriced mediadecided surrogate nopermits bigcost partialnet partialfs deepvalue; do printf 'nika: %s\ntasks: {}\n' "$name" >"$ROOT/$name.nika"; done
 verdict() { (cd "$ROOT" && env -u CARGO_TARGET_DIR NIKA_BIN="$ROOT/bin/nika" NIKA_KIT_TIMEOUT_SECONDS=1 python3 "$VERDICT" "$@" 2>&1); }
 
 out="$(verdict good.nika)"
@@ -288,7 +300,7 @@ rc_is "a total past a float never crashes the verdict" 0 $?
 check "and it is said as not stated" "$out" "Cost: not stated by the check"
 
 out="$(verdict digitwall.nika)"
-refuse "a number past the digit limit never stops the verdict" "$out" "Traceback"
+refuse "a number past the digit limit never gives a traceback" "$out" "Traceback"
 refuse "and never reads as a bound" "$out" "at most \$"
 
 out="$(verdict findingsmap.nika)"
@@ -337,6 +349,24 @@ out="$(verdict nopermits.nika)"
 check "a report with no permits says its reads are not stated" "$out" "Reads: not stated by the check"
 check "nor where it reaches" "$out" "Can reach: not stated by the check"
 check "and a report with no cost says so" "$out" "Cost: not stated by the check"
+
+out="$(verdict bigcost.nika)"
+rc_is "a bound past 28 digits never stops the verdict" 0 $?
+check "and it is still a bound" "$out" "Cost: at most \$100000000000000000000000000.00 of model output per run"
+
+out="$(verdict partialnet.nika)"
+check "a host only the run knows is never called nothing" "$out" "Can reach: hosts only the run knows"
+refuse "never nothing outside this machine" "$out" "nothing outside this machine"
+
+out="$(verdict partialfs.nika)"
+check "a path only the run knows follows the named reads" "$out" "Reads: notes/week.md, and paths only the run knows"
+check "and the writes too" "$out" "Writes: paths only the run knows"
+check "a program only the run names is said so" "$out" "Runs programs on this machine: yes, some only the run names"
+check "a called workflow's own effects are said to be elsewhere" "$out" "A workflow it calls has effects of its own, not listed here"
+
+out="$(verdict deepvalue.nika)"
+check "a value nested too deep to print is a report it cannot read" "$out" "The check could not read this file"
+refuse "and never a traceback" "$out" "Traceback"
 
 out="$(verdict bad.nika)"
 rc_is "a refusal is exit 2" 2 $?

@@ -107,6 +107,17 @@ fn a_free_model_on_opencode_carries_its_dated_terms() {
         wire(&other.seats),
         json!([{"seat": {"id": "opencode"}, "tasks": ["ask"], "terms_unknown_for": ["ask"]}])
     );
+    // A default an input gives is not the model a launch binds: its terms stay unknown.
+    let launched = journey_of(concat!(
+        "nika: seat\nmodel: \"${{ inputs.m }}\"\n",
+        "inputs:\n  m: { type: string, default: \"opencode/big-pickle\" }\npermits: {}\n",
+        "run:\n  access:\n    via: opencode\n    protocol: acp\n",
+        "tasks:\n  ask:\n    agent:\n      prompt: \"audit the parser\"\n",
+    ));
+    assert_eq!(
+        wire(&launched.seats),
+        json!([{"seat": {"id": "opencode"}, "tasks": ["ask"], "terms_unknown_for": ["ask"]}])
+    );
 }
 
 /// Terms a source states for one task's model never cover the seat's other tasks.
@@ -192,6 +203,135 @@ fn a_secret_reaches_the_seat_whatever_its_model_runs_on() {
     );
     assert_eq!(j.classification, DataClassification::Regulated);
     assert_eq!(wire(&j.seats)[0]["local_models"], json!(true));
+}
+
+/// The run refuses a seat for the rehearsal backend, so a `mock` model never goes through one,
+/// named or chosen at launch: its endpoint reads as it does with no seat, and its task is not the
+/// seat's.
+#[test]
+fn a_mock_model_never_goes_through_a_seat() {
+    // Named literally, in any letter case, or through a bare `const.` reference.
+    for model_line in [
+        "model: mock/echo\n",
+        "model: MOCK/Echo\n",
+        "const:\n  m: mock/echo\nmodel: \"${{ const.m }}\"\n",
+    ] {
+        let unseated = journey_of(&format!(
+            "nika: seat\n{model_line}permits: {{}}\ntasks:\n  ask:\n    agent:\n      \
+             prompt: \"audit the parser\"\n"
+        ));
+        assert_eq!(unseated.model_endpoints.len(), 1, "{model_line}");
+        for access in ["    via: codex\n    protocol: acp\n", "    protocol: acp\n"] {
+            let j = journey_of(&seated_by(access, model_line));
+            assert_eq!(
+                j.model_endpoints, unseated.model_endpoints,
+                "{model_line}{access}"
+            );
+            assert_eq!(
+                wire(&j.model_endpoints[0]).get("seat"),
+                None,
+                "{model_line}{access}"
+            );
+            assert!(j.seats.is_empty(), "{model_line}{access}: {:?}", j.seats);
+        }
+    }
+    let j = journey_of(concat!(
+        "nika: secret\nmodel: mock/echo\npermits: {}\n",
+        "secrets:\n  tok: { source: env, key: TOK, egress: [{ to: agent }] }\n",
+        "run:\n  access:\n    via: codex\n    protocol: acp\n",
+        "tasks:\n  ask:\n    agent:\n      prompt: \"use ${{ secrets.tok }}\"\n",
+    ));
+    let [used] = j.secrets_used.as_slice() else {
+        panic!("expected exactly one used secret");
+    };
+    assert!(
+        used.flows_to.is_empty(),
+        "a secret in a mock prompt flows to no seat"
+    );
+    assert_eq!(j.classification, DataClassification::Sensitive);
+}
+
+/// A model the journey cannot resolve, such as a template it does not read, stays on the seat as
+/// one that names no model: the journey never drops a seat on a guess, even where the run would
+/// render a mock and refuse it.
+#[test]
+fn a_model_the_check_cannot_resolve_stays_on_the_seat() {
+    let j = journey_of(&seated(
+        "codex",
+        "const:\n  n: echo\nmodel: \"mock/${{ const.n }}\"\n",
+    ));
+    assert!(j.model_endpoints.is_empty(), "{:?}", j.model_endpoints);
+    assert_eq!(
+        wire(&j.seats),
+        json!([{"seat": {"id": "codex"}, "tasks": ["ask"], "terms_unknown_for": ["ask"]}])
+    );
+}
+
+/// A model an input names may be any model at launch, whatever its default: a `mock/echo`
+/// default leaves the task on the seat as one that names no model (its terms unknown, never a
+/// local model), its secret flowing there, whether the task or the workflow names the input.
+#[test]
+fn a_mock_default_of_an_input_stays_on_the_seat() {
+    let task_level = concat!(
+        "nika: seat\ninputs:\n  model: { type: string, default: \"mock/echo\" }\npermits: {}\n",
+        "secrets:\n  tok: { source: env, key: TOK, egress: [{ to: agent }] }\n",
+        "run:\n  access:\n    via: codex\n    protocol: acp\n",
+        "tasks:\n  ask:\n    agent:\n      model: \"${{ inputs.model }}\"\n      ",
+        "prompt: \"use ${{ secrets.tok }}\"\n",
+    );
+    let workflow_level = concat!(
+        "nika: seat\nmodel: \"${{ inputs.model }}\"\n",
+        "inputs:\n  model: { type: string, default: \"mock/echo\" }\npermits: {}\n",
+        "secrets:\n  tok: { source: env, key: TOK, egress: [{ to: agent }] }\n",
+        "run:\n  access:\n    via: codex\n    protocol: acp\n",
+        "tasks:\n  ask:\n    agent:\n      prompt: \"use ${{ secrets.tok }}\"\n",
+    );
+    for (label, yaml) in [("task", task_level), ("workflow", workflow_level)] {
+        let j = journey_of(yaml);
+        let [ep] = j.model_endpoints.as_slice() else {
+            panic!("{label}: one endpoint: {:?}", j.model_endpoints);
+        };
+        assert_eq!(ep.model, "mock/echo", "{label}: the default is read");
+        assert_eq!(wire(ep)["seat"], json!({"id": "codex"}), "{label}");
+        assert_eq!(
+            wire(&j.seats),
+            json!([{"seat": {"id": "codex"}, "tasks": ["ask"], "terms_unknown_for": ["ask"]}]),
+            "{label}"
+        );
+        let [used] = j.secrets_used.as_slice() else {
+            panic!("{label}: expected exactly one used secret");
+        };
+        assert!(
+            used.flows_to == ["seat codex"],
+            "the used secret flows to the seat codex"
+        );
+        assert_eq!(j.classification, DataClassification::Regulated, "{label}");
+    }
+}
+
+/// Beside a mock task, the journey keeps a task with another model on the seat it is declared to
+/// use; the run refuses the route while a mock model is in the file, which the access check says.
+#[test]
+fn a_mock_task_leaves_the_other_tasks_on_the_seat() {
+    let j = journey_of(
+        "nika: mixed\npermits: {}\nrun:\n  access:\n    via: codex\n    protocol: acp\ntasks:\n  \
+         a:\n    agent:\n      model: mock/echo\n      prompt: \"audit\"\n  b:\n    \
+         agent:\n      model: openai/gpt-5.5\n      prompt: \"fix\"\n",
+    );
+    let seats: Vec<_> = j
+        .model_endpoints
+        .iter()
+        .map(|ep| (ep.task.as_str(), wire(ep).get("seat").cloned()))
+        .collect();
+    assert_eq!(
+        seats,
+        [("a", None), ("b", Some(json!({"id": "codex"})))],
+        "only the non-mock endpoint is seated"
+    );
+    assert_eq!(
+        wire(&j.seats),
+        json!([{"seat": {"id": "codex"}, "tasks": ["b"], "terms_unknown_for": ["b"]}])
+    );
 }
 
 #[test]

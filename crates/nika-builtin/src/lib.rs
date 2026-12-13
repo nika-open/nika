@@ -42,6 +42,8 @@ pub mod data;
 pub mod date;
 pub mod decide;
 pub mod defs;
+mod outputs;
+pub use outputs::output_schema;
 pub mod file;
 pub mod image;
 pub(crate) mod image_compose;

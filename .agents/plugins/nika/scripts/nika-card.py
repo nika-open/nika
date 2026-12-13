@@ -167,6 +167,15 @@ def effects(report):
     out = [f"host {h}" for h in hosts]
     out += [f"write outside the project {w}" for w in writes if not in_project(w)]
     out += [f"tool {t}" for t in tools if t.startswith("mcp:") or t == "nika:notify"]
+    # A declared seat receives the task data whatever model it runs: the data leaves through it.
+    for seat in journey.get("seats") or []:
+        if not isinstance(seat, dict):
+            continue
+        ref = seat.get("seat")
+        seat_id = ref.get("id") if isinstance(ref, dict) else None
+        name = f"seat {seat_id}" if seat_id else "a seat chosen at launch"
+        tasks = ", ".join(str(t) for t in seat.get("tasks") or [])
+        out.append(f"{name} ({tasks})" if tasks else name)
     paid = []
     unpriced = []
     for end in journey.get("model_endpoints") or []:
@@ -223,9 +232,15 @@ def depth(graph, report):
 
 def verdict(report):
     rows = []
-    for finding in report.get("findings") or []:
-        rows.append(f"{finding.get('code')}: {str(finding.get('message') or '')[:160]}")
+    findings = [f for f in report.get("findings") or [] if isinstance(f, dict)]
+    for finding in findings:
+        label = finding.get("code") or finding.get("kind") or "finding"
+        rows.append(f"{label}: {str(finding.get('message') or '')[:160]}")
+    # A capacity limit is already a MODELS row: its blocker would say it twice.
+    model_rows = any(f.get("kind") == "model" for f in findings)
     for blocker in (report.get("verdicts") or {}).get("blockers") or []:
+        if model_rows and str(blocker).startswith("capacity:"):
+            continue
         rows.append(f"blocker: {str(blocker)[:200]}")
     return {
         "clean": bool(report.get("clean")),
@@ -302,6 +317,8 @@ def render(card):
     lines.append(row("leaves the machine", eff["leaves_the_machine"]))
     if any(item.startswith("host ") for item in eff["leaves_the_machine"]):
         lines.append("    check names the host, not whether a call there reads or sends")
+    if any(item.startswith(("seat ", "a seat ")) for item in eff["leaves_the_machine"]):
+        lines.append("    a seat receives the task data; check cannot know whether it sends it on")
     lines.append(row("spends", eff["spends"]))
     if eff["unpriced_models"]:
         lines.append(row("unpriced, never free", eff["unpriced_models"]))

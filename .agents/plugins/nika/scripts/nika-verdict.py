@@ -242,8 +242,11 @@ def joined(named, parts):
     return ", ".join([text for text in [listing(named, "")] + parts if text])
 
 
-def cloud_models(journey):
-    """Whether a model the file calls directly, never through a seat, runs off this machine."""
+def off_machine_models(journey):
+    """Whether a model the file calls directly, never through a seat, may run off this machine.
+
+    A model in the cloud, or one whose place the check does not know.
+    """
     return any(
         isinstance(e, dict)
         and not isinstance(e.get("seat"), dict)
@@ -275,46 +278,67 @@ def verdict(report):
     return facts(report) + closing(report)
 
 
+def strings(*values):
+    """Every non-empty string of the given lists, once, in order."""
+    out = []
+    for value in values:
+        for item in as_list(value):
+            if isinstance(item, str) and item and item not in out:
+                out.append(item)
+    return out
+
+
 def facts(report):
-    """What the file reads, reaches, runs on and costs, as the report states it."""
-    stated = isinstance(report.get("permits"), dict)
-    needed = as_dict(as_dict(report.get("permits")).get("needed"))
+    """What the file reads, reaches, runs on and costs, as the report states it.
+
+    The check names what it can pin; it never states that nothing leaves the machine, so no
+    line here does either: with nothing named, a line says the check names nothing.
+    """
+    permits = report.get("permits")
+    stated = isinstance(permits, dict)
+    needed = as_dict(as_dict(permits).get("needed"))
+    # The boundary the run admits: a program, a seat or an agent may use any of it.
+    declared = as_dict(as_dict(permits).get("declared"))
     # A face the check could not pin (a path, a host or a program computed at run, a workflow
     # it calls): `needed` is then a floor, never the whole answer.
-    partial = as_dict(as_dict(report.get("permits")).get("partial"))
+    partial = as_dict(as_dict(permits).get("partial"))
     fs = as_dict(needed.get("fs"))
-    net = as_dict(needed.get("net"))
-    tools = [t for t in as_list(needed.get("tools")) if isinstance(t, str)]
+    tools = strings(needed.get("tools"), declared.get("tools"))
     journey = as_dict(report.get("data_journey"))
+    cost = as_dict(report.get("cost"))
+    seats = bool(as_list(journey.get("seats")))
 
     mcp_tools = [t for t in tools if t.startswith("mcp:")]
+    any_tool = [t for t in tools if t.startswith("*")]
     lines = []
     unstated = "not stated by the check"
-    # A face the check could not pin makes `needed` a floor: a program it cannot name may touch
-    # any declared path or host, and a workflow it calls has effects of its own.
     run_paths = partial.get("fs") is True or partial.get("exec") is True
     run_hosts = partial.get("net") is True or partial.get("exec") is True
     called = partial.get("composed") is True
     touched = ["paths only the run knows"] * run_paths
     touched += ["what a workflow it calls touches"] * called
-    reads = joined(as_list(fs.get("read")), touched)
-    lines.append("Reads: " + (reads or ("no file on your disk" if stated else unstated)))
-    writes = joined(as_list(fs.get("write")), touched)
+    reads = joined(strings(fs.get("read")), touched + ["what the seat reads on its own"] * seats)
+    lines.append("Reads: " + (reads or ("no file the check names" if stated else unstated)))
+    writes = joined(strings(fs.get("write")), touched)
     if writes:
         lines.append("Writes: " + writes)
-    # « Nothing outside this machine » only when the report leaves nothing out: a cloud model, a
-    # connected tool, a seat or a host only the run knows each reaches past it.
+    hosts = strings(
+        as_dict(needed.get("net")).get("http"), as_dict(declared.get("net")).get("http")
+    )
+    tasks = [t for t in as_list(cost.get("tasks")) if isinstance(t, dict)]
     beyond = (
-        ["the cloud model below"] * cloud_models(journey)
+        ["the model below"] * off_machine_models(journey)
+        + ["the model a launch names"]
+        * any("${{" in str(t.get("model", "")) for t in tasks)
+        + ["the provider of a paid media call"] * bool(as_list(cost.get("media")))
         + ["the connected tools below"] * bool(mcp_tools)
-        + ["the seat below, which receives the task data"] * bool(as_list(journey.get("seats")))
+        + ["any tool it is granted"] * bool(any_tool)
+        + ["the seat below, which receives the task data"] * seats
         + ["hosts only the run knows"] * run_hosts
         + ["what a workflow it calls reaches"] * called
     )
-    reach = joined(as_list(net.get("http")), beyond)
-    lines.append(
-        "Can reach: " + (reach or ("nothing outside this machine" if stated else unstated))
-    )
+    reach = joined(hosts, beyond)
+    lines.append("Can reach: " + (reach or ("no host the check names" if stated else unstated)))
     if mcp_tools:
         lines.append(
             "Uses connected tools: "
@@ -356,8 +380,10 @@ def facts(report):
             where = "a stand-in that repeats the prompt, for rehearsals"
         elif endpoint.get("locus") == "local":
             where = "on this machine"
-        else:
+        elif endpoint.get("locus") == "cloud":
             where = "in the cloud"
+        else:
+            where = "where it runs is not known to the check"
         text = f"{endpoint.get('model', 'unknown model')} ({where}"
         if endpoint.get("locus") != "local" and not isinstance(seat, dict):
             keep = endpoint.get("retention")

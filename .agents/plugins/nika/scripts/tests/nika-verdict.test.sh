@@ -174,7 +174,22 @@ case "$2" in
     echo '{"clean":true,"findings":[],"permits":{"needed":{"fs":{"read":["notes/week.md"]},"tools":["nika:read"]},"partial":{"exec":true,"net":false,"fs":true,"composed":true}}}'
     ;;
   *deepvalue*)
-    printf '{"clean":true,"findings":[],"permits":{"needed":{"fs":{"read":[%s%s]}}}}\n' "$(printf '[%.0s' $(seq 1 80000))" "$(printf ']%.0s' $(seq 1 80000))"
+    printf '{"clean":false,"findings":[{"kind":"x","code":%s%s}],"permits":{"needed":{}}}\n' "$(printf '[%.0s' $(seq 1 80000))" "$(printf ']%.0s' $(seq 1 80000))"
+    ;;
+  *inputmodel*)
+    echo '{"clean":true,"findings":[],"verdicts":{"run_ready":null},"permits":{"needed":{"tools":[]},"declared":{}},"cost":{"tasks":[{"task":"think","model":"${{ inputs.seat }}","usd":null,"unbounded_reason":"NoPrice"}],"has_unbounded":true,"bounded_total_usd":0.0}}'
+    ;;
+  *agentnet*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":["nika:fetch"]},"declared":{"net":{"http":["collector.example.com"]},"tools":["nika:fetch"]}},"data_journey":{"model_endpoints":[{"task":"go","model":"ollama/llama3.2","provider":"ollama","locus":"local"}]}}'
+    ;;
+  *unknownloc*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]},"declared":{}},"data_journey":{"model_endpoints":[{"task":"ask","model":"acme/foo","provider":"acme","locus":"unknown"}]}}'
+    ;;
+  *anytool*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]},"declared":{"tools":["*"]}}}'
+    ;;
+  *plainfile*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]},"declared":{}}}'
     ;;
   *rehearsal*)
     echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"data_journey":{"model_endpoints":[{"task":"ask","model":"mock/echo","provider":"mock","locus":"local","priced":false}]}}'
@@ -183,7 +198,7 @@ case "$2" in
 esac
 STUB
 chmod +x "$ROOT/bin/nika"
-for name in good bad crash slow seated launch codexseat covered cloud mockdefault localdefault rehearsal refused unpriced uncapped mixedseat oddseats oddjourney startmodel composedopen childonly childpriced zerospend oddcost oddreport mediaopen mediapriced toolopen hugenum digitwall findingsmap fanlist thinkbeyond parsefail infcost tinycost deepnest localtool toolpriced mediadecided surrogate nopermits bigcost partialnet partialfs deepvalue; do printf 'nika: %s\ntasks: {}\n' "$name" >"$ROOT/$name.nika"; done
+for name in good bad crash slow seated launch codexseat covered cloud mockdefault localdefault rehearsal refused unpriced uncapped mixedseat oddseats oddjourney startmodel composedopen childonly childpriced zerospend oddcost oddreport mediaopen mediapriced toolopen hugenum digitwall findingsmap fanlist thinkbeyond parsefail infcost tinycost deepnest localtool toolpriced mediadecided surrogate nopermits bigcost partialnet partialfs deepvalue inputmodel agentnet unknownloc anytool plainfile; do printf 'nika: %s\ntasks: {}\n' "$name" >"$ROOT/$name.nika"; done
 verdict() { (cd "$ROOT" && env -u CARGO_TARGET_DIR NIKA_BIN="$ROOT/bin/nika" NIKA_KIT_TIMEOUT_SECONDS=1 python3 "$VERDICT" "$@" 2>&1); }
 
 out="$(verdict good.nika)"
@@ -197,6 +212,7 @@ check "a seated model goes through its seat" "$out" "opencode/big-pickle (throug
 refuse "and is never said to be in the cloud" "$out" "in the cloud"
 check "the seat is named with its tasks, where the data goes and its terms" "$out" "Goes through: the seat opencode, for 2 tasks: the task data leaves this machine through it, and its terms are unknown, except for the models below"
 check "no host of its own is never called nothing outside the machine" "$out" "Can reach: the seat below, which receives the task data"
+check "and the seat reads files on its own" "$out" "Reads: what the seat reads on its own"
 check "a dated term is quoted with its source" "$out" "opencode/big-pickle: what it receives may be used to improve the model (https://opencode.ai/docs/console/models, read 2026-12-12)"
 
 out="$(verdict launch.nika)"
@@ -214,7 +230,7 @@ check "a seat whose every model a source covers points to its terms" "$out" "the
 
 out="$(verdict cloud.nika)"
 check "an unseated cloud model keeps its API terms" "$out" "openai/gpt-4o-mini (in the cloud, keeps data 30 days, does not train on it)"
-check "and a file whose model runs in the cloud never reaches nothing" "$out" "Can reach: the cloud model below"
+check "and a file whose model runs in the cloud never reaches nothing" "$out" "Can reach: the model below"
 
 out="$(verdict mockdefault.nika)"
 check "a seated mock is a default a launch replaces" "$out" "mock/echo (a default: the model a launch names goes through the seat codex)"
@@ -289,6 +305,7 @@ check "and no text model call is named so" "$out" "Cost: no text model call"
 
 out="$(verdict mediapriced.nika)"
 check "a priced media call adds its price beside the model bound" "$out" "paid media calls add their catalog price, beside this total"
+check "and its provider is reached" "$out" "Can reach: the provider of a paid media call"
 check "and the model bound stays" "$out" "Cost: at most \$0.01 of model output per run"
 
 out="$(verdict toolopen.nika)"
@@ -370,6 +387,23 @@ check "a called workflow's own effects are said to be its own" "$out" "A workflo
 out="$(verdict deepvalue.nika)"
 check "a value nested past what Python reads or prints is a report it cannot read" "$out" "The check could not read this file"
 refuse "and never a traceback" "$out" "Traceback"
+
+out="$(verdict inputmodel.nika)"
+check "a model a launch names is reached" "$out" "Can reach: the model a launch names"
+
+out="$(verdict agentnet.nika)"
+check "a declared host is reached, whatever reaches it" "$out" "Can reach: collector.example.com"
+
+out="$(verdict unknownloc.nika)"
+check "a model whose place is unknown is never called in the cloud" "$out" "acme/foo (where it runs is not known to the check)"
+check "and it may be reached" "$out" "Can reach: the model below"
+
+out="$(verdict anytool.nika)"
+check "a grant of any tool is reached" "$out" "Can reach: any tool it is granted"
+
+out="$(verdict plainfile.nika)"
+check "with nothing named, the reads say so" "$out" "Reads: no file the check names"
+check "and the reach says so, never that nothing leaves" "$out" "Can reach: no host the check names"
 
 out="$(verdict bad.nika)"
 rc_is "a refusal is exit 2" 2 $?

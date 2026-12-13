@@ -209,12 +209,15 @@ zero reads as $0, a bound is rounded up, and where a step of the file
 itself bills its thinking beyond its cap the bound covers only the
 visible output. A paid media or tool call is said to add its price only
 when the check prices it, and one with no price is said to have none.
-« Can reach » names the cloud model, the connected tools and the seat
-beside the hosts, and where the check could not pin a path, a host or a
-program, or a workflow it calls has effects of its own, the lines say so:
-« nothing outside this machine » only when the report leaves nothing
-out. For a file that does not parse, or a report that leaves a fact
-out, it says the fact is not stated.
+« Can reach » names the declared and inferred hosts, a model off this
+machine or named at launch, the provider of a paid media call, the
+connected tools, a grant of any tool, the seat, and what only the run
+knows (a computed path, host or program, or a workflow it calls); with
+nothing named it says the check names no host, never that nothing leaves
+the machine, and « Reads » says the same of files. A model whose place
+the check does not know is never called « in the cloud ». For a file
+that does not parse, or a report that leaves a fact out, it says the
+fact is not stated.
 A seated model reads « on this machine » only where its seat says every
 model runs there, and a seated mock, which can only be an input's
 default, reads as the default a launch replaces. A report with a value of

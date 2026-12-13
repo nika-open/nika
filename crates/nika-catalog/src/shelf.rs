@@ -211,11 +211,20 @@ mod tests {
                 ))
             );
         }
-        // The code encodes roles in a fixed order: `d- p- r+ s- w-` reads as a read-only card.
-        let card = all_shelf_cards()[0];
-        assert_eq!(card.effect(Role::Reads), Some(true));
-        assert_eq!(card.effect(Role::Writes), Some(false));
-        assert_eq!(card.effect(Role::Deletes), Some(false));
+        // The code encodes roles in a fixed order: `d- p- r+ s- w-` reads as a read-only card,
+        // and `?` as a role nobody measured.
+        let read_only = all_shelf_cards()
+            .iter()
+            .find(|card| card.effects() == "d-p-r+s-w-")
+            .expect("a read-only card on the shelf");
+        assert_eq!(read_only.effect(Role::Reads), Some(true));
+        assert_eq!(read_only.effect(Role::Writes), Some(false));
+        assert_eq!(read_only.effect(Role::Deletes), Some(false));
+        let unmeasured = all_shelf_cards()
+            .iter()
+            .find(|card| card.effects().starts_with("d?"))
+            .expect("a card whose deletes nobody measured");
+        assert_eq!(unmeasured.effect(Role::Deletes), None);
     }
 
     #[test]

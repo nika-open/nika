@@ -246,6 +246,15 @@ fn compile_admitted(request: &CompileRequest) -> Result<CompileOutcome, CompileE
         doors::replay(&intent, record, request, &mut outcome)?;
         return Ok(outcome);
     }
+    // Words that state nothing once their money is read (« budget 2 USD », « Budget: 2 USD. »,
+    // as a request or as its replacement) name no work: what is left holds no letter and no
+    // digit, so the work is asked for, as the seats' door asks it.
+    if let Input::Create(intent) = &request.input
+        && !intent.chars().any(char::is_alphanumeric)
+    {
+        clarification::ask(&mut outcome);
+        return Ok(outcome);
+    }
     match &request.input {
         Input::Create(intent) => create(intent, request, &mut outcome)?,
         Input::Edit { source, change } => edit(source, change, request, &mut outcome)?,

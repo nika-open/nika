@@ -114,7 +114,8 @@ pub fn reading(request: &CompileRequest) -> Result<(CompileRequest, Option<Value
 
 /// A creation's clarification replaces its request. A host admission belongs to those exact
 /// bytes: changed words discard it, identical words keep it and their blanked reading. On a
-/// door that states money, the answer's own directives are read afresh. An answer the
+/// door that states money, the answer's own directives are read afresh ([`replacement`], which
+/// keeps a skeleton named beside its ceiling as written, as [`read`] does). An answer the
 /// replacement law admits nothing from (`clarification::stated`: blank, no string, an
 /// expression island) replaces nothing, so the request's own money is read, as on the
 /// deterministic door. A revision's change is never replaced: its money is read by [`read`].
@@ -145,11 +146,10 @@ fn clarified(request: &CompileRequest) -> Option<Result<(CompileRequest, Option<
     let mut reading = request.clone();
     reading.stated_money = false;
     Some(replacement(request, &text).map(|read| match read {
-        Some((blanked, money)) => {
-            reading.answers.insert(
-                "intent.clarification".to_owned(),
-                json!(blanked).to_string(),
-            );
+        Some((words, money)) => {
+            reading
+                .answers
+                .insert("intent.clarification".to_owned(), json!(words).to_string());
             (reading, Some(money))
         }
         None => (reading, None),
@@ -175,7 +175,9 @@ fn every(found: &Directives) -> Vec<Range<usize>> {
 
 /// A replacement request the operator states on the seats' door (`intent.clarification`), read
 /// by the same law: its text with its directives blanked and their record, or `None` when it
-/// states none. The words of the request it replaced grant it nothing.
+/// states none. A replacement that names a skeleton only once its directives are blanked is
+/// returned as written and its record says so, as [`read`] reads the same words given directly.
+/// The words of the request it replaced grant it nothing.
 ///
 /// # Errors
 /// The refusal of a malformed or conflicting directive.
@@ -188,11 +190,15 @@ pub fn replacement(
     let Some((blanked, records)) = blank(request, text, &found, &spans)? else {
         return Ok(None);
     };
-    let read_sha = crate::intent_sha256(&blanked);
-    Ok(Some((
-        blanked,
-        json!({"directives": records, "read_intent_sha256": read_sha}),
-    )))
+    // No skeleton request (« hello budget 2 USD »): both doors read these words as written.
+    let written = crate::money::skeleton(blanked.trim());
+    let words = if written { text.to_owned() } else { blanked };
+    let read_sha = crate::intent_sha256(&words);
+    let mut money = json!({"directives": records, "read_intent_sha256": read_sha});
+    if written {
+        money["read_as_written"] = json!(true);
+    }
+    Ok(Some((words, money)))
 }
 
 /// `intent` with each admitted span blanked (the same bytes, the same offsets) and the record

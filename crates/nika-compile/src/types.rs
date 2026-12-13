@@ -173,8 +173,9 @@ impl CompileRequest {
     }
     /// The operator states money in the words the compiler reads, on a door that meters no
     /// seat (R4 B15 · the CLI): every directive of the request — of a replacement request, on
-    /// the seats' door — is the caller's ceiling, read with the law of `crate::money`; a
-    /// malformed or conflicting one refuses, and any stated ceiling, zero or not, opens no seat.
+    /// every door that takes one — is the caller's ceiling, read with the law of
+    /// `crate::money`; a malformed or conflicting one refuses, and any stated ceiling, zero or
+    /// not, opens no seat.
     #[must_use]
     pub fn with_stated_money(mut self) -> Self {
         self.stated_money = true;

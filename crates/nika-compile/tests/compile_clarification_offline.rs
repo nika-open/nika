@@ -318,6 +318,148 @@ async fn the_seats_door_is_chosen_on_the_replacement() {
     assert!(keys(&out).contains(&"const.refund_policy"), "{out:#?}");
 }
 
+/// A replacement that names a skeleton only once its directive is blanked is no skeleton
+/// request, as the same words given directly are none: both doors read it as written and record
+/// its ceiling, no skeleton is compiled, and with a seat named no request is sent.
+#[tokio::test]
+async fn a_replacement_naming_a_skeleton_beside_its_ceiling_is_read_as_written() {
+    for text in ["hello budget 2 USD", "01-hello budget 0 USD"] {
+        let answer = json!(text).to_string();
+        let directive = &text[text.find("budget").unwrap()..];
+        let stated = || {
+            CompileRequest::create(FREE)
+                .with_stated_money()
+                .answer(CLARIFICATION, answer.as_str())
+        };
+        let core = compile(&stated()).unwrap();
+        let unseated = compile_with_cognition(&stated(), Cognition::<NoProvider>::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            outcome_document(&unseated),
+            outcome_document(&core),
+            "{text}: {core:#?}"
+        );
+        let provider = Provider::new(plan());
+        let named = stated().with_authoring_policy(policy());
+        let with_seat = compile_with_provider(&named, &provider).await.unwrap();
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 0, "{text}");
+        for (door, out) in [
+            ("core", &core),
+            ("no seat", &unseated),
+            ("seat", &with_seat),
+        ] {
+            let case = format!("{door} `{text}`");
+            assert_eq!(out.provenance.skeleton, None, "{case}: {out:#?}");
+            let decision = out.provenance.decision.as_ref().expect("a decision record");
+            let money = &decision["money"];
+            assert_eq!(money["read_as_written"], json!(true), "{case}: {money:#}");
+            assert_eq!(money["directives"][0]["text"], directive, "{case}");
+            assert_eq!(read_sha(out), &intent_sha256(text), "{case}");
+        }
+    }
+}
+
+/// A replacement that states nothing but its ceiling names no work: the work is asked for
+/// again on both doors, its ceiling recorded, nothing compiled and no request sent.
+#[tokio::test]
+async fn a_replacement_that_states_only_its_ceiling_asks_for_the_work() {
+    let stated = || {
+        CompileRequest::create(FREE)
+            .with_stated_money()
+            .answer(CLARIFICATION, r#""budget 2 USD""#)
+    };
+    let core = compile(&stated()).unwrap();
+    let unseated = compile_with_cognition(&stated(), Cognition::<NoProvider>::default())
+        .await
+        .unwrap();
+    assert_eq!(outcome_document(&unseated), outcome_document(&core));
+    assert_eq!(core.status, CompileStatus::Incomplete, "{core:#?}");
+    assert!(core.candidate.is_none(), "{core:#?}");
+    assert_eq!(keys(&core), [CLARIFICATION], "{core:#?}");
+    assert_eq!(core.questions[0].label, ASKED_AGAIN);
+    let decision = core
+        .provenance
+        .decision
+        .as_ref()
+        .expect("a decision record");
+    assert_eq!(decision["money"]["directives"][0]["text"], "budget 2 USD");
+    assert_eq!(read_sha(&core), &intent_sha256("budget 2 USD"));
+    let provider = Provider::new(plan());
+    let named = stated().with_authoring_policy(policy());
+    let with_seat = compile_with_provider(&named, &provider).await.unwrap();
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 0, "{with_seat:#?}");
+    assert!(with_seat.candidate.is_none(), "{with_seat:#?}");
+}
+
+/// Words that state nothing but a ceiling, punctuation and brackets aside, ask for the work on
+/// every door, given directly (stated or admitted) or as a replacement, with a seat named too:
+/// the seats' door hands words with no letter and no digit to the core, so no seat is sent a
+/// request with no words.
+#[tokio::test]
+async fn words_that_state_only_a_ceiling_ask_for_the_work_on_every_door() {
+    for ceiling in ["budget 2 USD", "Budget: 2 USD.", "(budget 2 USD)"] {
+        let spans: Vec<_> = nika_compile::money::directives(ceiling)
+            .unwrap()
+            .found
+            .into_iter()
+            .map(|d| d.span)
+            .collect();
+        let answered = CompileRequest::create(FREE)
+            .with_stated_money()
+            .answer(CLARIFICATION, json!(ceiling).to_string());
+        for (door, request) in [
+            (
+                "stated",
+                CompileRequest::create(ceiling).with_stated_money(),
+            ),
+            (
+                "admitted",
+                CompileRequest::create(ceiling).with_admitted_money(spans),
+            ),
+            ("replacement", answered),
+        ] {
+            let door = format!("{door} `{ceiling}`");
+            let core = compile(&request).unwrap();
+            assert!(core.candidate.is_none(), "{door}: {core:#?}");
+            assert_eq!(keys(&core), [CLARIFICATION], "{door}: {core:#?}");
+            assert_eq!(core.questions[0].label, ASKED_AGAIN, "{door}");
+            let unseated = compile_with_cognition(&request, Cognition::<NoProvider>::default())
+                .await
+                .unwrap();
+            assert_eq!(
+                outcome_document(&unseated),
+                outcome_document(&core),
+                "{door}"
+            );
+            let provider = Provider::new(plan());
+            let named = request.clone().with_authoring_policy(policy());
+            let with_seat = compile_with_provider(&named, &provider).await.unwrap();
+            assert_eq!(provider.calls.load(Ordering::SeqCst), 0, "{door}");
+            assert_eq!(keys(&with_seat), [CLARIFICATION], "{door}: {with_seat:#?}");
+            assert_eq!(with_seat.questions[0].label, ASKED_AGAIN, "{door}");
+            assert!(with_seat.candidate.is_none(), "{door}");
+        }
+    }
+}
+
+/// An expression island in the answer is refused by the answer law of every literal: the
+/// replacement is asked for again, nothing is read and no candidate is produced.
+#[test]
+fn an_expression_island_in_the_answer_is_refused_and_asked_again() {
+    let island = json!("Read ./a.md and write ${{ inputs.x }} to ./b.md").to_string();
+    let out = compile(&CompileRequest::create(FREE).answer(CLARIFICATION, island)).unwrap();
+    assert_eq!(out.status, CompileStatus::Refused, "{out:#?}");
+    assert!(out.candidate.is_none(), "{out:#?}");
+    assert_eq!(keys(&out), [CLARIFICATION], "{out:#?}");
+    assert_eq!(out.questions[0].label, ASKED_AGAIN);
+    assert!(out.provenance.decision.is_none(), "nothing was read");
+    let findings: Vec<_> = (out.diagnostics.iter())
+        .map(|d| (d.kind, d.target.as_str()))
+        .collect();
+    assert_eq!(findings, [(DiagnosticKind::Refused, CLARIFICATION)]);
+}
+
 /// The library door with no seat is the core: the same document for every replacement round,
 /// stated money included (the replacement's own directive, or the request's when the answer
 /// replaces nothing), and the same identity, the words compiled.
@@ -336,6 +478,7 @@ async fn the_no_seat_library_door_reads_the_replacement_as_compile_does() {
         replaced(STILL_FREE),
         CompileRequest::create(FREE).answer(CLARIFICATION, "42"),
         stated(&priced_answer),
+        stated(r#""budget 2 USD""#),
         stated("42"),
         stated(r#""  ""#),
     ] {

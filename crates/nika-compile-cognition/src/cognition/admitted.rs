@@ -5,10 +5,11 @@
 //! support, HOT, WARM, COLD and native all read the request with its directives blanked, the
 //! seats included, and a ceiling no seat can be held to opens none — an admitted zero on every
 //! door, any stated ceiling on a door that meters no seat, a ceiling a request read as written
-//! still carries. The outcome records each directive beside the original request's identity,
-//! and why a named seat stayed closed. A preparation its host meters and shows itself
-//! (`CompileRequest::observed_preparation`) reads an admitted ceiling as the workflow Run's: its
-//! seats stay open, the ceiling is recorded and still never read as work.
+//! still carries. The outcome records each directive beside the identity of the words compiled
+//! (a replacement request's when one replaces the request), and why a named seat stayed closed.
+//! A preparation its host meters and shows itself (`CompileRequest::observed_preparation`)
+//! reads an admitted ceiling as the workflow Run's: its seats stay open, the ceiling is recorded
+//! and still never read as work.
 use nika_compile::surface::admitted;
 use serde_json::{Value, json};
 

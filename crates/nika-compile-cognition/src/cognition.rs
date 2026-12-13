@@ -372,12 +372,15 @@ async fn compile_inner<P: ProviderInferDyn>(
         lexicon::fold_apostrophes(&clarification.unwrap_or_else(|| intent.clone()));
     // An exact skeleton the words name keeps its zero-call path, and a request with no seat is
     // the core's: both hand the raw request to the core, which reads the replacement by the same
-    // law, so a skeleton the replaced words named never shadows a free replacement.
+    // law, so a skeleton the replaced words named never shadows a free replacement. Words that
+    // state nothing once their money is read are the core's too: it asks for the work, and no
+    // seat is sent a request with no words.
     let skeleton = matches!(effective_intent.trim(), "hello" | "01-hello")
         || nika_pack::template_names()
             .iter()
             .any(|name| name == effective_intent.trim());
-    if skeleton || (request.authoring.is_none() && cognition.seat.is_none()) {
+    let wordless = !effective_intent.chars().any(char::is_alphanumeric);
+    if skeleton || wordless || (request.authoring.is_none() && cognition.seat.is_none()) {
         return super::compile(request);
     }
     let mut assembly_request = request.clone();

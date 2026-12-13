@@ -165,12 +165,17 @@ ceiling is the caller's and that the compiler certifies no cap. A span that is n
 the request refuses. A directive with no currency whose anchor names an observed field
 (« budget=0 » over a `budget` column) is not blanked and is asked. A request that names a
 skeleton only once blanked (« hello budget 2 USD ») is read as written, with its money
-record retained; no seat reads that ceiling as work. A door that meters no seat states its
-operator's money instead (`CompileRequest::with_stated_money`, the CLI): every directive of
-the words the compiler reads is admitted, including a creation's replacement request, never
-the words it replaced. A revision's admitted spans index its exact change text. On a door
-that states money, its change and the original request its base answered are both read;
-records from the latter carry `in: original_intent`. A replacement answer never replaces a
+record retained; no seat reads that ceiling as work. A replacement request that names one
+that way is read as written too, on the core's door and the seats' door alike
+(`admitted::replacement` applies the guard `admitted::read` has). Words that hold no letter
+and no digit once their money is read (« budget 2 USD », « ? », a request or its replacement)
+name no work: the core asks for a complete replacement request, and the seats' door hands such
+words to the core, so no seat is sent them. A door that meters no
+seat states its operator's money instead (`CompileRequest::with_stated_money`, the CLI): every
+directive of the words the compiler reads is admitted, including a creation's replacement
+request, never the words it replaced. A revision's admitted spans index its exact change text.
+On a door that states money, its change and the original request its base answered are both
+read; records from the latter carry `in: original_intent`. A replacement answer never replaces a
 revision's change. `surface::admitted` exposes the same reading to the seats' door, which
 applies it before every strategy (see `nika-compile-cognition`).
 

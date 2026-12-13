@@ -407,12 +407,12 @@ Timestamp arithmetic · op-discriminated single builtin · timezone-aware (IANA 
 
 ### `nika:hash`
 
-> **Reference-engine availability at `6ac427c5e62dc450d1d2393e3eec169e9566f6a3`:**
-> digest calls accept `content`, `algo` and `encoding`. The `op` argument,
-> including explicit `op: hash`, the `sign`/`verify` forms below,
-> `content_encoding`, `algo: sha384` and `encoding: sri | oci` are
+> **Reference-engine availability at `a19cc8005bde95b3244a2e14f4420909efe763f6`:**
+> digest calls accept `content`, `content_encoding`, `algo` (`sha384`
+> included) and `encoding` (`sri` and `oci` included). The `op` argument,
+> including explicit `op: hash`, and the `sign`/`verify` forms below are
 > **spec-ahead of this engine pin**. Their normative contract is retained;
-> these examples do not announce implementation availability.
+> the op examples do not announce implementation availability.
 
 ```yaml
 with: { report: "${{ tasks.X.output }}" }
@@ -489,8 +489,8 @@ credential exchange is RS256 and stays out of reach — do not read this
 section as authenticating anything that mints a JWT. `capability_classification`
 for the builtin moves from `pure_internal` to secret-reading under `op: sign`;
 the classification row in `canon/builtins.yaml` follows when the engine wires
-the op (today the engine's `ARGS` gate declares `content · algo · encoding`
-only, so `op:` is spec-ahead-of-engine and this file says so rather than
+the op (today the engine's `ARGS` gate declares `content · content_encoding ·
+algo · encoding` only, so `op:` is spec-ahead-of-engine and this file says so rather than
 implying a green that does not exist).
 
 ---

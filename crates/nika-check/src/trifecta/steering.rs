@@ -801,9 +801,9 @@ outputs:
     /// hint (the walked count is a floor, so a new example breaks nothing).
     /// A file that gains the hint shows up here by name, with its guard.
     /// Read today: one monitor whose fetched config decides whether the
-    /// page goes out, and four guards under a confirm gate that a refusal
-    /// closes only through a skipped producer (the module doc's stated
-    /// over-approximation).
+    /// page goes out. The guards that a refusal closed only through a
+    /// skipped producer (the module doc's stated over-approximation) left
+    /// the corpus when its examples stopped carrying unintended hints.
     #[test]
     fn the_embedded_corpus_census_is_pinned() {
         let (files, rows) = census();
@@ -813,13 +813,7 @@ outputs:
         );
         assert_eq!(
             rows,
-            [
-                "examples/config-drift-sentinel.nika · alert · ${{ size(with.paging) > 0 }}",
-                "examples/pr-review-fanout.nika · files · ${{ with.changed != null && size(with.changed) > 0 }}",
-                "examples/pr-review-fanout.nika · reviews · ${{ with.files != null }}",
-                "examples/pr-review-fanout.nika · save · ${{ with.summary != null && size(with.summary) > 0 }}",
-                "examples/release-notes.nika · notes · ${{ with.log != null && size(with.log) > 0 && !with.log.startsWith('git history unavailable') }}",
-            ],
+            ["examples/config-drift-sentinel.nika · alert · ${{ size(with.paging) > 0 }}"],
             "the embedded files carrying the hint, of {files} walked"
         );
     }

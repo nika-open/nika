@@ -130,13 +130,15 @@ tasks:
 
   notes:
     with:
+      go: ${{ tasks.approve.output }}
       # The log the notes are drafted from: git's own, or the rehearsal
       # sample when you ask for it. A refused gate skips `history` (null),
-      # and the binding stays null, so the « no » still closes this task.
-      # Quoted · the ternary's ` : ` would otherwise end a YAML key.
+      # and the binding stays null. Quoted · the ternary's ` : ` would
+      # otherwise end a YAML key.
       log: '${{ tasks.history.output != null && inputs.rehearse == true ? const.sample_log : tasks.history.output }}'
-    # a refused gate (null) · an empty log · or the notice that git could not be read: nothing to draft
-    when: ${{ with.log != null && size(with.log) > 0 && !with.log.startsWith('git history unavailable') }}
+    # The answer first, so the log can only cancel what a person approved ·
+    # then an empty log, or the notice that git could not be read: nothing to draft
+    when: ${{ with.go == true && with.log != null && size(with.log) > 0 && !with.log.startsWith('git history unavailable') }}
     infer:
       # a reasoning model needs 16384 here, or a documented run.reasoning.effort: low
       max_tokens: 3000                 # think block + the notes JSON

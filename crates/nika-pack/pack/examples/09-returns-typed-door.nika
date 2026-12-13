@@ -18,6 +18,8 @@
 #   - a `returns:`-typed object is CLOSED · referencing a member it does
 #     not declare is `NIKA-VAR-003`, caught before anything runs
 #   - typed `outputs:` · the workflow's own signature, readable by a caller
+#   - the jq law proven on a case counted by hand · `nika:assert`
+#     (hint `unproven-law` · the full shape is 13)
 #
 # Run · nika run examples/09-returns-typed-door.nika
 
@@ -26,7 +28,7 @@ nika: returns-typed-door
 model: mock/echo   # the dry twin · swap `--model ollama/qwen3.5:4b` for real extraction
 
 permits:
-  tools: ["nika:jq"]
+  tools: ["nika:assert", "nika:jq"]
 
 inputs:
   text:
@@ -34,6 +36,16 @@ inputs:
     default: "Ada Lovelace met Charles Babbage in London"
     required: true
     description: "Free text to extract named entities from"
+
+const:
+  # A known answer for the count law below, counted by hand and never by a
+  # model: three entities in, `{count: 3}` out.
+  stats_case:
+    entities:
+      - { name: "Ada Lovelace", kind: person }
+      - { name: "Charles Babbage", kind: person }
+      - { name: "London", kind: place }
+    want: { count: 3 }
 
 tasks:
   extract:
@@ -69,6 +81,24 @@ tasks:
     # On `invoke:` the door is an assertion on the decoded value at settle:
     # jq's output must fit, or the task fails with the shape mismatch named.
     returns: { object: { count: integer } }
+
+  # The same expression as `stats`, applied to the hand-counted case. A
+  # model's answer passing its `returns:` door proves the SHAPE; only a
+  # known answer proves the LAW.
+  prove:
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: "${{ const.stats_case }}"
+        expression: "(.entities | {count: length}) == .want"
+  proven:
+    with:
+      ok: ${{ tasks.prove.output }}
+    invoke:
+      tool: "nika:assert"
+      args:
+        condition: "${{ with.ok }}"
+        message: "the count law drifted from the hand-counted case"
 
 # A workflow whose outputs are typed is a workflow another file can CALL —
 # the signature a caller reads without opening the body. 10 does exactly

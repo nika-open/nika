@@ -664,8 +664,12 @@ tasks:
 
   # The state moves only once the scored files are on disk · the two
   # `.status` bindings wait for both writes, whatever they did, and the
-  # `when:` reads what they did.
+  # `when:` reads what they did. A status read admits any outcome, so the
+  # `after:` is what ties the state to the preflight: a red assert stops
+  # this write before it happens.
   save_state:
+    after:
+      preflight: success
     with:
       go: ${{ tasks.approve.output }}
       fresh: ${{ tasks.todo.fresh }}

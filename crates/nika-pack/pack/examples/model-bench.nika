@@ -13,6 +13,8 @@
 #   - `tasks.X.duration_ms` · the run's own clock as a data source
 #   - `nika:jq` fan-in · three answers → one markdown table, no model call
 #   - `nika:write` · the report lands on disk, diffable run over run
+#   - the table law proven on a case written out by hand, and the report
+#     written only once it holds · `nika:assert` + `after: { proven: success }`
 #
 # Honesty note · the first call to each model pays its load time — run
 # the bench twice and read the WARM numbers. Judgment stays yours: the
@@ -58,8 +60,16 @@ const:
     # question. Measured: the model gets a JSON blob and the bench is junk.
     type: string
     value: "Explain, in five lines, why a workflow should be audited before it runs."
+  # A known answer for the table law below, written out by hand and never by
+  # a model: a measured row whose newline folds to a space, and a cached row
+  # whose latency is never re-printed as fresh.
+  table_case:
+    case:
+      - { model: "m1", ms: 1200, answer: "line one\nline two" }
+      - { model: "m2", ms: null, answer: "ok" }
+    want: "| model | latency | chars | answer (first 160) |\n|---|---|---|---|\n| m1 | 1200ms | 17 | line one line two |\n| m2 | cached | 2 | ok |"
 permits:
-  tools: ["nika:jq", "nika:write"]
+  tools: ["nika:assert", "nika:jq", "nika:write"]
   fs: { write: ["out/model-bench.md"] }
 
 tasks:
@@ -113,7 +123,35 @@ tasks:
                + (.answer | gsub("\n"; " ") | .[0:160]) + " |")
              | join("\n"))
 
+  # The same expression as `tabulate`, on the case written out by hand. No
+  # seat is called: the law is jq, so its proof needs no model at all.
+  prove:
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: "${{ const.table_case }}"
+        expression: >-
+          (.case
+           | "| model | latency | chars | answer (first 160) |\n|---|---|---|---|\n"
+             + (map("| " + .model + " | "
+                  + (if .ms == null then "cached" else (.ms | tostring) + "ms" end) + " | "
+                  + (.answer | length | tostring) + " | "
+                  + (.answer | gsub("\n"; " ") | .[0:160]) + " |")
+                | join("\n")))
+          == .want
+  proven:
+    with:
+      ok: ${{ tasks.prove.output }}
+    invoke:
+      tool: "nika:assert"
+      args:
+        condition: "${{ with.ok }}"
+        message: "the table law drifted from its hand-written case"
+
+  # The report lands only once the table law holds: a red assert stops it
+  # before it writes.
   persist:
+    after: { proven: success }
     with:
       tabulate: ${{ tasks.tabulate.output }}
     invoke:

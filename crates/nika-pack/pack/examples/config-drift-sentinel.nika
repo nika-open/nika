@@ -223,6 +223,14 @@ tasks:
   # the webhook. So the page says THAT drift happened and where to look; the
   # drift itself goes to the journal below, which never leaves the machine.
   # `when:` may still read the patch — a gate decides, it does not transmit.
+  #
+  # That read is the one hint `nika check` prints on this file,
+  # [branch-steering] on `alert`: whoever writes the live config picks
+  # whether this fixed sentence is sent. It stays, on purpose. Paging on
+  # what prod says is the sentinel's whole job; the cure the hint offers, a
+  # confirm gate tested first, would hold the page for the person it exists
+  # to wake; and its other cure, dropping a grant, would drop the baseline,
+  # the live config or the webhook, each of which IS the job.
   alert:
     with:
       paging: ${{ tasks.paging.output }}

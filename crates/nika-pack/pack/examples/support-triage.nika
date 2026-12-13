@@ -12,6 +12,8 @@
 #   - `infer.schema:` over a LIST · classify the whole queue in one typed call
 #   - `nika:jq` post-filter · urgency slicing WITHOUT another model call
 #   - conditional `notify` · the escalation fires only when needed
+#   - the urgency law proven on a case worked out by hand before anything
+#     is sent or written · `nika:assert` + `after: { proven: success }`
 #
 # Needs · ollama serving qwen3.5:4b for the triage call (`--model mock/echo`
 #   needs nothing) · ONCALL_WEBHOOK_URL, but only on the escalation path — an
@@ -35,6 +37,15 @@ model: ollama/qwen3.5:4b   # local · zero key · swap for groq/llama-3.3-70b-ve
 
 const:
   queue_path: "examples/fixtures/support-queue.json"
+  # A known answer for the urgency law below, worked out by hand and never by
+  # a model: only `high` and `critical` escalate, in queue order.
+  urgency_case:
+    case:
+      - { id: "T-1", urgency: low }
+      - { id: "T-2", urgency: critical }
+      - { id: "T-3", urgency: normal }
+      - { id: "T-4", urgency: high }
+    want: ["T-2", "T-4"]
 
 secrets:
   oncall_webhook:
@@ -44,7 +55,7 @@ secrets:
       - to: "nika:notify"
         host_from_self: true
 permits:
-  tools: ["nika:jq", "nika:notify", "nika:read", "nika:uuid", "nika:write"]
+  tools: ["nika:assert", "nika:jq", "nika:notify", "nika:read", "nika:uuid", "nika:write"]
   net:
     # `host_from_self:` above sanctions the FLOW (the secret may be the URL) —
     # it does not grant the capability. The host stays unknown at check, so it
@@ -105,7 +116,28 @@ tasks:
         input: "${{ with.tickets }}"
         expression: 'map(select(.urgency == "high" or .urgency == "critical"))'
 
+  # The same expression as `urgent`, on the case worked out by hand. A
+  # schema-valid board proves each ticket's shape; only a known answer
+  # proves which ones page someone.
+  prove:
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: "${{ const.urgency_case }}"
+        expression: '(.case | map(select(.urgency == "high" or .urgency == "critical")) | map(.id)) == .want'
+  proven:
+    with:
+      ok: ${{ tasks.prove.output }}
+    invoke:
+      tool: "nika:assert"
+      args:
+        condition: "${{ with.ok }}"
+        message: "the urgency law drifted from its hand-worked case"
+
+  # The page and the board both wait for the proof: a red assert stops them
+  # before anything is sent or written.
   escalate:
+    after: { proven: success }
     with:
       urgent: ${{ tasks.urgent.output }}
       batch: ${{ tasks.batch.output }}
@@ -119,6 +151,7 @@ tasks:
         severity: warning
 
   board:
+    after: { proven: success }
     with:
       tickets: ${{ tasks.triage.output.tickets }}
       batch: ${{ tasks.batch.output }}

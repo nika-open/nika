@@ -28,6 +28,9 @@
 
 nika: failure-routing
 
+run:
+  clock: system   # `release_lock` declares a `timeout:` · the clock it rides, said out loud
+
 permits:
   exec: false
   tools: ["nika:assert", "nika:log", "nika:write"]

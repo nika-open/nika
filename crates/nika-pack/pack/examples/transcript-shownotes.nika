@@ -17,6 +17,8 @@
 #     the machine) · swap the `model:` line for any provider
 #   - typed JSON → markdown · the shape is the contract, the render is
 #     mechanical (`nika:write`, no second model call)
+#   - the render law proven on a case written out by hand, and the page
+#     written only once it holds · `nika:assert` + `after: { proven: success }`
 #
 # Needs · ollama with the model pulled · `ollama pull qwen3.5:4b` — or no
 #   seat at all: the mock rehearsal on the Run line below runs with zero setup.
@@ -32,10 +34,22 @@ model: ollama/qwen3.5:4b # local · zero key · the house seat — a THINKING mo
 
 const:
   transcript: "examples/fixtures/episode-transcript.txt"
+  # A known answer for the render law below, written out by hand and never by
+  # a model: each chapter becomes one bullet line, each quote a blockquote,
+  # the quotes a blank line apart.
+  sections_case:
+    case:
+      chapters:
+        - { title: "Intro", gist: "who is talking" }
+        - { title: "Deploys", gist: "why Fridays are fine" }
+      quotes: ["Ship small.", "Read the trace."]
+    want:
+      chapters: "- **Intro** — who is talking\n- **Deploys** — why Fridays are fine"
+      quotes: "> Ship small.\n\n> Read the trace."
 
 permits:
   exec: false
-  tools: ["nika:jq", "nika:read", "nika:write"]
+  tools: ["nika:assert", "nika:jq", "nika:read", "nika:write"]
   fs:
     # One file in, one page out — each named exactly. `data/**` would have
     # handed a whole tree to a workflow that reads a single transcript.
@@ -94,7 +108,34 @@ tasks:
             quotes: (.quotes | map("> \(.)") | join("\n\n"))
           }
 
+  # The same expression as `sections`, on the case written out by hand. The
+  # schema proves the model's JSON has the shape; only a known answer proves
+  # the markdown the page is built from.
+  prove:
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: "${{ const.sections_case }}"
+        expression: >-
+          (.case
+           | {
+               chapters: (.chapters | map("- **\(.title)** — \(.gist)") | join("\n")),
+               quotes: (.quotes | map("> \(.)") | join("\n\n"))
+             })
+          == .want
+  proven:
+    with:
+      ok: ${{ tasks.prove.output }}
+    invoke:
+      tool: "nika:assert"
+      args:
+        condition: "${{ with.ok }}"
+        message: "the render law drifted from its hand-written case"
+
+  # The page lands only once the render law holds: a red assert stops it
+  # before it writes.
   page:
+    after: { proven: success }
     with:
       notes_summary: ${{ tasks.notes.output.summary }}
       sections_chapters: ${{ tasks.sections.output.chapters }}

@@ -22,6 +22,8 @@
 #     relevance} and NEVER echoes the path · transpose re-attaches it, so
 #     a model cannot misfile its own card
 #   - the synthesis reads CARDS, never documents · handles, not payloads
+#   - both jq laws (the join and the deck) proven on cases worked out by
+#     hand · `nika:assert` (hint `unproven-law` · shape 13)
 #
 # Needs · nothing to rehearse — the fixture tree is committed
 #         (./examples/fixtures/docs). The real run wants ollama serving
@@ -58,13 +60,35 @@ const:
   # The committed rehearsal tree — two small markdown files. Point this at
   # your real corpus and change `permits.fs.read` in the same edit.
   corpus_root: "./examples/fixtures/docs"
+  # Known answers for the two jq laws below, worked out by hand and never by
+  # a model. The join · a planned path that exists keeps its focus, a path
+  # the planner skipped falls back to the question, an invented path joins
+  # nothing. The deck · a failed card (null) leaves, the others take their
+  # path back and sort by relevance, highest first.
+  law_cases:
+    question: "What ships?"
+    slices:
+      case:
+        - ["docs/a.md", "docs/b.md"]
+        - ["text of a", "text of b"]
+        - [{ path: "docs/a.md", focus: "deployment promises" }, { path: "docs/ghost.md", focus: "invented" }]
+      want:
+        - { path: "docs/a.md", focus: "deployment promises", text: "text of a" }
+        - { path: "docs/b.md", focus: "What ships?", text: "text of b" }
+    deck:
+      case:
+        - [{ path: "docs/a.md" }, { path: "docs/b.md" }, { path: "docs/c.md" }]
+        - [{ claims: ["a1"], quotes: ["qa"], relevance: 2 }, null, { claims: ["c1"], quotes: [], relevance: 5 }]
+      want:
+        - { path: "docs/c.md", claims: ["c1"], quotes: [], relevance: 5 }
+        - { path: "docs/a.md", claims: ["a1"], quotes: ["qa"], relevance: 2 }
 
 permits:
   # Read-only by construction: no `nika:write`, no `fs.write`, no network.
   # The digest's product is its typed `outputs:` — this file cannot touch
   # anything, which is exactly what you want from a tool that reads your
   # documents.
-  tools: ["nika:glob", "nika:jq", "nika:read"]
+  tools: ["nika:assert", "nika:glob", "nika:jq", "nika:read"]
   fs:
     # `nika:glob` opens the ROOT of its pattern, so the bound covers the
     # directory and everything under it (see localization-factory for the
@@ -202,6 +226,48 @@ tasks:
           | map(select(.[1] != null))
           | map({ path: .[0].path, claims: .[1].claims, quotes: .[1].quotes, relevance: .[1].relevance })
           | sort_by(-.relevance)
+
+  # ── the proof · both laws on the cases worked out by hand ──────────
+  # Each copies its law's expression verbatim and runs it on a const case,
+  # then compares with the answer computed by hand. The model output above
+  # passing its schema proves a shape; only a known answer proves the law.
+  prove_slices:
+    with:
+      question: ${{ const.law_cases.question }}
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: "${{ const.law_cases.slices }}"
+        expression: >-
+          (.case
+           | . as [$files, $texts, $plan]
+           | ($plan | map({ key: .path, value: .focus }) | from_entries) as $focus
+           | [$files, $texts] | transpose
+           | map({ path: .[0], focus: ($focus[.[0]] // "${{ with.question }}"), text: .[1] }))
+          == .want
+
+  prove_deck:
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: "${{ const.law_cases.deck }}"
+        expression: >-
+          (.case
+           | transpose
+           | map(select(.[1] != null))
+           | map({ path: .[0].path, claims: .[1].claims, quotes: .[1].quotes, relevance: .[1].relevance })
+           | sort_by(-.relevance))
+          == .want
+
+  laws_proven:
+    with:
+      slices: ${{ tasks.prove_slices.output }}
+      deck: ${{ tasks.prove_deck.output }}
+    invoke:
+      tool: "nika:assert"
+      args:
+        condition: "${{ with.slices && with.deck }}"
+        message: "a jq law drifted from its hand-computed case (the join in slices, or the deck)"
 
   # ── the brief · the synthesis reads the deck, never the corpus ─────
   brief:

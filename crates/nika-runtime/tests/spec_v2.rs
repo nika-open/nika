@@ -1110,7 +1110,9 @@ tasks:
 async fn for_each_iterations_run_concurrently_under_the_cap() {
     let yaml = r#"
 nika: fan-pair
-permits: { tools: ["nika:read"] }
+# The collection is known before the run, so check judges each element like a
+# literal path: the block grants the two files it reads.
+permits: { tools: ["nika:read"], fs: { read: ["x", "y"] } }
 const:
   items: ["x", "y"]
 tasks:

@@ -955,6 +955,7 @@ impl<T> nika_error::traits::AsAny for nika_check_analyzer::static_args::ConstStr
 pub fn nika_check_analyzer::static_args::ConstStrings::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub fn nika_check_analyzer::static_args::judgeable_arg(consts: &nika_check_analyzer::static_args::ConstStrings, a: &nika_schema::raw::action::RawInvokeAction, key: &str) -> core::option::Option<alloc::string::String>
 pub fn nika_check_analyzer::static_args::judgeable_operand<'a>(value: &'a str, consts: &'a nika_check_analyzer::static_args::ConstStrings) -> core::option::Option<&'a str>
+pub fn nika_check_analyzer::static_args::judgeable_paths(consts: &nika_check_analyzer::static_args::ConstStrings, task: &nika_schema::raw::task::RawTask, a: &nika_schema::raw::action::RawInvokeAction, key: &str, walk_root: bool) -> core::option::Option<alloc::vec::Vec<alloc::string::String>>
 pub fn nika_check_analyzer::static_args::judgeable_program<'a>(command: &'a nika_schema::raw::action::RawCommand, consts: &'a nika_check_analyzer::static_args::ConstStrings) -> core::option::Option<&'a str>
 pub fn nika_check_analyzer::static_args::resolve_against_cwd(script: &str, cwd: core::option::Option<&str>) -> core::option::Option<alloc::string::String>
 pub fn nika_check_analyzer::static_args::resolve_const_argv<'a>(command: &'a nika_schema::raw::action::RawCommand, consts: &'a nika_check_analyzer::static_args::ConstStrings) -> core::option::Option<impl core::iter::traits::iterator::Iterator<Item = &'a str> + 'a>

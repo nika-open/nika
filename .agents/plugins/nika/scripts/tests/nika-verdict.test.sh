@@ -186,10 +186,19 @@ case "$2" in
     echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]},"declared":{}},"data_journey":{"model_endpoints":[{"task":"ask","model":"acme/foo","provider":"acme","locus":"unknown"}]}}'
     ;;
   *anytool*)
-    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]},"declared":{"tools":["*"]}}}'
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":["*"]},"declared":{"tools":["*"]}}}'
     ;;
   *plainfile*)
     echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]},"declared":{}}}'
+    ;;
+  *grantprompt*)
+    echo '{"clean":true,"findings":[],"verdicts":{"run_ready":true},"permits":{"needed":{"fs":{"read":["notes/week.md"]},"tools":["nika:read"]},"declared":{"tools":["nika:read","nika:prompt","mcp:search/query"]}},"trifecta_mitigations":[]}'
+    ;;
+  *constmodel*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]},"declared":{}},"cost":{"tasks":[{"task":"ask","model":"${{ const.m }}","usd":null,"unbounded_reason":"NoPrice"}],"has_unbounded":true,"bounded_total_usd":0.0},"data_journey":{"model_endpoints":[{"task":"ask","model":"anthropic/claude-sonnet-4-6","provider":"anthropic","locus":"cloud"}]}}'
+    ;;
+  *kelvin*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]},"declared":{}},"data_journey":{"model_endpoints":[{"task":"ask","model":"MOCK/echo","provider":"MOCK","locus":"unknown"}]}}'
     ;;
   *rehearsal*)
     echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"data_journey":{"model_endpoints":[{"task":"ask","model":"mock/echo","provider":"mock","locus":"local","priced":false}]}}'
@@ -198,7 +207,7 @@ case "$2" in
 esac
 STUB
 chmod +x "$ROOT/bin/nika"
-for name in good bad crash slow seated launch codexseat covered cloud mockdefault localdefault rehearsal refused unpriced uncapped mixedseat oddseats oddjourney startmodel composedopen childonly childpriced zerospend oddcost oddreport mediaopen mediapriced toolopen hugenum digitwall findingsmap fanlist thinkbeyond parsefail infcost tinycost deepnest localtool toolpriced mediadecided surrogate nopermits bigcost partialnet partialfs deepvalue inputmodel agentnet unknownloc anytool plainfile; do printf 'nika: %s\ntasks: {}\n' "$name" >"$ROOT/$name.nika"; done
+for name in good bad crash slow seated launch codexseat covered cloud mockdefault localdefault rehearsal refused unpriced uncapped mixedseat oddseats oddjourney startmodel composedopen childonly childpriced zerospend oddcost oddreport mediaopen mediapriced toolopen hugenum digitwall findingsmap fanlist thinkbeyond parsefail infcost tinycost deepnest localtool toolpriced mediadecided surrogate nopermits bigcost partialnet partialfs deepvalue inputmodel agentnet unknownloc anytool plainfile grantprompt constmodel kelvin; do printf 'nika: %s\ntasks: {}\n' "$name" >"$ROOT/$name.nika"; done
 verdict() { (cd "$ROOT" && env -u CARGO_TARGET_DIR NIKA_BIN="$ROOT/bin/nika" NIKA_KIT_TIMEOUT_SECONDS=1 python3 "$VERDICT" "$@" 2>&1); }
 
 out="$(verdict good.nika)"
@@ -253,7 +262,7 @@ json="$(verdict refused.nika --json)"
 check "the JSON verdict is not ready either" "$json" '"ready": false'
 
 out="$(verdict unpriced.nika)"
-check "an unpriced model is named as the reason, never a missing cap" "$out" "Cost: no dollar limit, because a model has no catalog price (a local or unpriced model, or one a launch names)"
+check "an unpriced model is named as the reason, never a missing cap" "$out" "Cost: no dollar limit, because the check reads no catalog price for a model (a local or unpriced model, or one a template names)"
 refuse "no token cap is blamed" "$out" "token cap"
 
 out="$(verdict uncapped.nika)"
@@ -404,6 +413,22 @@ check "a grant of any tool is reached" "$out" "Can reach: any tool it is granted
 out="$(verdict plainfile.nika)"
 check "with nothing named, the reads say so" "$out" "Reads: no file the check names"
 check "and the reach says so, never that nothing leaves" "$out" "Can reach: no host the check names"
+
+out="$(verdict grantprompt.nika)"
+check "a grant no task uses never asks first" "$out" "Asks you first: no"
+refuse "nor uses a tool it only grants" "$out" "Uses connected tools"
+
+out="$(verdict constmodel.nika)"
+check "a model a const names is the file's own" "$out" "Can reach: the model below"
+refuse "never one a launch names" "$out" "the model a launch names"
+
+out="$(verdict kelvin.nika)"
+refuse "a provider the engine does not fold to mock is never the stand-in" "$out" "stand-in"
+check "and its place is unknown" "$out" "where it runs is not known to the check"
+
+json="$(verdict crash.nika --json)"
+check "a check that could not run answers in JSON when asked" "$json" '"ready": false'
+check "with its reason as a line" "$json" '"lines": ["The check could not read this file'
 
 out="$(verdict bad.nika)"
 rc_is "a refusal is exit 2" 2 $?

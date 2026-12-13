@@ -34,6 +34,7 @@ if not sys.flags.isolated:
 
 import json
 import math
+import re
 import subprocess
 from decimal import ROUND_CEILING, Context, Decimal
 
@@ -94,7 +95,12 @@ def nika_bin(location):
     kit = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin", "nika-kit")
     try:
         out = subprocess.run(
-            ["bash", "-p", kit, "--path", location], capture_output=True, text=True, check=False, timeout=15
+            ["bash", "-p", kit, "--path", location],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+            timeout=15,
         )
     except (OSError, subprocess.SubprocessError):
         out = None
@@ -112,18 +118,34 @@ def seconds():
     return value if math.isfinite(value) and value > 0 else 60.0
 
 
+# Set by main: every way out speaks the format asked for.
+AS_JSON = False
+
+
+def stop(message, code):
+    """End with `message` and the exit code `code`: never « ready », in plain words or JSON."""
+    if AS_JSON:
+        print(json.dumps({"exit": code, "ready": False, "lines": [message]}))
+    else:
+        print(message)
+    sys.exit(code)
+
+
 def run_check(path, model):
     try:
         cmd = [nika_bin(os.path.dirname(os.path.abspath(path))), "check", path, "--json"]
         if model:
             cmd += ["--model", model]
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=seconds())
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, errors="replace", check=False, timeout=seconds()
+        )
     except FileNotFoundError:
-        print("nika is not installed: curl -LsSf https://nika.sh/install.sh | sh")
-        sys.exit(127)
+        stop("nika is not installed: curl -LsSf https://nika.sh/install.sh | sh", 127)
     except subprocess.TimeoutExpired:
-        print(f"The check did not answer within {seconds():g} s, so there is no verdict on this file.")
-        sys.exit(124)
+        stop(
+            f"The check did not answer within {seconds():g} s, so there is no verdict on this file.",
+            124,
+        )
     try:
         report = json.loads(proc.stdout)
     except (ValueError, RecursionError):
@@ -132,8 +154,7 @@ def run_check(path, model):
     if isinstance(report, dict):
         return proc.returncode, report
     tail = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or ["no output"]
-    print(f"The check could not read this file: {tail[0][:200]}")
-    sys.exit(proc.returncode or 1)
+    stop(f"The check could not read this file: {tail[0][:200]}", proc.returncode or 1)
 
 
 def listing(items, empty):
@@ -242,6 +263,16 @@ def joined(named, parts):
     return ", ".join([text for text in [listing(named, "")] + parts if text])
 
 
+# A model an input names: the one only a launch binds (a `const.` is the file's own).
+LAUNCH_MODEL = re.compile(r"\$\{\{\s*inputs\s*[.\[]")
+
+
+def is_mock(provider):
+    """The mock provider, as the engine folds it: ASCII letters in any case, nothing else."""
+    text = str(provider or "")
+    return text.isascii() and text.lower() == "mock"
+
+
 def off_machine_models(journey):
     """Whether a model the file calls directly, never through a seat, may run off this machine.
 
@@ -251,7 +282,7 @@ def off_machine_models(journey):
         isinstance(e, dict)
         and not isinstance(e.get("seat"), dict)
         and e.get("locus") != "local"
-        and str(e.get("provider", "")).lower() != "mock"
+        and not is_mock(e.get("provider"))
         for e in as_list(journey.get("model_endpoints"))
     )
 
@@ -303,7 +334,8 @@ def facts(report):
     # it calls): `needed` is then a floor, never the whole answer.
     partial = as_dict(as_dict(permits).get("partial"))
     fs = as_dict(needed.get("fs"))
-    tools = strings(needed.get("tools"), declared.get("tools"))
+    # The tools the body uses: a grant no task uses asks nothing and calls nothing.
+    tools = strings(needed.get("tools"))
     journey = as_dict(report.get("data_journey"))
     cost = as_dict(report.get("cost"))
     seats = bool(as_list(journey.get("seats")))
@@ -329,7 +361,7 @@ def facts(report):
     beyond = (
         ["the model below"] * off_machine_models(journey)
         + ["the model a launch names"]
-        * any("${{" in str(t.get("model", "")) for t in tasks)
+        * any(LAUNCH_MODEL.search(str(t.get("model", ""))) for t in tasks)
         + ["the provider of a paid media call"] * bool(as_list(cost.get("media")))
         + ["the connected tools below"] * bool(mcp_tools)
         + ["any tool it is granted"] * bool(any_tool)
@@ -368,7 +400,7 @@ def facts(report):
         if isinstance(seat, dict):
             # A seated call goes through the seat, under its terms: never the API's.
             where = "through " + seat_name(seat)
-            if str(endpoint.get("provider", "")).lower() == "mock":
+            if is_mock(endpoint.get("provider")):
                 # The run never seats the mock: a seated one is a default, and the model a
                 # launch names may be any model.
                 where = "a default: the model a launch names goes " + where
@@ -376,7 +408,7 @@ def facts(report):
                 # A local default an input gives is not known to run here: a launch may name
                 # any model, and the seat then says the data leaves this machine.
                 where = "on this machine, " + where
-        elif str(endpoint.get("provider", "")).lower() == "mock":
+        elif is_mock(endpoint.get("provider")):
             where = "a stand-in that repeats the prompt, for rehearsals"
         elif endpoint.get("locus") == "local":
             where = "on this machine"
@@ -523,8 +555,8 @@ def unbounded_reason(cost, tasks):
         )
     if reasons == {"NoPrice"}:
         return (
-            "no dollar limit, because a model has no catalog price (a local or unpriced model, "
-            "or one a launch names)"
+            "no dollar limit, because the check reads no catalog price for a model (a local or "
+            "unpriced model, or one a template names)"
         )
     return "no upper limit"
 
@@ -541,6 +573,8 @@ def main(argv):
         if index + 1 < len(argv):
             model = argv[index + 1]
             args = [a for a in args if a != model]
+    global AS_JSON
+    AS_JSON = "--json" in argv
     # A report may carry a lone surrogate in a string: print it escaped, never a traceback.
     sys.stdout.reconfigure(errors="backslashreplace")
     code, report = run_check(args[0], model)
@@ -548,8 +582,7 @@ def main(argv):
         lines = verdict(report)
     except RecursionError:
         # A value nested past what Python can print, though it could parse it.
-        print("The check could not read this file: a value is nested too deep to print")
-        sys.exit(code or 1)
+        stop("The check could not read this file: a value is nested too deep to print", code or 1)
     if "--json" in argv:
         print(json.dumps({"exit": code, "ready": ready(report), "lines": lines}))
     else:

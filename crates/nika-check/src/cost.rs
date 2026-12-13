@@ -559,8 +559,8 @@ pub(super) fn output_price_per_million(model: &str) -> Option<f64> {
     // artifact every beginner checks taught that the free rehearsal was
     // dangerous — and the run card already reports the truth, `$0.00`).
     // The sovereign locals stay unpriced, never free: their watts are
-    // real; mock has no model at all.
-    if model == "mock" || model.starts_with("mock/") {
+    // real; mock has no model at all, in any letter case.
+    if nika_catalog::is_mock_model(model) {
         return Some(0.0);
     }
     nika_catalog::find_pricing_for(model).map(|p| p.output_per_million)
@@ -1144,6 +1144,24 @@ tasks:
             uncapped.tasks[0].unbounded_reason,
             Some(UnboundedReason::NoTokenLimit)
         );
+    }
+
+    /// The mock is the mock under any letter case, as the run reads it: `Mock/Echo` is a proven
+    /// $0.00, never an unpriced model.
+    #[test]
+    fn mock_is_a_proven_zero_under_any_letter_case() {
+        let c = ceiling_of(
+            "\
+nika: rehearsal-case
+model: Mock/Echo
+tasks:
+  ask:
+    infer: { prompt: \"hi\", max_tokens: 1000 }
+",
+        );
+        assert!(!c.has_unbounded, "Mock/Echo is $0 by construction: {c:?}");
+        assert_eq!(c.tasks[0].unbounded_reason, None);
+        assert_eq!(c.tasks[0].usd, Some(0.0));
     }
 
     #[test]

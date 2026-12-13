@@ -377,11 +377,10 @@ fn spend_rows(cost: &nika_check::CostCeiling) -> Vec<String> {
     }
     if no_price == 0 && unbounded == 0 {
         let all_mock = cost.composed.is_empty()
-            && cost.tasks.iter().all(|t| {
-                t.model
-                    .as_deref()
-                    .is_some_and(|m| m == "mock" || m.starts_with("mock/"))
-            });
+            && cost
+                .tasks
+                .iter()
+                .all(|t| t.model.as_deref().is_some_and(nika_catalog::is_mock_model));
         rows.push(if all_mock {
             "model output estimate · $0 · mock model tasks".to_owned()
         } else {

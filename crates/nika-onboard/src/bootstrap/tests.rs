@@ -279,6 +279,18 @@ fn stamp_comments_match_the_model_field() {
     );
 }
 
+/// The mock under any letter case is the rehearsal, as the run reads it, never a catalog seat.
+#[test]
+fn a_mock_under_any_letter_case_is_named_the_rehearsal() {
+    for model in ["mock/echo", "Mock/echo", "MOCK/Echo", "mock"] {
+        assert_eq!(
+            model_line_comment(model),
+            "rehearsal · zero key · swap for any catalog seat",
+            "{model}"
+        );
+    }
+}
+
 #[test]
 fn template_takes_model_matches_every_body() {
     for name in nika_pack::template_names() {

@@ -216,7 +216,7 @@ pub fn rehearsal(view: &RunView) -> bool {
     let mut any = false;
     for row in view.rows() {
         if let Some(model) = row.model.as_deref() {
-            if !is_mock_model(model) {
+            if !nika_catalog::is_mock_model(model) {
                 return false;
             }
             any = true;
@@ -229,10 +229,6 @@ pub fn rehearsal(view: &RunView) -> bool {
         }
     }
     any
-}
-
-fn is_mock_model(model: &str) -> bool {
-    model == "mock" || model.starts_with("mock/")
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -778,6 +774,16 @@ mod tests {
 
         let toolless = RunView::new();
         assert!(!rehearsal(&toolless), "no model spoke → nothing to say");
+
+        // The mock under any letter case, as the run reads it.
+        let mut cased = RunView::new();
+        cased.apply(&ev(
+            EventKind::TaskStarted,
+            0,
+            &[("task", "a"), ("note", "infer · Mock/echo")],
+        ));
+        cased.apply(&ev(EventKind::TaskCompleted, 1, &[("task", "a")]));
+        assert!(rehearsal(&cased), "Mock/echo is the mock");
     }
 
     /// C08 · issue 1302: a mock `nika:image_generate` run has no infer

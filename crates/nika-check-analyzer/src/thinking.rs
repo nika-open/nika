@@ -170,7 +170,7 @@ pub fn thinking_findings(wf: &RawWorkflow) -> Vec<ThinkingFinding> {
             && max.value < MIN_REASONING_MAX_TOKENS
             && let Some(judged) = judged_seat(wf, action)
             && let Some((provider, name)) = judged.split_once('/')
-            && provider != "mock"
+            && !nika_catalog::is_mock_model(&judged)
             && catalog_knows(provider, name, &judged)
             && nika_catalog::model_capabilities(provider, name).reasoning
         {
@@ -233,7 +233,7 @@ pub fn reasoning_cap_hints(wf: &RawWorkflow) -> Vec<ThinkingFinding> {
         let Some((provider, name)) = judged.split_once('/') else {
             continue;
         };
-        if provider == "mock"
+        if nika_catalog::is_mock_model(&judged)
             || !catalog_knows(provider, name, &judged)
             || !nika_catalog::model_capabilities(provider, name).reasoning
         {
@@ -615,6 +615,8 @@ mod tests {
             infer_wf("\"openai/gpt-4o-mini\"", "1200", "{ enabled: false }"),
             "nika: w\nmodel: mock/echo\ntasks:\n  t:\n    infer: { prompt: hi, max_tokens: 1200 }\n"
                 .to_owned(),
+            "nika: w\nmodel: Mock/echo\ntasks:\n  t:\n    infer: { prompt: hi, max_tokens: 1200 }\n"
+                .to_owned(),
             "nika: w\ninputs:\n  seat: { type: string, required: true }\ntasks:\n  t:\n    \
              infer:\n      prompt: hi\n      model: \"${{ inputs.seat }}\"\n      \
              max_tokens: 1200\n"
@@ -635,6 +637,8 @@ mod tests {
             infer_wf("\"openai/gpt-4o-mini\"", "16", "{ enabled: false }"),
             infer_wf("mock/echo", "16", "{ enabled: false }"),
             "nika: w\nmodel: mock/echo\ntasks:\n  t:\n    infer: { prompt: hi, max_tokens: 16 }\n"
+                .to_owned(),
+            "nika: w\nmodel: Mock/echo\ntasks:\n  t:\n    infer: { prompt: hi, max_tokens: 16 }\n"
                 .to_owned(),
             "nika: w\ninputs:\n  seat: { type: string, required: true }\ntasks:\n  t:\n    \
              infer:\n      prompt: hi\n      model: \"${{ inputs.seat }}\"\n      \

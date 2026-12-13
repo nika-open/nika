@@ -130,6 +130,40 @@ case "$2" in
   *findingsmap*)
     echo '{"clean":true,"findings":{"x":1},"permits":{"needed":{"tools":[]}}}'
     ;;
+  *fanlist*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"cost":{"tasks":[{"task":"each","usd":null,"unbounded_reason":"UnknownIterations"}],"has_unbounded":true,"bounded_total_usd":0.0}}'
+    ;;
+  *thinkbeyond*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"cost":{"tasks":[{"task":"ask","usd":0.024,"unbounded_reason":null,"reasoning_beyond":true}],"has_unbounded":false,"bounded_total_usd":0.024}}'
+    ;;
+  *parsefail*)
+    echo '{"report_version":1,"parse_fatal":true,"clean":false,"findings":[{"kind":"parse","message":"unknown field `taskz`","code":"NIKA-PARSE-001"}]}'
+    exit 2
+    ;;
+  *infcost*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"cost":{"tasks":[{"task":"a","usd":1}],"has_unbounded":false,"bounded_total_usd":1e400}}'
+    ;;
+  *tinycost*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"cost":{"tasks":[{"task":"a","usd":3e-05}],"has_unbounded":false,"bounded_total_usd":3e-05}}'
+    ;;
+  *deepnest*)
+    printf '%s%s\n' "$(printf '[%.0s' $(seq 1 5000))" "$(printf ']%.0s' $(seq 1 5000))"
+    ;;
+  *localtool*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":["mcp:notes/read"]}},"cost":{"tasks":[],"has_unbounded":false,"bounded_total_usd":0.0,"mcp":[{"task":"look","tool":"mcp:notes/read","class":"local"}]}}'
+    ;;
+  *toolpriced*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":["mcp:search/query"]}},"cost":{"tasks":[],"has_unbounded":false,"bounded_total_usd":0.0,"mcp":[{"task":"look","tool":"mcp:search/query","class":"priced","nano_usd_per_call":5000000}]}}'
+    ;;
+  *mediadecided*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":["nika:image_generate"]}},"cost":{"tasks":[],"has_unbounded":false,"bounded_total_usd":0.0,"media":[{"task":"draw","tool":"nika:image_generate","provider":"${{ inputs.p }}","priced":false,"run_decided":true}]}}'
+    ;;
+  *surrogate*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"fs":{"read":["\ud800"]},"tools":[]}}}'
+    ;;
+  *nopermits*)
+    echo '{"clean":true,"findings":[]}'
+    ;;
   *rehearsal*)
     echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"data_journey":{"model_endpoints":[{"task":"ask","model":"mock/echo","provider":"mock","locus":"local","priced":false}]}}'
     ;;
@@ -137,7 +171,7 @@ case "$2" in
 esac
 STUB
 chmod +x "$ROOT/bin/nika"
-for name in good bad crash slow seated launch codexseat covered cloud mockdefault localdefault rehearsal refused unpriced uncapped mixedseat oddseats oddjourney startmodel composedopen childonly childpriced zerospend oddcost oddreport mediaopen mediapriced toolopen hugenum digitwall findingsmap; do printf 'nika: %s\ntasks: {}\n' "$name" >"$ROOT/$name.nika"; done
+for name in good bad crash slow seated launch codexseat covered cloud mockdefault localdefault rehearsal refused unpriced uncapped mixedseat oddseats oddjourney startmodel composedopen childonly childpriced zerospend oddcost oddreport mediaopen mediapriced toolopen hugenum digitwall findingsmap fanlist thinkbeyond parsefail infcost tinycost deepnest localtool toolpriced mediadecided surrogate nopermits; do printf 'nika: %s\ntasks: {}\n' "$name" >"$ROOT/$name.nika"; done
 verdict() { (cd "$ROOT" && env -u CARGO_TARGET_DIR NIKA_BIN="$ROOT/bin/nika" NIKA_KIT_TIMEOUT_SECONDS=1 python3 "$VERDICT" "$@" 2>&1); }
 
 out="$(verdict good.nika)"
@@ -215,10 +249,10 @@ json="$(verdict startmodel.nika --json)"
 check "and the JSON verdict is not ready" "$json" '"ready": false'
 
 out="$(verdict composedopen.nika)"
-check "a composed workflow's open spend is named before an unpriced model" "$out" "Cost: no upper limit, because a workflow it calls has none"
+check "a composed workflow's open spend is named before an unpriced model" "$out" "Cost: no upper limit, because a workflow it calls has none, or is called once per item of a list known only at run"
 
 out="$(verdict childonly.nika)"
-check "a workflow that only calls another names that spend's open end" "$out" "Cost: no upper limit, because a workflow it calls has none"
+check "a workflow that only calls another names that spend's open end" "$out" "Cost: no upper limit, because a workflow it calls has none, or is called once per item of a list known only at run"
 refuse "and never says it calls no model" "$out" "no model call"
 
 out="$(verdict childpriced.nika)"
@@ -254,13 +288,55 @@ rc_is "a total past a float never crashes the verdict" 0 $?
 check "and it is said as not stated" "$out" "Cost: not stated by the check"
 
 out="$(verdict digitwall.nika)"
-check "a number past the digit limit is a report it cannot read" "$out" "The check could not read this file"
-refuse "never a verdict on it" "$out" "Verdict:"
+refuse "a number past the digit limit never stops the verdict" "$out" "Traceback"
+refuse "and never reads as a bound" "$out" "at most \$"
 
 out="$(verdict findingsmap.nika)"
 check "findings that are not a list read as none" "$out" "Verdict: ready to run"
 json="$(verdict findingsmap.nika --json)"
 check "and the JSON verdict agrees" "$json" '"ready": true'
+
+out="$(verdict fanlist.nika)"
+check "a step over a list known only at run is named" "$out" "Cost: no upper limit, because a step runs once per item of a list known only at run"
+
+out="$(verdict thinkbeyond.nika)"
+check "a reasoning route's bound is the visible output's alone" "$out" "Cost: at most \$0.024 of visible output per run; the thinking of a reasoning step is billed beyond it"
+refuse "never a bound on the whole spend" "$out" "of model output per run"
+
+out="$(verdict parsefail.nika)"
+rc_is "a file that does not parse keeps the check's exit code" 2 $?
+check "and its facts are said to be unknown" "$out" "The check could not parse this file, so it says nothing yet of what it reads, sends or costs"
+refuse "never a read it did not state" "$out" "Reads:"
+refuse "nor a cost" "$out" "Cost:"
+
+out="$(verdict infcost.nika)"
+check "an infinite total is not a bound" "$out" "Cost: not stated by the check"
+refuse "and never prints as one" "$out" "inf"
+
+out="$(verdict tinycost.nika)"
+check "a bound is rounded up, never down to zero" "$out" "Cost: at most \$0.0001 of model output per run"
+
+out="$(verdict deepnest.nika)"
+check "a report nested past the parser's depth is one it cannot read" "$out" "The check could not read this file"
+refuse "and never a traceback" "$out" "Traceback"
+
+out="$(verdict localtool.nika)"
+check "a local tool call with no price is said to have none" "$out" "a local connected tool call has no stated price"
+
+out="$(verdict toolpriced.nika)"
+check "a priced tool call adds its price" "$out" "priced connected tool calls add their price, beside this total"
+
+out="$(verdict mediadecided.nika)"
+check "a media call the run resolves is said so" "$out" "a paid media call's price is known only when the run resolves it"
+
+out="$(verdict surrogate.nika)"
+rc_is "an odd character never stops the plain verdict" 0 $?
+refuse "and never a traceback" "$out" "Traceback"
+
+out="$(verdict nopermits.nika)"
+check "a report with no permits says its reads are not stated" "$out" "Reads: not stated by the check"
+check "nor where it reaches" "$out" "Can reach: not stated by the check"
+check "and a report with no cost says so" "$out" "Cost: not stated by the check"
 
 out="$(verdict bad.nika)"
 rc_is "a refusal is exit 2" 2 $?

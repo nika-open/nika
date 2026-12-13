@@ -33,7 +33,9 @@ if not sys.flags.isolated:
 # <<< nika-isolated
 
 import json
+import math
 import subprocess
+from decimal import ROUND_CEILING, Decimal
 
 # >>> nika-clean-path: every kit Python script opens with this same block,
 # before it starts any program (a test keeps the copies identical). Hosts
@@ -196,9 +198,10 @@ def number(value):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     try:
-        return float(value)
+        value = float(value)
     except OverflowError:
         return None
+    return value if math.isfinite(value) else None
 
 
 def side_costs(cost):
@@ -220,20 +223,42 @@ def side_costs(cost):
         lines.append("  - paid media calls add their catalog price, beside this total")
     mcp = [c for c in as_list(cost.get("mcp")) if isinstance(c, dict)]
     classes = {c.get("class") for c in mcp if isinstance(c.get("class"), str)}
+    # A local server's call is never called free: it keeps the price its data gives, if any.
+    local_unpriced = any(
+        c.get("class") == "local" and number(c.get("nano_usd_per_call")) is None for c in mcp
+    )
     if "unpriced" in classes:
         lines.append("  - a connected tool call has no price: its spend is unknown")
-    elif "priced" in classes:
+    elif local_unpriced:
+        lines.append("  - a local connected tool call has no stated price")
+    elif "priced" in classes or "local" in classes:
         lines.append("  - priced connected tool calls add their price, beside this total")
     return lines
 
 
 def money(value):
-    if value >= 1:
-        return f"${value:.2f}"
-    return f"${value:.4f}".rstrip("0").rstrip(".") if value else "$0"
+    """An upper bound in dollars, rounded up: a bound never reads lower than it is."""
+    if not value:
+        return "$0"
+    places = Decimal("0.01") if value >= 1 else Decimal("0.0001")
+    text = f"{Decimal(repr(value)).quantize(places, rounding=ROUND_CEILING):f}"
+    return "$" + (text if value >= 1 else text.rstrip("0").rstrip("."))
 
 
 def verdict(report):
+    if report.get("parse_fatal"):
+        # The check stopped at the parse: it states nothing of what the file reads or costs.
+        lines = [
+            "The check could not parse this file, so it says nothing yet of what it reads, "
+            "sends or costs"
+        ]
+        return lines + closing(report)
+    return facts(report) + closing(report)
+
+
+def facts(report):
+    """What the file reads, reaches, runs on and costs, as the report states it."""
+    stated = isinstance(report.get("permits"), dict)
     needed = as_dict(as_dict(report.get("permits")).get("needed"))
     fs = as_dict(needed.get("fs"))
     net = as_dict(needed.get("net"))
@@ -242,7 +267,10 @@ def verdict(report):
 
     mcp_tools = [t for t in tools if t.startswith("mcp:")]
     lines = []
-    lines.append("Reads: " + listing(as_list(fs.get("read")), "no file on your disk"))
+    unstated = "not stated by the check"
+    lines.append(
+        "Reads: " + listing(as_list(fs.get("read")), "no file on your disk" if stated else unstated)
+    )
     writes = listing(as_list(fs.get("write")), "")
     if writes:
         lines.append("Writes: " + writes)
@@ -251,7 +279,7 @@ def verdict(report):
     nothing = "nothing outside this machine"
     if as_list(journey.get("seats")):
         nothing = "no host of its own (the seat below receives the task data)"
-    lines.append("Can reach: " + listing(reach, nothing))
+    lines.append("Can reach: " + listing(reach, nothing if stated else unstated))
     if mcp_tools:
         lines.append(
             "Uses connected tools: "
@@ -308,24 +336,7 @@ def verdict(report):
         lines.append("Model: " + listing(seen, ""))
     lines.extend(seat_lines(journey))
 
-    cost = as_dict(report.get("cost"))
-    tasks = [t for t in as_list(cost.get("tasks")) if isinstance(t, dict)]
-    # A workflow it calls spends through that child: the totals already hold the child's share.
-    calls = [c for c in as_list(cost.get("composed")) if isinstance(c, dict)]
-    side = side_costs(cost)
-    if not tasks and not calls:
-        lines.append("Cost: no text model call" if side else "Cost: no model call")
-    elif cost.get("has_unbounded"):
-        lines.append("Cost: " + unbounded_reason(cost, tasks))
-    else:
-        top = number(cost.get("bounded_total_usd"))
-        if top is None:
-            lines.append("Cost: not stated by the check (run `nika check` to read it)")
-        elif top == 0:
-            lines.append("Cost: $0 of model output per run")
-        else:
-            lines.append(f"Cost: at most {money(top)} of model output per run (prompts not counted)")
-    lines.extend(side)
+    lines.extend(cost_lines(report.get("cost")))
 
     if "nika:prompt" in tools:
         gates = [
@@ -336,8 +347,48 @@ def verdict(report):
         which = f" (step `{gates[0]}`)" if gates else ""
         lines.append(f"Asks you first: yes{which}; with nobody there, the run waits")
     else:
-        lines.append("Asks you first: no")
+        lines.append("Asks you first: no" if stated else "Asks you first: " + unstated)
+    return lines
 
+
+def cost_lines(value):
+    """The cost, as the check states it: never a bound it does not give."""
+    if not isinstance(value, dict):
+        return ["Cost: not stated by the check (run `nika check` to read it)"]
+    cost = value
+    tasks = [t for t in as_list(cost.get("tasks")) if isinstance(t, dict)]
+    # A workflow it calls spends through that child: the totals already hold the child's share.
+    calls = [c for c in as_list(cost.get("composed")) if isinstance(c, dict)]
+    # A route that bills a reasoning model's thinking beyond its cap: the bound is the visible
+    # output's alone.
+    beyond = any(t.get("reasoning_beyond") is True for t in tasks)
+    side = side_costs(cost)
+    lines = []
+    if not tasks and not calls:
+        lines.append("Cost: no text model call" if side else "Cost: no model call")
+    elif cost.get("has_unbounded"):
+        lines.append("Cost: " + unbounded_reason(cost, tasks))
+        if beyond:
+            lines.append("  - the thinking of a reasoning step is billed beyond its cap")
+    else:
+        top = number(cost.get("bounded_total_usd"))
+        if top is None or top < 0:
+            lines.append("Cost: not stated by the check (run `nika check` to read it)")
+        elif beyond:
+            lines.append(
+                f"Cost: at most {money(top)} of visible output per run; the thinking of a "
+                "reasoning step is billed beyond it (prompts not counted)"
+            )
+        elif top == 0:
+            lines.append("Cost: $0 of model output per run")
+        else:
+            lines.append(f"Cost: at most {money(top)} of model output per run (prompts not counted)")
+    return lines + side
+
+
+def closing(report):
+    """The verdict line, and up to three reasons when the file is not ready."""
+    lines = []
     findings = as_list(report.get("findings"))
     verdicts = as_dict(report.get("verdicts"))
     if ready(report):
@@ -400,7 +451,11 @@ def unbounded_reason(cost, tasks):
     if "UnknownIterations" in reasons:
         return "no upper limit, because a step runs once per item of a list known only at run"
     if any(isinstance(c, dict) and c.get("has_unbounded") for c in as_list(cost.get("composed"))):
-        return "no upper limit, because a workflow it calls has none"
+        # The row says « open », not why: the child, or a fan over a list known only at run.
+        return (
+            "no upper limit, because a workflow it calls has none, or is called once per item "
+            "of a list known only at run"
+        )
     if reasons == {"NoPrice"}:
         return "no dollar limit, because a model has no catalog price (a local or unpriced model)"
     return "no upper limit"
@@ -418,6 +473,8 @@ def main(argv):
         if index + 1 < len(argv):
             model = argv[index + 1]
             args = [a for a in args if a != model]
+    # A report may carry a lone surrogate in a string: print it escaped, never a traceback.
+    sys.stdout.reconfigure(errors="backslashreplace")
     code, report = run_check(args[0], model)
     lines = verdict(report)
     if "--json" in argv:

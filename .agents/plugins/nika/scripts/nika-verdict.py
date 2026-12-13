@@ -137,6 +137,45 @@ def listing(items, empty):
     return ", ".join(items)
 
 
+def seat_name(ref):
+    """The seat a journey names: `{"id": "codex"}`, or `{"id": null}` when a launch chooses it."""
+    seat_id = ref.get("id") if isinstance(ref, dict) else None
+    return f"the seat {seat_id}" if seat_id else "a seat chosen at launch"
+
+
+def seat_lines(journey):
+    """One line per seat the file declares, then one per model whose terms a dated source states.
+
+    A report from a binary that names no seat has no `seats`: nothing is added.
+    """
+    lines = []
+    for seat in journey.get("seats") or []:
+        if not isinstance(seat, dict):
+            continue
+        tasks = seat.get("tasks") or []
+        terms = [t for t in seat.get("terms") or [] if isinstance(t, dict)]
+        if not terms:
+            says = "its terms are unknown"
+        elif seat.get("terms_unknown_for"):
+            says = "its terms are unknown, except for the models below"
+        else:
+            says = "its terms are below"
+        count = f"{len(tasks)} task" + ("" if len(tasks) == 1 else "s")
+        if seat.get("local_models"):
+            goes = "the task data goes to it"
+        else:
+            goes = "the task data leaves this machine through it"
+        text = f"{seat_name(seat.get('seat'))}, for {count}: {goes}, and {says}"
+        if seat.get("local_models"):
+            text += "; its model runs on this machine, but the seat still receives the data"
+        lines.append("Goes through: " + text)
+        for t in terms:
+            lines.append(
+                f"  {t.get('model')}: {t.get('says')} ({t.get('source')}, read {t.get('read_on')})"
+            )
+    return lines
+
+
 def money(value):
     if value >= 1:
         return f"${value:.2f}"
@@ -157,7 +196,11 @@ def verdict(report):
     if writes:
         lines.append("Writes: " + writes)
     reach = list(net.get("http", []))
-    lines.append("Can reach: " + listing(reach, "nothing outside this machine"))
+    # A declared seat receives the task data: no host of the file's own is not « nothing ».
+    nothing = "nothing outside this machine"
+    if journey.get("seats"):
+        nothing = "no host of its own (the seat below receives the task data)"
+    lines.append("Can reach: " + listing(reach, nothing))
     if mcp_tools:
         lines.append(
             "Uses connected tools: "
@@ -169,14 +212,20 @@ def verdict(report):
 
     seen = []
     for endpoint in journey.get("model_endpoints", []):
+        seat = endpoint.get("seat")
         if endpoint.get("provider") == "mock":
             where = "a stand-in that repeats the prompt, for rehearsals"
+        elif isinstance(seat, dict):
+            # A seated call goes through the seat, under its terms: never the API's.
+            where = "through " + seat_name(seat)
+            if endpoint.get("locus") == "local":
+                where = "on this machine, " + where
         elif endpoint.get("locus") == "local":
             where = "on this machine"
         else:
             where = "in the cloud"
         text = f"{endpoint.get('model', 'unknown model')} ({where}"
-        if endpoint.get("locus") != "local":
+        if endpoint.get("locus") != "local" and not isinstance(seat, dict):
             keep = endpoint.get("retention")
             trains = endpoint.get("trains")
             if keep not in (None, "", "unknown"):
@@ -190,6 +239,7 @@ def verdict(report):
             seen.append(text)
     if seen:
         lines.append("Model: " + listing(seen, ""))
+    lines.extend(seat_lines(journey))
 
     cost = report.get("cost") or {}
     tasks = cost.get("tasks") or []

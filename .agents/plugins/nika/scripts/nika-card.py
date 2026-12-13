@@ -167,6 +167,15 @@ def effects(report):
     out = [f"host {h}" for h in hosts]
     out += [f"write outside the project {w}" for w in writes if not in_project(w)]
     out += [f"tool {t}" for t in tools if t.startswith("mcp:") or t == "nika:notify"]
+    # A declared seat receives the task data whatever model it runs: the data leaves through it.
+    for seat in journey.get("seats") or []:
+        if not isinstance(seat, dict):
+            continue
+        ref = seat.get("seat")
+        seat_id = ref.get("id") if isinstance(ref, dict) else None
+        name = f"seat {seat_id}" if seat_id else "a seat chosen at launch"
+        tasks = ", ".join(str(t) for t in seat.get("tasks") or [])
+        out.append(f"{name} ({tasks})" if tasks else name)
     paid = []
     unpriced = []
     for end in journey.get("model_endpoints") or []:
@@ -302,6 +311,8 @@ def render(card):
     lines.append(row("leaves the machine", eff["leaves_the_machine"]))
     if any(item.startswith("host ") for item in eff["leaves_the_machine"]):
         lines.append("    check names the host, not whether a call there reads or sends")
+    if any(item.startswith(("seat ", "a seat ")) for item in eff["leaves_the_machine"]):
+        lines.append("    a seat receives the task data; check cannot know whether it sends it on")
     lines.append(row("spends", eff["spends"]))
     if eff["unpriced_models"]:
         lines.append(row("unpriced, never free", eff["unpriced_models"]))

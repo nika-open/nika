@@ -11,7 +11,8 @@ payload, and an unknown shape is reported as unknown, never guessed.
 Usage:
   nika-verdict.py <file.nika> [--model <provider/model>] [--json]
 
-Exit code: the one `nika check` returned (0 ready · 2 findings · other =
+Exit code: the one `nika check` returned (0 the check passes, though the
+verdict can still say the run would refuse the file · 2 findings · other =
 the check itself could not run; 124 = it did not answer within 60 s).
 
 NIKA_KIT_TIMEOUT_SECONDS replaces the 60 s given to the binary (tests).
@@ -137,6 +138,16 @@ def listing(items, empty):
     return ", ".join(items)
 
 
+def as_list(value):
+    """`value` when the report gives a list there, else nothing: an odd shape never stops a line."""
+    return value if isinstance(value, list) else []
+
+
+def as_dict(value):
+    """`value` when the report gives an object there, else an empty one."""
+    return value if isinstance(value, dict) else {}
+
+
 def seat_name(ref):
     """The seat a journey names: `{"id": "codex"}`, or `{"id": null}` when a launch chooses it."""
     seat_id = ref.get("id") if isinstance(ref, dict) else None
@@ -149,11 +160,11 @@ def seat_lines(journey):
     A report from a binary that names no seat has no `seats`: nothing is added.
     """
     lines = []
-    for seat in journey.get("seats") or []:
+    for seat in as_list(journey.get("seats")):
         if not isinstance(seat, dict):
             continue
-        tasks = seat.get("tasks") or []
-        terms = [t for t in seat.get("terms") or [] if isinstance(t, dict)]
+        tasks = as_list(seat.get("tasks"))
+        terms = [t for t in as_list(seat.get("terms")) if isinstance(t, dict)]
         if not terms:
             says = "its terms are unknown"
         elif seat.get("terms_unknown_for"):
@@ -187,7 +198,7 @@ def verdict(report):
     fs = needed.get("fs") or {}
     net = needed.get("net") or {}
     tools = needed.get("tools") or []
-    journey = report.get("data_journey") or {}
+    journey = as_dict(report.get("data_journey"))
 
     mcp_tools = [t for t in tools if t.startswith("mcp:")]
     lines = []
@@ -214,12 +225,14 @@ def verdict(report):
     # The tasks of a seat whose every model runs on this machine: only there does Nika know it.
     local_seated = {
         task
-        for row in journey.get("seats") or []
+        for row in as_list(journey.get("seats"))
         if isinstance(row, dict) and row.get("local_models")
-        for task in row.get("tasks") or []
+        for task in as_list(row.get("tasks"))
         if isinstance(task, str)
     }
-    for endpoint in journey.get("model_endpoints", []):
+    for endpoint in as_list(journey.get("model_endpoints")):
+        if not isinstance(endpoint, dict):
+            continue
         seat = endpoint.get("seat")
         if isinstance(seat, dict):
             # A seated call goes through the seat, under its terms: never the API's.
@@ -276,9 +289,13 @@ def verdict(report):
         lines.append("Asks you first: no")
 
     findings = report.get("findings") or []
-    verdicts = report.get("verdicts") if isinstance(report.get("verdicts"), dict) else {}
+    verdicts = as_dict(report.get("verdicts"))
     if ready(report):
         lines.append("Verdict: ready to run")
+    elif report.get("clean") and not findings and verdicts.get("run_ready") is None:
+        # The check cannot judge admission: a model arrives only when the run starts.
+        lines.append("Verdict: the check passes; the run decides at launch whether it admits the file")
+        lines.append("  - a model is known only when the run starts, so admission is judged then")
     elif report.get("clean") and not findings:
         # The check passes, but the run's own admission refuses: never « ready ».
         blockers = [b for b in verdicts.get("blockers") or [] if isinstance(b, str)]
@@ -301,9 +318,14 @@ def verdict(report):
 
 
 def ready(report):
-    """Clean, no finding, and the run's own admission does not refuse."""
-    verdicts = report.get("verdicts") if isinstance(report.get("verdicts"), dict) else {}
-    return bool(report.get("clean")) and not report.get("findings") and verdicts.get("run_ready") is not False
+    """Clean, no finding, and the run's own admission admits it.
+
+    A report from a binary that writes no `verdicts.run_ready` reads as before: clean is ready.
+    """
+    if not report.get("clean") or report.get("findings"):
+        return False
+    verdicts = as_dict(report.get("verdicts"))
+    return "run_ready" not in verdicts or verdicts.get("run_ready") is True
 
 
 def unbounded_reason(cost, tasks):
@@ -317,10 +339,10 @@ def unbounded_reason(cost, tasks):
         return "no upper limit, because a step has no token cap"
     if "UnknownIterations" in reasons:
         return "no upper limit, because a step runs once per item of a list known only at run"
+    if any(isinstance(c, dict) and c.get("has_unbounded") for c in as_list(cost.get("composed"))):
+        return "no upper limit, because a workflow it calls has none"
     if reasons == {"NoPrice"}:
         return "no dollar limit, because a model has no catalog price (a local or unpriced model)"
-    if any(isinstance(c, dict) and c.get("has_unbounded") for c in cost.get("composed") or []):
-        return "no upper limit, because a workflow it calls has none"
     return "no upper limit"
 
 

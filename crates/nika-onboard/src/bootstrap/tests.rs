@@ -279,16 +279,21 @@ fn stamp_comments_match_the_model_field() {
     );
 }
 
-/// The mock under any letter case is the rehearsal, as the run reads it, never a catalog seat.
+/// The mock under any letter case is the rehearsal, as the run reads it, never a catalog seat; a
+/// bare `mock`, which the run refuses as a model id, is not called a rehearsal.
 #[test]
 fn a_mock_under_any_letter_case_is_named_the_rehearsal() {
-    for model in ["mock/echo", "Mock/echo", "MOCK/Echo", "mock"] {
+    for model in ["mock/echo", "Mock/echo", "MOCK/Echo"] {
         assert_eq!(
             model_line_comment(model),
             "rehearsal · zero key · swap for any catalog seat",
             "{model}"
         );
     }
+    assert_eq!(
+        model_line_comment("mock"),
+        "catalog seat · swap for mock/echo to rehearse keyless"
+    );
 }
 
 #[test]

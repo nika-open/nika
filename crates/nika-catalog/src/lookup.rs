@@ -44,9 +44,10 @@ pub use crate::data::models::{
 pub use crate::data::transforms::{find_transform, is_known_transform};
 pub use crate::types::provider::validate_key_format;
 
-/// Whether `model` names the rehearsal backend: its provider (the text before the first `/`, or
-/// the whole id when it has none) resolves to the catalog's `mock` row, in any letter case, as
-/// the run judges it. `mock`, `mock/echo` and `Mock/Echo` are the mock; `mockery/x` is not.
+/// Whether `model`'s provider is the rehearsal backend: the text before the first `/` (the whole
+/// id when it has none) resolves to the catalog's `mock` row, in any letter case, through the
+/// same lookup as the run's provider parse. `mock/echo` and `Mock/Echo` name the mock; a bare
+/// `mock` is its provider alone, which the run refuses as a model id; `mockery/x` is not.
 #[cfg(feature = "providers")]
 #[must_use]
 pub fn is_mock_model(model: &str) -> bool {

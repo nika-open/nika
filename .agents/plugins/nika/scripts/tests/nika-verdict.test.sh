@@ -85,7 +85,16 @@ case "$2" in
     echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"data_journey":{"model_endpoints":[{"task":"a","model":"ollama/llama3.2","provider":"ollama","locus":"local","priced":false,"seat":{"id":"opencode"}},{"task":"b","model":"openai/gpt-5.5","provider":"openai","locus":"cloud","priced":true,"seat":{"id":"opencode"}}],"seats":[{"seat":{"id":"opencode"},"tasks":["a","b"],"terms_unknown_for":["a","b"]}]}}'
     ;;
   *oddseats*)
-    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"data_journey":{"model_endpoints":[{"task":"ask","model":"ollama/llama3.2","provider":"ollama","locus":"local","priced":false,"seat":{"id":"codex"}}],"seats":[null,"codex",{"seat":{"id":"codex"},"tasks":[null,"ask"],"local_models":true}]}}'
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"data_journey":{"model_endpoints":[null,"x",{"task":"ask","model":"ollama/llama3.2","provider":"ollama","locus":"local","priced":false,"seat":{"id":"codex"}}],"seats":[null,"codex",{"seat":{"id":"codex"},"tasks":3,"terms":1},{"seat":{"id":"codex"},"tasks":[null,"ask"],"local_models":true}]}}'
+    ;;
+  *oddjourney*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"data_journey":"none"}'
+    ;;
+  *startmodel*)
+    echo '{"clean":true,"findings":[],"verdicts":{"run_ready":null,"blockers":[]},"permits":{"needed":{"tools":[]}}}'
+    ;;
+  *composedopen*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"cost":{"tasks":[{"task":"ask","usd":null,"unbounded_reason":"NoPrice"}],"composed":[{"has_unbounded":true}],"has_unbounded":true,"bounded_total_usd":0.0}}'
     ;;
   *rehearsal*)
     echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"data_journey":{"model_endpoints":[{"task":"ask","model":"mock/echo","provider":"mock","locus":"local","priced":false}]}}'
@@ -94,7 +103,7 @@ case "$2" in
 esac
 STUB
 chmod +x "$ROOT/bin/nika"
-for name in good bad crash slow seated launch codexseat covered cloud mockdefault localdefault rehearsal refused unpriced uncapped mixedseat oddseats; do printf 'nika: %s\ntasks: {}\n' "$name" >"$ROOT/$name.nika"; done
+for name in good bad crash slow seated launch codexseat covered cloud mockdefault localdefault rehearsal refused unpriced uncapped mixedseat oddseats oddjourney startmodel composedopen; do printf 'nika: %s\ntasks: {}\n' "$name" >"$ROOT/$name.nika"; done
 verdict() { (cd "$ROOT" && env -u CARGO_TARGET_DIR NIKA_BIN="$ROOT/bin/nika" NIKA_KIT_TIMEOUT_SECONDS=1 python3 "$VERDICT" "$@" 2>&1); }
 
 out="$(verdict good.nika)"
@@ -161,6 +170,18 @@ refuse "never on this machine while another task leaves it" "$out" "on this mach
 out="$(verdict oddseats.nika)"
 rc_is "a malformed seats row never crashes the verdict" 0 $?
 check "and the well-formed row still counts" "$out" "ollama/llama3.2 (on this machine, through the seat codex)"
+
+out="$(verdict oddjourney.nika)"
+rc_is "a journey that is not an object never crashes the verdict" 0 $?
+
+out="$(verdict startmodel.nika)"
+check "a model known only at launch is never called ready" "$out" "Verdict: the check passes; the run decides at launch whether it admits the file"
+refuse "not ready to run" "$out" "ready to run"
+json="$(verdict startmodel.nika --json)"
+check "and the JSON verdict is not ready" "$json" '"ready": false'
+
+out="$(verdict composedopen.nika)"
+check "a composed workflow's open spend is named before an unpriced model" "$out" "Cost: no upper limit, because a workflow it calls has none"
 
 out="$(verdict bad.nika)"
 rc_is "a refusal is exit 2" 2 $?

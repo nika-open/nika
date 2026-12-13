@@ -654,6 +654,8 @@ pub fn nika_cap::CertEffects::from(t: T) -> T
 #[non_exhaustive] pub struct nika_cap::FetchRedirects
 pub nika_cap::FetchRedirects::follow: bool
 pub nika_cap::FetchRedirects::max: core::option::Option<u8>
+impl nika_cap::FetchRedirects
+pub const fn nika_cap::FetchRedirects::new(follow: bool, max: core::option::Option<u8>) -> Self
 impl core::clone::Clone for nika_cap::FetchRedirects
 pub fn nika_cap::FetchRedirects::clone(&self) -> nika_cap::FetchRedirects
 impl core::cmp::Eq for nika_cap::FetchRedirects

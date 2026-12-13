@@ -702,6 +702,37 @@ mod e2e {
         );
     }
 
+    /// A POST answered `303 See Other` to its own URL is followed as a GET of that URL: a new
+    /// request, never a loop. A POST answered `307` to its own URL resends the POST: a loop.
+    #[tokio::test]
+    async fn a_redirect_that_changes_the_method_is_not_a_loop() {
+        let addr = serve(vec![
+            redirect("303 See Other", "/form"),
+            ok_response("done"),
+        ])
+        .await;
+        let mut post = HttpRequest::post(format!("http://{addr}/form"));
+        post.body = Some(bytes::Bytes::from_static(b"a=1"));
+        let resp = client(1 << 20)
+            .post(post)
+            .await
+            .expect("the 303 is followed as a GET");
+        assert_eq!(resp.body.as_ref(), b"done");
+        assert_eq!(resp.hops.len(), 2);
+
+        let addr = serve(vec![redirect("307 Temporary Redirect", "/form")]).await;
+        let mut post = HttpRequest::post(format!("http://{addr}/form"));
+        post.body = Some(bytes::Bytes::from_static(b"a=1"));
+        let err = client(1 << 20)
+            .post(post)
+            .await
+            .expect_err("the 307 resends the same POST");
+        assert!(
+            matches!(err, HttpError::RedirectLoop { first: 0, .. }),
+            "{err}"
+        );
+    }
+
     #[tokio::test]
     async fn the_request_sets_its_own_limit_and_the_long_chain_keeps_its_answers() {
         let addr = serve(vec![

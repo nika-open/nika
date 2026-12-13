@@ -381,6 +381,9 @@ impl ReqwestHttp {
                 asked.min(MAX_REDIRECTS_CEILING)
             });
         let mut hops: Vec<RedirectHop> = Vec::new();
+        // The method each hop was sent with: a redirect that demotes a POST to a GET of the
+        // same URL is a new request, never a loop.
+        let mut methods: Vec<reqwest::Method> = Vec::new();
         let mut method = to_reqwest_method(request.method)?;
         // Move the owned fields out (field moves are legal on a foreign
         // `#[non_exhaustive]` struct — full destructuring is not); the
@@ -413,6 +416,7 @@ impl ReqwestHttp {
                 .await
                 .map_err(|e| map_send_error(&e, reported_timeout, vetted.as_str()))?;
             hops.push(answer_of(vetted.as_str(), &response, sent.elapsed()));
+            methods.push(method.clone());
 
             let status = response.status();
             // Only the FOLLOWABLE 3xx codes drive the loop. 300 Multiple
@@ -424,13 +428,12 @@ impl ReqwestHttp {
                 let hop_state = (&mut method, &mut body, &mut headers);
                 let guards = (credential.as_ref(), &secrets);
                 let next = prepare_next_hop((&vetted, &response), hop_state, guards)?;
-                // A URL the chain already requested (the fragment is never sent): the
-                // chain loops, told apart from a long chain. Both are refused before
-                // any contact, after the boundary refusals above.
-                if let Some(first) = hops
-                    .iter()
-                    .position(|seen| same_request(&seen.url, next.as_str()))
-                {
+                // A request the chain already sent, the same method to the same URL (the
+                // fragment is never sent): the chain loops, told apart from a long chain.
+                // Both are refused before any contact, after the boundary refusals above.
+                if let Some(first) = (hops.iter().zip(&methods)).position(|(seen, sent)| {
+                    *sent == method && same_request(&seen.url, next.as_str())
+                }) {
                     return Err(HttpError::RedirectLoop { first, hops });
                 }
                 if hop == usize::from(max_redirects) {

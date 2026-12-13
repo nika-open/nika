@@ -1681,36 +1681,58 @@ mod tests {
     #[tokio::test]
     async fn a_boundary_refusal_carries_no_status_facts() {
         use nika_kernel::io::http::HttpError;
-        let refusals = [
-            (
-                HttpError::SsrfBlocked {
-                    url: "http://169.254.169.254/".to_owned(),
-                },
-                "NIKA-SEC-005",
-            ),
-            (
-                HttpError::HostNotAllowed {
-                    host: "elsewhere.test".to_owned(),
-                },
-                "NIKA-SEC-004",
-            ),
-        ];
-        for (err, code) in refusals {
-            let refused = dispatcher(
-                MockFs::new(),
-                MockHttp::new().enqueue_err(err),
-                MockClock::new(),
-            )
-            .execute(call(
-                "nika:fetch",
-                serde_json::json!({"url": "https://service.test/x",
-                        "response": {"accept": [200]}}),
-            ))
-            .await
-            .expect("dispatches");
-            let meta = refused.error_meta.expect("coded");
-            assert_eq!(meta.spec_code.as_deref(), Some(code));
-            assert_eq!(meta.details, None, "{code}");
+        let refusals = || {
+            [
+                (
+                    HttpError::SsrfBlocked {
+                        url: "http://169.254.169.254/".to_owned(),
+                    },
+                    "NIKA-SEC-005",
+                ),
+                (
+                    HttpError::HostNotAllowed {
+                        host: "elsewhere.test".to_owned(),
+                    },
+                    "NIKA-SEC-004",
+                ),
+                (
+                    HttpError::RedirectWouldCarrySecret {
+                        host: "elsewhere.test".to_owned(),
+                        carrier: "the URL",
+                    },
+                    "NIKA-SEC-004",
+                ),
+                (
+                    HttpError::ConnectionLeftOrigin {
+                        host: String::new(),
+                    },
+                    "NIKA-SEC-017",
+                ),
+            ]
+        };
+        // Opted in through `response:` and through `redirects:` (#2308): a
+        // boundary refusal still carries no fact, and never a hop.
+        for opt_in in [
+            serde_json::json!({"response": {"accept": [200]}}),
+            serde_json::json!({"redirects": {}}),
+        ] {
+            for (err, code) in refusals() {
+                let mut args = serde_json::json!({"url": "https://service.test/x"});
+                args.as_object_mut()
+                    .expect("args")
+                    .extend(opt_in.as_object().expect("opt-in").clone());
+                let refused = dispatcher(
+                    MockFs::new(),
+                    MockHttp::new().enqueue_err(err),
+                    MockClock::new(),
+                )
+                .execute(call("nika:fetch", args))
+                .await
+                .expect("dispatches");
+                let meta = refused.error_meta.expect("coded");
+                assert_eq!(meta.spec_code.as_deref(), Some(code));
+                assert_eq!(meta.details, None, "{code} under {opt_in}");
+            }
         }
     }
 

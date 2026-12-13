@@ -35,6 +35,11 @@ impl Policy {
         })
     }
 
+    /// Whether the output reports the chain's hops (`redirects:` named).
+    pub(super) fn reports_hops(&self) -> bool {
+        self.redirects.is_some()
+    }
+
     /// The request follows the call's `redirects:` (whether, and how many), when it names one.
     pub(super) fn steer(&self, request: &mut HttpRequest) {
         if let Some(redirects) = self.redirects {

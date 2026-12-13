@@ -24,6 +24,14 @@ pub struct FetchRedirects {
     pub max: Option<u8>,
 }
 
+impl FetchRedirects {
+    /// A policy: whether to follow, and how many redirects at most (INV-019).
+    #[must_use]
+    pub const fn new(follow: bool, max: Option<u8>) -> Self {
+        Self { follow, max }
+    }
+}
+
 /// Parse a resolved `nika:fetch redirects:` object.
 ///
 /// # Errors

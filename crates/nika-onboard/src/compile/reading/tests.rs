@@ -105,10 +105,45 @@ fn a_clarification_gives_words_only_when_it_is_a_string_that_is_not_blank() {
         clarified(&one("\"the whole request\"")).as_deref(),
         Some("the whole request")
     );
-    for literal in ["\"  \"", "42", "not json", "null"] {
+    for literal in [
+        "\"  \"",
+        "42",
+        "not json",
+        "null",
+        "\"write ${{ inputs.x }}\"",
+    ] {
         assert_eq!(clarified(&one(literal)), None, "{literal}");
     }
     assert_eq!(clarified(&std::collections::BTreeMap::new()), None);
+}
+
+/// A host keys a round by the words the core replaces the request with: on the same answers,
+/// the words `clarified` gives are exactly the words the core's door read (the digest its
+/// decision records), and an answer it gives none for is one the core read nothing from.
+#[test]
+fn a_clarification_gives_the_words_the_core_replaces_the_request_with() {
+    const FREE: &str = "Read ./a.md and do something clever with it, then write ./b.md";
+    const WORDS: &str = "Read ./c.md and do something odd with it, then write ./d.md";
+    let island = json!("Read ./a.md and write ${{ inputs.x }} to ./b.md").to_string();
+    let replacement = json!(WORDS).to_string();
+    for literal in [
+        replacement.as_str(),
+        island.as_str(),
+        "\"  \"",
+        "42",
+        "not json",
+        "null",
+    ] {
+        let answers =
+            std::collections::BTreeMap::from([(CLARIFICATION_KEY.to_owned(), literal.to_owned())]);
+        let out = compile(&CompileRequest::create(FREE).answer(CLARIFICATION_KEY, literal))
+            .expect("compiles");
+        let read = (out.provenance.decision.as_ref()).map(|d| d["intent_sha256"].clone());
+        let keyed = clarified(&answers).map(|words| json!(crate::compile::intent_sha256(&words)));
+        assert_eq!(read, keyed, "{literal}");
+    }
+    let answers = std::collections::BTreeMap::from([(CLARIFICATION_KEY.to_owned(), replacement)]);
+    assert_eq!(clarified(&answers).as_deref(), Some(WORDS));
 }
 
 /// C10 · D-H · the compiler's fidelity grammar in a human's words, beside the reading it

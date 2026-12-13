@@ -85,9 +85,11 @@ pub fn native_answered_paths(
     let Input::Create(original) = &request.input else {
         return None;
     };
-    let effective = match request.answers.get("intent.clarification") {
-        Some(raw) => serde_json::from_str::<String>(raw).ok()?,
-        None => original.clone(),
+    // The replacement law every door reads: an answer that replaces nothing binds no path.
+    let effective = match crate::clarification::stated(request, &mut crate::initial()) {
+        Ok(Some(replacement)) => replacement,
+        Ok(None) => original.clone(),
+        Err(crate::clarification::Malformed) => return None,
     };
     // A semantic record is read through the replay's own validated rebuild, never its stored
     // source; a legacy native record as it was.

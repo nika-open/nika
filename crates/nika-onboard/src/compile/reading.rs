@@ -125,15 +125,18 @@ impl Reading {
     }
 }
 
-/// The words an answered `intent.clarification` gives, which replace the request (the
-/// compiler's own law): its answer's text, when that is a string that is not blank.
+/// The words an answered `intent.clarification` gives, which replace the request: its answer's
+/// text, when the compiler's own answer law (`literal_answer`, which refuses an expression
+/// island) reads it as a string that is not blank. The core's door and the seats' door replace
+/// a request by exactly this answer, so a host keys a round by the words the compiler reads.
 #[must_use]
 pub fn clarified(answers: &std::collections::BTreeMap<String, String>) -> Option<String> {
-    answers
-        .get(CLARIFICATION_KEY)
-        .and_then(|literal| serde_json::from_str::<Value>(literal).ok())
-        .and_then(|value| value.as_str().map(str::to_owned))
-        .filter(|text| !text.trim().is_empty())
+    let raw = answers.get(CLARIFICATION_KEY)?;
+    let mut scratch = nika_compile::initial();
+    match nika_compile::literal_answer(Some(raw), CLARIFICATION_KEY, &mut scratch) {
+        Some(Value::String(text)) if !text.trim().is_empty() => Some(text),
+        _ => None,
+    }
 }
 
 /// The compiler's own reasons in an outcome (unknown · missed · refused),

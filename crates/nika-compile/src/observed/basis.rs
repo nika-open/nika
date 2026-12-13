@@ -130,20 +130,14 @@ fn assertions(request: &crate::CompileRequest) -> Vec<(String, String)> {
     supported
 }
 
-/// Fold the complete replacement as the cognition door does. The host discards the previous
-/// round's answers and continuation before capturing a replacement request; a retained plan
-/// still has to pass the compiler's own anchoring and stale-observation laws on replay.
+/// Fold the complete replacement by the one law every door reads it with
+/// ([`crate::clarification::replacement`]); `None` for an answer that replaces nothing. The host
+/// discards the previous round's answers and continuation before capturing a replacement
+/// request; a retained plan still has to pass the compiler's own anchoring and stale-observation
+/// laws on replay.
 fn effective_request(request: &crate::CompileRequest) -> Option<crate::CompileRequest> {
-    let mut effective = request.clone();
-    if matches!(request.input, crate::types::Input::Create(_))
-        && let Some(raw) = effective.answers.remove("intent.clarification")
-    {
-        let value =
-            crate::literal_answer(Some(&raw), "intent.clarification", &mut crate::initial())?;
-        let text = value.as_str().filter(|text| !text.trim().is_empty())?;
-        effective = effective.with_replaced_input(crate::lexicon::fold_apostrophes(text));
-    }
-    Some(effective)
+    let replaced = crate::clarification::replacement(request, &mut crate::initial()).ok()?;
+    Some(replaced.unwrap_or_else(|| request.clone()))
 }
 
 fn judge(decision: Option<&Value>, fresh: Option<&Value>, supported: &[(String, String)]) -> Basis {

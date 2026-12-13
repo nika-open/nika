@@ -728,6 +728,88 @@
           ]
         ]
       }
+    },
+    {
+      "name": "replacement_alone",
+      "doors": [
+        "core",
+        "serve"
+      ],
+      "native": {
+        "mode": "create",
+        "intent": "Read ./notes/brief.md, summarize it in three bullets, and write the summary to ./out/summary.md",
+        "answers": [
+          [
+            "model",
+            "\"mock/echo\""
+          ]
+        ]
+      },
+      "http_body": "{\"compile_version\":1,\"mode\":\"create\",\"intent\":\"Read ./notes/brief.md, summarize it in three bullets, and write the summary to ./out/summary.md\",\"answers\":{\"model\":\"mock/echo\"}}",
+      "expect": {
+        "status": "ready",
+        "candidate": "present",
+        "skeleton": null,
+        "question_keys": [],
+        "preview": "present"
+      }
+    },
+    {
+      "name": "replacement_request_without_a_seat",
+      "doors": [
+        "core",
+        "serve"
+      ],
+      "native": {
+        "mode": "create",
+        "intent": "Read ./a.md and do something clever with it, then write ./b.md",
+        "answers": [
+          [
+            "intent.clarification",
+            "\"Read ./notes/brief.md, summarize it in three bullets, and write the summary to ./out/summary.md\""
+          ],
+          [
+            "model",
+            "\"mock/echo\""
+          ]
+        ]
+      },
+      "http_body": "{\"compile_version\":1,\"mode\":\"create\",\"intent\":\"Read ./a.md and do something clever with it, then write ./b.md\",\"answers\":{\"intent.clarification\":\"Read ./notes/brief.md, summarize it in three bullets, and write the summary to ./out/summary.md\",\"model\":\"mock/echo\"}}",
+      "expect": {
+        "status": "ready",
+        "candidate": "present",
+        "skeleton": null,
+        "question_keys": [],
+        "preview": "present",
+        "same_candidate_as": "replacement_alone"
+      }
+    },
+    {
+      "name": "malformed_replacement_beside_a_skeleton",
+      "doors": [
+        "core",
+        "serve"
+      ],
+      "native": {
+        "mode": "create",
+        "intent": "hello",
+        "answers": [
+          [
+            "intent.clarification",
+            "42"
+          ]
+        ]
+      },
+      "http_body": "{\"compile_version\":1,\"mode\":\"create\",\"intent\":\"hello\",\"answers\":{\"intent.clarification\":42}}",
+      "expect": {
+        "status": "incomplete",
+        "candidate": "absent",
+        "skeleton": null,
+        "question_keys": [
+          "intent.clarification"
+        ],
+        "preview": "absent"
+      }
     }
   ]
 }

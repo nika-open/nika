@@ -349,19 +349,8 @@ pub fn run_case_at(
     // The case file: its inputs, its expectations, and its samples, each
     // sample judged against its task before any task runs.
     let case_path = case_file_path_of(file, case);
-    let mut case_file = match case_file::CaseFile::read(&case_path) {
-        Ok(case_file) => case_file,
-        Err(case_file::Unread::Environment(why)) => {
-            eprintln!("nika test: environment: {why}");
-            return exit::ENV;
-        }
-        Err(case_file::Unread::File(why)) => {
-            eprintln!("nika test: {why}");
-            return exit::FILE;
-        }
-    };
-    let samples = match admitted_samples(&case_path, case_file.samples_text().as_deref(), &wf) {
-        Ok(samples) => samples,
+    let (mut case_file, samples) = match read_case(&case_path, &wf) {
+        Ok(read) => read,
         Err(code) => return code,
     };
 
@@ -405,18 +394,52 @@ pub fn run_case_at(
     );
     // An `--update` that pinned the golden pins the inputs `--var` bound too.
     if update && verdict == exit::OK && !vars.is_empty() {
-        case_file.pin_inputs(pinned_inputs(&wf, vars));
-        if let Err(e) = std::fs::write(&case_path, case_file.text()) {
-            eprintln!("nika test: environment: cannot write {case_path}: {e}");
-            return exit::ENV;
-        }
-        println!(
-            "  inputs pinned · {} — `nika test {file}{}` is the whole command",
-            crate::verbs::linked_path(theme, &case_path),
-            case_suffix(&[], case)
-        );
+        return pin_case_inputs(&wf, (&mut case_file, &case_path), (file, vars, case), theme);
     }
     verdict
+}
+
+/// The case file at `path` and its samples, each judged against its task
+/// before any task runs: an unreadable file is the environment's, a
+/// malformed one or a refused sample the file's.
+fn read_case(
+    path: &str,
+    wf: &nika_schema::raw::RawWorkflow,
+) -> Result<(case_file::CaseFile, nika_runtime::SampleBook), u8> {
+    let case_file = match case_file::CaseFile::read(path) {
+        Ok(case_file) => case_file,
+        Err(case_file::Unread::Environment(why)) => {
+            eprintln!("nika test: environment: {why}");
+            return Err(exit::ENV);
+        }
+        Err(case_file::Unread::File(why)) => {
+            eprintln!("nika test: {why}");
+            return Err(exit::FILE);
+        }
+    };
+    let samples = admitted_samples(path, case_file.samples_text().as_deref(), wf)?;
+    Ok((case_file, samples))
+}
+
+/// Write the inputs `--var` bound into the case file, after an `--update`
+/// pinned its golden, and say that the case's name is now the whole command.
+fn pin_case_inputs(
+    wf: &nika_schema::raw::RawWorkflow,
+    (case_file, case_path): (&mut case_file::CaseFile, &str),
+    (file, vars, case): (&str, &[String], Option<&str>),
+    theme: Theme,
+) -> u8 {
+    case_file.pin_inputs(pinned_inputs(wf, vars));
+    if let Err(e) = std::fs::write(case_path, case_file.text()) {
+        eprintln!("nika test: environment: cannot write {case_path}: {e}");
+        return exit::ENV;
+    }
+    println!(
+        "  inputs pinned · {} — `nika test {file}{}` is the whole command",
+        crate::verbs::linked_path(theme, case_path),
+        case_suffix(&[], case)
+    );
+    exit::OK
 }
 
 /// The `--var` pairs a case runs with: its case file's inputs, then the

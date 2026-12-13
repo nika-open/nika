@@ -296,10 +296,12 @@ const ROWS: &[(&str, &str)] = &[
     ),
     (
         "glob-readme",
-        "`nika:glob` of a markdown pattern includes a README in the same \
-         directory — the next infer classifies the table of contents as a \
-         record. `exclude: \"**/README.md\"`. A paid-run hint: `is_clean` \
-         stays green, `paid_ready` does not",
+        "`nika:glob` of a markdown pattern whose last segment can match \
+         `README.md`, in a file with an `infer:` or `agent:` task or a child \
+         workflow call, includes a \
+         README in the same directory — the infer classifies the table of \
+         contents as a record. `exclude: \"**/README.md\"`. A paid-run hint: \
+         `is_clean` stays green, `paid_ready` does not",
     ),
     (
         "jq-as-map",

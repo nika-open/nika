@@ -68,6 +68,18 @@ pub fn model_interface(model: &str) -> crate::types::ModelInterface {
     }
 }
 
+/// Whether `model` names the rehearsal backend: its provider (the text before the first `/`, or
+/// the whole id when it has none) resolves to the catalog's `mock` row, in any letter case, as
+/// the run judges it. `mock`, `mock/echo` and `Mock/Echo` are the mock; `mockery/x` is not.
+#[cfg(feature = "providers")]
+#[must_use]
+pub fn is_mock_model(model: &str) -> bool {
+    let provider = model
+        .split_once('/')
+        .map_or(model, |(provider, _)| provider);
+    find_provider(provider).is_some_and(|row| row.id == "mock")
+}
+
 /// Resolve a name that might be an MCP server alias or a package path.
 ///
 /// If the name is a known MCP server id/alias, returns the npm package
@@ -162,6 +174,17 @@ mod tests {
     fn grok_alias_resolves_to_xai() {
         assert_eq!(find_provider("grok").map(|p| p.id), Some("xai"));
         assert_eq!(find_provider("xai").map(|p| p.id), Some("xai"));
+    }
+
+    /// The mock is the mock under any letter case, and only the mock.
+    #[test]
+    fn the_mock_is_the_mock_under_any_case() {
+        for model in ["mock", "mock/echo", "Mock/echo", "MOCK/Echo"] {
+            assert!(is_mock_model(model), "{model}");
+        }
+        for model in ["mockery/x", "openai/mock", "", "/mock", "ollama/llama3.2"] {
+            assert!(!is_mock_model(model), "{model}");
+        }
     }
 
     #[test]

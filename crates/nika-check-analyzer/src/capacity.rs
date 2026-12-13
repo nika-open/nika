@@ -115,7 +115,7 @@ fn known_seat(
         seat.value.clone()
     };
     let (provider, name) = judged.split_once('/')?;
-    if provider == "mock" || !catalog_knows(provider, name, &judged) {
+    if nika_catalog::is_mock_model(&judged) || !catalog_knows(provider, name, &judged) {
         return None;
     }
     // The limits live on the provider ROW (required there); a capability
@@ -215,6 +215,11 @@ mod tests {
             "nika: t\nmodel: mock/echo\ntasks:\n  a:\n    infer: { prompt: hi, max_tokens: 999999 }\n",
         );
         assert!(capacity_findings(&mock).is_empty());
+        // The mock under any letter case, as the run reads it.
+        let cased = parse(
+            "nika: t\nmodel: Mock/echo\ntasks:\n  a:\n    infer: { prompt: hi, max_tokens: 999999 }\n",
+        );
+        assert!(capacity_findings(&cased).is_empty());
         let unknown = parse(
             "nika: t\nmodel: openai/never-a-model-9\ntasks:\n  a:\n    infer: { prompt: hi, max_tokens: 999999 }\n",
         );

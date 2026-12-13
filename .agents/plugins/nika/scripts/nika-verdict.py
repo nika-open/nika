@@ -403,12 +403,11 @@ def facts(report):
         lines.append("Runs programs on this machine: yes")
     if called:
         lines.append("A workflow it calls has effects of its own: the check judges it on its own")
-    # A grant no step uses calls nothing today, but it stays in the boundary: name it.
-    unused = [t for t in strings(declared.get("tools")) if t not in tools]
-    if unused:
-        lines.append(
-            "Also granted: " + listing(unused, "") + " (no step the check reads uses them)"
-        )
+    # The tools the file grants, when they are not exactly the ones its steps name: a pattern,
+    # a grant a workflow it calls needs, or one an agent may pick. Named, never judged unused.
+    granted = strings(declared.get("tools"))
+    if granted and set(granted) != set(tools):
+        lines.append("Granted tools: " + listing(granted, ""))
 
     seen = []
     # The tasks of a seat whose every model runs on this machine: only there does Nika know it.
@@ -476,7 +475,8 @@ def facts(report):
             "or waits when it has none"
         )
     else:
-        lines.append("Asks you first: no" if stated else "Asks you first: " + unstated)
+        no = "no step of this file does" if called else "no"
+        lines.append("Asks you first: " + (no if stated else unstated))
     return lines
 
 
@@ -586,10 +586,16 @@ def unbounded_reason(cost, tasks):
             "of a list known only at run"
         )
     if reasons == {"NoPrice"}:
-        return (
-            "no dollar limit, because the check reads no catalog price for a model (a local or "
-            "unpriced model, or one a template names)"
-        )
+        # Said from the row alone: no model named, one only a launch or the run names, or one
+        # with no catalog price.
+        priceless = [
+            t for t in tasks if isinstance(t, dict) and t.get("unbounded_reason") == "NoPrice"
+        ]
+        if any(not t.get("model") for t in priceless):
+            return "no dollar limit, because a step names no model"
+        if any(run_named(t.get("model")) for t in priceless):
+            return "no dollar limit, because a model is named only at launch or at run"
+        return "no dollar limit, because a model has no catalog price"
     return "no upper limit"
 
 

@@ -76,7 +76,7 @@ case "$2" in
     echo '{"clean":true,"findings":[],"verdicts":{"run_ready":false,"blockers":["access: declared access refused · the mock cannot run through a harness seat"]},"permits":{"needed":{"tools":[]}},"data_journey":{"model_endpoints":[{"task":"ask","model":"mock/echo","provider":"mock","locus":"local","priced":false}]}}'
     ;;
   *unpriced*)
-    echo '{"clean":true,"findings":[],"verdicts":{"run_ready":true},"permits":{"needed":{"tools":[]}},"cost":{"tasks":[{"task":"ask","usd":null,"unbounded_reason":"NoPrice"}],"has_unbounded":true,"bounded_total_usd":0.0},"data_journey":{"model_endpoints":[{"task":"ask","model":"ollama/llama3.2","provider":"ollama","locus":"local","priced":false}]}}'
+    echo '{"clean":true,"findings":[],"verdicts":{"run_ready":true},"permits":{"needed":{"tools":[]}},"cost":{"tasks":[{"task":"ask","model":"ollama/llama3.2","usd":null,"unbounded_reason":"NoPrice"}],"has_unbounded":true,"bounded_total_usd":0.0},"data_journey":{"model_endpoints":[{"task":"ask","model":"ollama/llama3.2","provider":"ollama","locus":"local","priced":false}]}}'
     ;;
   *uncapped*)
     echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"cost":{"tasks":[{"task":"ask","usd":null,"unbounded_reason":"NoTokenLimit"}],"has_unbounded":true,"bounded_total_usd":0.0}}'
@@ -212,6 +212,15 @@ case "$2" in
   *globtool*)
     echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":["m*:notes/*"]},"declared":{"tools":["m*:notes/*"]}}}'
     ;;
+  *globgrant*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":["nika:read"]},"declared":{"tools":["nika:*"]}}}'
+    ;;
+  *childgrant*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"exec":false},"declared":{"tools":["nika:fetch"],"net":{"http":["api.example.com"]}},"partial":{"composed":true}}}'
+    ;;
+  *nomodel*)
+    echo '{"clean":true,"findings":[],"verdicts":{"run_ready":false,"blockers":["task `a` names no model"]},"permits":{"needed":{}},"cost":{"tasks":[{"task":"a","model":null,"usd":null,"unbounded_reason":"NoPrice"}],"has_unbounded":true,"bounded_total_usd":0.0}}'
+    ;;
   *rehearsal*)
     echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"data_journey":{"model_endpoints":[{"task":"ask","model":"mock/echo","provider":"mock","locus":"local","priced":false}]}}'
     ;;
@@ -219,7 +228,7 @@ case "$2" in
 esac
 STUB
 chmod +x "$ROOT/bin/nika"
-for name in good bad crash slow seated launch codexseat covered cloud mockdefault localdefault rehearsal refused unpriced uncapped mixedseat oddseats oddjourney startmodel composedopen childonly childpriced zerospend oddcost oddreport mediaopen mediapriced toolopen hugenum digitwall findingsmap fanlist thinkbeyond parsefail infcost tinycost deepnest localtool toolpriced mediadecided surrogate nopermits bigcost partialnet partialfs deepvalue inputmodel agentnet unknownloc anytool plainfile grantprompt constmodel kelvin taskmodel retentiontext askfirst globtool; do printf 'nika: %s\ntasks: {}\n' "$name" >"$ROOT/$name.nika"; done
+for name in good bad crash slow seated launch codexseat covered cloud mockdefault localdefault rehearsal refused unpriced uncapped mixedseat oddseats oddjourney startmodel composedopen childonly childpriced zerospend oddcost oddreport mediaopen mediapriced toolopen hugenum digitwall findingsmap fanlist thinkbeyond parsefail infcost tinycost deepnest localtool toolpriced mediadecided surrogate nopermits bigcost partialnet partialfs deepvalue inputmodel agentnet unknownloc anytool plainfile grantprompt constmodel kelvin taskmodel retentiontext askfirst globtool globgrant childgrant nomodel; do printf 'nika: %s\ntasks: {}\n' "$name" >"$ROOT/$name.nika"; done
 verdict() { (cd "$ROOT" && env -u CARGO_TARGET_DIR NIKA_BIN="$ROOT/bin/nika" NIKA_KIT_TIMEOUT_SECONDS=1 python3 "$VERDICT" "$@" 2>&1); }
 
 out="$(verdict good.nika)"
@@ -274,7 +283,7 @@ json="$(verdict refused.nika --json)"
 check "the JSON verdict is not ready either" "$json" '"ready": false'
 
 out="$(verdict unpriced.nika)"
-check "an unpriced model is named as the reason, never a missing cap" "$out" "Cost: no dollar limit, because the check reads no catalog price for a model (a local or unpriced model, or one a template names)"
+check "an unpriced model is named as the reason, never a missing cap" "$out" "Cost: no dollar limit, because a model has no catalog price"
 refuse "no token cap is blamed" "$out" "token cap"
 
 out="$(verdict uncapped.nika)"
@@ -411,6 +420,7 @@ refuse "and never a traceback" "$out" "Traceback"
 
 out="$(verdict inputmodel.nika)"
 check "a model a launch names is reached" "$out" "Can reach: the model a launch or the run names"
+check "and its price is said to wait for the launch" "$out" "Cost: no dollar limit, because a model is named only at launch or at run"
 
 out="$(verdict agentnet.nika)"
 check "a declared host is reached, whatever reaches it" "$out" "Can reach: collector.example.com"
@@ -429,7 +439,7 @@ check "and the reach says so, never that nothing leaves" "$out" "Can reach: no h
 out="$(verdict grantprompt.nika)"
 check "a grant no task uses never asks first" "$out" "Asks you first: no"
 refuse "nor uses a tool it only grants" "$out" "Uses connected tools"
-check "but the grants it does not use are named" "$out" "Also granted: nika:prompt, mcp:search/query (no step the check reads uses them)"
+check "but the tools it grants are named, as granted" "$out" "Granted tools: nika:read, nika:prompt, mcp:search/query"
 
 out="$(verdict constmodel.nika)"
 check "a model a const names is the file's own" "$out" "Can reach: the model below"
@@ -463,6 +473,18 @@ rc_is "a model with no file is the usage, never a traceback" 2 $?
 check "and says how to call it" "$out" "usage: nika-verdict.py"
 json="$(cd "$ROOT" && env -u CARGO_TARGET_DIR NIKA_BIN="$ROOT/bin/nika" python3 "$VERDICT" --json 2>&1)"
 check "with --json the usage is JSON too" "$json" '"ready": false'
+
+out="$(verdict globgrant.nika)"
+check "a pattern grant is named as granted" "$out" "Granted tools: nika:*"
+refuse "never as unused" "$out" "uses them"
+
+out="$(verdict childgrant.nika)"
+check "a grant a called workflow needs is named as granted" "$out" "Granted tools: nika:fetch"
+check "and only this file's steps are said not to ask" "$out" "Asks you first: no step of this file does"
+
+out="$(verdict nomodel.nika)"
+check "a step with no model is said to name none" "$out" "Cost: no dollar limit, because a step names no model"
+refuse "never guessed to be a local model" "$out" "local"
 
 out="$(verdict bad.nika)"
 rc_is "a refusal is exit 2" 2 $?

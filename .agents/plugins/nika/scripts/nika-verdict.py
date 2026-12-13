@@ -213,13 +213,17 @@ def verdict(report):
     seen = []
     for endpoint in journey.get("model_endpoints", []):
         seat = endpoint.get("seat")
-        if endpoint.get("provider") == "mock":
-            where = "a stand-in that repeats the prompt, for rehearsals"
-        elif isinstance(seat, dict):
+        if isinstance(seat, dict):
             # A seated call goes through the seat, under its terms: never the API's.
             where = "through " + seat_name(seat)
-            if endpoint.get("locus") == "local":
+            if str(endpoint.get("provider", "")).lower() == "mock":
+                # The run never seats the mock: a seated one is a default, and the model a
+                # launch names may be any model.
+                where = "a default: the model a launch names goes " + where
+            elif endpoint.get("locus") == "local":
                 where = "on this machine, " + where
+        elif str(endpoint.get("provider", "")).lower() == "mock":
+            where = "a stand-in that repeats the prompt, for rehearsals"
         elif endpoint.get("locus") == "local":
             where = "on this machine"
         else:

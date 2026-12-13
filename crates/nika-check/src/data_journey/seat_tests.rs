@@ -210,15 +210,30 @@ fn a_secret_reaches_the_seat_whatever_its_model_runs_on() {
 /// seat's.
 #[test]
 fn a_mock_model_never_goes_through_a_seat() {
-    let unseated = journey_of(
-        "nika: seat\nmodel: mock/echo\npermits: {}\ntasks:\n  ask:\n    agent:\n      \
-         prompt: \"audit the parser\"\n",
-    );
-    for access in ["    via: codex\n    protocol: acp\n", "    protocol: acp\n"] {
-        let j = journey_of(&seated_by(access, "model: mock/echo\n"));
-        assert_eq!(j.model_endpoints, unseated.model_endpoints, "{access}");
-        assert_eq!(wire(&j.model_endpoints[0]).get("seat"), None, "{access}");
-        assert!(j.seats.is_empty(), "{access}: {:?}", j.seats);
+    // Named literally, in any letter case, or through a bare `const.` reference.
+    for model_line in [
+        "model: mock/echo\n",
+        "model: MOCK/Echo\n",
+        "const:\n  m: mock/echo\nmodel: \"${{ const.m }}\"\n",
+    ] {
+        let unseated = journey_of(&format!(
+            "nika: seat\n{model_line}permits: {{}}\ntasks:\n  ask:\n    agent:\n      \
+             prompt: \"audit the parser\"\n"
+        ));
+        assert_eq!(unseated.model_endpoints.len(), 1, "{model_line}");
+        for access in ["    via: codex\n    protocol: acp\n", "    protocol: acp\n"] {
+            let j = journey_of(&seated_by(access, model_line));
+            assert_eq!(
+                j.model_endpoints, unseated.model_endpoints,
+                "{model_line}{access}"
+            );
+            assert_eq!(
+                wire(&j.model_endpoints[0]).get("seat"),
+                None,
+                "{model_line}{access}"
+            );
+            assert!(j.seats.is_empty(), "{model_line}{access}: {:?}", j.seats);
+        }
     }
     let j = journey_of(concat!(
         "nika: secret\nmodel: mock/echo\npermits: {}\n",
@@ -234,6 +249,22 @@ fn a_mock_model_never_goes_through_a_seat() {
         "a secret in a mock prompt flows to no seat"
     );
     assert_eq!(j.classification, DataClassification::Sensitive);
+}
+
+/// A model the journey cannot resolve, such as a template it does not read, stays on the seat as
+/// one that names no model: the journey never drops a seat on a guess, even where the run would
+/// render a mock and refuse it.
+#[test]
+fn a_model_the_check_cannot_resolve_stays_on_the_seat() {
+    let j = journey_of(&seated(
+        "codex",
+        "const:\n  n: echo\nmodel: \"mock/${{ const.n }}\"\n",
+    ));
+    assert!(j.model_endpoints.is_empty(), "{:?}", j.model_endpoints);
+    assert_eq!(
+        wire(&j.seats),
+        json!([{"seat": {"id": "codex"}, "tasks": ["ask"], "terms_unknown_for": ["ask"]}])
+    );
 }
 
 /// A model an input names may be any model at launch, whatever its default: a `mock/echo`

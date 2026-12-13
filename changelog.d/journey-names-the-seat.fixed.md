@@ -11,11 +11,12 @@
   before a run's first prompt. A secret in a seated prompt flows to the
   seat, whatever its model, and a seat whose every task names a local
   model says that model runs on this machine. A `mock` model the file
-  fixes is never seated, since the run refuses a seat for it: its task is
-  not the seat's, and its endpoint reads as it does with no seat. A model
-  an input names stays seated whatever its default, its terms unknown and
-  never a local model. `check --json` gains `data_journey.seats` and a
-  `seat` (`{"id": …}`, its id null for a seat chosen at launch) on each
-  seated model endpoint, both absent when no seat is declared.
-  `nika_types::access::HarnessRuntime` gains `free_model_terms`, a new
-  `SeatModelTerms`.
+  names literally, or through a bare `${{ const.* }}` reference, is never
+  seated, since the run refuses a seat for it: its task is not the seat's,
+  and its endpoint reads as it does with no seat. A model an input names
+  stays seated whatever its default, its terms unknown and never a local
+  model, and so does a model the check cannot resolve. `check --json`
+  gains `data_journey.seats` and a `seat` (`{"id": …}`, its id null for a
+  seat chosen at launch) on each seated model endpoint, both absent when
+  no seat is declared. `nika_types::access::HarnessRuntime` gains
+  `free_model_terms`, a new `SeatModelTerms`.

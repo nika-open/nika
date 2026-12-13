@@ -10,10 +10,12 @@
 //! a dated source states it for the model a task names ([`nika_types::access::SeatModelTerms`]);
 //! everywhere else it stays unknown. A seat only a launch pins (`--access`) on a file that
 //! declares no access is not in the file, and this static journey does not name it. A `mock`
-//! model the file fixes never goes through a seat: the run refuses a seat for the rehearsal
-//! backend, so its task is not the seat's and its endpoint reads as it does with no seat. A model
-//! an input names may be any model at launch, whatever its default: its task stays on the seat as
-//! one that names no model, its terms unknown.
+//! model the file names literally, or through a bare `${{ const.* }}` reference, never goes
+//! through a seat: the run refuses a seat for the rehearsal backend, so its task is not the seat's
+//! and its endpoint reads as it does with no seat. A model an input names may be any model at
+//! launch, whatever its default: its task stays on the seat as one that names no model, its terms
+//! unknown. A model the journey cannot resolve (a template it does not read) stays on the seat:
+//! the journey never drops a seat on a guess.
 
 use nika_schema::raw::{RawAction, RawWorkflow};
 use nika_types::access::{AccessProtocol, HarnessRuntime};
@@ -101,7 +103,8 @@ impl Seated {
 
     /// Note the task `id`, whose action is `action` and whose model endpoint is `endpoint`, on the
     /// declared seat when there is one and the task calls a model (`infer:` or `agent:`) other
-    /// than the rehearsal backend the file fixes. A model a launch names counts as no model named:
+    /// than the rehearsal backend the file names literally or through a bare `const.` reference.
+    /// A model a launch names counts as no model named:
     /// whatever its default, its terms read unknown and it is not a local model.
     /// Returns where that task's prompt goes: the seat ([`SeatRef::label`]), whatever other model
     /// it names, since the seat receives the prompt whether the model runs on this machine or not.

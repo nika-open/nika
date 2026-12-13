@@ -183,30 +183,37 @@ fn readme(dir: &str, r: &Recipe) -> String {
 /// server. `nika compile hello` emits the same seat (#1644).
 pub(crate) const REHEARSAL_SEAT: &str = "mock/echo";
 
-/// Whether the workflow at `path` names [`REHEARSAL_SEAT`] as its own
-/// envelope `model:`, a literal. `--model mock/echo` replaces that seat
-/// only, so on such a file it changes nothing. A file that cannot be read
-/// or parsed, names another seat, or templates its seat does not qualify:
-/// the override still changes what it runs on.
-pub(crate) fn own_seat_is_the_rehearsal(path: &Path) -> bool {
-    std::fs::read_to_string(path).is_ok_and(|source| {
-        nika_schema::parse(
-            &source,
-            nika_schema::FileId::new(0),
-            nika_schema::ParseMode::Lenient,
-        )
-        .is_ok_and(|wf| wf.model.is_some_and(|m| m.value == REHEARSAL_SEAT))
-    })
+/// Whether the workflow at `path` inside `root` names [`REHEARSAL_SEAT`]
+/// as its own envelope `model:`, a literal. `--model mock/echo` replaces
+/// that seat only, so on such a file it changes nothing. The file is read
+/// as every read of the project is ([`crate::confine::read_text`]): bounded,
+/// never waiting, never through a link at its name. A file that cannot be
+/// read that way or parsed, names another seat, or templates its seat does
+/// not qualify: the override still changes what it runs on.
+pub(crate) fn own_seat_is_the_rehearsal(root: &Path, path: &Path) -> bool {
+    crate::confine::read_text(root, path, crate::confine::READ_CAP)
+        .ok()
+        .flatten()
+        .is_some_and(|source| {
+            nika_schema::parse(
+                &source,
+                nika_schema::FileId::new(0),
+                nika_schema::ParseMode::Lenient,
+            )
+            .is_ok_and(|wf| wf.model.is_some_and(|m| m.value == REHEARSAL_SEAT))
+        })
 }
 
 /// The index's run command for the workflow laid at `rel` under `dir`, by
 /// the rule of the init hand-off: bare when the file's own seat is
 /// [`REHEARSAL_SEAT`] (see [`own_seat_is_the_rehearsal`]), with the
-/// override otherwise.
+/// override otherwise. The index stays in the project, so its comment
+/// says what the file was laid on, not what it holds later.
 fn index_run(dir: &str, rel: &str) -> String {
-    if own_seat_is_the_rehearsal(&Path::new(dir).join(rel)) {
+    let root = Path::new(dir);
+    if own_seat_is_the_rehearsal(root, &root.join(rel)) {
         format!(
-            "nika run {rel}   # its own seat is {REHEARSAL_SEAT}; task model pins, tools and effects remain real"
+            "nika run {rel}   # laid on {REHEARSAL_SEAT}, runs its own model: line; task model pins, tools and effects remain real"
         )
     } else {
         format!(

@@ -215,7 +215,7 @@ pub fn scripted_run(
         |first| {
             let run = run_line(
                 &first,
-                recipes::own_seat_is_the_rehearsal(&Path::new(dir).join(&first)),
+                recipes::own_seat_is_the_rehearsal(Path::new(dir), &Path::new(dir).join(&first)),
             );
             if has_drafts {
                 format!(

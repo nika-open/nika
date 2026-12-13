@@ -151,7 +151,7 @@ fn a_plain_init_founds_the_hello_lesson_on_the_offline_rehearsal() {
     assert_eq!(
         runs,
         [
-            "nika run workflows/01-hello.nika   # its own seat is mock/echo; task model pins, tools and effects remain real"
+            "nika run workflows/01-hello.nika   # laid on mock/echo, runs its own model: line; task model pins, tools and effects remain real"
         ],
         "{index}"
     );
@@ -254,9 +254,14 @@ fn only_a_literal_rehearsal_seat_drops_the_override() {
     }
     let verdicts: Vec<(&str, bool)> = files
         .iter()
-        .map(|&(name, _)| (name, recipes::own_seat_is_the_rehearsal(&tmp.join(name))))
+        .map(|&(name, _)| {
+            (
+                name,
+                recipes::own_seat_is_the_rehearsal(&tmp, &tmp.join(name)),
+            )
+        })
         .collect();
-    let absent = recipes::own_seat_is_the_rehearsal(&tmp.join("absent.nika"));
+    let absent = recipes::own_seat_is_the_rehearsal(&tmp, &tmp.join("absent.nika"));
     std::fs::remove_dir_all(&tmp).ok();
     assert_eq!(
         verdicts,
@@ -268,6 +273,69 @@ fn only_a_literal_rehearsal_seat_drops_the_override() {
         ]
     );
     assert!(!absent, "a file that is not there keeps the override");
+}
+
+/// A FIFO at `path`, made by the system's `mkfifo`.
+#[cfg(unix)]
+#[expect(
+    clippy::disallowed_types,
+    reason = "Create a FIFO fixture to verify the seat read never waits on one"
+)]
+fn fifo(path: &Path) {
+    let made = std::process::Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success(), "mkfifo {}", path.display());
+}
+
+/// The seat is read as every read of the project is. A FIFO at the name is
+/// refused at once, never waited on, and a link at the name that leads out
+/// of the project is not followed, even to a file on the rehearsal seat:
+/// both keep the override. The same file inside the project drops it.
+#[cfg(unix)]
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "A plain thread bounds the wait: a read that blocks on the FIFO fails the test instead of hanging it"
+)]
+fn the_seat_is_read_only_from_a_file_the_project_holds() {
+    let lesson = nika_pack::example(DEFAULT_EXAMPLE).expect("the pack lesson");
+    let pack_seat = lesson
+        .lines()
+        .find(|l| l.starts_with("model: "))
+        .expect("the lesson's model line");
+    let literal = lesson.replacen(pack_seat, "model: mock/echo", 1);
+
+    let tmp = std::env::temp_dir().join(format!("nika-seat-confined-{}", std::process::id()));
+    std::fs::remove_dir_all(&tmp).ok();
+    let (project, outside) = (tmp.join("project"), tmp.join("outside"));
+    std::fs::create_dir_all(project.join("workflows")).expect("mkdir the project");
+    std::fs::create_dir_all(&outside).expect("mkdir outside");
+    std::fs::write(outside.join("seat.nika"), &literal).expect("write outside");
+    std::fs::write(project.join("workflows/plain.nika"), &literal).expect("write inside");
+    std::os::unix::fs::symlink(
+        outside.join("seat.nika"),
+        project.join("workflows/linked.nika"),
+    )
+    .expect("link out");
+    fifo(&project.join("workflows/pipe.nika"));
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let root = project.clone();
+    std::thread::spawn(move || {
+        let verdicts = ["plain.nika", "linked.nika", "pipe.nika"].map(|name| {
+            recipes::own_seat_is_the_rehearsal(&root, &root.join("workflows").join(name))
+        });
+        tx.send(verdicts).ok();
+    });
+    let verdicts = rx.recv_timeout(std::time::Duration::from_secs(20));
+    std::fs::remove_dir_all(&tmp).ok();
+    assert_eq!(
+        verdicts.expect("the seat read never waits on a FIFO"),
+        [true, false, false],
+        "plain, linked out, FIFO"
+    );
 }
 
 /// Every `workflows/README.md` index runs each file as the hand-off would:
@@ -304,7 +372,7 @@ fn every_index_runs_each_file_as_the_hand_off_would() {
     }
     let bare = |rel: &str| {
         format!(
-            "nika run {rel}   # its own seat is mock/echo; task model pins, tools and effects remain real"
+            "nika run {rel}   # laid on mock/echo, runs its own model: line; task model pins, tools and effects remain real"
         )
     };
     let overridden = |rel: &str| {

@@ -13,9 +13,10 @@ nika check my-first.nika
 ```
 
 Init stamps the lesson on `mock/echo`, the offline rehearsal, so its first run
-needs no key and no local server. `nika init --example 01-hello` keeps the
-lesson's own local model instead, so the bare run above needs that model;
-rehearse that file with `nika run workflows/01-hello.nika --model mock/echo`.
+needs no key and no local server. `nika init --example 01-hello`, like an
+example picked in the interactive `nika init`, keeps the lesson's own local
+model instead, so the bare run above needs that model; rehearse that file
+with `nika run workflows/01-hello.nika --model mock/echo`.
 Compile hello always emits `mock/echo`, even when keys exist.
 `nika compile chain --json` shows its required questions; answer them with
 `--answer KEY=JSON_LITERAL` and name `chain.nika` explicitly to write. Provide

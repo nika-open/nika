@@ -131,7 +131,7 @@ pub(crate) fn scaffold(
             .join("workflows/README.md")
             .to_string_lossy()
             .into_owned();
-        let status = lay(dir, &dest, force, || readme(r));
+        let status = lay(dir, &dest, force, || readme(dir, r));
         out.push((dest, status));
     }
     out
@@ -153,8 +153,9 @@ fn lay(dir: &str, dest: &str, force: bool, body: impl FnOnce() -> String) -> Sca
 }
 
 /// The curriculum index — GENERATED from the recipe table + each
-/// template's own `# TEMPLATE ·` header (one source, marked generated).
-fn readme(r: &Recipe) -> String {
+/// template's own `# TEMPLATE ·` header (one source, marked generated),
+/// with the run command each file laid under `dir` takes.
+fn readme(dir: &str, r: &Recipe) -> String {
     let mut s = format!(
         "# workflows — the `{}` set\n\n> Scaffolded by `nika init` (generated — regenerate by re-running\n> `nika init --recipe {}` with `--force`). {}\n\nRead them in order — each file teaches one pattern; the `# SLOT:`\nlines are yours to fill.\n\n",
         r.name, r.name, r.tagline,
@@ -164,16 +165,54 @@ fn readme(r: &Recipe) -> String {
             .map(|b| crate::bootstrap::tagline(tpl, b))
             .unwrap_or_default();
         let file = rel.strip_prefix("workflows/").unwrap_or(rel);
+        let run = index_run(dir, rel);
         let _ = std::fmt::Write::write_fmt(
             &mut s,
             format_args!(
-                "## {} · {file}\n\n{tag}\n\n```sh\nnika check {rel}\nnika run {rel} --model mock/echo   # simulated envelope inference; tools and effects remain real\n```\n\n",
+                "## {} · {file}\n\n{tag}\n\n```sh\nnika check {rel}\n{run}\n```\n\n",
                 i + 1,
             ),
         );
     }
     s.push_str("Every finding teaches: `nika explain NIKA-XXXX`. The full contract\nlives in `AGENTS.md` at the repo root.\n");
     s
+}
+
+/// The seat a plain `nika init` stamps on the lesson it founds around: the
+/// offline rehearsal, which answers on any machine with no key and no
+/// server. `nika compile hello` emits the same seat (#1644).
+pub(crate) const REHEARSAL_SEAT: &str = "mock/echo";
+
+/// Whether the workflow at `path` names [`REHEARSAL_SEAT`] as its own
+/// envelope `model:`, a literal. `--model mock/echo` replaces that seat
+/// only, so on such a file it changes nothing. A file that cannot be read
+/// or parsed, names another seat, or templates its seat does not qualify:
+/// the override still changes what it runs on.
+pub(crate) fn own_seat_is_the_rehearsal(path: &Path) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|source| {
+        nika_schema::parse(
+            &source,
+            nika_schema::FileId::new(0),
+            nika_schema::ParseMode::Lenient,
+        )
+        .is_ok_and(|wf| wf.model.is_some_and(|m| m.value == REHEARSAL_SEAT))
+    })
+}
+
+/// The index's run command for the workflow laid at `rel` under `dir`, by
+/// the rule of the init hand-off: bare when the file's own seat is
+/// [`REHEARSAL_SEAT`] (see [`own_seat_is_the_rehearsal`]), with the
+/// override otherwise.
+fn index_run(dir: &str, rel: &str) -> String {
+    if own_seat_is_the_rehearsal(&Path::new(dir).join(rel)) {
+        format!(
+            "nika run {rel}   # its own seat is {REHEARSAL_SEAT}; task model pins, tools and effects remain real"
+        )
+    } else {
+        format!(
+            "nika run {rel} --model {REHEARSAL_SEAT}   # simulated envelope inference; tools and effects remain real"
+        )
+    }
 }
 
 /// Materialize ONE embedded example under `dir` — VERBATIM (a lesson,
@@ -183,6 +222,139 @@ pub(crate) fn scaffold_example(
     dir: &str,
     slug: &str,
     force: bool,
+) -> Vec<(String, ScaffoldStatus)> {
+    scaffold_lesson(dir, slug, force, Lesson::Verbatim)
+}
+
+/// The founding lesson of a plain `nika init` (no `--example`, no
+/// `--recipe`), stamped on [`REHEARSAL_SEAT`] so its first run answers on
+/// this machine. `--example` keeps a lesson verbatim, its own seat included.
+pub(crate) fn scaffold_founding(
+    dir: &str,
+    slug: &str,
+    force: bool,
+) -> Vec<(String, ScaffoldStatus)> {
+    scaffold_lesson(dir, slug, force, Lesson::Rehearsal)
+}
+
+/// How an embedded lesson lands under `workflows/`.
+#[derive(Clone, Copy)]
+enum Lesson {
+    /// `--example <slug>`: the pack's file, byte for byte.
+    Verbatim,
+    /// A plain `nika init`: the lesson on [`REHEARSAL_SEAT`].
+    Rehearsal,
+}
+
+impl Lesson {
+    /// The file laid at `rel` (project-relative) from the pack's `pack`.
+    fn body(self, pack: &str, rel: &str) -> String {
+        match self {
+            Self::Verbatim => pack.to_owned(),
+            Self::Rehearsal => rehearsal(pack, rel),
+        }
+    }
+
+    /// The scripted command that lays this same file again.
+    fn again(self, clean: &str) -> String {
+        match self {
+            Self::Verbatim => format!("nika init --example {clean}"),
+            Self::Rehearsal => "nika init --yes".to_owned(),
+        }
+    }
+}
+
+/// The lesson lines that describe its seat, each by its opening words, and
+/// the line that replaces each on [`REHEARSAL_SEAT`]. The answer line is
+/// written out, not computed: it is what the mock returns for the prompt the
+/// pack lesson ships (`mock(<model>) · <last user message>`), as
+/// `--output json` prints it, and an end-to-end test of `nika init` runs
+/// that command and compares.
+const REHEARSAL_SAYS: [(&str, &str); 3] = [
+    (
+        "#   - `model:` ·",
+        "#   - `model:` · the offline rehearsal · no API key, nothing leaves the machine",
+    ),
+    (
+        "      # A short greeting on the ",
+        "      # A short greeting on the offline rehearsal seat does not need a",
+    ),
+    (
+        "#   → ",
+        r#"#   → {"greeting":"mock(echo) · Say hello in French, in one short sentence."}"#,
+    ),
+];
+
+/// The command lines that run the lesson, by opening words: each runs the
+/// founded file at its own path, with the lesson's flags.
+const RUN_LINES: [&str; 2] = ["# Run · nika run ", "#   nika run "];
+
+/// A lesson on [`REHEARSAL_SEAT`], laid at `rel`, whose comments say what
+/// this file is. Lines are matched by their opening words only, and each
+/// matched line is replaced whole:
+///
+/// - the top-level `model:` line, stamped as every scaffold stamps one;
+/// - the `# Needs ·` line and every `#   ` line right after it: the
+///   paragraph that named the engine of the pack's seat;
+/// - the [`REHEARSAL_SAYS`] lines: the `` `model:` `` bullet, the seat named
+///   in the `max_tokens:` note and the example answer;
+/// - the [`RUN_LINES`], whose first word after the opening is the pack's
+///   path.
+///
+/// Every other line is copied as the lesson has it. The stamp reads no more
+/// of a line than its opening words, so on its own it would replace a
+/// reworded line and swallow a line added to that paragraph without a sound.
+/// The founding witness is what notices: it holds the pack lesson's exact
+/// lines for each replacement, requires each to occur once, and compares
+/// every line of the founded file.
+fn rehearsal(body: &str, rel: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut needs = false;
+    for line in body.lines() {
+        // The paragraph runs on in lines indented under its `#`.
+        if needs && line.starts_with("#   ") {
+            continue;
+        }
+        needs = line.starts_with("# Needs ·");
+        if needs {
+            out.push_str(
+                "# Needs · nothing: `nika init` stamped the offline rehearsal (mocked\n\
+                 #   inference · no key · no server). For a real model, put one that\n\
+                 #   `nika catalog` lists on the `model:` line, then check this file again.",
+            );
+        } else if line.starts_with("model: ") {
+            out.push_str(&bootstrap::model_line(REHEARSAL_SEAT));
+        } else if let Some(says) = REHEARSAL_SAYS
+            .iter()
+            .find_map(|&(opening, says)| line.starts_with(opening).then_some(says))
+        {
+            out.push_str(says);
+        } else if let Some((opening, rest)) = RUN_LINES
+            .iter()
+            .find_map(|&opening| line.strip_prefix(opening).map(|rest| (opening, rest)))
+        {
+            // The first word after the opening is the pack's path.
+            out.push_str(opening);
+            out.push_str(rel);
+            if let Some((_, flags)) = rest.split_once(' ') {
+                out.push(' ');
+                out.push_str(flags);
+            }
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// One embedded example under `dir`, laid as `lesson` says, its fixtures and
+/// children beside it, plus the single-entry generated index.
+fn scaffold_lesson(
+    dir: &str,
+    slug: &str,
+    force: bool,
+    lesson: Lesson,
 ) -> Vec<(String, ScaffoldStatus)> {
     let clean = slug.strip_suffix(".nika").unwrap_or(slug);
     let base = clean.rsplit('/').next().unwrap_or(clean);
@@ -196,7 +368,7 @@ pub(crate) fn scaffold_example(
             )),
         )];
     };
-    let status = lay(dir, &dest, force, || body.to_owned());
+    let status = lay(dir, &dest, force, || lesson.body(body, &rel));
     // The lesson's companions, as `nika try` stages them: the fixtures its
     // runs read from the project root, the children it invokes beside it.
     // Adds only — a file already there is never overwritten.
@@ -225,8 +397,10 @@ pub(crate) fn scaffold_example(
         .into_owned();
     let readme_status = lay(dir, &readme_dest, force, || {
         let tag = crate::bootstrap::tagline(clean, body);
+        let again = lesson.again(clean);
+        let run = index_run(dir, &rel);
         format!(
-            "# workflows — founded from an example\n\n> Scaffolded by `nika init` (generated — regenerate by re-running\n> `nika init --example {clean}` with `--force`).\n\n## {base}.nika\n\n{tag}\n\n```sh\nnika check {rel}\nnika run {rel} --model mock/echo   # simulated envelope inference; tools and effects remain real\n```\n\nEvery finding teaches: `nika explain NIKA-XXXX`. The full contract\nlives in `AGENTS.md` at the repo root.\n"
+            "# workflows — founded from an example\n\n> Scaffolded by `nika init` (generated — regenerate by re-running\n> `{again}` with `--force`).\n\n## {base}.nika\n\n{tag}\n\n```sh\nnika check {rel}\n{run}\n```\n\nEvery finding teaches: `nika explain NIKA-XXXX`. The full contract\nlives in `AGENTS.md` at the repo root.\n"
         )
     });
     out.push((readme_dest, readme_status));

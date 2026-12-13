@@ -7,14 +7,17 @@ check your own file:
 
 ```sh
 nika check workflows/01-hello.nika
-nika run workflows/01-hello.nika --model mock/echo
+nika run workflows/01-hello.nika
 nika compile 01-hello my-first.nika
 nika check my-first.nika
 ```
 
-Init preserves the gallery lesson and its local model; the run override above
-rehearses it without a provider. Compile hello always emits `mock/echo`, even
-when keys exist. `nika compile chain --json` shows its required questions; answer them with
+Init stamps the lesson on `mock/echo`, the offline rehearsal, so its first run
+needs no key and no local server. `nika init --example 01-hello` keeps the
+lesson's own local model instead, so the bare run above needs that model;
+rehearse that file with `nika run workflows/01-hello.nika --model mock/echo`.
+Compile hello always emits `mock/echo`, even when keys exist.
+`nika compile chain --json` shows its required questions; answer them with
 `--answer KEY=JSON_LITERAL` and name `chain.nika` explicitly to write. Provide
 the `README.md` it reads before checking and running it.
 

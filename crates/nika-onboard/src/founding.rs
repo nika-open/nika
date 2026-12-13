@@ -34,7 +34,8 @@ pub const RECIPE_NAMES: [&str; 5] = ["agentic", "starter", "ship", "content", "m
 
 /// The workflow a plain `nika init` founds around (#1283): the hello
 /// lesson `nika try` rehearses — one file that audits clean on this
-/// binary and runs offline under `--model mock/echo`. `--recipe minimal`
+/// binary, stamped on the offline rehearsal so a bare `nika run` of it
+/// answers with no key and no local server (#1644). `--recipe minimal`
 /// is the explicit no-workflow door.
 pub const DEFAULT_EXAMPLE: &str = "01-hello";
 
@@ -212,13 +213,17 @@ pub fn scripted_run(
     let next = first_workflow.map_or_else(
         || NEXT_BLOCK.to_owned(),
         |first| {
+            let run = run_line(
+                &first,
+                recipes::own_seat_is_the_rehearsal(&Path::new(dir).join(&first)),
+            );
             if has_drafts {
                 format!(
-                    "next ·\n  $EDITOR {first}                   # fill the remaining `<SLOT: …>` values\n  nika check {first}                    # audit before a single token\n  nika run {first} --model mock/echo   # mocked envelope inference; task model pins, tools and effects remain real\n  nika explain <NIKA-XXXX>              # every finding teaches"
+                    "next ·\n  $EDITOR {first}                   # fill the remaining `<SLOT: …>` values\n  nika check {first}                    # audit before a single token\n{run}\n  nika explain <NIKA-XXXX>              # every finding teaches"
                 )
             } else {
                 format!(
-                "next ·\n  nika check {first}                    # audit before a single token\n  nika run {first} --model mock/echo   # mocked envelope inference; task model pins, tools and effects remain real\n  nika explain <NIKA-XXXX>              # every finding teaches"
+                    "next ·\n  nika check {first}                    # audit before a single token\n{run}\n  nika explain <NIKA-XXXX>              # every finding teaches"
                 )
             }
         },
@@ -226,6 +231,24 @@ pub fn scripted_run(
     Outcome {
         text: format!("{text}\n{next}"),
         code: worst.max(wiring.code),
+    }
+}
+
+/// The hand-off's run line for `first`. `--model mock/echo` replaces the
+/// envelope seat only, so on a file whose own envelope seat is already the
+/// rehearsal it would change nothing: that file runs bare (#1644), as the
+/// `workflows/README.md` index runs it. Any other file keeps the override.
+fn run_line(first: &str, on_the_rehearsal: bool) -> String {
+    if on_the_rehearsal {
+        format!(
+            "  nika run {first}                      # its own seat is {}; task model pins, tools and effects remain real",
+            recipes::REHEARSAL_SEAT
+        )
+    } else {
+        format!(
+            "  nika run {first} --model {}   # mocked envelope inference; task model pins, tools and effects remain real",
+            recipes::REHEARSAL_SEAT
+        )
     }
 }
 
@@ -287,7 +310,7 @@ fn found_from_source(
             };
             recipes::scaffold(dir, r, None, force)
         }
-        (None, None) => recipes::scaffold_example(dir, DEFAULT_EXAMPLE, force),
+        (None, None) => recipes::scaffold_founding(dir, DEFAULT_EXAMPLE, force),
     };
     scaffold_report(dir, &scaffolded, audit, text)
 }
@@ -712,6 +735,9 @@ fn rel_to(dir: &str, path: &str) -> String {
 mod boundary_tests;
 
 #[cfg(test)]
+mod rehearsal_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use nika_display::theme::Theme;
@@ -816,8 +842,11 @@ mod tests {
             "{}",
             out.text
         );
+        // The verbatim lesson keeps its own local seat, so the hand-off
+        // rehearses it with the override.
         assert!(
-            out.text.contains("nika run workflows/01-hello.nika"),
+            out.text.lines().any(|l| l
+                == "  nika run workflows/01-hello.nika --model mock/echo   # mocked envelope inference; task model pins, tools and effects remain real"),
             "tailored next: {}",
             out.text
         );
@@ -927,10 +956,14 @@ mod tests {
         assert_eq!(out.code, codes::OK);
         assert!(out.text.contains("next ·"), "{}", out.text);
         assert!(out.text.contains("nika check workflows/01-hello.nika"));
+        // The founded lesson is already on the rehearsal: it runs bare.
         assert!(
+            out.text.lines().any(|l| l
+                == "  nika run workflows/01-hello.nika                      # its own seat is mock/echo; task model pins, tools and effects remain real"),
+            "{}",
             out.text
-                .contains("nika run workflows/01-hello.nika --model mock/echo")
         );
+        assert!(!out.text.contains("--model mock/echo"), "{}", out.text);
     }
 
     /// #1283 · a plain scripted init founds a COMPLETE project: the
@@ -1254,9 +1287,11 @@ mod tests {
             "all four workflows audited: {}",
             out.text
         );
+        // The `chain` template's own seat is `mock/echo` and the scripted
+        // agentic lane stamps no other: the first workflow runs bare.
         assert!(
-            out.text
-                .contains("nika run workflows/01-hello-chain.nika --model mock/echo"),
+            out.text.lines().any(|l| l
+                == "  nika run workflows/01-hello-chain.nika                      # its own seat is mock/echo; task model pins, tools and effects remain real"),
             "the hand-off names the first workflow: {}",
             out.text
         );

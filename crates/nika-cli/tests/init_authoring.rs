@@ -16,8 +16,12 @@ fn isolated(program: &Path, home: &Path, cwd: &Path) -> Command {
     let path = std::env::join_paths([binary_dir, Path::new("/usr/bin"), Path::new("/bin")])
         .expect("executable search path");
     let mut command = Command::new(program);
+    // `env_clear` also drops the host switch Cargo gives every test: set it
+    // back on the child, as `tests/support/hostless.rs` does, so no run here
+    // starts a real host program.
     command
         .env_clear()
+        .env("NIKA_HARNESS_HOSTS", "off")
         .env("HOME", home)
         .env("PATH", path)
         .env("NIKA_KEYCHAIN", "off")
@@ -368,6 +372,43 @@ fn human_guide_first_workflow_runs_offline_and_project_receipt_precedes_next() {
             transcript(&result)
         );
     }
+}
+
+/// The hello a plain `nika init --yes` founds shows, under `outputs:`, one
+/// command and its answer. Running that exact command prints that exact
+/// answer: the comment follows the seat init stamped and what its engine
+/// returns for the lesson's prompt, not a reply some other model gave.
+#[test]
+fn the_founded_hello_shows_the_answer_its_own_command_prints() {
+    fn shown<'a>(source: &'a str, opening: &str) -> Vec<&'a str> {
+        source
+            .lines()
+            .filter_map(|l| l.strip_prefix(opening))
+            .collect()
+    }
+    let home = tempfile::tempdir().expect("isolated home");
+    let project = home.path().join("project");
+    std::fs::create_dir(&project).expect("project");
+    let init = nika(home.path(), &project, &["init", "--yes"]);
+    assert!(init.status.success(), "{}", transcript(&init));
+    let hello = std::fs::read_to_string(project.join("workflows/01-hello.nika"))
+        .expect("the founded hello");
+    let commands = shown(&hello, "#   nika ");
+    let [command] = commands.as_slice() else {
+        panic!("one command under outputs:\n{hello}");
+    };
+    let answers = shown(&hello, "#   → ");
+    let [answer] = answers.as_slice() else {
+        panic!("one answer under outputs:\n{hello}");
+    };
+    let args: Vec<&str> = command.split_whitespace().collect();
+    let run = nika(home.path(), &project, &args);
+    assert!(run.status.success(), "{}", transcript(&run));
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim_end(),
+        *answer,
+        "{hello}"
+    );
 }
 
 /// A founded repository keeps the `nika serve` credential and job state out

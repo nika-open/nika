@@ -146,6 +146,16 @@ fn model_line_comment(model: &str) -> &'static str {
     }
 }
 
+/// The top-level `model:` line a scaffold stamps: the seat, quoted when YAML
+/// needs it, and the comment that says what kind of seat it is.
+pub(crate) fn model_line(model: &str) -> String {
+    format!(
+        "model: {}   # {}",
+        yaml_scalar(model),
+        model_line_comment(model)
+    )
+}
+
 pub(crate) fn stamp(body: &str, id: &str, model: Option<&str>) -> String {
     let mut out: String = body
         .lines()
@@ -153,11 +163,7 @@ pub(crate) fn stamp(body: &str, id: &str, model: Option<&str>) -> String {
             if line.starts_with("nika: ") {
                 format!("nika: {id}")
             } else if let (true, Some(model)) = (line.starts_with("model: "), model) {
-                format!(
-                    "model: {}   # {}",
-                    yaml_scalar(model),
-                    model_line_comment(model)
-                )
+                model_line(model)
             } else {
                 line.to_owned()
             }

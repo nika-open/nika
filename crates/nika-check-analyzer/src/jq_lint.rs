@@ -280,12 +280,7 @@ fn check_action(wf: &RawWorkflow, action: &RawAction, errors: &mut Vec<SchemaErr
         Bindings::AtRun => compiles_but_for_run_variables(program).err(),
     };
     if let Some(reason) = refusal {
-        let teaching = if reason.starts_with("expected variable") && bare_label(program) {
-            " · `label` is a jq keyword that names a `$` variable (`label $out | … break \
-             $out`): to read a field called label, write `.label`"
-        } else {
-            ""
-        };
+        let teaching = compile_teaching(&reason, program);
         errors.push(SchemaError::ExpressionViolation {
             reason: format!("jq compile error — {reason}{teaching}"),
             span: Some(span),
@@ -352,6 +347,106 @@ fn unicode_class(program: &str) -> Option<String> {
         rest = after;
     }
     None
+}
+
+/// What a compile refusal does not say on its own: the `label` keyword read as a field, or a
+/// program that ended early because a `#` comment runs to its end with no line end after it.
+fn compile_teaching(reason: &str, program: &str) -> String {
+    if reason.starts_with("expected variable") && bare_label(program) {
+        return " · `label` is a jq keyword that names a `$` variable (`label $out | … break \
+                $out`): to read a field called label, write `.label`"
+            .to_owned();
+    }
+    // A swallowed tail leaves the program short: only an end-of-input refusal is its trace.
+    if !reason.contains("unexpected end of input") {
+        return String::new();
+    }
+    let Some(at) = last_line_comment(program) else {
+        return String::new();
+    };
+    let unread: String = program[at..].chars().take(60).collect();
+    let more = if program[at..].chars().nth(60).is_some() {
+        "…"
+    } else {
+        ""
+    };
+    format!(
+        " · the `#` at character {} starts a comment that runs to the end of the program, so jq \
+         never reads `{unread}{more}`: a folded block (`>-`) joins its lines with spaces, a \
+         literal block (`|`) keeps them",
+        program[..at].chars().count() + 1
+    )
+}
+
+/// The byte offset of a `#` outside a string that starts a comment running to the end of the
+/// program: everything after it is comment. A comment that a line end closes, as a literal
+/// block keeps it, is passed over. Strings are read as jaq reads them, an interpolation
+/// `\( … )` and the strings inside it included.
+fn last_line_comment(program: &str) -> Option<usize> {
+    // For each open interpolation, the parentheses opened inside it.
+    let mut interpolations: Vec<usize> = Vec::new();
+    let mut in_string = false;
+    let mut chars = program.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        if in_string {
+            match c {
+                // An escape takes the next character, and `\(` opens an interpolation.
+                '\\' => {
+                    if chars.next().is_some_and(|(_, next)| next == '(') {
+                        interpolations.push(0);
+                        in_string = false;
+                    }
+                }
+                '"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' => in_string = true,
+            '(' => {
+                if let Some(open) = interpolations.last_mut() {
+                    *open += 1;
+                }
+            }
+            ')' => match interpolations.last().copied() {
+                Some(0) => {
+                    interpolations.pop();
+                    in_string = true;
+                }
+                Some(_) => {
+                    if let Some(open) = interpolations.last_mut() {
+                        *open -= 1;
+                    }
+                }
+                None => {}
+            },
+            '#' => match comment_end(&program[at..]) {
+                None => return Some(at),
+                Some(end) => {
+                    let resume = at + end;
+                    while chars.next_if(|&(next, _)| next <= resume).is_some() {}
+                }
+            },
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Where a jq comment that starts `comment` ends: the offset of the first line end that no odd
+/// run of backslashes continues, as jaq's lexer reads it. `None` when it runs to the end.
+fn comment_end(comment: &str) -> Option<usize> {
+    let mut from = 0;
+    loop {
+        let end = from + comment[from..].find('\n')?;
+        let line = &comment[..end];
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if line.chars().rev().take_while(|c| *c == '\\').count() % 2 == 0 {
+            return Some(end);
+        }
+        from = end + 1;
+    }
 }
 
 /// A `label` word the program does not follow with a `$` variable (and does not read as `.label`
@@ -766,6 +861,59 @@ tasks:
             assert_eq!(reasons(fine), Vec::<String>::new(), "{fine}");
         }
         assert!(!bare_label("$label") && !bare_label("labels") && !bare_label(".label"));
+    }
+
+    /// A folded block joins its lines with spaces, so a `#` comment line turns the rest of the
+    /// program into a comment. The refusal names the `#` and the text jq never reads; the same
+    /// program in a literal block keeps its line ends and compiles.
+    #[test]
+    fn a_comment_that_ends_a_folded_program_is_named() {
+        let reasons = |style: &str| -> Vec<String> {
+            let wf = wf_of(&format!(
+                "nika: w\ntasks:\n  one:\n    invoke:\n      tool: \"nika:jq\"\n      args:\n        input: 1\n        expression: {style}\n          def twice: . * 2;\n          # doubles the input\n          twice\n"
+            ));
+            let mut errors = Vec::new();
+            scan_jq(&wf, &mut errors);
+            errors
+                .iter()
+                .map(|e| match e {
+                    SchemaError::ExpressionViolation { reason, .. } => reason.clone(),
+                    other => format!("{other:?}"),
+                })
+                .collect()
+        };
+        let folded = reasons(">-");
+        assert_eq!(folded.len(), 1, "{folded:?}");
+        assert!(
+            folded[0].starts_with("jq compile error — ")
+                && folded[0].contains("the `#` at character 19 starts a comment")
+                && folded[0].contains("never reads `# doubles the input twice`")
+                && folded[0].contains("a literal block (`|`) keeps them"),
+            "{folded:?}"
+        );
+        assert_eq!(reasons("|"), Vec::<String>::new());
+
+        assert_eq!(last_line_comment(".a # note"), Some(3));
+        assert_eq!(last_line_comment(".a # one\n| .b # two"), Some(14));
+        assert_eq!(last_line_comment(".a # note\n| .b"), None);
+        assert_eq!(last_line_comment(".a # note \\\n| .b"), Some(3));
+        assert_eq!(last_line_comment(".a # note \\\\\n| .b"), None);
+        assert_eq!(last_line_comment("\"#\" | ."), None);
+        assert_eq!(last_line_comment("\"a\\\"#\" | ."), None);
+        assert_eq!(last_line_comment("\"\\(.a | \"#\")\" | ."), None);
+        assert_eq!(last_line_comment("\"\\((.a) | \"x\")\" # c"), Some(16));
+        // An intended comment on a program that fails for another reason is not the cause.
+        assert_eq!(
+            compile_teaching(
+                "undefined filter or variable `nosuch`",
+                ".items[] | nosuch # rest"
+            ),
+            ""
+        );
+        assert_eq!(
+            compile_teaching("expected term (unexpected end of input)", "\"#\" | "),
+            ""
+        );
     }
 
     /// The deepest program of each construct the bound admits compiles on a thread no larger

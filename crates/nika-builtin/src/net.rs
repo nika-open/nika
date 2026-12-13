@@ -392,13 +392,7 @@ async fn fetch_value<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn>(
     .map_err(|e| {
         response_policy.stopped(request_failure(C, &e, url, (retry_safe, deadline)), &e)
     })?;
-    let mut response = response;
-    // Hops the output does not show are dropped before the echo scan, so a credential a
-    // server echoed into a `Location` the workflow never reads is neither counted nor refused.
-    if !response_policy.reports_hops() {
-        response.hops.clear();
-    }
-    let response = crate::net_echo::Echo::mask_maybe(echo, response);
+    let response = response_policy.released(response, echo);
 
     if !response_policy.admits(response.status) {
         return Err(status_refusal(

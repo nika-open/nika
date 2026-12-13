@@ -35,9 +35,18 @@ impl Policy {
         })
     }
 
-    /// Whether the output reports the chain's hops (`redirects:` named).
-    pub(super) fn reports_hops(&self) -> bool {
-        self.redirects.is_some()
+    /// The response as the extraction reads it: the hops the output does not show dropped
+    /// first, so a credential a server echoed into a `Location` the workflow never reads is
+    /// neither counted nor refused, then a connection's echo scan.
+    pub(super) fn released(
+        &self,
+        mut response: HttpResponse,
+        echo: Option<&crate::net_echo::Echo>,
+    ) -> HttpResponse {
+        if self.redirects.is_none() {
+            response.hops.clear();
+        }
+        crate::net_echo::Echo::mask_maybe(echo, response)
     }
 
     /// The request follows the call's `redirects:` (whether, and how many), when it names one.

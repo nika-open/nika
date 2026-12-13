@@ -194,6 +194,18 @@ and says the check cannot know whether the seat sends the data on. The
 routing reference documents both fields. A report from an older binary
 reads as before.
 
+The plain verdict says « ready to run » only when the check also finds the
+run admissible: when `nika check --json` reports `clean` but
+`verdicts.run_ready: false`, it says the run would refuse the file and
+gives the check's reasons, and its `--json` answer is not ready either. Its
+cost line names the real reason a cost has no limit: a step with no token
+cap, a step that runs once per item of a list known only at run, or a
+model with no catalog price, which no longer reads as a missing cap. A
+seated model reads « on this machine » only where its seat says every model
+runs there, and a seated mock, which can only be an input's default, reads
+as the default a launch replaces. A malformed seat row no longer stops the
+verdict.
+
 ## 0.128.0 — 2026-12-14
 
 Lockstep on the engine wave.

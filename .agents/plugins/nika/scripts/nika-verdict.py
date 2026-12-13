@@ -215,8 +215,9 @@ def verdict(report):
     local_seated = {
         task
         for row in journey.get("seats") or []
-        if row.get("local_models")
+        if isinstance(row, dict) and row.get("local_models")
         for task in row.get("tasks") or []
+        if isinstance(task, str)
     }
     for endpoint in journey.get("model_endpoints", []):
         seat = endpoint.get("seat")
@@ -259,7 +260,7 @@ def verdict(report):
     if not tasks:
         lines.append("Cost: no model call")
     elif cost.get("has_unbounded"):
-        lines.append("Cost: no upper limit, because a step has no token cap")
+        lines.append("Cost: " + unbounded_reason(cost, tasks))
     else:
         top = cost.get("bounded_total_usd") or 0.0
         if top == 0:
@@ -275,8 +276,17 @@ def verdict(report):
         lines.append("Asks you first: no")
 
     findings = report.get("findings") or []
-    if report.get("clean") and not findings:
+    verdicts = report.get("verdicts") if isinstance(report.get("verdicts"), dict) else {}
+    if ready(report):
         lines.append("Verdict: ready to run")
+    elif report.get("clean") and not findings:
+        # The check passes, but the run's own admission refuses: never « ready ».
+        blockers = [b for b in verdicts.get("blockers") or [] if isinstance(b, str)]
+        lines.append("Verdict: not ready, the run would refuse it")
+        for blocker in blockers[:3]:
+            lines.append(f"  - {blocker[:200]}")
+        if not blockers:
+            lines.append("  - the check names no reason; run `nika check --json` to read its verdicts")
     else:
         lines.append(f"Verdict: not ready, {len(findings)} thing(s) to fix")
         for item in findings[:3]:
@@ -288,6 +298,30 @@ def verdict(report):
         if len(findings) > 3:
             lines.append(f"  - and {len(findings) - 3} more")
     return lines
+
+
+def ready(report):
+    """Clean, no finding, and the run's own admission does not refuse."""
+    verdicts = report.get("verdicts") if isinstance(report.get("verdicts"), dict) else {}
+    return bool(report.get("clean")) and not report.get("findings") and verdicts.get("run_ready") is not False
+
+
+def unbounded_reason(cost, tasks):
+    """Why a cost has no dollar limit, from the reasons the check gives its open steps."""
+    reasons = {
+        t.get("unbounded_reason")
+        for t in tasks
+        if isinstance(t, dict) and t.get("usd") is None and t.get("unbounded_reason")
+    }
+    if "NoTokenLimit" in reasons:
+        return "no upper limit, because a step has no token cap"
+    if "UnknownIterations" in reasons:
+        return "no upper limit, because a step runs once per item of a list known only at run"
+    if reasons == {"NoPrice"}:
+        return "no dollar limit, because a model has no catalog price (a local or unpriced model)"
+    if any(isinstance(c, dict) and c.get("has_unbounded") for c in cost.get("composed") or []):
+        return "no upper limit, because a workflow it calls has none"
+    return "no upper limit"
 
 
 def main(argv):
@@ -305,7 +339,7 @@ def main(argv):
     code, report = run_check(args[0], model)
     lines = verdict(report)
     if "--json" in argv:
-        print(json.dumps({"exit": code, "ready": bool(report.get("clean")), "lines": lines}))
+        print(json.dumps({"exit": code, "ready": ready(report), "lines": lines}))
     else:
         print("\n".join(lines))
     return code

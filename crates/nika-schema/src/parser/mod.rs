@@ -338,10 +338,11 @@ fn compact_dash_run(rest: &str) -> usize {
 /// the file (the modeline contract is « at the top »; 8 lines covers
 /// license headers) and returns the offending line's span + 1-based number.
 fn broken_modeline(yaml: &str, file: FileId, char_to_byte: &CharToByte) -> Option<(Span, u32)> {
-    let mut offset = char_to_byte.spanned(0);
-    for (i, line) in yaml.lines().take(8).enumerate() {
+    let origin = char_to_byte.spanned(0);
+    for (i, (start, line)) in position::yaml_lines(yaml).take(8).enumerate() {
         // Head-of-file offsets: bounded by 8 lines of a MAX_SOURCE_BYTES
         // (4 MiB) document — u32 holds by construction.
+        let offset = origin + u32::try_from(start).ok()?;
         let len = u32::try_from(line.len()).ok()?;
         let trimmed = line.trim_start();
         if trimmed.starts_with("$schema=") || trimmed.starts_with("yaml-language-server:") {
@@ -354,7 +355,6 @@ fn broken_modeline(yaml: &str, file: FileId, char_to_byte: &CharToByte) -> Optio
             let line_no = u32::try_from(i).ok()? + 1;
             return Some((span, line_no));
         }
-        offset += len + 1; // the LF the iterator swallowed
     }
     None
 }
@@ -370,7 +370,9 @@ fn check_source_bounds(source: &str) -> Result<(), SchemaError> {
             span: None,
         });
     }
-    for (line_no, line) in source.lines().enumerate() {
+    // The lines the reader scans: a lone `\r` ends a line for it as `\n`
+    // and `\r\n` do, so the bounds split there too.
+    for (line_no, (_, line)) in position::yaml_lines(source).enumerate() {
         let indent = line.bytes().take_while(|&b| b == b' ').count();
         if indent > MAX_INDENT_BYTES {
             return Err(SchemaError::YamlSyntax {

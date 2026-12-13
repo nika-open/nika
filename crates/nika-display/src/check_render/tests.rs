@@ -415,7 +415,7 @@ tasks:
         let uncoded = "nika: n
 model: mock/echo
 inputs:
-  topic: { type: string }
+  topic: { type: string, required: true }
 tasks:
   a:
     infer: { prompt: \"${{ inputs.topic }}\", max_tokens: 50 }

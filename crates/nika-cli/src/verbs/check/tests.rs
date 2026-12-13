@@ -133,6 +133,39 @@ fn pricing_section_rates_known_null_unknown() {
     assert!(unknown["output_per_million"].is_null());
 }
 
+/// The naming note stays silent for a name that carries the file's stem with a project
+/// prefix or a suffix, and still speaks when the name shares nothing with the stem.
+#[test]
+fn the_naming_note_keeps_its_voice_for_a_header_left_after_a_copy() {
+    let note = |name: &str, path: &str| {
+        let wf = parse_wf(&format!(
+            "nika: {name}\ntasks:\n  t:\n    infer: {{ prompt: hi, max_tokens: 10, model: \"mock/echo\" }}\n"
+        ));
+        let mut text = String::new();
+        naming_note(&mut text, Theme::new(false, false, false), path, &wf);
+        text
+    };
+    for (name, path) in [
+        ("child", "child.nika"),
+        ("repro-child", "child.nika"),
+        ("child-v2", "child.nika"),
+        ("acme-report", "02-report.nika"),
+    ] {
+        assert_eq!(note(name, path), "", "{name} in {path}");
+    }
+    for (name, path) in [
+        ("parent", "child.nika"),
+        ("children", "child.nika"),
+        ("grandchild", "child.nika"),
+    ] {
+        let text = note(name, path);
+        assert!(
+            text.contains(&format!("the file is `child` and its name is `{name}`")),
+            "{name} in {path}: {text}"
+        );
+    }
+}
+
 pub(crate) fn parse_wf(yaml: &str) -> RawWorkflow {
     nika_schema::parse(
         yaml,

@@ -210,7 +210,7 @@ case "$2" in
     echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":["nika:prompt"]},"declared":{"tools":["nika:prompt"]}},"trifecta_mitigations":[{"gate":"ask"}]}'
     ;;
   *globtool*)
-    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":["m*:notes/*"]},"declared":{"tools":["m*:notes/*"]}}}'
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":["mcp:notes/*","**"]},"declared":{"tools":["mcp:notes/*","**"]}}}'
     ;;
   *globgrant*)
     echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":["nika:read"]},"declared":{"tools":["nika:*"]}}}'
@@ -420,7 +420,7 @@ refuse "and never a traceback" "$out" "Traceback"
 
 out="$(verdict inputmodel.nika)"
 check "a model a launch names is reached" "$out" "Can reach: the model a launch or the run names"
-check "and its price is said to wait for the launch" "$out" "Cost: no dollar limit, because a model is named only at launch or at run"
+check "and its price is said to wait for the template" "$out" "Cost: no dollar limit, because a model is named by a template the check does not price"
 
 out="$(verdict agentnet.nika)"
 check "a declared host is reached, whatever reaches it" "$out" "Can reach: collector.example.com"
@@ -430,7 +430,8 @@ check "a model whose place is unknown is never called in the cloud" "$out" "acme
 check "and it may be reached" "$out" "Can reach: the model below"
 
 out="$(verdict anytool.nika)"
-check "a grant of any tool is reached" "$out" "Can reach: any tool it is granted"
+check "a tool pattern is named, never read as any or no tool" "$out" "Can reach: the tools its patterns admit"
+check "and it may admit a question" "$out" "Asks you first: not stated by the check (a tool pattern may admit a question)"
 
 out="$(verdict plainfile.nika)"
 check "with nothing named, the reads say so" "$out" "Reads: no file the check names"
@@ -443,6 +444,7 @@ check "but the tools it grants are named, as granted" "$out" "Granted tools: nik
 
 out="$(verdict constmodel.nika)"
 check "a model a const names is the file's own" "$out" "Can reach: the model below"
+check "and its price is never said to be missing from the catalog" "$out" "Cost: no dollar limit, because a model is named by a template the check does not price"
 refuse "never one a launch or the run names" "$out" "the model a launch or the run names"
 
 out="$(verdict kelvin.nika)"
@@ -465,8 +467,8 @@ out="$(verdict askfirst.nika)"
 check "a question names its step and what happens with nobody there" "$out" "Asks you first: yes (step \`ask\`); with nobody there, it takes the question's default, or waits when it has none"
 
 out="$(verdict globtool.nika)"
-check "a pattern that may match a connected server is a connected tool" "$out" "Uses connected tools: m*:notes/*"
-check "and it is reached" "$out" "Can reach: the connected tools below"
+check "a connected tool pattern is a connected tool" "$out" "Uses connected tools: mcp:notes/*"
+check "and the patterns are named beside it" "$out" "Can reach: the connected tools below, the tools its patterns admit"
 
 out="$(cd "$ROOT" && env -u CARGO_TARGET_DIR NIKA_BIN="$ROOT/bin/nika" python3 "$VERDICT" --model mock/echo 2>&1)"
 rc_is "a model with no file is the usage, never a traceback" 2 $?

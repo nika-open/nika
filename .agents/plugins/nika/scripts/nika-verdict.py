@@ -35,7 +35,6 @@ if not sys.flags.isolated:
 import json
 import math
 import re
-from fnmatch import fnmatchcase
 import subprocess
 from decimal import ROUND_CEILING, Context, Decimal
 
@@ -360,9 +359,11 @@ def facts(report):
     cost = as_dict(report.get("cost"))
     seats = bool(as_list(journey.get("seats")))
 
-    # A grant whose server part may match `mcp` reaches a connected server (`m*:x/*` too).
-    mcp_tools = [t for t in tools if ":" in t and fnmatchcase("mcp", t.split(":", 1)[0])]
-    any_tool = [t for t in tools if t == "*"]
+    # The parser admits only `nika` and `mcp` before a colon: a connected tool says `mcp:`.
+    mcp_tools = [t for t in tools if t.startswith("mcp:")]
+    # A pattern admits what the engine's matcher says, and a grant and an agent list read a bare
+    # `*` differently: name the patterns, never guess « any » or « none ».
+    patterns = [t for t in tools if not t.startswith("!") and any(c in t for c in "*?[")]
     lines = []
     unstated = "not stated by the check"
     run_paths = partial.get("fs") is True or partial.get("exec") is True
@@ -384,7 +385,7 @@ def facts(report):
         + ["the model a launch or the run names"] * any(run_named(t.get("model")) for t in tasks)
         + ["the provider of a paid media call"] * bool(as_list(cost.get("media")))
         + ["the connected tools below"] * bool(mcp_tools)
-        + ["any tool it is granted"] * bool(any_tool)
+        + ["the tools its patterns admit"] * bool(patterns)
         + ["the seat below, which receives the task data"] * seats
         + ["hosts only the run knows"] * run_hosts
         + ["what a workflow it calls reaches"] * called
@@ -476,6 +477,9 @@ def facts(report):
         )
     else:
         no = "no step of this file does" if called else "no"
+        if patterns:
+            # A pattern may admit `nika:prompt`: the check states no answer here.
+            no = "not stated by the check (a tool pattern may admit a question)"
         lines.append("Asks you first: " + (no if stated else unstated))
     return lines
 
@@ -593,8 +597,11 @@ def unbounded_reason(cost, tasks):
         ]
         if any(not t.get("model") for t in priceless):
             return "no dollar limit, because a step names no model"
-        if any(run_named(t.get("model")) for t in priceless):
-            return "no dollar limit, because a model is named only at launch or at run"
+        if any("${{" in str(t.get("model")) for t in priceless):
+            # The cost lane prices the model text as written: a template, `const.` included.
+            return (
+                "no dollar limit, because a model is named by a template the check does not price"
+            )
         return "no dollar limit, because a model has no catalog price"
     return "no upper limit"
 

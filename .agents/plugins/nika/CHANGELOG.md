@@ -210,23 +210,26 @@ beyond its cap the bound covers only the visible output. A paid media or
 tool call is said to add its price only when the check prices it, and one
 with no price is said to have none. « Can reach » names the declared and
 inferred hosts, a model off this machine or named at launch, the provider of
-a paid media call, the connected tools, a grant of any tool, the seat, and
-what only the run knows (a computed host or program, or a workflow it
-calls); with nothing named it says the check names no host, never that
+a paid media call, the connected tools, the tools its patterns admit, the
+seat, and what only the run knows (a computed host or program, or a workflow
+it calls); with nothing named it says the check names no host, never that
 nothing leaves the machine. « Reads » and « Writes » name the computed paths
 the same way, and « Reads » says the check names no file when it names none.
 A model whose place the check does not know is never called « in the cloud
 », and a retention the catalog states in words is quoted, never read as
 days. A model a template names (anything but a plain `const.` value) is one
-the launch or the run names. The tools the file grants are named when they
-differ from the ones its steps name (a pattern, or a grant a workflow it
-calls needs); only the steps' own tools ask or call. With nobody there, a
-question takes its default, or waits when it has none. For a file that does
-not parse, or a report that leaves a fact out, it says the fact is not
-stated. A seated model reads « on this machine » only where its seat says
-every model runs there, and a seated mock, which can only be an input's
-default, reads as the default a launch replaces. A report with a value of an
-odd shape, in any field the verdict reads, no longer stops it.
+the launch or the run names, and a model any template names is said to be
+one the check does not price. A tool pattern is named, never read as any
+tool or none, and with one in the list « Asks you first » is not stated. The
+tools the file grants are named when they differ from the ones its steps
+name (a pattern, or a grant a workflow it calls needs); only the steps' own
+tools ask or call. With nobody there, a question takes its default, or waits
+when it has none. For a file that does not parse, or a report that leaves a
+fact out, it says the fact is not stated. A seated model reads « on this
+machine » only where its seat says every model runs there, and a seated
+mock, which can only be an input's default, reads as the default a launch
+replaces. A report with a value of an odd shape, in any field the verdict
+reads, no longer stops it.
 
 ## 0.128.0 — 2026-12-14
 

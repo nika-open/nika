@@ -1077,7 +1077,8 @@ async fn execute(
 /// fn-length wall): the fold is a DIAGNOSTIC → stderr (Plain
 /// deliberately — a pipe, never the live redraw); stdout is ALWAYS one
 /// self-sufficient JSON object (F6): the resolved `outputs:` on
-/// success · the `{"error":{…}}` envelope on failure · the
+/// success · the `{"error":{…}, "outputs":{…}}` envelope on failure (the
+/// outputs it settled, when any · #2276) · the
 /// `{"paused":{…}}` envelope on a human-gate pause (ADR-099 rider).
 #[allow(clippy::too_many_arguments)] // the clap-surface idiom (execute's own)
 async fn execute_output_json_lane(
@@ -1146,7 +1147,10 @@ async fn execute_output_json_lane(
             .as_ref()
             .map(|p| epilogue::paused_envelope_line(p, carry))
     } else if code != exit::OK {
-        Some(epilogue::run_failure_envelope(sink.view()))
+        Some(epilogue::run_failure_envelope(
+            sink.view(),
+            &outcome.outputs,
+        ))
     } else {
         None
     };

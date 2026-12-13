@@ -466,6 +466,8 @@ struct RunArgs {
     /// Print the typed `outputs:` as ONE JSON object on stdout
     /// (progress → stderr) · the export contract · powers
     /// `exec: nika run sub.yaml --output json` + `capture: stdout`.
+    /// A failed run prints `{"error": …}`, with the `outputs` it settled
+    /// beside it; the exit status tells the two endings apart.
     #[arg(long, value_name = "FORMAT", conflicts_with = "json")]
     output: Option<String>,
     /// Plain render: one final storyboard frame, no animation (the

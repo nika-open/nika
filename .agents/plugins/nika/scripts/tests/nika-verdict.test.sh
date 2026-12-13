@@ -72,6 +72,21 @@ case "$2" in
   *localdefault*)
     echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"data_journey":{"model_endpoints":[{"task":"ask","model":"ollama/llama3.2","provider":"ollama","locus":"local","priced":false,"seat":{"id":"codex"}}],"seats":[{"seat":{"id":"codex"},"tasks":["ask"],"terms_unknown_for":["ask"]}]}}'
     ;;
+  *refused*)
+    echo '{"clean":true,"findings":[],"verdicts":{"run_ready":false,"blockers":["access: declared access refused · the mock cannot run through a harness seat"]},"permits":{"needed":{"tools":[]}},"data_journey":{"model_endpoints":[{"task":"ask","model":"mock/echo","provider":"mock","locus":"local","priced":false}]}}'
+    ;;
+  *unpriced*)
+    echo '{"clean":true,"findings":[],"verdicts":{"run_ready":true},"permits":{"needed":{"tools":[]}},"cost":{"tasks":[{"task":"ask","usd":null,"unbounded_reason":"NoPrice"}],"has_unbounded":true,"bounded_total_usd":0.0},"data_journey":{"model_endpoints":[{"task":"ask","model":"ollama/llama3.2","provider":"ollama","locus":"local","priced":false}]}}'
+    ;;
+  *uncapped*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"cost":{"tasks":[{"task":"ask","usd":null,"unbounded_reason":"NoTokenLimit"}],"has_unbounded":true,"bounded_total_usd":0.0}}'
+    ;;
+  *mixedseat*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"data_journey":{"model_endpoints":[{"task":"a","model":"ollama/llama3.2","provider":"ollama","locus":"local","priced":false,"seat":{"id":"opencode"}},{"task":"b","model":"openai/gpt-5.5","provider":"openai","locus":"cloud","priced":true,"seat":{"id":"opencode"}}],"seats":[{"seat":{"id":"opencode"},"tasks":["a","b"],"terms_unknown_for":["a","b"]}]}}'
+    ;;
+  *oddseats*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"data_journey":{"model_endpoints":[{"task":"ask","model":"ollama/llama3.2","provider":"ollama","locus":"local","priced":false,"seat":{"id":"codex"}}],"seats":[null,"codex",{"seat":{"id":"codex"},"tasks":[null,"ask"],"local_models":true}]}}'
+    ;;
   *rehearsal*)
     echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"data_journey":{"model_endpoints":[{"task":"ask","model":"mock/echo","provider":"mock","locus":"local","priced":false}]}}'
     ;;
@@ -79,7 +94,7 @@ case "$2" in
 esac
 STUB
 chmod +x "$ROOT/bin/nika"
-for name in good bad crash slow seated launch codexseat covered cloud mockdefault localdefault rehearsal; do printf 'nika: %s\ntasks: {}\n' "$name" >"$ROOT/$name.nika"; done
+for name in good bad crash slow seated launch codexseat covered cloud mockdefault localdefault rehearsal refused unpriced uncapped mixedseat oddseats; do printf 'nika: %s\ntasks: {}\n' "$name" >"$ROOT/$name.nika"; done
 verdict() { (cd "$ROOT" && env -u CARGO_TARGET_DIR NIKA_BIN="$ROOT/bin/nika" NIKA_KIT_TIMEOUT_SECONDS=1 python3 "$VERDICT" "$@" 2>&1); }
 
 out="$(verdict good.nika)"
@@ -123,6 +138,29 @@ refuse "never said to run on this machine, which the seat line contradicts" "$ou
 
 out="$(verdict rehearsal.nika)"
 check "an unseated mock is the rehearsal stand-in" "$out" "mock/echo (a stand-in that repeats the prompt, for rehearsals)"
+
+out="$(verdict refused.nika)"
+rc_is "a check that passes keeps exit 0" 0 $?
+check "a run the admission refuses is not ready" "$out" "Verdict: not ready, the run would refuse it"
+check "and the blocker is given" "$out" "access: declared access refused"
+refuse "never called ready to run" "$out" "ready to run"
+json="$(verdict refused.nika --json)"
+check "the JSON verdict is not ready either" "$json" '"ready": false'
+
+out="$(verdict unpriced.nika)"
+check "an unpriced model is named as the reason, never a missing cap" "$out" "Cost: no dollar limit, because a model has no catalog price (a local or unpriced model)"
+refuse "no token cap is blamed" "$out" "token cap"
+
+out="$(verdict uncapped.nika)"
+check "a step with no cap is still named" "$out" "Cost: no upper limit, because a step has no token cap"
+
+out="$(verdict mixedseat.nika)"
+check "a literal local model on a mixed seat goes through the seat" "$out" "ollama/llama3.2 (through the seat opencode)"
+refuse "never on this machine while another task leaves it" "$out" "on this machine,"
+
+out="$(verdict oddseats.nika)"
+rc_is "a malformed seats row never crashes the verdict" 0 $?
+check "and the well-formed row still counts" "$out" "ollama/llama3.2 (on this machine, through the seat codex)"
 
 out="$(verdict bad.nika)"
 rc_is "a refusal is exit 2" 2 $?

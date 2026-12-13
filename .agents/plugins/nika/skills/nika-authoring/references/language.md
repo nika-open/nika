@@ -87,7 +87,7 @@ and a `default:`.
 | `with:` | the DATA edge — bind another task's output, body reads `${{ with.alias }}` |
 | `after:` | the CONTROL edge — `success` · `failure` · `skipped` · `terminal` · `unwind` |
 | `when:` | a CEL boolean gate · closed callables: `size()` · `has()` · `.size()` · `.contains()` · `.startsWith()` · `.endsWith()` |
-| `for_each:` | fan out over a collection · a BLOCK, never a scalar — `items:` carries the collection and is required, `max_parallel:` caps concurrency (1 = sequential), `fail_fast:` aborts on the first error (default true), and all three live INSIDE the block · a bare `for_each: <expr>` refuses `NIKA-PARSE-019`, and `max_parallel:`/`fail_fast:` at task level are retired spellings · `items:` reads a prior task through `with:` like every other reference · the body reads the current element as `${{ item }}` and its position as `${{ index }}` (loop-scoped locals, NOT a fourth value authority · `item.field` reaches into an object element) · the task's `.output` is the ARRAY of per-iteration outputs, in input order |
+| `for_each:` | fan out over a collection · a BLOCK, never a scalar — `items:` carries the collection and is required, `max_parallel:` caps concurrency (1 = sequential), `max_items:` refuses a longer collection, `fail_fast:` aborts on the first error (default true), and all of them live INSIDE the block · a bare `for_each: <expr>` refuses `NIKA-PARSE-019`, and `max_parallel:`/`fail_fast:` at task level are retired spellings · `items:` reads a prior task through `with:` like every other reference · the body reads the current element as `${{ item }}` and its position as `${{ index }}` (loop-scoped locals, NOT a fourth value authority · `item.field` reaches into an object element) · the task's `.output` is the ARRAY of per-iteration outputs, in input order |
 | `retry:` | `max_attempts` · `backoff_ms` · `backoff_strategy` · `backoff_max_ms` · `jitter` · `on_codes` — transient failures only; a wrong prompt never heals by retry |
 | `on_error:` | exactly ONE action — `recover:` · `skip:` (preserves the original error at `tasks.X.error`) — with an optional `on_codes:` filter · the default (no `on_error:`) IS failure, and there is no keyword for saying so (`fail_workflow:` is dead · a YAML comment says it) |
 | `extract:` | named jq bindings → `${{ tasks.X.<name> }}` |
@@ -118,6 +118,26 @@ tasks:
 Checked and RUN against the shipped binary before it was written here ·
 `clean` · `compiled` · `paid_ready` · zero hints · prints `alpha at 0`
 then `beta at 1`. An example that only checks is half an example.
+
+A fan over an EARLIER TASK's output reads it through `with:` (the binding
+is the edge; `items:` is evaluated once, before any item exists, from what
+crossed the boundary · a direct `tasks.X` in `items:` refuses
+`NIKA-VAR-021` and `nika check --fix` hoists it):
+
+```yaml
+nika: fan-over-a-task
+permits: { tools: ["nika:jq"] }
+tasks:
+  listed:
+    invoke: { tool: "nika:jq", args: { input: [1, 2, 3], expression: "." } }
+  doubled:
+    with:
+      rows: ${{ tasks.listed.output }}
+    for_each:
+      items: ${{ with.rows }}
+      max_items: 50
+    invoke: { tool: "nika:jq", args: { input: "${{ item }}", expression: ". * 2" } }
+```
 
 ## The four verbs (exactly one per task)
 

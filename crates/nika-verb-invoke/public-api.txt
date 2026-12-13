@@ -332,7 +332,7 @@ pub nika_verb_invoke::VerbInvokeError::Dispatch
 pub nika_verb_invoke::VerbInvokeError::Dispatch::source: nika_kernel_runtime::tool_executor::ToolExecError
 #[non_exhaustive] pub nika_verb_invoke::VerbInvokeError::ToolReportedDetailed
 pub nika_verb_invoke::VerbInvokeError::ToolReportedDetailed::content_tail: alloc::string::String
-pub nika_verb_invoke::VerbInvokeError::ToolReportedDetailed::meta: nika_kernel_runtime::tool_executor::ToolErrorMeta
+pub nika_verb_invoke::VerbInvokeError::ToolReportedDetailed::meta: alloc::boxed::Box<nika_kernel_runtime::tool_executor::ToolErrorMeta>
 pub nika_verb_invoke::VerbInvokeError::ToolReportedDetailed::tool: alloc::string::String
 pub nika_verb_invoke::VerbInvokeError::ToolReportedError
 pub nika_verb_invoke::VerbInvokeError::ToolReportedError::content_tail: alloc::string::String

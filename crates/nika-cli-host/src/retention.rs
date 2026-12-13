@@ -10,16 +10,22 @@
 //! exactly-one stderr line a successful collection speaks (D2 — silent
 //! deletion is forbidden), and the `nika run` hook.
 
+use std::fmt::Write as _;
 use std::path::Path;
 
 pub use nika_dap::retention::{
     GcReport, Reason, RetentionConfig, collect, collect_resuming, newest_per_workflow,
 };
 
+/// How many removed trace names the line spells out before it counts the rest.
+const NAMED: usize = 3;
+
 /// The EXACTLY-ONE stderr line (D2):
-/// `trace gc · removed 3 (2 aged · 1 over-budget) · kept 12 · 41MB` —
-/// the counts come from the policy; the bytes vocabulary is the
-/// display fold's.
+/// `trace gc · removed 3 (2 aged · 1 over-budget) · kept 12 · 41MB ·
+/// gone a.ndjson, b.ndjson, c.ndjson` — the counts come from the policy;
+/// the bytes vocabulary is the display fold's. The traces removed are
+/// named (#2285), the first three, then how many more: a caller that kept
+/// a trace path learns which ones just went.
 #[must_use]
 pub fn gc_line(report: &GcReport) -> String {
     let removed = report.rotated + report.aged + report.over_budget;
@@ -33,12 +39,22 @@ pub fn gc_line(report: &GcReport) -> String {
             groups.push(format!("{n} {}", reason.as_str()));
         }
     }
-    format!(
+    let mut line = format!(
         "trace gc · removed {removed} ({}) · kept {} · {}",
         groups.join(" · "),
         report.kept,
         fmt_bytes(report.kept_bytes),
-    )
+    );
+    if !report.removed.is_empty() {
+        let named = report.removed.iter().take(NAMED).map(String::as_str);
+        line.push_str(" · gone ");
+        line.push_str(&named.collect::<Vec<_>>().join(", "));
+        let more = report.removed.len().saturating_sub(NAMED);
+        if more > 0 {
+            let _ = write!(line, " and {more} more");
+        }
+    }
+    line
 }
 
 /// The `nika run` hook (D2): opportunistic collection before the run.

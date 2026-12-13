@@ -111,6 +111,7 @@ pub static ALL_BUILTINS: &[Builtin] = &[
             "multipart",
             "traverse",
             "response",
+            "redirects",
             "mode",
             "selector",
             "jq",

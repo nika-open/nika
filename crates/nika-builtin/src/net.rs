@@ -378,6 +378,7 @@ async fn fetch_value<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn>(
     if let Some(connection) = connection {
         bind_connection(&mut request, connection);
     }
+    response_policy.steer(&mut request);
     let retry_safe = effect_safe_retry(&method, &request);
     // MUTATION (equivalent under the mock): GET/HEAD route to .get(), all
     // else to .post() — but a test double serves both identically and the
@@ -388,8 +389,10 @@ async fn fetch_value<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn>(
         HttpMethod::Get | HttpMethod::Head => http.get(request).await,
         _ => http.post(request).await,
     }
-    .map_err(|e| request_failure(C, &e, url, (retry_safe, deadline)))?;
-    let response = crate::net_echo::Echo::mask_maybe(echo, response);
+    .map_err(|e| {
+        response_policy.stopped(request_failure(C, &e, url, (retry_safe, deadline)), &e)
+    })?;
+    let response = response_policy.released(response, echo);
 
     if !response_policy.admits(response.status) {
         return Err(status_refusal(
@@ -433,7 +436,7 @@ async fn fetch_value<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn>(
         .map_err(|e| BuiltinFailure::new(C, format!("extraction task failed: {e}")))
         .and_then(|result| result)
         .map_err(|failure| response_policy.annotate(failure, response.status))?;
-    Ok(response_policy.finish(&response, body))
+    Ok(response_policy.finish(&response, url, body))
 }
 
 /// The refusal (`code`) of a status the response policy does not admit. `details.status_code`
@@ -449,7 +452,11 @@ fn status_refusal(
     policy.annotate(
         BuiltinFailure::new(
             code,
-            format!("HTTP {status} from {}", crate::wire::redact_url(url)),
+            format!(
+                "HTTP {status} from {}{}",
+                crate::wire::redact_url(url),
+                policy.unlisted_redirect_hint(status)
+            ),
         )
         .with_transient(retry_safe && is_transient_status(status))
         .with_details(serde_json::json!({ "status_code": status })),

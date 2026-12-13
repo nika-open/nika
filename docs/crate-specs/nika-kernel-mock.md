@@ -147,6 +147,7 @@ impl MockHttp {
     pub fn new() -> Self;
     pub fn enqueue_ok(self, status: u16, body: impl Into<Bytes>) -> Self;
     pub fn enqueue_json(self, status: u16, json: &serde_json::Value) -> Self;
+    pub fn enqueue_response(self, response: HttpResponse) -> Self; // a whole response (its redirect hops)
     pub fn enqueue_err(self, error: HttpError) -> Self;
     pub fn sent_requests(&self) -> Vec<HttpRequest>;   // recorded calls
     pub fn remaining(&self) -> usize;                   // queued responses left

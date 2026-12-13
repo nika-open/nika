@@ -88,6 +88,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use futures_core::Stream;
 use nika_kernel::http::{HttpGetDyn, HttpPostDyn};
+use nika_kernel::io::http::{MAX_REDIRECTS_CEILING, RedirectHop};
 use nika_kernel::{HttpError, HttpMethod, HttpRequest, HttpResponse, HttpStreamResponse};
 
 /// Default request timeout.
@@ -351,7 +352,14 @@ impl ReqwestHttp {
 
     /// Drive the request including the manual redirect loop. Every hop
     /// is re-vetted; the final `reqwest::Response` is returned together
-    /// with the URL string that produced it.
+    /// with the URL string that produced it and every answer of the chain
+    /// ([`RedirectHop`], the final one last).
+    ///
+    /// The chain runs under the request's own limit when it names one
+    /// (never past [`MAX_REDIRECTS_CEILING`]), else the client's. A
+    /// redirect back to a URL the chain already requested is
+    /// [`HttpError::RedirectLoop`], before any contact; one past the limit
+    /// is [`HttpError::TooManyRedirects`]. Both keep the answers received.
     ///
     /// `total_deadline`: reqwest's per-request timeout spans "until the
     /// body has FINISHED" — correct for the buffered get/post paths,
@@ -363,10 +371,19 @@ impl ReqwestHttp {
         &self,
         request: HttpRequest,
         total_deadline: Option<Duration>,
-    ) -> Result<(reqwest::Response, String), HttpError> {
+    ) -> Result<(reqwest::Response, String, Vec<RedirectHop>), HttpError> {
         // The duration used in Timeout error MESSAGES (the idle guard
         // still bounds a deadline-less stream).
         let reported_timeout = total_deadline.unwrap_or(self.config.timeout);
+        let max_redirects = request
+            .max_redirects
+            .map_or(self.config.max_redirects, |asked| {
+                asked.min(MAX_REDIRECTS_CEILING)
+            });
+        let mut hops: Vec<RedirectHop> = Vec::new();
+        // The method each hop was sent with: a redirect that demotes a POST to a GET of the
+        // same URL is a new request, never a loop.
+        let mut methods: Vec<reqwest::Method> = Vec::new();
         let mut method = to_reqwest_method(request.method)?;
         // Move the owned fields out (field moves are legal on a foreign
         // `#[non_exhaustive]` struct — full destructuring is not); the
@@ -379,7 +396,7 @@ impl ReqwestHttp {
         connection_headers(credential.as_ref(), &mut headers)?;
 
         // First attempt + up to max_redirects follow-ups.
-        for _hop in 0..=u32::from(self.config.max_redirects) {
+        for hop in 0..=usize::from(max_redirects) {
             connection_hop(credential.as_ref(), &url)?;
             let vetted = self.vet(&url).await?;
 
@@ -393,10 +410,13 @@ impl ReqwestHttp {
                 builder = builder.body(bytes.clone());
             }
 
+            let sent = std::time::Instant::now();
             let response = builder
                 .send()
                 .await
                 .map_err(|e| map_send_error(&e, reported_timeout, vetted.as_str()))?;
+            hops.push(answer_of(vetted.as_str(), &response, sent.elapsed()));
+            methods.push(method.clone());
 
             let status = response.status();
             // Only the FOLLOWABLE 3xx codes drive the loop. 300 Multiple
@@ -405,60 +425,41 @@ impl ReqwestHttp {
             // normal conditional-GET answer, not an error).
             let followable = matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308);
             if followable && request.follow_redirects {
-                let location = response
-                    .headers()
-                    .get(reqwest::header::LOCATION)
-                    .and_then(|v| v.to_str().ok())
-                    .ok_or_else(|| HttpError::Other {
-                        reason: format!("redirect {status} without a Location header"),
-                    })?;
-                let next = redirect_target(&vetted, location)?;
-                // Cross-origin hop: strip credential-bearing headers so a
-                // public host can not bounce an Authorization/Cookie to a
-                // DIFFERENT host (the SSRF layer only blocks PRIVATE
-                // targets — public→public credential leak is its own
-                // class). Matches curl / reqwest redirect-policy behaviour.
-                // Method/body demotion (RFC 9110 §15.4): 303 → GET for
-                // every method EXCEPT HEAD (which stays HEAD); 301/302
-                // demote POST → GET (de-facto standard); 307/308 preserve.
-                // Decided first: a hop that keeps its body is judged on it.
-                let demote = (status == reqwest::StatusCode::SEE_OTHER
-                    && method != reqwest::Method::HEAD)
-                    || ((status == reqwest::StatusCode::MOVED_PERMANENTLY
-                        || status == reqwest::StatusCode::FOUND)
-                        && method == reqwest::Method::POST);
-                if !same_origin(&vetted, &next) {
-                    // The connection rule first: a hop off its origin is that refusal, whatever
-                    // the new URL carries.
-                    connection_hop(credential.as_ref(), next.as_str())?;
-                    strip_sensitive_headers(&mut headers);
-                    let kept_body = if demote { None } else { body.as_deref() };
-                    cross_origin_secret_hop(&next, kept_body, &mut headers, &secrets)?;
+                let hop_state = (&mut method, &mut body, &mut headers);
+                let guards = (credential.as_ref(), &secrets);
+                let next = prepare_next_hop((&vetted, &response), hop_state, guards)?;
+                // A request the chain already sent, the same method to the same URL (the
+                // fragment is never sent): the chain loops, told apart from a long chain.
+                // Both are refused before any contact, after the boundary refusals above.
+                if let Some(first) = (hops.iter().zip(&methods)).position(|(seen, sent)| {
+                    *sent == method && same_request(&seen.url, next.as_str())
+                }) {
+                    return Err(HttpError::RedirectLoop { first, hops });
                 }
-                if demote {
-                    method = reqwest::Method::GET;
-                    body = None;
-                    // The body is gone — its describing headers must not
-                    // ride along on the now-bodyless GET.
-                    strip_body_headers(&mut headers);
+                if hop == usize::from(max_redirects) {
+                    return Err(HttpError::TooManyRedirects {
+                        max: max_redirects,
+                        hops,
+                    });
                 }
                 url = next.to_string();
                 continue;
             }
 
-            return Ok((response, url));
+            return Ok((response, url, hops));
         }
 
-        Err(HttpError::Other {
-            reason: format!("too many redirects (max {})", self.config.max_redirects),
+        // Unreachable: the last hop either answers or is refused above.
+        Err(HttpError::TooManyRedirects {
+            max: max_redirects,
+            hops,
         })
     }
 
     /// Read a full response under the size cap.
     async fn read_capped(
         &self,
-        response: reqwest::Response,
-        final_url: String,
+        (response, final_url, hops): (reqwest::Response, String, Vec<RedirectHop>),
         deadline: Duration,
     ) -> Result<HttpResponse, HttpError> {
         let max = self.config.max_response_bytes;
@@ -497,12 +498,7 @@ impl ReqwestHttp {
             collected.extend_from_slice(&chunk);
         }
 
-        Ok(HttpResponse::new(
-            status,
-            headers,
-            Bytes::from(collected),
-            final_url,
-        ))
+        Ok(HttpResponse::new(status, headers, Bytes::from(collected), final_url).with_hops(hops))
     }
 }
 
@@ -514,8 +510,8 @@ impl HttpGetDyn for ReqwestHttp {
     /// bytes.
     async fn get(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
         let deadline = request.timeout.unwrap_or(self.config.timeout);
-        let (response, final_url) = self.execute(request, Some(deadline)).await?;
-        self.read_capped(response, final_url, deadline).await
+        let answered = self.execute(request, Some(deadline)).await?;
+        self.read_capped(answered, deadline).await
     }
 }
 
@@ -534,8 +530,8 @@ impl HttpPostDyn for ReqwestHttp {
     /// contract verbatim).
     async fn post(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
         let deadline = request.timeout.unwrap_or(self.config.timeout);
-        let (response, final_url) = self.execute(request, Some(deadline)).await?;
-        self.read_capped(response, final_url, deadline).await
+        let answered = self.execute(request, Some(deadline)).await?;
+        self.read_capped(answered, deadline).await
     }
 
     /// Send a request and receive a streaming response. The body stream
@@ -557,7 +553,7 @@ impl HttpPostDyn for ReqwestHttp {
         let max = self.config.max_response_bytes;
         let timeout = request.timeout.unwrap_or(self.config.timeout);
         let explicit_deadline = request.timeout;
-        let (response, final_url) = self.execute(request, explicit_deadline).await?;
+        let (response, final_url, _hops) = self.execute(request, explicit_deadline).await?;
 
         let content_length = response.content_length();
         if let Some(len) = content_length
@@ -585,6 +581,86 @@ impl HttpPostDyn for ReqwestHttp {
             Box::pin(body),
         ))
     }
+}
+
+/// The request a followable redirect leads to, prepared in place: the
+/// `Location` resolved, and on a hop to another origin the connection rule,
+/// the credential-bearing headers stripped and the secret rule; then the
+/// method and body demoted where the status says so.
+///
+/// Cross-origin hop: strip credential-bearing headers so a public host can
+/// not bounce an Authorization/Cookie to a DIFFERENT host (the SSRF layer
+/// only blocks PRIVATE targets — public→public credential leak is its own
+/// class). Matches curl / reqwest redirect-policy behaviour. Method/body
+/// demotion (RFC 9110 §15.4): 303 → GET for every method EXCEPT HEAD (which
+/// stays HEAD); 301/302 demote POST → GET (de-facto standard); 307/308
+/// preserve. Decided first: a hop that keeps its body is judged on it.
+fn prepare_next_hop(
+    (vetted, response): (&url::Url, &reqwest::Response),
+    (method, body, headers): (
+        &mut reqwest::Method,
+        &mut Option<Bytes>,
+        &mut BTreeMap<String, String>,
+    ),
+    (credential, secrets): (
+        Option<&nika_kernel::io::http::RequestCredential>,
+        &nika_kernel::io::http::RequestSecrets,
+    ),
+) -> Result<url::Url, HttpError> {
+    let status = response.status();
+    let location = response
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| HttpError::Other {
+            reason: format!("redirect {status} without a Location header"),
+        })?;
+    let next = redirect_target(vetted, location)?;
+    let demote = (status == reqwest::StatusCode::SEE_OTHER && *method != reqwest::Method::HEAD)
+        || ((status == reqwest::StatusCode::MOVED_PERMANENTLY
+            || status == reqwest::StatusCode::FOUND)
+            && *method == reqwest::Method::POST);
+    if !same_origin(vetted, &next) {
+        // The connection rule first: a hop off its origin is that refusal, whatever the new URL
+        // carries.
+        connection_hop(credential, next.as_str())?;
+        strip_sensitive_headers(headers);
+        let kept_body = if demote { None } else { body.as_deref() };
+        cross_origin_secret_hop(&next, kept_body, headers, secrets)?;
+    }
+    if demote {
+        *method = reqwest::Method::GET;
+        *body = None;
+        // The body is gone — its describing headers must not ride along on the now-bodyless GET.
+        strip_body_headers(headers);
+    }
+    Ok(next)
+}
+
+/// Whether two URLs make the same request: equal once the fragment, which a client never sends,
+/// is set aside.
+fn same_request(a: &str, b: &str) -> bool {
+    fn sent(url: &str) -> &str {
+        url.split_once('#').map_or(url, |(sent, _)| sent)
+    }
+    sent(a) == sent(b)
+}
+
+/// One answer of a chain, as received: the URL it came from, its status, its `Location` and
+/// `Content-Type` as the server wrote them (a value that is not visible ASCII is absent), and the
+/// time to its head.
+fn answer_of(url: &str, response: &reqwest::Response, elapsed: Duration) -> RedirectHop {
+    let header = |name: reqwest::header::HeaderName| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+    };
+    RedirectHop::new(url, response.status().as_u16())
+        .with_elapsed(elapsed)
+        .with_location(header(reqwest::header::LOCATION))
+        .with_content_type(header(reqwest::header::CONTENT_TYPE))
 }
 
 // The credential-header list is the KERNEL's — one list, shared with the

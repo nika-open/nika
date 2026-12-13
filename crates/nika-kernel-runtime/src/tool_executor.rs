@@ -313,6 +313,64 @@ impl StopOutcome {
     }
 }
 
+/// A redirect chain a call stopped before its last answer, with the answers
+/// it received: it went back to a URL it had requested (`Loop`, `first`
+/// being that hop, from 0), or ran past its limit (`Limit`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum StoppedRedirect {
+    /// The chain went back to the URL of hop `first`.
+    Loop {
+        /// The zero-based hop whose URL came back.
+        first: usize,
+        /// The answers received, in order.
+        hops: Vec<nika_kernel_core::io::http::RedirectHop>,
+    },
+    /// The chain ran past `max` redirects.
+    Limit {
+        /// The limit the chain ran under.
+        max: u8,
+        /// The answers received, in order; the last is a redirect not followed.
+        hops: Vec<nika_kernel_core::io::http::RedirectHop>,
+    },
+}
+
+impl StoppedRedirect {
+    /// The answers the chain received, for a reader that must rewrite them
+    /// before they leave (a connection's echo scan masks its credential in
+    /// each).
+    pub fn hops_mut(&mut self) -> &mut [nika_kernel_core::io::http::RedirectHop] {
+        match self {
+            Self::Loop { hops, .. } | Self::Limit { hops, .. } => hops,
+        }
+    }
+
+    /// The `redirects` object of the error's details: `stopped` (`loop` or
+    /// `limit`), `first_hop` or `max`, and `hops`, each hop as
+    /// [`RedirectHop::to_value`](nika_kernel_core::io::http::RedirectHop::to_value)
+    /// projects it.
+    #[must_use]
+    pub fn to_value(&self) -> serde_json::Value {
+        let shown = |hops: &[nika_kernel_core::io::http::RedirectHop]| {
+            hops.iter()
+                .map(nika_kernel_core::io::http::RedirectHop::to_value)
+                .collect::<Vec<_>>()
+        };
+        match self {
+            Self::Loop { first, hops } => serde_json::json!({
+                "stopped": "loop",
+                "first_hop": first,
+                "hops": shown(hops),
+            }),
+            Self::Limit { max, hops } => serde_json::json!({
+                "stopped": "limit",
+                "max": max,
+                "hops": shown(hops),
+            }),
+        }
+    }
+}
+
 /// A call the run stopped waiting for (the operator's Stop, a task
 /// `timeout:` that dropped the attempt): the tool, the call's id, and what
 /// became of the call.
@@ -366,6 +424,9 @@ pub struct ToolErrorDetails {
     pub accepted: Option<Vec<u16>>,
     /// The call the run stopped waiting for, when that is why it failed.
     pub stopped_call: Option<Box<StoppedCall>>,
+    /// The redirect chain the call stopped, when that is why it failed and
+    /// the call asked for its hops (`nika:fetch` `redirects:`).
+    pub redirect: Option<Box<StoppedRedirect>>,
     /// What the call had already billed before it failed. A cost fact for
     /// the run's ledger, never part of the spec's `details` object.
     pub spent: Option<SpentBeforeFailure>,
@@ -482,6 +543,13 @@ impl ToolErrorDetails {
         self
     }
 
+    /// The redirect chain the failed call stopped.
+    #[must_use]
+    pub fn with_redirect(mut self, stopped: StoppedRedirect) -> Self {
+        self.redirect = Some(Box::new(stopped));
+        self
+    }
+
     /// What the failed call had already billed.
     #[must_use]
     pub fn with_spent(mut self, spent: SpentBeforeFailure) -> Self {
@@ -495,11 +563,13 @@ impl ToolErrorDetails {
         self.status_code.is_none()
             && self.accepted.is_none()
             && self.stopped_call.is_none()
+            && self.redirect.is_none()
             && self.spent.is_none()
     }
 
     /// The `details` object of the error: only the facts present, keyed as
-    /// the spec names them (`status_code`, `accepted`, `stopped_call`). The
+    /// the spec names them (`status_code`, `accepted`, `stopped_call`,
+    /// `redirects`). The
     /// spend a failed call had already billed is not one of them: it rides
     /// the run's cost channels (`cost_usd`, `cost_unpriced`).
     #[must_use]
@@ -513,6 +583,9 @@ impl ToolErrorDetails {
         }
         if let Some(stopped) = &self.stopped_call {
             details.insert("stopped_call".to_owned(), stopped.to_value());
+        }
+        if let Some(stopped) = &self.redirect {
+            details.insert("redirects".to_owned(), stopped.to_value());
         }
         serde_json::Value::Object(details)
     }

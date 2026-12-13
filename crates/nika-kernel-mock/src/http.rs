@@ -78,6 +78,15 @@ impl MockHttp {
         self
     }
 
+    /// Enqueue a response built whole (builder) — for a consumer that reads
+    /// what the other builders leave empty, such as the answers of a redirect
+    /// chain ([`HttpResponse::with_hops`]).
+    #[must_use]
+    pub fn enqueue_response(self, response: HttpResponse) -> Self {
+        self.responses.lock().push_back(Ok(response));
+        self
+    }
+
     /// Enqueue an error response (builder).
     #[must_use]
     pub fn enqueue_err(self, error: HttpError) -> Self {

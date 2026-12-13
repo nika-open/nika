@@ -68,6 +68,10 @@ pub struct HttpRequest {
     pub timeout: Option<Duration>,
     /// Whether to follow redirects.
     pub follow_redirects: bool,
+    /// This request's own redirect limit: how many redirects it may follow, at most
+    /// [`MAX_REDIRECTS_CEILING`] (a larger value is read as the ceiling). `None` keeps the
+    /// client's configured limit.
+    pub max_redirects: Option<u8>,
     /// The run's resolved secrets ([`RequestSecrets`]): on a redirect to another origin, a
     /// header that carries one is dropped, and a hop that would resend one in its URL or body is
     /// refused. Empty by default.
@@ -363,6 +367,7 @@ impl HttpRequest {
             body: None,
             timeout: None,
             follow_redirects: true,
+            max_redirects: None,
             secrets: RequestSecrets::default(),
             credential: None,
         }
@@ -378,6 +383,7 @@ impl HttpRequest {
             body: None,
             timeout: None,
             follow_redirects: true,
+            max_redirects: None,
             secrets: RequestSecrets::default(),
             credential: None,
         }
@@ -403,6 +409,9 @@ pub struct HttpResponse {
     pub body: Bytes,
     /// Final URL after redirects.
     pub final_url: String,
+    /// Every answer of the request's redirect chain, in order, this response last. Empty when the
+    /// transport does not record its hops (a test double, for one).
+    pub hops: Vec<RedirectHop>,
 }
 
 impl HttpResponse {
@@ -419,8 +428,110 @@ impl HttpResponse {
             headers,
             body,
             final_url: final_url.into(),
+            hops: Vec::new(),
         }
     }
+
+    /// The same response, with the answers of its redirect chain (this response last).
+    #[must_use]
+    pub fn with_hops(mut self, hops: Vec<RedirectHop>) -> Self {
+        self.hops = hops;
+        self
+    }
+}
+
+/// The most redirects one request may follow, whatever it asks for: the bound `nika:fetch`
+/// `redirects.max` is judged against.
+pub const MAX_REDIRECTS_CEILING: u8 = nika_cap::MAX_FETCH_REDIRECTS;
+
+/// One answer of a redirect chain, as the transport received it: the URL it requested, the
+/// status, the `Location` the server sent, the content type, and the time from sending the
+/// request to the answer's head.
+///
+/// `url` is the URL the transport requested, as it held it; a reader that shows it strips its
+/// userinfo. `location` is the header as the server wrote it, never resolved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RedirectHop {
+    /// The URL this answer came from.
+    pub url: String,
+    /// Its HTTP status.
+    pub status: u16,
+    /// Its `Location` header, as the server wrote it.
+    pub location: Option<String>,
+    /// Its `Content-Type` header.
+    pub content_type: Option<String>,
+    /// From sending the request to receiving the answer's head; `None` when the transport did
+    /// not time it.
+    pub elapsed: Option<Duration>,
+}
+
+impl RedirectHop {
+    /// One answer of a chain.
+    #[must_use]
+    pub fn new(url: impl Into<String>, status: u16) -> Self {
+        Self {
+            url: url.into(),
+            status,
+            location: None,
+            content_type: None,
+            elapsed: None,
+        }
+    }
+
+    /// The time from sending the request to receiving the answer's head.
+    #[must_use]
+    pub fn with_elapsed(mut self, elapsed: Duration) -> Self {
+        self.elapsed = Some(elapsed);
+        self
+    }
+
+    /// The answer's `Location` header.
+    #[must_use]
+    pub fn with_location(mut self, location: Option<String>) -> Self {
+        self.location = location;
+        self
+    }
+
+    /// The answer's `Content-Type` header.
+    #[must_use]
+    pub fn with_content_type(mut self, content_type: Option<String>) -> Self {
+        self.content_type = content_type;
+        self
+    }
+
+    /// The hop as a workflow reads it, the one projection the output and an error's details
+    /// share: `{url, status_code, location, content_type, elapsed_ms}`. `url` keeps its query
+    /// (where a redirect leads is often in it) and drops its userinfo and fragment; `location`
+    /// is the header as written; a missing header, or a time not taken, is `null`.
+    #[must_use]
+    pub fn to_value(&self) -> serde_json::Value {
+        serde_json::json!({
+            "url": shown_url(&self.url),
+            "status_code": self.status,
+            "location": self.location,
+            "content_type": self.content_type,
+            "elapsed_ms": self
+                .elapsed
+                .map(|elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)),
+        })
+    }
+}
+
+/// A requested URL as a hop shows it: without its fragment (never sent) and without the userinfo
+/// of its authority (`scheme://user:pass@host` → `scheme://host`). The transport hands its hops
+/// serialized URLs, whose authority runs from `//` to the next `/`, `?` or `#`.
+fn shown_url(url: &str) -> String {
+    let sent = url.split_once('#').map_or(url, |(sent, _)| sent);
+    let Some((scheme, rest)) = sent.split_once("://") else {
+        return sent.to_owned();
+    };
+    let end = rest.find(['/', '?']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    format!("{scheme}://{host}{tail}")
 }
 
 /// A streaming HTTP response.
@@ -533,6 +644,7 @@ impl std::fmt::Debug for HttpRequest {
             )
             .field("timeout", &self.timeout)
             .field("follow_redirects", &self.follow_redirects)
+            .field("max_redirects", &self.max_redirects)
             .field("secrets", &self.secrets)
             .field("credential", &self.credential)
             .finish()
@@ -546,6 +658,7 @@ impl std::fmt::Debug for HttpResponse {
             .field("headers", &redacted_headers(&self.headers))
             .field("body", &format_args!("<{} bytes>", self.body.len()))
             .field("final_url", &self.final_url)
+            .field("hops", &self.hops.len())
             .finish()
     }
 }
@@ -652,6 +765,25 @@ pub enum HttpError {
         host: String,
         /// Where the secret sat: `the URL` or `the request body`.
         carrier: &'static str,
+    },
+
+    /// The redirect chain came back to a URL it had already requested: a loop, told apart from
+    /// a long chain. Not transient: the same request loops again.
+    #[error("redirect loop: hop {} went back to the URL of hop {}", .hops.len(), .first + 1)]
+    RedirectLoop {
+        /// The zero-based hop whose URL the chain requested again.
+        first: usize,
+        /// The answers received, in order; the last one points back to `first`.
+        hops: Vec<RedirectHop>,
+    },
+
+    /// The redirect chain was longer than the request's limit. Not transient.
+    #[error("too many redirects (max {max})")]
+    TooManyRedirects {
+        /// The limit the request ran under.
+        max: u8,
+        /// The answers received, in order; the last one is a redirect not followed.
+        hops: Vec<RedirectHop>,
     },
 
     /// Other HTTP error.
@@ -798,6 +930,34 @@ mod tests {
         );
         assert_eq!(resp.status, 200);
         assert_eq!(resp.body, Bytes::from_static(b"ok"));
+    }
+
+    #[test]
+    fn a_hop_shows_its_query_and_hides_its_userinfo_and_fragment() {
+        let hop = RedirectHop::new(
+            "https://user:pass@resolver.test:8443/01/09506000134352?linkType=all#top",
+            302,
+        )
+        .with_elapsed(Duration::from_millis(42))
+        .with_location(Some("/next?x=1".to_owned()));
+        assert_eq!(
+            hop.to_value(),
+            serde_json::json!({
+                "url": "https://resolver.test:8443/01/09506000134352?linkType=all",
+                "status_code": 302,
+                "location": "/next?x=1",
+                "content_type": null,
+                "elapsed_ms": 42,
+            })
+        );
+        for (raw, shown) in [
+            ("http://h.test", "http://h.test"),
+            ("http://a@h.test?q=@x", "http://h.test?q=@x"),
+            ("http://h.test/p@q", "http://h.test/p@q"),
+            ("not a url#frag", "not a url"),
+        ] {
+            assert_eq!(shown_url(raw), shown, "{raw}");
+        }
     }
 
     #[test]

@@ -57,6 +57,7 @@ in the published specification. Names come from `nika catalog --tools`,
 | `nika:fetch` `mode: links`, `text`, `selector` with `selector:` | the links of a page, plain text, one CSS-selected region | stdlib extract modes |
 | `nika:fetch` `traverse: { max_pages, respect_robots }` | a bounded same-origin crawl (1 to 25 pages, robots honored) returning page digests | stdlib §`nika:fetch` |
 | `nika:fetch` `response: { accept: [200, 404] }` | a status is an answer, not a failure (a health probe) | stdlib §`nika:fetch` |
+| `nika:fetch` `redirects: { follow?, max? }` | where a link leads, hop by hop: each answer's URL (query kept), status, `Location`, type and time in `hops`; `follow: false` stops at the first answer; a loop and a chain past `max` fail apart, their hops in `error.details.redirects` | stdlib §`nika:fetch` |
 | `nika:fetch` `method:`, `headers:`, `body:`, `form:`, `multipart:` | an API call, a form post, a file upload (a send: propose it) | stdlib §`nika:fetch` |
 | `nika:read`, `nika:glob`, `nika:grep` | local files, a folder of them, a search across them | `image-fx-batch` |
 | `exec:` with `permits.exec: [<program>]` | a program has no builtin twin (git, a test runner) | `standup-digest` |

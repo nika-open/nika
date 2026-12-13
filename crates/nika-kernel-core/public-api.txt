@@ -1255,6 +1255,9 @@ pub nika_kernel_core::io::http::HttpError::HostNotAllowed
 pub nika_kernel_core::io::http::HttpError::HostNotAllowed::host: alloc::string::String
 pub nika_kernel_core::io::http::HttpError::Other
 pub nika_kernel_core::io::http::HttpError::Other::reason: alloc::string::String
+pub nika_kernel_core::io::http::HttpError::RedirectLoop
+pub nika_kernel_core::io::http::HttpError::RedirectLoop::first: usize
+pub nika_kernel_core::io::http::HttpError::RedirectLoop::hops: alloc::vec::Vec<nika_kernel_core::io::http::RedirectHop>
 pub nika_kernel_core::io::http::HttpError::RedirectWouldCarrySecret
 pub nika_kernel_core::io::http::HttpError::RedirectWouldCarrySecret::carrier: &'static str
 pub nika_kernel_core::io::http::HttpError::RedirectWouldCarrySecret::host: alloc::string::String
@@ -1265,6 +1268,9 @@ pub nika_kernel_core::io::http::HttpError::Timeout::duration_ms: u64
 pub nika_kernel_core::io::http::HttpError::TooLarge
 pub nika_kernel_core::io::http::HttpError::TooLarge::max: u64
 pub nika_kernel_core::io::http::HttpError::TooLarge::size: u64
+pub nika_kernel_core::io::http::HttpError::TooManyRedirects
+pub nika_kernel_core::io::http::HttpError::TooManyRedirects::hops: alloc::vec::Vec<nika_kernel_core::io::http::RedirectHop>
+pub nika_kernel_core::io::http::HttpError::TooManyRedirects::max: u8
 pub nika_kernel_core::io::http::HttpError::Unsupported
 pub nika_kernel_core::io::http::HttpError::Unsupported::reason: alloc::string::String
 impl core::error::Error for nika_kernel_core::io::http::HttpError
@@ -1386,6 +1392,7 @@ pub nika_kernel_core::io::http::HttpRequest::body: core::option::Option<bytes::b
 pub nika_kernel_core::io::http::HttpRequest::credential: core::option::Option<nika_kernel_core::io::http::RequestCredential>
 pub nika_kernel_core::io::http::HttpRequest::follow_redirects: bool
 pub nika_kernel_core::io::http::HttpRequest::headers: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub nika_kernel_core::io::http::HttpRequest::max_redirects: core::option::Option<u8>
 pub nika_kernel_core::io::http::HttpRequest::method: nika_kernel_core::io::http::HttpMethod
 pub nika_kernel_core::io::http::HttpRequest::secrets: nika_kernel_core::io::http::RequestSecrets
 pub nika_kernel_core::io::http::HttpRequest::timeout: core::option::Option<core::time::Duration>
@@ -1426,9 +1433,11 @@ pub fn nika_kernel_core::io::http::HttpRequest::as_any(&self) -> &(dyn core::any
 pub nika_kernel_core::io::http::HttpResponse::body: bytes::bytes::Bytes
 pub nika_kernel_core::io::http::HttpResponse::final_url: alloc::string::String
 pub nika_kernel_core::io::http::HttpResponse::headers: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub nika_kernel_core::io::http::HttpResponse::hops: alloc::vec::Vec<nika_kernel_core::io::http::RedirectHop>
 pub nika_kernel_core::io::http::HttpResponse::status: u16
 impl nika_kernel_core::io::http::HttpResponse
 pub fn nika_kernel_core::io::http::HttpResponse::new(status: u16, headers: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>, body: bytes::bytes::Bytes, final_url: impl core::convert::Into<alloc::string::String>) -> Self
+pub fn nika_kernel_core::io::http::HttpResponse::with_hops(self, hops: alloc::vec::Vec<nika_kernel_core::io::http::RedirectHop>) -> Self
 impl core::clone::Clone for nika_kernel_core::io::http::HttpResponse
 pub fn nika_kernel_core::io::http::HttpResponse::clone(&self) -> nika_kernel_core::io::http::HttpResponse
 impl core::fmt::Debug for nika_kernel_core::io::http::HttpResponse
@@ -1487,6 +1496,51 @@ impl<T> core::convert::From<T> for nika_kernel_core::io::http::HttpStreamRespons
 pub fn nika_kernel_core::io::http::HttpStreamResponse::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_kernel_core::io::http::HttpStreamResponse where T: 'static
 pub fn nika_kernel_core::io::http::HttpStreamResponse::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_kernel_core::io::http::RedirectHop
+pub nika_kernel_core::io::http::RedirectHop::content_type: core::option::Option<alloc::string::String>
+pub nika_kernel_core::io::http::RedirectHop::elapsed: core::option::Option<core::time::Duration>
+pub nika_kernel_core::io::http::RedirectHop::location: core::option::Option<alloc::string::String>
+pub nika_kernel_core::io::http::RedirectHop::status: u16
+pub nika_kernel_core::io::http::RedirectHop::url: alloc::string::String
+impl nika_kernel_core::io::http::RedirectHop
+pub fn nika_kernel_core::io::http::RedirectHop::new(url: impl core::convert::Into<alloc::string::String>, status: u16) -> Self
+pub fn nika_kernel_core::io::http::RedirectHop::to_value(&self) -> serde_json::value::Value
+pub fn nika_kernel_core::io::http::RedirectHop::with_content_type(self, content_type: core::option::Option<alloc::string::String>) -> Self
+pub fn nika_kernel_core::io::http::RedirectHop::with_elapsed(self, elapsed: core::time::Duration) -> Self
+pub fn nika_kernel_core::io::http::RedirectHop::with_location(self, location: core::option::Option<alloc::string::String>) -> Self
+impl core::clone::Clone for nika_kernel_core::io::http::RedirectHop
+pub fn nika_kernel_core::io::http::RedirectHop::clone(&self) -> nika_kernel_core::io::http::RedirectHop
+impl core::cmp::Eq for nika_kernel_core::io::http::RedirectHop
+impl core::cmp::PartialEq for nika_kernel_core::io::http::RedirectHop
+pub fn nika_kernel_core::io::http::RedirectHop::eq(&self, other: &nika_kernel_core::io::http::RedirectHop) -> bool
+impl core::fmt::Debug for nika_kernel_core::io::http::RedirectHop
+pub fn nika_kernel_core::io::http::RedirectHop::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_kernel_core::io::http::RedirectHop
+impl<D> owo_colors::OwoColorize for nika_kernel_core::io::http::RedirectHop
+impl<T, U> core::convert::Into<U> for nika_kernel_core::io::http::RedirectHop where U: core::convert::From<T>
+pub fn nika_kernel_core::io::http::RedirectHop::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_kernel_core::io::http::RedirectHop where U: core::convert::Into<T>
+pub type nika_kernel_core::io::http::RedirectHop::Error = core::convert::Infallible
+pub fn nika_kernel_core::io::http::RedirectHop::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_kernel_core::io::http::RedirectHop where U: core::convert::TryFrom<T>
+pub type nika_kernel_core::io::http::RedirectHop::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_kernel_core::io::http::RedirectHop::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_kernel_core::io::http::RedirectHop where T: core::clone::Clone
+pub type nika_kernel_core::io::http::RedirectHop::Owned = T
+pub fn nika_kernel_core::io::http::RedirectHop::clone_into(&self, target: &mut T)
+pub fn nika_kernel_core::io::http::RedirectHop::to_owned(&self) -> T
+impl<T> core::any::Any for nika_kernel_core::io::http::RedirectHop where T: 'static + ?core::marker::Sized
+pub fn nika_kernel_core::io::http::RedirectHop::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_kernel_core::io::http::RedirectHop where T: ?core::marker::Sized
+pub fn nika_kernel_core::io::http::RedirectHop::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_kernel_core::io::http::RedirectHop where T: ?core::marker::Sized
+pub fn nika_kernel_core::io::http::RedirectHop::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_kernel_core::io::http::RedirectHop where T: core::clone::Clone
+pub unsafe fn nika_kernel_core::io::http::RedirectHop::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_kernel_core::io::http::RedirectHop
+pub fn nika_kernel_core::io::http::RedirectHop::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_kernel_core::io::http::RedirectHop where T: 'static
+pub fn nika_kernel_core::io::http::RedirectHop::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub struct nika_kernel_core::io::http::RequestCredential
 impl nika_kernel_core::io::http::RequestCredential
 pub fn nika_kernel_core::io::http::RequestCredential::header(&self) -> &str
@@ -1561,6 +1615,7 @@ impl<T> core::convert::From<T> for nika_kernel_core::io::http::RequestSecrets
 pub fn nika_kernel_core::io::http::RequestSecrets::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_kernel_core::io::http::RequestSecrets where T: 'static
 pub fn nika_kernel_core::io::http::RequestSecrets::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub const nika_kernel_core::io::http::MAX_REDIRECTS_CEILING: u8
 pub const nika_kernel_core::io::http::SENSITIVE_HEADERS: [&str; 12]
 pub trait nika_kernel_core::io::http::HttpClient: nika_kernel_core::io::http::HttpGet + nika_kernel_core::io::http::HttpPost
 impl<T: nika_kernel_core::io::http::HttpGet + nika_kernel_core::io::http::HttpPost> nika_kernel_core::io::http::HttpClient for T

@@ -130,7 +130,7 @@ fn a_kept_parent_keeps_every_child_it_cites() {
     let kept_bytes = 51 * round.len() as u64 + (parent.len() + newer.len()) as u64;
     assert_eq!(
         report,
-        GcReport::new(1, 0, 0, 53, kept_bytes),
+        GcReport::new(1, 0, 0, 53, kept_bytes).with_removed(vec!["round-old.ndjson".to_owned()]),
         "one rotated · the parent, its 41 children, ten round runs and the newer calibration kept"
     );
     let mut kept = children;
@@ -224,8 +224,8 @@ fn an_orphan_child_rotates_as_an_ordinary_trace() {
     );
 }
 
-/// NIK-385 · a failed root the rotation keeps first keeps its children,
-/// and the budget, which never removes the newest failure, leaves them too.
+/// A failed root the rotation keeps in its window keeps its children, and
+/// the budget, which never removes the newest failure, leaves them too.
 #[test]
 fn a_kept_failed_root_keeps_its_children() {
     let (ok, fail) = (TraceState::Succeeded, TraceState::Failed);
@@ -245,8 +245,8 @@ fn a_kept_failed_root_keeps_its_children() {
 
     assert_eq!(
         plan_names(&traces, &keeping(2)),
-        each(&["ok-1", "ok-2", "ok-3", "ok-4", "step-2"], Reason::Rotated),
-        "the failure and the newest success fill the window of w; its children count in none"
+        each(&["ok-2", "ok-3", "ok-4", "step-2"], Reason::Rotated),
+        "the failure in its window, the two newest successes in theirs; its children count in none"
     );
     let tight = RetentionConfig::new(10, Duration::from_secs(365 * DAY), 1);
     assert_eq!(

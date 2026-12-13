@@ -357,6 +357,7 @@ test:
 | `env` | no | object | OS environment variables for **this subprocess** · key→value map · applied over the COMPOSED environment ([01 §permits](./01-envelope.md#permits--optional--the-declared-capability-boundary) env · never inherited) |
 | `stdin` | no | string | Stdin data · may use `${{ ... }}` |
 | `capture` | no | enum | `stdout` (default) · `stderr` · `combined` · `structured` (= `{ stdout, stderr, exit_code }`) — the **source** |
+| `ok_exit` | no | array | The exit codes that settle as **success**, `1..=16` distinct integers in `0..=255` (`[0, 1]` for `grep` or `git diff --quiet`) · any other exit fails the task `NIKA-EXEC-001`, **in every capture mode, `structured` included** · absent: `[0]` in `stdout` · `stderr` · `combined`, and every exit in `structured` (the rule below) |
 | `decode` | no | enum | `text` (default) · `json` · `jsonl` · `bytes` — how the captured **string** becomes a value ([09 §decode](./09-types.md#decode--how-exec-bytes-become-a-value-normative)) · illegal with `capture: structured` (`NIKA-PARSE-025` — that capture already IS an object) · a non-parsing stream settles the task `failure` inside `on_error:` scope |
 
 > **`exec.env` is a subprocess field, never an envelope block**: no top-level
@@ -411,6 +412,12 @@ The engine MUST ·
   then `when: "${{ with.code != 0 }}"`) ·
   the one-obvious-way split · default modes for « must succeed » · structured
   for « inspect the outcome »
+- **`ok_exit` names the exits that succeed, in every mode** · an exit it does
+  not list fails the task `NIKA-EXEC-001`, the structured capture included, so
+  « keep stdout, stderr and the code, and stop on a failure » is one field, not
+  a `nika:jq` and a `nika:assert` after every call · an exit it lists settles
+  as success with its output (`exit_code` tells them apart under
+  `structured`)
 
 ---
 

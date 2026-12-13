@@ -518,8 +518,9 @@ invoke: { tool: "nika:fetch", args: { url: "https://example.com/article", mode: 
 | `multipart` | `multipart/form-data` parts array · `{name, value}` text XOR `{name, path, filename?, content_type?}` file · every `path` rides the `permits.fs` READ boundary (`NIKA-SEC-004` on escape) · ≤64 parts · ≤32 MiB total · body-bearing method required |
 | `mode` | extraction mode · see `extract-modes-v0.1.md` · default `markdown` (a body served as text, such as CSV or JSON, comes back as served · [extract-modes §a body served as text](./extract-modes-v0.1.md#the-canonical-modes)) |
 | `jq` | a jq expression · only with `mode: jq` (structured JSON extraction · replaces the former JSONPath mode) |
-| `traverse` | bounded same-origin crawl · `{ max_pages: 1..=25 (required), respect_robots?: bool (default true) }` · GET only · excludes `mode`/`selector`/`jq`/`body`/`form`/`multipart`/`headers`/`response` |
+| `traverse` | bounded same-origin crawl · `{ max_pages: 1..=25 (required), respect_robots?: bool (default true) }` · GET only · excludes `mode`/`selector`/`jq`/`body`/`form`/`multipart`/`headers`/`response`/`redirects` |
 | `response` | optional closed object `{ accept: [200, 404] }` · `accept` is required: 1..=16 distinct integer final HTTP statuses in 200..=599 · no ranges, wildcards, strings, booleans or floats · excludes `traverse` |
+| `redirects` | optional closed object `{ follow?: bool (default true), max?: 0..=20 }` · reports every answer of the redirect chain as `hops` · `max` with `follow: false` is refused · excludes `traverse` · see **Redirects as evidence** below |
 
 **Payload exclusivity (normative)** · at most ONE of `body` · `form` ·
 `multipart`; `form`/`multipart` require a body-bearing method (`POST` ·
@@ -581,7 +582,8 @@ law](../spec/05-errors.md#the-effect-safe-retry-law-normative--issue-1371)).
 `GET`/`HEAD` and keyed calls keep the status table.
 To poll a pending resource · the jq-error pattern
 ([08 H19](../spec/08-out-of-scope.md)), not status-code inspection.
-Redirects follow up to an engine cap · the FINAL status decides.
+Redirects follow up to an engine cap (`redirects.max` sets it, at most 20) ·
+the FINAL status decides.
 
 **Status as data (normative)** · a present `response` opts into an exact
 accepted-status set. Every listed status produces the same output shape,
@@ -596,7 +598,8 @@ failure rules. `url` identifies the final response route after redirects,
 serialized as an HTTP(S) URL without userinfo, query or fragment; it is
 `null` when that identity is unavailable or invalid. An engine MUST NOT
 substitute the requested URL for an unknown final destination. Response
-headers are not emitted. The presence of `response`, never the status
+headers are not emitted, except each hop's `Location` and `Content-Type`
+under `redirects` (**Redirects as evidence** below). The presence of `response`, never the status
 itself, determines this output shape. Without `response`, the extracted
 body and existing diagnostics are unchanged.
 
@@ -639,6 +642,38 @@ when: ${{ with.observed_status == 404 }}
 Its 404 follows the success edge; a failure edge is reserved for actual failures.
 JSON extraction of an HTML error body still fails, and a HEAD or 204
 response with an empty body remains an empty string under `mode: raw`.
+
+**Redirects as evidence (normative)** · `redirects` makes the redirect chain an
+observation: where a link leads, hop by hop. It grants no network permission, and every hop is
+judged by the workflow's `permits.net.http` and the SSRF floor as the first request is.
+
+- **The shape.** A present `redirects` opts into the `{status_code, url, body}` output shape the
+  way `response` does, and adds `hops`: one entry per answer the chain received, in order, the
+  final one last, each `{url, status_code, location, content_type, elapsed_ms}`. `url` is the URL
+  that answer came from with its query string, without userinfo or fragment (where a redirect
+  leads is often in its query). `location` and `content_type` are those headers as the server
+  wrote them, `null` when absent; `location` is never resolved, the next hop's `url` is.
+  `elapsed_ms` is the time from sending the request to the answer's head, `null` when the engine
+  did not time it, never a made-up figure. Without `response`, the accepted set is the default
+  2xx. Without `redirects`, the output is unchanged.
+- **`follow: false`** makes the first answer the final one: a 3xx and its `Location` are read as
+  data when `response.accept` lists its status, and an unlisted one is
+  `NIKA-BUILTIN-FETCH-001` as any unlisted status is. **`max`** is how many redirects the call
+  follows, `0..=20`; absent, the engine's cap holds. `max` beside a literal `follow: false` is
+  refused: it bounds what that call never does.
+- **A loop and a long chain are told apart.** A redirect to a URL the chain already requested
+  (the fragment set aside, as a client never sends it) is a loop, and one past `max` is a long
+  chain: both are refused before any contact and stay `NIKA-BUILTIN-FETCH-001`, not transient,
+  each with its own message. With `redirects`, the error carries the answers received at
+  `error.details.redirects`: `{stopped: "loop", first_hop: <index>, hops}` or
+  `{stopped: "limit", max, hops}`. A refusal of the permits or the SSRF floor keeps its own
+  code (`NIKA-SEC-004` · `NIKA-SEC-005` · `NIKA-SEC-017`) and carries no details.
+- **A connection request** is masked as its response is: the echo scan reads every hop's
+  `url`, `location` and `content_type`, and the hops of a stopped chain.
+
+Literal malformed policies refuse at check; resolved ones, agent tool calls included, are judged
+again before any request. Unknown keys, a present null, a `follow` that is not a boolean and a
+`max` that is not an integer in `0..=20` are errors, never coerced.
 
 **Connections (normative)** · a fetch that names `connection` calls the project's API with the
 credential the project declares; the workflow never holds it.

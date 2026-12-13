@@ -35,11 +35,19 @@
 //! case file: the run is unchanged. The second line of every verdict says
 //! what was simulated, counted from the run's outcome: the model steps
 //! samples answered and the ones the mock default answered.
+//!
+//! A case file also keeps the case's INPUTS and what must hold of its
+//! outputs, its EXPECTATIONS (#2274 · #2303 · the `case_file` module):
+//! `nika test <file> --case <name>` is then the whole command, `--update`
+//! with `--var` writes the inputs, and an expectation the run breaks fails
+//! the case and refuses `--update`, naming it. With no `--case`, every case
+//! the folder holds for the file runs, one verdict each.
 
 // Like `run`, the verb owns its streams (verdict/diff on stdout ·
 // diagnostics on stderr) — the same sanctioned exemption.
 #![allow(clippy::disallowed_macros, clippy::print_stdout, clippy::print_stderr)]
 
+mod case_file;
 mod samples;
 #[cfg(test)]
 mod samples_tests;
@@ -208,6 +216,76 @@ fn refuse_malformed_case(file: &str, vars: &[String], case: Option<&str>) -> Opt
     None
 }
 
+/// Every case the folder holds for `file`, one verdict each, then one line
+/// that counts them (#2274): the default case when its golden or case file
+/// exists, then each `<file>.<name>.golden.json` or `<file>.<name>.case.json`
+/// by name. With no named case, the default case alone, as before. The exit
+/// status is the first case's that did not hold, in that order.
+#[must_use]
+pub fn run_every_case_at(file: &str, answer: &[String], at: Option<&str>, theme: Theme) -> u8 {
+    let named = case_names(file);
+    if named.is_empty() {
+        return run_case_at(file, false, answer, (&[], None), at, theme);
+    }
+    let default = std::path::Path::new(&case_golden_path_of(file, None)).exists()
+        || std::path::Path::new(&case_file_path_of(file, None)).exists();
+    let cases: Vec<Option<&str>> = (default.then_some(None).into_iter())
+        .chain(named.iter().map(|name| Some(name.as_str())))
+        .collect();
+    let mut failed: Vec<&str> = Vec::new();
+    let mut first = exit::OK;
+    for case in &cases {
+        println!(
+            "{}",
+            theme.paint(Role::Dim, &format!("case {}", case.unwrap_or("(default)")))
+        );
+        let code = run_case_at(file, false, answer, (&[], *case), at, theme);
+        if code != exit::OK {
+            failed.push(case.unwrap_or("(default)"));
+            if first == exit::OK {
+                first = code;
+            }
+        }
+    }
+    let held = cases.len() - failed.len();
+    let tail = if failed.is_empty() {
+        String::new()
+    } else {
+        format!(" · failed: {}", failed.join(", "))
+    };
+    println!(
+        "{} · {held} held{tail}",
+        crate::text::count(cases.len(), "case")
+    );
+    first
+}
+
+/// The names of the cases the folder holds for `file`: the `<name>` of each
+/// `<file>.<name>.golden.json` and `<file>.<name>.case.json`, sorted.
+fn case_names(file: &str) -> Vec<String> {
+    let path = std::path::Path::new(file);
+    let Some(base) = path.file_name().and_then(|name| name.to_str()) else {
+        return Vec::new();
+    };
+    let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty());
+    let Ok(entries) = std::fs::read_dir(dir.unwrap_or_else(|| std::path::Path::new("."))) else {
+        return Vec::new();
+    };
+    let prefix = format!("{base}.");
+    let mut names: Vec<String> = (entries.filter_map(Result::ok))
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter_map(|name| {
+            let rest = name.strip_prefix(&prefix)?;
+            let case =
+                (rest.strip_suffix(".golden.json")).or_else(|| rest.strip_suffix(".case.json"))?;
+            valid_case_name(case).then(|| case.to_owned())
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
 /// The golden test of one CASE: `vars` bind the inputs (the `run --var`
 /// door), `case` names the golden. See the module doc.
 #[must_use]
@@ -268,14 +346,31 @@ pub fn run_case_at(
     if let Some(code) = refuse_project_files(file, &wf) {
         return code;
     }
-    // the case file's samples, each judged against its task before any task runs.
-    let samples = match admitted_samples(&case_file_path_of(file, case), &wf) {
+    // The case file: its inputs, its expectations, and its samples, each
+    // sample judged against its task before any task runs.
+    let case_path = case_file_path_of(file, case);
+    let mut case_file = match case_file::CaseFile::read(&case_path) {
+        Ok(case_file) => case_file,
+        Err(case_file::Unread::Environment(why)) => {
+            eprintln!("nika test: environment: {why}");
+            return exit::ENV;
+        }
+        Err(case_file::Unread::File(why)) => {
+            eprintln!("nika test: {why}");
+            return exit::FILE;
+        }
+    };
+    let samples = match admitted_samples(&case_path, case_file.samples_text().as_deref(), &wf) {
         Ok(samples) => samples,
         Err(code) => return code,
     };
 
     // ── The mock run (simulated plane · offline · deterministic) ──────
-    let inputs = match bind_inputs(&wf, vars) {
+    let pairs = match case_pairs(&wf, &case_file, (vars, case), (file, update)) {
+        Ok(pairs) => pairs,
+        Err(code) => return code,
+    };
+    let inputs = match bind_inputs(&wf, &pairs) {
         Ok(inputs) => inputs,
         Err(code) => return code,
     };
@@ -302,7 +397,79 @@ pub fn run_case_at(
         theme,
         steps: &steps,
     };
-    judge_run(file, (code, &outputs), (update, (vars, case)), &voice)
+    let verdict = judge_run(
+        file,
+        (code, &outputs),
+        (update, (vars, case)),
+        (&case_file, &voice),
+    );
+    // An `--update` that pinned the golden pins the inputs `--var` bound too.
+    if update && verdict == exit::OK && !vars.is_empty() {
+        case_file.pin_inputs(pinned_inputs(&wf, vars));
+        if let Err(e) = std::fs::write(&case_path, case_file.text()) {
+            eprintln!("nika test: environment: cannot write {case_path}: {e}");
+            return exit::ENV;
+        }
+        println!(
+            "  inputs pinned · {} — `nika test {file}{}` is the whole command",
+            crate::verbs::linked_path(theme, &case_path),
+            case_suffix(&[], case)
+        );
+    }
+    verdict
+}
+
+/// The `--var` pairs a case runs with: its case file's inputs, then the
+/// command line's. Without `--update`, a `--var` may not change a value the
+/// case pins: two callers typing two values would test two things under one
+/// name (#2274).
+fn case_pairs(
+    wf: &nika_schema::raw::RawWorkflow,
+    case_file: &case_file::CaseFile,
+    (vars, case): (&[String], Option<&str>),
+    (file, update): (&str, bool),
+) -> Result<Vec<String>, u8> {
+    let pinned = case_file.input_pairs();
+    if !update && !vars.is_empty() && !pinned.is_empty() {
+        let typed = |pairs: &[String]| super::run::inputs::parse_var_overrides(pairs, wf);
+        if let (Ok(given), Ok(held)) = (typed(vars), typed(&pinned))
+            && let Some(name) = (given.values.iter())
+                .find(|(name, value)| held.values.get(*name).is_some_and(|h| h != *value))
+                .map(|(name, _)| name)
+        {
+            eprintln!(
+                "nika test: the case pins `{name}` — run it as it is \
+                 (`nika test {file}{}`), or re-pin it: `nika test {file}{} --update`",
+                case_suffix(&[], case),
+                case_suffix(vars, case)
+            );
+            return Err(exit::ENV);
+        }
+    }
+    Ok(pinned.into_iter().chain(vars.iter().cloned()).collect())
+}
+
+/// The values `--var` bound, as the case file keeps them: typed by the
+/// workflow's declarations, and an `@env:` read kept as the read, never its
+/// value.
+fn pinned_inputs(
+    wf: &nika_schema::raw::RawWorkflow,
+    vars: &[String],
+) -> std::collections::BTreeMap<String, Value> {
+    let typed = super::run::inputs::parse_var_overrides(vars, wf)
+        .map(|inputs| inputs.values)
+        .unwrap_or_default();
+    (vars.iter())
+        .filter_map(|pair| pair.split_once('='))
+        .filter_map(|(name, raw)| {
+            let kept = if raw.starts_with("@env:") {
+                Value::String(raw.to_owned())
+            } else {
+                typed.get(name)?.clone()
+            };
+            Some((name.to_owned(), kept))
+        })
+        .collect()
 }
 
 /// The verdict of a run that finished: a failed mock run, then the golden
@@ -312,7 +479,7 @@ fn judge_run(
     file: &str,
     (code, outputs): (u8, &std::collections::BTreeMap<String, Value>),
     (update, (vars, case)): (bool, (&[String], Option<&str>)),
-    voice: &Voice<'_>,
+    (case_file, voice): (&case_file::CaseFile, &Voice<'_>),
 ) -> u8 {
     for line in samples::unused_lines(voice.steps) {
         eprintln!("nika test: {line}");
@@ -336,6 +503,16 @@ fn judge_run(
             return exit::ENV;
         }
     };
+
+    // ── The case's own expectations hold first, `--update` included ──
+    let broken = case_file.broken(&actual);
+    if !broken.is_empty() {
+        print!(
+            "{}",
+            render_broken(&case_file_path_of(file, case), &broken, update, voice)
+        );
+        return exit::WORKFLOW;
+    }
 
     // ── `--update` — (re)write the golden and stop ───────────────────
     if update {
@@ -367,19 +544,13 @@ impl Voice<'_> {
 /// that cannot be read is the environment's.
 fn admitted_samples(
     path: &str,
+    text: Option<&str>,
     wf: &nika_schema::raw::RawWorkflow,
 ) -> Result<nika_runtime::SampleBook, u8> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(nika_runtime::SampleBook::default());
-        }
-        Err(e) => {
-            eprintln!("nika test: environment: cannot read {path}: {e}");
-            return Err(exit::ENV);
-        }
+    let Some(text) = text else {
+        return Ok(nika_runtime::SampleBook::default());
     };
-    nika_runtime::SampleBook::admit(&text, wf).map_err(|refusals| {
+    nika_runtime::SampleBook::admit(text, wf).map_err(|refusals| {
         print!("{}", samples::refused_text(path, &refusals));
         exit::FILE
     })
@@ -473,9 +644,58 @@ fn judge_against_golden(
     }
     print!(
         "{}",
-        render_mismatch(file, golden_path, &expected, actual, voice)
+        render_mismatch(
+            (file, &case_suffix(vars, case)),
+            golden_path,
+            &expected,
+            actual,
+            voice
+        )
     );
     exit::WORKFLOW
+}
+
+/// The verdict of a run that breaks its case's own expectations: each one,
+/// what it states and what the run gave, then why no golden was written on
+/// an `--update`.
+fn render_broken(
+    case_path: &str,
+    broken: &[case_file::Broken],
+    update: bool,
+    voice: &Voice<'_>,
+) -> String {
+    let theme = voice.theme;
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "{} the case's expectations do not hold {}",
+        theme.paint(Role::Bad, if theme.ascii { "X" } else { "✖" }),
+        theme.paint(
+            Role::Dim,
+            &format!("· {}", crate::verbs::linked_path(theme, case_path)),
+        )
+    );
+    let _ = writeln!(out, "{}", voice.simulated());
+    for miss in broken {
+        let gave = miss
+            .actual
+            .as_ref()
+            .map_or_else(|| "nothing".to_owned(), brief);
+        let _ = writeln!(
+            out,
+            "  ! {} · expected {} → run {gave}",
+            miss.path,
+            brief(&miss.expected)
+        );
+    }
+    if update {
+        let _ = writeln!(
+            out,
+            "\n  no golden written: the case states what must hold, and this run breaks it · \
+             fix the workflow, or change the expectation in the case file if the rule changed"
+        );
+    }
+    out
 }
 
 /// Serialize the canonical golden document: pretty 2-space JSON, key-sorted
@@ -527,7 +747,7 @@ fn missing_golden_hint(file: &str, golden_path: &str, suffix: &str, simulated: &
 /// Render the mismatch verdict + what the run simulated + the readable
 /// per-path diff.
 fn render_mismatch(
-    file: &str,
+    (file, suffix): (&str, &str),
     golden_path: &str,
     expected: &Value,
     actual: &Value,
@@ -553,7 +773,11 @@ fn render_mismatch(
     let _ = writeln!(
         out,
         "\n  intended? {}",
-        crate::display::vocab::hint(theme, "re-baseline", &format!("nika test {file} --update"))
+        crate::display::vocab::hint(
+            theme,
+            "re-baseline",
+            &format!("nika test {file}{suffix} --update")
+        )
     );
     out
 }
@@ -771,7 +995,7 @@ mod tests {
 
     /// #1400 — one workflow, two cases, two goldens: each `--case` pins
     /// its own file under its own inputs, and a case re-run under other
-    /// inputs is a mismatch, never a silent pass.
+    /// inputs is refused, never a silent pass (#2274: the case keeps them).
     #[test]
     fn a_case_pins_its_own_golden_under_its_own_inputs() {
         let dir = std::env::temp_dir().join("nika-cli-test-verb");
@@ -785,6 +1009,7 @@ mod tests {
         let file = path.to_string_lossy().to_string();
         for case in ["two", "three"] {
             std::fs::remove_file(case_golden_path_of(&file, Some(case))).ok();
+            std::fs::remove_file(case_file_path_of(&file, Some(case))).ok();
         }
         let two = ["n=two".to_owned()];
         let three = ["n=three".to_owned()];
@@ -803,14 +1028,109 @@ mod tests {
             "the same inputs match"
         );
         assert_eq!(
+            run_case(&file, false, &[], (&[], Some("two")), plain_theme()),
+            exit::OK,
+            "the case keeps its inputs: its name is the whole command"
+        );
+        assert_eq!(
             run_case(&file, false, &[], (&three, Some("two")), plain_theme()),
-            exit::WORKFLOW,
-            "other inputs drift from the case's golden"
+            exit::ENV,
+            "another value for an input the case pins is refused, never tested under its name"
         );
         assert_eq!(
             run_case(&file, false, &[], (&three, Some("three")), plain_theme()),
             exit::ENV,
             "an unpinned case teaches the pin, never guesses"
+        );
+    }
+
+    /// #2303 — a case states what must hold of its outputs: a run that
+    /// breaks it fails, and `--update` refuses to pin it, so a case cannot be
+    /// re-pinned against its own purpose. #2274 — with no `--case`, every
+    /// case runs, and the drift hint repeats the case it compared.
+    #[test]
+    fn a_case_expectation_holds_on_every_run_update_included() {
+        let dir = std::env::temp_dir().join("nika-cli-test-expect");
+        std::fs::create_dir_all(&dir).expect("tmp dir");
+        let path = dir.join("gate.nika");
+        let gate = |limit: u32| {
+            format!(
+                "nika: gate\ninputs:\n  amount: {{ type: integer, required: true }}\npermits: {{ tools: [\"nika:jq\"] }}\ntasks:\n  decided:\n    invoke:\n      tool: \"nika:jq\"\n      args:\n        input: \"${{{{ inputs.amount }}}}\"\n        expression: \"{{allowed: (. <= {limit})}}\"\noutputs:\n  decision:\n    value: ${{{{ tasks.decided.output }}}}\n"
+            )
+        };
+        std::fs::write(&path, gate(100)).expect("fixture written");
+        let file = path.to_string_lossy().to_string();
+        let case = Some("under-the-limit");
+        std::fs::remove_file(case_golden_path_of(&file, case)).ok();
+        std::fs::write(
+            case_file_path_of(&file, case),
+            "{\"nika_case\": 1, \"expect\": {\"decision.allowed\": true}}\n",
+        )
+        .expect("case file written");
+        let fifty = ["amount=50".to_owned()];
+        assert_eq!(
+            run_case(&file, true, &[], (&fifty, case), plain_theme()),
+            exit::OK,
+            "the expectation holds: the golden and the inputs pin"
+        );
+        let kept: Value = serde_json::from_str(
+            &std::fs::read_to_string(case_file_path_of(&file, case)).expect("case file"),
+        )
+        .expect("JSON");
+        assert_eq!(kept["inputs"], json!({"amount": 50}));
+        assert_eq!(kept["expect"], json!({"decision.allowed": true}));
+
+        // A mistaken edit: the limit becomes 10.
+        std::fs::write(&path, gate(10)).expect("fixture rewritten");
+        assert_eq!(
+            run_case(&file, false, &[], (&[], case), plain_theme()),
+            exit::WORKFLOW,
+            "the case's expectation breaks"
+        );
+        assert_eq!(
+            run_case(&file, true, &[], (&[], case), plain_theme()),
+            exit::WORKFLOW,
+            "--update refuses to pin a run that breaks the case"
+        );
+        let golden: Value = serde_json::from_str(
+            &std::fs::read_to_string(case_golden_path_of(&file, case)).expect("golden"),
+        )
+        .expect("JSON");
+        assert_eq!(
+            golden,
+            json!({"decision": {"allowed": true}}),
+            "the golden kept"
+        );
+
+        // Every case the folder holds runs when none is named.
+        std::fs::write(&path, gate(100)).expect("fixture restored");
+        assert_eq!(run_every_case_at(&file, &[], None, plain_theme()), exit::OK);
+        assert_eq!(case_names(&file), ["under-the-limit"]);
+        std::fs::write(&path, gate(10)).expect("fixture rewritten");
+        assert_eq!(
+            run_every_case_at(&file, &[], None, plain_theme()),
+            exit::WORKFLOW
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_drift_hint_repeats_the_case_it_compared() {
+        let voice_steps = nika_runtime::ModelSteps::default();
+        let voice = Voice {
+            theme: plain_theme(),
+            steps: &voice_steps,
+        };
+        let text = render_mismatch(
+            ("sum.nika", &case_suffix(&["n=3".to_owned()], Some("three"))),
+            "sum.nika.three.golden.json",
+            &json!({"made": {"twice": 6}}),
+            &json!({"made": {"twice": 9}}),
+            &voice,
+        );
+        assert!(
+            text.contains("nika test sum.nika --case three --var n=3 --update"),
+            "{text}"
         );
     }
 

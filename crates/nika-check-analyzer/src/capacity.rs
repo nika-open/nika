@@ -215,9 +215,10 @@ mod tests {
             "nika: t\nmodel: mock/echo\ntasks:\n  a:\n    infer: { prompt: hi, max_tokens: 999999 }\n",
         );
         assert!(capacity_findings(&mock).is_empty());
-        // The mock under any letter case, as the run reads it.
+        // The mock under any letter case, as the run reads it, above the mock row's own
+        // 1,000,000 output limit: a real model there would get a capacity claim.
         let cased = parse(
-            "nika: t\nmodel: Mock/echo\ntasks:\n  a:\n    infer: { prompt: hi, max_tokens: 999999 }\n",
+            "nika: t\nmodel: Mock/echo\ntasks:\n  a:\n    infer: { prompt: hi, max_tokens: 1000001 }\n",
         );
         assert!(capacity_findings(&cased).is_empty());
         let unknown = parse(

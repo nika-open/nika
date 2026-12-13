@@ -64,8 +64,6 @@ fn a_review_names_each_effect_class_then_the_spend() {
     );
 }
 
-/// A workflow that computes its paths shows the grant in force, not the floor its literal paths
-/// leave, and says that it removes files (live gauntlet r05 B3).
 /// The mock under any letter case is the mock, as the run reads it: a capped `Mock/echo` task
 /// spends a proven $0.
 #[test]
@@ -79,6 +77,8 @@ fn a_mock_under_any_letter_case_spends_a_proven_zero() {
     );
 }
 
+/// A workflow that computes its paths shows the grant in force, not the floor its literal paths
+/// leave, and says that it removes files (live gauntlet r05 B3).
 #[test]
 fn computed_paths_show_the_grant_and_removals_are_named() {
     let moves = "nika: moves\npermits:\n  tools: [\"nika:glob\", \"nika:write\", \"nika:remove_file\"]\n  fs:\n    read: [\"./inbox\", \"./inbox/*.txt\"]\n    write: [\"./journal.md\", \"./traites/**\", \"./inbox/*\"]\ntasks:\n  messages:\n    invoke: { tool: \"nika:glob\", args: { pattern: \"./inbox/*.txt\" } }\n  journal:\n    invoke: { tool: \"nika:write\", args: { path: \"./journal.md\", content: \"x\", overwrite: true } }\n  copies:\n    with: { items: \"${{ tasks.messages.output }}\" }\n    for_each: { items: \"${{ with.items }}\" }\n    invoke: { tool: \"nika:write\", args: { path: \"./traites/${{ item }}\", content: \"x\", overwrite: true } }\n  remove:\n    with: { items: \"${{ tasks.messages.output }}\" }\n    for_each: { items: \"${{ with.items }}\" }\n    invoke: { tool: \"nika:remove_file\", args: { path: \"${{ item }}\" } }\n";

@@ -421,43 +421,9 @@ impl ReqwestHttp {
             // normal conditional-GET answer, not an error).
             let followable = matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308);
             if followable && request.follow_redirects {
-                let location = response
-                    .headers()
-                    .get(reqwest::header::LOCATION)
-                    .and_then(|v| v.to_str().ok())
-                    .ok_or_else(|| HttpError::Other {
-                        reason: format!("redirect {status} without a Location header"),
-                    })?;
-                let next = redirect_target(&vetted, location)?;
-                // Cross-origin hop: strip credential-bearing headers so a
-                // public host can not bounce an Authorization/Cookie to a
-                // DIFFERENT host (the SSRF layer only blocks PRIVATE
-                // targets — public→public credential leak is its own
-                // class). Matches curl / reqwest redirect-policy behaviour.
-                // Method/body demotion (RFC 9110 §15.4): 303 → GET for
-                // every method EXCEPT HEAD (which stays HEAD); 301/302
-                // demote POST → GET (de-facto standard); 307/308 preserve.
-                // Decided first: a hop that keeps its body is judged on it.
-                let demote = (status == reqwest::StatusCode::SEE_OTHER
-                    && method != reqwest::Method::HEAD)
-                    || ((status == reqwest::StatusCode::MOVED_PERMANENTLY
-                        || status == reqwest::StatusCode::FOUND)
-                        && method == reqwest::Method::POST);
-                if !same_origin(&vetted, &next) {
-                    // The connection rule first: a hop off its origin is that refusal, whatever
-                    // the new URL carries.
-                    connection_hop(credential.as_ref(), next.as_str())?;
-                    strip_sensitive_headers(&mut headers);
-                    let kept_body = if demote { None } else { body.as_deref() };
-                    cross_origin_secret_hop(&next, kept_body, &mut headers, &secrets)?;
-                }
-                if demote {
-                    method = reqwest::Method::GET;
-                    body = None;
-                    // The body is gone — its describing headers must not
-                    // ride along on the now-bodyless GET.
-                    strip_body_headers(&mut headers);
-                }
+                let hop_state = (&mut method, &mut body, &mut headers);
+                let guards = (credential.as_ref(), &secrets);
+                let next = prepare_next_hop((&vetted, &response), hop_state, guards)?;
                 // A URL the chain already requested (the fragment is never sent): the
                 // chain loops, told apart from a long chain. Both are refused before
                 // any contact, after the boundary refusals above.
@@ -612,6 +578,60 @@ impl HttpPostDyn for ReqwestHttp {
             Box::pin(body),
         ))
     }
+}
+
+/// The request a followable redirect leads to, prepared in place: the
+/// `Location` resolved, and on a hop to another origin the connection rule,
+/// the credential-bearing headers stripped and the secret rule; then the
+/// method and body demoted where the status says so.
+///
+/// Cross-origin hop: strip credential-bearing headers so a public host can
+/// not bounce an Authorization/Cookie to a DIFFERENT host (the SSRF layer
+/// only blocks PRIVATE targets — public→public credential leak is its own
+/// class). Matches curl / reqwest redirect-policy behaviour. Method/body
+/// demotion (RFC 9110 §15.4): 303 → GET for every method EXCEPT HEAD (which
+/// stays HEAD); 301/302 demote POST → GET (de-facto standard); 307/308
+/// preserve. Decided first: a hop that keeps its body is judged on it.
+fn prepare_next_hop(
+    (vetted, response): (&url::Url, &reqwest::Response),
+    (method, body, headers): (
+        &mut reqwest::Method,
+        &mut Option<Bytes>,
+        &mut BTreeMap<String, String>,
+    ),
+    (credential, secrets): (
+        Option<&nika_kernel::io::http::RequestCredential>,
+        &nika_kernel::io::http::RequestSecrets,
+    ),
+) -> Result<url::Url, HttpError> {
+    let status = response.status();
+    let location = response
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| HttpError::Other {
+            reason: format!("redirect {status} without a Location header"),
+        })?;
+    let next = redirect_target(vetted, location)?;
+    let demote = (status == reqwest::StatusCode::SEE_OTHER && *method != reqwest::Method::HEAD)
+        || ((status == reqwest::StatusCode::MOVED_PERMANENTLY
+            || status == reqwest::StatusCode::FOUND)
+            && *method == reqwest::Method::POST);
+    if !same_origin(vetted, &next) {
+        // The connection rule first: a hop off its origin is that refusal, whatever the new URL
+        // carries.
+        connection_hop(credential, next.as_str())?;
+        strip_sensitive_headers(headers);
+        let kept_body = if demote { None } else { body.as_deref() };
+        cross_origin_secret_hop(&next, kept_body, headers, secrets)?;
+    }
+    if demote {
+        *method = reqwest::Method::GET;
+        *body = None;
+        // The body is gone — its describing headers must not ride along on the now-bodyless GET.
+        strip_body_headers(headers);
+    }
+    Ok(next)
 }
 
 /// Whether two URLs make the same request: equal once the fragment, which a client never sends,

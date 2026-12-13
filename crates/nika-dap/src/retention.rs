@@ -26,13 +26,14 @@
 //! ([`remove_in_order`]). A leg of a pause that still waits carries
 //! nothing: it is a failed (or stopped) run, and goes as one.
 //!
-//! A failure outranks a success, so a batch of successful runs never
-//! rotates or budgets the evidence of a failure away:
+//! A batch of successful runs never rotates or budgets the evidence of a
+//! failure away, and a history of failures never rotates the evidence of
+//! a success away (#2285):
 //!
 //! - the newest `failed` trace of each workflow is never rotated and
 //!   never removed for the budget; only the age cap ends it;
-//! - rotation keeps a workflow's N finished traces failed ones first,
-//!   newest first within each group;
+//! - rotation keeps a workflow's N newest failed traces and, apart, its N
+//!   newest other finished traces: neither group takes the other's place;
 //! - the budget removes every other eligible trace, oldest first, before
 //!   it removes a failed one, oldest first;
 //! - a `running` journal whose writer died (its lease is free on this
@@ -187,13 +188,13 @@ impl RetentionConfig {
     }
 
     /// The one-line active-values summary `nika doctor` reports (D4):
-    /// `keep 10 per workflow · max age 30d · budget 256MB`. Units render
-    /// exactly as the knobs speak them (whole days · decimal MB), so the
-    /// report round-trips what the operator set.
+    /// `keep 10 per workflow, and 10 failed · max age 30d · budget 256MB`.
+    /// Units render exactly as the knobs speak them (whole days · decimal
+    /// MB), so the report round-trips what the operator set.
     #[must_use]
     pub fn summary(&self) -> String {
         format!(
-            "keep {} per workflow · max age {}d · budget {}MB",
+            "keep {0} per workflow, and {0} failed · max age {1}d · budget {2}MB",
             self.keep_last,
             self.max_age.as_secs() / 86_400,
             self.budget_bytes / 1_000_000,
@@ -285,7 +286,8 @@ impl Reason {
 /// each workflow are never marked, regardless of any cap. The newest
 /// `failed` root of each workflow is shielded from rotation and the
 /// budget, and ages out like any other root. Rotation applies to finished
-/// runs only (completed · failed · cancelled) and keeps failed ones first.
+/// runs only (completed · failed · cancelled) and keeps the N newest failed
+/// ones and the N newest others, each group in its own window.
 /// A running root whose writer died counts as failed. One whose writer
 /// holds its lease, or that this host cannot vouch for (no lease, another
 /// host), is a live journal: the budget never removes it, and a held lease
@@ -325,7 +327,8 @@ fn plan_resuming(
     let in_flight = |i: usize| live_since.is_some_and(|since| traces[i].modified > since);
     let mut marked: BTreeMap<usize, Reason> = BTreeMap::new();
 
-    // Rotation — keep the N finished runs per workflow, failed ones first.
+    // Rotation — keep the N newest failed runs per workflow, and apart the
+    // N newest other finished runs.
     for indices in finished_by_workflow(traces, root).values() {
         for &i in indices.iter().skip(cfg.keep_last) {
             if !shielded(i) && !in_flight(i) {
@@ -564,17 +567,19 @@ fn live(trace: &TraceMeta) -> bool {
 fn finished_by_workflow(
     traces: &[TraceMeta],
     keep: impl Fn(usize) -> bool,
-) -> BTreeMap<&str, Vec<usize>> {
-    let mut by_wf: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+) -> BTreeMap<(&str, bool), Vec<usize>> {
+    let mut by_wf: BTreeMap<(&str, bool), Vec<usize>> = BTreeMap::new();
     for (i, trace) in traces.iter().enumerate() {
         if keep(i) && trace.state.is_finished() {
-            by_wf.entry(trace.workflow.as_str()).or_default().push(i);
+            (by_wf.entry((trace.workflow.as_str(), failed(trace))))
+                .or_default()
+                .push(i);
         }
     }
     for indices in by_wf.values_mut() {
         indices.sort_by(|&a, &b| {
             let (a, b) = (&traces[a], &traces[b]);
-            (!failed(a), b.modified, &b.name).cmp(&(!failed(b), a.modified, &a.name))
+            (b.modified, &b.name).cmp(&(a.modified, &a.name))
         });
     }
     by_wf
@@ -607,6 +612,9 @@ pub struct GcReport {
     pub kept: usize,
     /// Bytes left standing after the pass.
     pub kept_bytes: u64,
+    /// The names of the traces removed, in scan order: a caller that kept
+    /// a trace path learns which ones just went.
+    pub removed: Vec<String>,
 }
 
 impl GcReport {
@@ -625,7 +633,15 @@ impl GcReport {
             over_budget,
             kept,
             kept_bytes,
+            removed: Vec::new(),
         }
+    }
+
+    /// The names of the traces removed.
+    #[must_use]
+    pub fn with_removed(mut self, removed: Vec<String>) -> Self {
+        self.removed = removed;
+        self
     }
 }
 
@@ -704,13 +720,16 @@ fn collect_by(
         .filter(|(i, _)| !removed.contains(i))
         .map(|(_, t)| t.bytes)
         .sum();
-    Some(GcReport::new(
-        count(Reason::Rotated),
-        count(Reason::Aged),
-        count(Reason::OverBudget),
-        traces.len() - removed.len(),
-        kept_bytes,
-    ))
+    Some(
+        GcReport::new(
+            count(Reason::Rotated),
+            count(Reason::Aged),
+            count(Reason::OverBudget),
+            traces.len() - removed.len(),
+            kept_bytes,
+        )
+        .with_removed(removed.iter().map(|&i| traces[i].name.clone()).collect()),
+    )
 }
 
 /// Remove the inventory sidecars no remaining journal names, an hour old at least (a leg
@@ -958,8 +977,9 @@ mod tests {
             .expect("an over-N history collects");
         assert_eq!(
             report,
-            GcReport::new(2, 0, 0, 10, 10 * body.len() as u64),
-            "two rotated · ten kept · the kept bytes are real"
+            GcReport::new(2, 0, 0, 10, 10 * body.len() as u64)
+                .with_removed(vec!["run-10.ndjson".to_owned(), "run-11.ndjson".to_owned()]),
+            "two rotated · ten kept · the kept bytes are real · the removed named"
         );
         // Oldest-first: run-11 + run-10 collected · the other ten stay.
         assert!(!dir.join("run-11.ndjson").exists(), "oldest collected");
@@ -1057,7 +1077,8 @@ mod tests {
 
     /// Ten successful runs after a failure keep the failure: on disk,
     /// through the real scan, the eleventh-newest journal is the failed
-    /// one and it stays, while the one success it outranks rotates.
+    /// one and it stays in its own window, and the ten successes keep
+    /// theirs: only the eleventh success rotates (#2285).
     #[test]
     fn ten_successes_after_a_failure_keep_the_failure() {
         let dir = temp_store("failure-kept");
@@ -1077,31 +1098,27 @@ mod tests {
         }
         let report = collect(&dir, &RetentionConfig::default(), SystemTime::now())
             .expect("an over-N history collects");
-        let kept = 9 * ok.len() as u64 + failed.len() as u64;
+        let kept = 10 * ok.len() as u64 + failed.len() as u64;
         assert_eq!(
             report,
-            GcReport::new(2, 0, 0, 10, kept),
-            "the failure and the nine newest successes are the ten kept"
+            GcReport::new(1, 0, 0, 11, kept).with_removed(vec!["run-11.ndjson".to_owned()]),
+            "the failure and the ten newest successes are kept, each in its window"
         );
         assert!(dir.join("run-10.ndjson").exists(), "the failure survives");
         assert!(
             !dir.join("run-11.ndjson").exists(),
             "the oldest success rotates"
         );
-        assert!(
-            !dir.join("run-09.ndjson").exists(),
-            "the oldest success inside the window yields its place to the failure"
-        );
-        for i in 0..9u64 {
+        for i in 0..10u64 {
             assert!(dir.join(format!("run-{i:02}.ndjson")).exists(), "run-{i}");
         }
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// Rotation keeps failed traces before successes, newest first, and
-    /// the newest failure survives a window that holds no room at all.
+    /// Rotation keeps the newest failed traces and, apart, the newest other
+    /// ones, and the newest failure survives a window that holds no room.
     #[test]
-    fn rotation_keeps_failures_first_and_the_newest_failure_always() {
+    fn rotation_keeps_failures_and_successes_apart_and_the_newest_failure_always() {
         let fail = TraceState::Failed;
         let ok = TraceState::Succeeded;
         let traces = vec![
@@ -1117,13 +1134,17 @@ mod tests {
         };
         assert_eq!(
             plan(&traces, &keep(2), now()),
-            vec![(2, Reason::Rotated), (4, Reason::Rotated)],
-            "the two failures fill the window; the newest trace is exempt"
+            vec![(4, Reason::Rotated)],
+            "two failures in theirs, the two newest successes in theirs"
         );
         assert_eq!(
-            plan(&traces, &keep(4), now()),
-            vec![(4, Reason::Rotated)],
-            "two failures, then the two newest successes"
+            plan(&traces, &keep(1), now()),
+            vec![
+                (2, Reason::Rotated),
+                (3, Reason::Rotated),
+                (4, Reason::Rotated)
+            ],
+            "the newest failure and the newest success, one window each"
         );
         assert_eq!(
             plan(&traces, &keep(0), now()),
@@ -1133,6 +1154,33 @@ mod tests {
                 (4, Reason::Rotated)
             ],
             "the newest trace and the newest failure survive keep-0"
+        );
+    }
+
+    /// #2285 · a history of failures never rotates the passes: ten failed
+    /// runs, then four passes, and every pass keeps its trace; the passes
+    /// never rotate the failures either.
+    #[test]
+    fn a_history_of_failures_never_rotates_the_passes() {
+        let mut traces: Vec<TraceMeta> = (0..10u64)
+            .map(|i| {
+                let name = format!("fail-{i}.ndjson");
+                meta(&name, "w", TraceState::Failed, 10, (20 + i) * 3_600)
+            })
+            .collect();
+        traces.extend((0..4u64).map(|i| {
+            let name = format!("pass-{i}.ndjson");
+            meta(&name, "w", TraceState::Succeeded, 10, (i + 1) * 3_600)
+        }));
+        assert_eq!(plan(&traces, &RetentionConfig::default(), now()), vec![]);
+        traces.extend((4..12u64).map(|i| {
+            let name = format!("pass-{i}.ndjson");
+            meta(&name, "w", TraceState::Succeeded, 10, (i + 1) * 3_600)
+        }));
+        assert_eq!(
+            plan(&traces, &RetentionConfig::default(), now()),
+            vec![(20, Reason::Rotated), (21, Reason::Rotated)],
+            "twelve passes: the two oldest rotate, and no failure does"
         );
     }
 
@@ -1283,11 +1331,11 @@ mod tests {
         // The doctor line (D4) round-trips the knob units exactly.
         assert_eq!(
             cfg.summary(),
-            "keep 5 per workflow · max age 7d · budget 64MB"
+            "keep 5 per workflow, and 5 failed · max age 7d · budget 64MB"
         );
         assert_eq!(
             RetentionConfig::default().summary(),
-            "keep 10 per workflow · max age 30d · budget 256MB"
+            "keep 10 per workflow, and 10 failed · max age 30d · budget 256MB"
         );
 
         let (cfg, notes) = RetentionConfig::resolve(Some("ten"), None, None);

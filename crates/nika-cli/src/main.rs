@@ -616,8 +616,9 @@ struct RunArgs {
     max_cost_usd: Option<f64>,
     /// Skip the opportunistic trace collection for this invocation
     /// (ADR-100: `.nika/traces/` is bounded by default — retention
-    /// rides every run start; a collection that removes anything says
-    /// so on stderr).
+    /// rides every run start and keeps, per workflow, the newest failed
+    /// runs and, apart, the newest others; a collection that removes
+    /// anything says so on stderr and names the traces it removed).
     #[arg(long)]
     no_gc: bool,
     /// Refuse to run an unsigned or invalidly-signed workflow (exit 2 ·

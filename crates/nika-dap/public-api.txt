@@ -5749,9 +5749,11 @@ pub nika_dap::retention::GcReport::aged: usize
 pub nika_dap::retention::GcReport::kept: usize
 pub nika_dap::retention::GcReport::kept_bytes: u64
 pub nika_dap::retention::GcReport::over_budget: usize
+pub nika_dap::retention::GcReport::removed: alloc::vec::Vec<alloc::string::String>
 pub nika_dap::retention::GcReport::rotated: usize
 impl nika_dap::retention::GcReport
 pub const fn nika_dap::retention::GcReport::new(rotated: usize, aged: usize, over_budget: usize, kept: usize, kept_bytes: u64) -> Self
+pub fn nika_dap::retention::GcReport::with_removed(self, removed: alloc::vec::Vec<alloc::string::String>) -> Self
 impl core::cmp::Eq for nika_dap::retention::GcReport
 impl core::cmp::PartialEq for nika_dap::retention::GcReport
 pub fn nika_dap::retention::GcReport::eq(&self, other: &nika_dap::retention::GcReport) -> bool

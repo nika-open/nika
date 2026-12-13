@@ -129,6 +129,10 @@ enum Kit {
 struct Expect {
     rc: Option<i32>,
     finding: Option<String>,
+    /// An untyped refusal (the verb's own, with no NIKA code): text its
+    /// stderr must carry. An exit code alone does not prove nothing ran, so
+    /// the row passes only with that text, and counts as a refusal.
+    refusal: Option<String>,
     /// JSON pointer → value, read from the run's `--output json` object.
     /// An answered gate and a declined one both exit 0, so a row that
     /// says yes pins a value its yes branch alone produces.
@@ -179,6 +183,12 @@ fn validate(m: &Manifest) {
         assert!(
             e.expect.finding.is_none() || e.expect.rc != Some(0),
             "`{}`: a finding is a refusal, never rc 0",
+            e.slug
+        );
+        assert!(
+            e.expect.refusal.is_none()
+                || (e.expect.finding.is_none() && e.expect.rc.is_some_and(|rc| rc != 0)),
+            "`{}`: an untyped refusal names its non-zero rc and no finding",
             e.slug
         );
         if let Some(model) = &e.model {
@@ -580,7 +590,10 @@ fn exit_failure(entry: &Entry, o: &Outcome) -> Option<String> {
     match (&entry.expect.rc, &entry.expect.finding) {
         (Some(rc), None) => {
             if o.code == Some(*rc) {
-                None
+                let refusal = entry.expect.refusal.as_deref();
+                refusal
+                    .filter(|text| !o.err.contains(*text))
+                    .map(|text| format!("rc {rc} without the refusal's {text:?} on stderr"))
             } else {
                 Some(format!("rc {:?} ≠ expected {rc}", o.code))
             }
@@ -717,7 +730,7 @@ fn every_shipped_example_runs_per_its_manifest_row() {
         "macos" => "darwin",
         other => other,
     };
-    // ran · green · typed refusal · known-fail · skipped
+    // ran · green · refusal (typed or untyped) · known-fail · skipped
     let mut tally = (0usize, 0usize, 0usize, 0usize, 0usize);
     let mut failures: Vec<String> = Vec::new();
 
@@ -756,7 +769,7 @@ fn every_shipped_example_runs_per_its_manifest_row() {
                 .or_else(|| reach_failure(entry, body, &outcome))
             {
                 None => {
-                    if entry.expect.finding.is_some() {
+                    if entry.expect.finding.is_some() || entry.expect.refusal.is_some() {
                         tally.2 += 1;
                     } else {
                         tally.1 += 1;
@@ -773,7 +786,7 @@ fn every_shipped_example_runs_per_its_manifest_row() {
     }
 
     println!(
-        "pack examples family · {} entries: {} ran · {} green · {} typed refusal · {} known-fail · {} skipped",
+        "pack examples family · {} entries: {} ran · {} green · {} refused · {} known-fail · {} skipped",
         m.entries.len(),
         tally.0,
         tally.1,
@@ -828,8 +841,9 @@ fn known_fail_verdict(
     }
 }
 
-/// The printed line of a row that met its expectation. A typed refusal ran
-/// no task of its example: it is named and counted apart, never as green.
+/// The printed line of a row that met its expectation. A refusal, typed or
+/// not, ran no task of its example: it is named and counted apart, never as
+/// green, with its code or the text that proved it.
 fn verdict_line(entry: &Entry, outcome: &Outcome) -> String {
     let door = match entry.door {
         Door::Try => "try",
@@ -837,9 +851,14 @@ fn verdict_line(entry: &Entry, outcome: &Outcome) -> String {
     };
     let rc = outcome.code.unwrap_or(-1);
     let elapsed = outcome.elapsed;
-    if let Some(code) = &entry.expect.finding {
+    let proof = entry
+        .expect
+        .finding
+        .as_deref()
+        .or(entry.expect.refusal.as_deref());
+    if let Some(proof) = proof {
         format!(
-            "REFUSED    {} ({door} · rc={rc} · {code} · {elapsed:.0?})",
+            "REFUSED    {} ({door} · rc={rc} · {proof} · {elapsed:.0?})",
             entry.slug
         )
     } else {
@@ -1053,9 +1072,9 @@ fn every_yes_row_pins_a_value_a_no_does_not_produce() {
     );
 }
 
-/// The rows whose effect no run reaches: a typed refusal ran no task of its
-/// example, and inbox-triage and receipt-ledger close their late gate on
-/// their fixtures before the send. `nika check` is their offline proof.
+/// The rows whose effect no run reaches: a refusal, typed or not, ran no task
+/// of its example, and inbox-triage and receipt-ledger close their late gate
+/// on their fixtures before the send. `nika check` is their offline proof.
 const CHECK_ONLY: [&str; 2] = ["inbox-triage", "receipt-ledger"];
 
 /// Each row proven by `nika check` alone must check clean.
@@ -1065,7 +1084,7 @@ fn every_row_proven_by_check_alone_checks_clean() {
     let refused: Vec<&str> = m
         .entries
         .iter()
-        .filter(|e| e.expect.finding.is_some())
+        .filter(|e| e.expect.finding.is_some() || e.expect.refusal.is_some())
         .map(|e| e.slug.as_str())
         .collect();
     assert!(

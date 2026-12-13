@@ -262,10 +262,11 @@ const MAX_INDENT_BYTES: usize = 1024;
 /// Maximum COMPACT block nesting per line: the leading run of block
 /// indicators (`- ` a sequence entry, `? ` an explicit key, `: ` its
 /// value) opens one YAML level EACH with ZERO leading spaces, so the
-/// indent guard above never counts them, and marked-yaml recurses one
-/// frame per level. 512 levels mirrors the indent budget with a 4×+
-/// margin under the empirical stack limit (~3000 levels / 8 MB stack);
-/// a real workflow never chains these indicators on one line.
+/// indent guard above never counts them, and the loader (yaml-rust2's
+/// `Parser::load`) recurses one frame per level. 512 levels mirrors the
+/// indent budget with a 4×+ margin under the empirical stack limit
+/// (~3000 levels / 8 MB stack); a real workflow never chains these
+/// indicators on one line.
 const MAX_COMPACT_BLOCK_RUN: usize = 512;
 
 /// The dead envelope forms — W1 « the map » (a stray top-level
@@ -300,32 +301,30 @@ fn refuse_dead_envelope_forms(
     Ok(())
 }
 
-/// The pre-parse resource guards — byte size + indentation depth, both
-/// LOUD and both before marked-yaml allocates/recurses. One O(n) pass
-/// over lines (leading spaces only — YAML forbids tabs in indentation).
 /// Count the leading run of compact block indicators — `- `, `? ` or
-/// `: ` (the indicator + at least one space) repeated, in any mix. Each
-/// is one nesting level in YAML's compact form; an indicator at EOL (no
-/// space) opens a level too, so it counts as the final one. An indicator
-/// glued to text (`-1`, `?x`, `:x`) is a plain scalar and ends the run.
+/// `: ` (the indicator + at least one space or tab) repeated, in any
+/// mix, after any leading spaces and tabs. Each is one nesting level in
+/// YAML's compact form; an indicator at EOL opens a level too, so it
+/// counts as the final one. An indicator glued to text (`-1`, `?x`,
+/// `:x`) is a plain scalar and ends the run.
 fn compact_block_run(rest: &str) -> usize {
+    let blank = |b: &u8| matches!(b, b' ' | b'\t');
     let mut n = 0;
-    let mut b = rest.as_bytes();
+    let mut b = rest.trim_start_matches([' ', '\t']).as_bytes();
     loop {
         if !matches!(b.first(), Some(b'-' | b'?' | b':')) {
             return n;
         }
         match b.get(1) {
-            Some(&b' ') => {
+            Some(next) if blank(next) => {
                 n += 1;
-                // skip the indicator + all following spaces to the next one
+                // skip the indicator + all following blanks to the next one
                 b = &b[1..];
-                while b.first() == Some(&b' ') {
+                while b.first().is_some_and(blank) {
                     b = &b[1..];
                 }
             }
-            // An indicator at end of line (or before a tab, which the
-            // reader refuses as a separator) — the last level.
+            // An indicator at end of line — the last level.
             None => return n + 1,
             _ => return n,
         }
@@ -360,6 +359,10 @@ fn broken_modeline(yaml: &str, file: FileId, char_to_byte: &CharToByte) -> Optio
     None
 }
 
+/// The pre-parse resource guards — byte size, indentation depth and the
+/// compact block run of each line, all LOUD and all before the YAML
+/// loader allocates/recurses. One O(n) pass over the lines the reader
+/// scans.
 fn check_source_bounds(source: &str) -> Result<(), SchemaError> {
     if source.len() > MAX_SOURCE_BYTES {
         return Err(SchemaError::YamlSyntax {
@@ -387,8 +390,8 @@ fn check_source_bounds(source: &str) -> Result<(), SchemaError> {
         }
         // Compact block depth: a leading run of `- `, `? ` and `: `
         // indicators nests one level EACH with no indentation, so the
-        // indent guard misses it. Count the run after leading spaces and
-        // cap it before marked-yaml recurses.
+        // indent guard misses it. Count the run after leading blanks and
+        // cap it before the loader recurses.
         let levels = compact_block_run(&line[indent..]);
         if levels > MAX_COMPACT_BLOCK_RUN {
             return Err(SchemaError::YamlSyntax {
@@ -1363,7 +1366,7 @@ tasks:
         // `? ` (an explicit key) and `: ` (its value) open one block level
         // each, alone or mixed with `- `: the same bound holds for every
         // run, at exactly the cap and one over it, on its own line.
-        for unit in ["? ", ": ", "- ? ", "? - ", ": - "] {
+        for unit in ["? ", ": ", "- ? ", "? - ", ": - ", "-\t", "?\t", "-\t? "] {
             let width = unit.len() / 2;
             let at_cap = format!("{}x", unit.repeat(MAX_COMPACT_BLOCK_RUN / width));
             check_source_bounds(&at_cap).unwrap_or_else(|e| panic!("{unit:?} at the cap: {e}"));
@@ -1388,18 +1391,25 @@ tasks:
     #[test]
     fn an_explicit_key_run_is_refused_by_the_bound_not_by_the_reader() {
         // Through `parse` itself: the bound refuses the line before the
-        // reader loads it, with the bound's own message.
-        for unit in ["? ", ": - "] {
-            let src = format!("? x\n{}x\n", unit.repeat(4 * MAX_COMPACT_BLOCK_RUN));
+        // reader loads it, with the bound's own message — after a key, and
+        // behind a leading tab.
+        let n = 4 * MAX_COMPACT_BLOCK_RUN;
+        let cases = [
+            (format!("? x\n{}x\n", "? ".repeat(n)), "line 2 opens"),
+            (format!("? x\n{}x\n", ": - ".repeat(n)), "line 2 opens"),
+            (format!("? x\n{}x\n", "-\t? - ".repeat(n)), "line 2 opens"),
+            (format!("\t{}x\n", "- ".repeat(n)), "line 1 opens"),
+        ];
+        for (src, line) in cases {
             match crate::parser::parse(&src, FileId::new(0), ParseMode::Strict) {
                 Err(SchemaError::YamlSyntax {
                     message,
                     span: None,
                 }) => assert!(
-                    message.starts_with("line 2 opens") && message.contains("stack-safety bound"),
-                    "{unit:?}: {message}"
+                    message.starts_with(line) && message.contains("stack-safety bound"),
+                    "{line}: {message}"
                 ),
-                other => panic!("{unit:?}: expected the bound's refusal, got {other:?}"),
+                other => panic!("{line}: expected the bound's refusal, got {other:?}"),
             }
         }
     }
@@ -1424,6 +1434,13 @@ tasks:
         assert_eq!(super::compact_block_run("?x"), 0);
         assert_eq!(super::compact_block_run(":x"), 0);
         assert_eq!(super::compact_block_run("- ?x"), 1);
+        // A tab separates indicators as a space does, and leading blanks
+        // (spaces or tabs) come before the run, never inside its count.
+        assert_eq!(super::compact_block_run("-\t? - x"), 3);
+        assert_eq!(super::compact_block_run("- \t? x"), 2);
+        assert_eq!(super::compact_block_run("\t- - x"), 2);
+        assert_eq!(super::compact_block_run(" \t ? x"), 1);
+        assert_eq!(super::compact_block_run("\tkey: - x"), 0);
         // A normal short workflow list never trips it.
         check_source_bounds("tasks:\n  a:\n  b:\n").expect("a real 2-item list is fine");
     }

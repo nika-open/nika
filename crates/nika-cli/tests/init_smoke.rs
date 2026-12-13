@@ -323,13 +323,16 @@ fn init_recipe_scaffolds_the_curriculum_and_audits_it() {
         Some("nika"),
         "the DAG skin persisted"
     );
-    // …and the hand-off names the FIRST scaffolded workflow.
+    // …and the hand-off names the FIRST scaffolded workflow. Its own seat
+    // is already `mock/echo`, so it runs bare: the override would repeat it.
     assert!(
         stdout.contains("$EDITOR workflows/01-hello-chain.nika")
             && stdout.contains("nika check workflows/01-hello-chain.nika")
-            && stdout.contains("nika run workflows/01-hello-chain.nika --model mock/echo"),
+            && stdout.lines().any(|l| l
+                == "  nika run workflows/01-hello-chain.nika                      # its own seat is mock/echo; task model pins, tools and effects remain real"),
         "the next block teaches edit → check → run: {stdout}"
     );
+    assert!(!stdout.contains("--model mock/echo"), "{stdout}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -354,11 +357,15 @@ fn init_plain_yes_keeps_file_receipts_and_the_handoff() {
         stdout.contains("nika.yaml — team defaults") && dir.join("nika.yaml").is_file(),
         "the project file is laid by default, with its why: {stdout}"
     );
+    // The founded lesson is stamped on the rehearsal: the hand-off runs it
+    // bare, as NIKA.md teaches.
     assert!(
         stdout.contains("created workflows/01-hello.nika — ")
-            && stdout.contains("nika run workflows/01-hello.nika --model mock/echo"),
+            && stdout.lines().any(|l| l
+                == "  nika run workflows/01-hello.nika                      # its own seat is mock/echo; task model pins, tools and effects remain real"),
         "the hand-off names the founded lesson: {stdout}"
     );
+    assert!(!stdout.contains("--model mock/echo"), "{stdout}");
     assert!(!stdout.contains('\x1b'), "piped init stays escape-free");
     let minimal = bin()
         .arg("init")

@@ -977,3 +977,77 @@ fn a_parse_refusal_keeps_its_whole_message_on_the_json_lane() {
     }
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// #1608 · the `--json` parse finding names the line and column an editor shows where the
+/// scanner stopped, beside its byte span: on `prompt: Note: here` that is the colon inside the
+/// plain value, line 6, column 19. A byte-order mark moves the span by its three bytes and the
+/// position not at all, and the column counts characters: `Né` puts the colon at byte column
+/// 18 and character column 17.
+#[test]
+fn a_parse_refusal_names_its_line_and_column_on_the_json_lane() {
+    let dir = std::env::temp_dir().join(format!("nika-cli-parse-line-col-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("tmp dir");
+    let theme = Theme::new(false, true, false);
+    let head = "nika: p\nmodel: mock/echo\ntasks:\n  a:\n    infer:\n";
+    for (name, body, line, col) in [
+        (
+            "plain.nika",
+            format!("{head}      prompt: Note: here\n"),
+            6,
+            19,
+        ),
+        (
+            "mark.nika",
+            format!("\u{feff}{head}      prompt: Note: here\n"),
+            6,
+            19,
+        ),
+        (
+            "wide.nika",
+            format!("{head}      prompt: Né: here\n"),
+            6,
+            17,
+        ),
+    ] {
+        let path = dir.join(name);
+        std::fs::write(&path, &body).expect("fixture written");
+        let machine = run(path.to_str().expect("utf8 path"), true, false, None, theme);
+        assert_eq!(
+            machine.code,
+            crate::verbs::exit::FILE,
+            "{name}: {}",
+            machine.text
+        );
+        let payload: serde_json::Value = serde_json::from_str(&machine.text).expect("one object");
+        assert_eq!(payload["parse_fatal"], true, "{name}");
+        let finding = &payload["findings"][0];
+        assert_eq!(finding["code"], "NIKA-PARSE-001", "{name}: {finding}");
+        let colon = body.find(": here").expect("the colon inside the value");
+        assert_eq!(finding["span"]["start"], colon, "{name}: {finding}");
+        assert_eq!(finding["line"], line, "{name}: {finding}");
+        assert_eq!(finding["col"], col, "{name}: {finding}");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// #1608 · the position arithmetic under the `--json` parse finding: a byte inside a character
+/// floors to that character, a byte past the end clamps to the end, and a leading byte-order
+/// mark is no column. A line ends where the YAML scanner ends one: `\r\n` is one break, a lone
+/// `\r` is one too.
+#[test]
+fn line_col_floors_inside_a_character_and_clamps_past_the_end() {
+    let text = "ab\né: x";
+    assert_eq!(line_col(text, 4), (2, 1), "byte 4 sits inside `é`");
+    assert_eq!(line_col(text, 5), (2, 2));
+    assert_eq!(line_col(text, 999), (2, 5));
+    assert_eq!(line_col("\u{feff}ab", 3), (1, 1));
+    assert_eq!(line_col("\u{feff}ab", 4), (1, 2));
+    assert_eq!(line_col("a: 1\r\nbé: x", 9), (2, 3), "CRLF is one break");
+    assert_eq!(line_col("a: 1\rbé: x", 8), (2, 3), "a lone CR is a break");
+    assert_eq!(line_col("a\r\r\nb", 4), (3, 1), "a lone CR, then CRLF");
+    assert_eq!(
+        line_col("\u{feff}a\r\nb: c", 7),
+        (2, 2),
+        "a mark, then CRLF"
+    );
+}

@@ -436,7 +436,9 @@ fn run_source_with_profile_and_slots(
 ) -> VerbOutput {
     let (wf, report) = match parse_checked(source) {
         Ok(pair) => pair,
-        Err(e) if json => return parse_fatal_json(&schema_refusal(&e, source), Some(&e)),
+        Err(e) if json => {
+            return parse_fatal_json(&schema_refusal(&e, source), Some((&e, source.source())));
+        }
         Err(e) => return schema_refusal(&e, source),
     };
     let path = source.logical_path();
@@ -804,20 +806,26 @@ fn naming_note(text: &mut String, theme: Theme, path: &str, wf: &nika_schema::ra
     );
 }
 
-/// `--json` parse-fatal verdict: one findings row, `parse_fatal: true`. A typed parser refusal
-/// gives its own code and whole message, an authored newline kept, never the human frame (#1075),
-/// and its site as `span: {start, end}` (byte offsets, the CONFORM findings' shape · #1608);
-/// any other refusal (an unreadable file: codeless) is its text's first line.
-pub(crate) fn parse_fatal_json(out: &VerbOutput, typed: Option<&SchemaError>) -> VerbOutput {
+/// `--json` parse-fatal verdict: one findings row, `parse_fatal: true`. A typed parser refusal,
+/// handed with the source it indexes, gives its own code and whole message, an authored newline
+/// kept, never the human frame (#1075), and its site as `span: {start, end}` (byte offsets, the
+/// CONFORM findings' shape) beside the `line` and `col` an editor shows there (1-based, the
+/// column in characters: the browser checker's row shape · #1608); any other refusal (an
+/// unreadable file: codeless) is its text's first line.
+pub(crate) fn parse_fatal_json(
+    out: &VerbOutput,
+    typed: Option<(&SchemaError, &str)>,
+) -> VerbOutput {
     let text = out.text.trim();
     let line = text.lines().next().unwrap_or(text);
-    let code = typed.map(|e| e.spec_code().to_string()).or_else(|| {
+    let error = typed.map(|(e, _)| e);
+    let code = error.map(|e| e.spec_code().to_string()).or_else(|| {
         let bracketed = line
             .split_once('[')
             .and_then(|(_, rest)| rest.split_once(']'));
         bracketed.map(|(code, _)| code.to_owned())
     });
-    let message = match (typed, &code) {
+    let message = match (error, &code) {
         (Some(e), Some(c)) => format!("{e} · → nika explain {c}"),
         _ => line.split_once("] ").map_or(line, |(_, m)| m).to_owned(),
     };
@@ -831,8 +839,13 @@ pub(crate) fn parse_fatal_json(out: &VerbOutput, typed: Option<&SchemaError>) ->
         finding["code"] = serde_json::json!(c);
         finding["docs_url"] = serde_json::json!(format!("{}/{c}", nika_check::ERROR_DOCS_BASE));
     }
-    if let Some(span) = typed.and_then(SchemaError::span) {
+    if let Some((e, source)) = typed
+        && let Some(span) = e.span()
+    {
         finding["span"] = serde_json::json!({ "start": span.start.0, "end": span.end.0 });
+        let (row, col) = line_col(source, span.start.as_usize());
+        finding["line"] = serde_json::json!(row);
+        finding["col"] = serde_json::json!(col);
     }
     let payload = serde_json::json!({
         "report_version": nika_check::REPORT_VERSION,
@@ -844,6 +857,31 @@ pub(crate) fn parse_fatal_json(out: &VerbOutput, typed: Option<&SchemaError>) ->
         text: format!("{payload:#}"),
         code: out.code,
     }
+}
+
+/// The 1-based line and CHARACTER column an editor shows at byte `at` of `source`, the browser
+/// checker's row shape (`nika-check-wasm`). A byte inside a character floors to its start and
+/// one past the end clamps to it. A leading byte-order mark is not a column: a span indexes the
+/// text with its mark, and an editor counts line 1 from the character after it, as the human
+/// frame does. A line ends where the YAML scanner ends one, the parser's own line table: `\n`,
+/// `\r\n` once, or a lone `\r` (#1608).
+fn line_col(source: &str, at: usize) -> (usize, usize) {
+    let mut at = at.min(source.len());
+    while at > 0 && !source.is_char_boundary(at) {
+        at -= 1;
+    }
+    let body = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let mark = source.len() - body.len();
+    let head = body.get(..at.saturating_sub(mark)).unwrap_or_default();
+    let (mut line, mut line_start) = (1, 0);
+    for (i, c) in head.char_indices() {
+        let crlf_head = c == '\r' && body.as_bytes().get(i + 1) == Some(&b'\n');
+        if (c == '\n' || c == '\r') && !crlf_head {
+            (line, line_start) = (line + 1, i + 1);
+        }
+    }
+    let column = head.get(line_start..).unwrap_or_default().chars().count();
+    (line, column + 1)
 }
 
 /// Shared `--json` MODELS row shape. `code` rides only when the refusal/// `--json` — the ONE verdict object (`nika_cli_host::oracle::audit_json`

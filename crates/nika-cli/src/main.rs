@@ -297,6 +297,13 @@ enum Command {
     /// keys · no model call · zero flags; a step that fetches still reaches
     /// its host), nothing written, nothing owned. Bare `nika try` lists what
     /// there is to see.
+    ///
+    /// The mock replaces the workflow's default model only. An example with an
+    /// `infer:` or `agent:` task whose own `model:` names a seat the mock
+    /// cannot stand in for is refused before any call, each such task named;
+    /// `--model self` runs it on those seats. A child workflow keeps its own
+    /// models and a media tool its own provider: the rehearsal does not judge
+    /// those, and the shipped examples keep both on mock.
     #[command(hide = true, display_order = 10)]
     Try(try_args::TryArgs),
     /// Compile a skeleton, bounded support intent or conservative edit into a reviewable workflow.

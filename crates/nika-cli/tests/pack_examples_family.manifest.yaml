@@ -7,9 +7,11 @@
 # Row law:
 #   - `expect` is REQUIRED and explicit — `{rc: 0}` for a green run,
 #     `{finding: CODE}` for an expected typed refusal (rc asserted non-zero),
-#     `{rc: N, finding: CODE}` to pin both. A refusal ran no task of its
-#     example: the family counts it apart from the green rows, and its file
-#     must pass `nika check`.
+#     `{rc: N, finding: CODE}` to pin both, `{rc: N, refusal: TEXT}` for an
+#     untyped refusal (the verb's own, no NIKA code: N is non-zero and stderr
+#     must carry TEXT, since an exit code alone does not prove nothing ran).
+#     A refusal ran no task of its example: the family counts it apart from
+#     the green rows, and its file must pass `nika check`.
 #   - `door: try` (default) drives `nika try <slug>` — the shipped showroom
 #     door, mock seat by default (its fetches stay real), fixtures materialized by the door
 #     itself. `door: run` stages a scratch cwd (`kit:`), plants the example,
@@ -263,13 +265,14 @@ entries:
   # than substitute it. The row pins that refusal; `every_refused_row_checks_clean`
   # proves its file passes `nika check`.
   - { slug: launch-campaign-forge, expect: { rc: 3, finding: NIKA-1801 } }
+  # model-bench: each ask pins its own ollama seat (the bench IS the seats),
+  # and a task's own `model:` outranks the mock seat, so the try door refuses
+  # the rehearsal before any call (exit 3, no typed code), names the three
+  # pinned tasks and ends on a line that opens with `nothing ran.`. Its real
+  # run (`--model self`) needs the models it names.
+  - { slug: model-bench, expect: { rc: 3, refusal: "nothing ran." } }
 
   # ── The honest skips — launched by no hermetic gate, named and counted ──
-  # model-bench: per-task `model:` seats escape the envelope override (the
-  # bench IS the seats) — it needs the real ollama models it names.
-  - slug: model-bench
-    expect: { rc: 0 }
-    needs: ollama-model
   # delegate: its agent holds the three legs of the lethal trifecta, so a
   # blocking confirm gate stands in front of it and an unattended run
   # pauses there (rc 4). The agent's own run is red ONLY under the mock

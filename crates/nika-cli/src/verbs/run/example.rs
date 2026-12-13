@@ -215,6 +215,89 @@ fn try_gate_request(
     })
 }
 
+/// #1593 · the tasks a mock seat cannot stand in for, as `(task, model)` in
+/// file order: an `infer:` or `agent:` task whose own `model:` is not a mock
+/// seat. The rehearsal seat replaces the workflow's default model only, and a
+/// task's own `model:` keeps winning over it (the runtime's precedence), so
+/// each of these would still be called. A `model:` expression the run's bound
+/// inputs (`overrides`: its `--var` pairs) or the file's own defaults and
+/// consts resolve to a mock seat stays out; one only the run decides could
+/// name any model, and counts.
+#[must_use]
+fn pinned_seats<'w>(
+    wf: &'w nika_schema::raw::RawWorkflow,
+    overrides: &std::collections::BTreeMap<String, serde_json::Value>,
+) -> Vec<(&'w str, &'w str)> {
+    wf.tasks
+        .iter()
+        .filter_map(|task| {
+            let model = match &task.value.action {
+                nika_schema::raw::RawAction::Infer(action) => action.model.as_ref(),
+                nika_schema::raw::RawAction::Agent(action) => action.model.as_ref(),
+                _ => None,
+            }?;
+            let seat = nika_check::analyzer::resolve_model_expr(
+                &model.value,
+                wf,
+                overrides,
+                Some(&task.value),
+            );
+            (!seat.is_some_and(|m| m.starts_with("mock/")))
+                .then_some((task.value.id.value.as_str(), model.value.as_str()))
+        })
+        .collect()
+}
+
+/// #1593 · `nika try` promises no model call on a mock seat, and a task whose
+/// own `model:` names a seat the mock cannot stand in for keeps it whatever
+/// the seat. Such a rehearsal is refused before anything is staged or run:
+/// the refusal names each of those tasks with its model, then the door that
+/// runs the file on those seats (`self_carry`: the operator's other flags with
+/// `--model self`). `run_vars` are the `--var` pairs the run would bind (the
+/// operator's, then the rehearsal's own), so a bound input decides a seat
+/// here as it would there. `None` when the seat is a real model
+/// (`--model <provider/model>` · `self`), when no task names such a seat, or
+/// when the file or a `--var` pair does not bind: the run refuses those
+/// itself, before any call.
+#[must_use]
+fn pinned_seat_refusal(
+    slug: &str,
+    yaml: &str,
+    model_override: Option<&str>,
+    run_vars: &[String],
+    self_carry: &str,
+) -> Option<String> {
+    use std::fmt::Write as _;
+    let seat = model_override.filter(|m| m.starts_with("mock/"))?;
+    let wf = nika_schema::parse(
+        yaml,
+        nika_schema::FileId::new(0),
+        nika_schema::ParseMode::Strict,
+    )
+    .ok()?;
+    let overrides = super::inputs::parse_var_overrides(run_vars, &wf)
+        .ok()?
+        .values;
+    let pinned = pinned_seats(&wf, &overrides);
+    if pinned.is_empty() {
+        return None;
+    }
+    let slug = slug.strip_suffix(".nika").unwrap_or(slug);
+    let mut text = format!(
+        "nika try: `{slug}` cannot rehearse on {seat}: a task's own `model:` outranks \
+         the rehearsal seat, so these would still be called:"
+    );
+    // write! to a String is infallible.
+    for (task, model) in &pinned {
+        let _ = write!(text, "\n  {task} · {model}");
+    }
+    let _ = write!(
+        text,
+        "\nnothing ran. on those seats: nika try {slug}{self_carry}"
+    );
+    Some(text)
+}
+
 /// `nika try <slug>` — execute one EMBEDDED example through the real
 /// runtime. The default seat is the mock model (zero keys · no model
 /// call); every other effect stays real, so a step that fetches still
@@ -224,7 +307,11 @@ fn try_gate_request(
 ///
 /// `model_override` — `Some(m)` (from `--model m`) swaps the example's
 /// envelope model for `m` (so `--model mock/echo` previews with no model
-/// call). On a FAILED run with NO override, a rescue tip keyed on the
+/// call). A task's own `model:` keeps winning over the seat, so on a mock
+/// seat an example whose `infer:` or `agent:` tasks name a seat the mock
+/// cannot stand in for is refused before anything is staged, exit 3, naming
+/// those tasks (#1593 · `pinned_seat_refusal`).
+/// On a FAILED run with NO override, a rescue tip keyed on the
 /// failure KIND is printed to stderr (#145: the mock-preview nudge for
 /// infer/provider failures · the real missing dependency for an exec
 /// `program not found`) · the original exit code is returned unchanged.
@@ -248,6 +335,20 @@ pub fn example(
         eprintln!("unknown example `{slug}` — bare `nika try` names the embedded set");
         return exit::FILE;
     };
+    let mut run_vars = vars.to_vec();
+    run_vars.extend(nika_onboard::rehearsal::supplied_vars(slug, vars));
+    // #1593 · a task's own `model:` outranks the mock seat: refused before any call.
+    let self_carry = try_carry(
+        Some("self"),
+        access_pin,
+        vars,
+        max_cost_usd,
+        (answers, resume),
+    );
+    if let Some(refusal) = pinned_seat_refusal(slug, yaml, model_override, &run_vars, &self_carry) {
+        eprintln!("{refusal}");
+        return exit::ENV;
+    }
     // Pin `--resume` to the operator cwd before the room chdir.
     let operator_cwd = std::env::current_dir().ok();
     let resume_req = try_gate_request(answers, resume, operator_cwd.as_deref());
@@ -259,8 +360,6 @@ pub fn example(
     if mode == RenderMode::Live {
         example_predisplay(slug, yaml, theme);
     }
-    let mut run_vars = vars.to_vec();
-    run_vars.extend(nika_onboard::rehearsal::supplied_vars(slug, vars));
     let carry = try_carry(
         model_flag,
         access_pin,
@@ -294,11 +393,38 @@ pub fn example(
         false, // examples are engine-staged content — unsigned-tolerant
         nika_cli_host::lane::RunHostOptions::default().with_door(nika_cli_host::lane::RunDoor::Try),
     );
+    example_epilogue(
+        slug,
+        yaml,
+        &verdict,
+        model_override.is_some(),
+        (mode, theme),
+    );
+    // Leave the room as we found it — the rehearsal is isolated, not
+    // a relocation of the operator's session. Dropping the lease restores
+    // the directory AND releases it for the next chdir site; the explicit
+    // drop is here so the release is a readable step rather than an
+    // end-of-scope accident.
+    drop(room_lease);
+    drop(scratch);
+    verdict.code
+}
+
+/// What a finished rehearsal prints under its card, on stderr (stdout
+/// contracts untouched): the rescue tip a failure earns, then the one
+/// adoption line. Split from [`example`] under the 100-line fn law.
+fn example_epilogue(
+    slug: &str,
+    yaml: &str,
+    verdict: &RunVerdict,
+    override_given: bool,
+    (mode, theme): (RenderMode, Theme),
+) {
     // The example's own envelope model — what we suggest overriding when a
     // run fails offline. A parse miss leaves it empty (the infer tip then
     // never fires · the run already surfaced the real finding).
     let model = example_model(yaml);
-    if let Some(tip) = example_tip(slug, &verdict, model_override.is_some(), &model) {
+    if let Some(tip) = example_tip(slug, verdict, override_given, &model) {
         eprintln!("\n  {tip}");
     }
     // The showroom hands over the keys: a green run earns the ONE
@@ -319,14 +445,6 @@ pub fn example(
             crate::display::vocab::hint(theme, "rehearsal", &try_own_file_line(clean))
         );
     }
-    // Leave the room as we found it — the rehearsal is isolated, not
-    // a relocation of the operator's session. Dropping the lease restores
-    // the directory AND releases it for the next chdir site; the explicit
-    // drop is here so the release is a readable step rather than an
-    // end-of-scope accident.
-    drop(room_lease);
-    drop(scratch);
-    verdict.code
 }
 
 /// Live / plain / quiet plus the accent/heat pair the TTY lane needs.
@@ -839,6 +957,284 @@ mod tests {
             try_reach_line(&hello, seat),
             None,
             "01-hello declares no host"
+        );
+    }
+
+    /// #1593 · `model-bench` pins a model on each of its three asks, and the
+    /// mock seat replaced only the default model, so its rehearsal called all
+    /// three. On the default seat, or `--model mock/echo` typed, it is refused
+    /// before any call, naming each pinned task and the door that runs the file
+    /// on those seats with the operator's other flags; a real seat or `self`
+    /// runs as asked.
+    #[test]
+    fn a_mock_rehearsal_refuses_the_tasks_that_pin_their_own_model() {
+        let bench = nika_pack::example("model-bench").expect("model-bench ships");
+        let self_carry = try_carry(Some("self"), None, &[], Some(0.05), (&[], None));
+        let want = "nika try: `model-bench` cannot rehearse on mock/echo: a task's own \
+                    `model:` outranks the rehearsal seat, so these would still be called:\n  \
+                    ask_incumbent · ollama/qwen2.5:14b\n  \
+                    ask_challenger · ollama/llama3.2:3b\n  \
+                    ask_tiny · ollama/qwen2.5:0.5b\n\
+                    nothing ran. on those seats: nika try model-bench --model self \
+                    --max-cost-usd 0.05";
+        for flag in [None, Some("mock/echo")] {
+            let seat = crate::verbs::examples::rehearsal_seat(flag);
+            assert_eq!(
+                pinned_seat_refusal("model-bench", bench, seat, &[], &self_carry).as_deref(),
+                Some(want),
+                "{flag:?}"
+            );
+        }
+        assert_eq!(
+            pinned_seat_refusal(
+                "model-bench.nika",
+                bench,
+                Some("mock/echo"),
+                &[],
+                &self_carry
+            )
+            .as_deref(),
+            Some(want),
+            "the door names the slug the verb takes"
+        );
+        for real in [Some("self"), Some("ollama/qwen3")] {
+            let seat = crate::verbs::examples::rehearsal_seat(real);
+            assert_eq!(
+                pinned_seat_refusal("model-bench", bench, seat, &[], &self_carry),
+                None,
+                "{real:?}"
+            );
+        }
+        assert_eq!(
+            super::super::epilogue::unsafe_to_paste(&format!("nika try model-bench{self_carry}")),
+            None,
+            "the door pastes"
+        );
+    }
+
+    /// #1593 · which task `model:` a mock seat cannot stand in for: a real seat
+    /// written on an `infer:` or an `agent:` task, an expression whose default
+    /// is a real seat, and an expression nothing before the run decides. A task
+    /// with no `model:`, a mock one, and an expression whose declared default
+    /// is a mock seat rehearse on it. An input the run binds decides its
+    /// expression both ways: a mock seat clears it, a real one pins it.
+    #[test]
+    fn only_a_task_model_the_mock_cannot_stand_in_for_is_pinned() {
+        let no_vars = std::collections::BTreeMap::new();
+        let wf = parsed(concat!(
+            "nika: seats\n",
+            "model: openai/gpt-5.2\n",
+            "inputs:\n",
+            "  rehearsal: { type: string, required: false, default: \"mock/echo\" }\n",
+            "  live: { type: string, required: false, default: \"openai/gpt-5.2\" }\n",
+            "  seat: { type: string }\n",
+            "tasks:\n",
+            "  envelope:\n",
+            "    infer: { prompt: hi, max_tokens: 10 }\n",
+            "  mocked:\n",
+            "    infer: { prompt: hi, max_tokens: 10, model: mock/echo }\n",
+            "  by_default:\n",
+            "    infer: { prompt: hi, max_tokens: 10, model: '${{ inputs.rehearsal }}' }\n",
+            "  pinned:\n",
+            "    infer: { prompt: hi, max_tokens: 10, model: ollama/llama3.2 }\n",
+            "  looped:\n",
+            "    agent: { prompt: go, tools: [], model: openai/gpt-5.2 }\n",
+            "  live_default:\n",
+            "    infer: { prompt: hi, max_tokens: 10, model: '${{ inputs.live }}' }\n",
+            "  bound_at_run:\n",
+            "    infer: { prompt: hi, max_tokens: 10, model: '${{ inputs.seat }}' }\n",
+        ));
+        assert_eq!(
+            pinned_seats(&wf, &no_vars),
+            [
+                ("pinned", "ollama/llama3.2"),
+                ("looped", "openai/gpt-5.2"),
+                ("live_default", "${{ inputs.live }}"),
+                ("bound_at_run", "${{ inputs.seat }}"),
+            ]
+        );
+        let bound = std::collections::BTreeMap::from([
+            ("seat".to_owned(), serde_json::json!("mock/echo")),
+            ("rehearsal".to_owned(), serde_json::json!("openai/gpt-5.2")),
+        ]);
+        assert_eq!(
+            pinned_seats(&wf, &bound),
+            [
+                ("by_default", "${{ inputs.rehearsal }}"),
+                ("pinned", "ollama/llama3.2"),
+                ("looped", "openai/gpt-5.2"),
+                ("live_default", "${{ inputs.live }}"),
+            ]
+        );
+        let unpinned = parsed(
+            "nika: unpinned\nmodel: openai/gpt-5.2\ntasks:\n  a:\n    infer: { prompt: hi, max_tokens: 10 }\n  b:\n    infer: { prompt: hi, max_tokens: 10, model: mock/echo }\n",
+        );
+        assert_eq!(
+            pinned_seats(&unpinned, &no_vars),
+            Vec::<(&str, &str)>::new()
+        );
+    }
+
+    /// #1593 · the refusal judges the `--var` pairs the run would bind:
+    /// `--var seat=mock/echo` clears the task that reads it, `--var
+    /// rehearsal=<real seat>` pins the task whose default was the mock, and a
+    /// pair the run cannot bind (malformed, or naming no input) is left to the
+    /// run's own refusal, which also comes before any call.
+    #[test]
+    fn a_bound_var_decides_the_seat_the_mock_rehearsal_judges() {
+        let yaml = concat!(
+            "nika: bound\n",
+            "inputs:\n",
+            "  rehearsal: { type: string, required: false, default: \"mock/echo\" }\n",
+            "  seat: { type: string }\n",
+            "tasks:\n",
+            "  by_default:\n",
+            "    infer: { prompt: hi, max_tokens: 10, model: '${{ inputs.rehearsal }}' }\n",
+            "  bound_at_run:\n",
+            "    infer: { prompt: hi, max_tokens: 10, model: '${{ inputs.seat }}' }\n",
+        );
+        let refusal = |pinned: &str| {
+            format!(
+                "nika try: `bound` cannot rehearse on mock/echo: a task's own `model:` \
+                 outranks the rehearsal seat, so these would still be called:\n  {pinned}\n\
+                 nothing ran. on those seats: nika try bound"
+            )
+        };
+        for (pairs, want) in [
+            (vec![], Some(refusal("bound_at_run · ${{ inputs.seat }}"))),
+            (vec!["seat=mock/echo"], None),
+            (
+                vec!["seat=mock/echo", "rehearsal=openai/gpt-5.2"],
+                Some(refusal("by_default · ${{ inputs.rehearsal }}")),
+            ),
+            (vec!["seat"], None),
+            (vec!["ghost=mock/echo"], None),
+        ] {
+            let run_vars: Vec<String> = pairs.iter().map(|p| (*p).to_owned()).collect();
+            assert_eq!(
+                pinned_seat_refusal("bound", yaml, Some("mock/echo"), &run_vars, ""),
+                want,
+                "{pairs:?}"
+            );
+        }
+    }
+
+    /// #1593 over the shipped shelf: on the default seat, with the vars the
+    /// rehearsal itself supplies, `model-bench` is the one example whose tasks
+    /// name a seat the mock cannot stand in for, so no other rehearsal is
+    /// refused.
+    #[test]
+    fn model_bench_is_the_one_shipped_example_the_mock_seat_refuses() {
+        let seat = crate::verbs::examples::rehearsal_seat(None);
+        let refused: Vec<String> = nika_pack::example_slugs()
+            .into_iter()
+            .filter(|slug| {
+                let yaml = nika_pack::example(slug).expect("listed slug embeds");
+                let run_vars: Vec<String> =
+                    nika_onboard::rehearsal::supplied_vars(slug, &[]).collect();
+                pinned_seat_refusal(slug, yaml, seat, &run_vars, "").is_some()
+            })
+            .collect();
+        assert_eq!(refused, ["model-bench"]);
+    }
+
+    /// The pack slug a child `workflow:` target names, beside its parent's
+    /// file: `./x.nika` from `snippets/a` is `snippets/x`. `None` for a target
+    /// that leaves the parent's folder or is no `.nika` path (a pinned
+    /// registry reference): the shelf law then counts it as reached.
+    fn child_of(parent: &str, target: &str) -> Option<String> {
+        let name = target
+            .strip_prefix("./")
+            .unwrap_or(target)
+            .strip_suffix(".nika")?;
+        if name.starts_with("../") || name.contains(':') {
+            return None;
+        }
+        Some(match parent.rsplit_once('/') {
+            Some((dir, _)) => format!("{dir}/{name}"),
+            None => name.to_owned(),
+        })
+    }
+
+    /// Whether a workflow left on its own seats (a child: the rehearsal seat
+    /// does not descend into it) calls a model the mock cannot stand in for:
+    /// a task's own `model:`, or the envelope's for an `infer:` or `agent:`
+    /// task that names none.
+    fn calls_a_real_seat(wf: &nika_schema::raw::RawWorkflow) -> bool {
+        let none = std::collections::BTreeMap::new();
+        let envelope_is_mock = wf
+            .model
+            .as_ref()
+            .and_then(|m| nika_check::analyzer::resolve_model_expr(&m.value, wf, &none, None))
+            .is_some_and(|m| m.starts_with("mock/"));
+        let leans_on_envelope = wf.tasks.iter().any(|task| match &task.value.action {
+            nika_schema::raw::RawAction::Infer(action) => action.model.is_none(),
+            nika_schema::raw::RawAction::Agent(action) => action.model.is_none(),
+            _ => false,
+        });
+        !pinned_seats(wf, &none).is_empty() || (leans_on_envelope && !envelope_is_mock)
+    }
+
+    /// Whether a media tool's `args:` keep it on the mock provider: `provider:
+    /// mock`, or no provider and a `mock` model the provider is inferred from.
+    fn mock_media_args(args: Option<&serde_json::Value>) -> bool {
+        let field = |key: &str| {
+            args.and_then(|a| a.get(key))
+                .and_then(serde_json::Value::as_str)
+        };
+        match field("provider") {
+            Some(provider) => provider == "mock",
+            None => field("model").is_some_and(|m| m.starts_with("mock")),
+        }
+    }
+
+    /// #1593 · what the rehearsal does not judge, held on the shipped shelf. A
+    /// try judges only its `infer:` and `agent:` task seats, so no shipped
+    /// example may reach a model another way: a child workflow keeps its own
+    /// models (the seat does not descend), so every seat of each child must be
+    /// a mock one, and a media tool keeps its own provider, so each
+    /// `nika:image_generate` or `nika:tts_generate` call must stay on mock.
+    /// The shelf holds one child call and three media calls today; a new one
+    /// moves these counts once it keeps the law.
+    #[test]
+    fn no_shipped_example_reaches_a_model_the_rehearsal_does_not_judge() {
+        let mut reached: Vec<String> = Vec::new();
+        let (mut children, mut media) = (0, 0);
+        for slug in nika_pack::example_slugs() {
+            let wf = parsed(nika_pack::example(&slug).expect("listed slug embeds"));
+            for task in &wf.tasks {
+                let nika_schema::raw::RawAction::Invoke(call) = &task.value.action else {
+                    continue;
+                };
+                let id = &task.value.id.value;
+                if let Some(target) = call.workflow() {
+                    children += 1;
+                    match child_of(&slug, &target.value)
+                        .as_deref()
+                        .and_then(nika_pack::example)
+                    {
+                        Some(child) if !calls_a_real_seat(&parsed(child)) => {}
+                        _ => reached.push(format!("{slug} · {id} → {}", target.value)),
+                    }
+                }
+                if let Some(tool) = call.tool()
+                    && matches!(
+                        tool.value.as_str(),
+                        "nika:image_generate" | "nika:tts_generate"
+                    )
+                {
+                    media += 1;
+                    if !mock_media_args(call.args.as_ref().map(|a| &a.value)) {
+                        reached.push(format!("{slug} · {id} → {}", tool.value));
+                    }
+                }
+            }
+        }
+        assert_eq!(reached, Vec::<String>::new());
+        assert_eq!(
+            (children, media),
+            (1, 3),
+            "the shelf's child and media calls"
         );
     }
 }

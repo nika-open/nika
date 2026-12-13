@@ -257,7 +257,10 @@ impl CostCeiling {
         };
         self.min_path_total_usd += cheapest;
         self.bounded_total_usd += worst;
-        let unbounded = child.has_unbounded || iterations.is_none();
+        // A child that cannot spend (bounded at exactly $0, no paid media)
+        // costs nothing however many times it runs (#2259).
+        let free = !child.has_unbounded && child.bounded_total_usd <= 0.0 && child.media.is_empty();
+        let unbounded = child.has_unbounded || (iterations.is_none() && !free);
         self.has_unbounded |= unbounded;
         // The child's paid media is the calling task's: a call that never
         // runs (a literal empty fan) bills nothing.

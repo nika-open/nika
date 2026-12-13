@@ -112,6 +112,24 @@ case "$2" in
     echo '{"clean":false,"findings":[1,{"kind":["slot"],"message":5}],"permits":"x","trifecta_mitigations":"z","cost":[]}'
     exit 2
     ;;
+  *mediaopen*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":["nika:tts_generate"]}},"cost":{"tasks":[],"has_unbounded":false,"bounded_total_usd":0.0,"media":[{"task":"speak","tool":"nika:tts_generate","provider":"openai","priced":false,"usd_per_call":null,"run_decided":false}]}}'
+    ;;
+  *mediapriced*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":["nika:image_generate"]}},"cost":{"tasks":[{"task":"ask","usd":0.01}],"has_unbounded":false,"bounded_total_usd":0.01,"media":[{"task":"draw","tool":"nika:image_generate","provider":"xai","priced":true,"usd_per_call":0.07,"run_decided":false}]}}'
+    ;;
+  *toolopen*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":["mcp:search/query"]}},"cost":{"tasks":[],"has_unbounded":false,"bounded_total_usd":0.0,"mcp":[{"task":"look","tool":"mcp:search/query","class":"unpriced"}]}}'
+    ;;
+  *hugenum*)
+    printf '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"cost":{"tasks":[{"task":"ask","usd":1}],"has_unbounded":false,"bounded_total_usd":1%s}}\n' "$(printf '0%.0s' $(seq 1 400))"
+    ;;
+  *digitwall*)
+    printf '{"clean":true,"findings":[],"cost":{"bounded_total_usd":%s}}\n' "$(printf '9%.0s' $(seq 1 5000))"
+    ;;
+  *findingsmap*)
+    echo '{"clean":true,"findings":{"x":1},"permits":{"needed":{"tools":[]}}}'
+    ;;
   *rehearsal*)
     echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"data_journey":{"model_endpoints":[{"task":"ask","model":"mock/echo","provider":"mock","locus":"local","priced":false}]}}'
     ;;
@@ -119,7 +137,7 @@ case "$2" in
 esac
 STUB
 chmod +x "$ROOT/bin/nika"
-for name in good bad crash slow seated launch codexseat covered cloud mockdefault localdefault rehearsal refused unpriced uncapped mixedseat oddseats oddjourney startmodel composedopen childonly childpriced zerospend oddcost oddreport; do printf 'nika: %s\ntasks: {}\n' "$name" >"$ROOT/$name.nika"; done
+for name in good bad crash slow seated launch codexseat covered cloud mockdefault localdefault rehearsal refused unpriced uncapped mixedseat oddseats oddjourney startmodel composedopen childonly childpriced zerospend oddcost oddreport mediaopen mediapriced toolopen hugenum digitwall findingsmap; do printf 'nika: %s\ntasks: {}\n' "$name" >"$ROOT/$name.nika"; done
 verdict() { (cd "$ROOT" && env -u CARGO_TARGET_DIR NIKA_BIN="$ROOT/bin/nika" NIKA_KIT_TIMEOUT_SECONDS=1 python3 "$VERDICT" "$@" 2>&1); }
 
 out="$(verdict good.nika)"
@@ -217,6 +235,32 @@ check "and the refusal still reads as one" "$out" "Verdict: not ready, the run w
 out="$(verdict oddreport.nika)"
 rc_is "an odd report keeps the check's exit code" 2 $?
 check "and its findings are still counted" "$out" "Verdict: not ready, 2 thing(s) to fix"
+
+out="$(verdict mediaopen.nika)"
+check "an unpriced media call is said to have no price" "$out" "a paid media call has no catalog price: its spend is unknown"
+refuse "never that it is priced" "$out" "add their catalog price"
+check "and no text model call is named so" "$out" "Cost: no text model call"
+
+out="$(verdict mediapriced.nika)"
+check "a priced media call adds its price beside the model bound" "$out" "paid media calls add their catalog price, beside this total"
+check "and the model bound stays" "$out" "Cost: at most \$0.01 of model output per run"
+
+out="$(verdict toolopen.nika)"
+check "an unpriced tool call is said to cost an unknown amount" "$out" "a connected tool call has no price: its spend is unknown"
+refuse "and never no model call alone" "$out" "Cost: no model call"
+
+out="$(verdict hugenum.nika)"
+rc_is "a total past a float never crashes the verdict" 0 $?
+check "and it is said as not stated" "$out" "Cost: not stated by the check"
+
+out="$(verdict digitwall.nika)"
+check "a number past the digit limit is a report it cannot read" "$out" "The check could not read this file"
+refuse "never a verdict on it" "$out" "Verdict:"
+
+out="$(verdict findingsmap.nika)"
+check "findings that are not a list read as none" "$out" "Verdict: ready to run"
+json="$(verdict findingsmap.nika --json)"
+check "and the JSON verdict agrees" "$json" '"ready": true'
 
 out="$(verdict bad.nika)"
 rc_is "a refusal is exit 2" 2 $?

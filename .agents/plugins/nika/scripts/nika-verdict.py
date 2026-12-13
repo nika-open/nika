@@ -123,7 +123,8 @@ def run_check(path, model):
         sys.exit(124)
     try:
         report = json.loads(proc.stdout)
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
+        # Not JSON, a number past Python's digit limit, or nesting past its recursion limit.
         report = None
     if isinstance(report, dict):
         return proc.returncode, report
@@ -191,10 +192,39 @@ def seat_lines(journey):
 
 
 def number(value):
-    """`value` when the report gives a number there, else nothing."""
+    """`value` as a float when the report gives a number there, else nothing."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return value
+    try:
+        return float(value)
+    except OverflowError:
+        return None
+
+
+def side_costs(cost):
+    """The spend beside the model output, as the check prices it: paid media and tool calls.
+
+    A media row the catalog does not price (and the run does not decide) is spend the check
+    cannot bound; a tool call of the `unpriced` class is spend it does not know.
+    """
+    lines = []
+    media = [m for m in as_list(cost.get("media")) if isinstance(m, dict)]
+    if any(m.get("priced") is not True and m.get("run_decided") is not True for m in media):
+        lines.append(
+            "  - a paid media call has no catalog price: its spend is unknown, "
+            "and a cost cap refuses it"
+        )
+    elif any(m.get("run_decided") is True for m in media):
+        lines.append("  - a paid media call's price is known only when the run resolves it")
+    elif media:
+        lines.append("  - paid media calls add their catalog price, beside this total")
+    mcp = [c for c in as_list(cost.get("mcp")) if isinstance(c, dict)]
+    classes = {c.get("class") for c in mcp if isinstance(c.get("class"), str)}
+    if "unpriced" in classes:
+        lines.append("  - a connected tool call has no price: its spend is unknown")
+    elif "priced" in classes:
+        lines.append("  - priced connected tool calls add their price, beside this total")
+    return lines
 
 
 def money(value):
@@ -282,9 +312,9 @@ def verdict(report):
     tasks = [t for t in as_list(cost.get("tasks")) if isinstance(t, dict)]
     # A workflow it calls spends through that child: the totals already hold the child's share.
     calls = [c for c in as_list(cost.get("composed")) if isinstance(c, dict)]
-    media = as_list(cost.get("media"))
-    if not tasks and not calls and not media:
-        lines.append("Cost: no model call")
+    side = side_costs(cost)
+    if not tasks and not calls:
+        lines.append("Cost: no text model call" if side else "Cost: no model call")
     elif cost.get("has_unbounded"):
         lines.append("Cost: " + unbounded_reason(cost, tasks))
     else:
@@ -295,8 +325,7 @@ def verdict(report):
             lines.append("Cost: $0 of model output per run")
         else:
             lines.append(f"Cost: at most {money(top)} of model output per run (prompts not counted)")
-        if media:
-            lines.append("  - paid media calls are priced per call, beside this total")
+    lines.extend(side)
 
     if "nika:prompt" in tools:
         gates = [
@@ -351,7 +380,7 @@ def ready(report):
 
     A report from a binary that writes no `verdicts.run_ready` reads as before: clean is ready.
     """
-    if not report.get("clean") or report.get("findings"):
+    if not report.get("clean") or as_list(report.get("findings")):
         return False
     verdicts = as_dict(report.get("verdicts"))
     return "run_ready" not in verdicts or verdicts.get("run_ready") is True

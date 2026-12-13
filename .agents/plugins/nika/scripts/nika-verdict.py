@@ -106,9 +106,10 @@ def nika_bin(location):
 
 def seconds():
     try:
-        return float(os.environ.get("NIKA_KIT_TIMEOUT_SECONDS") or 60)
+        value = float(os.environ.get("NIKA_KIT_TIMEOUT_SECONDS") or 60)
     except ValueError:
         return 60.0
+    return value if math.isfinite(value) and value > 0 else 60.0
 
 
 def run_check(path, model):
@@ -236,9 +237,20 @@ def side_costs(cost):
     return lines
 
 
-def and_run_only(named, what):
-    """`named`, then what the check could not pin: « a, b, and hosts only the run knows »."""
-    return (named + ", and " if named else "") + what + " only the run knows"
+def joined(named, parts):
+    """The named items (truncated past four), then every part, which is never truncated."""
+    return ", ".join([text for text in [listing(named, "")] + parts if text])
+
+
+def cloud_models(journey):
+    """Whether a model the file calls directly, never through a seat, runs off this machine."""
+    return any(
+        isinstance(e, dict)
+        and not isinstance(e.get("seat"), dict)
+        and e.get("locus") != "local"
+        and str(e.get("provider", "")).lower() != "mock"
+        for e in as_list(journey.get("model_endpoints"))
+    )
 
 
 def money(value):
@@ -278,26 +290,31 @@ def facts(report):
     mcp_tools = [t for t in tools if t.startswith("mcp:")]
     lines = []
     unstated = "not stated by the check"
-    if partial.get("fs") is True:
-        lines.append("Reads: " + and_run_only(listing(as_list(fs.get("read")), ""), "paths"))
-        lines.append("Writes: " + and_run_only(listing(as_list(fs.get("write")), ""), "paths"))
-    else:
-        lines.append(
-            "Reads: "
-            + listing(as_list(fs.get("read")), "no file on your disk" if stated else unstated)
-        )
-        writes = listing(as_list(fs.get("write")), "")
-        if writes:
-            lines.append("Writes: " + writes)
-    reach = as_list(net.get("http"))
-    if partial.get("net") is True:
-        lines.append("Can reach: " + and_run_only(listing(reach, ""), "hosts"))
-    else:
-        # A declared seat receives the task data: no host of the file's own is not « nothing ».
-        nothing = "nothing outside this machine"
-        if as_list(journey.get("seats")):
-            nothing = "no host of its own (the seat below receives the task data)"
-        lines.append("Can reach: " + listing(reach, nothing if stated else unstated))
+    # A face the check could not pin makes `needed` a floor: a program it cannot name may touch
+    # any declared path or host, and a workflow it calls has effects of its own.
+    run_paths = partial.get("fs") is True or partial.get("exec") is True
+    run_hosts = partial.get("net") is True or partial.get("exec") is True
+    called = partial.get("composed") is True
+    touched = ["paths only the run knows"] * run_paths
+    touched += ["what a workflow it calls touches"] * called
+    reads = joined(as_list(fs.get("read")), touched)
+    lines.append("Reads: " + (reads or ("no file on your disk" if stated else unstated)))
+    writes = joined(as_list(fs.get("write")), touched)
+    if writes:
+        lines.append("Writes: " + writes)
+    # « Nothing outside this machine » only when the report leaves nothing out: a cloud model, a
+    # connected tool, a seat or a host only the run knows each reaches past it.
+    beyond = (
+        ["the cloud model below"] * cloud_models(journey)
+        + ["the connected tools below"] * bool(mcp_tools)
+        + ["the seat below, which receives the task data"] * bool(as_list(journey.get("seats")))
+        + ["hosts only the run knows"] * run_hosts
+        + ["what a workflow it calls reaches"] * called
+    )
+    reach = joined(as_list(net.get("http")), beyond)
+    lines.append(
+        "Can reach: " + (reach or ("nothing outside this machine" if stated else unstated))
+    )
     if mcp_tools:
         lines.append(
             "Uses connected tools: "
@@ -308,11 +325,8 @@ def facts(report):
         lines.append("Runs programs on this machine: yes, some only the run names")
     elif needed.get("exec"):
         lines.append("Runs programs on this machine: yes")
-    if partial.get("composed") is True:
-        lines.append(
-            "A workflow it calls has effects of its own, not listed here (the check judges it "
-            "on its own)"
-        )
+    if called:
+        lines.append("A workflow it calls has effects of its own: the check judges it on its own")
 
     seen = []
     # The tasks of a seat whose every model runs on this machine: only there does Nika know it.
@@ -482,7 +496,10 @@ def unbounded_reason(cost, tasks):
             "of a list known only at run"
         )
     if reasons == {"NoPrice"}:
-        return "no dollar limit, because a model has no catalog price (a local or unpriced model)"
+        return (
+            "no dollar limit, because a model has no catalog price (a local or unpriced model, "
+            "or one a launch names)"
+        )
     return "no upper limit"
 
 

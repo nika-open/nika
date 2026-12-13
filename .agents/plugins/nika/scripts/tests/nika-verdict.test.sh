@@ -196,7 +196,7 @@ out="$(verdict seated.nika)"
 check "a seated model goes through its seat" "$out" "opencode/big-pickle (through the seat opencode)"
 refuse "and is never said to be in the cloud" "$out" "in the cloud"
 check "the seat is named with its tasks, where the data goes and its terms" "$out" "Goes through: the seat opencode, for 2 tasks: the task data leaves this machine through it, and its terms are unknown, except for the models below"
-check "no host of its own is never called nothing outside the machine" "$out" "Can reach: no host of its own (the seat below receives the task data)"
+check "no host of its own is never called nothing outside the machine" "$out" "Can reach: the seat below, which receives the task data"
 check "a dated term is quoted with its source" "$out" "opencode/big-pickle: what it receives may be used to improve the model (https://opencode.ai/docs/console/models, read 2026-12-12)"
 
 out="$(verdict launch.nika)"
@@ -214,7 +214,7 @@ check "a seat whose every model a source covers points to its terms" "$out" "the
 
 out="$(verdict cloud.nika)"
 check "an unseated cloud model keeps its API terms" "$out" "openai/gpt-4o-mini (in the cloud, keeps data 30 days, does not train on it)"
-check "and a file with no host and no seat reaches nothing" "$out" "Can reach: nothing outside this machine"
+check "and a file whose model runs in the cloud never reaches nothing" "$out" "Can reach: the cloud model below"
 
 out="$(verdict mockdefault.nika)"
 check "a seated mock is a default a launch replaces" "$out" "mock/echo (a default: the model a launch names goes through the seat codex)"
@@ -237,7 +237,7 @@ json="$(verdict refused.nika --json)"
 check "the JSON verdict is not ready either" "$json" '"ready": false'
 
 out="$(verdict unpriced.nika)"
-check "an unpriced model is named as the reason, never a missing cap" "$out" "Cost: no dollar limit, because a model has no catalog price (a local or unpriced model)"
+check "an unpriced model is named as the reason, never a missing cap" "$out" "Cost: no dollar limit, because a model has no catalog price (a local or unpriced model, or one a launch names)"
 refuse "no token cap is blamed" "$out" "token cap"
 
 out="$(verdict uncapped.nika)"
@@ -293,6 +293,7 @@ check "and the model bound stays" "$out" "Cost: at most \$0.01 of model output p
 
 out="$(verdict toolopen.nika)"
 check "an unpriced tool call is said to cost an unknown amount" "$out" "a connected tool call has no price: its spend is unknown"
+check "and a connected tool is never reaching nothing" "$out" "Can reach: the connected tools below"
 refuse "and never no model call alone" "$out" "Cost: no model call"
 
 out="$(verdict hugenum.nika)"
@@ -359,13 +360,15 @@ check "a host only the run knows is never called nothing" "$out" "Can reach: hos
 refuse "never nothing outside this machine" "$out" "nothing outside this machine"
 
 out="$(verdict partialfs.nika)"
-check "a path only the run knows follows the named reads" "$out" "Reads: notes/week.md, and paths only the run knows"
-check "and the writes too" "$out" "Writes: paths only the run knows"
+check "a path only the run knows follows the named reads" "$out" "Reads: notes/week.md, paths only the run knows, what a workflow it calls touches"
+check "and the writes too" "$out" "Writes: paths only the run knows, what a workflow it calls touches"
+check "a program only the run names may reach hosts only the run knows" "$out" "Can reach: hosts only the run knows, what a workflow it calls reaches"
+refuse "so it never reaches nothing" "$out" "nothing outside this machine"
 check "a program only the run names is said so" "$out" "Runs programs on this machine: yes, some only the run names"
-check "a called workflow's own effects are said to be elsewhere" "$out" "A workflow it calls has effects of its own, not listed here"
+check "a called workflow's own effects are said to be its own" "$out" "A workflow it calls has effects of its own: the check judges it on its own"
 
 out="$(verdict deepvalue.nika)"
-check "a value nested too deep to print is a report it cannot read" "$out" "The check could not read this file"
+check "a value nested past what Python reads or prints is a report it cannot read" "$out" "The check could not read this file"
 refuse "and never a traceback" "$out" "Traceback"
 
 out="$(verdict bad.nika)"

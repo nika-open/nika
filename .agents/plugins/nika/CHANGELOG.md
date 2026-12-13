@@ -205,14 +205,16 @@ that runs once per item of a list known only at run, a workflow it calls
 (open itself, or called over such a list), or a model with no catalog
 price, which no longer reads as a missing cap. A workflow that only calls
 other workflows gets their bound instead of « no model call », a proven
-zero reads as $0, a bound is rounded up, and a reasoning step whose
-thinking is billed beyond its cap bounds only the visible output. A paid
-media or tool call is said to add its price only when the check prices
-it, and one with no price is said to have none. Where the check could
-not pin a path, a host or a program, it says only the run knows them,
-never « nothing outside this machine », and a workflow it calls is said
-to have effects of its own. For a file that does not parse, or a report
-that leaves a fact out, it says the fact is not stated.
+zero reads as $0, a bound is rounded up, and where a step of the file
+itself bills its thinking beyond its cap the bound covers only the
+visible output. A paid media or tool call is said to add its price only
+when the check prices it, and one with no price is said to have none.
+« Can reach » names the cloud model, the connected tools and the seat
+beside the hosts, and where the check could not pin a path, a host or a
+program, or a workflow it calls has effects of its own, the lines say so:
+« nothing outside this machine » only when the report leaves nothing
+out. For a file that does not parse, or a report that leaves a fact
+out, it says the fact is not stated.
 A seated model reads « on this machine » only where its seat says every
 model runs there, and a seated mock, which can only be an input's
 default, reads as the default a launch replaces. A report with a value of

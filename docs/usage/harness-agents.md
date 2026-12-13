@@ -1360,7 +1360,11 @@ MCP server. So Nika looks for no sign-in on this seat: an installed
   print that sentence with its source. For any other model the seat's terms
   read unknown. When every task on the seat names a local model, the row
   says the data goes through the seat to a local model: the seat still
-  receives it, so a secret in its prompt still flows to the seat. A seat that only
+  receives it, so a secret in its prompt still flows to the seat. A `mock`
+  model the file fixes never goes through a seat, since the run refuses a
+  seat for it: its task is not the seat's. A model an input names stays on
+  the seat, whatever its default, since a launch may name any model: its
+  terms read unknown, and it never counts as a local model. A seat that only
   `--access` names, on a file that declares no access, is not in the file,
   and the JOURNEY line does not name it yet.
 - `--access harness` and a plan that names no seat skip it. When OpenCode is

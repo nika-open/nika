@@ -9,13 +9,18 @@
 //! provider's retention or training for that call. What the seat's terms say is known only where
 //! a dated source states it for the model a task names ([`nika_types::access::SeatModelTerms`]);
 //! everywhere else it stays unknown. A seat only a launch pins (`--access`) on a file that
-//! declares no access is not in the file, and this static journey does not name it.
+//! declares no access is not in the file, and this static journey does not name it. A `mock`
+//! model the file fixes never goes through a seat: the run refuses a seat for the rehearsal
+//! backend, so its task is not the seat's and its endpoint reads as it does with no seat. A model
+//! an input names may be any model at launch, whatever its default: its task stays on the seat as
+//! one that names no model, its terms unknown.
 
 use nika_schema::raw::{RawAction, RawWorkflow};
 use nika_types::access::{AccessProtocol, HarnessRuntime};
 use serde::Serialize;
 
 use crate::journey_types::{EndpointLocus, ModelEndpoint, SeatRef};
+use crate::static_ref::bare_static_ref;
 
 /// A seat the file declares, with the infer/agent tasks whose model calls go through it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -60,6 +65,8 @@ pub struct SeatTerms {
 pub struct Seated {
     /// The named seat's row; `None` when a launch chooses the seat.
     seat: Option<HarnessRuntime>,
+    /// Whether the workflow's own `model:` is one a launch names.
+    envelope_at_launch: bool,
     tasks: Vec<String>,
     terms_unknown_for: Vec<String>,
     terms: Vec<SeatTerms>,
@@ -84,6 +91,7 @@ impl Seated {
         };
         Some(Self {
             seat,
+            envelope_at_launch: wf.model.as_ref().is_some_and(|m| bound_at_launch(&m.value)),
             tasks: Vec::new(),
             terms_unknown_for: Vec::new(),
             terms: Vec::new(),
@@ -92,9 +100,11 @@ impl Seated {
     }
 
     /// Note the task `id`, whose action is `action` and whose model endpoint is `endpoint`, on the
-    /// declared seat when there is one and the task calls a model (`infer:` or `agent:`). Returns
-    /// where that task's prompt goes: the seat ([`SeatRef::label`]), whatever its model, since the
-    /// seat receives the prompt whether the model runs on this machine or not.
+    /// declared seat when there is one and the task calls a model (`infer:` or `agent:`) other
+    /// than the rehearsal backend the file fixes. A model a launch names counts as no model named:
+    /// whatever its default, its terms read unknown and it is not a local model.
+    /// Returns where that task's prompt goes: the seat ([`SeatRef::label`]), whatever other model
+    /// it names, since the seat receives the prompt whether the model runs on this machine or not.
     #[must_use]
     pub fn note_on(
         seated: Option<&mut Self>,
@@ -102,13 +112,22 @@ impl Seated {
         action: &RawAction,
         endpoint: Option<&ModelEndpoint>,
     ) -> Option<String> {
-        let seated =
-            seated.filter(|_| matches!(action, RawAction::Infer(_) | RawAction::Agent(_)))?;
+        let task_model = match action {
+            RawAction::Infer(a) => a.model.as_ref().map(|m| m.value.as_str()),
+            RawAction::Agent(a) => a.model.as_ref().map(|m| m.value.as_str()),
+            _ => return None,
+        };
+        let seated = seated?;
+        let at_launch = task_model.map_or(seated.envelope_at_launch, bound_at_launch);
+        let named = endpoint.filter(|_| !at_launch);
+        if named.is_some_and(|ep| ep.provider.eq_ignore_ascii_case("mock")) {
+            return None;
+        }
         seated.tasks.push(id.to_owned());
-        let local = endpoint.is_some_and(|ep| ep.locus == EndpointLocus::Local);
+        let local = named.is_some_and(|ep| ep.locus == EndpointLocus::Local);
         seated.local_models &= local;
         let free_terms = seated.seat.and_then(|seat| seat.free_model_terms);
-        match endpoint
+        match named
             .zip(free_terms)
             .filter(|(ep, terms)| terms.covers(&ep.model))
         {
@@ -127,12 +146,12 @@ impl Seated {
         Some(seated.reference().label())
     }
 
-    /// The endpoint `ep` as the journey records it: on the declared seat when there is one,
-    /// named as the seat's, its API provider's retention and training left out, since the call
-    /// does not go through that provider's API.
+    /// The endpoint `ep` as the journey records it: on the declared seat when its task is the
+    /// seat's ([`Self::note_on`] noted it first), named as the seat's, its API provider's
+    /// retention and training left out, since the call does not go through that provider's API.
     #[must_use]
     pub fn place(seated: Option<&Self>, mut ep: ModelEndpoint) -> ModelEndpoint {
-        if let Some(seated) = seated {
+        if let Some(seated) = seated.filter(|s| s.tasks.contains(&ep.task)) {
             ep.seat = Some(seated.reference());
             ep.retention = None;
             ep.trains = None;
@@ -158,4 +177,10 @@ impl Seated {
     fn reference(&self) -> SeatRef {
         SeatRef::new(self.seat.map(|seat| seat.id.to_owned()))
     }
+}
+
+/// Whether `model` is a value a launch binds: a bare `inputs.` reference, which may name any
+/// model whatever its declared default.
+fn bound_at_launch(model: &str) -> bool {
+    bare_static_ref(model).is_some_and(|(authority, _)| authority == "inputs.")
 }

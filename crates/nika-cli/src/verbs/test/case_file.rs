@@ -221,11 +221,15 @@ fn segments(path: &str) -> Option<Vec<Step<'_>>> {
     Some(steps)
 }
 
-/// The value `steps` lead to in `value`.
+/// The value `steps` lead to in `value`. A numeric key on a list is its index (#2337):
+/// `rules.2.found` reads as `rules[2].found`; on an object it stays the key `"2"`.
 fn resolve<'v>(value: &'v Value, steps: &[Step<'_>]) -> Option<&'v Value> {
-    steps.iter().try_fold(value, |at, step| match step {
-        Step::Key(key) => at.get(*key),
-        Step::Index(index) => at.get(*index),
+    steps.iter().try_fold(value, |at, step| match (step, at) {
+        (Step::Key(key), Value::Array(items)) => {
+            key.parse::<usize>().ok().and_then(|index| items.get(index))
+        }
+        (Step::Key(key), _) => at.get(*key),
+        (Step::Index(index), _) => at.get(*index),
     })
 }
 
@@ -310,6 +314,32 @@ mod tests {
                     actual: Some(json!(false)),
                 },
             ]
+        );
+    }
+
+    /// #2337 · a numeric segment on a list reads the element at that index, as `[n]` does; on
+    /// an object it is the key of that name.
+    #[test]
+    fn a_numeric_segment_reads_a_list_element_and_an_object_key() {
+        let case = CaseFile::parse(
+            r#"{"nika_case": 1, "expect": {
+                "rules.2.found": false,
+                "rules[2].found": false,
+                "by_code.2": "two",
+                "rules.7.found": false}}"#,
+        )
+        .expect("a case file");
+        let outputs = json!({
+            "rules": [{"found": true}, {"found": true}, {"found": false}],
+            "by_code": {"2": "two"},
+        });
+        assert_eq!(
+            case.broken(&outputs),
+            vec![Broken {
+                path: "rules.7.found".to_owned(),
+                expected: json!(false),
+                actual: None,
+            }]
         );
     }
 

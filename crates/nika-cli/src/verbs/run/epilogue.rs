@@ -248,8 +248,10 @@ pub(super) fn env_refusal(message: &str, output_json: bool) -> u8 {
     exit::ENV
 }
 
-/// An input-admission refusal with its typed code, never extracted from prose.
-pub(super) fn typed_env_refusal(code: &str, message: &str, machine: bool) -> u8 {
+/// Say a refusal on stderr and, on the machine face, envelope it with its
+/// typed code (#2287): the code is never read back from the sentence. The
+/// caller returns the refusal's exit class.
+pub(super) fn say_typed_refusal(code: &str, message: &str, machine: bool) {
     eprintln!("nika run: {message}");
     if machine {
         println!(
@@ -257,7 +259,28 @@ pub(super) fn typed_env_refusal(code: &str, message: &str, machine: bool) -> u8 
             serde_json::json!({"error": {"code": code, "message": message}})
         );
     }
+}
+
+/// An input-admission refusal with its typed code, never extracted from prose.
+pub(super) fn typed_env_refusal(code: &str, message: &str, machine: bool) -> u8 {
+    say_typed_refusal(code, message, machine);
     exit::ENV
+}
+
+/// A rendered diagnostic on the lanes [`emit_diagnostic`] uses, with its
+/// typed code on the machine envelope (#2287: a workflow file that cannot be
+/// read carried `"code": null`).
+pub(super) fn typed_diagnostic(code: &str, text: &str, output_json: bool) {
+    let text = text.strip_suffix('\n').unwrap_or(text);
+    if output_json {
+        eprintln!("{text}");
+        println!(
+            "{}",
+            serde_json::json!({"error": {"code": code, "message": envelope_message(text)}})
+        );
+    } else {
+        println!("{text}");
+    }
 }
 
 /// The shell metacharacters that make a taught command unsafe to paste

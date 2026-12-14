@@ -263,8 +263,75 @@ pub enum ResumeRefusal {
     },
     /// Any other judgment: the journal cannot be read, or it belongs to
     /// another project, workflow, engine or model seat, or it has no chain
-    /// where one is required, or `--from` names no task.
-    Refused(String),
+    /// where one is required, or `--from` names no task. The reason is the
+    /// code a machine reads; the sentence is for the person.
+    Refused(RefusedWhy, String),
+}
+
+/// Why a resume was refused, as the stable code `nika run --output json`
+/// carries (#2287): the snake-case vocabulary of the run's other pre-run
+/// refusals, never read back from the sentence.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefusedWhy {
+    /// The journal file could not be read.
+    Unreadable,
+    /// The file holds no event a resume can fold: empty, or its first line
+    /// is not an event.
+    NotAJournal,
+    /// The journal carries no tamper-evidence chain where one is required.
+    Unchained,
+    /// Another project wrote the journal.
+    ForeignProject,
+    /// Another workflow wrote the journal.
+    ForeignWorkflow,
+    /// An engine this one does not continue wrote the journal.
+    EngineChanged,
+    /// The model seat changed in a way a resume does not ride.
+    ModelChanged,
+    /// The recorded run was refused because a guarded file changed.
+    RefusedRun,
+    /// A changed world stopped the recorded run.
+    WorldChanged,
+    /// `--from` names no task of the workflow.
+    FromUnknown,
+    /// The journal's recorded facts or inputs do not read.
+    RecordUnreadable,
+}
+
+impl RefusedWhy {
+    /// Every reason, so a door can prove each code is taught.
+    pub const ALL: [Self; 11] = [
+        Self::Unreadable,
+        Self::NotAJournal,
+        Self::Unchained,
+        Self::ForeignProject,
+        Self::ForeignWorkflow,
+        Self::EngineChanged,
+        Self::ModelChanged,
+        Self::RefusedRun,
+        Self::WorldChanged,
+        Self::FromUnknown,
+        Self::RecordUnreadable,
+    ];
+
+    /// The code `nika run --output json` prints, and `nika explain` teaches.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Unreadable => "resume_unreadable",
+            Self::NotAJournal => "resume_not_a_journal",
+            Self::Unchained => "resume_unchained",
+            Self::ForeignProject => "resume_foreign_project",
+            Self::ForeignWorkflow => "resume_foreign_workflow",
+            Self::EngineChanged => "resume_engine_changed",
+            Self::ModelChanged => "resume_model_changed",
+            Self::RefusedRun => "resume_refused_run",
+            Self::WorldChanged => "resume_world_changed",
+            Self::FromUnknown => "resume_from_unknown",
+            Self::RecordUnreadable => "resume_record_unreadable",
+        }
+    }
 }
 
 /// A resume that may proceed: what the resumed run is composed with.
@@ -309,7 +376,7 @@ pub fn continue_from(
 ) -> Result<Continuation, ResumeRefusal> {
     let unverified = trust(ask, raw, notice)?;
     let mut recovered = crate::recover::recover_events(raw, ask.label)
-        .map_err(|error| ResumeRefusal::Refused(error.to_string()))?;
+        .map_err(|error| ResumeRefusal::Refused(RefusedWhy::NotAJournal, error.to_string()))?;
     if let Some(note) = recovered.truncated_note.take() {
         notice(ResumeNotice::Truncated { note });
     }
@@ -326,15 +393,22 @@ pub fn continue_from(
     let compat = judge_recording(ask, &events, unverified.is_some(), notice)?;
     // A journal of this workflow and project whose run was refused does not fold.
     if refused_for_a_changed_guarded_file(&events) {
-        return Err(ResumeRefusal::Refused(REFUSED_RUN.to_owned()));
+        return Err(ResumeRefusal::Refused(
+            RefusedWhy::RefusedRun,
+            REFUSED_RUN.to_owned(),
+        ));
     }
     // Nor does a run a changed world stopped: its gates passed on a record that no longer
     // vouches for the world, and continuing it would act on that world.
     if stopped_for_a_changed_world(&events) {
-        return Err(ResumeRefusal::Refused(WORLD_CHANGED_RUN.to_owned()));
+        return Err(ResumeRefusal::Refused(
+            RefusedWhy::WorldChanged,
+            WORLD_CHANGED_RUN.to_owned(),
+        ));
     }
     // Facts fold only after the trust, project, source and access judgments.
-    let run_facts = recorded_facts(&events).map_err(ResumeRefusal::Refused)?;
+    let run_facts = recorded_facts(&events)
+        .map_err(|message| ResumeRefusal::Refused(RefusedWhy::RecordUnreadable, message))?;
     let fold = crate::resume::fold_plan(&events);
     if fold.withheld > 0 {
         notice(ResumeNotice::BytesWithheld {
@@ -363,7 +437,8 @@ pub fn continue_from(
         }
     }
     if let Some(from) = ask.from {
-        crate::resume::apply_from(&mut plan, ask.workflow, from).map_err(ResumeRefusal::Refused)?;
+        crate::resume::apply_from(&mut plan, ask.workflow, from)
+            .map_err(|message| ResumeRefusal::Refused(RefusedWhy::FromUnknown, message))?;
     }
     Ok(Continuation {
         plan,
@@ -410,10 +485,13 @@ fn trust(
 ) -> Result<Option<ResumeUnverified>, ResumeRefusal> {
     match crate::resume::judge_trust(raw) {
         TrustVerdict::Verified => Ok(None),
-        TrustVerdict::Unverifiable if ask.chain_required => Err(ResumeRefusal::Refused(format!(
-            "{} carries no tamper-evidence chain: its records cannot be verified",
-            ask.label
-        ))),
+        TrustVerdict::Unverifiable if ask.chain_required => Err(ResumeRefusal::Refused(
+            RefusedWhy::Unchained,
+            format!(
+                "{} carries no tamper-evidence chain: its records cannot be verified",
+                ask.label
+            ),
+        )),
         TrustVerdict::Unverifiable => {
             notice(ResumeNotice::Unchained);
             Ok(Some(ResumeUnverified::Unchained(UNCHAINED.to_owned())))
@@ -443,18 +521,22 @@ fn judge_recording(
         notice(ResumeNotice::UnprotectedProject);
     }
     if let ProjectVerdict::Refuse(message) = crate::resume::judge_project(events, ask.project) {
-        return Err(ResumeRefusal::Refused(message));
+        return Err(ResumeRefusal::Refused(RefusedWhy::ForeignProject, message));
     }
     let id = ask.workflow.workflow.as_ref().map(|w| w.value.as_str());
     match crate::resume::judge_source(events, id, ask.source) {
-        SourceVerdict::Foreign(message) => return Err(ResumeRefusal::Refused(message)),
+        SourceVerdict::Foreign(message) => {
+            return Err(ResumeRefusal::Refused(RefusedWhy::ForeignWorkflow, message));
+        }
         SourceVerdict::Changed => notice(ResumeNotice::SourceChanged),
         SourceVerdict::Unbound | SourceVerdict::Same => {}
     }
     let version = crate::resume::judge_version(events, ask.engine);
     let compat = match crate::resume::judge_resume(&version, ask.compat) {
         CompatVerdict::Proceed { compat_with } => compat_with,
-        CompatVerdict::Refuse(message) => return Err(ResumeRefusal::Refused(message)),
+        CompatVerdict::Refuse(message) => {
+            return Err(ResumeRefusal::Refused(RefusedWhy::EngineChanged, message));
+        }
     };
     if let Some(recorded) = &compat {
         notice(ResumeNotice::CrossVersion {
@@ -468,7 +550,9 @@ fn judge_recording(
                 notice(ResumeNotice::SeatChanged { recorded, declared });
             }
         }
-        ModelVerdict::Refuse(message) => return Err(ResumeRefusal::Refused(message)),
+        ModelVerdict::Refuse(message) => {
+            return Err(ResumeRefusal::Refused(RefusedWhy::ModelChanged, message));
+        }
     }
     judge_given_inputs(ask, events)?;
     if let Some((live, pin)) = ask.access {
@@ -491,7 +575,8 @@ fn judge_given_inputs(ask: &ResumeAsk<'_>, events: &[Event]) -> Result<(), Resum
     let Some(given) = ask.inputs else {
         return Ok(());
     };
-    let recorded = crate::resume::trace_input_origins(events).map_err(ResumeRefusal::Refused)?;
+    let recorded = crate::resume::trace_input_origins(events)
+        .map_err(|message| ResumeRefusal::Refused(RefusedWhy::RecordUnreadable, message))?;
     let paused = events
         .iter()
         .any(|event| event.kind == EventKind::WorkflowPaused);
@@ -523,7 +608,12 @@ pub fn live_lanes(plan: &nika_providers::ExecutionAccessPlan) -> BTreeMap<String
 /// [`ResumeRefusal::Refused`]: the journal cannot be read.
 pub fn read_journal(path: &Path, label: &str) -> Result<String, ResumeRefusal> {
     let read = std::fs::read_to_string(path); // seam-bypass-ok: L4 reading an interrupted run's journal, as `attempt::lost_journal` does
-    read.map_err(|error| ResumeRefusal::Refused(format!("cannot read {label}: {error}")))
+    read.map_err(|error| {
+        ResumeRefusal::Refused(
+            RefusedWhy::Unreadable,
+            format!("cannot read {label}: {error}"),
+        )
+    })
 }
 
 /// The facts the continued run recorded on its first manifest (spec 04 and

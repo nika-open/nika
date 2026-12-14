@@ -153,7 +153,7 @@ fn a_malformed_inputs_field_refuses() {
     for field in ["not json", r#"["replace"]"#, r#"{"replace":true}"#] {
         let result = resumed(&[boot_given(field), paused()], ASKED, Some(given));
         match result {
-            Err(ResumeRefusal::Refused(message)) => assert_eq!(
+            Err(ResumeRefusal::Refused(_, message)) => assert_eq!(
                 message,
                 "the trace's recorded `inputs` field is malformed: the inputs the recorded run \
                  was given cannot be read",
@@ -172,14 +172,14 @@ fn the_earlier_judgments_refuse_first() {
     let foreign =
         boot("compose-brief", BRIEF, ENGINE).with_field(KeyValue::new("inputs", text(CLI)));
     match resumed(&[foreign, paused()], ASKED, Some(on_default)) {
-        Err(ResumeRefusal::Refused(message)) => {
+        Err(ResumeRefusal::Refused(_, message)) => {
             assert!(message.contains("compose-brief"), "{message}");
         }
         other => panic!("a foreign journal refuses as foreign: {other:?}"),
     }
     let seated = boot_given(CLI).with_field(KeyValue::new("model_override", text("mock/echo")));
     match resumed(&[seated, paused()], ASKED, Some(on_default)) {
-        Err(ResumeRefusal::Refused(message)) => {
+        Err(ResumeRefusal::Refused(_, message)) => {
             assert!(message.contains("--model mock/echo"), "{message}");
         }
         other => panic!("the dropped model refuses first: {other:?}"),

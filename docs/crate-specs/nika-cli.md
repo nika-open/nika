@@ -81,7 +81,22 @@ faults: `unknown_input`, `input_type_mismatch`, or that fault's own slug
 (`malformed`, `env_unset`, `env_undeclared_in_ci`, `env_name_missing`).
 A `--resume` that leaves out an input the recorded run was given by its
 caller is refused with `resume_input_missing`, exit 3, before
-`workflow_started` and trace creation. A `required` input left out never
+`workflow_started` and trace creation.
+
+Every other refusal before the first task carries a typed code too, never
+`null`, and `nika explain <code>` teaches each one from the table
+`nika_error::codes::run_refusal_help` reads:
+`workflow_unreadable` (exit 3); `signature_missing`, `signature_key_unknown`
+and `signature_invalid` under `--require-signature` (exit 2);
+`answer_refused` and `answer_settled_gate` for `--answer`;
+`approval_store_unavailable`; and for `--resume` `resume_unreadable`,
+`resume_in_flight`, `resume_chain_broken` (exit 2), `resume_not_a_journal`,
+`resume_unchained`, `resume_foreign_project`, `resume_foreign_workflow`,
+`resume_engine_changed`, `resume_model_changed`, `resume_refused_run`,
+`resume_world_changed`, `resume_from_unknown`, `resume_record_unreadable` and
+`resume_refused` (exit 3 unless named). A moved access lane keeps
+`NIKA-1807`. The reason of a refused resume is typed where it is judged
+(`nika_dap::continuation::RefusedWhy`), never read back from its sentence. A `required` input left out never
 reaches that judgment: the required-input admission refuses it first
 (`NIKA-1708`, exit 3).
 

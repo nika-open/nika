@@ -13,6 +13,13 @@
 use std::collections::BTreeMap;
 
 use nika_dap::continuation::{ResumeAsk, ResumeNotice, ResumeRefusal};
+
+/// The code of an `--answer` that cannot be bound (#2287).
+const ANSWER_REFUSED: &str = "answer_refused";
+/// The code of a durable approval store that does not open (#2287).
+const APPROVAL_STORE: &str = "approval_store_unavailable";
+/// The code of a journal the CLI cannot read (#2287).
+const RESUME_UNREADABLE: &str = "resume_unreadable";
 use nika_dap::resume::ResumeRequest;
 use nika_runtime::approval::PausedApproval;
 use nika_runtime::resume::{ResumePlan, ResumeUnverified};
@@ -286,14 +293,15 @@ pub(super) fn validate_resume(
     };
     let pairs = resume.map_or(&[][..], |r| r.answers.as_slice());
     setup.answers = nika_dap::resume::parse_answers(pairs, wf)
-        .map_err(|message| refuse_env(&message, output_json))?;
+        .map_err(|message| epilogue::typed_env_refusal(ANSWER_REFUSED, &message, output_json))?;
     // #1067 · a journaled success is a decision. `--answer` on resume
     // used to force the prompt to re-run (ADR-099 F4 "operator intent");
     // that turned a recorded NO into a shipment. Paused gates are not in
     // the plan (they never completed), so they still accept answers.
     if let Some(plan) = &setup.plan {
-        nika_dap::resume::refuse_reopened_settled_gates(plan, &setup.answers)
-            .map_err(|message| refuse_env(&message, output_json))?;
+        nika_dap::resume::refuse_reopened_settled_gates(plan, &setup.answers).map_err(
+            |message| epilogue::typed_env_refusal("answer_settled_gate", &message, output_json),
+        )?;
     }
     Ok(setup)
 }
@@ -452,8 +460,7 @@ fn refuse_resume(refusal: ResumeRefusal, label: &str, output_json: bool) -> u8 {
                  nika trace verify {label} · or re-run fresh · or resume under \
                  --resume-unverified (attested on the run's boot manifest)"
             );
-            eprintln!("nika run: {message}");
-            epilogue::emit_error_envelope(&message, output_json);
+            epilogue::say_typed_refusal("resume_chain_broken", &message, output_json);
             exit::FILE
         }
         ResumeRefusal::AccessMoved(message) => refuse_env(
@@ -465,10 +472,16 @@ fn refuse_resume(refusal: ResumeRefusal, label: &str, output_json: bool) -> u8 {
             &format!("--resume: {message}"),
             output_json,
         ),
-        ResumeRefusal::Refused(message) => refuse_env(&format!("--resume: {message}"), output_json),
+        ResumeRefusal::Refused(why, message) => {
+            epilogue::typed_env_refusal(why.code(), &format!("--resume: {message}"), output_json)
+        }
         // ResumeRefusal is #[non_exhaustive]: a class newer than this CLI
         // refuses, fail closed.
-        other => refuse_env(&format!("--resume: {other:?}"), output_json),
+        other => epilogue::typed_env_refusal(
+            "resume_refused",
+            &format!("--resume: {other:?}"),
+            output_json,
+        ),
     }
 }
 
@@ -490,13 +503,15 @@ fn durable_paused(
         return Ok(None);
     };
     let home = std::env::home_dir().ok_or_else(|| {
-        refuse_env(
+        epilogue::typed_env_refusal(
+            APPROVAL_STORE,
             "--resume: HOME is unavailable; the durable approval claim store cannot be opened",
             output_json,
         )
     })?;
     let project = std::env::current_dir().map_err(|error| {
-        refuse_env(
+        epilogue::typed_env_refusal(
+            APPROVAL_STORE,
             &format!("--resume: the project directory is unavailable: {error}"),
             output_json,
         )
@@ -518,7 +533,8 @@ fn durable_paused(
             eprintln!("nika run: approval claims gc · removed {n} expired claim(s)");
         }
         approval = approval.with_durable_claim_root(root).map_err(|error| {
-            refuse_env(
+            epilogue::typed_env_refusal(
+                APPROVAL_STORE,
                 &format!("--resume: cannot open the durable approval claim store: {error}"),
                 output_json,
             )
@@ -528,15 +544,20 @@ fn durable_paused(
 }
 
 fn read_trace(trace: &std::path::Path, label: &str, output_json: bool) -> Result<String, u8> {
-    let refuse = |message: String| refuse_env(&message, output_json);
+    let refuse =
+        |message: String| epilogue::typed_env_refusal(RESUME_UNREADABLE, &message, output_json);
     // The freeze audit · a run in flight cannot be resumed: its writer
     // holds the journal's lease, and a second execution over a partial
     // journal would re-run and re-spend its in-flight tasks (ADR-129 · the
     // lease is the liveness truth, never a guess).
     if let nika_dap::liveness::Liveness::Alive { pid } = nika_dap::liveness::probe(trace) {
-        return Err(refuse(format!(
-            "--resume: the writer of {label} is alive (pid {pid} on this host) — a run in flight cannot be resumed: wait for its terminal, or cancel it"
-        )));
+        return Err(epilogue::typed_env_refusal(
+            "resume_in_flight",
+            &format!(
+                "--resume: the writer of {label} is alive (pid {pid} on this host) — a run in flight cannot be resumed: wait for its terminal, or cancel it"
+            ),
+            output_json,
+        ));
     }
     let trace_parent = trace
         .parent()
@@ -570,7 +591,10 @@ mod tests {
             finding: "chain BROKEN at line 2".to_owned(),
         };
         assert_eq!(refuse_resume(broken, "t", true), exit::FILE);
-        let foreign = ResumeRefusal::Refused("the trace was written by `compose-brief`".to_owned());
+        let foreign = ResumeRefusal::Refused(
+            nika_dap::continuation::RefusedWhy::ForeignWorkflow,
+            "the trace was written by `compose-brief`".to_owned(),
+        );
         assert_eq!(refuse_resume(foreign, "t", true), exit::ENV);
         let moved = ResumeRefusal::AccessMoved("`mock/echo` moved".to_owned());
         assert_eq!(refuse_resume(moved, "t", true), exit::ENV);
@@ -580,5 +604,33 @@ mod tests {
             message: "the paused run was given `replace` (--var)".to_owned(),
         };
         assert_eq!(refuse_resume(dropped, "t", true), exit::ENV);
+    }
+
+    /// #2287 · every code a refused resume, answer or signature carries on
+    /// the machine envelope is one `nika explain` teaches.
+    #[test]
+    fn every_typed_refusal_code_is_taught() {
+        let said = [
+            ANSWER_REFUSED,
+            APPROVAL_STORE,
+            RESUME_UNREADABLE,
+            RESUME_INPUT_MISSING,
+            "answer_settled_gate",
+            "resume_in_flight",
+            "resume_refused",
+            "resume_chain_broken",
+            "signature_missing",
+            "signature_key_unknown",
+            "signature_invalid",
+            "workflow_unreadable",
+        ];
+        let reasons =
+            nika_dap::continuation::RefusedWhy::ALL.map(nika_dap::continuation::RefusedWhy::code);
+        for code in reasons.into_iter().chain(said) {
+            assert!(
+                nika_error::codes::run_refusal_help(code).is_some(),
+                "`{code}` is taught by nika explain"
+            );
+        }
     }
 }

@@ -362,7 +362,7 @@ fn net_defs() -> Vec<ToolDef> {
     vec![
         def(
             "fetch",
-            "HTTP request + content extraction · default: extracted body, non-2xx is an error. response.accept opts into exact named statuses as {status_code, url, body}; redirects adds every answer of the redirect chain as hops. SSRF-defended on every hop.",
+            "HTTP request + content extraction · default: extracted body, non-2xx is an error. response.accept opts into exact named statuses as {status_code, url, body}; redirects adds every answer of the redirect chain as hops; response.headers: true adds each answer's headers. SSRF-defended on every hop.",
             serde_json::json!({
                 "url": s("the URL · or name a project connection with connection + path instead"),
                 "connection": s("a connection the project's nika.yaml declares · the engine adds its credential; exclusive with url"),

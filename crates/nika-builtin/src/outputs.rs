@@ -242,6 +242,33 @@ fn network_and_media(name: &str) -> Option<Value> {
 /// `nika:fetch`: the extracted body, the observation `response:` or
 /// `redirects:` opts into, or the crawl `traverse:` gives.
 fn fetch() -> Value {
+    let headers = json!({
+        "type": "array",
+        "description": "response.headers: true — the answer's headers in the order received: names lowercase, a repeated header kept apart, a credential's value (set-cookie, www-authenticate, an API key) [redacted], at most 64 entries and 16 KiB",
+        "items": {
+            "type": "object",
+            "required": ["name", "value"],
+            "properties": {"name": string(), "value": string()}
+        }
+    });
+    let left_out = json!({"type": "integer", "description": "how many headers past the bound were left out (present only when any were)"});
+    let links = json!({
+        "type": "array",
+        "description": "response.headers: true — the RFC 8288 links its Link headers announce, at most 64: href and anchor resolved against the answer's URL, rel as lowercase relation types",
+        "items": {
+            "type": "object",
+            "required": ["href", "rel", "anchor", "type", "hreflang", "title", "params"],
+            "properties": {
+                "href": string(),
+                "rel": {"type": "array", "items": string()},
+                "anchor": nullable("string"),
+                "type": nullable("string"),
+                "hreflang": nullable("string"),
+                "title": nullable("string"),
+                "params": {"type": "object", "description": "the other parameters, names lowercase, the first occurrence of each"}
+            }
+        }
+    });
     let hop = json!({
         "type": "object",
         "required": ["url", "status_code", "location", "content_type", "elapsed_ms"],
@@ -250,7 +277,10 @@ fn fetch() -> Value {
             "status_code": {"type": "integer"},
             "location": nullable("string"),
             "content_type": nullable("string"),
-            "elapsed_ms": nullable("integer")
+            "elapsed_ms": nullable("integer"),
+            "headers": headers,
+            "headers_left_out": left_out,
+            "links": links
         }
     });
     json!({
@@ -264,6 +294,9 @@ fn fetch() -> Value {
                     "status_code": {"type": "integer"},
                     "url": {"type": ["string", "null"], "description": "the final route, without userinfo, query or fragment"},
                     "body": {"description": "extracted by `mode`"},
+                    "headers": headers,
+                    "headers_left_out": left_out,
+                    "links": links,
                     "hops": {"type": "array", "items": hop, "description": "every answer of the chain, the final one last"}
                 }
             },

@@ -236,6 +236,87 @@ async fn head_observation_preserves_empty_body_and_one_head_request() {
     assert_eq!(sent[0].method, HttpMethod::Head);
 }
 
+/// #2331 · `response.headers: true` adds the final answer's headers, a credential redacted;
+/// without the switch no header is shown.
+#[tokio::test]
+async fn response_headers_show_the_final_answers_headers_when_asked() {
+    let http = || {
+        MockHttp::new().enqueue_ok_with_headers(
+            200,
+            [
+                ("link", "</linkset>; rel=\"linkset\""),
+                ("set-cookie", "SESSION_SECRET"),
+            ],
+            "page",
+        )
+    };
+    let asked = observe(
+        &http(),
+        json!({"response": {"accept": [200], "headers": true}}),
+    )
+    .await
+    .expect("an accepted answer");
+    assert_eq!(
+        asked["headers"],
+        json!([
+            {"name": "link", "value": "</linkset>; rel=\"linkset\""},
+            {"name": "set-cookie", "value": "[redacted]"},
+        ])
+    );
+    assert_eq!(
+        asked["links"],
+        json!([{"href": "https://service.test/linkset", "rel": ["linkset"], "anchor": null,
+                "type": null, "hreflang": null, "title": null, "params": {}}]),
+        "the Link header, parsed and resolved against the answer"
+    );
+    assert!(
+        asked.get("hops").is_none(),
+        "no chain without redirects: {asked}"
+    );
+    assert!(!asked.to_string().contains("SESSION_SECRET"), "{asked}");
+    let quiet = observe(&http(), json!({"response": {"accept": [200]}}))
+        .await
+        .expect("an accepted answer");
+    assert!(quiet.get("headers").is_none(), "{quiet}");
+}
+
+/// #2331 · with `redirects:` too, every hop carries its own headers, the final answer's last.
+#[tokio::test]
+async fn response_headers_ride_every_hop_of_a_chain() {
+    use nika_kernel::io::http::RedirectHop;
+    let mut response = chain();
+    response.hops = response
+        .hops
+        .into_iter()
+        .enumerate()
+        .map(|(n, hop): (usize, RedirectHop)| {
+            hop.with_headers([("x-hop".to_owned(), format!("h{n}"))])
+        })
+        .collect();
+    let http = MockHttp::new().enqueue_response(response);
+    let result = observe(
+        &http,
+        json!({"redirects": {}, "response": {"accept": [200], "headers": true}}),
+    )
+    .await
+    .expect("the chain lands");
+    let hop_headers: Vec<Value> = result["hops"]
+        .as_array()
+        .expect("hops")
+        .iter()
+        .map(|hop| hop["headers"].clone())
+        .collect();
+    assert_eq!(
+        hop_headers,
+        [
+            json!([{"name": "x-hop", "value": "h0"}]),
+            json!([{"name": "x-hop", "value": "h1"}]),
+            json!([{"name": "x-hop", "value": "h2"}]),
+        ]
+    );
+    assert_eq!(result["headers"], json!([{"name": "x-hop", "value": "h2"}]));
+}
+
 /// A chain as a transport reports it: every answer, the final one last.
 fn chain() -> nika_kernel::io::http::HttpResponse {
     use nika_kernel::io::http::{HttpResponse, RedirectHop};

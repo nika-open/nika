@@ -19,9 +19,33 @@ pub fn fetch_response_statuses(value: &Value) -> Result<Vec<u16>, String> {
     statuses(value, false)
 }
 
+/// Whether a resolved `nika:fetch response:` object asks for the response headers
+/// (`headers: true`, #2331): each hop and the final answer then carry them. Absent is `false`.
+///
+/// # Errors
+/// The same shape findings as [`fetch_response_statuses`], and `headers:` other than a boolean.
+pub fn fetch_response_headers(value: &Value) -> Result<bool, String> {
+    statuses(value, false)?;
+    headers(value, false)
+}
+
 /// Judge the same law statically without granting unresolved statuses.
 pub(crate) fn check(value: &Value) -> Result<(), String> {
-    statuses(value, true).map(|_| ())
+    statuses(value, true)?;
+    headers(value, true).map(|_| ())
+}
+
+/// The `headers:` switch of a response object: a boolean, absent meaning `false`.
+fn headers(value: &Value, static_check: bool) -> Result<bool, String> {
+    let Some(headers) = value.as_object().and_then(|object| object.get("headers")) else {
+        return Ok(false);
+    };
+    if deferred(headers, static_check) {
+        return Ok(false);
+    }
+    headers
+        .as_bool()
+        .ok_or_else(|| "`response.headers:` must be `true` or `false`".to_owned())
 }
 
 fn deferred(value: &Value, static_check: bool) -> bool {
@@ -35,7 +59,10 @@ fn statuses(value: &Value, static_check: bool) -> Result<Vec<u16>, String> {
     let object = value
         .as_object()
         .ok_or("`response:` must be an object with an `accept:` array")?;
-    if let Some(unknown) = object.keys().find(|key| key.as_str() != "accept") {
+    if let Some(unknown) = object
+        .keys()
+        .find(|key| !matches!(key.as_str(), "accept" | "headers"))
+    {
         return Err(format!(
             "`response.{unknown}:` is not a response field — the shape is closed"
         ));
@@ -116,6 +143,37 @@ mod tests {
         ] {
             assert!(fetch_response_statuses(&value).is_err(), "{value}");
         }
+    }
+
+    /// #2331 · `headers:` is a boolean beside `accept:`, absent meaning false; anything else
+    /// is refused, statically and at run.
+    #[test]
+    fn headers_is_an_optional_boolean_beside_accept() {
+        assert_eq!(
+            fetch_response_headers(&json!({"accept": [200], "headers": true})),
+            Ok(true)
+        );
+        assert_eq!(
+            fetch_response_headers(&json!({"accept": [200], "headers": false})),
+            Ok(false)
+        );
+        assert_eq!(fetch_response_headers(&json!({"accept": [200]})), Ok(false));
+        assert_eq!(
+            fetch_response_statuses(&json!({"accept": [301, 200], "headers": true})),
+            Ok(vec![301, 200])
+        );
+        for value in [
+            json!({"accept": [200], "headers": "yes"}),
+            json!({"accept": [200], "headers": 1}),
+            json!({"headers": true}),
+        ] {
+            assert!(fetch_response_headers(&value).is_err(), "{value}");
+            assert!(check(&value).is_err(), "{value}");
+        }
+        assert_eq!(
+            check(&json!({"accept": [200], "headers": "${{ inputs.h }}"})),
+            Ok(())
+        );
     }
 
     #[test]

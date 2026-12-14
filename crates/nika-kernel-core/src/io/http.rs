@@ -464,7 +464,23 @@ pub struct RedirectHop {
     /// From sending the request to receiving the answer's head; `None` when the transport did
     /// not time it.
     pub elapsed: Option<Duration>,
+    /// Its response headers in the order received (#2331): names lowercase, a repeated header
+    /// kept as separate entries, a credential's value (`set-cookie`, the kernel's credential
+    /// list) redacted, at most [`MAX_HOP_HEADERS`] entries and [`MAX_HOP_HEADER_BYTES`] bytes.
+    /// Empty when the transport did not record them.
+    pub headers: Vec<(String, String)>,
+    /// How many headers the bound left out.
+    pub headers_left_out: usize,
 }
+
+/// The most response headers one answer keeps (#2331).
+pub const MAX_HOP_HEADERS: usize = 64;
+
+/// The most bytes (names and values) of response headers one answer keeps (#2331).
+pub const MAX_HOP_HEADER_BYTES: usize = 16 * 1024;
+
+/// What a redacted header value reads as.
+const REDACTED: &str = "[redacted]";
 
 impl RedirectHop {
     /// One answer of a chain.
@@ -476,7 +492,50 @@ impl RedirectHop {
             location: None,
             content_type: None,
             elapsed: None,
+            headers: Vec::new(),
+            headers_left_out: 0,
         }
+    }
+
+    /// The answer's response headers, as received: each name lowercased, a value that carries
+    /// a credential (`set-cookie`, `set-cookie2`, or a name on the kernel's credential list)
+    /// redacted, the rest kept in order until [`MAX_HOP_HEADERS`] entries or
+    /// [`MAX_HOP_HEADER_BYTES`] bytes; what is past the bound is counted, not kept.
+    #[must_use]
+    pub fn with_headers(mut self, headers: impl IntoIterator<Item = (String, String)>) -> Self {
+        let mut kept = Vec::new();
+        let (mut bytes, mut left_out) = (0_usize, 0_usize);
+        for (name, value) in headers {
+            let name = name.to_ascii_lowercase();
+            let value = if matches!(name.as_str(), "set-cookie" | "set-cookie2")
+                || is_credential_header(&name)
+            {
+                REDACTED.to_owned()
+            } else {
+                value
+            };
+            let size = name.len() + value.len();
+            if kept.len() == MAX_HOP_HEADERS || bytes + size > MAX_HOP_HEADER_BYTES {
+                left_out += 1;
+                continue;
+            }
+            bytes += size;
+            kept.push((name, value));
+        }
+        self.headers = kept;
+        self.headers_left_out = left_out;
+        self
+    }
+
+    /// The headers as a workflow reads them: `[{name, value}, …]` in the order received.
+    #[must_use]
+    pub fn headers_value(&self) -> serde_json::Value {
+        serde_json::Value::Array(
+            self.headers
+                .iter()
+                .map(|(name, value)| serde_json::json!({"name": name, "value": value}))
+                .collect(),
+        )
     }
 
     /// The time from sending the request to receiving the answer's head.
@@ -845,6 +904,44 @@ impl<T: HttpGet + HttpPost> HttpClient for T {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #2331 · a hop's headers: lowercase names, repeats kept apart and in order, a credential
+    /// redacted, the bound counted rather than kept.
+    #[test]
+    fn hop_headers_keep_order_and_repeats_and_redact_credentials() {
+        let hop = RedirectHop::new("https://a.test/", 200).with_headers([
+            ("Link".to_owned(), "</ls>; rel=\"linkset\"".to_owned()),
+            ("Set-Cookie".to_owned(), "sid=secret".to_owned()),
+            ("link".to_owned(), "</next>; rel=\"next\"".to_owned()),
+            ("X-Api-Key".to_owned(), "k-123".to_owned()),
+        ]);
+        assert_eq!(
+            hop.headers,
+            [
+                ("link".to_owned(), "</ls>; rel=\"linkset\"".to_owned()),
+                ("set-cookie".to_owned(), "[redacted]".to_owned()),
+                ("link".to_owned(), "</next>; rel=\"next\"".to_owned()),
+                ("x-api-key".to_owned(), "[redacted]".to_owned()),
+            ]
+        );
+        assert_eq!(hop.headers_left_out, 0);
+        assert_eq!(
+            hop.headers_value()[0],
+            serde_json::json!({"name": "link", "value": "</ls>; rel=\"linkset\""})
+        );
+        let many = RedirectHop::new("https://a.test/", 200)
+            .with_headers((0..MAX_HOP_HEADERS + 3).map(|n| (format!("x-{n}"), "v".to_owned())));
+        assert_eq!(
+            (many.headers.len(), many.headers_left_out),
+            (MAX_HOP_HEADERS, 3)
+        );
+        let big = RedirectHop::new("https://a.test/", 200).with_headers([
+            ("x-big".to_owned(), "v".repeat(MAX_HOP_HEADER_BYTES)),
+            ("x-small".to_owned(), "v".to_owned()),
+        ]);
+        assert_eq!(big.headers, [("x-small".to_owned(), "v".to_owned())]);
+        assert_eq!(big.headers_left_out, 1);
+    }
 
     /// A secret is found as written and percent-encoded, whichever hex case and space form the
     /// encoder chose; a stray `%` stays a `%`; the URL floor spares a short secret there only.

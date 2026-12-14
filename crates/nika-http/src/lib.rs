@@ -647,8 +647,9 @@ fn same_request(a: &str, b: &str) -> bool {
 }
 
 /// One answer of a chain, as received: the URL it came from, its status, its `Location` and
-/// `Content-Type` as the server wrote them (a value that is not visible ASCII is absent), and the
-/// time to its head.
+/// `Content-Type` as the server wrote them (a value that is not visible ASCII is absent), the
+/// time to its head, and every response header in the order received (#2331; the kernel bounds
+/// and redacts them).
 fn answer_of(url: &str, response: &reqwest::Response, elapsed: Duration) -> RedirectHop {
     let header = |name: reqwest::header::HeaderName| {
         response
@@ -661,6 +662,12 @@ fn answer_of(url: &str, response: &reqwest::Response, elapsed: Duration) -> Redi
         .with_elapsed(elapsed)
         .with_location(header(reqwest::header::LOCATION))
         .with_content_type(header(reqwest::header::CONTENT_TYPE))
+        .with_headers(response.headers().iter().map(|(name, value)| {
+            (
+                name.as_str().to_owned(),
+                String::from_utf8_lossy(value.as_bytes()).into_owned(),
+            )
+        }))
 }
 
 // The credential-header list is the KERNEL's — one list, shared with the

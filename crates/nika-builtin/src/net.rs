@@ -12,6 +12,7 @@
 
 mod notify;
 mod response;
+mod web_link;
 
 use bytes::Bytes;
 use nika_cap::JqClock;

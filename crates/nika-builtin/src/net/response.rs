@@ -3,7 +3,8 @@
 
 //! Single-fetch output policy. A named status is observed data; transport
 //! and extraction failures keep their existing failure and retry laws.
-//! `redirects:` adds every answer of the redirect chain (`hops`).
+//! `redirects:` adds every answer of the redirect chain (`hops`); `response.headers: true` adds
+//! the response headers of the final answer and of each hop (#2331).
 
 use nika_cap::FetchRedirects;
 use nika_kernel::io::http::{HttpError, HttpRequest, HttpResponse, RedirectHop};
@@ -15,6 +16,7 @@ use crate::{Args, BuiltinFailure};
 pub(super) struct Policy {
     accepted: Option<Vec<u16>>,
     redirects: Option<FetchRedirects>,
+    headers: bool,
 }
 
 impl Policy {
@@ -29,9 +31,16 @@ impl Policy {
             .map(nika_cap::fetch_redirects)
             .transpose()
             .map_err(|finding| BuiltinFailure::new(code, finding))?;
+        let headers = args
+            .get("response")
+            .map(nika_cap::fetch_response_headers)
+            .transpose()
+            .map_err(|finding| BuiltinFailure::new(code, finding))?
+            .unwrap_or(false);
         Ok(Self {
             accepted,
             redirects,
+            headers,
         })
     }
 
@@ -44,7 +53,10 @@ impl Policy {
         echo: Option<&crate::net_echo::Echo>,
     ) -> HttpResponse {
         if self.redirects.is_none() {
+            // The final answer's own headers stay when the call asked for them.
+            let last = self.headers.then(|| response.hops.pop()).flatten();
             response.hops.clear();
+            response.hops.extend(last);
         }
         crate::net_echo::Echo::mask_maybe(echo, response)
     }
@@ -103,15 +115,33 @@ impl Policy {
             "url": observation_url(&response.final_url),
             "body": body,
         });
+        let chain = hops(response, requested);
+        if self.headers
+            && let Some(last) = chain.last()
+        {
+            observed["headers"] = last.headers_value();
+            if last.headers_left_out > 0 {
+                observed["headers_left_out"] = last.headers_left_out.into();
+            }
+            observed["links"] = links_value(last);
+        }
         if self.redirects.is_some() {
-            observed["hops"] = Value::Array(
-                hops(response, requested)
-                    .iter()
-                    .map(RedirectHop::to_value)
-                    .collect(),
-            );
+            observed["hops"] = Value::Array(chain.iter().map(|hop| self.hop_value(hop)).collect());
         }
         observed
+    }
+
+    /// One hop as the output shows it: its headers too when the call asked for them.
+    fn hop_value(&self, hop: &RedirectHop) -> Value {
+        let mut value = hop.to_value();
+        if self.headers {
+            value["headers"] = hop.headers_value();
+            if hop.headers_left_out > 0 {
+                value["headers_left_out"] = hop.headers_left_out.into();
+            }
+            value["links"] = links_value(hop);
+        }
+        value
     }
 
     /// Preserve existing diagnostics while retaining the known status
@@ -131,6 +161,20 @@ impl Policy {
     }
 }
 
+/// The RFC 8288 links an answer's `Link` headers announce, resolved against its URL.
+/// The links an answer's `Link` headers announce. A relative reference is resolved against the
+/// answer's URL as the final route shows it (no userinfo, query or fragment), so a credential the
+/// requested URL carried never reaches a resolved `href` or `anchor`.
+fn links_value(hop: &RedirectHop) -> Value {
+    let base = observation_url(&hop.url).unwrap_or_default();
+    Value::Array(
+        super::web_link::links_of(&hop.headers, &base)
+            .iter()
+            .map(super::web_link::WebLink::to_value)
+            .collect(),
+    )
+}
+
 /// Every answer of the chain, the final one last. A transport that records none (a test double)
 /// gives the final answer alone, untimed: never a made-up time.
 fn hops(response: &HttpResponse, requested: &str) -> Vec<RedirectHop> {
@@ -145,7 +189,13 @@ fn hops(response: &HttpResponse, requested: &str) -> Vec<RedirectHop> {
     vec![
         RedirectHop::new(url, response.status)
             .with_location(response.headers.get("location").cloned())
-            .with_content_type(response.headers.get("content-type").cloned()),
+            .with_content_type(response.headers.get("content-type").cloned())
+            .with_headers(
+                response
+                    .headers
+                    .iter()
+                    .map(|(name, value)| (name.clone(), value.clone())),
+            ),
     ]
 }
 
@@ -181,6 +231,39 @@ mod tests {
             "file:///private/file",
         ] {
             assert_eq!(observation_url(missing), None);
+        }
+    }
+
+    #[test]
+    fn a_resolved_link_carries_no_credential_of_the_requested_url() {
+        let hop = RedirectHop::new(
+            "https://user:pass@example.test/a/page?api_key=hidden#private",
+            200,
+        )
+        .with_headers([(
+            "Link".to_owned(),
+            r#"<#top>; rel="first", </next>; rel="next", <other>; rel="alternate", <>; rel="self""#
+                .to_owned(),
+        )]);
+        let links = links_value(&hop);
+        let hrefs: Vec<&str> = links
+            .as_array()
+            .expect("a list")
+            .iter()
+            .filter_map(|link| link["href"].as_str())
+            .collect();
+        assert_eq!(
+            hrefs,
+            [
+                "https://example.test/a/page#top",
+                "https://example.test/next",
+                "https://example.test/a/other",
+                "https://example.test/a/page",
+            ]
+        );
+        let text = links.to_string();
+        for leaked in ["user", "pass", "api_key", "hidden", "private"] {
+            assert!(!text.contains(leaked), "{leaked} leaked into {text}");
         }
     }
 }

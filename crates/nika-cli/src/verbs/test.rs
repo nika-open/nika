@@ -239,7 +239,15 @@ pub fn run_every_case_at(file: &str, answer: &[String], at: Option<&str>, theme:
             "{}",
             theme.paint(Role::Dim, &format!("case {}", case.unwrap_or("(default)")))
         );
-        let code = run_case_at(file, false, answer, (&[], *case), at, theme);
+        // #2336 · a named golden no case file holds the inputs of is refused before it runs:
+        // the run would read the workflow's defaults, or fail on its required inputs.
+        let code = match case {
+            Some(name) if orphan_golden(file, name) => {
+                println!("{}", orphan_line(file, name, theme));
+                exit::FILE
+            }
+            _ => run_case_at(file, false, answer, (&[], *case), at, theme),
+        };
         if code != exit::OK {
             failed.push(case.unwrap_or("(default)"));
             if first == exit::OK {
@@ -258,6 +266,23 @@ pub fn run_every_case_at(file: &str, answer: &[String], at: Option<&str>, theme:
         crate::text::count(cases.len(), "case")
     );
     first
+}
+
+/// Whether the case `name` of `file` is a pinned golden with no case file beside it (#2336).
+fn orphan_golden(file: &str, name: &str) -> bool {
+    std::path::Path::new(&case_golden_path_of(file, Some(name))).exists()
+        && !std::path::Path::new(&case_file_path_of(file, Some(name))).exists()
+}
+
+/// What a pinned golden with no case file is told (#2336): which file is missing, and the two
+/// ways out.
+fn orphan_line(file: &str, name: &str, theme: Theme) -> String {
+    format!(
+        "{} {} is pinned and no case file holds its inputs: write {}          (`nika test {file} --case {name} --update --var <key>=<value>` writes it),          or remove the pinned file",
+        theme.paint(Role::Bad, if theme.ascii { "X" } else { "✖" }),
+        case_golden_path_of(file, Some(name)),
+        case_file_path_of(file, Some(name)),
+    )
 }
 
 /// The names of the cases the folder holds for `file`: the `<name>` of each
@@ -1064,6 +1089,53 @@ mod tests {
             run_case(&file, false, &[], (&three, Some("three")), plain_theme()),
             exit::ENV,
             "an unpinned case teaches the pin, never guesses"
+        );
+    }
+
+    /// #2336 — with no `--case`, a named golden that no case file holds the inputs of is
+    /// refused before it runs (exit 2), whether or not the workflow could run without inputs;
+    /// a case with its case file still runs.
+    #[test]
+    fn an_orphan_golden_is_refused_before_it_runs() {
+        let dir = std::env::temp_dir().join("nika-cli-test-orphan");
+        std::fs::create_dir_all(&dir).expect("tmp dir");
+        let path = dir.join("free.nika");
+        std::fs::write(
+            &path,
+            "nika: free
+permits: { tools: [\"nika:jq\"] }
+tasks:
+  one:
+    invoke: { tool: \"nika:jq\", args: { input: 1, expression: \".\" } }
+outputs:
+  one: ${{ tasks.one.output }}
+",
+        )
+        .expect("fixture written");
+        let file = path.to_string_lossy().to_string();
+        for case in ["kept", "orphan"] {
+            std::fs::remove_file(case_golden_path_of(&file, Some(case))).ok();
+            std::fs::remove_file(case_file_path_of(&file, Some(case))).ok();
+        }
+        std::fs::remove_file(case_golden_path_of(&file, None)).ok();
+        std::fs::write(case_golden_path_of(&file, Some("orphan")), "{\"one\": 1}\n")
+            .expect("orphan golden written");
+        assert!(orphan_golden(&file, "orphan"));
+        assert_eq!(
+            run_every_case_at(&file, &[], None, plain_theme()),
+            exit::FILE,
+            "refused as an orphan, not run (its golden would have matched)"
+        );
+        std::fs::write(
+            case_file_path_of(&file, Some("orphan")),
+            "{\"nika_case\": 1}\n",
+        )
+        .expect("case file written");
+        assert!(!orphan_golden(&file, "orphan"));
+        assert_eq!(
+            run_every_case_at(&file, &[], None, plain_theme()),
+            exit::OK,
+            "with its case file the same golden runs and holds"
         );
     }
 

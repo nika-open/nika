@@ -121,6 +121,8 @@ pub enum TraceAction {
     /// journal), a missing input, or a seal this host cannot attribute ·
     /// 5 incomplete: the journal never reached a terminal frame (a run
     /// in flight or a writer that died).
+    /// What is verified is the journal: the files the run wrote are not
+    /// read, so a file changed after the run verifies the same.
     Verify {
         /// Trace NDJSON path(s) — a shell glob (`.nika/traces/*.ndjson`)
         /// just works: each file verifies under its own header, the

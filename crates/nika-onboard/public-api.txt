@@ -2263,8 +2263,59 @@ impl<T> tracing::instrument::Instrument for nika_onboard::project_file::Outcome
 impl<T> tracing::instrument::WithSubscriber for nika_onboard::project_file::Outcome
 impl<T> typenum::type_operators::Same for nika_onboard::project_file::Outcome
 pub type nika_onboard::project_file::Outcome::Output = T
+#[non_exhaustive] pub enum nika_onboard::project_file::TraceIgnore
+pub nika_onboard::project_file::TraceIgnore::Appended(alloc::string::String)
+pub nika_onboard::project_file::TraceIgnore::Covered
+pub nika_onboard::project_file::TraceIgnore::Created(alloc::string::String)
+impl core::clone::Clone for nika_onboard::project_file::TraceIgnore
+pub fn nika_onboard::project_file::TraceIgnore::clone(&self) -> nika_onboard::project_file::TraceIgnore
+impl core::cmp::Eq for nika_onboard::project_file::TraceIgnore
+impl core::cmp::PartialEq for nika_onboard::project_file::TraceIgnore
+pub fn nika_onboard::project_file::TraceIgnore::eq(&self, other: &nika_onboard::project_file::TraceIgnore) -> bool
+impl core::fmt::Debug for nika_onboard::project_file::TraceIgnore
+pub fn nika_onboard::project_file::TraceIgnore::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_onboard::project_file::TraceIgnore
+impl<D> owo_colors::OwoColorize for nika_onboard::project_file::TraceIgnore
+impl<Q, K> equivalent::Equivalent<K> for nika_onboard::project_file::TraceIgnore where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_onboard::project_file::TraceIgnore::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_onboard::project_file::TraceIgnore where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_onboard::project_file::TraceIgnore::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_onboard::project_file::TraceIgnore where U: core::convert::From<T>
+pub fn nika_onboard::project_file::TraceIgnore::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_onboard::project_file::TraceIgnore where U: core::convert::Into<T>
+pub type nika_onboard::project_file::TraceIgnore::Error = core::convert::Infallible
+pub fn nika_onboard::project_file::TraceIgnore::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_onboard::project_file::TraceIgnore where U: core::convert::TryFrom<T>
+pub type nika_onboard::project_file::TraceIgnore::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_onboard::project_file::TraceIgnore::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_onboard::project_file::TraceIgnore where T: core::clone::Clone
+pub type nika_onboard::project_file::TraceIgnore::Owned = T
+pub fn nika_onboard::project_file::TraceIgnore::clone_into(&self, target: &mut T)
+pub fn nika_onboard::project_file::TraceIgnore::to_owned(&self) -> T
+impl<T> core::any::Any for nika_onboard::project_file::TraceIgnore where T: 'static + ?core::marker::Sized
+pub fn nika_onboard::project_file::TraceIgnore::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_onboard::project_file::TraceIgnore where T: ?core::marker::Sized
+pub fn nika_onboard::project_file::TraceIgnore::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_onboard::project_file::TraceIgnore where T: ?core::marker::Sized
+pub fn nika_onboard::project_file::TraceIgnore::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_onboard::project_file::TraceIgnore where T: core::clone::Clone
+pub unsafe fn nika_onboard::project_file::TraceIgnore::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_onboard::project_file::TraceIgnore
+pub fn nika_onboard::project_file::TraceIgnore::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_onboard::project_file::TraceIgnore where T: core::clone::Clone
+pub fn nika_onboard::project_file::TraceIgnore::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_onboard::project_file::TraceIgnore where T: 'static
+pub fn nika_onboard::project_file::TraceIgnore::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_onboard::project_file::TraceIgnore where T: ?core::marker::Sized
+pub fn nika_onboard::project_file::TraceIgnore::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_onboard::project_file::TraceIgnore::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_onboard::project_file::TraceIgnore
+impl<T> tracing::instrument::WithSubscriber for nika_onboard::project_file::TraceIgnore
+impl<T> typenum::type_operators::Same for nika_onboard::project_file::TraceIgnore
+pub type nika_onboard::project_file::TraceIgnore::Output = T
+pub const nika_onboard::project_file::TRACE_IGNORE_ENTRIES: [&str; 3]
 pub fn nika_onboard::project_file::ensure(dir: &str, force: bool) -> (alloc::string::String, nika_onboard::project_file::Outcome)
-pub fn nika_onboard::project_file::protect_traces(dir: &std::path::Path) -> core::io::error::Result<()>
+pub fn nika_onboard::project_file::protect_traces(dir: &std::path::Path) -> core::io::error::Result<nika_onboard::project_file::TraceIgnore>
 pub fn nika_onboard::project_file::report(path: &str, outcome: &nika_onboard::project_file::Outcome) -> (char, alloc::string::String)
 pub mod nika_onboard::recipes
 pub mod nika_onboard::rehearsal

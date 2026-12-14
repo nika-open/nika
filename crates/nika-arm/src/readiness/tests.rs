@@ -299,6 +299,22 @@ fn a_dormant_definition_never_reads_as_armed() {
     );
 }
 
+/// #2325 · a caller that asks for no slot (the `--emit` refusal) gets no
+/// slot line, and a cron beat is never given the webhook reason.
+#[test]
+fn a_cron_beat_shown_without_slots_is_never_called_a_webhook() {
+    let registry = registry("    manqué: rattraper\n");
+    let dir = project("noslot");
+    let refused = receipt(&registry, dir.path(), "2026-09-28T03:00:10Z", ready());
+    assert_eq!(refused.status(), ReceiptStatus::Unready);
+    let slot = |line: &&String| line.trim_start().starts_with("→ ");
+    let none = refused.human_lines(0);
+    assert_eq!(none.iter().filter(slot).count(), 0, "{none:?}");
+    assert!(!none.join("\n").contains("webhook"), "{none:?}");
+    let three = refused.human_lines(3);
+    assert_eq!(three.iter().filter(slot).count(), 3, "{three:?}");
+}
+
 /// The bounded catch-up `{ rattraper: N }` is a schedule blocker as
 /// `rattraper` is: this firer refuses it by name, the resident fires it.
 #[test]

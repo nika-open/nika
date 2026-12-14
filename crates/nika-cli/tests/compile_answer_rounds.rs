@@ -323,6 +323,24 @@ fn skeletons_and_edits_record_nothing_and_a_missing_parent_is_created() {
     assert_eq!(doc["written"], "deep/nested/hello.nika");
     assert!(room.path().join("deep/nested/hello.nika").exists());
     assert!(!room.path().join(".nika").exists());
+    // #2286 · the `.gitignore` the write created beside the workflow is named, with what it
+    // holds; a second write there finds it covering and names nothing more.
+    assert_eq!(
+        doc["also_written"],
+        serde_json::json!([{
+            "path": "deep/nested/.gitignore",
+            "change": "created",
+            "entries": [".nika/traces/", ".nika/serve.token", ".nika/serve/"],
+        }]),
+        "{doc}"
+    );
+    assert!(room.path().join("deep/nested/.gitignore").is_file());
+    let again = call(
+        room.path(),
+        &["compile", "hello", "deep/nested/again.nika", "--json"],
+    );
+    let again = result(&again);
+    assert_eq!(again["also_written"], serde_json::json!([]), "{again}");
     let help = call(room.path(), &["compile", "--help"]);
     let text = String::from_utf8_lossy(&help.stdout);
     assert!(text.contains("exit codes · 0 READY"), "{text}");

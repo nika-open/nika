@@ -247,6 +247,10 @@ err="$(cat "$root/notmp.err")"
 want='guard_unavailable: the hook could not make a temporary folder'
 [ "$rc" = 2 ] && [ ! -s "$root/notmp.out" ] && [ "${err#"$want"}" != "$err" ] && ok=yes || ok=no
 check "no temporary folder: refused, the judge is never called" "$ok" "rc=$rc stderr=$err"
+# The refusal carries the reason the folder could not be made (a full volume
+# reads as one, never as a permission problem).
+case "$err" in *"(No such file or directory)"*) ok=yes ;; *) ok=no ;; esac
+check "no temporary folder: the refusal says why it could not be made" "$ok" "stderr=$err"
 
 # A relative TMPDIR names a folder of the one the hook runs in, the open
 # project: the hook keeps the judge's answer under /tmp instead. The judge

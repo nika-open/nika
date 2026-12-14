@@ -270,9 +270,16 @@ broken() {
 # writes; Cursor reads `timeout` in seconds). No `timeout` binary (macOS
 # ships none) and nothing newer than bash 3.2 (macOS /bin/bash).
 deadline=20
-# The judge's answer goes to a new folder under tmp_root (above).
-scratch="$(mktemp -d "$tmp_root/nika-guard.XXXXXX" 2>/dev/null)" \
-  || refuse "the hook could not make a temporary folder for the judge's answer, so it cannot hold nika guard to its deadline: it refuses every shell command until it can. Check that $tmp_shown is writable, then retry."
+# The judge's answer goes to a new folder under tmp_root (above). When it
+# cannot be made, the refusal carries the reason mktemp gave, the last field
+# of its message, printable characters only and bounded: a full volume then
+# reads « No space left on device », never as a permission problem.
+if ! scratch="$(mktemp -d "$tmp_root/nika-guard.XXXXXX" 2>&1)" || [ ! -d "$scratch" ]; then
+  why="${scratch##*: }"
+  why="${why//[^[:print:]]/?}"
+  why="${why:0:80}"
+  refuse "the hook could not make a temporary folder for the judge's answer (${why:-no reason given}), so it cannot hold nika guard to its deadline: it refuses every shell command until it can. Check that $tmp_shown is writable and that its volume has free space, then retry."
+fi
 # However the hook ends, the judge's group and the watcher end with it: a
 # host that stops the hook (a signal to its process group) would otherwise
 # leave the judge running in the group of its own it was given below.

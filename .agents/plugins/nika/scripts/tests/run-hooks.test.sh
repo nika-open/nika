@@ -7,7 +7,10 @@
 #   · a run that stopped is told to read its trace before a second run, and
 #     the newest trace is named; exit 4 is told apart as a pause; exit 2 and
 #     exit 3 are told apart as a refusal before anything ran, with no trace
-#     named, since the newest one is an older run's; a refused resume is
+#     named, since the newest one is an older run's; the trace named is the
+#     run's own: the one of the folder a `cd` before the run moved to, never
+#     one last written long before the run, and none when the folder cannot
+#     be read from the command; a refused resume is
 #     told to run the same resume line again, never to start over, after
 #     giving again what the first run was given (exit 3) or fixing the
 #     file (exit 2); any other failed command draws nothing; a broken
@@ -110,6 +113,52 @@ silent "a failed check is not a failed run" "$(failure 'nika check workflows/a.n
 silent "another failed command draws nothing" "$(failure 'cargo test' 101 "$P" | hint)"
 out="$(printf 'not json' | hint)"
 check "a broken payload is said in one line" "$out" "systemMessage"
+
+# ── the trace named is the run's own
+Q="$ROOT/other"
+mkdir -p "$Q/.nika/traces"
+OTHER=".nika/traces/2026-02-02T00-00-00Z-bbbb.ndjson"
+: >"$Q/$OTHER"
+out="$(failure "cd $Q && nika run workflows/a.nika" 1 "$P" | hint)"
+check "a run started after a cd names the trace of that folder" "$out" "$OTHER"
+check "and says which folder holds it" "$out" "$Q"
+refuse "and never the trace of the session's folder" "$out" "$TRACE"
+out="$(failure "cd $Q; /opt/tools/nika run workflows/a.nika" 1 "$P" | hint)"
+check "a cd before a binary called by its path is followed" "$out" "$OTHER"
+out="$(failure "cd $Q || exit 1; nika run workflows/a.nika" 1 "$P" | hint)"
+check "a cd that leaves on failure is followed" "$out" "$OTHER"
+out="$(failure 'cd other && nika run workflows/a.nika' 1 "$ROOT" | hint)"
+check "a relative cd joins the session's folder" "$out" "$OTHER"
+out="$(failure 'mkdir -p out && cd other && cd .. && cd other && nika run a.nika' 4 "$ROOT" | hint)"
+check "each cd of the line moves the folder, for a pause too" "$out" "$OTHER"
+# shellcheck disable=SC2016  # `$WORK` is the text of the command under test, never expanded here
+for line in 'cd \"$WORK\" && nika run a.nika' "(cd $Q) && nika run a.nika" "cd $Q & nika run a.nika" \
+  "pushd $Q && nika run a.nika" "cd && nika run a.nika" "cd - && nika run a.nika" \
+  "cd $P || cd $Q; nika run a.nika" "cd $Q >/dev/null && nika run a.nika"; do
+  out="$(failure "$line" 1 "$P" | hint)"
+  refuse "a folder the hint cannot read names no trace: $line" "$out" ".ndjson"
+  check "and says where to look: $line" "$out" "nika trace ls"
+done
+out="$(failure "echo 'cd $Q' && nika run workflows/a.nika" 1 "$P" | hint)"
+check "a cd that is only quoted text moves nothing" "$out" "$TRACE"
+out="$(failure '\"/opt/my tools/nika\" run workflows/a.nika' 1 "$P" | hint)"
+check "a quoted binary path with a space still names the session's trace" "$out" "$TRACE"
+out="$(failure "bash -c \\\"cd $Q && nika run a.nika\\\"" 1 "$P" | hint)"
+refuse "a command line handed to another shell names no trace" "$out" ".ndjson"
+out="$(failure "echo ';' cd $Q ; nika run a.nika" 1 "$P" | hint)"
+refuse "a quoted separator is not read as one" "$out" ".ndjson"
+out="$(failure "cat <<EOF\\ncd $Q\\nEOF\\nnika run a.nika" 1 "$P" | hint)"
+refuse "a here-document is not read as commands" "$out" ".ndjson"
+out="$(failure "cd $Q\\nnika run a.nika" 1 "$P" | hint)"
+check "a cd on its own line is followed" "$out" "$OTHER"
+touch -t 202501010000 "$P/$TRACE"
+out="$(failure 'nika run workflows/a.nika' 1 "$P" | hint)"
+refuse "a trace last written long before the run is not named" "$out" "$TRACE"
+check "and the hint says the newest one is an older run's" "$out" "belongs to an older run"
+check "and says where to look" "$out" "nika trace ls"
+touch "$P/$TRACE"
+out="$(failure 'nika run workflows/a.nika' 1 "$P" | hint)"
+check "a trace written just now is named again" "$out" "$TRACE"
 
 # ── the notes kept through a compaction
 cat >"$ROOT/bin/nika" <<STUB

@@ -24,14 +24,20 @@ pub(super) struct AmbientCeiling {
     pub usd: f64,
     pub path: PathBuf,
     pub line: Option<usize>,
+    /// `path` as the walk's start reaches it (`nika.yaml`, `../nika.yaml`): the budget line names
+    /// the file, not only its line (#2339).
+    pub shown: String,
 }
 
-/// What the cwd can see: the ceiling that governs, and the ancestor
-/// `nika.yaml` this process may not read (#1547) — said, never refused.
+/// What the cwd can see: the ceiling that governs, the ancestor
+/// `nika.yaml` this process may not read (#1547) — said, never refused —
+/// and, when the workflow's own folder sits under another project file,
+/// both files (#2339).
 #[derive(Debug, Default)]
 pub(super) struct Ambient {
     pub ceiling: Option<AmbientCeiling>,
     pub unreachable: Option<PathBuf>,
+    pub elsewhere: Option<crate::verbs::run::ceiling::Elsewhere>,
 }
 
 /// Walk from `start` the same way `run::ceiling::ladder` does.
@@ -41,11 +47,18 @@ pub(super) fn at(start: &Path) -> Result<Ambient, ProjectError> {
     let ceiling = found.found.and_then(|(path, project)| {
         let usd = project.ceiling?;
         let line = ceiling_line(&path);
-        Some(AmbientCeiling { usd, path, line })
+        let shown = reached_from(start, &path);
+        Some(AmbientCeiling {
+            usd,
+            path,
+            line,
+            shown,
+        })
     });
     Ok(Ambient {
         ceiling,
         unreachable,
+        elsewhere: None,
     })
 }
 
@@ -55,8 +68,42 @@ pub(super) fn from_cwd() -> Result<Ambient, ProjectError> {
     at(&cwd)
 }
 
+/// [`from_cwd`] for `workflow`, which also names the project file its own folder sits under when
+/// that is not the one a run from here takes (#2339).
+pub(super) fn for_workflow(workflow: &str) -> Result<Ambient, ProjectError> {
+    let mut ambient = from_cwd()?;
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    ambient.elsewhere = crate::verbs::run::ceiling::elsewhere(&cwd, workflow);
+    Ok(ambient)
+}
+
+/// `path` written from `start`: `nika.yaml` in it, `../nika.yaml` one folder up. The governing file
+/// is found walking up from `start`, so it is always reached by climbing; any other path is shown
+/// whole.
+fn reached_from(start: &Path, path: &Path) -> String {
+    let start = std::fs::canonicalize(start).unwrap_or_else(|_| start.to_path_buf());
+    let file = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    start
+        .ancestors()
+        .enumerate()
+        .find_map(|(up, folder)| {
+            let rest = file.strip_prefix(folder).ok()?;
+            Some(format!("{}{}", "../".repeat(up), rest.display()))
+        })
+        .unwrap_or_else(|| file.display().to_string())
+}
+
 /// Human footnote. Presence-gated: silence when no file governs spend.
 pub(super) fn footnote(text: &mut String, theme: Theme, ambient: &Ambient) {
+    if let Some(elsewhere) = &ambient.elsewhere {
+        let _ = writeln!(
+            text,
+            " {} {}     [project] {}",
+            theme.paint(Role::Accent, "↳"),
+            theme.paint(Role::Strong, "HINT"),
+            elsewhere.line(),
+        );
+    }
     if let Some(path) = &ambient.unreachable {
         let _ = writeln!(
             text,
@@ -81,6 +128,19 @@ pub(super) fn footnote(text: &mut String, theme: Theme, ambient: &Ambient) {
 
 /// Presence-gated `--json` object. `clean` does not read it.
 pub(super) fn stamp_json(obj: &mut serde_json::Map<String, serde_json::Value>, ambient: &Ambient) {
+    if let Some(elsewhere) = &ambient.elsewhere {
+        let named = |path: &Option<PathBuf>| {
+            path.as_ref()
+                .map_or(serde_json::Value::Null, |p| p.display().to_string().into())
+        };
+        obj.insert(
+            "project_elsewhere".to_owned(),
+            serde_json::json!({
+                "taken": named(&elsewhere.taken),
+                "own": named(&elsewhere.own),
+            }),
+        );
+    }
     if let Some(path) = &ambient.unreachable {
         obj.insert(
             "project_unreachable".to_owned(),
@@ -104,14 +164,9 @@ pub(super) fn stamp_json(obj: &mut serde_json::Map<String, serde_json::Value>, a
 }
 
 fn provenance(c: &AmbientCeiling) -> String {
-    let name = c
-        .path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("nika.yaml");
     match c.line {
-        Some(line) => format!("{name}:{line}"),
-        None => name.to_owned(),
+        Some(line) => format!("{}:{line}", c.shown),
+        None => c.shown.clone(),
     }
 }
 
@@ -332,5 +387,94 @@ mod tests {
         assert!(silent.is_empty(), "{silent:?}");
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&empty);
+    }
+
+    /// The issue's own layout: `outer/nika.yaml` (ceiling 0.50) holds `outer/app/nika.yaml`
+    /// (ceiling 0.01), and `outer/app/flows/one.nika` is checked from `outer/elsewhere`.
+    fn nested_projects(tag: &str) -> PathBuf {
+        let outer = fresh(tag);
+        std::fs::create_dir_all(outer.join("app/flows")).expect("app");
+        std::fs::create_dir_all(outer.join("elsewhere")).expect("elsewhere");
+        std::fs::write(outer.join("nika.yaml"), "nika: outer\nceiling: 0.50\n").expect("outer");
+        std::fs::write(outer.join("app/nika.yaml"), "nika: app\nceiling: 0.01\n").expect("app");
+        std::fs::write(
+            outer.join("app/flows/one.nika"),
+            "nika: one\ntasks:\n  t:\n    infer: { prompt: hi, max_tokens: 10, model: \"mock/echo\" }\n",
+        )
+        .expect("workflow");
+        std::fs::canonicalize(&outer).expect("canonical")
+    }
+
+    #[test]
+    fn the_budget_line_names_an_ancestor_file_by_its_path() {
+        let outer = nested_projects("ancestor-path");
+        let ambient = at(&outer.join("elsewhere")).expect("valid project");
+        let mut text = String::new();
+        footnote(&mut text, Theme::new(false, true, false), &ambient);
+        assert!(text.contains("← ../nika.yaml:2 ·"), "{text}");
+        let ambient = at(&outer.join("app")).expect("valid project");
+        let mut text = String::new();
+        footnote(&mut text, Theme::new(false, true, false), &ambient);
+        assert!(text.contains("← nika.yaml:2 ·"), "{text}");
+        let _ = std::fs::remove_dir_all(&outer);
+    }
+
+    #[test]
+    fn a_workflow_under_another_project_names_both_files() {
+        let _lock = crate::cwd::hold();
+        let outer = nested_projects("elsewhere");
+        let prev = std::env::current_dir().expect("cwd");
+        std::env::set_current_dir(outer.join("elsewhere")).expect("chdir");
+        let away = for_workflow("../app/flows/one.nika").expect("valid projects");
+        std::env::set_current_dir(outer.join("app")).expect("chdir");
+        let home = for_workflow("flows/one.nika").expect("valid project");
+        let _ = std::env::set_current_dir(prev);
+
+        let elsewhere = away.elsewhere.clone().expect("two projects named");
+        assert_eq!(elsewhere.taken, Some(outer.join("nika.yaml")));
+        assert_eq!(elsewhere.own, Some(outer.join("app/nika.yaml")));
+        let mut text = String::new();
+        footnote(&mut text, Theme::new(false, true, false), &away);
+        let hint = text
+            .lines()
+            .find(|l| l.contains("HINT"))
+            .expect("a hint line");
+        assert!(
+            hint.contains(&outer.join("app/nika.yaml").display().to_string())
+                && hint.contains(&outer.join("nika.yaml").display().to_string()),
+            "{hint}"
+        );
+        let mut obj = serde_json::Map::new();
+        stamp_json(&mut obj, &away);
+        assert_eq!(
+            obj["project_elsewhere"],
+            serde_json::json!({
+                "taken": outer.join("nika.yaml").display().to_string(),
+                "own": outer.join("app/nika.yaml").display().to_string(),
+            })
+        );
+        assert_eq!(home.elsewhere, None, "from its own project nothing is said");
+        let _ = std::fs::remove_dir_all(&outer);
+    }
+
+    #[test]
+    fn a_workflow_outside_any_project_names_the_one_a_run_takes() {
+        let room = tempfile::tempdir().expect("room");
+        let room = std::fs::canonicalize(room.path()).expect("canonical");
+        let lone = tempfile::tempdir().expect("lone");
+        std::fs::write(room.join("nika.yaml"), "nika: here\nceiling: 0.50\n").expect("here");
+        let file = lone.path().join("free.nika");
+        std::fs::write(&file, "nika: free\n").expect("workflow");
+        let seen = crate::verbs::run::ceiling::elsewhere(&room, &file.display().to_string())
+            .expect("named");
+        assert_eq!(seen.taken, Some(room.join("nika.yaml")));
+        assert_eq!(seen.own, None);
+        assert!(
+            seen.line().contains("outside the folder of"),
+            "{}",
+            seen.line()
+        );
+        let back = crate::verbs::run::ceiling::elsewhere(lone.path(), &file.display().to_string());
+        assert_eq!(back, None, "no project on either walk: nothing to say");
     }
 }

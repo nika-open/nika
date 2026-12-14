@@ -12,7 +12,7 @@
 //! must never silently no-op (the `policy.toml` closed law,
 //! project-side).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use nika_vocab::project::{self, ProjectError};
 
@@ -38,6 +38,58 @@ pub(super) fn ladder(flag: Option<f64>, start: &Path) -> Result<Option<f64>, Pro
 pub(super) fn from_cwd(flag: Option<f64>) -> Result<Option<f64>, ProjectError> {
     let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
     ladder(flag, &cwd)
+}
+
+/// The two project files a workflow can meet, when they differ (#2339): the one a run from the
+/// current directory takes, and the one above the workflow file itself. The walk from the current
+/// directory governs; this only names both, so a ceiling or a setting taken from another project
+/// is never silent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Elsewhere {
+    /// The project file a run from the current directory takes.
+    pub(crate) taken: Option<PathBuf>,
+    /// The project file above the workflow file.
+    pub(crate) own: Option<PathBuf>,
+}
+
+/// [`Elsewhere`] for `workflow` started from `cwd`, or `None` when both walks find the same file or
+/// the workflow is not a file on disk. A project file that does not read is the governing walk's
+/// to refuse: this comparison only ever adds a line.
+pub(crate) fn elsewhere(cwd: &Path, workflow: &str) -> Option<Elsewhere> {
+    let file = cwd.join(workflow);
+    if !file.is_file() {
+        return None;
+    }
+    let governing = |start: &Path| {
+        project::discover_reachable(start)
+            .ok()
+            .and_then(|seen| seen.found)
+            .map(|(path, _)| std::fs::canonicalize(&path).unwrap_or(path))
+    };
+    let taken = governing(cwd);
+    let own = governing(file.parent()?);
+    (taken != own).then_some(Elsewhere { taken, own })
+}
+
+impl Elsewhere {
+    /// The line `nika check` and `nika run` both say.
+    pub(crate) fn line(&self) -> String {
+        match (&self.taken, &self.own) {
+            (Some(taken), Some(own)) => format!(
+                "this workflow belongs to `{}`, but a run from here takes the ceiling and settings of `{}` · run it from its own project folder",
+                own.display(),
+                taken.display()
+            ),
+            (Some(taken), None) => format!(
+                "this workflow is outside the folder of `{}`, but a run from here takes that file's ceiling and settings",
+                taken.display()
+            ),
+            (None, own) => format!(
+                "this workflow belongs to `{}`, which a run from here does not take · run it from its own project folder",
+                own.as_deref().unwrap_or(Path::new("nika.yaml")).display()
+            ),
+        }
+    }
 }
 
 #[cfg(test)]

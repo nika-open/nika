@@ -724,7 +724,7 @@ fn render_checked_with_profile(
     folders: (Option<&std::path::Path>, Option<&std::path::Path>),
     theme: Theme,
 ) -> Result<VerbOutput, nika_vocab::project::ProjectError> {
-    let ambient = budget::from_cwd()?;
+    let ambient = budget::for_workflow(path)?;
     let lanes = nika_cli_host::oracle::Lanes::new(native_strict, profile == Profile::Operational);
     let verdict = fold_verdicts(wf, report, skills, access_pin, folders);
     // The risk grade (P0-6): a pure projection — advisory by default;

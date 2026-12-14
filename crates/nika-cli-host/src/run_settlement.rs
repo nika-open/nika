@@ -282,6 +282,19 @@ struct RunSettledFrame<'a, T> {
     /// settlement so a continuation renders as one — absent on a fresh run.
     #[serde(skip_serializing_if = "Option::is_none")]
     resumed_from: Option<&'a str>,
+    /// #2285 · what the trace collection at this run's start did, on every
+    /// local frame: `ran`, the folder, and every trace `removed` (empty when
+    /// it removed nothing or did not run).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trace_gc: Option<TraceGcFact<'a>>,
+}
+
+/// The `trace_gc` object of a local `run_settled` frame (#2285).
+#[derive(Serialize)]
+struct TraceGcFact<'a> {
+    ran: bool,
+    dir: &'a str,
+    removed: &'a [String],
 }
 
 /// Append exactly one terminal NDJSON document to a machine stream.
@@ -307,6 +320,7 @@ pub fn write_run_settlement<T: Serialize>(
             receipt,
             access_plan: None,
             resumed_from: None,
+            trace_gc: None,
         },
     )
     .map_err(std::io::Error::from)?;
@@ -315,9 +329,11 @@ pub fn write_run_settlement<T: Serialize>(
 }
 
 /// Project the typed local execution identity into its terminal envelope.
+/// `gc` is what the trace collection at the run's start did (#2285).
 ///
 /// # Errors
 /// Returns the writer or serialization error.
+#[allow(clippy::too_many_arguments)]
 pub fn write_local_run_settlement<T: Serialize, W: Write>(
     writer: &mut nika_dap::journal::JsonSink<W>,
     settlement: &RunSettlement,
@@ -327,6 +343,7 @@ pub fn write_local_run_settlement<T: Serialize, W: Write>(
     evidence: LocalEvidence<'_>,
     access_plan: Option<&[serde_json::Value]>,
     resumed_from: Option<&str>,
+    gc: &crate::retention::RunStartGc,
 ) -> std::io::Result<()> {
     let execution_id = execution.to_string();
     let trace_id = nika_types::id::TraceId::from(execution).to_string();
@@ -355,6 +372,11 @@ pub fn write_local_run_settlement<T: Serialize, W: Write>(
         receipt,
         access_plan,
         resumed_from,
+        trace_gc: Some(TraceGcFact {
+            ran: gc.ran,
+            dir: nika_dap::store::TRACE_DIR,
+            removed: gc.removed(),
+        }),
     })
 }
 
@@ -449,6 +471,66 @@ mod tests {
         assert!(value.get("receipt").is_none());
     }
 
+    /// #2285 · every local frame says what the trace collection at the run's
+    /// start did: whether it ran, the folder, and every trace it removed.
+    #[test]
+    fn a_local_frame_names_the_traces_the_collection_removed() {
+        let settle = |gc: &crate::retention::RunStartGc| {
+            let mut out = Vec::new();
+            {
+                let mut writer = nika_dap::journal::JsonSink::new(&mut out);
+                write_local_run_settlement(
+                    &mut writer,
+                    &RunSettlement::new(RunState::Succeeded, RunCause::Normal),
+                    &json!({}),
+                    nika_types::id::ExecutionId::nil(),
+                    "snapshot",
+                    LocalEvidence::None,
+                    None,
+                    None,
+                    gc,
+                )
+                .expect("settlement writes");
+            }
+            serde_json::from_slice::<serde_json::Value>(&out).expect("valid JSON")["trace_gc"]
+                .clone()
+        };
+        let removed = crate::retention::RunStartGc {
+            ran: true,
+            report: Some(
+                crate::retention::GcReport::new(2, 0, 0, 1, 10)
+                    .with_removed(vec!["a.ndjson".to_owned(), "b.ndjson".to_owned()]),
+            ),
+        };
+        assert_eq!(
+            settle(&removed),
+            json!({"ran": true, "dir": ".nika/traces", "removed": ["a.ndjson", "b.ndjson"]})
+        );
+        let quiet = crate::retention::RunStartGc {
+            ran: true,
+            report: None,
+        };
+        assert_eq!(
+            settle(&quiet),
+            json!({"ran": true, "dir": ".nika/traces", "removed": []})
+        );
+        assert_eq!(
+            settle(&crate::retention::RunStartGc::default()),
+            json!({"ran": false, "dir": ".nika/traces", "removed": []})
+        );
+        // Another door's frame says nothing of a collection it did not make.
+        let mut out = Vec::new();
+        write_run_settlement(
+            &mut out,
+            &RunSettlement::new(RunState::Succeeded, RunCause::Normal),
+            &json!({}),
+            None,
+        )
+        .expect("writes");
+        let value: serde_json::Value = serde_json::from_slice(&out).expect("valid JSON");
+        assert!(value.get("trace_gc").is_none(), "{value}");
+    }
+
     #[test]
     fn local_settlement_projects_execution_even_without_a_trace() {
         let mut out = Vec::new();
@@ -465,6 +547,7 @@ mod tests {
                 LocalEvidence::None,
                 None,
                 None,
+                &crate::retention::RunStartGc::default(),
             )
             .expect("settlement writes");
         }
@@ -496,6 +579,7 @@ mod tests {
                 LocalEvidence::of(Some(Path::new(".nika/traces/torn.ndjson")), None, true),
                 None,
                 None,
+                &crate::retention::RunStartGc::default(),
             )
             .expect("settlement writes");
         }
@@ -565,6 +649,7 @@ mod tests {
             LocalEvidence::of(Some(&path), None, failed),
             None,
             None,
+            &crate::retention::RunStartGc::default(),
         )
         .expect("settlement still writes");
         assert!(primary.into_error().is_none());
@@ -611,6 +696,7 @@ mod tests {
                 },
                 None,
                 None,
+                &crate::retention::RunStartGc::default(),
             )
             .expect("settlement writes");
         }
@@ -638,6 +724,7 @@ mod tests {
                 evidence,
                 None,
                 None,
+                &crate::retention::RunStartGc::default(),
             )
             .expect("settlement writes");
         }
@@ -797,6 +884,7 @@ mod tests {
                 LocalEvidence::None,
                 None,
                 Some("c0ffee"),
+                &crate::retention::RunStartGc::default(),
             )
             .expect("settlement writes");
         }

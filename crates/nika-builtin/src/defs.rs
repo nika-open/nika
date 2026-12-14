@@ -428,7 +428,7 @@ fn media_defs() -> Vec<ToolDef> {
     vec![
         def(
             "chart",
-            "Render a DETERMINISTIC chart artifact from rows + a semantic spec (bar | line | area_band | scatter | heatmap) — byte-identical SVG saved at `out`, sha256 in outputs (the trace-chain receipt) · optional Vega-Lite sibling via compile_to. Pure compute + one permit-gated write: no network, no clock, re-runs are idempotent.",
+            "Render a DETERMINISTIC chart artifact from rows + a semantic spec (bar | line | area_band | scatter | heatmap) — byte-identical SVG saved at `out`, sha256 in outputs (the trace-chain receipt) · optional Vega-Lite sibling via compile_to. Pure compute + permit-gated writes (the svg, and the .vl.json beside it under compile_to): no network, no clock, re-runs are idempotent.",
             serde_json::json!({
                 "data": {
                     "description": "rows · array of flat objects (strings + numbers) · or { path: <json file> }",
@@ -442,7 +442,7 @@ fn media_defs() -> Vec<ToolDef> {
                 "semantics": { "type": "object", "description": "field → usd | duration_ms | tokens | count | delta | percent | timestamp | category (drives formatting + palettes · delta ⇒ diverging anchored 0)" },
                 "chart": { "type": "object", "description": "{ type, x, y, y_lo?, y_hi? (area_band bounds), y2? (actual overlay), color? (series split · heatmap value), title?, width?, height? } — x/y/… are field names" },
                 "out": s("artifact path ending .svg (fs-permit gated · parents created · idempotent)"),
-                "compile_to": s("vega_lite — also writes the .vl.json sibling next to the svg"),
+                "compile_to": s("vega_lite — also writes the .vl.json sibling next to the svg (fs-permit gated as out is)"),
             }),
             &["data", "chart", "out"],
         ),

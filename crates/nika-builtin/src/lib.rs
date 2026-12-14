@@ -897,14 +897,21 @@ where
         Ok(path)
     }
 
-    /// `nika:chart` under the boundary — gate the `out:` artifact (WRITE ·
-    /// its `.vl.json` sibling shares the directory and clearance) and the
-    /// optional `data.path` source (READ) BEFORE any compute.
+    /// `nika:chart` under the boundary — gate the `out:` artifact (WRITE),
+    /// the `.vl.json` file `compile_to: vega_lite` writes beside it (WRITE)
+    /// and the optional `data.path` source (READ) BEFORE any compute.
     async fn guarded_chart(&self, args: &Args) -> BuiltinOutcome {
         if let Some(out) = args.get("out").and_then(serde_json::Value::as_str) {
             self.fs_boundary
                 .enforce_output(self.boundary_fs(), out)
                 .await?;
+            // The `.vl.json` beside `out` is a second write, judged and recorded as `out` is,
+            // before any folder is made: a grant of the svg alone admits no file beside it.
+            if let Some(vega) = chart::vega_target(args) {
+                self.fs_boundary
+                    .enforce_output(self.boundary_fs(), &vega)
+                    .await?;
+            }
             // #433 option C · same declared-intent tree creation as
             // `guarded_fs` — chart's `.vl.json` sibling shares the directory.
             self.fs_boundary
@@ -1769,6 +1776,9 @@ mod tests {
 /// regression for the `..`/symlink permits bypass.
 #[cfg(test)]
 mod boundary_dispatch_tests;
+/// A chart's `.vl.json` is judged at run as its `out` is.
+#[cfg(test)]
+mod chart_vega_dispatch_tests;
 #[cfg(test)]
 mod raw_fs_ratchet_tests;
 #[cfg(test)]

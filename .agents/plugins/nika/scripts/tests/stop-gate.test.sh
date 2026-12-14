@@ -10,7 +10,9 @@
 #   · changed files past the fifth are named as not checked, then checked at
 #     the next turn;
 #   · a check that could not run is said as such, not as a refusal;
-#   · a file name that is not a plain path is never printed.
+#   · a file name that is not a plain path is never printed;
+#   · a workflow of another work tree below the session's folder (a git
+#     worktree, a clone) is not the session's: never judged, never listed.
 #
 # Usage: stop-gate.test.sh  (exit 0 = all green)
 set -uo pipefail
@@ -155,6 +157,26 @@ if [ -e "$P/pwned" ] || [ -e "$ROOT/pwned" ]; then
   echo "FAIL a hostile file name was executed"
   FAILS=$((FAILS + 1))
 else echo "ok   a hostile file name is never executed"; fi
+
+# ── another work tree below the session's folder is another checkout's
+P="$ROOT/p7"
+mkdir -p "$P/.git" "$P/.worktrees/other" "$P/vendor/cloned/.git"
+start s7 "$P"
+sleep 1
+printf 'gitdir: /elsewhere/.git/worktrees/other\n' >"$P/.worktrees/other/.git"
+printf 'nika: theirs\n# BAD\n' >"$P/.worktrees/other/theirs.nika"
+printf 'nika: cloned\n# BAD\n' >"$P/vendor/cloned/cloned.nika"
+printf 'nika: mine\n# BAD\n' >"$P/mine.nika"
+: >"$ROOT/judged"
+turn s7 "$P"
+check "a workflow of the session's own tree is still judged" "$out" "mine.nika: Verdict: not ready"
+refuse "a workflow of a git worktree below it is not listed" "$out" "theirs.nika"
+refuse "nor one of a repository cloned below it" "$out" "cloned.nika"
+is "and only the session's own workflow was checked" 1 "$(judged)"
+rm -f "$P/mine.nika"
+printf 'nika: theirs\n# BAD again\n' >"$P/.worktrees/other/theirs.nika"
+turn s7 "$P"
+is "a turn that changed only another tree's workflows stays silent" 0 "$rc"
 
 # ── no marker: the gate has nothing to compare against and stays silent
 turn never-started "$P"

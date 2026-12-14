@@ -18,6 +18,11 @@
 # time) goes into a sibling file, <marker>.seen, so a version is checked
 # once and the marker's own time never moves.
 #
+# Another work tree below the session's folder (a folder holding its own
+# .git, a folder or a file: a git worktree, a clone) is another checkout,
+# often another session's: its workflows are left out, never judged nor
+# listed. A submodule is left out the same way.
+#
 # Laws: never blocks twice in a row (stop_hook_active) · checks each
 # version of a file once · at most 5 checks a turn; changed files past the
 # fifth are named as not checked, and the agent is sent back to check them
@@ -142,6 +147,27 @@ fi
 
 changed="$(cd "$cwd" && find . -maxdepth 4 \( -name node_modules -o -name .git -o -name target -o -name dist -o -name .nika \) -prune -o -type f -name '*.nika' -newer "$marker" -print 2>/dev/null | head -n 200)"
 [ -n "$changed" ] || exit 0
+
+# The roots of the other work trees below this folder (#2258), found only
+# when a workflow changed, and the changed files under them dropped.
+nested="$(cd "$cwd" && find . -mindepth 2 -maxdepth 4 \( -name node_modules -o -name target -o -name dist -o -name .nika \) -prune -o -name .git -print -prune 2>/dev/null | sed 's#/\.git$##' | head -n 200)"
+in_nested() {
+  local root
+  while IFS= read -r root; do
+    [ -n "$root" ] || continue
+    case "$1" in "$root"/*) return 0 ;; esac
+  done <<EOF_NESTED
+$nested
+EOF_NESTED
+  return 1
+}
+if [ -n "$nested" ]; then
+  changed="$(printf '%s\n' "$changed" | while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    in_nested "$file" || printf '%s\n' "$file"
+  done)"
+  [ -n "$changed" ] || exit 0
+fi
 command -v python3 >/dev/null 2>&1 || exit 0
 
 # A name the message may print as it is. Any other is counted and left out:

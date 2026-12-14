@@ -294,7 +294,7 @@ pub fn remove_orphan(orphan: &OrphanUnit, project: &ProjectUnits) -> Result<(), 
         let owner = unit_text(path).map_or(UnitOwner::Unmarked, |body| project.owner(&body));
         if owner != UnitOwner::ThisProject {
             return Err(UnitIoError::input(format!(
-                "arm --emit --write · {} ne porte pas la marque GENERATED de ce projet — jamais supprimée",
+                "arm --emit --write · {} does not carry this project's GENERATED mark: never removed",
                 path.display()
             )));
         }
@@ -332,7 +332,7 @@ pub fn resolve_env_file(
         return match std::fs::metadata(&file) {
             Ok(meta) if meta.is_file() => Ok(Some(file)),
             _ => Err(UnitIoError::host(format!(
-                "arm --emit --env-file {} · illisible — les clés y vivent, il doit exister avant l'unité",
+                "arm --emit --env-file {} · unreadable: the keys live there, and it must exist before the unit",
                 file.display()
             ))),
         };
@@ -490,12 +490,12 @@ fn unit_text(path: &Path) -> Option<String> {
 fn weaker_refusal(file: Option<&Path>) -> UnitIoError {
     match file {
         Some(file) => UnitIoError::host(format!(
-            "arm --emit · --env-file {} · illisible — un emit sans le drapeau enlèverait l'env file de l'unité (plus de clés) · remède: `nika arm --emit launchd --env-file {}`",
+            "arm --emit · --env-file {} · unreadable: an emit without the flag would remove the unit's env file (and its keys) · fix: `nika arm --emit launchd --env-file {}`",
             file.display(),
             file.display()
         )),
         None => UnitIoError::host(
-            "arm --emit · une unité charge déjà un env file · un emit sans --env-file l'enlèverait (plus de clés) · remède: `nika arm --emit launchd --env-file <fichier>`"
+            "arm --emit · a unit already loads an env file · an emit without --env-file would remove it (and its keys) · fix: `nika arm --emit launchd --env-file <file>`"
                 .to_owned(),
         ),
     }
@@ -520,7 +520,7 @@ pub fn write_units(
             && let UnitOwner::Other(source) = project.owner(&body)
         {
             return Err(UnitIoError::input(format!(
-                "arm --emit --write · {} appartient au projet {} — jamais écrasée (ces deux racines partagent la clé {}) · remède: démonte-la depuis ce projet-là (`nika arm disarm <beat> --write`), ou déplace l'une des deux racines",
+                "arm --emit --write · {} belongs to project {}: never overwritten (the two roots share the key {}) · fix: take it down from that project (`nika arm disarm <beat> --write`), or move one of the two roots",
                 path.display(),
                 source.display(),
                 project.key
@@ -592,7 +592,9 @@ pub fn destination(
         return Ok(out.to_path_buf());
     }
     let home = home.ok_or_else(|| {
-        UnitIoError::host("arm --emit --write · HOME introuvable — où poser l'unité ?".to_owned())
+        UnitIoError::host(
+            "arm --emit --write · HOME not found: there is nowhere to write the unit".to_owned(),
+        )
     })?;
     match target {
         Target::Launchd => Ok(home.join("Library/LaunchAgents")),
@@ -613,13 +615,13 @@ pub fn binary_path(explicit: Option<&Path>) -> Result<PathBuf, UnitIoError> {
     match explicit {
         Some(bin) if bin.is_absolute() => Ok(bin.to_path_buf()),
         Some(bin) => Err(UnitIoError::input(format!(
-            "arm --emit --nika-bin {} · D9: le chemin du binaire est ABSOLU — l'unité survit au shell qui l'a posée",
+            "arm --emit --nika-bin {} · the binary's path must be ABSOLUTE: the unit outlives the shell that wrote it",
             bin.display()
         ))),
         None => match std::env::args_os().next().map(PathBuf::from) {
             Some(argv0) if argv0.is_absolute() => Ok(argv0),
             _ => std::env::current_exe().map_err(|e| {
-                UnitIoError::host(format!("arm --emit · impossible de nommer le binaire: {e}"))
+                UnitIoError::host(format!("arm --emit · cannot name the binary: {e}"))
             }),
         },
     }

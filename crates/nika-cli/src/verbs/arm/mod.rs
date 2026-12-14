@@ -316,7 +316,7 @@ fn report(registry: &ArmRegistry, path: &std::path::Path) -> VerbOutput {
     if !stale.is_empty() {
         let _ = writeln!(
             out,
-            "\nunités périmées (elles ne réveillent pas l'horaire que nika.yaml donne):"
+            "\nstale units (they do not wake the schedule nika.yaml gives):"
         );
         for line in stale {
             let _ = writeln!(out, "{line}");
@@ -325,7 +325,7 @@ fn report(registry: &ArmRegistry, path: &std::path::Path) -> VerbOutput {
 
     let orphans = state::ArmState::at_project(&root).orphans(&fire::labels(registry));
     if !orphans.is_empty() {
-        let _ = writeln!(out, "\norphelins (N4 — rapportés, JAMAIS effacés):");
+        let _ = writeln!(out, "\norphans (reported, NEVER removed):");
         for name in orphans {
             let _ = writeln!(out, "  · {name} — .nika/arm/{name}/");
         }
@@ -553,7 +553,7 @@ mod tests {
         assert_eq!(out.code, exit::OK, "{}", out.text);
         assert!(
             out.text
-                .contains("✓ PROUVÉ (génération + créneau · ni projet ni hôte)"),
+                .contains("✓ PROVEN (generation + slot · neither project nor host)"),
             "{}",
             out.text
         );
@@ -563,11 +563,11 @@ mod tests {
             out.text
         );
         assert!(
-            out.text.contains("état succeeded"),
+            out.text.contains("state succeeded"),
             "the report shows the folded machine state: {}",
             out.text
         );
-        assert!(out.text.contains("DÉCLARÉ"), "{}", out.text);
+        assert!(out.text.contains("DECLARED"), "{}", out.text);
         assert!(
             out.text.contains("· ghost — .nika/arm/ghost/"),
             "{}",
@@ -629,7 +629,7 @@ mod tests {
                 "every beat stays reported: {}",
                 out.text
             );
-            assert!(!out.text.contains("DÉCLARÉ"), "{mutation}: {}", out.text);
+            assert!(!out.text.contains("DECLARED"), "{mutation}: {}", out.text);
         }
     }
 
@@ -668,7 +668,7 @@ mod tests {
 
         let out = run_at(dir.path());
         assert_eq!(out.code, exit::OK, "{}", out.text);
-        assert!(out.text.contains("état ambiguous"), "{}", out.text);
+        assert!(out.text.contains("state ambiguous"), "{}", out.text);
         assert!(
             out.text.contains(&format!("slot courant {short}")),
             "{}",

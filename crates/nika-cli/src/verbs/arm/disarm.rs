@@ -44,7 +44,7 @@ pub fn disarm(label: &str, write: bool) -> VerbOutput {
         Ok(Some(_)) => {}
         Ok(None) => {
             return VerbOutput::file(format!(
-                "arm disarm {label} --write · aucun projet ici — une unité porte la clé de son projet · remède: lance le geste depuis le projet du beat"
+                "arm disarm {label} --write · no project here: a unit carries its project's key · fix: run it from the beat's project"
             ));
         }
         Err(e) => return VerbOutput::file(format!("arm disarm {label} · {e}")),
@@ -74,7 +74,7 @@ pub fn disarm(label: &str, write: bool) -> VerbOutput {
     };
     if found.is_empty() {
         let mut text = format!(
-            "arm disarm {label} · suspendu jusqu'au {until} — aucune unité émise: rien à garder · `nika arm --emit <cible> --write` la pose, et elle ne tirera rien jusque-là"
+            "arm disarm {label} · suspended until {until}: no unit was emitted, so there is nothing to keep · `nika arm --emit <target> --write` writes it, and it fires nothing until then"
         );
         for line in &kept {
             let _ = write!(text, "\n{line}");
@@ -95,10 +95,10 @@ pub fn disarm(label: &str, write: bool) -> VerbOutput {
     for line in &kept {
         let _ = writeln!(out, "{line}");
     }
-    let why = beat.raison.as_deref().unwrap_or("sans raison");
+    let why = beat.raison.as_deref().unwrap_or("no reason");
     let _ = writeln!(
         out,
-        "{label} · suspendu jusqu'au {until} ({why}) — l'unité demeure et ne tire rien jusque-là: le tireur journalise « inactive », puis réveille le beat"
+        "{label} · suspended until {until} ({why}): the unit stays and fires nothing until then; the firer journals each slot as inactive, then wakes the beat"
     );
     out.push_str(&journal_disarm(label, &root, until));
     VerbOutput::ok(out)
@@ -114,13 +114,13 @@ fn suspended_beat<'a>(registry: &'a ArmRegistry, label: &str) -> Result<&'a Beat
         .find_map(|(beat, name)| (name == label).then_some(beat))
     else {
         return Err(VerbOutput::file(format!(
-            "arm disarm {label} · aucun beat `{label}` dans nika.yaml · les labels: {}",
+            "arm disarm {label} · no beat `{label}` in nika.yaml · the labels: {}",
             labels.join(", ")
         )));
     };
     if beat.is_active() {
         return Err(VerbOutput::file(format!(
-            "arm disarm {label} --write · le beat est actif dans nika.yaml — loi N4: le geste est dans le fichier · ajoute à son entrée actif: false · raison: \"…\" · jusqu_au: AAAA-MM-JJ, puis relance: son unité demeure et ne tire rien jusqu'à cette date"
+            "arm disarm {label} --write · the beat is active in nika.yaml, and a suspension is written in the file · add to its entry actif: false · raison: \"…\" · jusqu_au: YYYY-MM-DD, then run this again: its unit stays and fires nothing until that date"
         )));
     }
     Ok(beat)
@@ -160,7 +160,7 @@ fn rewrite(
             .map_err(|refusal| VerbOutput::file(format!("arm disarm {label} · {refusal}")))?;
         unit_io::write_units(&dir, &ctx.log_dir, &units, place.project).map_err(unit_error)?;
         for unit in &units {
-            let _ = writeln!(out, "réécrit {}", dir.join(&unit.file_name).display());
+            let _ = writeln!(out, "rewrote {}", dir.join(&unit.file_name).display());
         }
         let labels = [label.to_owned()];
         for legacy in unit_io::legacy_units(&dir, &labels, unit_file.target, place.project) {
@@ -169,7 +169,7 @@ fn rewrite(
             }
             let _ = writeln!(
                 out,
-                "ancienne unité {} (sans la clé du projet) · retire-la:",
+                "old unit {} (without the project key) · remove it:",
                 legacy.unit
             );
             for command in
@@ -242,13 +242,13 @@ fn owned_units(
                     present.push(UnitFile { path, target });
                 } else if let UnitOwner::Other(source) = owner {
                     kept.push(format!(
-                        "· {} demeure — l'unité du projet {}",
+                        "· {} stays: the unit of project {}",
                         path.display(),
                         source.display()
                     ));
                 } else {
                     return Err(VerbOutput::file(format!(
-                        "arm disarm {label} · {} ne porte pas la marque GENERATED — une unité étrangère, JAMAIS touchée · retire-la à la main si elle est à toi",
+                        "arm disarm {label} · {} carries no GENERATED mark: a foreign unit, NEVER touched · remove it by hand if it is yours",
                         path.display()
                     )));
                 }
@@ -266,9 +266,9 @@ fn journal_disarm(label: &str, root: &Path, until: &str) -> String {
         label,
         jiff::Zoned::now().timestamp(),
         std::process::id(),
-        &format!("unité gardée jusqu'au {until}"),
+        &format!("unit kept until {until}"),
     ) {
-        Ok(_) => format!("· journalé: disarmed dans .nika/arm/{label}/history.ndjson\n"),
-        Err(e) => format!("· historique NON journalé ({e}) — l'unité, elle, demeure\n"),
+        Ok(_) => format!("· journaled: disarmed in .nika/arm/{label}/history.ndjson\n"),
+        Err(e) => format!("· history NOT journaled ({e}): the unit itself stays\n"),
     }
 }

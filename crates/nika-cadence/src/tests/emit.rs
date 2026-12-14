@@ -477,7 +477,7 @@ fn a_catch_up_beat_refuses_to_emit_and_names_nika_serve() {
         assert_eq!(
             refusal.to_string(),
             format!(
-                "beat doctor · {what} — ce tireur ne tient pas cette politique, `nika serve` la tient · v0 n'émet que ce qu'elle peut tenir (les défauts de la loi ⑥ demeurent)"
+                "beat doctor · {what} — this firer does not keep this policy, `nika serve` does · this emitter writes only what it can keep"
             )
         );
     }
@@ -498,7 +498,7 @@ fn the_v0_unsupported_policies_refuse_with_their_present_limit() {
         let said = refusal.to_string();
         assert!(
             said.contains(&format!(
-                "{what} — ce tireur ne tient pas cette politique · v0 n'émet"
+                "{what} — this firer does not keep this policy · this emitter writes"
             )),
             "{said}"
         );
@@ -515,7 +515,7 @@ fn the_v0_unsupported_policies_refuse_with_their_present_limit() {
                 assert_eq!(beat, "doctor");
                 assert_eq!(got, what);
                 assert_eq!(
-                    arrives, "ce tireur ne tient pas cette politique",
+                    arrives, "this firer does not keep this policy",
                     "the present limit is stated, no release is promised"
                 );
             }

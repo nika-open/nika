@@ -149,7 +149,7 @@ fn emit_beat_writes_only_that_beats_unit() {
     let said = String::from_utf8_lossy(&unknown.stdout);
     assert_ne!(unknown.status.code(), Some(0));
     assert!(
-        said.contains("aucun beat `nope`") && said.contains("doctor, digest"),
+        said.contains("no beat `nope`") && said.contains("doctor, digest"),
         "{said}"
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -752,7 +752,7 @@ fn emit_flags_without_emit_and_mode_system_refuse_honestly() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("system"), "nommé: {stdout}");
     assert!(
-        stdout.contains("la portée root n'est pas émise"),
+        stdout.contains("the root scope is not emitted"),
         "the present limit: {stdout}"
     );
     assert!(!stdout.contains("arrive avec"), "aucune promesse: {stdout}");
@@ -901,11 +901,11 @@ fn disarm_keeps_a_suspended_beats_unit_and_journals() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(plist.exists(), "the unit stays: {stdout}");
     assert!(
-        stdout.contains(&format!("réécrit {}", plist.display())),
+        stdout.contains(&format!("rewrote {}", plist.display())),
         "{stdout}"
     );
     assert!(
-        stdout.contains("ne tire rien jusque-là") && stdout.contains("2099-12-31"),
+        stdout.contains("fires nothing until then") && stdout.contains("2099-12-31"),
         "the teaching names the date: {stdout}"
     );
     assert!(!stdout.contains("bootout"), "nothing is unloaded: {stdout}");
@@ -953,7 +953,7 @@ fn disarm_without_a_unit_says_nothing_was_kept() {
         "rien à garder n'est pas une faute"
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("aucune unité"), "{stdout}");
+    assert!(stdout.contains("no unit was emitted"), "{stdout}");
     assert!(
         !dir.join(".nika/arm/doctor/history.ndjson").exists(),
         "rien ne s'est passé, rien ne se journalise"
@@ -1027,7 +1027,7 @@ fn two_projects_arming_the_same_beat_keep_their_own_units() {
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains(&format!("réécrit {}", alpha_plist.display())),
+        stdout.contains(&format!("rewrote {}", alpha_plist.display())),
         "alpha's own unit is rewritten: {stdout}"
     );
     assert_eq!(
@@ -1139,7 +1139,7 @@ fn emit_write_reports_legacy_units_and_never_removes_them() {
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains("ancienne unité nika.arm.doctor (sans la clé du projet)"),
+        stdout.contains("old unit nika.arm.doctor (without the project key)"),
         "{stdout}"
     );
     assert!(
@@ -1165,7 +1165,7 @@ fn emit_write_reports_legacy_units_and_never_removes_them() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains(&format!("appartient au projet {}", other.display())),
+        stdout.contains(&format!("belongs to project {}", other.display())),
         "{stdout}"
     );
     assert!(
@@ -1203,7 +1203,7 @@ fn disarm_rewrites_the_keyed_unit_and_says_a_legacy_one() {
         "nothing is removed: {stdout}"
     );
     assert!(
-        stdout.contains(&format!("réécrit {}", keyed.display())),
+        stdout.contains(&format!("rewrote {}", keyed.display())),
         "{stdout}"
     );
     assert!(
@@ -1225,7 +1225,7 @@ fn disarm_rewrites_the_keyed_unit_and_says_a_legacy_one() {
         "another project's unit is never touched"
     );
     assert!(
-        stdout.contains(&format!("demeure — l'unité du projet {}", other.display())),
+        stdout.contains(&format!("stays: the unit of project {}", other.display())),
         "{stdout}"
     );
 }
@@ -1241,7 +1241,7 @@ fn disarm_write_outside_a_project_says_where_to_run_it() {
     let out = arm(&dir, &home, &["arm", "disarm", "doctor", "--write"]);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("aucun projet ici"), "{stdout}");
+    assert!(stdout.contains("no project here"), "{stdout}");
 }
 
 // ── W3 · the OS lints what we emit ─────────────────────────────────
@@ -1488,7 +1488,7 @@ fn emit_write_retires_the_unit_of_a_beat_no_longer_declared() {
     let listed = String::from_utf8_lossy(&dry.stdout);
     assert!(
         listed.contains(&format!(
-            "`--write` retirerait {} (plus de beat `report` armé)",
+            "`--write` would remove {} (no beat `report` is armed any more)",
             unit(&dir, "report")
         )),
         "{listed}"
@@ -1500,12 +1500,12 @@ fn emit_write_retires_the_unit_of_a_beat_no_longer_declared() {
     assert_eq!(out.status.code(), Some(0), "{stdout}");
     assert!(
         stdout.contains(&format!(
-            "retire {} · plus de beat `report` armé dans nika.yaml",
+            "remove {} · no beat `report` is armed in nika.yaml any more",
             unit(&dir, "report")
         )) && stdout.contains(&format!(
             "launchctl bootout gui/$UID/{}",
             unit(&dir, "report")
-        )) && stdout.contains(&format!("supprimé {}", report.display())),
+        )) && stdout.contains(&format!("removed {}", report.display())),
         "{stdout}"
     );
     assert!(!report.exists(), "the orphan's file is gone");
@@ -1563,7 +1563,7 @@ fn the_report_names_a_unit_that_wakes_an_old_schedule() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let fresh = arm(&dir, &home, &["arm"]);
     assert!(
-        !String::from_utf8_lossy(&fresh.stdout).contains("unités périmées"),
+        !String::from_utf8_lossy(&fresh.stdout).contains("stale units"),
         "a unit just written is current"
     );
 
@@ -1575,7 +1575,7 @@ fn the_report_names_a_unit_that_wakes_an_old_schedule() {
         .join(".config/systemd/user")
         .join(format!("{}.timer", unit(&dir, "doctor")));
     assert!(
-        stdout.contains("unités périmées")
+        stdout.contains("stale units")
             && stdout.contains(&timer.display().to_string())
             && stdout.contains("nika arm --emit systemd --write"),
         "{stdout}"
@@ -1585,7 +1585,7 @@ fn the_report_names_a_unit_that_wakes_an_old_schedule() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let current = arm(&dir, &home, &["arm"]);
     assert!(
-        !String::from_utf8_lossy(&current.stdout).contains("unités périmées"),
+        !String::from_utf8_lossy(&current.stdout).contains("stale units"),
         "re-emitted, the unit is current again"
     );
 }

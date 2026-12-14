@@ -390,10 +390,10 @@ fn the_current_generation_proves_its_generation_and_slot_only() {
     assert_eq!(doc["run_now"]["reason"], "already");
     let human = proven.human_lines(3).join("\n");
     assert!(
-        human.contains("✓ PROUVÉ (génération + créneau · ni projet ni hôte) · fired · "),
+        human.contains("✓ PROVEN (generation + slot · neither project nor host) · fired · "),
         "{human}"
     );
-    assert!(human.contains(" · 0 sauts / 1 tir"), "{human}");
+    assert!(human.contains(" · 0 skips / 1 fire"), "{human}");
 }
 
 /// E16-6 · the same slot under another generation (a rebinding since) is
@@ -422,12 +422,12 @@ fn a_record_of_another_generation_is_history_never_current_proof() {
     let current = generation(&registry, "digest-now");
     assert!(
         human.contains(&format!(
-            "· HISTORIQUE (autre génération que la courante {})",
+            "· HISTORY (a generation other than the current {})",
             current.short()
         )),
         "{human}"
     );
-    assert!(!human.contains("PROUVÉ"), "{human}");
+    assert!(!human.contains("PROVEN"), "{human}");
 }
 
 /// E16-1 · a record whose slot another workflow derived, or whose instant
@@ -450,10 +450,10 @@ fn foreign_evidence_is_unattributed_and_refused() {
         assert_eq!(foreign.to_json()["arm_ready"], false, "{tag}");
         let human = foreign.human_lines(3).join("\n");
         assert!(
-            human.contains("✗ NON ATTRIBUÉ (créneau non dérivable de ce beat)"),
+            human.contains("✗ UNATTRIBUTED (a slot this beat cannot derive)"),
             "{tag}: {human}"
         );
-        assert!(!human.contains("PROUVÉ"), "{tag}: {human}");
+        assert!(!human.contains("PROVEN"), "{tag}: {human}");
     }
 }
 
@@ -476,7 +476,7 @@ fn a_legacy_record_is_named_legacy() {
     );
     let human = legacy.human_lines(3).join("\n");
     assert!(
-        human.contains("· HÉRITÉ (aucune génération enregistrée) · fired"),
+        human.contains("· LEGACY (no generation recorded) · fired"),
         "{human}"
     );
 }
@@ -505,7 +505,7 @@ fn refused_evidence_blocks_and_reading_writes_nothing() {
     let doc = refused.to_json();
     assert_eq!(doc["firing_evidence"]["status"], "refused");
     assert_eq!(doc["status"], "UNREADY");
-    assert!(refused.human_lines(3).iter().all(|l| !l.contains("PROUVÉ")));
+    assert!(refused.human_lines(3).iter().all(|l| !l.contains("PROVEN")));
     assert_eq!(
         sidecar_bytes(dir.path()),
         before,
@@ -602,7 +602,7 @@ fn a_cadence_change_leaves_the_earlier_record_unattributed() {
         "{:?}",
         moved.blockers()
     );
-    assert!(!moved.human_lines(3).join("\n").contains("PROUVÉ"));
+    assert!(!moved.human_lines(3).join("\n").contains("PROVEN"));
 }
 
 /// The two later cadence forms are clocks like a cron: an anchored

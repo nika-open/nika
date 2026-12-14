@@ -32,7 +32,7 @@ pub fn run_at(project_root: &Path, now: &Timestamp) -> VerbOutput {
         Err(e) => return VerbOutput::env(format!("arm migrate · cannot inspect sidecars: {e}")),
     };
     if labels.is_empty() {
-        return VerbOutput::ok("arm migrate · rien à migrer".to_owned());
+        return VerbOutput::ok("arm migrate · nothing to migrate".to_owned());
     }
 
     let mut text = String::new();
@@ -43,12 +43,12 @@ pub fn run_at(project_root: &Path, now: &Timestamp) -> VerbOutput {
             Ok(value) => value,
             Err(e) => {
                 refused.push(label.clone());
-                let _ = writeln!(text, "{label} · REFUSÉ — {e}");
+                let _ = writeln!(text, "{label} · REFUSED: {e}");
                 continue;
             }
         };
         if !has_evidence {
-            let _ = writeln!(text, "{label} · aucun journal — ignoré");
+            let _ = writeln!(text, "{label} · no journal: skipped");
             continue;
         }
         match state.heal(&label, now) {
@@ -58,7 +58,7 @@ pub fn run_at(project_root: &Path, now: &Timestamp) -> VerbOutput {
             }
             Err(e) => {
                 refused.push(label.clone());
-                let _ = writeln!(text, "{label} · REFUSÉ — {e}");
+                let _ = writeln!(text, "{label} · REFUSED: {e}");
             }
         }
     }
@@ -67,7 +67,7 @@ pub fn run_at(project_root: &Path, now: &Timestamp) -> VerbOutput {
         text,
         "migrate · {} · {}",
         crate::text::count(migrated, "beat"),
-        crate::text::count(refused.len(), "refusé")
+        crate::text::count(refused.len(), "refusal")
     );
     if !refused.is_empty() {
         let _ = write!(text, ": {}", refused.join(", "));
@@ -92,31 +92,31 @@ fn render_outcome(label: &str, outcome: &HealOutcome) -> String {
         };
         parts.push(format!(
             "{gesture} {} → {}",
-            crate::text::count(rotation.line_count(), "ligne"),
+            crate::text::count(rotation.line_count(), "line"),
             rotation.name()
         ));
     }
     parts.push(format!(
-        "chaîne ok ({})",
+        "chain ok ({})",
         crate::text::count(
             usize::try_from(outcome.line_count()).unwrap_or(usize::MAX),
-            "ligne",
+            "line",
         )
     ));
     if outcome.repaired_lines() > 0 {
         parts.push(format!(
-            "réparé (-{})",
+            "repaired (-{})",
             crate::text::count(
                 usize::try_from(outcome.repaired_lines()).unwrap_or(usize::MAX),
-                "ligne",
+                "line",
             )
         ));
     }
     match (outcome.rebuilt_last(), outcome.rebuilt_watermark()) {
-        (true, true) => parts.push("reconstruit last.json + watermark".to_owned()),
-        (true, false) => parts.push("reconstruit last.json".to_owned()),
-        (false, true) => parts.push("reconstruit watermark".to_owned()),
-        (false, false) => parts.push("aucune projection".to_owned()),
+        (true, true) => parts.push("rebuilt last.json + watermark".to_owned()),
+        (true, false) => parts.push("rebuilt last.json".to_owned()),
+        (false, true) => parts.push("rebuilt watermark".to_owned()),
+        (false, false) => parts.push("no projection".to_owned()),
     }
     format!("{label} · {}", parts.join(" · "))
 }
@@ -192,13 +192,13 @@ mod tests {
         assert_eq!(out.code, exit::OK, "{}", out.text);
         assert!(
             out.text.contains(
-                "doctor · rotated 2 lignes → history-w2.ndjson · chaîne ok (1 ligne) · reconstruit last.json + watermark"
+                "doctor · rotated 2 lines → history-w2.ndjson · chain ok (1 line) · rebuilt last.json + watermark"
             ),
             "every gesture named: {}",
             out.text
         );
         assert!(
-            out.text.contains("migrate · 1 beat · 0 refusés"),
+            out.text.contains("migrate · 1 beat · 0 refusals"),
             "the summary: {}",
             out.text
         );
@@ -271,12 +271,12 @@ mod tests {
         assert_eq!(out.code, exit::OK, "{}", out.text);
         assert!(
             out.text
-                .contains("nightly · chaîne ok (2 lignes) · reconstruit last.json + watermark"),
+                .contains("nightly · chain ok (2 lines) · rebuilt last.json + watermark"),
             "no rotation gesture on a versioned chain: {}",
             out.text
         );
         assert!(
-            out.text.contains("logs · aucun journal — ignoré"),
+            out.text.contains("logs · no journal: skipped"),
             "the non-sidecar is named too: {}",
             out.text
         );
@@ -306,7 +306,7 @@ mod tests {
         assert!(
             second
                 .text
-                .contains("doctor · chaîne ok (1 ligne) · reconstruit last.json + watermark"),
+                .contains("doctor · chain ok (1 line) · rebuilt last.json + watermark"),
             "the second run reports verification without rotation: {}",
             second.text
         );
@@ -334,7 +334,7 @@ mod tests {
 
         let out = run_at(dir.path(), &ts("2026-08-19T12:00:00Z"));
         assert_eq!(out.code, exit::WORKFLOW, "{}", out.text);
-        assert!(out.text.contains("doctor · REFUSÉ"), "{}", out.text);
+        assert!(out.text.contains("doctor · REFUSED"), "{}", out.text);
         assert!(!sidecar.join("history.ndjson").exists());
     }
 
@@ -416,9 +416,9 @@ mod tests {
         let _restore = ModeGuard(broken.clone());
         let out = run_at(dir.path(), &ts("2026-08-19T12:00:00Z"));
         assert_eq!(out.code, 1, "a refusal exits 1: {}", out.text);
-        assert!(out.text.contains("broken · REFUSÉ"), "named: {}", out.text);
+        assert!(out.text.contains("broken · REFUSED"), "named: {}", out.text);
         assert!(
-            out.text.contains("1 refusé: broken"),
+            out.text.contains("1 refusal: broken"),
             "the summary names it: {}",
             out.text
         );
@@ -438,6 +438,6 @@ mod tests {
         let dir = project("empty");
         let out = run_at(dir.path(), &ts("2026-08-19T12:00:00Z"));
         assert_eq!(out.code, exit::OK, "{}", out.text);
-        assert!(out.text.contains("rien à migrer"), "{}", out.text);
+        assert!(out.text.contains("nothing to migrate"), "{}", out.text);
     }
 }

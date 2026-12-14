@@ -256,9 +256,7 @@ fn inspecting_history_neither_repairs_caches_nor_hides_corruption() {
         assert!(!last.exists(), "inspection must not rebuild a projection");
         assert_eq!(std::fs::read(&ledger).expect("unchanged history"), original);
         if args[1] == "--plain" {
-            assert!(
-                String::from_utf8_lossy(&out.stdout).contains("✓ PROUVÉ (génération + créneau")
-            );
+            assert!(String::from_utf8_lossy(&out.stdout).contains("✓ PROVEN (generation + slot"));
         }
     }
     let mut corrupt = original.clone();
@@ -379,9 +377,9 @@ fn a_copied_sidecar_is_unattributed_and_both_views_exit_three() {
     let before = tree(&dir.path().join(".nika/arm"));
     let (code, text) = plain(dir.path());
     assert_eq!(code, Some(3), "{text}");
-    assert!(text.contains("✓ PROUVÉ (génération + créneau"), "{text}");
+    assert!(text.contains("✓ PROVEN (generation + slot"), "{text}");
     assert!(
-        text.contains("✗ NON ATTRIBUÉ (créneau non dérivable de ce beat)"),
+        text.contains("✗ UNATTRIBUTED (a slot this beat cannot derive)"),
         "{text}"
     );
     assert!(
@@ -434,10 +432,10 @@ fn a_rebinding_turns_the_proof_into_history() {
     );
     let (_, text) = plain(dir.path());
     assert!(
-        text.contains("· HISTORIQUE (autre génération que la courante"),
+        text.contains("· HISTORY (a generation other than the current"),
         "{text}"
     );
-    assert!(!text.contains("PROUVÉ"), "{text}");
+    assert!(!text.contains("PROVEN"), "{text}");
 }
 
 /// E16-4 · an undeclared binding is named alone, with its reason; the

@@ -280,23 +280,23 @@ fn the_v0_unsupported_policies_refuse_with_teaching() {
     for (extra, line) in [
         (
             "    manqué: sauter\n    chevauchement: remplacer\n",
-            "arm fire workflows/doctor.nika · chevauchement: remplacer — ce tireur ne tient pas cette politique · aujourd'hui: sauter (le défaut) ou file",
+            "arm fire workflows/doctor.nika · chevauchement: remplacer — this firer does not keep this policy · today: sauter (the default) or file",
         ),
         (
             "    manqué: sauter\n    chevauchement: sauter\n    après_saut: à-complétion\n",
-            "arm fire workflows/doctor.nika · après_saut: à-complétion — ce tireur ne tient pas cette politique · aujourd'hui: prochain-créneau (le défaut)",
+            "arm fire workflows/doctor.nika · après_saut: à-complétion — this firer does not keep this policy · today: prochain-créneau (the default)",
         ),
         (
             "    manqué: sauter\n    décalage: hash\n",
-            "arm fire workflows/doctor.nika · décalage: — ce tireur ne tient pas cette politique · aujourd'hui le créneau tire à l'instant dit",
+            "arm fire workflows/doctor.nika · décalage: — this firer does not keep this policy · today the slot fires at the stated time",
         ),
         (
             "    manqué: rattraper\n",
-            "arm fire workflows/doctor.nika · manqué: rattraper — ce tireur ne tient pas cette politique, `nika serve` la tient · aujourd'hui: rattraper-une-fois ou sauter",
+            "arm fire workflows/doctor.nika · manqué: rattraper — this firer does not keep this policy, `nika serve` does · today: rattraper-une-fois or sauter",
         ),
         (
             "    manqué: { rattraper: 3 }\n",
-            "arm fire workflows/doctor.nika · manqué: { rattraper: N } — ce tireur ne tient pas cette politique, `nika serve` la tient · aujourd'hui: rattraper-une-fois ou sauter",
+            "arm fire workflows/doctor.nika · manqué: { rattraper: N } — this firer does not keep this policy, `nika serve` does · today: rattraper-une-fois or sauter",
         ),
     ] {
         let registry = registry_with(extra);
@@ -329,13 +329,13 @@ fn the_bounded_catch_up_is_refused_by_name() {
             crate::tick::v0_unsupported(beat),
             Some((
                 "manqué: { rattraper: N }",
-                "ce tireur ne tient pas cette politique, `nika serve` la tient"
+                "this firer does not keep this policy, `nika serve` does"
             ))
         );
         match tick_decision(&registry, 0, "doctor", &at("2026-08-19T03:02:00Z"), None) {
             TickDecision::Refuse { line } => assert!(
                 line.contains(
-                    "manqué: { rattraper: N } — ce tireur ne tient pas cette politique, `nika serve` la tient"
+                    "manqué: { rattraper: N } — this firer does not keep this policy, `nika serve` does"
                 ),
                 "{line}"
             ),
@@ -381,13 +381,13 @@ fn emit_and_tick_share_the_same_v0_policy_set() {
     assert_eq!(what, "chevauchement: remplacer");
     // The present limit, never a promised release (0.123.0 said « arrive
     // avec serve v0.2 », a version that does not keep these policies).
-    assert_eq!(arrives, "ce tireur ne tient pas cette politique");
+    assert_eq!(arrives, "this firer does not keep this policy");
     assert!(!arrives.contains("v0."), "{arrives}");
     match tick_decision(&registry, 0, "doctor", &at("2026-08-19T03:02:00Z"), None) {
         TickDecision::Refuse { line } => {
             assert_eq!(
                 line,
-                "arm fire workflows/doctor.nika · chevauchement: remplacer — ce tireur ne tient pas cette politique · aujourd'hui: sauter (le défaut) ou file"
+                "arm fire workflows/doctor.nika · chevauchement: remplacer — this firer does not keep this policy · today: sauter (the default) or file"
             );
             assert!(line.contains(what), "{line}");
             assert!(line.contains(arrives), "{line}");

@@ -970,7 +970,7 @@ fn fire_refuses_the_v0_unsupported_policies_with_teaching() {
     let line = assert_one_line(&out);
     assert!(line.contains("chevauchement: remplacer"), "{line}");
     assert!(
-        line.contains("ce tireur ne tient pas cette politique"),
+        line.contains("this firer does not keep this policy"),
         "states the present limit: {line}"
     );
     assert!(!line.contains("v0.2"), "promises no release: {line}");
@@ -1000,7 +1000,7 @@ fn a_paused_run_is_parked_never_answered() {
         line.contains("trace .nika/traces/"),
         "the trace is cited: {line}"
     );
-    assert!(line.contains("garé"), "parked, never resumed: {line}");
+    assert!(line.contains("parked"), "parked, never resumed: {line}");
     // Law 4 (N2): the park is recorded with its trace — and nothing
     // answered the gate (the run went ONCE, exit 4).
     let last = last_json(&dir, "doctor").expect("last.json");
@@ -1086,7 +1086,7 @@ fn a_wake_from_a_stale_unit_is_refused_loudly() {
     let said =
         String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
     assert!(
-        said.contains("unité périmée") && said.contains(&stale) && said.contains("nika arm --emit"),
+        said.contains("stale unit") && said.contains(&stale) && said.contains("nika arm --emit"),
         "{said}"
     );
     assert!(last_json(&dir, "doctor").is_none(), "nothing fired");

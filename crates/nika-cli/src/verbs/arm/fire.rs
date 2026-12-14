@@ -183,7 +183,7 @@ fn stale_unit(label: &str, cadence: &str, rev: &str) -> Option<VerbOutput> {
         return None;
     }
     Some(VerbOutput::file(format!(
-        "arm fire {label} · unité périmée — elle a été écrite pour un autre horaire (révision {rev}) et réveille ce beat quand nika.yaml ne le dit plus ({cadence}) · rien n'est tiré · remède: `nika arm --emit launchd --write` (ou systemd), puis recharge l'unité"
+        "arm fire {label} · stale unit: it was written for another schedule (revision {rev}) and wakes this beat when nika.yaml no longer says so ({cadence}) · nothing fired · fix: `nika arm --emit launchd --write` (or systemd), then reload the unit"
     )))
 }
 

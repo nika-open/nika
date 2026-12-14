@@ -464,10 +464,10 @@ pub struct RedirectHop {
     /// From sending the request to receiving the answer's head; `None` when the transport did
     /// not time it.
     pub elapsed: Option<Duration>,
-    /// Its response headers in the order received (#2331): names lowercase, a repeated header
-    /// kept as separate entries, a credential's value (`set-cookie`, the kernel's credential
-    /// list) redacted, at most [`MAX_HOP_HEADERS`] entries and [`MAX_HOP_HEADER_BYTES`] bytes.
-    /// Empty when the transport did not record them.
+    /// Its response headers in the order the transport hands them over (#2331): names lowercase,
+    /// a repeated header kept as separate entries (its values together), a credential's value
+    /// (`set-cookie`, the kernel's credential list) redacted, at most [`MAX_HOP_HEADERS`] entries
+    /// and [`MAX_HOP_HEADER_BYTES`] bytes. Empty when the transport did not record them.
     pub headers: Vec<(String, String)>,
     /// How many headers the bound left out.
     pub headers_left_out: usize,
@@ -527,7 +527,8 @@ impl RedirectHop {
         self
     }
 
-    /// The headers as a workflow reads them: `[{name, value}, …]` in the order received.
+    /// The headers as a workflow reads them: `[{name, value}, …]` in the order the transport
+    /// hands them over (a repeated header's values together, where its name first appears).
     #[must_use]
     pub fn headers_value(&self) -> serde_json::Value {
         serde_json::Value::Array(

@@ -161,10 +161,9 @@ impl Policy {
     }
 }
 
-/// The RFC 8288 links an answer's `Link` headers announce, resolved against its URL.
-/// The links an answer's `Link` headers announce. A relative reference is resolved against the
-/// answer's URL as the final route shows it (no userinfo, query or fragment), so a credential the
-/// requested URL carried never reaches a resolved `href` or `anchor`.
+/// The RFC 8288 links an answer's `Link` headers announce. A relative reference is resolved
+/// against the answer's URL as the final route shows it (no userinfo, query or fragment), so a
+/// credential the requested URL carried never reaches a resolved `href` or `anchor`.
 fn links_value(hop: &RedirectHop) -> Value {
     let base = observation_url(&hop.url).unwrap_or_default();
     Value::Array(

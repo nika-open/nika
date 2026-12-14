@@ -72,13 +72,20 @@ pub fn natives() -> impl Iterator<Item = Fun<Guarded>> {
 }
 
 /// jaq's natives as `admits` installs them, with `fromjson`, when `admits` admits it, held to
-/// [`MAX_JSON_DEPTH`].
+/// [`MAX_JSON_DEPTH`], and the three regex natives on the `regex` crate with Unicode on (#2338)
+/// in place of jaq-std's ASCII ones.
 fn natives_under(admits: fn(&str) -> bool) -> impl Iterator<Item = Fun<Guarded>> {
+    let replaced = super::unicode_regex::NAMES;
     jaq_core::funs()
         .chain(jaq_std::funs())
         .chain(jaq_json::funs())
-        .filter(move |f| admits(f.0) && f.0 != "fromjson")
+        .filter(move |f| admits(f.0) && f.0 != "fromjson" && !replaced.contains(&f.0))
         .chain(admits("fromjson").then(fromjson))
+        .chain(
+            super::unicode_regex::natives()
+                .into_iter()
+                .filter(move |f| admits(f.0)),
+        )
 }
 
 /// What `fromjson` says of a text nested deeper than [`MAX_JSON_DEPTH`] levels.

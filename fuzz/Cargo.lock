@@ -2513,6 +2513,7 @@ dependencies = [
  "nika-error",
  "nika-tmpl",
  "nika-types",
+ "regex",
  "serde",
  "serde_json",
  "stacker",

@@ -97,6 +97,11 @@ fn run_with_seat_tail(
     if let Some(text) = nika_error::codes::run_refusal_help(wire) {
         return VerbOutput::ok(text);
     }
+    // The `cadence.*` slugs `nika arm` and `nika check nika.yaml` refuse a
+    // project file's beats with (#2292), from the same registry crate.
+    if let Some(text) = nika_error::codes::cadence_refusal_help(wire) {
+        return VerbOutput::ok(text);
+    }
     let normalized = if wire.starts_with("NIKA-") {
         wire.to_owned()
     } else {
@@ -873,6 +878,25 @@ mod tests {
         ] {
             assert!(out.text.contains(callable), "{}", out.text);
         }
+    }
+
+    /// #2292 · the slug a refused `arm:` beat prints is a code explain knows.
+    #[test]
+    fn a_cadence_slug_has_a_page_that_says_what_to_add() {
+        let out = run("cadence.suspension-sans-echeance");
+        assert_eq!(out.code, exit::OK, "{}", out.text);
+        assert!(
+            out.text
+                .starts_with("cadence.suspension-sans-echeance · arm · "),
+            "{}",
+            out.text
+        );
+        assert!(
+            out.text.contains("fix: add `jusqu_au: <YYYY-MM-DD>`"),
+            "{}",
+            out.text
+        );
+        assert_ne!(run("cadence.not-a-law").code, exit::OK);
     }
 
     #[test]

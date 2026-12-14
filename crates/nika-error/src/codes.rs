@@ -170,7 +170,9 @@ impl Severity {
 
 mod registry;
 pub use registry::*;
+mod cadence_refusals;
 mod run_refusals;
+pub use cadence_refusals::cadence_refusal_help;
 pub use run_refusals::run_refusal_help;
 
 /// Returns an actionable help message for a given code.

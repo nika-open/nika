@@ -438,6 +438,13 @@ fn every_refusal_class_carries_its_own_distinct_slug() {
         slugs.iter().all(|s| s.starts_with("cadence.")),
         "chaque slug porte le plan de la grammaire, jamais une plage NIKA-*"
     );
+    // #2292 · a refusal prints its slug, so `nika explain <slug>` must teach
+    // every one of them: a code the explainer does not know is a dead end.
+    for slug in &slugs {
+        let page = nika_error::codes::cadence_refusal_help(slug)
+            .unwrap_or_else(|| panic!("`nika explain {slug}` has no page"));
+        assert!(page.starts_with(slug), "{page}");
+    }
     let n = slugs.len();
     slugs.sort_unstable();
     slugs.dedup();
@@ -821,6 +828,41 @@ arm:
     assert_eq!(faults.len(), 2);
 }
 
+/// #2292 · the two suspension refusals speak the language of every other
+/// refusal of `nika arm` and `nika check nika.yaml`, and say what to add.
+#[test]
+fn a_suspension_refusal_says_in_english_which_key_to_add() {
+    let reg = parse_registry(
+        "
+nika: proj
+arm:
+  - workflow: workflows/a.nika
+    cadence: on-webhook
+    plafond: 0.35
+    manqué: sauter
+    actif: false
+",
+    )
+    .expect("parses");
+    let said: Vec<(String, String)> = validate(&reg)
+        .map(|f| (f.detail().to_owned(), f.remedy().to_owned()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (
+                "actif: false without raison: · a suspended beat says why".to_owned(),
+                "raison: \"…\" (why this beat is suspended)".to_owned(),
+            ),
+            (
+                "actif: false without jusqu_au: · a suspension with no end date is a beat forgotten"
+                    .to_owned(),
+                "jusqu_au: 2026-09-01 (the date this beat wakes up or is removed)".to_owned(),
+            ),
+        ]
+    );
+}
+
 #[test]
 fn a_suspension_tells_its_reason_and_its_expiry() {
     let faults = kinds(
@@ -1110,7 +1152,7 @@ fn a_zone_without_fields_says_the_fields_are_missing() {
     let err = Cadence::parse("TZ=Europe/Paris").expect_err("le fuseau seul");
     assert_eq!(err.kind(), CadenceErrorKind::FieldCount);
     assert!(
-        err.detail().contains("les 5 champs qui manquent"),
+        err.detail().contains("the 5 cron fields are missing"),
         "le diagnostic ne confond pas fuseau absent et champs absents"
     );
 }

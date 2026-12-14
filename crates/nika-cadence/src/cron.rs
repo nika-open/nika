@@ -235,10 +235,10 @@ const DOW_NAMES: [(&str, u8); 7] = [
 /// the byte span of the faulty token.
 pub(crate) fn parse_cron_fields(tokens: &[&str; 5]) -> Result<CronSpec, CadenceError> {
     let minutes = parse_field(tokens[0], &[], "minute")?;
-    let hours = parse_field(tokens[1], &[], "heure")?;
+    let hours = parse_field(tokens[1], &[], "hour")?;
     let (dom, dom_last) = parse_dom(tokens[2])?;
-    let months = parse_field(tokens[3], &MONTH_NAMES, "mois")?;
-    let dow7: Field<0, 7> = parse_field(tokens[4], &DOW_NAMES, "jour-de-semaine")?;
+    let months = parse_field(tokens[3], &MONTH_NAMES, "month")?;
+    let dow7: Field<0, 7> = parse_field(tokens[4], &DOW_NAMES, "day-of-week")?;
     // 7 is dimanche — folded into 0, the NAMED origin.
     let mut dow = Field::empty();
     for v in dow7.iter() {
@@ -247,8 +247,8 @@ pub(crate) fn parse_cron_fields(tokens: &[&str; 5]) -> Result<CronSpec, CadenceE
     if !dom.is_full() && !dow.is_full() {
         return Err(CadenceError::file(
             CadenceErrorKind::DomDowOr,
-            "jour-du-mois ET jour-de-semaine restreints ensemble — le OR de Vixie entre les deux est le piège classique du tir raté",
-            "garde un seul côté · `* * * * 1` (chaque lundi) ou `* * 1 * *` (chaque 1er), jamais les deux",
+            "day-of-month AND day-of-week both restricted: cron fires when EITHER matches (the Vixie OR), the classic firing nobody meant",
+            "restrict one side only: `* * * * 1` (every Monday) or `* * 1 * *` (every 1st), never both",
         ));
     }
     // A (dom, months) pair no calendar can satisfy parses as five well-formed
@@ -268,8 +268,8 @@ pub(crate) fn parse_cron_fields(tokens: &[&str; 5]) -> Result<CronSpec, CadenceE
     {
         return Err(CadenceError::file(
             CadenceErrorKind::DateImpossible,
-            "aucun jour demandé n'existe dans les mois demandés · le beat parserait bien et ne tirerait JAMAIS",
-            "vérifie la paire jour/mois · avril juin septembre novembre s'arrêtent à 30, février à 29",
+            "no day asked for exists in the months asked for: the beat would parse and never fire",
+            "check the day and month pair: April, June, September and November end on the 30th, February on the 29th",
         ));
     }
 
@@ -302,9 +302,9 @@ fn parse_dom(text: &str) -> Result<(Field<1, 31>, bool), CadenceError> {
             ),
             "Write `L` alone for the last day of each month, for example `TZ=Europe/Paris 0 9 L * *`; `1,L`, `L-2`, `LW` and `L/2` are not this grammar",
         )
-        .on_field("jour-du-mois"));
+        .on_field("day-of-month"));
     }
-    Ok((parse_field(text, &[], "jour-du-mois")?, false))
+    Ok((parse_field(text, &[], "day-of-month")?, false))
 }
 
 /// The longest day a month can have, ever.
@@ -343,8 +343,8 @@ fn parse_field<const LO: u8, const HI: u8>(
                 let step: u8 = stride.parse().ok().filter(|n| *n >= 1).ok_or_else(|| {
                     CadenceError::file(
                         CadenceErrorKind::FieldSyntax,
-                        format!("champ {label} `{part}` · un pas vaut au moins 1"),
-                        format!("`{label}` · ex. `*/15`"),
+                        format!("field {label} `{part}` · a step is at least 1"),
+                        format!("`{label}`, for example `*/15`"),
                     )
                     .on_field(label)
                 })?;
@@ -361,8 +361,8 @@ fn parse_field<const LO: u8, const HI: u8>(
             if from > to {
                 return Err(CadenceError::file(
                     CadenceErrorKind::FieldRange,
-                    format!("champ {label} `{part}` · borne basse au-dessus de la haute"),
-                    format!("`{label}` entre {LO} et {HI}"),
+                    format!("field {label} `{part}` · the low bound is above the high one"),
+                    format!("`{label}` between {LO} and {HI}"),
                 )
                 .on_field(label));
             }
@@ -419,8 +419,8 @@ fn field_value<const LO: u8, const HI: u8>(
         .ok_or_else(|| {
             CadenceError::file(
                 CadenceErrorKind::FieldRange,
-                format!("champ {label} `{text}` · hors bornes ou illisible"),
-                format!("`{label}` entre {LO} et {HI}"),
+                format!("field {label} `{text}` · out of range or unreadable"),
+                format!("`{label}` between {LO} and {HI}"),
             )
             .on_field(label)
         })

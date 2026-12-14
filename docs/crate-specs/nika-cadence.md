@@ -13,7 +13,7 @@
 | Edition | 2024 (workspace-inherited at admission) |
 | Publish | `false` — foundation crate, never on crates.io |
 | Dependencies | `serde` · `serde_json` (W7 ledger wire fold) · `serde_yaml_bw` (the panic-free YAML plane) · `thiserror` · `jiff` · `jiff-tzdb` (the embedded IANA tzdb) · `sha2` (W7 domain-separated `SlotId` + `ArmGeneration`) — dev: `proptest` |
-| NIKA codes | **none owed** — `CadenceErrorKind::spec_code()` emits the grammar's OWN slugs (`cadence.*`), never a `NIKA-*` registry code; every refusal is rendered as a taught fix at the L4 verb boundary (`exit 2`, the FILE plane). The `check-error-one-voice.sh` allowlist row is ALREADY in place (class `spec-plane`, the `CelErrorKind` precedent — corrected 2026-08-13 at Gate 11; this row said `wrapped-intermediate`/`ExprError`, which the real TSV and the canonical audit table both contradict). |
+| NIKA codes | **none owed** — `CadenceErrorKind::spec_code()` emits the grammar's OWN slugs (`cadence.*`), never a `NIKA-*` registry code; every refusal is rendered as a taught fix at the L4 verb boundary (`exit 2`, the FILE plane). Every refusal reads in English (the beat keys stay as the grammar spells them), and `nika explain <slug>` teaches each slug from `nika_error::codes::cadence_refusal_help`, a table the crate's tests hold to every `CadenceErrorKind` (#2292). The `check-error-one-voice.sh` allowlist row is ALREADY in place (class `spec-plane`, the `CelErrorKind` precedent — corrected 2026-08-13 at Gate 11; this row said `wrapped-intermediate`/`ExprError`, which the real TSV and the canonical audit table both contradict). |
 
 ---
 

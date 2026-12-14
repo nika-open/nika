@@ -25,8 +25,8 @@ pub fn parse_registry(text: &str) -> Result<ArmRegistry, CadenceError> {
     serde_yaml_bw::from_str(text).map_err(|e| {
         CadenceError::file(
             CadenceErrorKind::Grammar,
-            format!("le registre ne se lit pas · {e}"),
-            "la grammaire est fermée · clés connues : nika · ceiling · arm (workflow · cadence · où · plafond · manqué · chevauchement · après_saut · actif · raison · jusqu_au · tolérance · décalage · par · inputs)",
+            format!("the project file does not parse · {e}"),
+            "the grammar is closed; the known keys are nika · ceiling · arm (workflow · cadence · où · plafond · manqué · chevauchement · après_saut · actif · raison · jusqu_au · tolérance · décalage · par · inputs)",
         )
     })
 }
@@ -38,17 +38,20 @@ pub fn validate(registry: &ArmRegistry) -> impl Iterator<Item = CadenceError> {
     if ArmRegistry::is_retired_tag(&registry.nika) {
         faults.push(CadenceError::file(
             CadenceErrorKind::Identity,
-            format!("nika: {} · c est l ancien tag de schéma, pas un nom de projet", registry.nika),
-            "le tag est devenu le NOM du projet (`nika: mon-projet`) — la version vit désormais dans la ligne `$schema`",
+            format!(
+                "nika: {} · this is the retired schema tag, not a project name",
+                registry.nika
+            ),
+            "name the project (`nika: my-project`); the version lives in the `$schema` line",
         ));
     } else if !ArmRegistry::is_kebab_id(&registry.nika) {
         faults.push(CadenceError::file(
             CadenceErrorKind::Identity,
             format!(
-                "nika: {} · un nom de projet est en kebab-case (`^[a-z][a-z0-9-]*$`)",
+                "nika: {} · a project name is kebab-case (`^[a-z][a-z0-9-]*$`)",
                 registry.nika
             ),
-            "nomme le projet (`nika: mon-projet`) — la même grammaire que le `nika:` d un workflow",
+            "name the project (`nika: my-project`), the same grammar as a workflow's `nika:`",
         ));
     }
     if let Some(ceiling) = registry.ceiling
@@ -56,8 +59,8 @@ pub fn validate(registry: &ArmRegistry) -> impl Iterator<Item = CadenceError> {
     {
         faults.push(CadenceError::file(
             CadenceErrorKind::CeilingNonPositive,
-            format!("ceiling: {ceiling} · un plafond se borne au réel positif"),
-            "ceiling: 0.50 — le défaut de tout run de ce projet",
+            format!("ceiling: {ceiling} · a ceiling is a positive number"),
+            "ceiling: 0.50 (the default ceiling of every run of this project)",
         ));
     }
     // `traces:` and `registry:` are NOT judged here — they are the project
@@ -71,8 +74,8 @@ pub fn validate(registry: &ArmRegistry) -> impl Iterator<Item = CadenceError> {
             faults.push(CadenceError::beat(
                 &beat.workflow,
                 CadenceErrorKind::DuplicateWorkflow,
-                "workflow armé deux fois — quelle politique gouverne serait une devinette",
-                "garde une seule ligne par workflow",
+                "workflow armed twice: which entry governs it would be a guess",
+                "keep one entry per workflow",
             ));
         }
         seen.push(&beat.workflow);
@@ -91,8 +94,8 @@ fn validate_beat(beat: &Beat, faults: &mut Vec<CadenceError>) {
         faults.push(CadenceError::beat(
             w,
             CadenceErrorKind::WorkflowPath,
-            "workflow: · un chemin `*.nika` relatif au registre (ni absolu, ni `..`, un vrai basename)",
-            "workflow: audits/site-audit.nika — le chemin part du dossier du registre",
+            "workflow: · a `*.nika` path relative to the project file (not absolute, no `..`, a real file name)",
+            "workflow: audits/site-audit.nika (the path starts at the folder of the project file)",
         ));
     }
     if let Err(fault) = Cadence::parse(&beat.cadence) {
@@ -102,13 +105,13 @@ fn validate_beat(beat: &Beat, faults: &mut Vec<CadenceError>) {
         None => faults.push(CadenceError::beat(
             w,
             CadenceErrorKind::PlafondMissing,
-            "plafond: absent — OBLIGATOIRE, sans défaut · choisir pour toi, c est choisir qui paie",
-            "plafond: 0.35 — le plafond PAR TICK · il refuse AVANT de dépenser",
+            "plafond: missing · it is required and has no default: choosing it for you would choose who pays",
+            "plafond: 0.35 (the ceiling of each firing: a firing over it is refused before it spends)",
         )),
         Some(p) if !(p > 0.0 && p.is_finite()) => faults.push(CadenceError::beat(
             w,
             CadenceErrorKind::PlafondNonPositive,
-            format!("plafond: {p} · un plafond se borne au réel positif"),
+            format!("plafond: {p} · a ceiling is a positive number"),
             "plafond: 0.35",
         )),
         Some(_) => {}
@@ -117,8 +120,8 @@ fn validate_beat(beat: &Beat, faults: &mut Vec<CadenceError>) {
         faults.push(CadenceError::beat(
             w,
             CadenceErrorKind::ManqueMissing,
-            "manqué: absent — OBLIGATOIRE, sans défaut · un défaut `rattraper` dépense ce que personne n a demandé, un défaut `sauter` perd un livrable en silence",
-            "manqué: rattraper · rattraper-une-fois · sauter — l opérateur dit ce que « raté » veut dire",
+            "manqué: missing · it is required and has no default: a `rattraper` default would spend what nobody asked for, a `sauter` default would lose a result without a word",
+            "manqué: rattraper · rattraper-une-fois · sauter (you say what a missed firing means)",
         ));
     }
     validate_beat_guards(beat, faults);
@@ -158,8 +161,8 @@ fn validate_beat_guards(beat: &Beat, faults: &mut Vec<CadenceError>) {
         faults.push(CadenceError::beat(
             w,
             CadenceErrorKind::ApresSautMisplaced,
-            "après_saut: n a de sens que sous `chevauchement: sauter`",
-            "retire-le, ou remets `chevauchement: sauter`",
+            "après_saut: only applies under `chevauchement: sauter`",
+            "remove it, or set `chevauchement: sauter`",
         ));
     }
     if beat.actif == Some(false) {
@@ -167,16 +170,16 @@ fn validate_beat_guards(beat: &Beat, faults: &mut Vec<CadenceError>) {
             faults.push(CadenceError::beat(
                 w,
                 CadenceErrorKind::SuspensionSansRaison,
-                "actif: false sans raison: — une suspension se raconte (flux suspend --reason, réclamé depuis 2023)",
-                "raison: \"…\" — pourquoi ce beat dort",
+                "actif: false without raison: · a suspended beat says why",
+                "raison: \"…\" (why this beat is suspended)",
             ));
         }
         if beat.jusqu_au.is_none() {
             faults.push(CadenceError::beat(
                 w,
                 CadenceErrorKind::SuspensionSansEcheance,
-                "actif: false sans jusqu_au: — une suspension sans échéance est un oubli",
-                "jusqu_au: 2026-09-01 — la date où ce beat se réveille ou se supprime",
+                "actif: false without jusqu_au: · a suspension with no end date is a beat forgotten",
+                "jusqu_au: 2026-09-01 (the date this beat wakes up or is removed)",
             ));
         }
     }
@@ -186,7 +189,7 @@ fn validate_beat_guards(beat: &Beat, faults: &mut Vec<CadenceError>) {
         faults.push(CadenceError::beat(
             w,
             CadenceErrorKind::EcheanceSyntaxe,
-            format!("jusqu_au: `{date}` · une date ISO, rien d autre"),
+            format!("jusqu_au: `{date}` · an ISO date (YYYY-MM-DD), nothing else"),
             "jusqu_au: 2026-09-01",
         ));
     }
@@ -196,8 +199,8 @@ fn validate_beat_guards(beat: &Beat, faults: &mut Vec<CadenceError>) {
         faults.push(CadenceError::beat(
             w,
             CadenceErrorKind::ToleranceSyntaxe,
-            format!("tolérance: `{tol}` · la forme (m,k)-firm est `m/k` avec m ≤ k"),
-            "tolérance: 3/4 — au-delà, ce n est plus un saut, c est une panne",
+            format!("tolérance: `{tol}` · the (m,k)-firm form is `m/k` with m ≤ k"),
+            "tolérance: 3/4 (beyond it, the skips are an outage)",
         ));
     }
     if let Some(dec) = &beat.decalage
@@ -206,24 +209,24 @@ fn validate_beat_guards(beat: &Beat, faults: &mut Vec<CadenceError>) {
         faults.push(CadenceError::beat(
             w,
             CadenceErrorKind::DecalageInconnu,
-            format!("décalage: `{dec}` · seul `hash` existe — déterministe, dérivé du chemin"),
-            "décalage: hash — immunisé au portable qui dort (RandomizedOffsetSec, v258)",
+            format!("décalage: `{dec}` · only `hash` exists (deterministic, derived from the path)"),
+            "décalage: hash (a laptop that sleeps does not move it, like systemd's RandomizedOffsetSec)",
         ));
     }
     if beat.signature.is_some() {
         faults.push(CadenceError::beat(
             w,
             CadenceErrorKind::DeferredKey,
-            "signature: · la vérification est à ② (serve) — le round 1 ne revendique pas ce qu il ne peut pas prouver",
-            "retire-la pour l instant · armer signera quand serve vérifiera",
+            "signature: · a beat signature is not verified yet, so it is refused rather than claimed",
+            "remove it for now",
         ));
     }
     if beat.budget.is_some() {
         faults.push(CadenceError::beat(
             w,
             CadenceErrorKind::DeferredKey,
-            "budget: · le quota par fenêtre attend un manque mesuré",
-            "retire-le · plafond: (par tick) est le seul garde-fou du round 1",
+            "budget: · a quota per time window does not exist yet",
+            "remove it; plafond: (per firing) is the ceiling that exists",
         ));
     }
 }
@@ -291,9 +294,9 @@ impl Cadence {
             return Err(CadenceError::file(
                 CadenceErrorKind::PhraseSyntax,
                 format!(
-                    "cadence `{text}` · la forme lisible est `<jour-fr> <H>h<MM>` (jour en minuscules · minute à 2 chiffres)"
+                    "cadence `{text}` · the readable form is `<French weekday> <H>h<MM>` (the weekday in lowercase, the minutes in 2 digits)"
                 ),
-                "ex. `TZ=Europe/Paris lundi 9h07` — sinon, c est du cron",
+                "for example `TZ=Europe/Paris lundi 9h07`; any other form is read as cron",
             )
             .with_span(faulty.unwrap_or((base, lead + text.len()))));
         }
@@ -307,10 +310,10 @@ impl Cadence {
                 return Err(CadenceError::file(
                     CadenceErrorKind::FieldCount,
                     format!(
-                        "cadence `{text}` · {} champs au lieu de 5 — le compte est le TYPE, la cicatrice n°6 est le compilateur",
+                        "cadence `{text}` · {} fields instead of 5",
                         tokens.len()
                     ),
-                    "cron = minute heure jour-du-mois mois jour-de-semaine · ex. `TZ=Europe/Paris 0 9 * * 1`",
+                    "cron = minute hour day-of-month month day-of-week, for example `TZ=Europe/Paris 0 9 * * 1`",
                 )
                 .with_span((base, lead + text.len())));
             }
@@ -360,7 +363,7 @@ fn token_spans(rest: &str, base: usize) -> Vec<(usize, usize)> {
 /// rides the error from its birth in `parse_field`). A `dom`+`dow`
 /// refusal paints the pair.
 fn attach_field_span(err: CadenceError, spans: &[(usize, usize)]) -> CadenceError {
-    const FIELDS: [&str; 5] = ["minute", "heure", "jour-du-mois", "mois", "jour-de-semaine"];
+    const FIELDS: [&str; 5] = ["minute", "hour", "day-of-month", "month", "day-of-week"];
     if err.kind() == CadenceErrorKind::DomDowOr && spans.len() == 5 {
         return err.with_span((spans[2].0, spans[4].1));
     }
@@ -386,8 +389,8 @@ fn split_tz(text: &str, lead: usize) -> Result<(String, &str), CadenceError> {
             if bundled_tz(name).is_none() {
                 return Err(CadenceError::file(
                     CadenceErrorKind::TzUnknown,
-                    format!("cadence `{text}` · fuseau `{name}` inconnu de la base IANA embarquée"),
-                    "un nom IANA · ex. `TZ=Europe/Paris …` (la base est figée au build, zéro lecture système)",
+                    format!("cadence `{text}` · the time zone `{name}` is not in the embedded IANA database"),
+                    "an IANA name, for example `TZ=Europe/Paris …` (the database is fixed at build time; the system's is never read)",
                 )
                 .with_span((lead + 3, lead + head.len())));
             }
@@ -395,8 +398,8 @@ fn split_tz(text: &str, lead: usize) -> Result<(String, &str), CadenceError> {
             if rest.is_empty() {
                 return Err(CadenceError::file(
                     CadenceErrorKind::FieldCount,
-                    format!("cadence `{text}` · le fuseau est là — ce sont les 5 champs qui manquent"),
-                    "cron = minute heure jour-du-mois mois jour-de-semaine · ex. `TZ=Europe/Paris 0 9 * * 1`",
+                    format!("cadence `{text}` · the time zone is there; the 5 cron fields are missing"),
+                    "cron = minute hour day-of-month month day-of-week, for example `TZ=Europe/Paris 0 9 * * 1`",
                 )
                 .with_span((lead + head.len(), lead + text.len())));
             }
@@ -404,8 +407,8 @@ fn split_tz(text: &str, lead: usize) -> Result<(String, &str), CadenceError> {
         }
         _ if text.starts_with("TZ=") => Err(CadenceError::file(
             CadenceErrorKind::FieldCount,
-            format!("cadence `{text}` · le fuseau est là — ce sont les 5 champs qui manquent"),
-            "cron = minute heure jour-du-mois mois jour-de-semaine · ex. `TZ=Europe/Paris 0 9 * * 1`",
+            format!("cadence `{text}` · the time zone is there; the 5 cron fields are missing"),
+            "cron = minute hour day-of-month month day-of-week, for example `TZ=Europe/Paris 0 9 * * 1`",
         )
         .with_span((lead, lead + text.len()))),
         _ => Err(CadenceError::file(

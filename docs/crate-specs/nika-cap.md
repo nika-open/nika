@@ -540,24 +540,38 @@ time — explicitly deferred.
                                   ⟹  p2.allows(a)  ⟹  union(p1, p2).allows(a)
 ```
 
-tested once per category (`allows_tool`, `allows_host`, `allows_path`
-read, `allows_path` write, `allows_program`) via a shared generic helper
-parameterized over the 5 predicate closures.
+held plane by plane (tools, hosts, paths read and write, programs, env)
+by two families in `tests/algebra_properties.rs`: `intersect_is_sound`
+carries the left implications and the `union_*_is_or` tests the right
+ones.
 
 ### 8.2 Component lemmas
 
-| Property fn | Law |
-|---|---|
-| `prop_empty_boundary_denies_everything` | `Permits::new()` (`permits: {}`) denies arbitrary tool/program/host/path atoms — the bottom element ⊥ |
-| `prop_any_exec_allows_every_program` | `ExecPermit::Any` ⇒ `allows_program(p)` true ∀ arbitrary strings — the top element for the exec axis |
-| `prop_no_exec_denies_every_program` | `None` / `ExecPermit::No` ⇒ `allows_program` false ∀ strings, and `allows_exec() == false` |
-| `prop_exact_glob_matches_iff_equal` | a no-`*` glob matches iff byte-identical to the candidate |
-| `the_tool_matcher_is_the_reading_of_02` (`subsume.rs`) | a tool glob matches an id exactly when 02's reading does (`*` any run without `/` or `:`, `**` any run), against a slow reference over generated globs and ids |
-| `generated_tool_containment_is_sound` (`subsume.rs`) | `tool_glob_contains(wide, narrow)` and `glob_matches(narrow, id)` ⟹ `glob_matches(wide, id)`, over generated globs and ids |
-| `prop_widening_is_monotone` | appending an arbitrary extra entry to any glob list never revokes a previously-allowed atom — ⊆-monotonicity |
-| `prop_union_is_the_join` | `union(p1,p2).allows(a) == p1.allows(a) OR p2.allows(a)`, across all 5 predicates |
-| `prop_intersect_is_the_meet` | `intersect(p1,p2).allows(a)` ⟹ `p1.allows(a) AND p2.allows(a)` (sound; incomparable globs meet to nothing), order-independent, and a workspace literal one side admits through the other side's glob survives it |
-| `prop_union_intersect_algebraic_sanity` | commutativity + idempotence for both operations |
+Paths are relative to `crates/nika-cap/`.
+
+| Property fn | File | Law |
+|---|---|---|
+| `empty_denies_everything` | `tests/algebra_properties.rs` | `Permits::new()` (`permits: {}`, `exec` omitted) denies arbitrary tool, host, path, program and env atoms, and `allows_exec()` is false — the bottom element ⊥ |
+| `union_with_empty_is_identity` | `tests/algebra_properties.rs` | `union(p, ⊥)` admits the same tools, hosts, programs and env keys as `p` |
+| `any_exec_allows_all_programs` | `tests/algebra_properties.rs` | `ExecPermit::Any` ⇒ `allows_program(p)` and `allows_exec()` for arbitrary strings — the top element for the exec axis |
+| `exact_patterns_admit_exactly_themselves` | `src/tool_whitelist/tests.rs` | a tool pattern with no `*` and no negation admits itself and refuses the same id one character longer |
+| `the_tool_matcher_is_the_reading_of_02` | `src/subsume.rs` | a tool glob matches an id exactly when 02's reading does (`*` any run without `/` or `:`, `**` any run), against a slow reference over generated globs and ids |
+| `generated_tool_containment_is_sound` | `src/subsume.rs` | `tool_glob_contains(wide, narrow)` and `glob_matches(narrow, id)` ⟹ `glob_matches(wide, id)`, over generated globs and ids |
+| `union_tool_is_or`, `union_host_is_or`, `union_path_read_is_or`, `union_path_write_is_or`, `union_program_is_or`, `union_env_is_or`, `union_path_is_or_over_real_paths` | `tests/algebra_properties.rs` | `union(p1,p2).allows(a) == p1.allows(a) OR p2.allows(a)` on every plane, the last one over path-shaped atoms — the join |
+| `union_commutes` | `tests/algebra_properties.rs` | `union(p1,p2)` and `union(p2,p1)` admit the same tools and hosts |
+| `intersect_is_sound` | `tests/algebra_properties.rs` | `intersect(p1,p2).allows(a)` ⟹ `p1.allows(a) AND p2.allows(a)` on every plane (sound; incomparable globs meet to nothing) — the meet |
+| `intersect_admits_the_same_atoms_in_either_order` | `tests/algebra_properties.rs` | `intersect(p1,p2)` and `intersect(p2,p1)` admit the same atoms on every plane |
+| `path_intersect_is_sound_over_glob_shaped_grants` | `tests/algebra_properties.rs` | the meet stays sound over glob-shaped path grants, read without a home (the check) and with one (the run) |
+| `a_literal_admitted_by_the_other_sides_glob_survives_the_meet` | `tests/algebra_properties.rs` | a workspace literal one side admits through the other side's glob survives the meet, in both orders |
+
+The path matcher's own properties live in `src/fit.rs`, and the
+containment properties of each plane in `src/subsume.rs`.
+
+No property test holds these laws yet: `ExecPermit::No` refusing every
+program (the example test `exec_tristate` in `src/permits.rs` checks
+only that `allows_exec()` is false), a list that gains an entry never
+refusing an atom it admitted, and the idempotence of `union` and
+`intersect`.
 
 ### 8.3 Explicitly deferred from property-testing (kept as example tests only)
 
@@ -609,6 +623,7 @@ should be a single pass given the crate's size (~490 LOC).
 |---|---|---|
 | 2026-07-03 | Gate 1 (architect pass) | Initial spec. Extraction scope locked: the 4 permits DTOs + the pure fits predicate + the NEW union/intersect lattice. AST-coupled escapes diagnostics stay in `nika-schema`. Runtime enforcement untouched. Zero NIKA-CAP codes (infallible algebra). Non-breaking migration via same-path re-export. |
 | 2026-10-09 | composition grant | `intersect` keeps a glob-plane pattern the other side contains (`subsume.rs`) instead of comparing spellings, so a child literal inside its parent's glob composes (`NIKA-COMP-002` false refusal) at check and at run alike. Workspace-leaving and `..` path patterns keep the exact-spelling meet. Public surface unchanged. |
+| 2026-12-13 | spec upkeep | §8 names the property tests that exist, with their files, and lists the laws no property test holds yet. |
 
 🦋
 

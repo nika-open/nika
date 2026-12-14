@@ -256,6 +256,7 @@ mod tests {
                 agent_events: Vec::new(),
                 evidence: None,
                 duration_ms: 0,
+                began_at_ns: None,
                 items: None,
                 result: RunResult::Failed {
                     error: TaskErrorRecord::new(code, message, false),

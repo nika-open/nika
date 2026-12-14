@@ -83,6 +83,7 @@ fn resolved(value: Value) -> crate::task::SettleAs {
         agent_events: Vec::new(),
         evidence: None,
         duration_ms: 0,
+        began_at_ns: None,
         items: None,
         result: crate::task::RunResult::Success {
             value,

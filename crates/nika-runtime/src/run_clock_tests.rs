@@ -266,3 +266,54 @@ async fn concurrent_calls_sharing_one_dispatcher_keep_their_own_run_start() {
     assert_eq!(first.expect("first call").content, "0.01");
     assert_eq!(second.expect("second call").content, "0.02");
 }
+
+/// The instant a task began, as its `task_started` frame says it (#2335).
+fn began_at(events: &[Event], task: &str) -> i64 {
+    let started = events
+        .iter()
+        .find(|event| {
+            event.kind == EventKind::TaskStarted
+                && event.field("task") == Some(&nika_types::resource::Value::string(task))
+        })
+        .expect("the task's task_started");
+    match started.field("began_at") {
+        Some(nika_types::resource::Value::Int(ns)) => *ns,
+        other => panic!("task_started carries began_at as nanoseconds: {other:?}"),
+    }
+}
+
+/// #2335 · under the virtual clock the task begins at the opening frame, exactly: the field is
+/// as deterministic as the stamps.
+#[tokio::test]
+async fn a_task_started_frame_names_when_the_task_began_deterministically() {
+    let wf = clock_workflow("run: { entropy: none, clock: virtual }\n");
+    let decl = wf.run.as_ref().map(|run| &run.value);
+    let runtime = simulated_runtime("mock/echo", capabilities_of(&wf), decl)
+        .expect("simulated runtime composes");
+    let mut stamper = RunSeams::of(decl).stamper();
+    let (_, events) = run_clock_workflow(&wf, &runtime, stamper.as_mut()).await;
+    assert_eq!(began_at(&events, "probe"), started_at(&events).unix_ns);
+}
+
+/// #2335 · on the system clock a task's `began_at` lies between the opening frame and the
+/// moment its `task_started` frame is written, which happens when the task settles.
+#[tokio::test]
+async fn a_task_started_frame_names_a_beginning_before_it_is_written() {
+    let wf = clock_workflow("");
+    let runtime = simulated_runtime("mock/echo", capabilities_of(&wf), None)
+        .expect("simulated runtime composes");
+    let mut stamper = RunSeams::of(None).stamper();
+    let (_, events) = run_clock_workflow(&wf, &runtime, stamper.as_mut()).await;
+    let began = began_at(&events, "probe");
+    let written = events
+        .iter()
+        .find(|event| event.kind == EventKind::TaskStarted)
+        .expect("task_started")
+        .timestamp
+        .unix_ns;
+    assert!(
+        started_at(&events).unix_ns <= began && began <= written,
+        "opening {} ≤ began {began} ≤ written {written}",
+        started_at(&events).unix_ns
+    );
+}

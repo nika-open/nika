@@ -147,6 +147,7 @@ fn ran(value: Value, recovered: bool, fan: bool) -> SettleAs {
         cleanup_declassified: Vec::new(),
         evidence: None,
         duration_ms: 0,
+        began_at_ns: None,
         items: fan.then(|| FanItems::new("[]".to_owned(), 1)),
         usage: None,
         result: RunResult::Success {

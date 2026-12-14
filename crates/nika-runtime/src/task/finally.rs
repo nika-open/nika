@@ -155,6 +155,7 @@ where
             nika_builtin::witness::scope_attempt_witness(witness.clone(), finally).await;
         ran.decisions.extend(witness.take());
         ran.duration_ms = self.since_ms(started);
+        ran.began_at_ns = seams.0.began_at_ns(seams.1.unix_ns(), started);
         super::SettleAs::Ran(Box::new(ran))
     }
 

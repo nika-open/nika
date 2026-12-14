@@ -192,6 +192,10 @@ pub(crate) struct RanTask {
     /// determinism contract is "deterministic seams in · deterministic
     /// stream out", and the clock is a seam).
     pub duration_ms: u64,
+    /// The instant the task began, in the Unix nanoseconds of the run's own stamps (#2335):
+    /// the run's opening frame plus the injected clock's time from the run's start to the
+    /// task's. `None` for a task that never began (a cache hit, a skip, a replay).
+    pub began_at_ns: Option<i64>,
     /// A `for_each` fan-out's per-item terminals (#1276 · #1397) plus
     /// how many of them were repairs. `None` for every other lane.
     pub items: Option<FanItems>,
@@ -792,6 +796,7 @@ where
             cleanup_declassified: Vec::new(),
             evidence: None,
             duration_ms: 0,
+            began_at_ns: None,
             items: Some(FanItems::new(item_terminals, acc.recovered)),
             usage,
             result,
@@ -889,6 +894,7 @@ where
                     cleanup_declassified: Vec::new(),
                     evidence: None,
                     duration_ms: 0,
+                    began_at_ns: None,
                     items: None,
                     usage: None,
                     result: RunResult::Failed {
@@ -1200,6 +1206,7 @@ fn settled_task(
         cleanup_declassified: Vec::new(),
         evidence,
         duration_ms,
+        began_at_ns: None,
         items: None,
         usage,
         result,
@@ -1296,6 +1303,7 @@ fn standing_settle() -> SettleAs {
         cleanup_declassified: Vec::new(),
         evidence: None,
         duration_ms: 0,
+        began_at_ns: None,
         items: None,
         usage: None,
         result: RunResult::Success {

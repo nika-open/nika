@@ -591,12 +591,12 @@ fn emit_ran_prologue(
     stamper: &mut dyn Stamper,
     sink: &mut dyn EventSink,
 ) -> nika_types::timestamp::Timestamp {
-    let started_at = emit(
-        stamper,
-        sink,
-        EventKind::TaskStarted,
-        &[("task", s(id)), ("note", s(&run.note))],
-    );
+    // #2335 · the event is written when the task settles; `began_at` names when it began.
+    let mut fields = vec![("task", s(id)), ("note", s(&run.note))];
+    if let Some(began) = run.began_at_ns {
+        fields.push(("began_at", i(began)));
+    }
+    let started_at = emit(stamper, sink, EventKind::TaskStarted, &fields);
     let attempts = (&run.decisions[..], &run.retries[..], &run.agent_events[..]);
     emit_ran_preamble(id, declassified, attempts, stamper, sink);
     emit_approval(approval, stamper, sink);

@@ -63,6 +63,7 @@ fn fan_out(failed: bool) -> (task::RanTask, Vec<serde_json::Value>) {
         cleanup_declassified: Vec::new(),
         evidence: None,
         duration_ms: 1,
+        began_at_ns: None,
         items: None,
         usage: None,
         result,

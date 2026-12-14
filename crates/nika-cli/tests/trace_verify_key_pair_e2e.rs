@@ -11,7 +11,11 @@
 //! verifies SEALED under that pair with or without `--key`, `--key` first; a
 //! host that names no pair and holds no key still cannot attribute it (exit 3,
 //! never a forgery); the default custody under `~/.nika/keys` verifies as
-//! before. The key pairs are minted by `nika key init` itself.
+//! before. The key pairs are minted by `nika key init` itself, which says
+//! where it put each one. A run that keeps its journal unsealed says why and
+//! what seals the next run, on its human line and in its `run_settled` frame
+//! (a key file named from the home, never by its absolute path), and its
+//! journal still answers a `--replay` comparison: a divergence exits 2.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -107,6 +111,190 @@ fn verify(room: &Path, pair: Option<&Path>, journal: &Path, extra: &[&str]) -> (
     };
     let document = serde_json::from_str(text).unwrap_or_else(|_| json!({ "said": said(&output) }));
     (output.status.code().expect("an exit code"), document)
+}
+
+/// The last `run_settled` frame a `nika run --json` printed.
+fn settled(output: &Output) -> Value {
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .rfind(|frame| frame["kind"] == "run_settled")
+        .unwrap_or_else(|| json!({ "said": said(output) }))
+}
+
+/// The line a human (piped, plain) run printed right after its trace line.
+fn after_trace(stdout: &str) -> Option<&str> {
+    let mut lines = stdout
+        .lines()
+        .skip_while(|line| !line.starts_with("    trace: "));
+    lines.next()?;
+    lines.next()
+}
+
+/// Why a keyless run with the keychain off kept its journal unsealed: the
+/// keychain was not asked, so it is never said to be empty.
+const KEYLESS_WHY: &str = "no run key this process reads, and it does not open the OS keychain";
+
+/// What seals the next run then: both commands, each with its condition.
+const KEYLESS_FIX: &str = "nika key init, or nika key align from a signed release, on a terminal, when the OS keychain holds one";
+
+#[test]
+fn a_keyless_run_says_it_is_unsealed_and_what_seals_the_next() {
+    let room = room();
+    let room = room.path();
+    let line = format!("unsealed · {KEYLESS_WHY} · {KEYLESS_FIX}");
+
+    // The human lane: the line after the trace line names why and the fix.
+    let run = nika(room, None, &["run", "hello.nika", "--color", "never"]);
+    assert_eq!(run.status.code(), Some(0), "{}", said(&run));
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    assert_eq!(
+        after_trace(&stdout),
+        Some(format!("    {line}").as_str()),
+        "{stdout}"
+    );
+
+    // The machine lane: the frame carries the fact, the reason and the fix;
+    // stderr carries the human line behind `nika run: `.
+    let run = nika(room, None, &["run", "hello.nika", "--json"]);
+    assert_eq!(run.status.code(), Some(0), "{}", said(&run));
+    let frame = settled(&run);
+    assert_eq!(frame["evidence"], "unsealed", "{frame}");
+    assert_eq!(
+        frame["seal"],
+        json!({"sealed": false, "why": "no-key", "fix": KEYLESS_FIX}),
+        "{frame}"
+    );
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    let machine_line = format!("nika run: {line}");
+    assert!(
+        stderr.lines().any(|written| written == machine_line),
+        "{stderr}"
+    );
+
+    // That unsealed journal replayed against itself: the comparison is
+    // judged and stated as a reproduction, and the tier stays OK (exit 0).
+    let journal = room.join(frame["receipt"]["trace_path"].as_str().unwrap_or_default());
+    let fresh = journal.to_string_lossy().into_owned();
+    let (code, document) = verify(room, None, &journal, &["--replay", fresh.as_str()]);
+    assert_eq!(code, 0, "{document}");
+    assert_eq!(document["seal"]["tier"], "unsealed", "{document}");
+    assert_eq!(document["replay"]["tier"], "replayed", "{document}");
+    assert_eq!(document["tier"], "ok", "{document}");
+    let lines = document["lines"].as_array().cloned().unwrap_or_default();
+    assert!(
+        lines.iter().any(|line| line
+            .as_str()
+            .is_some_and(|l| l.starts_with("REPRODUCED — "))),
+        "{document}"
+    );
+
+    // Once a key is minted the next run seals, and says none of it.
+    mint(room, None);
+    let run = nika(room, None, &["run", "hello.nika", "--color", "never"]);
+    assert_eq!(run.status.code(), Some(0), "{}", said(&run));
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    assert!(
+        !stdout.contains("unsealed · ") && !stdout.contains("nika key init"),
+        "{stdout}"
+    );
+    let run = nika(room, None, &["run", "hello.nika", "--json"]);
+    assert_eq!(run.status.code(), Some(0), "{}", said(&run));
+    let frame = settled(&run);
+    assert_eq!(frame["evidence"], "sealed", "{frame}");
+    assert_eq!(
+        frame["seal"],
+        json!({"sealed": true, "why": null, "fix": null}),
+        "{frame}"
+    );
+}
+
+/// A replay that diverges fails an unsealed journal (exit 2), as the verify
+/// help says of every divergence: the journal of a keyless run, replayed
+/// against a fresh run of the same workflow whose one task changed. The
+/// reported tier stays OK and the seal leg still says unsealed.
+#[test]
+fn a_divergent_replay_fails_an_unsealed_journal() {
+    let room = room();
+    let room = room.path();
+    let journal = |run: &Output| {
+        assert_eq!(run.status.code(), Some(0), "{}", said(run));
+        let frame = settled(run);
+        assert_eq!(frame["evidence"], "unsealed", "{frame}");
+        room.join(frame["receipt"]["trace_path"].as_str().unwrap_or_default())
+    };
+    let recorded = journal(&nika(room, None, &["run", "hello.nika", "--json"]));
+    let changed = WORKFLOW.replace("Say hello.", "Say goodbye.");
+    std::fs::write(room.join("hello.nika"), changed).expect("the task changes");
+    let fresh = journal(&nika(room, None, &["run", "hello.nika", "--json"]));
+    assert_ne!(recorded, fresh, "two journals");
+    let fresh = fresh.to_string_lossy().into_owned();
+
+    let (code, document) = verify(room, None, &recorded, &["--replay", fresh.as_str()]);
+    assert_eq!(code, 2, "{document}");
+    assert_eq!(document["seal"]["tier"], "unsealed", "{document}");
+    assert_eq!(document["replay"]["tier"], "diverged", "{document}");
+    assert_eq!(document["tier"], "ok", "{document}");
+}
+
+/// A run key file others can read is refused, and the fix names it from the
+/// home (`~/.nika/keys/...`), never by the absolute path a frame or a log
+/// would carry off this machine.
+#[cfg(unix)]
+#[test]
+fn a_key_file_others_can_read_is_named_from_the_home_in_its_fix() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let room = room();
+    let room = room.path();
+    mint(room, None);
+    let key = room.join(".home/.nika/keys/run-signing.key");
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).expect("loose key");
+    let run = nika(room, None, &["run", "hello.nika", "--json"]);
+    assert_eq!(run.status.code(), Some(0), "{}", said(&run));
+    let frame = settled(&run);
+    assert_eq!(
+        frame["seal"],
+        json!({"sealed": false, "why": "key-refused", "fix": "chmod 600 ~/.nika/keys/run-signing.key"}),
+        "{frame}"
+    );
+    let home = room.join(".home").to_string_lossy().into_owned();
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    let unsealed = stderr
+        .lines()
+        .find(|line| line.starts_with("nika run: unsealed · "))
+        .unwrap_or_default();
+    assert!(
+        unsealed.ends_with(" · chmod 600 ~/.nika/keys/run-signing.key")
+            && !unsealed.contains(&home),
+        "{stderr}"
+    );
+}
+
+/// `nika key init` under an explicit pair says the key went to that pair,
+/// never « every run on this machine »: a run that names no pair stays
+/// unsealed, and says so.
+#[test]
+fn key_init_names_the_explicit_pair_and_a_run_without_it_stays_unsealed() {
+    let room = room();
+    let room = room.path();
+    let keys = room.join("etc-nika");
+    std::fs::create_dir_all(&keys).expect("a key directory outside ~/.nika/keys");
+    let minted = nika(room, Some(&keys), &["key", "init"]);
+    assert_eq!(minted.status.code(), Some(0), "{}", said(&minted));
+    let stdout = String::from_utf8_lossy(&minted.stdout);
+    assert!(
+        stdout.contains(" · in the pair NIKA_RUN_KEY_FILE and NIKA_RUN_PUB_FILE name\n"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("every run on this machine"), "{stdout}");
+
+    let run = nika(room, None, &["run", "hello.nika", "--color", "never"]);
+    assert_eq!(run.status.code(), Some(0), "{}", said(&run));
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    assert!(
+        after_trace(&stdout).is_some_and(|line| line.starts_with("    unsealed · ")),
+        "{stdout}"
+    );
 }
 
 #[test]

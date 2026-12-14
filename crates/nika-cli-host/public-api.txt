@@ -885,6 +885,60 @@ pub use nika_cli_host::doctor::Finding
 pub use nika_cli_host::doctor::Level
 pub mod nika_cli_host::doctor::seats
 pub fn nika_cli_host::doctor::seats::run(only: core::option::Option<&str>, json: bool, theme: nika_display::theme::Theme) -> nika_cli_host::output::VerbOutput
+pub mod nika_cli_host::doctor::unsealed
+#[non_exhaustive] pub struct nika_cli_host::doctor::unsealed::UnsealedNote
+pub nika_cli_host::doctor::unsealed::UnsealedNote::fix: alloc::string::String
+pub nika_cli_host::doctor::unsealed::UnsealedNote::why: &'static str
+pub nika_cli_host::doctor::unsealed::UnsealedNote::words: &'static str
+impl nika_cli_host::doctor::unsealed::UnsealedNote
+pub fn nika_cli_host::doctor::unsealed::UnsealedNote::new(why: &'static str, words: &'static str, fix: impl core::convert::Into<alloc::string::String>) -> Self
+impl core::clone::Clone for nika_cli_host::doctor::unsealed::UnsealedNote
+pub fn nika_cli_host::doctor::unsealed::UnsealedNote::clone(&self) -> nika_cli_host::doctor::unsealed::UnsealedNote
+impl core::cmp::Eq for nika_cli_host::doctor::unsealed::UnsealedNote
+impl core::cmp::PartialEq for nika_cli_host::doctor::unsealed::UnsealedNote
+pub fn nika_cli_host::doctor::unsealed::UnsealedNote::eq(&self, other: &nika_cli_host::doctor::unsealed::UnsealedNote) -> bool
+impl core::fmt::Debug for nika_cli_host::doctor::unsealed::UnsealedNote
+pub fn nika_cli_host::doctor::unsealed::UnsealedNote::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_cli_host::doctor::unsealed::UnsealedNote
+impl<D> owo_colors::OwoColorize for nika_cli_host::doctor::unsealed::UnsealedNote
+impl<Q, K> equivalent::Equivalent<K> for nika_cli_host::doctor::unsealed::UnsealedNote where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_cli_host::doctor::unsealed::UnsealedNote::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_cli_host::doctor::unsealed::UnsealedNote where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_cli_host::doctor::unsealed::UnsealedNote::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_cli_host::doctor::unsealed::UnsealedNote where U: core::convert::From<T>
+pub fn nika_cli_host::doctor::unsealed::UnsealedNote::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_cli_host::doctor::unsealed::UnsealedNote where U: core::convert::Into<T>
+pub type nika_cli_host::doctor::unsealed::UnsealedNote::Error = core::convert::Infallible
+pub fn nika_cli_host::doctor::unsealed::UnsealedNote::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_cli_host::doctor::unsealed::UnsealedNote where U: core::convert::TryFrom<T>
+pub type nika_cli_host::doctor::unsealed::UnsealedNote::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_cli_host::doctor::unsealed::UnsealedNote::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_cli_host::doctor::unsealed::UnsealedNote where T: core::clone::Clone
+pub type nika_cli_host::doctor::unsealed::UnsealedNote::Owned = T
+pub fn nika_cli_host::doctor::unsealed::UnsealedNote::clone_into(&self, target: &mut T)
+pub fn nika_cli_host::doctor::unsealed::UnsealedNote::to_owned(&self) -> T
+impl<T> core::any::Any for nika_cli_host::doctor::unsealed::UnsealedNote where T: 'static + ?core::marker::Sized
+pub fn nika_cli_host::doctor::unsealed::UnsealedNote::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_cli_host::doctor::unsealed::UnsealedNote where T: ?core::marker::Sized
+pub fn nika_cli_host::doctor::unsealed::UnsealedNote::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_cli_host::doctor::unsealed::UnsealedNote where T: ?core::marker::Sized
+pub fn nika_cli_host::doctor::unsealed::UnsealedNote::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_cli_host::doctor::unsealed::UnsealedNote where T: core::clone::Clone
+pub unsafe fn nika_cli_host::doctor::unsealed::UnsealedNote::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_cli_host::doctor::unsealed::UnsealedNote
+pub fn nika_cli_host::doctor::unsealed::UnsealedNote::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_cli_host::doctor::unsealed::UnsealedNote where T: core::clone::Clone
+pub fn nika_cli_host::doctor::unsealed::UnsealedNote::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_cli_host::doctor::unsealed::UnsealedNote where T: 'static
+pub fn nika_cli_host::doctor::unsealed::UnsealedNote::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_cli_host::doctor::unsealed::UnsealedNote where T: ?core::marker::Sized
+pub fn nika_cli_host::doctor::unsealed::UnsealedNote::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_cli_host::doctor::unsealed::UnsealedNote::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_cli_host::doctor::unsealed::UnsealedNote
+impl<T> tracing::instrument::WithSubscriber for nika_cli_host::doctor::unsealed::UnsealedNote
+impl<T> typenum::type_operators::Same for nika_cli_host::doctor::unsealed::UnsealedNote
+pub type nika_cli_host::doctor::unsealed::UnsealedNote::Output = T
+pub fn nika_cli_host::doctor::unsealed::unsealed_note(outcome: nika_dap::journal::SealOutcome, probe: impl core::ops::function::FnOnce() -> nika_dap::seal::Custody) -> core::option::Option<nika_cli_host::doctor::unsealed::UnsealedNote>
 pub fn nika_cli_host::doctor::diagnose(probe: &nika_cli_host::probe::Probe) -> alloc::vec::Vec<nika_display::front_door::doctor::Finding>
 pub fn nika_cli_host::doctor::exit_code(findings: &[nika_display::front_door::doctor::Finding]) -> u8
 pub fn nika_cli_host::doctor::redact_userinfo(url: &str) -> alloc::string::String
@@ -3160,10 +3214,13 @@ impl<T> tracing::instrument::Instrument for nika_cli_host::run_settlement::Local
 impl<T> tracing::instrument::WithSubscriber for nika_cli_host::run_settlement::LocalRunReceipt<'a>
 impl<T> typenum::type_operators::Same for nika_cli_host::run_settlement::LocalRunReceipt<'a>
 pub type nika_cli_host::run_settlement::LocalRunReceipt<'a>::Output = T
-pub struct nika_cli_host::run_settlement::TraceProof
+#[non_exhaustive] pub struct nika_cli_host::run_settlement::TraceProof
 pub nika_cli_host::run_settlement::TraceProof::head: alloc::string::String
 pub nika_cli_host::run_settlement::TraceProof::len: usize
 pub nika_cli_host::run_settlement::TraceProof::sealed: bool
+pub nika_cli_host::run_settlement::TraceProof::unsealed: core::option::Option<nika_cli_host::doctor::unsealed::UnsealedNote>
+impl nika_cli_host::run_settlement::TraceProof
+pub fn nika_cli_host::run_settlement::TraceProof::new(head: alloc::string::String, len: usize, sealed: bool, unsealed: core::option::Option<nika_cli_host::doctor::unsealed::UnsealedNote>) -> Self
 impl core::fmt::Debug for nika_cli_host::run_settlement::TraceProof
 pub fn nika_cli_host::run_settlement::TraceProof::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<D> owo_colors::OwoColorize for nika_cli_host::run_settlement::TraceProof

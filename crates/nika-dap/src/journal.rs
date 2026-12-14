@@ -784,11 +784,41 @@ pub fn seal_journal_with(
     workflow_hash: Option<&str>,
     teardown: Option<&crate::seal::SealTeardown>,
 ) -> bool {
-    seal_journal_with_key(
+    seal_journal_outcome(trace, workflow_hash, teardown) == SealOutcome::Sealed
+}
+
+/// What the seal path did with a finished journal: it sealed it, or why it
+/// minted nothing. [`seal_journal_with`] returns exactly
+/// `outcome == SealOutcome::Sealed`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SealOutcome {
+    /// The seal landed: the journal's last line signs its chain.
+    Sealed,
+    /// A disabled journal (`nika try` · `--no-trace-file`): nothing to sign.
+    NoJournal,
+    /// The workflow has no semantic hash for a seal to bind: custody was
+    /// never asked.
+    NoHash,
+    /// Custody handed over no key, for this reason.
+    NoKey(crate::seal::KeyMiss),
+    /// A key was handed over, but the seal event did not mint or its line
+    /// did not land.
+    NotMinted,
+}
+
+/// [`seal_journal_with`] that says why it minted nothing: the same steps
+/// over [`crate::seal::try_load_signing_key`], which names its own miss.
+pub fn seal_journal_outcome(
+    trace: &mut TraceFileSink,
+    workflow_hash: Option<&str>,
+    teardown: Option<&crate::seal::SealTeardown>,
+) -> SealOutcome {
+    seal_journal_core(
         trace,
         workflow_hash,
         teardown,
-        crate::seal::load_signing_key,
+        crate::seal::try_load_signing_key,
     )
 }
 
@@ -807,10 +837,22 @@ pub fn seal_journal_with_key(
     teardown: Option<&crate::seal::SealTeardown>,
     key: impl FnOnce() -> Option<(minisign::SecretKey, String)>,
 ) -> bool {
+    let source = move || key().ok_or(crate::seal::KeyMiss::Absent);
+    seal_journal_core(trace, workflow_hash, teardown, source) == SealOutcome::Sealed
+}
+
+/// The one seal path both forms share: the journal is sealed exactly when
+/// every step lands, and each step that stops it names itself.
+fn seal_journal_core(
+    trace: &mut TraceFileSink,
+    workflow_hash: Option<&str>,
+    teardown: Option<&crate::seal::SealTeardown>,
+    key: impl FnOnce() -> Result<(minisign::SecretKey, String), crate::seal::KeyMiss>,
+) -> SealOutcome {
     // A disabled journal (`nika try` · `--no-trace-file`) has nothing to
     // sign. Consulting the keychain anyway is a hang after a green card.
     if trace.is_disabled() {
-        return false;
+        return SealOutcome::NoJournal;
     }
     // F-P8 · the law's third leg: the named memory rejections land in the
     // journal BEFORE the seal mints, so the chain the seal signs covers
@@ -822,26 +864,35 @@ pub fn seal_journal_with_key(
         crate::memory::journal_rejected(trace, &teardown.memory_rejected);
         crate::quarantine::journal_recorded(trace, teardown.quarantine.as_ref());
     }
-    let mut sealed = false;
-    if let Some(hash) = workflow_hash
-        && let Some((sk, pk_box)) = key()
-        && let Some(pk_box) = crate::seal::canonical_public_box(&sk, &pk_box)
-        && let Some(ev) = crate::seal::seal_event_with(
-            EventId::generate(),
-            Timestamp::from_unix_ms(now_millis()),
-            trace.chain_head(),
-            trace.chain_len(),
-            hash,
-            env!("CARGO_PKG_VERSION"),
-            teardown,
-            &sk,
-            &pk_box,
-        )
-    {
-        trace.emit(ev);
-        sealed = trace.error.is_none();
+    let Some(hash) = workflow_hash else {
+        return SealOutcome::NoHash;
+    };
+    let (sk, pk_box) = match key() {
+        Ok(pair) => pair,
+        Err(miss) => return SealOutcome::NoKey(miss),
+    };
+    let Some(pk_box) = crate::seal::canonical_public_box(&sk, &pk_box) else {
+        return SealOutcome::NoKey(crate::seal::KeyMiss::NotOwn);
+    };
+    let Some(ev) = crate::seal::seal_event_with(
+        EventId::generate(),
+        Timestamp::from_unix_ms(now_millis()),
+        trace.chain_head(),
+        trace.chain_len(),
+        hash,
+        env!("CARGO_PKG_VERSION"),
+        teardown,
+        &sk,
+        &pk_box,
+    ) else {
+        return SealOutcome::NotMinted;
+    };
+    trace.emit(ev);
+    if trace.error.is_none() {
+        SealOutcome::Sealed
+    } else {
+        SealOutcome::NotMinted
     }
-    sealed
 }
 
 /// Wall-clock milliseconds for the seal's stamp (the L4 boundary — the
@@ -1637,5 +1688,59 @@ mod tests {
             None
         }));
         assert!(!consulted.get(), "no hash → the key source is never asked");
+    }
+
+    /// The seal path says why it minted nothing, step by step, and seals
+    /// exactly when the bool form does: a disabled journal, no workflow
+    /// hash (the key source never asked), the key source's own miss, a
+    /// public half that is not the secret's own.
+    #[test]
+    fn the_seal_path_names_the_step_that_minted_nothing() {
+        use crate::seal::KeyMiss;
+        use nika_event::EventKind;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let started = |name: &str| {
+            let mut sink = TraceFileSink::new(tmp.path().join(name));
+            sink.emit(lifecycle_frame(EventKind::WorkflowStarted, 1));
+            sink
+        };
+        let pair = || {
+            let key = minisign::KeyPair::generate_unencrypted_keypair().expect("test key");
+            (key.sk, key.pk.to_box().expect("public box").to_string())
+        };
+        let asked = std::cell::Cell::new(false);
+        let unhashed = seal_journal_core(&mut started("unhashed"), None, None, || {
+            asked.set(true);
+            Ok(pair())
+        });
+        assert_eq!(unhashed, SealOutcome::NoHash);
+        assert!(!asked.get(), "no hash → the key source is never asked");
+        let disabled =
+            seal_journal_core(&mut TraceFileSink::disabled(), Some("cafe"), None, || {
+                Ok(pair())
+            });
+        assert_eq!(disabled, SealOutcome::NoJournal);
+        for (at, miss) in [KeyMiss::Absent, KeyMiss::Unopened, KeyMiss::NotOwn]
+            .into_iter()
+            .enumerate()
+        {
+            let mut sink = started(&format!("missed-{at}"));
+            let outcome = seal_journal_core(&mut sink, Some("cafe"), None, || Err(miss));
+            assert_eq!(outcome, SealOutcome::NoKey(miss));
+            assert_eq!(sink.chain_len(), 1, "nothing was appended");
+        }
+        let (secret, _) = pair();
+        let (_, stranger) = pair();
+        let mismatched =
+            seal_journal_core(&mut started("mismatched"), Some("cafe"), None, move || {
+                Ok((secret, stranger))
+            });
+        assert_eq!(mismatched, SealOutcome::NoKey(KeyMiss::NotOwn));
+        let mut sealed = started("sealed");
+        assert_eq!(
+            seal_journal_core(&mut sealed, Some("cafe"), None, || Ok(pair())),
+            SealOutcome::Sealed
+        );
+        assert_eq!(sealed.chain_len(), 2, "started · the seal");
     }
 }

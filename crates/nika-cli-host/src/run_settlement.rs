@@ -15,14 +15,32 @@ use std::path::Path;
 
 use serde::Serialize;
 
+use crate::doctor::unsealed::UnsealedNote;
 pub use nika_event::settlement::{RunCause, RunSettlement, RunState, SettlementError};
 
 /// Finalized journal facts carried out of the trace writer.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct TraceProof {
     pub head: String,
     pub len: usize,
     pub sealed: bool,
+    /// Why the journal stayed unsealed and what seals the next run, set
+    /// when `sealed` is false ([`crate::doctor::unsealed::unsealed_note`]).
+    pub unsealed: Option<UnsealedNote>,
+}
+
+impl TraceProof {
+    /// The chain head, its length, whether the seal landed, and why not.
+    #[must_use]
+    pub fn new(head: String, len: usize, sealed: bool, unsealed: Option<UnsealedNote>) -> Self {
+        Self {
+            head,
+            len,
+            sealed,
+            unsealed,
+        }
+    }
 }
 
 /// Whether the journal disclosure must name sensitive plaintext.
@@ -171,11 +189,75 @@ impl<'a> LocalEvidence<'a> {
     }
 }
 
+/// The `seal` object of a `run_settled` frame, present on every frame:
+/// `sealed` carries the fact, so an older binary's frame (no `seal` key)
+/// never reads as an answer. `why` and `fix` are strings exactly when
+/// `sealed` is false, and null when it is true. `why` is one word of a
+/// closed set: `no-key` · `keychain-not-opened` · `key-refused` ·
+/// `not-minted` (the journal was kept unsealed: the seal path's own reason,
+/// and custody's configuration, file metadata and keychain attributes where
+/// no key was handed over, see [`UnsealedNote::why`]) · `no-journal` (the
+/// run kept no journal) · `journal-lost` (its journal lane failed). `fix` is
+/// what seals the next run.
+#[derive(Serialize)]
+struct SealFact<'a> {
+    sealed: bool,
+    why: Option<&'a str>,
+    fix: Option<&'a str>,
+}
+
+impl<'a> SealFact<'a> {
+    const SEALED: Self = Self {
+        sealed: true,
+        why: None,
+        fix: None,
+    };
+
+    const fn unsealed(why: &'a str, fix: &'a str) -> Self {
+        Self {
+            sealed: false,
+            why: Some(why),
+            fix: Some(fix),
+        }
+    }
+
+    /// An unsealed journal whose reason was not carried: `nika doctor`
+    /// reads the run key.
+    const NOT_MINTED: Self = Self::unsealed("not-minted", "nika doctor");
+    const NO_JOURNAL: Self = Self::unsealed(
+        "no-journal",
+        "keep the journal on: no --no-trace-file, no NIKA_NO_TRACE_FILE",
+    );
+    const JOURNAL_LOST: Self = Self::unsealed("journal-lost", "nika doctor");
+
+    /// From the evidence the local door names.
+    fn of_evidence(evidence: LocalEvidence<'a>) -> Self {
+        match evidence {
+            LocalEvidence::Journal { proof, .. } if proof.sealed => Self::SEALED,
+            LocalEvidence::Journal { proof, .. } => proof
+                .unsealed
+                .as_ref()
+                .map_or(Self::NOT_MINTED, |note| Self::unsealed(note.why, &note.fix)),
+            LocalEvidence::Lost => Self::JOURNAL_LOST,
+            LocalEvidence::None => Self::NO_JOURNAL,
+        }
+    }
+
+    /// From a bare receipt (the frame that names no evidence word).
+    fn of_receipt(receipt: Option<&LocalRunReceipt<'_>>) -> Self {
+        match receipt {
+            Some(receipt) if receipt.sealed => Self::SEALED,
+            Some(_) => Self::NOT_MINTED,
+            None => Self::NO_JOURNAL,
+        }
+    }
+}
+
 /// The `run_settled` envelope: the settlement flattened (`status` · `cause`
 /// · `elapsed_ms` · `tasks` · `spend` · `error`), then the locators the
 /// runtime does not know — the execution identity, the evidence word, the
-/// receipt, the lanes that served (One Door · wave 2b · the ONE lane-row
-/// shape).
+/// seal, the receipt, the lanes that served (One Door · wave 2b · the ONE
+/// lane-row shape).
 #[derive(Serialize)]
 struct RunSettledFrame<'a, T> {
     kind: &'static str,
@@ -187,6 +269,10 @@ struct RunSettledFrame<'a, T> {
     /// `lost` · `none`) — said, never implied by an absent receipt.
     #[serde(skip_serializing_if = "Option::is_none")]
     evidence: Option<&'static str>,
+    /// `{sealed, why, fix}` on every frame (`SealFact`): `sealed` is the
+    /// fact; `why` and `fix` are strings exactly when `sealed` is false,
+    /// and null when it is true.
+    seal: SealFact<'a>,
     outputs: &'a T,
     #[serde(skip_serializing_if = "Option::is_none")]
     receipt: Option<LocalRunReceipt<'a>>,
@@ -216,6 +302,7 @@ pub fn write_run_settlement<T: Serialize>(
             settlement,
             execution: None,
             evidence: None,
+            seal: SealFact::of_receipt(receipt.as_ref()),
             outputs,
             receipt,
             access_plan: None,
@@ -263,6 +350,7 @@ pub fn write_local_run_settlement<T: Serialize, W: Write>(
         settlement,
         execution: Some(execution),
         evidence: Some(evidence.word()),
+        seal: SealFact::of_evidence(evidence),
         outputs,
         receipt,
         access_plan,
@@ -422,6 +510,7 @@ mod tests {
             head: "head".to_owned(),
             len: 1,
             sealed: false,
+            unsealed: None,
         };
         assert_eq!(
             LocalEvidence::of(Some(Path::new("j")), Some(&proof), false).word(),
@@ -505,6 +594,7 @@ mod tests {
             head: "head".to_owned(),
             len: 3,
             sealed: true,
+            unsealed: None,
         };
         let settlement = RunSettlement::new(RunState::Succeeded, RunCause::Normal);
         {
@@ -531,6 +621,114 @@ mod tests {
         );
         assert_eq!(value["receipt"]["execution_id"], execution.to_string());
         assert_eq!(value["evidence"], "sealed", "{value}");
+    }
+
+    /// The `run_settled` frame a local run writes with `evidence`.
+    fn local_frame(evidence: LocalEvidence<'_>) -> serde_json::Value {
+        let mut out = Vec::new();
+        let settlement = RunSettlement::new(RunState::Succeeded, RunCause::Normal);
+        {
+            let mut writer = nika_dap::journal::JsonSink::new(&mut out);
+            write_local_run_settlement(
+                &mut writer,
+                &settlement,
+                &json!({}),
+                nika_types::id::ExecutionId::nil(),
+                "snapshot",
+                evidence,
+                None,
+                None,
+            )
+            .expect("settlement writes");
+        }
+        serde_json::from_slice(&out).expect("valid JSON")
+    }
+
+    /// The `seal` object rides every frame and carries the fact itself: a
+    /// sealed journal says `sealed: true` with `why` and `fix` null; every
+    /// other outcome says `sealed: false` with a `why` of the closed set and
+    /// a `fix` string, so an absent key or a null never has to mean anything.
+    #[test]
+    fn every_frame_says_whether_its_journal_is_sealed_and_why_not() {
+        let journal = Path::new(".nika/traces/exact.ndjson");
+        let proof = |sealed: bool, unsealed: Option<UnsealedNote>| TraceProof {
+            head: "head".to_owned(),
+            len: 3,
+            sealed,
+            unsealed,
+        };
+        // No key handed over, and a keychain known to hold none.
+        let keyless = crate::doctor::unsealed::unsealed_note(
+            nika_dap::journal::SealOutcome::NoKey(nika_dap::seal::KeyMiss::Absent),
+            || {
+                nika_dap::seal::Custody::new(None, nika_dap::seal::KeychainUse::NoTerminal, None)
+                    .with_keys(None, Some(false), None, None)
+            },
+        );
+        let (sealed, unsealed, unexplained) =
+            (proof(true, None), proof(false, keyless), proof(false, None));
+
+        let frame = local_frame(LocalEvidence::Journal {
+            path: journal,
+            proof: &sealed,
+        });
+        assert_eq!(
+            frame["seal"],
+            json!({"sealed": true, "why": null, "fix": null}),
+            "{frame}"
+        );
+        let frame = local_frame(LocalEvidence::Journal {
+            path: journal,
+            proof: &unsealed,
+        });
+        assert_eq!(frame["evidence"], "unsealed", "{frame}");
+        assert_eq!(
+            frame["seal"],
+            json!({"sealed": false, "why": "no-key", "fix": "nika key init"}),
+            "{frame}"
+        );
+
+        let mut bare = Vec::new();
+        let settlement = RunSettlement::new(RunState::Succeeded, RunCause::Normal);
+        write_run_settlement(&mut bare, &settlement, &json!({}), None).expect("writes");
+        let closed = [
+            "no-key",
+            "keychain-not-opened",
+            "key-refused",
+            "not-minted",
+            "no-journal",
+            "journal-lost",
+        ];
+        let frames = [
+            (
+                local_frame(LocalEvidence::Journal {
+                    path: journal,
+                    proof: &unexplained,
+                }),
+                "not-minted",
+            ),
+            (local_frame(LocalEvidence::Lost), "journal-lost"),
+            (local_frame(LocalEvidence::None), "no-journal"),
+            (
+                serde_json::from_slice(&bare).expect("valid JSON"),
+                "no-journal",
+            ),
+        ];
+        for (frame, why) in frames {
+            let seal = &frame["seal"];
+            assert_eq!(seal["sealed"], false, "{frame}");
+            assert_eq!(seal["why"], why, "{frame}");
+            assert!(
+                seal["why"].as_str().is_some_and(|w| closed.contains(&w)),
+                "{frame}"
+            );
+            assert!(
+                seal["fix"]
+                    .as_str()
+                    .is_some_and(|fix| fix == "nika doctor" || fix.contains("--no-trace-file")),
+                "{frame}"
+            );
+        }
     }
 
     #[test]

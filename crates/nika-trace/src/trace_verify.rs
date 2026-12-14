@@ -39,10 +39,14 @@
 //!   its imprint. Any gap drops the report to SEALED with the reason
 //!   printed — and is a FILE failure (a forged anchor is the forgery
 //!   class, not a softer finding).
-//! - **REPLAYED** — ANCHORED or not, `--replay <fresh.ndjson>` runs
-//!   the `trace reproduce` comparison: the recorded run re-executes
+//! - **REPLAYED** — over SEALED, ANCHORED or not, `--replay <fresh.ndjson>`
+//!   runs the `trace reproduce` comparison: the recorded run re-executes
 //!   identically. Verify NEVER re-executes; without the flag the tier
-//!   is stated as not attempted, never faked.
+//!   is stated as not attempted, never faked. The comparison is judged
+//!   on an unsealed journal too: a divergence is exit 2 there as well
+//!   (3 stands when `--sealed` or `--anchored` required a tier it cannot
+//!   reach), and a reproduction is stated as one while the reported tier
+//!   stays OK (a reproduction attests no authorship).
 //!
 //! Two scoped stated verdicts ride beside the ladder — they never move
 //! the tier nor the exit code: the
@@ -1390,10 +1394,13 @@ mod tests {
         assert!(out.text.contains("--sealed"), "{}", out.text);
         // The run key seals later runs; `nika sign` only binds a workflow
         // file to its author, so naming it here sent people to a door that
-        // never seals a journal.
+        // never seals a journal. The verifier may not be the machine that
+        // ran it, so both commands are named, never `key init` alone.
         assert!(
-            out.text
-                .contains("a run key (`nika key init`) makes later runs seal"),
+            out.text.contains(
+                "a run key makes later runs seal (`nika key init`, or `nika key align` \
+                 from a signed release when the OS keychain holds one)"
+            ),
             "{}",
             out.text
         );

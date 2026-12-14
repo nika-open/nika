@@ -4440,6 +4440,61 @@ pub fn nika_dap::inventory::collect_workflow_paths(root: &std::path::Path, dir: 
 pub fn nika_dap::inventory::collect_workflows(root: &std::path::Path) -> (alloc::vec::Vec<nika_dap::inventory::WorkflowFact>, bool, usize, bool)
 pub fn nika_dap::inventory::rollups(facts: &[nika_dap::inventory::WorkflowFact], runs: &[nika_event::fold::RunFact]) -> nika_dap::inventory::Rollups
 pub mod nika_dap::journal
+#[non_exhaustive] pub enum nika_dap::journal::SealOutcome
+pub nika_dap::journal::SealOutcome::NoHash
+pub nika_dap::journal::SealOutcome::NoJournal
+pub nika_dap::journal::SealOutcome::NoKey(nika_dap::seal::KeyMiss)
+pub nika_dap::journal::SealOutcome::NotMinted
+pub nika_dap::journal::SealOutcome::Sealed
+impl core::clone::Clone for nika_dap::journal::SealOutcome
+pub fn nika_dap::journal::SealOutcome::clone(&self) -> nika_dap::journal::SealOutcome
+impl core::cmp::Eq for nika_dap::journal::SealOutcome
+impl core::cmp::PartialEq for nika_dap::journal::SealOutcome
+pub fn nika_dap::journal::SealOutcome::eq(&self, other: &nika_dap::journal::SealOutcome) -> bool
+impl core::fmt::Debug for nika_dap::journal::SealOutcome
+pub fn nika_dap::journal::SealOutcome::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_dap::journal::SealOutcome
+impl core::marker::StructuralPartialEq for nika_dap::journal::SealOutcome
+impl<D> owo_colors::OwoColorize for nika_dap::journal::SealOutcome
+impl<Q, K> equivalent::Equivalent<K> for nika_dap::journal::SealOutcome where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_dap::journal::SealOutcome::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_dap::journal::SealOutcome where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_dap::journal::SealOutcome::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_dap::journal::SealOutcome where U: core::convert::From<T>
+pub fn nika_dap::journal::SealOutcome::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_dap::journal::SealOutcome where U: core::convert::Into<T>
+pub type nika_dap::journal::SealOutcome::Error = core::convert::Infallible
+pub fn nika_dap::journal::SealOutcome::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_dap::journal::SealOutcome where U: core::convert::TryFrom<T>
+pub type nika_dap::journal::SealOutcome::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_dap::journal::SealOutcome::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_dap::journal::SealOutcome where T: core::clone::Clone
+pub type nika_dap::journal::SealOutcome::Owned = T
+pub fn nika_dap::journal::SealOutcome::clone_into(&self, target: &mut T)
+pub fn nika_dap::journal::SealOutcome::to_owned(&self) -> T
+impl<T> core::any::Any for nika_dap::journal::SealOutcome where T: 'static + ?core::marker::Sized
+pub fn nika_dap::journal::SealOutcome::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_dap::journal::SealOutcome where T: ?core::marker::Sized
+pub fn nika_dap::journal::SealOutcome::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_dap::journal::SealOutcome where T: ?core::marker::Sized
+pub fn nika_dap::journal::SealOutcome::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_dap::journal::SealOutcome where T: core::clone::Clone
+pub unsafe fn nika_dap::journal::SealOutcome::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_dap::journal::SealOutcome
+pub fn nika_dap::journal::SealOutcome::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_dap::journal::SealOutcome where T: core::clone::Clone
+pub fn nika_dap::journal::SealOutcome::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_dap::journal::SealOutcome where T: 'static
+pub fn nika_dap::journal::SealOutcome::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> outref::AsOut<T> for nika_dap::journal::SealOutcome where T: core::marker::Copy
+pub fn nika_dap::journal::SealOutcome::as_out(&mut self) -> outref::Out<'_, T>
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_dap::journal::SealOutcome where T: ?core::marker::Sized
+pub fn nika_dap::journal::SealOutcome::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_dap::journal::SealOutcome::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_dap::journal::SealOutcome
+impl<T> tracing::instrument::WithSubscriber for nika_dap::journal::SealOutcome
+impl<T> typenum::type_operators::Same for nika_dap::journal::SealOutcome
+pub type nika_dap::journal::SealOutcome::Output = T
 pub struct nika_dap::journal::JournalHealth
 impl nika_dap::journal::JournalHealth
 pub fn nika_dap::journal::JournalHealth::holds(&self) -> bool
@@ -4630,6 +4685,7 @@ impl<T> tracing::instrument::WithSubscriber for nika_dap::journal::TraceFileSink
 impl<T> typenum::type_operators::Same for nika_dap::journal::TraceFileSink
 pub type nika_dap::journal::TraceFileSink::Output = T
 pub fn nika_dap::journal::seal_journal(trace: &mut nika_dap::journal::TraceFileSink, workflow_hash: core::option::Option<&str>) -> bool
+pub fn nika_dap::journal::seal_journal_outcome(trace: &mut nika_dap::journal::TraceFileSink, workflow_hash: core::option::Option<&str>, teardown: core::option::Option<&nika_dap::seal::SealTeardown>) -> nika_dap::journal::SealOutcome
 pub fn nika_dap::journal::seal_journal_with(trace: &mut nika_dap::journal::TraceFileSink, workflow_hash: core::option::Option<&str>, teardown: core::option::Option<&nika_dap::seal::SealTeardown>) -> bool
 pub fn nika_dap::journal::seal_journal_with_key(trace: &mut nika_dap::journal::TraceFileSink, workflow_hash: core::option::Option<&str>, teardown: core::option::Option<&nika_dap::seal::SealTeardown>, key: impl core::ops::function::FnOnce() -> core::option::Option<(minisign::secret_key::SecretKey, alloc::string::String)>) -> bool
 pub mod nika_dap::liveness
@@ -5912,6 +5968,112 @@ impl<T> tracing::instrument::Instrument for nika_dap::seal::KeyFile
 impl<T> tracing::instrument::WithSubscriber for nika_dap::seal::KeyFile
 impl<T> typenum::type_operators::Same for nika_dap::seal::KeyFile
 pub type nika_dap::seal::KeyFile::Output = T
+#[non_exhaustive] pub enum nika_dap::seal::KeyMiss
+pub nika_dap::seal::KeyMiss::Absent
+pub nika_dap::seal::KeyMiss::NotOwn
+pub nika_dap::seal::KeyMiss::Unopened
+impl core::clone::Clone for nika_dap::seal::KeyMiss
+pub fn nika_dap::seal::KeyMiss::clone(&self) -> nika_dap::seal::KeyMiss
+impl core::cmp::Eq for nika_dap::seal::KeyMiss
+impl core::cmp::PartialEq for nika_dap::seal::KeyMiss
+pub fn nika_dap::seal::KeyMiss::eq(&self, other: &nika_dap::seal::KeyMiss) -> bool
+impl core::fmt::Debug for nika_dap::seal::KeyMiss
+pub fn nika_dap::seal::KeyMiss::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_dap::seal::KeyMiss
+impl core::marker::StructuralPartialEq for nika_dap::seal::KeyMiss
+impl<D> owo_colors::OwoColorize for nika_dap::seal::KeyMiss
+impl<Q, K> equivalent::Equivalent<K> for nika_dap::seal::KeyMiss where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_dap::seal::KeyMiss::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_dap::seal::KeyMiss where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_dap::seal::KeyMiss::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_dap::seal::KeyMiss where U: core::convert::From<T>
+pub fn nika_dap::seal::KeyMiss::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_dap::seal::KeyMiss where U: core::convert::Into<T>
+pub type nika_dap::seal::KeyMiss::Error = core::convert::Infallible
+pub fn nika_dap::seal::KeyMiss::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_dap::seal::KeyMiss where U: core::convert::TryFrom<T>
+pub type nika_dap::seal::KeyMiss::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_dap::seal::KeyMiss::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_dap::seal::KeyMiss where T: core::clone::Clone
+pub type nika_dap::seal::KeyMiss::Owned = T
+pub fn nika_dap::seal::KeyMiss::clone_into(&self, target: &mut T)
+pub fn nika_dap::seal::KeyMiss::to_owned(&self) -> T
+impl<T> core::any::Any for nika_dap::seal::KeyMiss where T: 'static + ?core::marker::Sized
+pub fn nika_dap::seal::KeyMiss::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_dap::seal::KeyMiss where T: ?core::marker::Sized
+pub fn nika_dap::seal::KeyMiss::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_dap::seal::KeyMiss where T: ?core::marker::Sized
+pub fn nika_dap::seal::KeyMiss::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_dap::seal::KeyMiss where T: core::clone::Clone
+pub unsafe fn nika_dap::seal::KeyMiss::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_dap::seal::KeyMiss
+pub fn nika_dap::seal::KeyMiss::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_dap::seal::KeyMiss where T: core::clone::Clone
+pub fn nika_dap::seal::KeyMiss::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_dap::seal::KeyMiss where T: 'static
+pub fn nika_dap::seal::KeyMiss::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> outref::AsOut<T> for nika_dap::seal::KeyMiss where T: core::marker::Copy
+pub fn nika_dap::seal::KeyMiss::as_out(&mut self) -> outref::Out<'_, T>
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_dap::seal::KeyMiss where T: ?core::marker::Sized
+pub fn nika_dap::seal::KeyMiss::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_dap::seal::KeyMiss::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_dap::seal::KeyMiss
+impl<T> tracing::instrument::WithSubscriber for nika_dap::seal::KeyMiss
+impl<T> typenum::type_operators::Same for nika_dap::seal::KeyMiss
+pub type nika_dap::seal::KeyMiss::Output = T
+#[non_exhaustive] pub enum nika_dap::seal::KeyPlace
+pub nika_dap::seal::KeyPlace::Explicit
+pub nika_dap::seal::KeyPlace::Files
+pub nika_dap::seal::KeyPlace::Keychain
+impl core::clone::Clone for nika_dap::seal::KeyPlace
+pub fn nika_dap::seal::KeyPlace::clone(&self) -> nika_dap::seal::KeyPlace
+impl core::cmp::Eq for nika_dap::seal::KeyPlace
+impl core::cmp::PartialEq for nika_dap::seal::KeyPlace
+pub fn nika_dap::seal::KeyPlace::eq(&self, other: &nika_dap::seal::KeyPlace) -> bool
+impl core::fmt::Debug for nika_dap::seal::KeyPlace
+pub fn nika_dap::seal::KeyPlace::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_dap::seal::KeyPlace
+impl core::marker::StructuralPartialEq for nika_dap::seal::KeyPlace
+impl<D> owo_colors::OwoColorize for nika_dap::seal::KeyPlace
+impl<Q, K> equivalent::Equivalent<K> for nika_dap::seal::KeyPlace where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_dap::seal::KeyPlace::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_dap::seal::KeyPlace where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_dap::seal::KeyPlace::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_dap::seal::KeyPlace where U: core::convert::From<T>
+pub fn nika_dap::seal::KeyPlace::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_dap::seal::KeyPlace where U: core::convert::Into<T>
+pub type nika_dap::seal::KeyPlace::Error = core::convert::Infallible
+pub fn nika_dap::seal::KeyPlace::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_dap::seal::KeyPlace where U: core::convert::TryFrom<T>
+pub type nika_dap::seal::KeyPlace::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_dap::seal::KeyPlace::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_dap::seal::KeyPlace where T: core::clone::Clone
+pub type nika_dap::seal::KeyPlace::Owned = T
+pub fn nika_dap::seal::KeyPlace::clone_into(&self, target: &mut T)
+pub fn nika_dap::seal::KeyPlace::to_owned(&self) -> T
+impl<T> core::any::Any for nika_dap::seal::KeyPlace where T: 'static + ?core::marker::Sized
+pub fn nika_dap::seal::KeyPlace::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_dap::seal::KeyPlace where T: ?core::marker::Sized
+pub fn nika_dap::seal::KeyPlace::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_dap::seal::KeyPlace where T: ?core::marker::Sized
+pub fn nika_dap::seal::KeyPlace::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_dap::seal::KeyPlace where T: core::clone::Clone
+pub unsafe fn nika_dap::seal::KeyPlace::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_dap::seal::KeyPlace
+pub fn nika_dap::seal::KeyPlace::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_dap::seal::KeyPlace where T: core::clone::Clone
+pub fn nika_dap::seal::KeyPlace::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_dap::seal::KeyPlace where T: 'static
+pub fn nika_dap::seal::KeyPlace::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> outref::AsOut<T> for nika_dap::seal::KeyPlace where T: core::marker::Copy
+pub fn nika_dap::seal::KeyPlace::as_out(&mut self) -> outref::Out<'_, T>
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_dap::seal::KeyPlace where T: ?core::marker::Sized
+pub fn nika_dap::seal::KeyPlace::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_dap::seal::KeyPlace::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_dap::seal::KeyPlace
+impl<T> tracing::instrument::WithSubscriber for nika_dap::seal::KeyPlace
+impl<T> typenum::type_operators::Same for nika_dap::seal::KeyPlace
+pub type nika_dap::seal::KeyPlace::Output = T
 #[non_exhaustive] pub enum nika_dap::seal::KeychainUse
 pub nika_dap::seal::KeychainUse::AdHoc
 pub nika_dap::seal::KeychainUse::NoTerminal
@@ -6139,15 +6301,18 @@ pub fn nika_dap::seal::custody() -> nika_dap::seal::Custody
 pub fn nika_dap::seal::fingerprint(pubkey_box: &str) -> alloc::string::String
 pub fn nika_dap::seal::key_align() -> core::result::Result<nika_dap::seal::Alignment, alloc::string::String>
 pub fn nika_dap::seal::key_init(force: bool) -> core::result::Result<alloc::string::String, alloc::string::String>
+pub fn nika_dap::seal::key_init_placed(force: bool) -> core::result::Result<(alloc::string::String, nika_dap::seal::KeyPlace), alloc::string::String>
 pub fn nika_dap::seal::key_rotate() -> core::result::Result<alloc::string::String, alloc::string::String>
 pub fn nika_dap::seal::key_trust() -> core::option::Option<(alloc::string::String, alloc::string::String)>
 pub fn nika_dap::seal::keychain_use() -> nika_dap::seal::KeychainUse
 pub fn nika_dap::seal::load_public_box() -> core::option::Option<alloc::string::String>
 pub fn nika_dap::seal::load_served_signing_key() -> core::option::Option<(minisign::secret_key::SecretKey, alloc::string::String)>
 pub fn nika_dap::seal::load_signing_key() -> core::option::Option<(minisign::secret_key::SecretKey, alloc::string::String)>
+pub fn nika_dap::seal::quiet_custody() -> nika_dap::seal::Custody
 pub fn nika_dap::seal::resident_custody()
 pub fn nika_dap::seal::seal_event(run_id: nika_types::id::EventId, at: nika_types::timestamp::Timestamp, head: &str, events: usize, workflow_hash: &str, engine: &str, sk: &minisign::secret_key::SecretKey, pk_box: &str) -> core::option::Option<nika_event::event::Event>
 pub fn nika_dap::seal::seal_event_with(run_id: nika_types::id::EventId, at: nika_types::timestamp::Timestamp, head: &str, events: usize, workflow_hash: &str, engine: &str, teardown: core::option::Option<&nika_dap::seal::SealTeardown>, sk: &minisign::secret_key::SecretKey, pk_box: &str) -> core::option::Option<nika_event::event::Event>
+pub fn nika_dap::seal::try_load_signing_key() -> core::result::Result<(minisign::secret_key::SecretKey, alloc::string::String), nika_dap::seal::KeyMiss>
 pub fn nika_dap::seal::workflow_hash(workflow: &nika_schema::raw::workflow::RawWorkflow) -> core::option::Option<alloc::string::String>
 pub mod nika_dap::sign
 pub enum nika_dap::sign::WorkflowSig

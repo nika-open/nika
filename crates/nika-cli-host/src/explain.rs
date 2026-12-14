@@ -548,9 +548,10 @@ fn cli_fix_hint(code: &str) -> Option<&'static str> {
              did-you-mean names the nearest one)",
         ),
         "NIKA-VAR-021" => Some(
-            "hoist the reference into `with:` — the binding declares the \
-             edge, the body reads `${{ with.<name> }}` (`nika check --fix` \
-             applies it)",
+            "hoist the reference into `with:` — the binding declares the edge, the body reads \
+             `${{ with.<name> }}` (`nika check --fix` applies it). A fan over a task's output: \
+             `with: { rows: ${{ tasks.listed.output }} }`, then `for_each: { items: ${{ with.rows }} }` \
+             (the collection is evaluated once, before any item, from what crossed the boundary)",
         ),
         "NIKA-PARSE-002" => Some(
             "every workflow starts with `nika: <kebab-id>` and a non-empty \

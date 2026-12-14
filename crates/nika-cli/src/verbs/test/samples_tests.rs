@@ -198,7 +198,7 @@ fn a_case_file_that_cannot_be_served_exits_2_before_any_task_runs() {
         ),
         (
             "unknown-key",
-            r#"{"nika_case": 1, "samples": {}, "inputs": {}}"#,
+            r#"{"nika_case": 1, "samples": {}, "golden": {}}"#,
         ),
         ("version", r#"{"nika_case": 9, "samples": {}}"#),
     ] {

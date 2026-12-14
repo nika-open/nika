@@ -58,7 +58,8 @@ pub const TOOLS_EXPORT_VERSION: u32 = 1;
 /// `nika_tools` tool emit.
 ///
 /// One entry per builtin: the model-facing definition (`name` ·
-/// `description` · `parameters` JSON-Schema, whose own `required` may carry
+/// `description` · `parameters` JSON-Schema, and `output`, the JSON Schema
+/// of the value a successful call returns · #2268), whose `required` may carry
 /// CONDITIONAL model hints for `wait`/`fetch`) JOINED with the check-time
 /// contract from the catalog (`category` · declared `args` vocabulary ·
 /// the UNCONDITIONALLY-`required` subset `nika check` scans for). The two
@@ -79,6 +80,7 @@ pub fn tools_json() -> serde_json::Value {
                 "category": entry.map(|b| b.category.as_str()),
                 "description": d.description,
                 "parameters": d.parameters,
+                "output": crate::outputs::output_schema(bare),
                 "args": entry.map_or(&[][..], |b| b.args),
                 "required": entry.map_or(&[][..], |b| b.required),
                 "standalone_invoke": !agent_only,
@@ -458,7 +460,7 @@ fn media_defs() -> Vec<ToolDef> {
                 "speed": { "type": "number", "description": "0.25..=4.0 (openai/local · warned-dropped elsewhere)" },
                 "output_dir": s("directory the audio lands in (created if missing · fs-permit gated)"),
                 "filename_prefix": s("filename stem (default: metadata.page_slug, else `speech`)"),
-                "metadata": { "type": "object", "description": "free-form provenance echoed into output + manifest" },
+                "metadata": { "type": "object", "description": "free-form provenance written into the sidecar manifest (not into the output)" },
                 "manifest": { "type": "boolean", "description": "write the sidecar provenance manifest (default true)" },
                 "timeout_ms": { "type": "integer", "description": "per-request cap · default 120000 (local 300000) · max 600000" },
             }),

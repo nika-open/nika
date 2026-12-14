@@ -434,8 +434,11 @@ pub(super) fn price_resolved(
             Some(nika_schema::raw::ForEachValue::List(arr)) => {
                 Some(arr.as_array().map_or(1, Vec::len) as u64)
             }
+            // A count the file cannot show is bounded by the fan's declared
+            // `max_items` (#1510 · #2259): the run refuses a longer collection.
             Some(nika_schema::raw::ForEachValue::Expression(expr)) => {
                 super::cost::static_vars_array_len(wf, expr)
+                    .or_else(|| (task.value.max_items.as_ref()).map(|cap| u64::from(cap.value)))
             }
             #[allow(
                 clippy::unreachable,

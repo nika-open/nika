@@ -223,4 +223,5 @@ service's own API.
 | `nika trace verify`, `nika trace evidence` | prove what a run did, or export its dossier | [validation](validation-and-execution.md) |
 | `nika sign`, `nika key`, `nika run --require-signature` | bind a file to its author, seal runs | [validation](validation-and-execution.md) |
 | `nika test` with `<file>.golden.json` | pin the typed outputs of a hermetic workflow | `18-bounded-batch` |
+| `nika test --case <name>` with `<file>.<name>.case.json` (`inputs` · `expect` · `samples`) | a rule table: each case keeps its inputs and the facts that must hold; `nika test <file>` runs every case | `nika test --help` |
 | `run: { entropy: { seeded: <n> }, clock: virtual }` | two runs must produce the same journal | spec 01 §run |

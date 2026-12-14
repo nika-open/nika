@@ -40,7 +40,7 @@ pub use example::example;
 use sink::{ExecutionSink, TraceNote, TraceSurface, surface_trace};
 
 mod budget;
-mod ceiling;
+pub(crate) mod ceiling;
 mod dry_run;
 mod epilogue;
 mod execution_adapter;

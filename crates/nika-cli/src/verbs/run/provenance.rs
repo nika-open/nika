@@ -191,6 +191,13 @@ pub(crate) fn run_verdict(
             Ok(checked) => checked,
             Err(verdict) => return *verdict,
         };
+    // The project a run from here takes is the current directory's; when the workflow's own
+    // folder sits under another, both are named before anything runs (#2339).
+    if let Ok(cwd) = std::env::current_dir()
+        && let Some(elsewhere) = super::ceiling::elsewhere(&cwd, file)
+    {
+        eprintln!("project: {}", elsewhere.line());
+    }
     // A Session's run is bound to the bytes its check judged; admission runs only this capture.
     let captured = nika_session::Witness::of(source.source().as_bytes()).0;
     if (host.expected_source.as_deref()).is_some_and(|expected| expected != captured) {

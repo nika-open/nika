@@ -78,6 +78,14 @@ never read, followed, removed or rewritten (`--force` included), never shown
 as this round's output or judged a workflow, and status, exit code and the
 absent `nika run` next step are unchanged.
 
+A Ready write also protects the run traces beside the workflow: it creates or
+completes the `.gitignore` of the destination's folder through
+`nika_onboard::project_file::protect_traces` (#2286). What that did is said in
+both forms: the JSON document's `also_written` is always present, a list empty
+when no other file was written, else one `{path, change, entries}` object
+(`change` is `created` or `appended`, `entries` the three lines it holds); the
+human text adds one line between `wrote` and `next`.
+
 The operator's words carry its money (R4 B15). `build_request` marks the
 request `with_stated_money`: the compile core reads every monetary directive of
 the request (of a creation's replacement request, with or without a seat; of a revision's

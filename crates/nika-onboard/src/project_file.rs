@@ -91,6 +91,23 @@ pub fn report(path: &str, outcome: &Outcome) -> (char, String) {
     }
 }
 
+/// What [`protect_traces`] did to the `.gitignore` beside a workflow it
+/// protects. The entries are [`TRACE_IGNORE_ENTRIES`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TraceIgnore {
+    /// The file was absent: it was created holding the entries (its path).
+    Created(String),
+    /// The file lacked the entries: they were appended (its path).
+    Appended(String),
+    /// The file already held them: nothing was written.
+    Covered,
+}
+
+/// The entries a protecting `.gitignore` holds: the traces, the `nika serve`
+/// token and its job state.
+pub const TRACE_IGNORE_ENTRIES: [&str; 3] = [".nika/traces/", ".nika/serve.token", ".nika/serve/"];
+
 /// Protect local run traces beside an explicitly materialized workflow.
 /// Uses the same adds-only ignore policy as project bootstrap. The traces
 /// are protected only when the entry is in a `.gitignore` git reads. git
@@ -100,14 +117,18 @@ pub fn report(path: &str, outcome: &Outcome) -> (char, String) {
 /// and nika never writes through one; something that is not a regular
 /// file is never read. Either is no protection, so the caller refuses
 /// rather than publish beside it, and the refusal names the way out.
+/// The answer names what was done to the `.gitignore` (#2286), so the
+/// caller can say it beside the workflow it wrote.
 /// # Errors
 /// Returns the filesystem failure, or the `.gitignore` left as it is, to
 /// the materializing caller.
-pub fn protect_traces(dir: &std::path::Path) -> std::io::Result<()> {
+pub fn protect_traces(dir: &std::path::Path) -> std::io::Result<TraceIgnore> {
     use crate::gitignore::Outcome as Ignore;
     let (path, outcome) = crate::gitignore::ensure(&dir.to_string_lossy());
     match outcome {
-        Ignore::Created | Ignore::Appended | Ignore::Covered => Ok(()),
+        Ignore::Created => Ok(TraceIgnore::Created(path)),
+        Ignore::Appended => Ok(TraceIgnore::Appended(path)),
+        Ignore::Covered => Ok(TraceIgnore::Covered),
         Ignore::Failed(message) => Err(std::io::Error::other(message)),
         Ignore::KeptLink => Err(std::io::Error::other(format!(
             "{path} is a link, and git does not read a .gitignore that is a link, so the traces would not be ignored · replace the link with a regular file holding .nika/traces/, then retry"
@@ -122,6 +143,16 @@ pub fn protect_traces(dir: &std::path::Path) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
+    /// The entries a caller names are the ones the section writes.
+    #[test]
+    fn the_named_entries_are_the_entries_the_section_writes() {
+        let written: Vec<&str> = crate::gitignore::SECTION
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .collect();
+        assert_eq!(written, TRACE_IGNORE_ENTRIES);
+    }
+
     /// Trace protection holds only with the entry in a file git reads: a
     /// `.gitignore` created, appended or already covering passes; a folder
     /// in its place, or a link with or without the entry in the file it
@@ -130,10 +161,16 @@ mod tests {
     #[test]
     fn protect_traces_refuses_an_ignore_file_it_leaves_as_it_is() {
         let fresh = fresh_dir("protect-fresh");
-        protect_traces(&fresh).expect("created");
+        assert!(matches!(
+            protect_traces(&fresh).expect("created"),
+            TraceIgnore::Created(path) if path.ends_with(".gitignore")
+        ));
         let laid = std::fs::read_to_string(fresh.join(".gitignore")).expect("read");
         assert!(laid.contains(".nika/traces/"), "{laid}");
-        protect_traces(&fresh).expect("covered");
+        assert_eq!(
+            protect_traces(&fresh).expect("covered"),
+            TraceIgnore::Covered
+        );
 
         let folder = fresh_dir("protect-folder");
         std::fs::create_dir(folder.join(".gitignore")).expect("a folder in its place");

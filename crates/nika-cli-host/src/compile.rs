@@ -29,6 +29,7 @@ use crate::output::{VerbOutput, exit};
 use nika_onboard::compile::{
     CompileOutcome, CompileRequest, CompileStatus, compile, intent_sha256, revise_intent,
 };
+use nika_onboard::project_file::TraceIgnore;
 use std::io::Write as _;
 use std::path::Path;
 
@@ -334,8 +335,9 @@ fn run_with_capture(
     };
     let note = sidecar::keep(sha.as_deref(), note, &outcome);
     let declined = sidecar::decline(sha.as_deref(), &outcome);
-    let written = match write_ready(dest.map(String::as_str), &outcome, args) {
-        Ok(written) => written,
+    let (written, ignore) = match write_ready(dest.map(String::as_str), &outcome, args) {
+        Ok(Some((written, ignore))) => (Some(written), Some(ignore)),
+        Ok(None) => (None, None),
         Err(failure) => return failure,
     };
     // A named destination this compile did not write: what is there remains; only its
@@ -346,32 +348,37 @@ fn run_with_capture(
     let notes = render::Notes {
         plan: note.as_ref(),
         declined: declined.as_ref(),
+        ignore: ignore.as_ref(),
     };
     render::outcome(&outcome, written, existing, notes, args.json)
 }
 
 /// Only a Ready candidate with a named destination is written there, and counted as a draft;
-/// any other outcome writes nothing.
+/// any other outcome writes nothing. The answer carries what was done to the `.gitignore`
+/// beside it (#2286).
 fn write_ready<'a>(
     dest: Option<&'a str>,
     outcome: &CompileOutcome,
     args: &CompileArgs,
-) -> Result<Option<&'a str>, VerbOutput> {
+) -> Result<Option<(&'a str, TraceIgnore)>, VerbOutput> {
     let (Some(dest), Some(candidate)) = (dest, &outcome.candidate) else {
         return Ok(None);
     };
     if outcome.status != CompileStatus::Ready {
         return Ok(None);
     }
-    if let Err(error) = materialize(Path::new(dest), candidate, args.force) {
-        let message = error.to_string();
-        return Err(render::failure(
-            "destination",
-            &message,
-            exit::ENV,
-            args.json,
-        ));
-    }
+    let ignore = match materialize(Path::new(dest), candidate, args.force) {
+        Ok(ignore) => ignore,
+        Err(error) => {
+            let message = error.to_string();
+            return Err(render::failure(
+                "destination",
+                &message,
+                exit::ENV,
+                args.json,
+            ));
+        }
+    };
     crate::metrics::record_if_enabled(
         crate::metrics::EventKind::DraftCreated,
         crate::metrics::Facts {
@@ -379,7 +386,7 @@ fn write_ready<'a>(
             ..crate::metrics::Facts::none()
         },
     );
-    Ok(Some(dest))
+    Ok(Some((dest, ignore)))
 }
 
 /// What a seated compile reads before any file is observed or any request sent: the authoring
@@ -550,7 +557,7 @@ fn workflow_id(dest: &str) -> String {
     }
 }
 
-fn materialize(dest: &Path, candidate: &str, force: bool) -> std::io::Result<()> {
+fn materialize(dest: &Path, candidate: &str, force: bool) -> std::io::Result<TraceIgnore> {
     let conflict = || {
         std::io::Error::new(
             std::io::ErrorKind::AlreadyExists,
@@ -573,7 +580,7 @@ fn materialize(dest: &Path, candidate: &str, force: bool) -> std::io::Result<()>
     pending.as_file().sync_all()?;
     // A protection failure is reported BEFORE destination publication. An existing
     // destination remains byte-identical; the temporary candidate is dropped.
-    nika_onboard::project_file::protect_traces(parent)?;
+    let ignore = nika_onboard::project_file::protect_traces(parent)?;
     let result = if force {
         pending.persist(dest)
     } else {
@@ -586,7 +593,7 @@ fn materialize(dest: &Path, candidate: &str, force: bool) -> std::io::Result<()>
             e.error
         }
     })?;
-    Ok(())
+    Ok(ignore)
 }
 
 #[cfg(test)]

@@ -1337,12 +1337,20 @@ fn the_cli_door_prints_the_core_document_for_every_shared_parity_case() {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let out = call(room.path(), &args);
         let mut printed = result(&out);
-        // `written` is the one fact only this door owns; the rest is the core's.
-        let written = printed.as_object_mut().expect("document").remove("written");
+        // `written` and `also_written` are the facts only this door owns (#2286); the rest is
+        // the core's.
+        let document = printed.as_object_mut().expect("document");
+        let written = document.remove("written");
+        let also = document.remove("also_written");
         assert_eq!(
             written,
             Some(Value::Null),
             "{name}: a preview writes nothing"
+        );
+        assert_eq!(
+            also,
+            Some(Value::Array(Vec::new())),
+            "{name}: a preview writes no other file"
         );
         // Both sides cross the same printer and parser, so a float in the Check report
         // cannot differ by a parse round trip alone.

@@ -61,6 +61,8 @@ fn authority_stop(out: &CompileOutcome) -> Option<String> {
 pub(super) struct Notes<'a> {
     pub(super) plan: Option<&'a super::sidecar::Note>,
     pub(super) declined: Option<&'a super::sidecar::Declined>,
+    /// What the write did to the `.gitignore` beside the workflow (#2286).
+    pub(super) ignore: Option<&'a nika_onboard::project_file::TraceIgnore>,
 }
 
 pub(super) fn outcome(
@@ -84,6 +86,9 @@ pub(super) fn outcome(
         let mut document = outcome_document(out);
         if let Some(object) = document.as_object_mut() {
             object.insert("written".to_owned(), json!(written));
+            // #2286 · every other file this compile wrote or changed, always present: an
+            // empty list says nothing else was touched.
+            object.insert("also_written".to_owned(), also_written(notes.ignore));
             // The caller-named destination this compile left as it was (R4 A6): never this
             // round's output, never judged a workflow.
             if let Some(path) = existing {
@@ -113,6 +118,30 @@ pub(super) fn outcome(
         human(out, written, existing, notes)
     };
     VerbOutput { text, code }
+}
+
+/// The `.gitignore` a write created or completed, as `also_written` names it: its path, the
+/// change (`created` · `appended`) and the entries it now holds.
+fn also_written(ignore: Option<&nika_onboard::project_file::TraceIgnore>) -> serde_json::Value {
+    use nika_onboard::project_file::{TRACE_IGNORE_ENTRIES, TraceIgnore};
+    let entry = |path: &str, change: &str| json!({"path": path, "change": change, "entries": TRACE_IGNORE_ENTRIES});
+    match ignore {
+        Some(TraceIgnore::Created(path)) => json!([entry(path, "created")]),
+        Some(TraceIgnore::Appended(path)) => json!([entry(path, "appended")]),
+        _ => json!([]),
+    }
+}
+
+/// The one human line for a `.gitignore` the write created or completed; none when it already
+/// held the entries.
+fn ignore_line(ignore: Option<&nika_onboard::project_file::TraceIgnore>) -> Option<String> {
+    use nika_onboard::project_file::{TRACE_IGNORE_ENTRIES, TraceIgnore};
+    let entries = TRACE_IGNORE_ENTRIES.join(", ");
+    match ignore? {
+        TraceIgnore::Created(path) => Some(format!("created {path} · it ignores {entries}")),
+        TraceIgnore::Appended(path) => Some(format!("added {entries} to {path}")),
+        _ => None,
+    }
 }
 
 /// The human reading of an outcome: its status, every question and finding, the plan record,
@@ -150,9 +179,13 @@ fn human(
         } else {
             dest.to_owned()
         };
+        let _ = writeln!(text, "wrote {dest}");
+        if let Some(line) = ignore_line(notes.ignore) {
+            let _ = writeln!(text, "{line}");
+        }
         let _ = writeln!(
             text,
-            "wrote {dest}\nnext · nika run {}",
+            "next · nika run {}",
             crate::output::sh_word(&run_path)
         );
     } else if let Some(candidate) = &out.candidate {
@@ -253,6 +286,7 @@ mod tests {
         let plan = |note| super::Notes {
             plan: Some(note),
             declined: None,
+            ignore: None,
         };
         let human = super::outcome(&out, None, None, plan(&removed), false);
         assert_eq!(
@@ -283,6 +317,39 @@ mod tests {
         assert_eq!((human.code, machine.code), (2, 2));
     }
 
+    /// #2286 · a write that created or completed the `.gitignore` beside the workflow says so
+    /// between `wrote` and `next`; one that found it covering adds no line.
+    #[test]
+    fn the_gitignore_a_write_touched_is_named_in_words() {
+        use nika_onboard::project_file::TraceIgnore;
+        let intent = "Read ./a.md and do something clever with it, then write ./b.md";
+        let out = compile(&CompileRequest::create(intent)).expect("compiles");
+        let with = |ignore| super::Notes {
+            plan: None,
+            declined: None,
+            ignore: Some(ignore),
+        };
+        let lines = |ignore| {
+            let text = super::outcome(&out, Some("x.nika"), None, with(ignore), false).text;
+            text.lines()
+                .skip_while(|line| !line.starts_with("wrote "))
+                .take(3)
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let appended = TraceIgnore::Appended("./.gitignore".to_owned());
+        let covered = TraceIgnore::Covered;
+        assert_eq!(
+            lines(&appended),
+            [
+                "wrote x.nika",
+                "added .nika/traces/, .nika/serve.token, .nika/serve/ to ./.gitignore",
+                "next · nika run x.nika",
+            ]
+        );
+        assert_eq!(lines(&covered), ["wrote x.nika", "next · nika run x.nika"]);
+    }
+
     /// The lines of `text` that name the kept rejections.
     fn declined_lines(text: &str) -> Vec<&str> {
         text.lines()
@@ -302,6 +369,7 @@ mod tests {
         let notes = |declined| super::Notes {
             plan: None,
             declined: Some(declined),
+            ignore: None,
         };
         let carried = Declined::Carried(path.clone());
         let human = super::outcome(&out, None, None, notes(&carried), false);

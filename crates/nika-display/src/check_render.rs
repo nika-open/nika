@@ -175,6 +175,7 @@ pub fn render(
     );
     security_rungs(&mut out, report, wf, t);
     run_rung(&mut out, report, wf, t);
+    let coded = any_coded_row(report, models_audit, skills, drift_hints);
     hints_and_verdict(
         &mut out,
         report,
@@ -183,10 +184,28 @@ pub fn render(
         repair_target,
         t,
         drift_hints,
-        (verdict, layers),
+        (verdict, layers, coded),
     );
     paint_dag_if_interactive(&mut out, wf, report, t);
     out
+}
+
+/// Whether any row printed carries a code `nika explain` can teach: a finding, a hint, a
+/// drift row, a MODELS row or a SKILLS row (each carries its code).
+fn any_coded_row(
+    report: &CheckReport,
+    models_audit: &ModelsAudit,
+    skills: &nika_schema::ResolvedSkills,
+    drift_hints: &[String],
+) -> bool {
+    !drift_hints.is_empty()
+        || !skills.findings.is_empty()
+        || report.hints.iter().any(|hint| hint.code.is_some())
+        || report.findings.iter().any(|finding| finding.code.is_some())
+        || models_audit
+            .findings
+            .iter()
+            .any(|finding| finding.code.is_some())
 }
 
 /// The security rungs, in the order the report reads them: what the run writes and launches,

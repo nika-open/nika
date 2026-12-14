@@ -435,6 +435,44 @@ fn a_yaml_cause_names_what_the_line_shows_and_nothing_else() {
     assert!(bare.contains("an expression must be quoted"), "{bare}");
 }
 
+/// An anchor written to share a value, and an alias whose anchor the file never defines, are
+/// refused with the way the language shares a value: a `const:` entry. An unquoted value that
+/// starts with `*` (markdown emphasis, a glob) is told to be quoted. A `&` or `*` inside a quoted
+/// value is text and is kept as written.
+#[test]
+fn an_anchor_or_an_alias_is_refused_with_the_const_that_shares_a_value() {
+    let teaching = "in a workflow, a value several tasks share is declared once under `const:` \
+                    and read as `${{ const.<name> }}`";
+    let quote = "a value that starts with `*` is read as an alias: quote it to keep it as text";
+    let anchor = "nika: p\npermits:\n  tools: [\"nika:jq\"]\ntasks:\n  first:\n    invoke:\n      tool: \"nika:jq\"\n      args:\n        input: [3, 1, 2]\n        expression: &sorted \"sort\"\n";
+    let alias = "nika: p\npermits:\n  tools: [\"nika:jq\"]\ntasks:\n  first:\n    invoke:\n      tool: \"nika:jq\"\n      args:\n        input: [3, 1, 2]\n        expression: *sorted\n";
+    for (source, aliased) in [(anchor, false), (alias, true)] {
+        let err = refusal(source);
+        assert_eq!(span_line(source, &err), 10, "{source:?} → {err:?}");
+        let message = err.to_string();
+        assert!(message.contains(teaching), "{message}");
+        assert!(
+            message.contains("`&name`") && message.contains("`*name`"),
+            "{message}"
+        );
+        assert_eq!(message.contains(quote), aliased, "{message}");
+    }
+    let emphasis =
+        "nika: p\nmodel: mock/echo\ntasks:\n  a:\n    infer:\n      prompt: **Rules** be brief\n";
+    let err = refusal(emphasis);
+    assert_eq!(span_line(emphasis, &err), 6, "{err:?}");
+    assert!(err.to_string().contains(quote), "{err}");
+
+    let quoted =
+        "nika: p\nmodel: mock/echo\ntasks:\n  a:\n    infer: {prompt: \"say &x and *y\"}\n";
+    let wf = parse(quoted, FileId::new(0), ParseMode::Strict).expect("a quoted & or * is text");
+    let prompt = wf.tasks.iter().find_map(|task| match &task.value.action {
+        crate::raw::RawAction::Infer(infer) => Some(infer.prompt.value.clone()),
+        _ => None,
+    });
+    assert_eq!(prompt.as_deref(), Some("say &x and *y"));
+}
+
 /// A scanner that ran out of input names the stream end; the frame names where the content
 /// ended (the place the missing closer belongs), never a blank line past it, and the cause
 /// says the file ended there.

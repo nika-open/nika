@@ -832,7 +832,7 @@ fn fold_unknown_tool(t: &crate::UnknownTool) -> UnifiedFinding {
             "unknown_tool",
             "TOOLS",
             format!(
-                "`{}` names MCP server `{server}` which is not configured in `.nika/mcp_servers.json` (task `{}`) — check fail-closed; declare the server in the registry",
+                "`{}` names MCP server `{server}` which is not configured in `.nika/mcp_servers.json` (task `{}`) — check fail-closed; declare the server in the registry, whose shape is `{{\"mcp_servers_format\": 1, \"servers\": {{\"{server}\": {{\"command\": \"…\", \"args\": []}}}}}}` (a file of another shape names no server)",
                 t.tool, t.task
             ),
         );
@@ -1467,6 +1467,28 @@ tasks:
                 .any(|f| f.code.as_deref() == Some("NIKA-INVOKE-001")
                     && f.message.contains("spotify")),
             "omitted server is still a ghost"
+        );
+    }
+
+    /// A registry written in another shape names no server, and the refusal shows the shape
+    /// a declaration of the named server takes, so the file can be compared with it.
+    #[test]
+    fn the_unconfigured_server_refusal_shows_the_registry_shape() {
+        let r = composed(SPOTIFY_SEARCH, &mut |p| match p {
+            ".nika/mcp_servers.json" => Ok(r#"{"spotify":{"command":"npx","args":[]}}"#.to_owned()),
+            _ => Err("absent".to_owned()),
+        });
+        let refusals: Vec<&str> = (r.findings.iter())
+            .filter(|f| f.code.as_deref() == Some("NIKA-INVOKE-001"))
+            .map(|f| f.message.as_str())
+            .collect();
+        assert_eq!(refusals.len(), 1, "{refusals:?}");
+        assert!(
+            refusals[0].contains(
+                r#"`{"mcp_servers_format": 1, "servers": {"spotify": {"command": "…", "args": []}}}`"#
+            ) && refusals[0].contains("a file of another shape names no server"),
+            "{}",
+            refusals[0]
         );
     }
 

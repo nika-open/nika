@@ -985,7 +985,7 @@ fn inspect_invoke_is_not_hinted_as_unwired() {
 #[test]
 fn markdown_glob_without_readme_exclude_is_hinted() {
     let h = hints_of(
-        "nika: w\npermits: { tools: [\"nika:glob\"], fs: { read: [\"held\"] } }\ntasks:\n  find:\n    invoke: { tool: \"nika:glob\", args: { pattern: \"held/*.md\" } }\n",
+        "nika: w\nmodel: mock/echo\npermits: { tools: [\"nika:glob\"], fs: { read: [\"held\"] } }\ntasks:\n  find:\n    invoke: { tool: \"nika:glob\", args: { pattern: \"held/*.md\" } }\n  sort:\n    with: { files: \"${{ tasks.find.output }}\" }\n    infer: { prompt: \"Sort ${{ with.files }}\", max_tokens: 50 }\n",
     );
     let hit = h
         .iter()
@@ -998,11 +998,67 @@ fn markdown_glob_without_readme_exclude_is_hinted() {
     );
 
     let excluded = hints_of(
-        "nika: w\npermits: { tools: [\"nika:glob\"], fs: { read: [\"held\"] } }\ntasks:\n  find:\n    invoke: { tool: \"nika:glob\", args: { pattern: \"held/*.md\", exclude: \"**/README.md\" } }\n",
+        "nika: w\nmodel: mock/echo\npermits: { tools: [\"nika:glob\"], fs: { read: [\"held\"] } }\ntasks:\n  find:\n    invoke: { tool: \"nika:glob\", args: { pattern: \"held/*.md\", exclude: \"**/README.md\" } }\n  sort:\n    with: { files: \"${{ tasks.find.output }}\" }\n    infer: { prompt: \"Sort ${{ with.files }}\", max_tokens: 50 }\n",
     );
     assert!(
         !excluded.iter().any(|x| x.kind == "glob-readme"),
         "markdown glob without readme exclude is hinted"
+    );
+}
+
+/// The hint fires only on a glob whose last segment can match `README.md`, in a file where a
+/// model may read what it gathers. A segment that names its file, or whose literal head or tail
+/// no README has, stays silent; so does a file with no `infer:` or `agent:` task that calls no
+/// child workflow.
+#[test]
+fn the_readme_hint_reads_the_last_segment_and_the_files_model() {
+    let read = "  sort:\n    with: { files: \"${{ tasks.find.output }}\" }\n    infer: { prompt: \"Sort ${{ with.files }}\", max_tokens: 50 }\n";
+    let glob = |pattern: &str, extra: &str| {
+        hints_of(&format!(
+            "nika: w\nmodel: mock/echo\npermits: {{ tools: [\"nika:glob\"], fs: {{ read: [\"./notes/**\"] }} }}\ntasks:\n  find:\n    invoke: {{ tool: \"nika:glob\", args: {{ pattern: \"{pattern}\" }} }}\n{extra}"
+        ))
+        .into_iter()
+        .filter(|hint| hint.kind == "glob-readme")
+        .collect::<Vec<_>>()
+    };
+    for silent in [
+        "./notes/*/SKILL.md",
+        "./notes/**/guide.md",
+        "./notes/README.md",
+        "./notes/2024-*.md",
+        "./notes/*-draft.md",
+    ] {
+        assert!(
+            glob(silent, read).is_empty(),
+            "{silent} cannot match a README"
+        );
+    }
+    for fires in [
+        "./notes/*/*.md",
+        "./notes/R*.md",
+        "./notes/read?e.md",
+        "./notes/{a,b}.md",
+    ] {
+        let found = glob(fires, read);
+        assert_eq!(found.len(), 1, "{fires}: {found:?}");
+        assert!(
+            found[0]
+                .advice
+                .contains("before a paid infer classifies the table of contents"),
+            "{}",
+            found[0].advice
+        );
+    }
+    assert!(
+        glob("./notes/*/*.md", "").is_empty(),
+        "no model task reads the set"
+    );
+    // A child workflow may hold the infer that reads the set.
+    let child = "  classify:\n    invoke: { workflow: \"./classify.nika\" }\n";
+    assert_eq!(
+        glob("./notes/*/*.md", child).len(),
+        1,
+        "a child workflow may read the set"
     );
 }
 

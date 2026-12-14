@@ -137,6 +137,39 @@ fn hash_decodes_literal_content_by_the_run_reading() {
             json!({"content": "abc", "content_encoding": 64}),
             "content_encoding",
         ),
+        // A templated content whose literal shape no substitution can make valid.
+        (
+            json!({"content": ["${{ inputs.part }}"], "content_encoding": "base64"}),
+            "base64 string",
+        ),
+        (
+            json!({"content": ["${{ inputs.part }}"], "content_encoding": "hex"}),
+            "string of hex digits",
+        ),
+        (
+            json!({"content": {"a": "${{ inputs.x }}"}, "content_encoding": "hex"}),
+            "string of hex digits",
+        ),
+        (
+            json!({"content": {"data": "${{ inputs.x }}"}, "content_encoding": "base64"}),
+            "{bytes_base64, len}",
+        ),
+        (
+            json!({"content": {"bytes_base64": "${{ inputs.x }}", "len": 3, "mime": "x"}, "content_encoding": "base64"}),
+            "{bytes_base64, len}",
+        ),
+        (
+            json!({"content": {"data": "${{ inputs.x }}", "len": 3}, "content_encoding": "base64"}),
+            "{bytes_base64, len}",
+        ),
+        (
+            json!({"content": {"bytes_base64": "${{ inputs.x }}", "size": 3}, "content_encoding": "base64"}),
+            "{bytes_base64, len}",
+        ),
+        (
+            json!({"content": {"bytes_base64": "${{ inputs.x }}", "len": 3}, "content_encoding": "hex"}),
+            "string of hex digits",
+        ),
     ] {
         let found = only("nika:hash", &args);
         assert!(found.contains(said), "{args} → {found}");

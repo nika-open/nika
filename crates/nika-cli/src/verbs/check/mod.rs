@@ -794,7 +794,7 @@ fn naming_note(text: &mut String, theme: Theme, path: &str, wf: &nika_schema::ra
         .find(|c: char| !c.is_ascii_digit())
         .filter(|&i| i > 0 && matches!(stem.as_bytes()[i], b'-' | b'_'))
         .map_or(stem, |i| &stem[i + 1..]);
-    if bare == name {
+    if names_the_stem(name, bare) {
         return;
     }
     let _ = write!(
@@ -804,6 +804,20 @@ fn naming_note(text: &mut String, theme: Theme, path: &str, wf: &nika_schema::ra
          forgotten header after a copy is not.\n",
         theme.paint(Role::Dim, "note ·")
     );
+}
+
+/// Whether a workflow's name carries its file's stem: the stem itself, or the stem with a
+/// prefix or a suffix joined by `-` (`acme-report` for `report.nika`, the project
+/// convention that keeps traces of several projects apart). A copied file whose header
+/// was never changed shares nothing with its new stem.
+fn names_the_stem(name: &str, stem: &str) -> bool {
+    name == stem
+        || name
+            .strip_suffix(stem)
+            .is_some_and(|head| head.len() > 1 && head.ends_with('-'))
+        || name
+            .strip_prefix(stem)
+            .is_some_and(|tail| tail.len() > 1 && tail.starts_with('-'))
 }
 
 /// `--json` parse-fatal verdict: one findings row, `parse_fatal: true`. A typed parser refusal,

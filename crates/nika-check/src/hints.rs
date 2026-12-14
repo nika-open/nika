@@ -334,10 +334,7 @@ pub(super) fn scan_hints(wf: &RawWorkflow) -> Vec<Hint> {
     // is a standing decision about what happens with no human present.
     // The same predicate the trifecta lane's ② leg reads, so the two
     // cannot disagree about what counts as an effect.
-    let gates_an_effect = wf
-        .tasks
-        .iter()
-        .any(|t| crate::trifecta::egress_capable(&t.value.action));
+    let facts = invoke::FileFacts::of(wf);
     for task in &wf.tasks {
         let t = &task.value;
         let id = t.id.value.as_str();
@@ -374,7 +371,7 @@ pub(super) fn scan_hints(wf: &RawWorkflow) -> Vec<Hint> {
             RawAction::Exec(exec) => {
                 push_exec_json_capture_hint(&mut hints, t, exec);
             }
-            RawAction::Invoke(a) => push_invoke_hints(&mut hints, t, a, &consts, gates_an_effect),
+            RawAction::Invoke(a) => push_invoke_hints(&mut hints, t, a, &consts, facts),
             #[allow(
                 clippy::unreachable,
                 reason = "non_exhaustive future variant — enum and checker ship together; fail loud beats silently-wrong output"
@@ -1161,7 +1158,18 @@ fn collect_digit_string_enums(node: &serde_json::Value, path: &str, out: &mut Ve
 
 /// A markdown glob that will also match a README sitting in the same
 /// tree. Authors then spend a paid infer wave classifying the README.
-fn push_glob_readme_hint(hints: &mut Vec<Hint>, id: &str, a: &nika_schema::raw::RawInvokeAction) {
+fn push_glob_readme_hint(
+    hints: &mut Vec<Hint>,
+    id: &str,
+    a: &nika_schema::raw::RawInvokeAction,
+    calls_a_model: bool,
+) {
+    // The risk is a model classifying the README as a record: a file with no `infer:` or
+    // `agent:` task and no child workflow call pays for no such reading (the paid-run family,
+    // `PAID_RUN_KINDS`).
+    if !calls_a_model {
+        return;
+    }
     let Some(tool) = a.tool() else {
         return;
     };
@@ -1180,7 +1188,7 @@ fn push_glob_readme_hint(hints: &mut Vec<Hint>, id: &str, a: &nika_schema::raw::
     let md_glob = std::path::Path::new(pattern)
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("md"));
-    if !md_glob {
+    if !md_glob || !last_segment_can_match_readme(pattern) {
         return;
     }
     let excluded = match args.value.get("exclude") {
@@ -1204,6 +1212,28 @@ fn push_glob_readme_hint(hints: &mut Vec<Hint>, id: &str, a: &nika_schema::raw::
              table of contents as a record"
         ),
     ));
+}
+
+/// Whether the last segment of a glob can match `README.md`, in either case. A segment with no
+/// wildcard names its own file (`notes/*/SKILL.md`). A `*` or `?` segment matches it only when
+/// the literal text before its first wildcard begins `readme.md` and the text after its last
+/// one ends it (`*.md` and `R*.md` do, `2024-*.md` and `*-draft.md` do not). A `[…]` or `{…}`
+/// segment is not read and counts as a match.
+fn last_segment_can_match_readme(pattern: &str) -> bool {
+    const README: &str = "readme.md";
+    let last = pattern
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(pattern)
+        .to_ascii_lowercase();
+    if last.contains(['[', '{']) {
+        return true;
+    }
+    let (Some(first), Some(end)) = (last.find(['*', '?']), last.rfind(['*', '?'])) else {
+        return false;
+    };
+    let (head, tail) = (&last[..first], &last[end + 1..]);
+    README.starts_with(head) && README.ends_with(tail) && head.len() + tail.len() <= README.len()
 }
 
 /// An `infer:` that asks the model to name the verdict (belt · level ·

@@ -77,9 +77,24 @@ fn line_at(yaml: &str, at: usize) -> &str {
 
 /// The cause behind the YAML errors a newcomer meets most, read on the line the
 /// scanner stopped at: a `: ` inside a plain value (or a key that meant to nest),
-/// an unquoted `${{ … }}` inside a flow mapping, and a flow collection the file
-/// never closed. `None` when the line shows none of them.
+/// an unquoted `${{ … }}` inside a flow mapping, a flow collection the file
+/// never closed, an unquoted value that starts with `*` (read as an alias), and
+/// an anchor written to share a value. `None` when the line shows none of them.
 fn yaml_syntax_cause(raw: &str, line: &str, at_end: bool) -> Option<String> {
+    const SHARE: &str = "anchors (`&name`) and aliases (`*name`) are not part of the language: \
+                         in a workflow, a value several tasks share is declared once under \
+                         `const:` and read as `${{ const.<name> }}`";
+    if raw.contains("unknown anchor") {
+        return Some(format!(
+            "a value that starts with `*` is read as an alias: quote it to keep it as text \
+             (`prompt: \"**Rules** …\"`) · {SHARE}"
+        ));
+    }
+    if raw.contains("Unexpected definition of anchor") {
+        return Some(format!(
+            "{SHARE} · a value that starts with `&` as text is quoted"
+        ));
+    }
     if raw.contains("mapping values are not allowed")
         && let Some(cause) = colon_in_plain_value(line)
     {

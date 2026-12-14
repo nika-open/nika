@@ -407,6 +407,79 @@ tasks:
         );
     }
 
+    /// A workspace file whose rows all come without a code, and which `--fix` cannot change,
+    /// gets no NEXT line: there is no coded finding to explain and no repair to apply. A coded
+    /// row on the same file brings the line back.
+    #[test]
+    fn no_next_line_when_no_row_has_a_code_and_fix_has_nothing() {
+        let uncoded = "nika: n
+model: mock/echo
+inputs:
+  topic: { type: string, required: true }
+tasks:
+  a:
+    infer: { prompt: \"${{ inputs.topic }}\", max_tokens: 50 }
+";
+        let wf = parse(uncoded, FileId::new(0), ParseMode::Strict).expect("parses");
+        let report = nika_check::check(&wf);
+        assert!(
+            report.hints.iter().all(|hint| hint.code.is_none())
+                && report.findings.iter().all(|finding| finding.code.is_none()),
+            "the fixture has no coded row: {:?} {:?}",
+            report.hints,
+            report.findings
+        );
+        let out = rendered(uncoded, "n.nika");
+        assert!(out.contains("[inputs] required input(s)"), "{out}");
+        assert!(!out.contains("NEXT"), "{out}");
+        assert!(!out.contains("coded findings"), "{out}");
+
+        // A coded MODELS row on the same file brings the line back.
+        let models = ModelsAudit::new(
+            vec![
+                ModelFinding::new(
+                    "acme/x".to_owned(),
+                    vec!["a".to_owned()],
+                    "names no known provider".to_owned(),
+                )
+                .with_code("NIKA-PROVIDER-001"),
+            ],
+            0,
+            0,
+        );
+        let out = render(
+            &report,
+            &wf,
+            uncoded,
+            "n.nika",
+            RepairTarget::WorkspaceFile,
+            Theme::new(false, false, false),
+            &models,
+            &nika_schema::ResolvedSkills::default(),
+            &[],
+            report.is_clean(),
+            &crate::check_render::VerdictLayers::default(),
+        );
+        assert!(out.contains("NIKA-PROVIDER-001"), "{out}");
+        assert!(
+            out.contains("see `nika explain` for coded findings"),
+            "{out}"
+        );
+
+        let coded = "nika: q
+permits: { exec: [date] }
+tasks:
+  t:
+    exec: { command: [date] }
+";
+        let out = rendered(coded, "q.nika");
+        assert!(out.contains("[native-first/"), "{out}");
+        assert!(
+            out.contains("see `nika explain` for coded findings — nothing here is a typed rename"),
+            "{out}"
+        );
+    }
+
     #[test]
     fn next_command_quotes_paths_and_never_offers_fix_for_stdin() {
         // The fixture needs BOTH halves the NEXT line is gated on: a hint

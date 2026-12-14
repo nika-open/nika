@@ -4802,6 +4802,7 @@ dependencies = [
  "nika-tmpl",
  "nika-types",
  "proptest",
+ "regex",
  "serde",
  "serde_json",
  "stacker",

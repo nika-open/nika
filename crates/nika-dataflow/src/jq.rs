@@ -37,6 +37,7 @@ use crate::errors::DataflowError;
 mod depth;
 mod guard;
 mod isolation;
+mod unicode_regex;
 mod wire;
 
 pub use depth::{TooNested, check_input, natives, render, render_error};

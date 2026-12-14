@@ -107,6 +107,14 @@ Two reasons, one mechanism (the same two as every descent):
   its own words (`≥ $0.00 (1 unpriced)`), the storyboard in its own
   (`unpriced (1 call)`).
 
+### What a verdict covers
+
+Every `trace verify` verdict ends with the line `not compared · the files the
+run wrote: …`, in the prose and in the JSON `lines` (#2291). The verifier reads
+the journal and never the files a task wrote, so a file changed after the run
+verifies the same, and the verdict says so rather than let `OK` read as a
+judgment of the files.
+
 ### Captured journal and kept run
 
 `trace_verify::verify_captured(trace, raw, opts)` applies the same verifier to

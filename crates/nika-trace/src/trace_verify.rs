@@ -168,8 +168,14 @@ fn ladder_lines(raw: &str, report: &tier::TierReport) -> Vec<String> {
         .with_media(nika_catalog::media_pricing_record()),
     );
     lines.extend(leg.lines.iter().cloned());
+    lines.push(NOT_COMPARED.to_owned());
     lines
 }
+
+/// The scope of every verdict (#2291): the journal is what is verified.
+/// Nothing reads the files the run wrote, so one changed after the run
+/// verifies the same, and the line says it.
+const NOT_COMPARED: &str = "not compared · the files the run wrote: verify reads the journal only, so a file changed after the run verifies the same";
 
 /// What the lease says about an INCOMPLETE journal's writer (ADR-129).
 fn liveness_line(liveness: nika_dap::liveness::Liveness) -> String {

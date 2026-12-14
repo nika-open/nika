@@ -275,6 +275,8 @@ struct CliExecutionRequest<'a> {
     /// The door that started the run: only `nika run` and an armed beat witness a world a
     /// standing consent record may later be granted from.
     door: nika_cli_host::lane::RunDoor,
+    /// What the trace collection at this run's start did (#2285).
+    gc: &'a nika_cli_host::retention::RunStartGc,
 }
 
 impl CliExecutionRequest<'_> {
@@ -383,7 +385,7 @@ pub(crate) fn run_arm_context(
     shot: &nika_arm::fire::RunShot,
     door: nika_cli_host::lane::RunDoor,
 ) -> RunVerdict {
-    run_start_gc(false, false, None);
+    let gc = run_start_gc(false, false, None);
     let vars: Vec<String> = shot.input_vars().collect();
     let request = CliExecutionRequest {
         file: shot.workflow(),
@@ -405,6 +407,7 @@ pub(crate) fn run_arm_context(
         invocation_cost: Some(shot.ceiling()),
         run_facts: arm_run_facts(shot),
         door,
+        gc: &gc,
     };
     run_admitted_context(context, &request, shot.root().to_path_buf())
 }
@@ -450,7 +453,10 @@ pub(super) fn run_admitted(
     no_outputs: bool,
     max_cost_usd: Option<f64>,
     invocation_cost: Option<f64>,
-    host: &nika_cli_host::lane::RunHostOptions,
+    (host, gc): (
+        &nika_cli_host::lane::RunHostOptions,
+        &nika_cli_host::retention::RunStartGc,
+    ),
 ) -> RunVerdict {
     let machine = output_json || json;
     let (project, root, display_root) = match nika_cli_host::source::execution_project(file) {
@@ -503,6 +509,7 @@ pub(super) fn run_admitted(
         invocation_cost,
         run_facts: nika_runtime::RunFacts::default(),
         door: host.door,
+        gc,
     };
     let session = service.begin(admitted);
     let outcome = run_admitted_context_over(session.context(), &request, display_root, &probes);
@@ -721,7 +728,7 @@ fn execute_request(
             request.task_filter.is_some(),
         ),
         cancel,
-        world,
+        (world, request.gc),
     );
     if !(world.held.as_ref()).is_some_and(super::standing_door::Held::lost_a_reuse) {
         return verdict;
@@ -929,6 +936,7 @@ mod tests {
         std::fs::write(&root, "nika: replacement\nceiling: 0.50\n")
             .expect("replace visible pathname after admission");
         let file = root.to_string_lossy();
+        let gc = nika_cli_host::retention::RunStartGc::default();
         let request = CliExecutionRequest {
             file: &file,
             repair_target: nika_display::check_render::RepairTarget::WorkspaceFile,
@@ -949,6 +957,7 @@ mod tests {
             invocation_cost: None,
             run_facts: nika_runtime::RunFacts::default(),
             door: nika_cli_host::lane::RunDoor::Embedded,
+            gc: &gc,
         };
         let session = service.begin(admitted);
         let outcome =
@@ -969,6 +978,7 @@ mod tests {
             nika_schema::ParseMode::Strict,
         )
         .expect("fixture parses");
+        let gc = nika_cli_host::retention::RunStartGc::default();
         let request = |binding, mode, json| CliExecutionRequest {
             file: "/tmp/nika-try-use-a-tool/use-a-tool.nika",
             repair_target: nika_display::check_render::RepairTarget::WorkspaceFile,
@@ -989,6 +999,7 @@ mod tests {
             invocation_cost: None,
             run_facts: nika_runtime::RunFacts::default(),
             door: nika_cli_host::lane::RunDoor::Embedded,
+            gc: &gc,
         };
         let rehearsal = inputs::InputBindings::Rehearsal(&[], "");
         let line = "may reach: nika.sh — the mock replaces the model, not the network";

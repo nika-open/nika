@@ -2950,6 +2950,54 @@ pub use nika_cli_host::retention::RetentionConfig
 pub use nika_cli_host::retention::collect
 pub use nika_cli_host::retention::collect_resuming
 pub use nika_cli_host::retention::newest_per_workflow
+#[non_exhaustive] pub struct nika_cli_host::retention::RunStartGc
+pub nika_cli_host::retention::RunStartGc::ran: bool
+pub nika_cli_host::retention::RunStartGc::report: core::option::Option<nika_dap::retention::GcReport>
+impl nika_cli_host::retention::RunStartGc
+pub fn nika_cli_host::retention::RunStartGc::line(&self) -> core::option::Option<alloc::string::String>
+pub fn nika_cli_host::retention::RunStartGc::removed(&self) -> &[alloc::string::String]
+impl core::cmp::Eq for nika_cli_host::retention::RunStartGc
+impl core::cmp::PartialEq for nika_cli_host::retention::RunStartGc
+pub fn nika_cli_host::retention::RunStartGc::eq(&self, other: &nika_cli_host::retention::RunStartGc) -> bool
+impl core::default::Default for nika_cli_host::retention::RunStartGc
+pub fn nika_cli_host::retention::RunStartGc::default() -> nika_cli_host::retention::RunStartGc
+impl core::fmt::Debug for nika_cli_host::retention::RunStartGc
+pub fn nika_cli_host::retention::RunStartGc::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_cli_host::retention::RunStartGc
+impl<D> owo_colors::OwoColorize for nika_cli_host::retention::RunStartGc
+impl<Q, K> equivalent::Equivalent<K> for nika_cli_host::retention::RunStartGc where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_cli_host::retention::RunStartGc::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_cli_host::retention::RunStartGc where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_cli_host::retention::RunStartGc::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_cli_host::retention::RunStartGc where U: core::convert::From<T>
+pub fn nika_cli_host::retention::RunStartGc::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_cli_host::retention::RunStartGc where U: core::convert::Into<T>
+pub type nika_cli_host::retention::RunStartGc::Error = core::convert::Infallible
+pub fn nika_cli_host::retention::RunStartGc::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_cli_host::retention::RunStartGc where U: core::convert::TryFrom<T>
+pub type nika_cli_host::retention::RunStartGc::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_cli_host::retention::RunStartGc::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_cli_host::retention::RunStartGc where T: 'static + ?core::marker::Sized
+pub fn nika_cli_host::retention::RunStartGc::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_cli_host::retention::RunStartGc where T: ?core::marker::Sized
+pub fn nika_cli_host::retention::RunStartGc::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_cli_host::retention::RunStartGc where T: ?core::marker::Sized
+pub fn nika_cli_host::retention::RunStartGc::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_cli_host::retention::RunStartGc
+pub fn nika_cli_host::retention::RunStartGc::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_cli_host::retention::RunStartGc where T: 'static
+pub fn nika_cli_host::retention::RunStartGc::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_cli_host::retention::RunStartGc where T: ?core::marker::Sized
+pub fn nika_cli_host::retention::RunStartGc::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_cli_host::retention::RunStartGc::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_cli_host::retention::RunStartGc
+impl<T> tracing::instrument::WithSubscriber for nika_cli_host::retention::RunStartGc
+impl<T> typenum::type_operators::Same for nika_cli_host::retention::RunStartGc
+pub type nika_cli_host::retention::RunStartGc::Output = T
+impl<T> zvariant::optional::NoneValue for nika_cli_host::retention::RunStartGc where T: core::default::Default
+pub type nika_cli_host::retention::RunStartGc::NoneType = T
+pub fn nika_cli_host::retention::RunStartGc::null_value() -> T
+pub fn nika_cli_host::retention::collect_at_run_start(dir: &std::path::Path, (no_gc, dry_run): (bool, bool), resumed: core::option::Option<&std::path::Path>) -> nika_cli_host::retention::RunStartGc
 pub fn nika_cli_host::retention::fmt_bytes(bytes: u64) -> alloc::string::String
 pub fn nika_cli_host::retention::gc_at_run_start(dir: &std::path::Path, (no_gc, dry_run): (bool, bool), resumed: core::option::Option<&std::path::Path>) -> core::option::Option<alloc::string::String>
 pub fn nika_cli_host::retention::gc_line(report: &nika_dap::retention::GcReport) -> alloc::string::String
@@ -3255,7 +3303,7 @@ pub fn nika_cli_host::run_settlement::plan_waves(workflow: &nika_schema::raw::wo
 pub fn nika_cli_host::run_settlement::refusal_settlement(err: &nika_runtime_laws::errors::RuntimeError) -> nika_event::settlement::RunSettlement
 pub fn nika_cli_host::run_settlement::sensitive_journey(report: &nika_check::CheckReport) -> bool
 pub fn nika_cli_host::run_settlement::settlement_error(outcome: &nika_runtime::RunOutcome) -> core::option::Option<nika_event::settlement::SettlementError>
-pub fn nika_cli_host::run_settlement::write_local_run_settlement<T: serde_core::ser::Serialize, W: core::io::write::Write>(writer: &mut nika_dap::journal::JsonSink<W>, settlement: &nika_event::settlement::RunSettlement, outputs: &T, execution: nika_types::id::ExecutionId, snapshot_digest: &str, evidence: nika_cli_host::run_settlement::LocalEvidence<'_>, access_plan: core::option::Option<&[serde_json::value::Value]>, resumed_from: core::option::Option<&str>) -> core::io::error::Result<()>
+pub fn nika_cli_host::run_settlement::write_local_run_settlement<T: serde_core::ser::Serialize, W: core::io::write::Write>(writer: &mut nika_dap::journal::JsonSink<W>, settlement: &nika_event::settlement::RunSettlement, outputs: &T, execution: nika_types::id::ExecutionId, snapshot_digest: &str, evidence: nika_cli_host::run_settlement::LocalEvidence<'_>, access_plan: core::option::Option<&[serde_json::value::Value]>, resumed_from: core::option::Option<&str>, gc: &nika_cli_host::retention::RunStartGc) -> core::io::error::Result<()>
 pub fn nika_cli_host::run_settlement::write_run_settlement<T: serde_core::ser::Serialize>(writer: &mut impl core::io::write::Write, settlement: &nika_event::settlement::RunSettlement, outputs: &T, receipt: core::option::Option<nika_cli_host::run_settlement::LocalRunReceipt<'_>>) -> core::io::error::Result<()>
 pub mod nika_cli_host::serve_args
 pub struct nika_cli_host::serve_args::NativeAuthoringArgs

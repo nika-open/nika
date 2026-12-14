@@ -178,9 +178,9 @@ pub(crate) fn run_verdict(
 ) -> RunVerdict {
     let host = host.into();
     let invocation_cost = max_cost_usd;
-    let (output_json, max_cost_usd) =
+    let (output_json, max_cost_usd, gc) =
         match preflight(output, json, max_cost_usd, (no_gc, dry_run), resume) {
-            Ok(pair) => pair,
+            Ok(triple) => triple,
             Err(verdict) => return *verdict,
         };
     // A resumed run keeps the ceiling it was admitted under, less what it spent, when the resume
@@ -230,6 +230,6 @@ pub(crate) fn run_verdict(
         no_outputs,
         max_cost_usd,
         invocation_cost,
-        &host,
+        (&host, &gc),
     )
 }

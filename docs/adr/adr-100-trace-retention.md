@@ -123,6 +123,13 @@ trace gc · removed 3 (2 aged · 1 over-budget) · kept 12 · 41MB
 Silent deletion is forbidden (the anti-hidden-magic invariant). `--no-gc`
 skips collection for that invocation.
 
+The line names the first removed traces (#2285). A run that streams
+`--json` also says what the collection did on its `run_settled`
+envelope: `trace_gc` with `ran`, `dir` and every name `removed` (empty
+when nothing was removed or the collection did not run). It rides the
+envelope and never a frame of its own, because the stream is the
+journal a reader verifies and resumes from.
+
 ### D3 · The explicit surface
 
 - `nika trace ls` — traces with age · size · workflow · terminal state

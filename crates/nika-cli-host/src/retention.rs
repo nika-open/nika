@@ -69,8 +69,47 @@ pub fn gc_at_run_start(
     (no_gc, dry_run): (bool, bool),
     resumed: Option<&Path>,
 ) -> Option<String> {
+    collect_at_run_start(dir, (no_gc, dry_run), resumed).line()
+}
+
+/// What the collection at a run's start did (#2285): whether it ran, and
+/// the report when it removed anything. `nika run --json` says it on its
+/// `run_settled` envelope, so a tool that kept trace paths learns which
+/// ones just went; the stderr line is [`RunStartGc::line`].
+#[derive(Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RunStartGc {
+    /// The collection ran (not `--no-gc`, not `--dry-run`, a trace folder present).
+    pub ran: bool,
+    /// What it removed, when it removed anything.
+    pub report: Option<GcReport>,
+}
+
+impl RunStartGc {
+    /// The one stderr line, when the collection removed anything.
+    #[must_use]
+    pub fn line(&self) -> Option<String> {
+        self.report.as_ref().map(gc_line)
+    }
+
+    /// The names of the traces removed, in the order removed (empty when none).
+    #[must_use]
+    pub fn removed(&self) -> &[String] {
+        self.report
+            .as_ref()
+            .map_or(&[], |report| report.removed.as_slice())
+    }
+}
+
+/// [`gc_at_run_start`]'s collection, as what it did ([`RunStartGc`]).
+#[must_use]
+pub fn collect_at_run_start(
+    dir: &Path,
+    (no_gc, dry_run): (bool, bool),
+    resumed: Option<&Path>,
+) -> RunStartGc {
     if no_gc || dry_run || !dir.is_dir() {
-        return None;
+        return RunStartGc::default();
     }
     let (cfg, _notes) = RetentionConfig::from_env();
     let now = std::time::SystemTime::now();
@@ -78,7 +117,7 @@ pub fn gc_at_run_start(
         Some(trace) => collect_resuming(dir, &cfg, now, trace),
         None => collect(dir, &cfg, now),
     };
-    report.map(|report| gc_line(&report))
+    RunStartGc { ran: true, report }
 }
 
 /// Bytes for the line + summaries (`41MB`) — the display fold's own

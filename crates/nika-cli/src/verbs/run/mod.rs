@@ -97,15 +97,23 @@ use execution_adapter::{AdmittedWorld, run_admitted};
 
 /// Opportunistic bounded trace collection. Dry-run and explicit opt-out are
 /// effect-free; maintenance failure never blocks workflow execution. The
-/// trace a resume names is never collected at that run's start.
-fn run_start_gc(no_gc: bool, dry_run: bool, resumed: Option<&std::path::Path>) {
-    if let Some(line) = nika_cli_host::retention::gc_at_run_start(
+/// trace a resume names is never collected at that run's start. What it
+/// did rides the `run_settled` envelope (#2285); the stderr line is said
+/// when it removed anything.
+fn run_start_gc(
+    no_gc: bool,
+    dry_run: bool,
+    resumed: Option<&std::path::Path>,
+) -> nika_cli_host::retention::RunStartGc {
+    let gc = nika_cli_host::retention::collect_at_run_start(
         std::path::Path::new(nika_dap::store::TRACE_DIR),
         (no_gc, dry_run),
         resumed,
-    ) {
+    );
+    if let Some(line) = gc.line() {
         eprintln!("{line}");
     }
+    gc
 }
 
 pub(crate) struct RunVerdict {
@@ -215,7 +223,7 @@ fn preflight(
     max_cost_usd: Option<f64>,
     (no_gc, dry_run): (bool, bool),
     resume: Option<&ResumeRequest>,
-) -> Result<(bool, Option<f64>), Box<RunVerdict>> {
+) -> Result<(bool, Option<f64>, nika_cli_host::retention::RunStartGc), Box<RunVerdict>> {
     let output_json = match output_mode(output) {
         Ok(flag) => flag,
         Err(code) => return Err(Box::new(RunVerdict::bare(code))),
@@ -224,8 +232,8 @@ fn preflight(
         epilogue::emit_diagnostic(&e.to_string(), output_json || json);
         Box::new(RunVerdict::bare(exit::ENV))
     })?;
-    run_start_gc(no_gc, dry_run, resume.and_then(|r| r.trace.as_deref()));
-    Ok((output_json, max_cost_usd))
+    let gc = run_start_gc(no_gc, dry_run, resume.and_then(|r| r.trace.as_deref()));
+    Ok((output_json, max_cost_usd, gc))
 }
 
 /// The access announce (D-2026-08-04-N1 · P2.6 + R-4), PROJECTED from
@@ -324,7 +332,7 @@ fn execute_and_ask(
     mode: RenderMode,
     (json, output_json, no_trace_file, no_outputs, scoped): (bool, bool, bool, bool, bool),
     cancel: &nika_types::cancel::CancelCtx,
-    world: &AdmittedWorld,
+    (world, gc): (&AdmittedWorld, &nika_cli_host::retention::RunStartGc),
 ) -> RunVerdict {
     let rt = match executor(output_json) {
         Ok(rt) => rt,
@@ -350,7 +358,7 @@ fn execute_and_ask(
         model_override,
         &carry,
         scoped,
-        cancel,
+        (cancel, gc),
     );
     let mut verdict = thread::block_on_run(&rt, future, cancel);
     let mut legs = 0usize;
@@ -494,6 +502,8 @@ fn answered_leg(
         .with_cancel(cancel.clone())
         .with_terminal_answer(terminal);
     let carry = binding.resume_carry(model_override);
+    // A continuation leg collects nothing at its start: its envelope says so.
+    let fresh = nika_cli_host::retention::RunStartGc::default();
     let future = execute(
         &runtime,
         (file, wf),
@@ -510,7 +520,7 @@ fn answered_leg(
         model_override,
         &carry,
         scoped,
-        cancel,
+        (cancel, &fresh),
     );
     session
         .complete(thread::block_on_run(rt, future, cancel))
@@ -1025,7 +1035,10 @@ async fn execute(
     model_override: Option<&str>,
     carry: &str,
     scoped: bool,
-    cancel: &nika_types::cancel::CancelCtx,
+    (cancel, gc): (
+        &nika_types::cancel::CancelCtx,
+        &nika_cli_host::retention::RunStartGc,
+    ),
 ) -> RunVerdict {
     // F-P3 · the run: declaration picks the event-identity seam:
     // `entropy: none | seeded(N)` mints deterministic stamps (replayable
@@ -1055,7 +1068,7 @@ async fn execute(
             trace,
             (identity, origins),
             carry,
-            scoped,
+            (scoped, gc),
         )
         .await
     } else {
@@ -1191,7 +1204,7 @@ async fn execute_json_lane(
         &nika_runtime::WriteOrigins,
     ),
     carry: &str,
-    scoped: bool,
+    (scoped, gc): (bool, &nika_cli_host::retention::RunStartGc),
 ) -> RunVerdict {
     let tee = Tee::new(JsonSink::new(std::io::stdout().lock()), trace);
     let mut events = ExecutionSink::new(tee, identity.0);
@@ -1261,6 +1274,7 @@ async fn execute_json_lane(
         evidence,
         lanes.as_deref(),
         runtime.resumed_from(),
+        gc,
     ) {
         eprintln!("nika run: settlement write failed: {e}");
         return RunVerdict::renderer_failed(trace_path, e.kind());

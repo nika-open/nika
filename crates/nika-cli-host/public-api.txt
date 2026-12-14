@@ -2994,6 +2994,9 @@ impl<T> tracing::instrument::Instrument for nika_cli_host::retention::RunStartGc
 impl<T> tracing::instrument::WithSubscriber for nika_cli_host::retention::RunStartGc
 impl<T> typenum::type_operators::Same for nika_cli_host::retention::RunStartGc
 pub type nika_cli_host::retention::RunStartGc::Output = T
+impl<T> zvariant::optional::NoneValue for nika_cli_host::retention::RunStartGc where T: core::default::Default
+pub type nika_cli_host::retention::RunStartGc::NoneType = T
+pub fn nika_cli_host::retention::RunStartGc::null_value() -> T
 pub fn nika_cli_host::retention::collect_at_run_start(dir: &std::path::Path, (no_gc, dry_run): (bool, bool), resumed: core::option::Option<&std::path::Path>) -> nika_cli_host::retention::RunStartGc
 pub fn nika_cli_host::retention::fmt_bytes(bytes: u64) -> alloc::string::String
 pub fn nika_cli_host::retention::gc_at_run_start(dir: &std::path::Path, (no_gc, dry_run): (bool, bool), resumed: core::option::Option<&std::path::Path>) -> core::option::Option<alloc::string::String>

@@ -47,6 +47,9 @@ enum FieldType {
     /// A closed enum string (`capture` · `decode`) — an unknown value is
     /// refused by the enum's own lookup.
     Enum,
+    /// A list of integers (exec `ok_exit`) — a quoted number is refused,
+    /// never read as the integer it spells.
+    IntList,
 }
 
 /// One row of the checked-in field→type table: the field, its spec type,
@@ -121,6 +124,7 @@ const TABLE: &[Row] = &[
     row("exec", "stdin", FieldType::Str, "123", "\"123\""),
     row("exec", "capture", FieldType::Enum, "123", "stdout"),
     row("exec", "decode", FieldType::Enum, "123", "text"),
+    row("exec", "ok_exit", FieldType::IntList, "[\"1\"]", "[0, 1]"),
     // ── invoke (spec 02 §invoke + 14 §the form) ─────────────────────
     row("invoke", "tool", FieldType::Str, "123", "\"nika:uuid\""),
     row(

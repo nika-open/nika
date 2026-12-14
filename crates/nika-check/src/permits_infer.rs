@@ -33,12 +33,15 @@
 use std::collections::BTreeSet;
 
 use super::permits_fit::{
-    BuiltinEffect, ConstStrings, builtin_effect, chart_vl_sibling, exec_url_host, exec_url_tokens,
-    judgeable_arg, judgeable_operand, judgeable_program, narrow_entry, path_escapes_workspace,
-    raw_arg, resolve_const_argv, templated_url_host, url_host,
+    BuiltinEffect, ConstStrings, builtin_effect, chart_vl_sibling_for, exec_url_host,
+    exec_url_tokens, judgeable_arg, judgeable_operand, judgeable_paths, judgeable_program,
+    narrow_entry, path_escapes_workspace, raw_arg, resolve_const_argv, templated_url_host,
+    url_host,
 };
 use crate::flow::FlowFacts;
-use nika_schema::raw::{RawAction, RawCommand, RawExecAction, RawTask, RawWorkflow};
+use nika_schema::raw::{
+    RawAction, RawCommand, RawExecAction, RawInvokeAction, RawTask, RawWorkflow,
+};
 use nika_schema::types::{ExecPermit, FsPermits, NetPermits, Permits};
 
 /// Which faces of the derivation are INCOMPLETE.
@@ -133,9 +136,11 @@ struct Collector {
     ///
     /// Empty for [`task_permits`], which is handed one task and never the
     /// workflow, so it cannot see a `const:` block. That path keeps its
-    /// prior behaviour: a const-backed value stays unresolved there. The
+    /// prior behaviour: a const-backed value stays unresolved there, and so
+    /// does a `for_each` collection read from a constant (a literal `items:`
+    /// list is in the task itself, and is listed element by element). The
     /// limit is real and named rather than hidden — closing it means giving
-    /// that entry point the workflow.
+    /// that entry point the workflow, a change of its public signature.
     consts: ConstStrings,
     exec_used: bool,
     exec_dynamic: bool,
@@ -319,8 +324,7 @@ fn collect_workflow(wf: &RawWorkflow) -> Collector {
         ..Collector::default()
     };
     for task in &wf.tasks {
-        let id = &task.value.id.value;
-        collect_action(&mut c, id, &task.value.action);
+        collect_action(&mut c, &task.value);
     }
     c
 }
@@ -362,8 +366,7 @@ fn finish(c: Collector) -> InferredPermits {
 #[must_use]
 pub(crate) fn task_permits(task: &RawTask) -> Vec<String> {
     let mut c = Collector::default();
-    let id = &task.id.value;
-    collect_action(&mut c, id, &task.action);
+    collect_action(&mut c, task);
     let mut out = Vec::new();
     if c.exec_used {
         if c.exec_dynamic {
@@ -396,10 +399,11 @@ fn interpreter_script_read(a: &RawExecAction, consts: &ConstStrings) -> Option<S
     super::permits_fit::resolve_against_cwd(script, a.cwd.as_ref().map(|c| c.value.as_str()))
 }
 
-/// Fold one action (a task's main verb OR an `on_finally` cleanup verb)
-/// into the inference state.
-fn collect_action(c: &mut Collector, id: &str, action: &RawAction) {
-    match action {
+/// Fold one task's action into the inference state (the task rides along
+/// for its `for_each` collection).
+fn collect_action(c: &mut Collector, task: &RawTask) {
+    let id = task.id.value.as_str();
+    match &task.action {
         RawAction::Exec(a) => {
             c.exec_used = true;
             match &a.command {
@@ -447,7 +451,7 @@ fn collect_action(c: &mut Collector, id: &str, action: &RawAction) {
         RawAction::Invoke(a) => match &a.target {
             nika_schema::raw::RawInvokeTarget::Tool(t) => {
                 c.tools.insert(t.value.clone());
-                collect_builtin_effect(c, id, a);
+                collect_builtin_effect(c, task, a);
             }
             nika_schema::raw::RawInvokeTarget::Workflow(w) => {
                 c.partial.composed = true;
@@ -632,7 +636,8 @@ fn floor_note(id: &str, host: &str) -> String {
 
 /// Fold a builtin invoke's literal fs/net effect into the inference state,
 /// per the shared [`builtin_effect`] classification.
-fn collect_builtin_effect(c: &mut Collector, id: &str, a: &nika_schema::raw::RawInvokeAction) {
+fn collect_builtin_effect(c: &mut Collector, task: &RawTask, a: &RawInvokeAction) {
+    let id = task.id.value.as_str();
     match builtin_effect(a) {
         Some(BuiltinEffect::Net { url_arg }) => {
             match judgeable_arg(&c.consts, a, url_arg)
@@ -686,14 +691,8 @@ fn collect_builtin_effect(c: &mut Collector, id: &str, a: &nika_schema::raw::Raw
                 }
             }
         }
-        Some(effect @ BuiltinEffect::Fs { .. }) => collect_fs_effect(c, id, a, &effect),
+        Some(effect @ BuiltinEffect::Fs { .. }) => collect_fs_effect(c, task, a, &effect),
         None => {}
-    }
-    // The chart vega sibling is a SECOND gated write — inferred alongside
-    // the artifact (an exact-path boundary that admits the svg but not
-    // its `.vl.json` would self-refuse the very workflow it came from).
-    if let Some(vl) = chart_vl_sibling(a) {
-        c.writes.insert(vl);
     }
     collect_secondary_reads(c, id, a);
 }
@@ -704,7 +703,7 @@ fn collect_builtin_effect(c: &mut Collector, id: &str, a: &nika_schema::raw::Raw
 /// the boundary grants — the
 /// same seam the escape scan judges, so the printed block never refuses the
 /// file it came from — and a hidden one names the fs face partial.
-fn collect_secondary_reads(c: &mut Collector, id: &str, a: &nika_schema::raw::RawInvokeAction) {
+fn collect_secondary_reads(c: &mut Collector, id: &str, a: &RawInvokeAction) {
     let Some(tool) = a.tool() else { return };
     for (_, value) in nika_cap::secondary_read_slots(&tool.value, a.args.as_ref().map(|s| &s.value))
     {
@@ -757,11 +756,12 @@ fn collect_read(c: &mut Collector, id: &str, path: Option<String>) {
 
 /// Record a builtin fs effect, or an honesty note if the path is dynamic
 /// or escapes the workspace (G-09 / persona 7 — never paste a host-file
-/// grant the author would apply verbatim).
+/// grant the author would apply verbatim). Each element of a `for_each`
+/// collection known before the run is recorded like a literal path.
 fn collect_fs_effect(
     c: &mut Collector,
-    id: &str,
-    a: &nika_schema::raw::RawInvokeAction,
+    task: &RawTask,
+    a: &RawInvokeAction,
     effect: &BuiltinEffect,
 ) {
     let BuiltinEffect::Fs {
@@ -774,15 +774,10 @@ fn collect_fs_effect(
     else {
         return;
     };
-    let Some(path) = judgeable_arg(&c.consts, a, path_arg).map(|raw| {
-        // Inference must write a boundary the RUNTIME accepts · for
-        // a glob that is the walk root, never the pattern (2026-08-19).
-        if *walk_root {
-            nika_cap::glob_walk_root(&raw)
-        } else {
-            raw
-        }
-    }) else {
+    let id = task.id.value.as_str();
+    // Inference must write a boundary the RUNTIME accepts · for
+    // a glob that is the walk root, never the pattern (2026-08-19).
+    let Some(paths) = judgeable_paths(&c.consts, task, a, path_arg, *walk_root) else {
         c.partial.fs = true;
         c.notes.push(format!(
             "task `{id}` uses a dynamic path — `fs` cannot express 'any path'; \
@@ -790,27 +785,33 @@ fn collect_fs_effect(
         ));
         return;
     };
-    // a recursive effect (nika:grep reads descendants ·
-    // nika:image_generate writes into the dir) touches descendants too ·
-    // the same entry a refusal of this call names
-    let entry = narrow_entry(&path, *recursive);
-    if path_escapes_workspace(&entry) {
-        c.partial.fs = true;
-        c.notes.push(format!(
-            "task `{id}` reads or writes `{entry}` — that path \
-             escapes the workspace, so no `permits.fs` entry is \
-             inferred (point the task at a workspace-relative \
-             path; widening the boundary toward a host file is \
-             a deliberate operator choice, never the printed \
-             repair)"
-        ));
-        return;
-    }
-    if *reads {
-        c.reads.insert(entry.clone());
-    }
-    if *writes {
-        c.writes.insert(entry);
+    for path in paths {
+        // a recursive effect (nika:grep reads descendants ·
+        // nika:image_generate writes into the dir) touches descendants too ·
+        // the same entry a refusal of this call names
+        let entry = narrow_entry(&path, *recursive);
+        if path_escapes_workspace(&entry) {
+            c.partial.fs = true;
+            c.notes.push(format!(
+                "task `{id}` reads or writes `{entry}` — that path \
+                 escapes the workspace, so no `permits.fs` entry is \
+                 inferred (point the task at a workspace-relative \
+                 path; widening the boundary toward a host file is \
+                 a deliberate operator choice, never the printed \
+                 repair)"
+            ));
+            continue;
+        }
+        if *reads {
+            c.reads.insert(entry.clone());
+        }
+        if *writes {
+            c.writes.insert(entry);
+        }
+        // The chart vega sibling is a SECOND gated write — inferred alongside
+        // each artifact (an exact-path boundary that admits the svg but not
+        // its `.vl.json` would self-refuse the very workflow it came from).
+        c.writes.extend(chart_vl_sibling_for(a, &path));
     }
 }
 

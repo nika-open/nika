@@ -15,6 +15,7 @@ mod exec_operands;
 mod exec_static;
 mod fs_entries;
 mod infer_vision;
+mod known_items;
 mod media_reads;
 
 #[cfg(test)]

@@ -107,6 +107,10 @@ pub struct ExecInput {
     pub stdin: Option<String>,
     /// Output capture mode (default `Stdout`).
     pub capture: CaptureMode,
+    /// The exit codes that settle as success, in every capture mode
+    /// (`exec.ok_exit` · #2307). `None`: `[0]`, or every exit under
+    /// [`CaptureMode::Structured`].
+    pub ok_exit: Option<Vec<i32>>,
     /// Return the captured stream's RAW octets ([`ExecValue::Raw`])
     /// instead of lossy text — set by the engine when a `decode:`
     /// pipeline or a `returns:` contract needs the exact bytes (spec
@@ -166,6 +170,7 @@ impl ExecInput {
             env_passthrough: Vec::new(),
             stdin: None,
             capture: CaptureMode::Stdout,
+            ok_exit: None,
             raw_capture: false,
             timeout: None,
             sandbox: None,
@@ -265,6 +270,7 @@ where
         validate_params(&input)?;
         let capture = input.capture;
         let raw_capture = input.raw_capture;
+        let ok_exit = input.ok_exit.clone();
 
         let result = self
             .shell
@@ -276,7 +282,13 @@ where
         // Typed adapter refusals were consumed above, before this capture
         // split. Only an actual business-process status can reach structured
         // interpretation.
-        if capture != CaptureMode::Structured && result.status != 0 {
+        // `ok_exit` names the exits that succeed, in every mode; without it
+        // `structured` keeps every exit as data and the stream modes keep 0.
+        let succeeded = ok_exit.as_ref().map_or_else(
+            || capture == CaptureMode::Structured || result.status == 0,
+            |codes| codes.contains(&result.status),
+        );
+        if !succeeded {
             return Err(VerbExecError::non_zero(result.status, &result.stderr));
         }
 
@@ -527,6 +539,42 @@ mod tests {
             }
             other => panic!("expected NonZeroExit, got {other:?}"),
         }
+    }
+
+    /// #2307 · `ok_exit` names the exits that succeed, in every mode: a
+    /// listed exit is a success (a `grep` that matched nothing), any other
+    /// fails, `structured` included.
+    #[tokio::test]
+    async fn ok_exit_names_the_exits_that_succeed_in_every_mode() {
+        let mut input = ExecInput::new("grep -c rule README.md");
+        input.ok_exit = Some(vec![0, 1]);
+        let mock = MockShell::new().enqueue_fail(1, "");
+        verb(mock).run(input.clone()).await.expect("1 is listed");
+        let mock = MockShell::new().enqueue_fail(2, "no such file");
+        let err = verb(mock).run(input).await.expect_err("2 is not listed");
+        assert!(
+            matches!(err, VerbExecError::NonZeroExit { status: 2, .. }),
+            "{err:?}"
+        );
+
+        let mut structured = ExecInput::new("cargo test");
+        structured.capture = CaptureMode::Structured;
+        structured.ok_exit = Some(vec![0]);
+        let mock = MockShell::new().enqueue_fail(1, "tests failed");
+        let err = verb(mock)
+            .run(structured.clone())
+            .await
+            .expect_err("structured with ok_exit [0] stops on 1");
+        assert!(
+            matches!(err, VerbExecError::NonZeroExit { status: 1, .. }),
+            "{err:?}"
+        );
+        let mock = MockShell::new().enqueue_ok("passed");
+        let out = verb(mock).run(structured).await.expect("0 is listed");
+        assert!(matches!(
+            out.output,
+            ExecValue::Structured { exit_code: 0, .. }
+        ));
     }
 
     #[tokio::test]

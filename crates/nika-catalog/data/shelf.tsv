@@ -1,15 +1,4 @@
 # id	kind	tier	provider	capabilities	effects	pricing	licence	title
-api.account.logs	api	proven	tomba	account.logs	d-p-r+s-w-	free	Apache-2.0	Your recent API calls and what each cost
-api.account.rate-limits	api	proven	tomba	rate.limits	d-p-r+s-w-	free	Apache-2.0	Your per route rate limits
-api.account.subscription	api	proven	predictleads	account.subscription	d-p-r+s-w-	free	Apache-2.0	Check your subscription and credit usage
-api.ads.company	api	proven	adyntel	ads.company	d?p?r+s+w?	priced	Apache-2.0	Find a company's LinkedIn ads
-api.ads.keyword	api	proven	adyntel	ads.keyword	d?p?r+s+w?	priced	Apache-2.0	Search LinkedIn ads by keyword
-api.adyntel.google-ads-transparency	api	proven	adyntel	ads.transparency	d?p?r+s+w+	priced	Apache-2.0	Find a company's Google ads
-api.adyntel.meta-ads-library-advertiser	api	proven	adyntel	library.advertiser	d?p?r+s+w+	priced	Apache-2.0	Find a company's Facebook and Instagram ads
-api.adyntel.meta-ads-library-search	api	proven	adyntel	library.search	d?p?r+s+w?	priced	Apache-2.0	Search Facebook and Instagram ads by keyword
-api.adyntel.tiktok-ads-library-search-company	api	proven	adyntel	search.company	d?p?r+s+w?	priced	Apache-2.0	Find a company's TikTok ads
-api.aggs.range	api	proven	polygon-io	aggs.range	d-p-r+s-w-	unpriced	Apache-2.0	Stock OHLCV bars by ticker and date range, any interval
-api.ai-ark.people-search	api	proven	ai-ark	people.search	d?p?r+s+w?	priced	Apache-2.0	Search people
 api.airscale.v1-company-lookalikes	api	proven	airscale	company_lookalikes.get	d?p?r+s+w?	unpriced	NOASSERTION	Find company lookalikes
 api.airscale.v1-domain-to-linkedin	api	proven	airscale	domain_to_linkedin.get	d?p?r+s+w?	unpriced	NOASSERTION	Find a LinkedIn company URL from a domain
 api.airscale.v1-find-companies-filter-values	api	proven	airscale	find_companies.filter_values	d-p-r+s-w-	unpriced	NOASSERTION	List Find Companies filter values
@@ -47,18 +36,9 @@ api.akta-by-wokelo.api-v1-list-filter-builder	api	proven	akta-by-wokelo	list.fil
 api.akta-by-wokelo.api-v1-list-generate-companies	api	proven	akta-by-wokelo	generate.companies	d?p?r+s+w+	unpriced	NOASSERTION	generateCompanyList
 api.akta-by-wokelo.api-v1-news	api	proven	akta-by-wokelo	api.news	d-p-r+s-w-	unpriced	NOASSERTION	News
 api.akta-by-wokelo.api-v1-status-request-id	api	proven	akta-by-wokelo	status.request_id	d-p-r+s-w-	unpriced	NOASSERTION	Request Status
-api.answer.fast	api	proven	perplexity	answer.fast	d?p?r+s+w+	priced	Apache-2.0	Answer a web question quickly
-api.answer.low	api	proven	perplexity	answer.low	d?p?r+s+w+	priced	Apache-2.0	Research and answer a web question
-api.answer.status	api	proven	linkup	answer.status	d-p-r+s-w-	free	Apache-2.0	Check a research task
 api.anyapi.catalog	api	proven	anyapi	catalog.get	d-p-r+s-w-	unpriced	NOASSERTION	Browse the API catalog
 api.anyapi.catalog-changes	api	proven	anyapi	catalog.changes	d-p-r+s-w-	unpriced	NOASSERTION	List catalog changes
 api.anyapi.catalog-search	api	proven	anyapi	catalog.search	d-p-r+s-w-	unpriced	NOASSERTION	Search the API catalog
-api.apify.google-serp-maps	api	proven	apify	serp.maps	d?p?r+s+w+	priced	Apache-2.0	Search Google Maps businesses by keyword and location
-api.apify.lazada-search-products	api	proven	apify	search.products	d?p?r+s+w?	priced	Apache-2.0	Search Lazada products by keyword across Southeast Asia
-api.apify.linkedin-search-jobs	api	proven	apify	search.jobs	d?p?r+s+w?	priced	Apache-2.0	LinkedIn job postings by title, company or location
-api.apify.meta-ads-library-search	api	proven	apify	library.search	d?p?r+s+w?	priced	Apache-2.0	Scrape the Meta ad library by Page or search URL
-api.apify.tiktok-ads-library-search	api	proven	apify	library.search	d?p?r+s+w?	priced	Apache-2.0	Scrape the TikTok ad library by keyword
-api.apify.tiktok-shop-search-products	api	proven	apify	search.products	d?p?r+s+w?	priced	Apache-2.0	Search TikTok Shop products by keyword
 api.apify.v2-actor-builds	api	proven	apify	actor_builds.get	d-p-r+s-w-	unpriced	Apache-2.0	Get list of user's Actor builds
 api.apify.v2-actor-builds-buildid-abort	api	proven	apify	buildid.abort	d?p?r+s+w+	unpriced	Apache-2.0	Abort Actor build
 api.apify.v2-actor-builds-buildid-log	api	proven	apify	buildid.log	d-p-r+s-w-	unpriced	Apache-2.0	Get Actor build's log
@@ -217,14 +197,6 @@ api.apify.v2-webhooks-webhookid-dispatches	api	proven	apify	webhookid.dispatches
 api.apify.v2-webhooks-webhookid-get	api	proven	apify	webhooks.webhookid	d-p-r+s+w-	unpriced	Apache-2.0	Get webhook
 api.apify.v2-webhooks-webhookid-put	api	proven	apify	webhooks.webhookid	d-p-r+s+w+	unpriced	Apache-2.0	Update webhook
 api.apify.v2-webhooks-webhookid-test	api	proven	apify	webhookid.test	d?p?r+s+w?	unpriced	Apache-2.0	Test webhook
-api.apify.web-scrape-job-start	api	proven	apify	job.start	d?p?r+s+w+	free	Apache-2.0	Start an Apify actor run in the background
-api.apify.weibo-post-comments	api	proven	apify	post.comments	d?p?r+s+w+	priced	Apache-2.0	List a Weibo post's comments
-api.apify.weibo-post-detail	api	proven	apify	post.detail	d?p?r+s+w+	priced	Apache-2.0	Get a Weibo post by id
-api.apify.weibo-search-posts	api	proven	apify	search.posts	d?p?r+s+w?	priced	Apache-2.0	Search Weibo posts by keyword
-api.apify.weibo-user-posts	api	proven	apify	user.posts	d?p?r+s+w+	priced	Apache-2.0	List a Weibo user's recent posts
-api.apify.weibo-user-profile	api	proven	apify	user.profile	d?p?r+s+w+	priced	Apache-2.0	Get a Weibo user's public profile
-api.apollo-io.apollo-account-usage	api	proven	apollo-io	account.usage	d-p-r+s-w-	free	Apache-2.0	Check API key status
-api.apollo-io.apollo-companies-jobs	api	proven	apollo-io	companies.jobs	d-p-r+s-w-	priced	Apache-2.0	A company's job postings by Apollo id
 api.atly.v2-areas	api	proven	atly	areas.get	d-p-r+s-w-	unpriced	NOASSERTION	List supported areas
 api.atly.v2-categories	api	proven	atly	categories.get	d-p-r+s-w-	unpriced	NOASSERTION	List intent categories
 api.atly.v2-docs	api	proven	atly	docs.get	d-p-r+s-w-	unpriced	NOASSERTION	Read the documentation
@@ -236,22 +208,9 @@ api.atly.v2-keys-verify	api	proven	atly	keys.verify	d?p?r+s+w?	unpriced	NOASSERT
 api.atly.v2-keys-verify-resend	api	proven	atly	verify.resend	d?p?r+s+w+	unpriced	NOASSERTION	Send a fresh verification email
 api.atly.v2-places-id	api	proven	atly	places.id	d-p-r+s-w-	unpriced	NOASSERTION	Everything about one place
 api.atly.v2-places-search	api	proven	atly	places.search	d?p?r+s+w?	unpriced	NOASSERTION	Find places for an intent near a location
-api.batch-scrape.status	api	proven	firecrawl	batch_scrape.status	d-p-r+s-w-	free	Apache-2.0	Check a batch scrape
 api.blitzapi.changelog	api	proven	blitzapi	changelog.get	d-p-r+s-w-	unpriced	NOASSERTION	Get the BlitzAPI changelog
 api.blitzapi.v2-account-key-info	api	proven	blitzapi	account.key_info	d-p-r+s-w-	unpriced	NOASSERTION	Get API Key Details
 api.blitzapi.v2-privacy-opt-outs	api	proven	blitzapi	privacy.opt_outs	d-p-r+s-w-	unpriced	NOASSERTION	List Opt-outs of People You Received
-api.brand.fonts	api	proven	context-dev	brand.fonts	d-p-r+s-w-	priced	Apache-2.0	Detect a website's fonts by domain
-api.brand.naics	api	proven	context-dev	brand.naics	d-p-r+s-w-	priced	Apache-2.0	NAICS industry codes by domain or description
-api.brand.retrieve	api	proven	context-dev	brand.retrieve	d-p-r+s-w-	priced	Apache-2.0	Brand profile by domain
-api.brand.retrieve-by-email	api	proven	context-dev	retrieve.by_email	d-p-r+s+w-	priced	Apache-2.0	Company brand profile by work email
-api.brand.retrieve-by-isin	api	proven	context-dev	retrieve.by_isin	d-p-r+s-w-	priced	Apache-2.0	Brand profile by ISIN security identifier
-api.brand.retrieve-by-name	api	proven	context-dev	retrieve.by_name	d-p-r+s-w-	priced	Apache-2.0	Brand profile by company name
-api.brand.retrieve-by-ticker	api	proven	context-dev	retrieve.by_ticker	d-p-r+s-w-	priced	Apache-2.0	Brand profile by stock ticker
-api.brand.retrieve-simplified	api	proven	context-dev	retrieve.simplified	d-p-r+s-w-	priced	Apache-2.0	Brand logos, colors and backdrops by domain
-api.brand.screenshot	api	proven	context-dev	brand.screenshot	d-p-r+s-w-	priced	Apache-2.0	Screenshot a company's website by domain
-api.brand.styleguide	api	proven	context-dev	brand.styleguide	d-p-r+s-w-	priced	Apache-2.0	Extract a website's design system by domain
-api.brand.transaction-identifier	api	proven	context-dev	transaction.identifier	d-p-r+s-w-	priced	Apache-2.0	Identify a company from a card transaction descriptor
-api.channel.info	api	proven	slack	channel.info	d-p-r+s-w-	free	Apache-2.0	Slack channel details by id
 api.clickup.api-v2-checklist-checklist-id-checklist-item	api	proven	clickup	checklist_id.checklist_item	d?p?r+s+w+	unpriced	NOASSERTION	Create Checklist Item
 api.clickup.api-v2-checklist-checklist-id-checklist-item-checklist-item-id-delete	api	proven	clickup	checklist_item.checklist_item_id	d+p-r+s+w+	unpriced	NOASSERTION	Delete Checklist Item
 api.clickup.api-v2-checklist-checklist-id-checklist-item-checklist-item-id-put	api	proven	clickup	checklist_item.checklist_item_id	d-p-r+s+w+	unpriced	NOASSERTION	Edit Checklist Item
@@ -348,21 +307,6 @@ api.clickup.api-v2-view-view-id-get	api	proven	clickup	view.view_id	d-p-r+s-w-	u
 api.clickup.api-v2-view-view-id-task	api	proven	clickup	view_id.task	d-p-r+s-w-	unpriced	NOASSERTION	Get View Tasks
 api.clickup.api-v2-webhook-webhook-id-delete	api	proven	clickup	webhook.webhook_id	d+p-r+s+w+	unpriced	NOASSERTION	Delete Webhook
 api.clickup.api-v2-webhook-webhook-id-put	api	proven	clickup	webhook.webhook_id	d-p-r+s+w+	unpriced	NOASSERTION	Update Webhook
-api.companies.acquisitions	api	proven	aviato	companies.acquisitions	d-p-r+s-w-	priced	Apache-2.0	List acquisitions made by a company
-api.companies.collect	api	proven	coresignal	companies.collect	d-p-r+s-w-	priced	Apache-2.0	A company's full record by Coresignal id
-api.companies.employees	api	proven	aviato	companies.employees	d-p-r+s-w-	priced	Apache-2.0	List a company's employees
-api.companies.founders	api	proven	aviato	companies.founders	d-p-r+s-w-	priced	Apache-2.0	List a company's founders
-api.companies.funding-rounds	api	proven	aviato	funding.rounds	d-p-r+s-w-	priced	Apache-2.0	List a company's funding rounds
-api.companies.investments	api	proven	aviato	companies.investments	d-p-r+s-w-	priced	Apache-2.0	List investments in a company
-api.companies.match	api	proven	descovo	companies.match	d?p?r+s+w+	priced	Apache-2.0	Match a company from a name, domain or LinkedIn page
-api.companies.outbound-investments	api	proven	aviato	outbound.investments	d-p-r+s-w-	priced	Apache-2.0	List company outbound investments
-api.company.lookup	api	proven	enrichlayer	company.lookup	d-p-r+s-w-	priced	Apache-2.0	Company lookup
-api.company.lookup-id	api	proven	enrichlayer	lookup.id	d-p-r+s-w-	free	Apache-2.0	Company ID lookup
-api.company.posting	api	proven	smartrecruiters	company.posting	d-p-r+s-w-	free	Apache-2.0	Get one SmartRecruiters job posting
-api.company.postings	api	proven	smartrecruiters	company.postings	d-p-r+s-w-	free	Apache-2.0	List a company's open jobs on SmartRecruiters
-api.company.profile-picture	api	proven	enrichlayer	profile.picture	d-p-r+s-w-	free	Apache-2.0	Company profile picture
-api.companyenrich.companies-get	api	proven	companyenrich	companies.get	d-p-r+s-w-	priced	Apache-2.0	A company record by CompanyEnrich id
-api.companyenrich.people-get	api	proven	companyenrich	people.get	d-p-r+s-w-	priced	Apache-2.0	A person record by CompanyEnrich id
 api.companyenrich.v2-batches	api	proven	companyenrich	batches.get	d-p-r+s-w-	unpriced	NOASSERTION	List batches
 api.companyenrich.v2-batches-id-cancel	api	proven	companyenrich	id.cancel	d+p?r+s+w+	unpriced	NOASSERTION	Cancel remaining batch requests
 api.companyenrich.v2-companies-autocomplete	api	proven	companyenrich	companies.autocomplete	d-p-r+s-w-	unpriced	NOASSERTION	Autocomplete companies
@@ -393,20 +337,6 @@ api.companyenrich.v2-people-search-export	api	proven	companyenrich	search.export
 api.companyenrich.v2-people-search-preview	api	proven	companyenrich	search.preview	d?p?r+s+w+	unpriced	NOASSERTION	Preview matching people
 api.companyenrich.v2-positions-autocomplete	api	proven	companyenrich	positions.autocomplete	d-p-r+s-w-	unpriced	NOASSERTION	Lookup positions
 api.companyenrich.v2-technologies-autocomplete	api	proven	companyenrich	technologies.autocomplete	d-p-r+s-w-	unpriced	NOASSERTION	Lookup technologies
-api.contact.batch	api	proven	contactout	contact.batch	d?p?r+s+w+	priced	Apache-2.0	Get contact details for up to 100 LinkedIn profiles
-api.contact.personal	api	proven	contactout	contact.personal	d-p-r+s-w-	priced	Apache-2.0	Get personal email, optionally phone from LinkedIn
-api.contact.phone	api	proven	contactout	contact.phone	d-p-r+s-w-	priced	Apache-2.0	Get phone only from LinkedIn
-api.contact.reveal	api	proven	descovo	contact.reveal	d?p?r+s+w+	priced	Apache-2.0	Reveal a person's email and phone from LinkedIn
-api.contact.work	api	proven	contactout	contact.work	d-p-r+s-w-	priced	Apache-2.0	Get work email, optionally phone from LinkedIn
-api.contactout.companies-enrich	api	proven	contactout	companies.enrich	d?p?r+s+w+	priced	Apache-2.0	Enrich company domains
-api.contactout.companies-search	api	proven	contactout	companies.search	d?p?r+s+w?	priced	Apache-2.0	Search companies
-api.contactout.people-contact-batch-get	api	proven	contactout	batch.get	d-p-r+s-w-	free	Apache-2.0	Get a bulk contact job's results
-api.contactout.people-email-verify	api	proven	contactout	email.verify	d-p-r+s+w-	priced	Apache-2.0	Verify email address
-api.contactout.people-email-verify-batch-get	api	proven	contactout	batch.get	d-p-r+s+w-	free	Apache-2.0	Get a bulk email verification job's verdicts
-api.contactout.people-search-reveal	api	proven	contactout	search.reveal	d?p?r+s+w?	priced	Apache-2.0	Search people and reveal contacts
-api.contacts.personal-email	api	proven	enrichlayer	personal.email	d-p-r+s+w-	priced	Apache-2.0	Personal email lookup
-api.contacts.personal-phone	api	proven	enrichlayer	personal.phone	d-p-r+s-w-	priced	Apache-2.0	Personal phone lookup
-api.contacts.reverse-phone	api	proven	enrichlayer	reverse.phone	d-p-r+s-w-	priced	Apache-2.0	Reverse phone lookup
 api.context-dev.v1-access-policies-get	api	proven	context-dev	access_policies.get	d-p-r+s-w-	unpriced	NOASSERTION	List access policies
 api.context-dev.v1-access-policies-policy-id-delete	api	proven	context-dev	access_policies.policy_id	d+p-r+s+w+	unpriced	NOASSERTION	Delete an access policy
 api.context-dev.v1-access-policies-policy-id-get	api	proven	context-dev	access_policies.policy_id	d-p-r+s-w-	unpriced	NOASSERTION	Retrieve an access policy
@@ -445,8 +375,6 @@ api.context-dev.v1-web-styleguide	api	proven	context-dev	web.styleguide	d-p-r+s-
 api.context-dev.v1-web-urls	api	proven	context-dev	web.urls	d-p-r+s-w-	unpriced	NOASSERTION	Map URLs
 api.context-dev.v1-webhooks-deliveries-delivery-id	api	proven	context-dev	deliveries.delivery_id	d-p-r+s+w-	unpriced	NOASSERTION	Retrieve a webhook delivery
 api.context-dev.v1-webhooks-deliveries-delivery-id-attempts	api	proven	context-dev	delivery_id.attempts	d-p-r+s+w-	unpriced	NOASSERTION	List webhook delivery attempts
-api.coresignal.companies-enrich	api	proven	coresignal	companies.enrich	d-p-r+s-w-	priced	Apache-2.0	Enrich a company by website
-api.coresignal.people-enrich	api	proven	coresignal	people.enrich	d-p-r+s-w-	priced	Apache-2.0	A person's full profile by LinkedIn URL or id
 api.corpo-api.v1-companies-jurisdiction-company-number	api	proven	corpo-api	jurisdiction.company_number	d-p-r+s-w-	unpriced	NOASSERTION	Get a company
 api.corpo-api.v1-coverage	api	proven	corpo-api	coverage.get	d-p-r+s-w-	unpriced	NOASSERTION	List coverage
 api.corpo-api.v1-coverage-jurisdiction	api	proven	corpo-api	coverage.jurisdiction	d-p-r+s-w-	unpriced	NOASSERTION	Get coverage for a jurisdiction
@@ -456,24 +384,6 @@ api.corpo-api.v1-usage	api	proven	corpo-api	usage.get	d-p-r+s-w-	unpriced	NOASSE
 api.corpo-api.v1-vat-vat-number	api	proven	corpo-api	vat.vat_number	d-p-r+s-w-	unpriced	NOASSERTION	Check an EU VAT number (the official VAT register)
 api.corpo-api.v1-verify	api	proven	corpo-api	verify.get	d?p?r+s+w?	unpriced	NOASSERTION	Verify one company against the register
 api.corpo-api.v1-verify-batch	api	proven	corpo-api	verify.batch	d?p?r+s+w?	unpriced	NOASSERTION	Verify up to 100 companies
-api.coverage.countries	api	proven	cloro	coverage.countries	d-p-r+s-w-	free	Apache-2.0	List supported countries
-api.crawl4ai.account-usage	api	proven	crawl4ai	account.usage	d-p-r+s-w-	free	Apache-2.0	Check credit balance
-api.crawl4ai.companies-enrich	api	proven	crawl4ai	companies.enrich	d-p-r+s-w-	priced	Apache-2.0	Company enrichment by domain
-api.crawl4ai.google-serp-ai-mode	api	proven	crawl4ai	ai.mode	d-p-r+s-w-	priced	Apache-2.0	Google AI Mode answer with citations for a question
-api.crawl4ai.google-serp-organic	api	proven	crawl4ai	serp.organic	d-p-r+s-w-	priced	Apache-2.0	Google search results (SERP): organic rank, AI overview
-api.crawl4ai.medium-posts-list	api	proven	crawl4ai	posts.list	d?p?r+s+w?	priced	Apache-2.0	Posts of a Medium tag, author or publication
-api.crawl4ai.people-email-find	api	proven	crawl4ai	email.find	d-p-r+s+w-	priced	Apache-2.0	Work e mail finder by e mail, LinkedIn or name
-api.crawl4ai.people-email-verify	api	proven	crawl4ai	email.verify	d-p-r+s+w-	priced	Apache-2.0	E mail verifier
-api.crawl4ai.people-enrich	api	proven	crawl4ai	people.enrich	d-p-r+s-w-	priced	Apache-2.0	Person enrichment by email, LinkedIn or name
-api.crawl4ai.people-phone-find	api	proven	crawl4ai	phone.find	d-p-r+s-w-	priced	Apache-2.0	Phone finder by e mail, LinkedIn or name
-api.crawl4ai.people-search	api	proven	crawl4ai	people.search	d?p?r+s+w?	priced	Apache-2.0	Find people at a company by job title
-api.crawl4ai.remoteok-search-jobs	api	proven	crawl4ai	search.jobs	d?p?r+s+w?	priced	Apache-2.0	Remote jobs from Remote OK
-api.crawl4ai.web-answer	api	proven	crawl4ai	web.answer	d-p-r+s-w-	priced	Apache-2.0	Web search answer with sources and citations (research)
-api.crawl4ai.web-search	api	proven	crawl4ai	web.search	d-p-r+s-w-	priced	Apache-2.0	Web search engine results for a query: title, URL, snippet
-api.crawl4ai.weworkremotely-search-jobs	api	proven	crawl4ai	search.jobs	d?p?r+s+w?	priced	Apache-2.0	Remote jobs from We Work Remotely
-api.daily.meta	api	proven	tiingo	daily.meta	d-p-r+s-w-	free	Apache-2.0	Ticker metadata by symbol
-api.daily.open-close	api	proven	polygon-io	open.close	d-p-r+s-w-	unpriced	Apache-2.0	Daily open and close by stock ticker on one date
-api.daily.prices	api	proven	tiingo	daily.prices	d-p-r+s-w-	free	Apache-2.0	End of day stock prices by ticker
 api.dansugc.api-v1-broll	api	proven	dansugc	api.broll	d-p-r+s-w-	unpriced	NOASSERTION	List B-Roll Videos
 api.dansugc.api-v1-broll-filters	api	proven	dansugc	broll.filters	d-p-r+s-w-	unpriced	NOASSERTION	Get Available Filter Values
 api.dansugc.api-v1-broll-purchase	api	proven	dansugc	broll.purchase	d?p+r+s+w+	unpriced	NOASSERTION	Purchase B-Roll Videos
@@ -495,9 +405,6 @@ api.dansugc.api-v1-pricing-tiers	api	proven	dansugc	pricing.tiers	d-p-r+s-w-	unp
 api.dansugc.api-v1-reaction-demos-get	api	proven	dansugc	api.reaction_demos	d-p-r+s-w-	unpriced	NOASSERTION	List Reaction Demos
 api.dansugc.api-v1-reaction-demos-id	api	proven	dansugc	reaction_demos.id	d-p-r+s-w-	unpriced	NOASSERTION	Get Reaction Demo
 api.dansugc.api-v1-reaction-demos-post	api	proven	dansugc	api.reaction_demos	d?p?r+s+w+	unpriced	NOASSERTION	Create Reaction Demo
-api.dataforseo.google-domain-ranked-keywords	api	proven	dataforseo	ranked.keywords	d?p?r+s+w+	priced	Apache-2.0	Keywords a domain ranks for in Google
-api.dataforseo.google-keywords-ideas	api	proven	dataforseo	keywords.ideas	d?p?r+s+w+	priced	Apache-2.0	Related keyword ideas for a seed
-api.decision-makers.reveal	api	proven	contactout	decision_makers.reveal	d-p-r+s-w-	priced	Apache-2.0	Find company decision makers and reveal contacts
 api.defillama.overview-dexs	api	proven	defillama	overview.dexs	d-p-r+s-w-	unpriced	NOASSERTION	List all dexs along with summaries of their volumes and dataType history data
 api.defillama.overview-fees	api	proven	defillama	overview.fees	d-p-r+s-w-	unpriced	NOASSERTION	List all protocols along with summaries of their fees and revenue and dataType history data
 api.defillama.overview-open-interest	api	proven	defillama	overview.open_interest	d-p-r+s-w-	unpriced	NOASSERTION	List all open interest dex exchanges along with summaries of their open interest
@@ -510,56 +417,12 @@ api.defillama.summary-options-protocol	api	proven	defillama	options.protocol	d-p
 api.defillama.tvl-protocol	api	proven	defillama	tvl.protocol	d-p-r+s-w-	unpriced	NOASSERTION	Simplified endpoint to get current TVL of a protocol
 api.defillama.v2-chains	api	proven	defillama	chains.get	d-p-r+s-w-	unpriced	NOASSERTION	Get current TVL of all chains
 api.defillama.v2-historicalchaintvl	api	proven	defillama	historicalchaintvl.get	d-p-r+s-w-	unpriced	NOASSERTION	Get historical TVL (excludes liquid staking and double counted tvl) of DeFi on all chains
-api.descovo.companies-enrich	api	proven	descovo	companies.enrich	d?p?r+s+w+	priced	Apache-2.0	Get a company's live LinkedIn page
-api.descovo.companies-search	api	proven	descovo	companies.search	d?p?r+s+w?	priced	Apache-2.0	Search companies by name, domain, size and industry
-api.descovo.companies-search-count	api	proven	descovo	search.count	d?p?r+s+w?	free	Apache-2.0	Count a company search
-api.descovo.companies-search-natural-language	api	proven	descovo	natural.language	d?p?r+s+w?	priced	Apache-2.0	Search companies from a plain English description
-api.descovo.jobs-search	api	proven	descovo	jobs.search	d?p?r+s+w?	priced	Apache-2.0	Search open job postings
-api.descovo.people-email-find	api	proven	descovo	email.find	d?p?r+s+w+	priced	Apache-2.0	Find a person's work email from LinkedIn
-api.descovo.people-email-find-personal	api	proven	descovo	find.personal	d?p?r+s+w+	priced	Apache-2.0	Find a person's personal email from LinkedIn
-api.descovo.people-email-verify	api	proven	descovo	email.verify	d?p?r+s+w+	priced	Apache-2.0	Verify an email address
-api.descovo.people-enrich	api	proven	descovo	people.enrich	d?p?r+s+w+	priced	Apache-2.0	Get a person's live LinkedIn profile
-api.descovo.people-identity-from-email	api	proven	descovo	from.email	d?p?r+s+w+	priced	Apache-2.0	Find the person behind an email address
-api.descovo.people-identity-resolve	api	proven	descovo	identity.resolve	d?p?r+s+w+	priced	Apache-2.0	Find the LinkedIn profile behind an email address
-api.descovo.people-phone-find	api	proven	descovo	phone.find	d?p?r+s+w?	priced	Apache-2.0	Find a person's direct phone from LinkedIn
-api.descovo.people-profile-from-phone	api	proven	descovo	from.phone	d?p?r+s+w+	priced	Apache-2.0	Find the person or company behind a phone number
-api.descovo.people-search	api	proven	descovo	people.search	d?p?r+s+w?	priced	Apache-2.0	Search people by company, title and location
-api.descovo.people-search-count	api	proven	descovo	search.count	d?p?r+s+w?	free	Apache-2.0	Count a people search
-api.descovo.people-search-natural-language	api	proven	descovo	natural.language	d?p?r+s+w?	priced	Apache-2.0	Search people from a plain English description
-api.domain.ad-history	api	proven	spyfu	ad.history	d-p-r+s-w-	priced	Apache-2.0	Google Ads history by domain
-api.domain.disposable	api	proven	tomba	domain.disposable	d-p-r+s-w-	free	Apache-2.0	Check email domain status
-api.domain.ppc-competitors	api	proven	spyfu	ppc.competitors	d-p-r+s-w-	priced	Apache-2.0	Google Ads competitors by domain
 api.dropcontact.v1-account-credits	api	proven	dropcontact	account.credits	d-p-r+s-w-	unpriced	NOASSERTION	Get Credits
 api.dropcontact.v1-enrich-all	api	proven	dropcontact	enrich.all	d?p?r+s+w?	unpriced	NOASSERTION	Enrich a batch of records
 api.dropcontact.v1-enrich-all-request-id	api	proven	dropcontact	all.request_id	d-p-r+s-w-	unpriced	NOASSERTION	Fetch enrichment results
 api.dropcontact.v1-enrich-webhook-delete	api	proven	dropcontact	enrich.webhook	d+p-r+s+w+	unpriced	NOASSERTION	Delete the default webhook callback URL
 api.dropcontact.v1-enrich-webhook-get	api	proven	dropcontact	enrich.webhook	d-p-r+s+w-	unpriced	NOASSERTION	Get the default webhook callback URL
 api.dropcontact.v1-enrich-webhook-put	api	proven	dropcontact	enrich.webhook	d-p-r+s+w+	unpriced	NOASSERTION	Set the default webhook callback URL
-api.dropleads.companies-search-count	api	proven	dropleads	search.count	d?p?r+s+w?	free	Apache-2.0	Count matching companies
-api.dropleads.people-search	api	proven	dropleads	people.search	d?p?r+s+w?	free	Apache-2.0	Search people
-api.dropleads.people-search-count	api	proven	dropleads	search.count	d?p?r+s+w?	free	Apache-2.0	Count matching people
-api.email.disposable-check	api	proven	enrichlayer	disposable.check	d-p-r+s+w-	free	Apache-2.0	Disposable email check
-api.email.enrich	api	proven	contactout	email.enrich	d-p-r+s+w-	priced	Apache-2.0	Enrich profile from email
-api.email.sources	api	proven	tomba	email.sources	d-p-r+s+w-	unpriced	Apache-2.0	Where an email address was seen on the web
-api.emails.locations	api	proven	tomba	emails.locations	d-p-r+s+w-	free	Apache-2.0	Where a company's contacts are
-api.employees.count	api	proven	enrichlayer	employees.count	d-p-r+s-w-	priced	Apache-2.0	Employee count
-api.employees.list	api	proven	enrichlayer	employees.list	d-p-r+s-w-	priced	Apache-2.0	Company employees
-api.enrich.combined	api	proven	tomba	enrich.combined	d-p-r+s-w-	priced	Apache-2.0	Enrich a person and their company by email, in one call
-api.enrich.personal-email	api	proven	contactout	personal.email	d?p?r+s+w+	priced	Apache-2.0	Enrich person with personal email
-api.enrich.work-email	api	proven	contactout	work.email	d?p?r+s+w+	priced	Apache-2.0	Enrich person with work email
-api.enrichlayer.companies-search	api	proven	enrichlayer	companies.search	d-p-r+s-w-	priced	Apache-2.0	Company search
-api.enrichlayer.company-employees-search	api	proven	enrichlayer	employees.search	d-p-r+s-w-	unpriced	Apache-2.0	Company employee search
-api.enrichlayer.company-profile	api	proven	enrichlayer	company.profile	d-p-r+s-w-	priced	Apache-2.0	Company profile
-api.enrichlayer.jobs-search	api	proven	enrichlayer	jobs.search	d-p-r+s-w-	priced	Apache-2.0	Company job search
-api.enrichlayer.people-search	api	proven	enrichlayer	people.search	d-p-r+s-w-	priced	Apache-2.0	Person search
-api.enrow.people-email-find	api	proven	enrow	email.find	d?p?r+s+w+	priced	Apache-2.0	Find a verified work email
-api.enrow.people-email-find-get	api	proven	enrow	find.get	d-p-r+s+w-	free	Apache-2.0	Get an email search result
-api.enrow.people-email-verify	api	proven	enrow	email.verify	d?p?r+s+w+	priced	Apache-2.0	Verify an email address
-api.enrow.people-phone-find	api	proven	enrow	phone.find	d?p?r+s+w?	priced	Apache-2.0	Find a direct phone number
-api.enrow.people-phone-find-get	api	proven	enrow	find.get	d-p-r+s-w-	free	Apache-2.0	Get a phone search result
-api.eodhd.eod	api	proven	eodhd	eodhd.eod	d-p-r+s-w-	unpriced	Apache-2.0	End of day stock prices by ticker
-api.eodhd.exchanges	api	proven	eodhd	eodhd.exchanges	d-p-r+s-w-	unpriced	Apache-2.0	Stock exchange directory
-api.eodhd.real-time	api	proven	eodhd	real.time	d-p-r+s-w-	unpriced	Apache-2.0	Delayed stock quote by ticker
 api.fiber-ai.health	api	proven	fiber-ai	health.get	d-p-r+s-w-	unpriced	NOASSERTION	Health check
 api.fiber-ai.openapi-json	api	proven	fiber-ai	openapi_json.get	d-p-r+s-w-	unpriced	NOASSERTION	Get OpenAPI schema
 api.fiber-ai.quickstart	api	proven	fiber-ai	quickstart.get	d-p-r+s-w-	unpriced	NOASSERTION	Get quickstart install script
@@ -605,17 +468,6 @@ api.fiber-ai.v1-usage-stats	api	proven	fiber-ai	usage_stats.get	d-p-r+s-w-	unpri
 api.fiber-ai.v1-webhooks-endpoints-endpointid-get	api	proven	fiber-ai	endpoints.endpointid	d-p-r+s+w-	unpriced	NOASSERTION	Get webhook endpoint
 api.fiber-ai.v1-webhooks-endpoints-get	api	proven	fiber-ai	webhooks.endpoints	d-p-r+s+w-	unpriced	NOASSERTION	List webhook endpoints
 api.fiber-ai.v1-webhooks-event-types	api	proven	fiber-ai	webhooks.event_types	d-p-r+s+w-	unpriced	NOASSERTION	List webhook event types
-api.filters.company-types	api	proven	leadsforge	company.types	d-p-r+s-w-	free	Apache-2.0	List company type filter values
-api.filters.countries	api	proven	leadsforge	filters.countries	d-p-r+s-w-	free	Apache-2.0	List follower country values
-api.filters.employee-ranges	api	proven	leadsforge	employee.ranges	d-p-r+s-w-	free	Apache-2.0	List lookalike employee range values
-api.filters.funding-types	api	proven	leadsforge	funding.types	d-p-r+s-w-	free	Apache-2.0	List funding round filter values
-api.filters.industries	api	proven	leadsforge	filters.industries	d-p-r+s-w-	free	Apache-2.0	Search industry filter values
-api.filters.job-titles	api	proven	leadsforge	job.titles	d-p-r+s-w-	free	Apache-2.0	Search follower job title values
-api.filters.levels	api	proven	leadsforge	filters.levels	d-p-r+s-w-	free	Apache-2.0	List follower seniority level values
-api.filters.revenue-ranges	api	proven	leadsforge	revenue.ranges	d-p-r+s-w-	free	Apache-2.0	List revenue range filter values
-api.filters.states	api	proven	leadsforge	filters.states	d-p-r+s-w-	free	Apache-2.0	List follower state/region values
-api.filtrat-email-finder.filtrat-finder-companies-enrich	api	proven	filtrat-email-finder	companies.enrich	d?p?r+s+w+	priced	Apache-2.0	Enrich a company from its LinkedIn page
-api.filtrat-email-finder.filtrat-finder-people-email-find	api	proven	filtrat-email-finder	email.find	d?p?r+s+w+	priced	Apache-2.0	Find a work email
 api.filtrat.v1-api-keys-get	api	proven	filtrat	api_keys.get	d-p-r+s-w-	unpriced	NOASSERTION	List API keys
 api.filtrat.v1-api-keys-key-id	api	proven	filtrat	api_keys.key_id	d+p-r+s+w+	unpriced	NOASSERTION	Revoke an API key
 api.filtrat.v1-api-keys-post	api	proven	filtrat	api_keys.get	d?p?r+s+w+	unpriced	NOASSERTION	Create an API key
@@ -915,7 +767,6 @@ api.financial-datasets.prices-tickers	api	proven	financial-datasets	prices.ticke
 api.financial-datasets.search	api	proven	financial-datasets	search.get	d?p?r+s+w?	unpriced	MIT	Search financial documents
 api.financial-datasets.tokenized-stocks-prices-snapshot	api	proven	financial-datasets	prices.snapshot	d-p-r+s-w-	unpriced	MIT	Tokenized Stock Price Snapshot (Real-Time)
 api.financial-datasets.tokenized-stocks-prices-snapshot-market	api	proven	financial-datasets	snapshot.market	d-p-r+s-w-	unpriced	MIT	Tokenized Stock Market Snapshot (Real-Time)
-api.find.author	api	proven	tomba	find.author	d-p-r+s+w-	priced	Apache-2.0	Find an article author's email from its URL
 api.findymail.api-credits	api	proven	findymail	api.credits	d-p-r+s-w-	unpriced	NOASSERTION	Get remaining credits
 api.findymail.api-credits-report-summary	api	proven	findymail	report.summary	d-p-r+s-w-	unpriced	NOASSERTION	Get usage
 api.findymail.api-credits-report-team-summary	api	proven	findymail	report.team_summary	d-p-r+s-w-	unpriced	NOASSERTION	Get team usage
@@ -929,14 +780,6 @@ api.findymail.api-lists-get	api	proven	findymail	api.lists	d-p-r+s-w-	unpriced	N
 api.findymail.api-signals	api	proven	findymail	api.signals	d-p-r+s-w-	unpriced	NOASSERTION	List signals
 api.findymail.api-signals-monitors-get	api	proven	findymail	signals.monitors	d-p-r+s-w-	unpriced	NOASSERTION	List monitors
 api.findymail.api-technologies-search	api	proven	findymail	technologies.search	d-p-r+s-w-	unpriced	NOASSERTION	Search technologies
-api.findymail.technologies-search	api	proven	findymail	technologies.search	d-p-r+s-w-	free	Apache-2.0	Look up technology names (free)
-api.finnhub.company-profile	api	proven	finnhub	company.profile	d-p-r+s-w-	free	Apache-2.0	Company profile by stock ticker
-api.finnhub.symbol-search	api	proven	finnhub	symbol.search	d-p-r+s-w-	free	Apache-2.0	Search stock ticker symbols by company name
-api.firecrawl.web-crawl	api	proven	firecrawl	web.crawl	d?p?r+s+w+	priced	Apache-2.0	Crawl a website
-api.firecrawl.web-crawl-status	api	proven	firecrawl	crawl.status	d-p-r+s-w-	free	Apache-2.0	Check a website crawl
-api.firecrawl.web-map	api	proven	firecrawl	web.map	d?p?r+s+w+	priced	Apache-2.0	Map a website
-api.firecrawl.web-scrape	api	proven	firecrawl	web.scrape	d?p?r+s+w+	priced	Apache-2.0	Scrape a web page
-api.firecrawl.web-search	api	proven	firecrawl	web.search	d?p?r+s+w?	priced	Apache-2.0	Search the open web
 api.fish-audio.apikey-revoke	api	proven	fish-audio	apikey.revoke	d+p?r+s+w+	unpriced	NOASSERTION	Revoke publicly exposed API keys
 api.fish-audio.model-get	api	proven	fish-audio	model.get	d-p-r+s-w-	unpriced	NOASSERTION	List Models
 api.fish-audio.v1-agent-agents-agent-id-clone	api	proven	fish-audio	agent_id.clone	d?p?r+s+w+	unpriced	NOASSERTION	Clone Agent
@@ -1047,14 +890,6 @@ api.fish-audio.v1-pronunciation-dictionaries-get	api	proven	fish-audio	pronuncia
 api.fish-audio.v1-pronunciation-dictionaries-post	api	proven	fish-audio	pronunciation_dictionaries.get	d?p?r+s+w+	unpriced	NOASSERTION	Create a pronunciation dictionary
 api.fish-audio.wallet-user-id-api-credit	api	proven	fish-audio	user_id.api_credit	d-p-r+s-w-	unpriced	NOASSERTION	Get API Credit
 api.fish-audio.wallet-user-id-package	api	proven	fish-audio	user_id.package	d-p-r+s-w-	unpriced	NOASSERTION	Get User Package
-api.forager.companies-autocomplete	api	proven	forager	companies.autocomplete	d-p-r+s-w-	free	Apache-2.0	Look up company IDs by name or domain
-api.forager.companies-keywords-autocomplete	api	proven	forager	keywords.autocomplete	d-p-r+s-w-	free	Apache-2.0	Look up company keyword IDs
-api.forager.companies-search	api	proven	forager	companies.search	d?p?r+s+w?	priced	Apache-2.0	Search companies by industry, size, place, tech or funding
-api.forager.companies-search-count	api	proven	forager	search.count	d?p?r+s+w?	free	Apache-2.0	Count companies a search would return
-api.forager.jobs-search-count	api	proven	forager	search.count	d?p?r+s+w?	free	Apache-2.0	Count job posts a search would return
-api.forager.people-search	api	proven	forager	people.search	d?p?r+s+w?	priced	Apache-2.0	Search people by role, title, company, place or skills
-api.forager.people-search-count	api	proven	forager	search.count	d?p?r+s+w?	free	Apache-2.0	Count people a search would return
-api.forager.technologies-autocomplete	api	proven	forager	technologies.autocomplete	d-p-r+s-w-	free	Apache-2.0	Look up web technology IDs by name
 api.getleads-io.api-v1-acquisitions-signals	api	proven	getleads-io	acquisitions.signals	d-p-r+s-w-	unpriced	NOASSERTION	List acquisition signals
 api.getleads-io.api-v1-companies-columns	api	proven	getleads-io	companies.columns	d-p-r+s-w-	unpriced	NOASSERTION	List company columns
 api.getleads-io.api-v1-companies-lookup	api	proven	getleads-io	companies.lookup	d-p-r+s-w-	unpriced	NOASSERTION	Look up one company
@@ -1141,8 +976,6 @@ api.google-search-console.webmasters-v3-sites-siteurl-sitemaps	api	proven	google
 api.google-search-console.webmasters-v3-sites-siteurl-sitemaps-feedpath-delete	api	proven	google-search-console	sitemaps.feedpath	d+p-r+s+w+	unpriced	NOASSERTION	Deletes a sitemap from the Sitemaps report.
 api.google-search-console.webmasters-v3-sites-siteurl-sitemaps-feedpath-get	api	proven	google-search-console	sitemaps.feedpath	d-p-r+s-w-	unpriced	NOASSERTION	Retrieves information about a specific sitemap.
 api.google-search-console.webmasters-v3-sites-siteurl-sitemaps-feedpath-put	api	proven	google-search-console	sitemaps.feedpath	d-p-r+s+w+	unpriced	NOASSERTION	Submits a sitemap for a site.
-api.google-tag-manager.containers	api	proven	google-tag-manager	google_tag_manager.containers	d-p-r+s-w-	free	Apache-2.0	List containers in a Tag Manager account
-api.google-tag-manager.live-version	api	proven	google-tag-manager	live.version	d-p-r+s-w-	free	Apache-2.0	Get a container's live version
 api.google-tag-manager.tagmanager-v2-accounts	api	proven	google-tag-manager	tagmanager.accounts	d-p-r+s-w-	unpriced	NOASSERTION	Lists all GTM Accounts that a user has access to.
 api.google-tag-manager.tagmanager-v2-accounts-accountsid-containers-containersid-delete	api	proven	google-tag-manager	containers.containersid	d+p-r+s+w+	unpriced	NOASSERTION	Deletes a Container.
 api.google-tag-manager.tagmanager-v2-accounts-accountsid-containers-containersid-destinations	api	proven	google-tag-manager	containersid.destinations	d-p-r+s-w-	unpriced	NOASSERTION	Lists all Destinations linked to a GTM Container.
@@ -1227,8 +1060,6 @@ api.google-tag-manager.tagmanager-v2-accounts-accountsid-user-permissions-user-p
 api.google-tag-manager.tagmanager-v2-accounts-accountsid-user-permissions-user-permissionsid-get	api	proven	google-tag-manager	user_permissions.user_permissionsid	d-p-r+s-w-	unpriced	NOASSERTION	Gets a user's Account & Container access.
 api.google-tag-manager.tagmanager-v2-accounts-accountsid-user-permissions-user-permissionsid-put	api	proven	google-tag-manager	user_permissions.user_permissionsid	d-p-r+s+w+	unpriced	NOASSERTION	Updates a user's Account & Container access.
 api.google-tag-manager.tagmanager-v2-accounts-containers-lookup	api	proven	google-tag-manager	accounts.containers_lookup	d-p-r+s-w-	unpriced	NOASSERTION	Looks up a Container by destination ID or tag ID.
-api.google-tag-manager.tags	api	proven	google-tag-manager	google_tag_manager.tags	d-p-r+s-w-	free	Apache-2.0	List tags in a workspace
-api.google-tag-manager.workspaces	api	proven	google-tag-manager	google_tag_manager.workspaces	d-p-r+s-w-	free	Apache-2.0	List workspaces in a container
 api.harvestapi.linkedin-account-insights	api	proven	harvestapi	linkedin.account_insights	d-p-r+s-w-	unpriced	MIT	Get LinkedIn account insights of a company
 api.harvestapi.linkedin-account-search	api	proven	harvestapi	linkedin.account_search	d-p-r+s-w-	unpriced	MIT	Search LinkedIn accounts
 api.harvestapi.linkedin-ad	api	proven	harvestapi	linkedin.ad	d-p-r+s-w-	unpriced	MIT	Get LinkedIn Ad by ID
@@ -1263,12 +1094,6 @@ api.harvestapi.linkedin-send-connection	api	proven	harvestapi	linkedin.send_conn
 api.harvestapi.linkedin-sent-connections	api	proven	harvestapi	linkedin.sent_connections	d-p-r+s-w-	unpriced	MIT	Get my sent connection invitations
 api.harvestapi.linkedin-service-search	api	proven	harvestapi	linkedin.service_search	d-p-r+s-w-	unpriced	MIT	Search LinkedIn profile services
 api.harvestapi.linkedin-typeahead-search	api	proven	harvestapi	linkedin.typeahead_search	d-p-r+s-w-	unpriced	MIT	Search LinkedIn typeahead
-api.hirebase.companies-jobs	api	proven	hirebase	companies.jobs	d-p-r+s-w-	priced	Apache-2.0	List a company's open jobs
-api.hirebase.jobs-get	api	proven	hirebase	jobs.get	d-p-r+s-w-	priced	Apache-2.0	Get one job posting
-api.hirebase.jobs-salary-benchmark	api	proven	hirebase	salary.benchmark	d?p?r+s+w+	priced	Apache-2.0	Benchmark a role's salary against the market
-api.hirebase.jobs-search	api	proven	hirebase	jobs.search	d?p?r+s+w?	priced	Apache-2.0	Search job postings
-api.hirebase.jobs-search-count	api	proven	hirebase	search.count	d?p?r+s+w?	free	Apache-2.0	Count jobs a search would return
-api.hirebase.tasks-get	api	proven	hirebase	tasks.get	d-p-r+s-w-	free	Apache-2.0	Check a Hirebase task
 api.hunter.v2-account-get	api	proven	hunter	account.get	d-p-r+s-w-	unpriced	NOASSERTION	Get account details and usage
 api.hunter.v2-account-put	api	proven	hunter	account.get	d-p-r+s+w+	unpriced	NOASSERTION	Update account details
 api.hunter.v2-account-stats	api	proven	hunter	account_stats.get	d-p-r+s-w-	unpriced	NOASSERTION	Get account profile summary
@@ -1412,18 +1237,6 @@ api.hunter.v2-webhooks-id-get	api	proven	hunter	webhooks.id	d-p-r+s+w-	unpriced	
 api.hunter.v2-webhooks-id-patch	api	proven	hunter	webhooks.id	d-p-r+s+w+	unpriced	NOASSERTION	Update a webhook
 api.hunter.v2-webhooks-id-put	api	proven	hunter	webhooks.id	d-p-r+s+w+	unpriced	NOASSERTION	Replace a webhook
 api.hunter.v2-webhooks-post	api	proven	hunter	webhooks.get	d?p?r+s+w+	unpriced	NOASSERTION	Create a webhook
-api.iex.latest	api	proven	tiingo	iex.latest	d-p-r+s-w-	free	Apache-2.0	Latest stock quote by ticker from the IEX feed
-api.industries.autocomplete	api	proven	forager	industries.autocomplete	d-p-r+s-w-	free	Apache-2.0	Look up industry IDs by name
-api.industries.resolve	api	proven	fundable	industries.resolve	d-p-r+s-w-	free	Apache-2.0	Look up industries
-api.jobs.expired	api	proven	hirebase	jobs.expired	d-p-r+s-w-	free	Apache-2.0	List jobs closed since a date
-api.jobs.match	api	proven	hirebase	jobs.match	d?p?r+s+w+	priced	Apache-2.0	Match open jobs to a candidate profile
-api.jobs.profile	api	proven	enrichlayer	jobs.profile	d-p-r+s-w-	priced	Apache-2.0	Job profile
-api.jobspipe.jobs-search-count	api	proven	jobspipe	search.count	d?p?r+s+w?	free	Apache-2.0	Count matching job postings
-api.just-one-api.instagram-user-profile	api	proven	just-one-api	user.profile	d-p-r+s-w-	priced	Apache-2.0	Instagram user profile by username
-api.just-one-api.tiktok-search-videos	api	proven	just-one-api	search.videos	d-p-r+s+w-	priced	Apache-2.0	Search TikTok posts by keyword
-api.keenable.web-fetch	api	proven	keenable	web.fetch	d-p-r+s-w-	priced	Apache-2.0	Fetch page content
-api.keenable.web-search	api	proven	keenable	web.search	d?p?r+s+w?	priced	Apache-2.0	Search the open web
-api.keywords.overview	api	proven	adyntel	keywords.overview	d?p?r+s+w+	priced	Apache-2.0	Compare a domain's paid and organic keywords
 api.leadocean.coverage	api	proven	leadocean	coverage.get	d-p-r+s-w-	unpriced	NOASSERTION	What the dataset holds, by sales region and country
 api.leadocean.v1-account	api	proven	leadocean	account.get	d-p-r+s-w-	unpriced	NOASSERTION	Everything about the account in one read: plan, records left, grant, subscription state, export windows, rate
 api.leadocean.v1-companies-count-get	api	proven	leadocean	companies.count	d-p-r+s-w-	unpriced	NOASSERTION	Count companies, with breakdowns (free)
@@ -1465,13 +1278,6 @@ api.leadocean.v2-people-phone-get	api	proven	leadocean	people.phone	d-p-r+s-w-	u
 api.leadocean.v2-people-phone-post	api	proven	leadocean	people.phone	d?p?r+s+w?	unpriced	NOASSERTION	Get phone numbers (JSON body)
 api.leadocean.v2-people-reverse-get	api	proven	leadocean	people.reverse	d-p-r+s+w-	unpriced	NOASSERTION	Find who holds an email or phone
 api.leadocean.v2-people-reverse-post	api	proven	leadocean	people.reverse	d?p?r+s+w?	unpriced	NOASSERTION	Find who holds an email or phone (JSON body)
-api.leadsforge.companies-lookalike-filters-departments	api	proven	leadsforge	filters.departments	d-p-r+s-w-	free	Apache-2.0	List lookalike department values
-api.leadsforge.companies-lookalike-filters-locations	api	proven	leadsforge	filters.locations	d-p-r+s-w-	free	Apache-2.0	List lookalike location values
-api.leadsforge.companies-lookalike-filters-seniorities	api	proven	leadsforge	filters.seniorities	d-p-r+s-w-	free	Apache-2.0	List lookalike seniority values
-api.leadsforge.linkedin-company-followers-filters-departments	api	proven	leadsforge	filters.departments	d-p-r+s-w-	free	Apache-2.0	List follower department values
-api.leadsforge.people-search-count	api	proven	leadsforge	search.count	d?p?r+s+w?	free	Apache-2.0	Count leads matching a filter set
-api.leadsforge.people-search-filters-departments	api	proven	leadsforge	filters.departments	d-p-r+s-w-	free	Apache-2.0	List department filter values
-api.leadsforge.people-search-filters-seniorities	api	proven	leadsforge	filters.seniorities	d-p-r+s-w-	free	Apache-2.0	List seniority filter values
 api.leewou.v1-account	api	proven	leewou	account.get	d-p-r+s-w-	unpriced	NOASSERTION	Your account
 api.leewou.v1-account-billing	api	proven	leewou	account.billing	d-p-r+s-w-	unpriced	NOASSERTION	Billing
 api.leewou.v1-account-billing-portal	api	proven	leewou	billing.portal	d-p-r+s-w-	unpriced	NOASSERTION	Billing portal link
@@ -1497,9 +1303,6 @@ api.leewou.v1-lists-listid-get	api	proven	leewou	lists.listid	d-p-r+s-w-	unprice
 api.leewou.v1-lists-listid-patch	api	proven	leewou	lists.listid	d-p-r+s+w+	unpriced	NOASSERTION	Rename a list
 api.leewou.v1-lists-post	api	proven	leewou	lists.get	d?p?r+s+w+	unpriced	NOASSERTION	Create a list
 api.leewou.v1-status	api	proven	leewou	status.get	d-p-r+s-w-	unpriced	NOASSERTION	API status
-api.linkedin.enrich	api	proven	contactout	linkedin.enrich	d-p-r+s-w-	priced	Apache-2.0	Enrich LinkedIn profile and contacts
-api.linkedin.from-email	api	proven	contactout	from.email	d-p-r+s+w-	priced	Apache-2.0	Find LinkedIn URL from email
-api.linkup.web-answer	api	proven	linkup	web.answer	d?p?r+s+w+	priced	Apache-2.0	Research a web question
 api.litescrape.api-airbnb-search-get	api	proven	litescrape	airbnb.search	d-p-r+s-w-	unpriced	NOASSERTION	Airbnb Search
 api.litescrape.api-airbnb-search-post	api	proven	litescrape	airbnb.search	d?p?r+s+w?	unpriced	NOASSERTION	Airbnb Search
 api.litescrape.api-aliexpress-product-get	api	proven	litescrape	aliexpress.product	d-p-r+s-w-	unpriced	NOASSERTION	AliExpress Product
@@ -1930,11 +1733,6 @@ api.litescrape.search-get	api	proven	litescrape	search.get	d-p-r+s-w-	unpriced	N
 api.litescrape.search-post	api	proven	litescrape	search.get	d?p?r+s+w?	unpriced	NOASSERTION	Serper-compatible Google Search
 api.litescrape.shopping-get	api	proven	litescrape	shopping.get	d-p-r+s-w-	unpriced	NOASSERTION	Serper-compatible Google Shopping
 api.litescrape.shopping-post	api	proven	litescrape	shopping.get	d?p?r+s+w+	unpriced	NOASSERTION	Serper-compatible Google Shopping
-api.locations.autocomplete	api	proven	forager	locations.autocomplete	d-p-r+s-w-	free	Apache-2.0	Look up location IDs by place name
-api.locations.resolve	api	proven	fundable	locations.resolve	d-p-r+s-w-	free	Apache-2.0	Look up locations
-api.lookup.google-place	api	proven	openmart	google.place	d-p-r+s-w-	priced	Apache-2.0	Get businesses by Google Place ID
-api.lookup.openmart	api	proven	openmart	lookup.openmart	d-p-r+s-w-	priced	Apache-2.0	Get businesses by Openmart ID
-api.lusha.account-usage	api	proven	lusha	account.usage	d-p-r+s-w-	free	Apache-2.0	Check account credit balance and usage
 api.mapsdata.api-v1-categories	api	proven	mapsdata	api.categories	d-p-r+s-w-	unpriced	NOASSERTION	Search valid Google Maps categories
 api.mapsdata.api-v1-categories-validate	api	proven	mapsdata	categories.validate	d-p-r+s-w-	unpriced	NOASSERTION	Check whether a term is a scrapable category
 api.mapsdata.api-v1-clients	api	proven	mapsdata	api.clients	d-p-r+s-w-	unpriced	NOASSERTION	Workspaces this credential can file scrapes under
@@ -1945,21 +1743,6 @@ api.mapsdata.api-v1-jobs-job-id-download	api	proven	mapsdata	job_id.download	d-p
 api.mapsdata.api-v1-jobs-post	api	proven	mapsdata	api.jobs	d?p?r+s+w+	unpriced	NOASSERTION	Submit a scrape
 api.mapsdata.api-v1-regions	api	proven	mapsdata	api.regions	d-p-r+s-w-	unpriced	NOASSERTION	Valid regions for a country
 api.mapsdata.api-v1-usage	api	proven	mapsdata	api.usage	d-p-r+s-w-	unpriced	NOASSERTION	Scraping Credits and plan usage
-api.market.status	api	proven	polygon-io	market.status	d-p-r+s-w-	unpriced	Apache-2.0	US stock market open or closed right now
-api.messages.history	api	proven	slack	messages.history	d-p-r+s+w-	free	Apache-2.0	Read recent messages from a Slack channel
-api.microsoft-ads.adgroups	api	proven	microsoft-advertising	microsoft_ads.adgroups	d?p?r+s+w+	free	Apache-2.0	List ad groups in a Microsoft Ads campaign
-api.microsoft-ads.ads	api	proven	microsoft-advertising	microsoft_ads.ads	d?p?r+s+w+	free	Apache-2.0	List ads in a Microsoft Ads ad group
-api.microsoft-ads.keywords	api	proven	microsoft-advertising	microsoft_ads.keywords	d?p?r+s+w+	free	Apache-2.0	List keywords in a Microsoft Ads ad group
-api.microsoft-ads.query	api	proven	microsoft-advertising	microsoft_ads.query	d?p?r+s+w?	free	Apache-2.0	List your Microsoft Ads campaigns
-api.millionphones.people-search-count	api	proven	millionphones	search.count	d-p-r+s-w-	free	Apache-2.0	Count a people search
-api.millionphones.people-search-filters	api	proven	millionphones	search.filters	d-p-r+s-w-	free	Apache-2.0	List the people search filter values
-api.millionverifier.people-email-verify	api	proven	millionverifier	email.verify	d-p-r+s+w-	priced	Apache-2.0	Verify email
-api.models.list	api	proven	openrouter	models.list	d-p-r+s-w-	free	Apache-2.0	List current video generation models
-api.monitor.create	api	proven	scrapegraphai	monitor.create	d?p?r+s+w+	priced	Apache-2.0	Create a scheduled page monitor
-api.monitor.delete	api	proven	scrapegraphai	monitor.delete	d+p-r+s+w+	free	Apache-2.0	Delete a page monitor
-api.monitor.get	api	proven	scrapegraphai	monitor.get	d-p-r+s-w-	free	Apache-2.0	Get one page monitor
-api.monitor.list	api	proven	scrapegraphai	monitor.list	d-p-r+s-w-	free	Apache-2.0	List page monitors
-api.monitor.update	api	proven	scrapegraphai	monitor.update	d-p-r+s+w+	free	Apache-2.0	Update a page monitor
 api.ocean-io.v2-autocomplete-companies	api	proven	ocean-io	autocomplete.companies	d?p?r+s+w?	unpriced	NOASSERTION	Autocomplete companies
 api.ocean-io.v2-autocomplete-job-titles	api	proven	ocean-io	autocomplete.job_titles	d?p?r+s+w?	unpriced	NOASSERTION	Autocomplete job titles
 api.ocean-io.v2-autocomplete-keywords	api	proven	ocean-io	autocomplete.keywords	d?p?r+s+w?	unpriced	NOASSERTION	Autocomplete keywords
@@ -2128,23 +1911,6 @@ api.openrouter.api-v1-workspaces-id-patch	api	proven	openrouter	workspaces.id	d-
 api.openrouter.api-v1-workspaces-post	api	proven	openrouter	api.workspaces	d?p?r+s+w+	unpriced	MIT	Create a workspace
 api.openrouter.api-v1-workspaces-workspace-ref-budgets	api	proven	openrouter	workspace_ref.budgets	d-p-r+s-w-	unpriced	MIT	List workspace budgets
 api.openrouter.api-v1-workspaces-workspace-ref-budgets-interval-get	api	proven	openrouter	budgets.interval	d-p-r+s-w-	unpriced	MIT	Get a workspace budget
-api.people-data-labs.pdl-companies-enrich	api	proven	people-data-labs	companies.enrich	d-p-r+s-w-	priced	Apache-2.0	Enrich a company by website, name or ticker
-api.people-data-labs.pdl-companies-search	api	proven	people-data-labs	companies.search	d-p-r+s-w-	priced	Apache-2.0	Search companies by industry, headcount or location
-api.people-data-labs.pdl-people-enrich	api	proven	people-data-labs	people.enrich	d-p-r+s-w-	priced	Apache-2.0	Enrich a person by email, LinkedIn or name + company
-api.people-data-labs.pdl-people-search	api	proven	people-data-labs	people.search	d-p-r+s-w-	priced	Apache-2.0	Search people by title, company, skills or location
-api.people.email	api	proven	companyenrich	people.email	d-p-r+s+w-	priced	Apache-2.0	Find a person's work email by person id
-api.people.match	api	proven	descovo	people.match	d?p?r+s+w+	priced	Apache-2.0	Match a person from a name, company, email or LinkedIn
-api.perplexity.web-research-status	api	proven	perplexity	research.status	d-p-r+s-w-	free	Apache-2.0	Check background research
-api.perplexity.web-search	api	proven	perplexity	web.search	d?p?r+s+w?	priced	Apache-2.0	Search the web
-api.person.lookup	api	proven	enrichlayer	person.lookup	d-p-r+s-w-	priced	Apache-2.0	Find person by name and company
-api.person.profile	api	proven	enrichlayer	person.profile	d-p-r+s-w-	priced	Apache-2.0	Person profile
-api.person.profile-picture	api	proven	enrichlayer	profile.picture	d-p-r+s-w-	free	Apache-2.0	Person profile picture
-api.person.reverse-email	api	proven	enrichlayer	reverse.email	d-p-r+s+w-	priced	Apache-2.0	Reverse email lookup
-api.person.work-email	api	proven	enrichlayer	work.email	d-p-r+s+w-	priced	Apache-2.0	Work email lookup
-api.personal-email.available	api	proven	contactout	personal_email.available	d-p-r+s+w-	free	Apache-2.0	Check personal email availability
-api.phone.available	api	proven	contactout	phone.available	d-p-r+s-w-	free	Apache-2.0	Check phone number availability
-api.phone.result	api	proven	apollo-io	phone.result	d-p-r+s+w-	free	Apache-2.0	Get a completed Apollo phone lookup
-api.polygon.prev-close	api	proven	polygon-io	prev.close	d-p-r+s-w-	unpriced	Apache-2.0	Previous close by stock ticker
 api.postiz.public-v1-analytics-integration	api	proven	postiz	analytics.integration	d-p-r+s-w-	unpriced	MIT	Get platform analytics
 api.postiz.public-v1-analytics-post-postid	api	proven	postiz	post.postid	d-p-r+s+w-	unpriced	MIT	Get post analytics
 api.postiz.public-v1-clipping-get	api	proven	postiz	public.clipping	d-p-r+s-w-	unpriced	MIT	List clippings
@@ -2210,25 +1976,7 @@ api.predictleads.api-v3-products-id	api	proven	predictleads	products.id	d-p-r+s-
 api.predictleads.api-v3-sec-filings-id	api	proven	predictleads	sec_filings.id	d-p-r+s-w-	unpriced	NOASSERTION	Get a single SEC Filing by ID
 api.predictleads.api-v3-technologies	api	proven	predictleads	api.technologies	d-p-r+s-w-	unpriced	NOASSERTION	Get all tracked Technologies
 api.predictleads.api-v3-technologies-id-or-fuzzy-name	api	proven	predictleads	technologies.id_or_fuzzy_name	d-p-r+s-w-	unpriced	NOASSERTION	Get a single Technology by ID or fuzzy name
-api.prospeo.companies-enrich	api	proven	prospeo	companies.enrich	d?p?r+s+w+	priced	Apache-2.0	Company lookup and enrichment
-api.prospeo.companies-search	api	proven	prospeo	companies.search	d?p?r+s+w?	priced	Apache-2.0	Company lookup and search
-api.prospeo.people-email-find	api	proven	prospeo	email.find	d?p?r+s+w+	priced	Apache-2.0	Find a verified work email
-api.prospeo.people-enrich	api	proven	prospeo	people.enrich	d?p?r+s+w+	priced	Apache-2.0	Enrich a person
-api.prospeo.people-phone-find	api	proven	prospeo	phone.find	d?p?r+s+w?	priced	Apache-2.0	Find a verified mobile number
-api.prospeo.people-search	api	proven	prospeo	people.search	d?p?r+s+w?	priced	Apache-2.0	Search people
-api.prospeo.search-suggestions	api	proven	prospeo	search.suggestions	d?p?r+s+w?	free	Apache-2.0	Resolve search filter values
-api.publish.status	api	proven	tiktok	publish.status	d?p?r+s+w+	free	Apache-2.0	Check a TikTok upload's publish status
-api.qualify.start	api	proven	sixtyfour-ai	qualify.start	d?p?r+s+w+	priced	Apache-2.0	Qualify a lead
-api.reapi.image-gen-gemini-3-pro-image	api	proven	reapi	gemini.3_pro_image	d?p?r+s+w+	priced	Apache-2.0	Google: Gemini 3 Pro Image (Nano Banana Pro)
-api.reapi.image-gen-gpt-image-2	api	proven	reapi	gpt.image_2	d?p?r+s+w+	priced	Apache-2.0	OpenAI: GPT Image 2
-api.reapi.image-gen-gpt-image-2-5	api	proven	reapi	gpt.image_2_5	d?p?r+s+w+	priced	Apache-2.0	OpenAI: GPT Image 2 5 (Flare / Sunburst)
-api.reapi.tasks-get	api	proven	reapi	tasks.get	d-p-r+s-w-	free	Apache-2.0	Check a reAPI task
-api.reapi.video-gen-seedance-2-5	api	proven	reapi	seedance.2_5	d?p?r+s+w+	priced	Apache-2.0	ByteDance: Seedance 2 5
 api.replicate.v1-files-file-id-download	api	proven	replicate	file_id.download	d-p-r+s-w-	unpriced	NOASSERTION	Download a file
-api.research.medium	api	proven	perplexity	research.medium	d?p?r+s+w+	unpriced	Apache-2.0	Start background web research
-api.role.lookup	api	proven	enrichlayer	role.lookup	d-p-r+s-w-	priced	Apache-2.0	Find person in company role
-api.salary.insights	api	proven	hirebase	salary.insights	d?p?r+s+w+	priced	Apache-2.0	Salary percentiles and market stats for a job search
-api.school.profile	api	proven	enrichlayer	school.profile	d-p-r+s-w-	priced	Apache-2.0	School profile
 api.scrapecreators.v1-account-credit-balance	api	proven	scrapecreators	account.credit_balance	d-p-r+s-w-	unpriced	NOASSERTION	Get credit balance
 api.scrapecreators.v1-account-get-api-usage	api	proven	scrapecreators	account.get_api_usage	d-p-r+s-w-	unpriced	NOASSERTION	Get request history
 api.scrapecreators.v1-account-get-daily-usage-count	api	proven	scrapecreators	account.get_daily_usage_count	d-p-r+s-w-	unpriced	NOASSERTION	Get daily usage
@@ -2438,33 +2186,11 @@ api.scrapecreators.v2-instagram-reels-search	api	proven	scrapecreators	reels.sea
 api.scrapecreators.v2-instagram-user-posts	api	proven	scrapecreators	user.posts	d-p-r+s-w-	unpriced	NOASSERTION	Posts
 api.scrapecreators.v2-tiktok-video	api	proven	scrapecreators	tiktok.video	d-p-r+s-w-	unpriced	NOASSERTION	Video Info
 api.scrapecreators.v3-tiktok-profile-videos	api	proven	scrapecreators	profile.videos	d-p-r+s-w-	unpriced	NOASSERTION	Profile Videos
-api.scrapegraphai.web-crawl	api	proven	scrapegraphai	web.crawl	d?p?r+s+w+	priced	Apache-2.0	Crawl one web page asynchronously
-api.scrapegraphai.web-crawl-status	api	proven	scrapegraphai	crawl.status	d-p-r+s-w-	free	Apache-2.0	Check a ScrapeGraphAI crawl
-api.scrapegraphai.web-extract	api	proven	scrapegraphai	web.extract	d?p?r+s+w+	priced	Apache-2.0	Extract structured data from one page
-api.scrapegraphai.web-scrape	api	proven	scrapegraphai	web.scrape	d?p?r+s+w+	priced	Apache-2.0	Scrape one web page as Markdown
-api.scrapegraphai.web-search	api	proven	scrapegraphai	web.search	d?p?r+s+w?	priced	Apache-2.0	Search the web with fetched page content
 api.scrubby.fetch-bulk-results	api	proven	scrubby	fetch_bulk_results.get	d?p?r+s+w+	unpriced	NOASSERTION	Bulk Email: Fetch results (step 2 of 2)
 api.scrubby.fetch-bulk-results-deep	api	proven	scrubby	fetch_bulk_results.deep	d?p?r+s+w?	unpriced	NOASSERTION	Fetch deep verification results (step 2 of 2)
 api.scrubby.validate-bulk-emails	api	proven	scrubby	validate_bulk_emails.get	d?p?r+s+w+	unpriced	NOASSERTION	Bulk Email: Submit batch (step 1 of 2)
 api.scrubby.validate-bulk-emails-deep	api	proven	scrubby	validate_bulk_emails.deep	d?p?r+s+w+	unpriced	NOASSERTION	Submit batch for deep verification (step 1 of 2)
 api.scrubby.validate-email	api	proven	scrubby	validate_email.get	d?p?r+s+w+	unpriced	NOASSERTION	Single Email: Validate instantly
-api.se-ranking.web-anchors-list	api	proven	se-ranking	anchors.list	d-p-r+s-w-	priced	Apache-2.0	Anchor texts in backlinks by domain or URL
-api.se-ranking.web-backlinks-list	api	proven	se-ranking	backlinks.list	d-p-r+s-w-	priced	Apache-2.0	Backlinks by domain or URL
-api.se-ranking.web-linking-domains-list	api	proven	se-ranking	linking_domains.list	d-p-r+s-w-	priced	Apache-2.0	Referring domains by domain or URL
-api.se-ranking.web-url-metrics	api	proven	se-ranking	url.metrics	d-p-r+s-w-	priced	Apache-2.0	Page and domain authority scores by domain or URL
-api.search.extract	api	proven	scrapegraphai	search.extract	d?p?r+s+w?	priced	Apache-2.0	Search the web and extract a structured answer
-api.search.fast	api	proven	perplexity	search.fast	d?p?r+s+w?	priced	Apache-2.0	Search the web quickly
-api.search.rich	api	proven	crawl4ai	search.rich	d-p-r+s-w-	priced	Apache-2.0	Search the web with rich results
-api.search.simple	api	proven	aviato	search.simple	d-p-r+s-w-	priced	Apache-2.0	Search people with simple query parameters
-api.seedance-2-5.unrestricted	api	proven	reapi	seedance_2_5.unrestricted	d?p?r+s+w+	priced	Apache-2.0	ByteDance: Seedance 2 5 (Less Restriction)
-api.serpapi.account-usage	api	proven	serpapi	account.usage	d-p-r+s-w-	free	Apache-2.0	SerpApi plan and monthly search usage
-api.serpapi.app-store-search-apps	api	proven	serpapi	search.apps	d-p-r+s-w-	priced	Apache-2.0	Apple App Store app search by keyword
-api.serpapi.google-keywords-ideas	api	proven	serpapi	keywords.ideas	d-p-r+s-w-	priced	Apache-2.0	Google Autocomplete keyword suggestions for a seed term
-api.serpapi.google-play-search-apps	api	proven	serpapi	search.apps	d-p-r+s-w-	priced	Apache-2.0	Google Play app search by keyword, or store charts
-api.serpapi.google-serp-organic	api	proven	serpapi	serp.organic	d-p-r+s-w-	priced	Apache-2.0	Google organic search results for a query
-api.serpapi.youtube-search-videos	api	proven	serpapi	search.videos	d-p-r+s-w-	priced	Apache-2.0	YouTube video search for a query
-api.serpstat.google-domain-overview	api	proven	serpstat	domain.overview	d?p?r+s+w+	priced	Apache-2.0	Google overview for a batch of domains
-api.serpstat.google-keywords-volume	api	proven	serpstat	keywords.volume	d?p?r+s+w+	priced	Apache-2.0	Bulk Google search volume, CPC and difficulty by keyword
 api.sixtyfour-ai.bulk-intelligence-company	api	proven	sixtyfour-ai	bulk_intelligence.company	d?p?r+s+w+	unpriced	NOASSERTION	Company Intelligence (Bulk)
 api.sixtyfour-ai.bulk-intelligence-people	api	proven	sixtyfour-ai	bulk_intelligence.people	d?p?r+s+w+	unpriced	NOASSERTION	People Intelligence (Bulk)
 api.sixtyfour-ai.check-balance	api	proven	sixtyfour-ai	check_balance.get	d-p-r+s-w-	unpriced	NOASSERTION	Check Balance
@@ -2676,15 +2402,6 @@ api.sixtyfour-ai.workflows-runs-run-id-live-status	api	proven	sixtyfour-ai	run_i
 api.sixtyfour-ai.workflows-runs-run-id-results-download-links	api	proven	sixtyfour-ai	results.download_links	d-p-r+s-w-	unpriced	NOASSERTION	List Run Result Downloads
 api.sixtyfour-ai.workflows-update-workflow	api	proven	sixtyfour-ai	workflows.update_workflow	d?p?r+s+w+	unpriced	NOASSERTION	Update Workflow
 api.sixtyfour-ai.workflows-workflow-id	api	proven	sixtyfour-ai	workflows.workflow_id	d-p-r+s-w-	unpriced	NOASSERTION	Get Workflow
-api.skills.autocomplete	api	proven	forager	skills.autocomplete	d-p-r+s-w-	free	Apache-2.0	Look up skill IDs by name
-api.slack.account-identity	api	proven	slack	account.identity	d-p-r+s-w-	free	Apache-2.0	Check the connected Slack workspace and bot identity
-api.slack.slack-channels-list	api	proven	slack	channels.list	d-p-r+s-w-	free	Apache-2.0	List your Slack workspace channels, public and private
-api.slack.slack-user-profile	api	proven	slack	user.profile	d-p-r+s-w-	free	Apache-2.0	Slack member profile by user id
-api.sources.list	api	proven	valyu	sources.list	d-p-r+s-w-	free	Apache-2.0	List Valyu data sources
-api.spyfu.google-domain-competitors	api	proven	spyfu	domain.competitors	d-p-r+s-w-	priced	Apache-2.0	Google organic competitors by domain
-api.spyfu.google-domain-overview	api	proven	spyfu	domain.overview	d-p-r+s-w-	priced	Apache-2.0	Google overview by domain
-api.spyfu.google-domain-paid-keywords	api	proven	spyfu	paid.keywords	d-p-r+s-w-	priced	Apache-2.0	Top Google Ads keywords by domain
-api.spyfu.google-domain-ranked-keywords	api	proven	spyfu	ranked.keywords	d-p-r+s-w-	priced	Apache-2.0	Google keywords a domain ranks for
 api.sumble.v9-contact-lists-get	api	proven	sumble	contact_lists.get	d-p-r+s-w-	unpriced	NOASSERTION	List contact lists
 api.sumble.v9-contact-lists-list-id	api	proven	sumble	contact_lists.list_id	d-p-r+s-w-	unpriced	NOASSERTION	Get contact list details
 api.sumble.v9-contact-lists-list-id-people	api	proven	sumble	list_id.people	d?p?r+s+w+	unpriced	NOASSERTION	Add people to a contact list
@@ -2735,7 +2452,6 @@ api.tavily.research	api	proven	tavily	research.get	d?p?r+s+w+	unpriced	NOASSERTI
 api.tavily.research-request-id	api	proven	tavily	research.request_id	d-p-r+s-w-	unpriced	NOASSERTION	Get research task status and results
 api.tavily.search	api	proven	tavily	search.get	d?p?r+s+w?	unpriced	NOASSERTION	Search for data based on a query
 api.tavily.usage	api	proven	tavily	usage.get	d-p-r+s-w-	unpriced	NOASSERTION	Get API key and account usage details
-api.taxonomy.verticals	api	proven	upspring	taxonomy.verticals	d-p-r+s-w-	free	Apache-2.0	List verticals and categories
 api.the-companies-api.root	api	proven	the-companies-api	the_companies_api.get	d-p-r+s-w-	unpriced	NOASSERTION	fetchApiHealth
 api.the-companies-api.v2-actions-get	api	proven	the-companies-api	actions.get	d-p-r+s-w-	unpriced	NOASSERTION	fetchActions
 api.the-companies-api.v2-actions-post	api	proven	the-companies-api	actions.get	d?p?r+s+w+	unpriced	NOASSERTION	requestAction
@@ -2821,9 +2537,6 @@ api.theirstack.v1-datasets	api	proven	theirstack	datasets.get	d-p-r+s-w-	unprice
 api.theirstack.v1-datasets-credentials	api	proven	theirstack	datasets.credentials	d?p?r+s+w+	unpriced	NOASSERTION	Generate Dataset Credentials
 api.theirstack.v1-jobs-search	api	proven	theirstack	jobs.search	d?p?r+s+w?	unpriced	NOASSERTION	Search Jobs
 api.theirstack.v1-jobs-search-count	api	proven	theirstack	search.count	d?p?r+s+w+	unpriced	NOASSERTION	Count Jobs
-api.thread.replies	api	proven	slack	thread.replies	d-p-r+s-w-	free	Apache-2.0	Read the replies in a Slack message thread
-api.ticker.details	api	proven	polygon-io	ticker.details	d-p-r+s-w-	unpriced	Apache-2.0	Company details by stock ticker
-api.tickers.search	api	proven	polygon-io	tickers.search	d-p-r+s-w-	unpriced	Apache-2.0	Search stock and crypto tickers by symbol or name
 api.tikhub.api-v1-bilibili-app-fetch-bangumi-tab	api	proven	tikhub	app.fetch_bangumi_tab	d-p-r+s-w-	unpriced	NOASSERTION	Get bangumi tab
 api.tikhub.api-v1-bilibili-app-fetch-cinema-tab	api	proven	tikhub	app.fetch_cinema_tab	d-p-r+s-w-	unpriced	NOASSERTION	Get cinema tab
 api.tikhub.api-v1-bilibili-app-fetch-home-feed	api	proven	tikhub	app.fetch_home_feed	d-p-r+s-w-	unpriced	NOASSERTION	Get home feed
@@ -3912,30 +3625,6 @@ api.tikhub.api-v1-zhihu-web-fetch-user-search-v3	api	proven	tikhub	web.fetch_use
 api.tikhub.api-v1-zhihu-web-fetch-user-segments	api	proven	tikhub	web.fetch_user_segments	d-p-r+s-w-	unpriced	NOASSERTION	Get Zhihu User Segments
 api.tikhub.api-v1-zhihu-web-fetch-video-list	api	proven	tikhub	web.fetch_video_list	d-p-r+s-w-	unpriced	NOASSERTION	Get Zhihu Video List
 api.tikhub.api-v1-zhihu-web-fetch-video-search-v3	api	proven	tikhub	web.fetch_video_search_v3	d-p-r+s-w-	unpriced	NOASSERTION	Get Zhihu Video Search V3
-api.tiktok-ads.accounts	api	proven	tiktok-ads	tiktok_ads.accounts	d-p-r+s-w-	free	Apache-2.0	TikTok ad accounts this connection manages
-api.tiktok-ads.adgroups	api	proven	tiktok-ads	tiktok_ads.adgroups	d-p-r+s-w-	free	Apache-2.0	Ad groups in your TikTok ad account
-api.tiktok-ads.ads	api	proven	tiktok-ads	tiktok_ads.ads	d-p-r+s-w-	free	Apache-2.0	Ads in your TikTok ad account, with creatives
-api.tiktok-ads.campaigns	api	proven	tiktok-ads	tiktok_ads.campaigns	d-p-r+s-w-	free	Apache-2.0	Campaigns in your TikTok ad account
-api.tiktok-ads.query	api	proven	tiktok-ads	tiktok_ads.query	d-p-r+s-w-	free	Apache-2.0	Your TikTok ads' spend, impressions, clicks, conversions
-api.tiktok.tiktok-user-profile	api	proven	tiktok	user.profile	d-p-r+s-w-	free	Apache-2.0	Your TikTok profile
-api.tomba.account-usage	api	proven	tomba	account.usage	d-p-r+s-w-	free	Apache-2.0	Your credit usage this period
-api.tomba.companies-email-pattern	api	proven	tomba	email.pattern	d-p-r+s+w-	priced	Apache-2.0	A company's email address patterns by domain
-api.tomba.companies-emails-count	api	proven	tomba	emails.count	d-p-r+s+w-	free	Apache-2.0	Count the emails known for a domain (free)
-api.tomba.companies-emails-list	api	proven	tomba	emails.list	d-p-r+s+w-	priced	Apache-2.0	List the work emails at a company domain
-api.tomba.companies-enrich	api	proven	tomba	companies.enrich	d-p-r+s-w-	priced	Apache-2.0	Enrich a company by domain
-api.tomba.companies-phone-find	api	proven	tomba	phone.find	d-p-r+s-w-	priced	Apache-2.0	Find a company's phone number by domain
-api.tomba.companies-search-reveal	api	proven	tomba	search.reveal	d?p?r+s+w?	priced	Apache-2.0	Search companies by industry, country and size
-api.tomba.companies-search-suggestions	api	proven	tomba	search.suggestions	d-p-r+s-w-	priced	Apache-2.0	Resolve a company name to its domain
-api.tomba.companies-similar	api	proven	tomba	companies.similar	d-p-r+s-w-	priced	Apache-2.0	Find lookalike companies from a seed domain
-api.tomba.companies-tech-stack	api	proven	tomba	tech.stack	d-p-r+s-w-	priced	Apache-2.0	Detect a website's tech stack by domain
-api.tomba.people-email-find	api	proven	tomba	email.find	d-p-r+s+w-	priced	Apache-2.0	Find a work email from a name and domain
-api.tomba.people-email-find-linkedin	api	proven	tomba	find.linkedin	d-p-r+s+w-	priced	Apache-2.0	Find a work email from a LinkedIn profile URL
-api.tomba.people-email-verify	api	proven	tomba	email.verify	d-p-r+s+w-	priced	Apache-2.0	Verify email
-api.tomba.people-enrich	api	proven	tomba	people.enrich	d-p-r+s-w-	priced	Apache-2.0	Enrich a person by email
-api.tomba.people-enrich-profile	api	proven	tomba	enrich.profile	d-p-r+s-w-	priced	Apache-2.0	Enrich a person by email (Clearbit shaped response)
-api.tomba.people-phone-find	api	proven	tomba	phone.find	d-p-r+s-w-	priced	Apache-2.0	Find a person's phone numbers by email or LinkedIn
-api.tomba.people-phone-verify	api	proven	tomba	phone.verify	d-p-r+s-w-	priced	Apache-2.0	Validate and format a phone number
-api.trending.hot-search	api	proven	apify	hot.search	d?p?r+s+w?	priced	Apache-2.0	Weibo realtime hot search board
 api.twelve-data.ad	api	proven	twelve-data	ad.get	d-p-r+s-w-	unpriced	NOASSERTION	distribution
 api.twelve-data.add	api	proven	twelve-data	add.get	d-p-r+s-w-	unpriced	NOASSERTION	Addition
 api.twelve-data.adosc	api	proven	twelve-data	adosc.get	d-p-r+s-w-	unpriced	NOASSERTION	distribution oscillator
@@ -4298,12 +3987,6 @@ api.twilio.2010-04-01-accounts-json-get	api	proven	twilio	2010_04_01.accounts_js
 api.twilio.2010-04-01-accounts-json-post	api	proven	twilio	2010_04_01.accounts_json	d?p?r+s+w+	unpriced	Apache-2.0	Create a new Twilio Subaccount from the account making the request
 api.twilio.2010-04-01-accounts-sid-json-get	api	proven	twilio	accounts.sid_json	d-p-r+s-w-	unpriced	Apache-2.0	Fetch the account specified by the provided Account Sid
 api.twilio.2010-04-01-accounts-sid-json-post	api	proven	twilio	accounts.sid_json	d?p?r+s+w+	unpriced	Apache-2.0	Modify the properties of a given Account
-api.users.list	api	proven	slack	users.list	d-p-r+s-w-	free	Apache-2.0	List the members of your Slack workspace
-api.validate.result	api	proven	apollo-io	validate.result	d-p-r+s+w-	free	Apache-2.0	Get a completed Apollo phone validation
-api.values.interests	api	proven	leewou	values.interests	d-p-r+s-w-	free	Apache-2.0	List interest values for creator search
-api.verify.batch	api	proven	contactout	verify.batch	d?p?r+s+w+	priced	Apache-2.0	Verify up to 100 email addresses in one job
-api.verify.get	api	proven	enrow	verify.get	d-p-r+s+w-	free	Apache-2.0	Get an email verification result
-api.video.upload	api	proven	youtube	video.upload	d?p?r+s+w+	free	Apache-2.0	Upload a video to your YouTube channel
 api.village-ai.v2-app-get	api	proven	village-ai	app.get	d-p-r+s-w-	unpriced	NOASSERTION	Get App Information
 api.village-ai.v2-app-patch	api	proven	village-ai	app.get	d-p-r+s+w+	unpriced	NOASSERTION	Update App Information
 api.village-ai.v2-app-users	api	proven	village-ai	app.users	d-p-r+s-w-	unpriced	NOASSERTION	List Users Your Server Can Call For
@@ -4340,19 +4023,12 @@ api.village-ai.v2-webhooks-id-delete	api	proven	village-ai	webhooks.id	d+p-r+s+w
 api.village-ai.v2-webhooks-id-get	api	proven	village-ai	webhooks.id	d-p-r+s+w-	unpriced	NOASSERTION	Get a webhook
 api.village-ai.v2-webhooks-id-patch	api	proven	village-ai	webhooks.id	d-p-r+s+w+	unpriced	NOASSERTION	Update a webhook
 api.village-ai.v2-webhooks-post	api	proven	village-ai	webhooks.get	d?p?r+s+w+	unpriced	NOASSERTION	Create a webhook
-api.watch.changes	api	proven	crawl4ai	watch.changes	d-p-r+s-w-	free	Apache-2.0	Read your watched changes
-api.watch.delete	api	proven	crawl4ai	watch.delete	d+p-r+s+w+	free	Apache-2.0	Stop watching a page
-api.watch.get	api	proven	crawl4ai	watch.get	d-p-r+s-w-	free	Apache-2.0	One page monitor
-api.watch.list	api	proven	crawl4ai	watch.list	d-p-r+s-w-	free	Apache-2.0	Your team's page monitors
-api.watch.update	api	proven	crawl4ai	watch.update	d-p-r+s+w+	free	Apache-2.0	Change a page monitor
-api.web.batch-scrape	api	proven	firecrawl	batch.scrape	d?p?r+s+w+	priced	Apache-2.0	Extract a batch of pages
 api.wiza.api-individual-reveals-id	api	proven	wiza	individual_reveals.id	d-p-r+s-w-	unpriced	NOASSERTION	Get Individual Reveal
 api.wiza.api-lists-id	api	proven	wiza	lists.id	d-p-r+s-w-	unpriced	NOASSERTION	Get List
 api.wiza.api-lists-id-contacts	api	proven	wiza	id.contacts	d-p-r+s-w-	unpriced	NOASSERTION	Get List Contacts
 api.wiza.api-meta-credits	api	proven	wiza	meta.credits	d-p-r+s-w-	unpriced	NOASSERTION	Get Credits
 api.wiza.api-meta-location-autocomplete	api	proven	wiza	meta.location_autocomplete	d-p-r+s-w-	unpriced	NOASSERTION	Search Locations
 api.wiza.api-meta-technology-autocomplete	api	proven	wiza	meta.technology_autocomplete	d-p-r+s-w-	unpriced	NOASSERTION	Search Technologies
-api.work-email.available	api	proven	contactout	work_email.available	d-p-r+s+w-	free	Apache-2.0	Check work email availability
 api.x-twitter.2-account-activity-subscriptions-count	api	proven	x-twitter	subscriptions.count	d-p-r+s-w-	unpriced	NOASSERTION	Get Subscription Count
 api.x-twitter.2-account-activity-webhooks-webhook-id-subscriptions-all-get	api	proven	x-twitter	subscriptions.all	d-p-r+s+w-	unpriced	NOASSERTION	Validate Subscription
 api.x-twitter.2-account-activity-webhooks-webhook-id-subscriptions-all-list	api	proven	x-twitter	all.list	d-p-r+s+w-	unpriced	NOASSERTION	Get Subscriptions
@@ -4538,162 +4214,6 @@ api.x-twitter.2-users-reposts-of-me	api	proven	x-twitter	users.reposts_of_me	d-p
 api.x-twitter.2-users-search	api	proven	x-twitter	users.search	d-p-r+s-w-	unpriced	NOASSERTION	Search Users
 api.x-twitter.2-webhooks-get	api	proven	x-twitter	2.webhooks	d-p-r+s+w-	unpriced	NOASSERTION	Get Webhook
 api.x-twitter.2-webhooks-post	api	proven	x-twitter	2.webhooks	d?p?r+s+w+	unpriced	NOASSERTION	Create Webhook
-api.x.1688-search-item-list-v1	api	proven	just-one-api	1688.search_item_list_v1	d-p-r+s-w-	priced	Apache-2.0	Search 1688 wholesale products by keyword
-api.x.ai-optimization-ai-keyword-data-keywords-search-volume-live	api	proven	dataforseo	ai.optimization_ai_keyword_data_keywords_search_volume_live	d?p?r+s+w?	priced	Apache-2.0	AI search volume for keywords across AI tools
-api.x.ai-optimization-chat-gpt-llm-responses-models	api	proven	dataforseo	ai.optimization_chat_gpt_llm_responses_models	d-p-r+s+w-	free	Apache-2.0	ChatGPT model names for LLM responses
-api.x.ai-optimization-claude-llm-responses-models	api	proven	dataforseo	ai.optimization_claude_llm_responses_models	d-p-r+s-w-	free	Apache-2.0	Claude model names for LLM responses
-api.x.ai-optimization-gemini-llm-responses-models	api	proven	dataforseo	ai.optimization_gemini_llm_responses_models	d-p-r+s-w-	free	Apache-2.0	Gemini model names for LLM responses
-api.x.ai-optimization-perplexity-llm-responses-models	api	proven	dataforseo	ai.optimization_perplexity_llm_responses_models	d-p-r+s-w-	free	Apache-2.0	Perplexity model names for LLM responses
-api.x.amazon-product	api	proven	serpapi	amazon.product	d-p-r+s-w-	priced	Apache-2.0	Amazon product page by ASIN
-api.x.amazon-search	api	proven	serpapi	amazon.search	d-p-r+s-w-	priced	Apache-2.0	Amazon product search by keyword
-api.x.amazon-search-products-v1	api	proven	just-one-api	amazon.search_products_v1	d-p-r+s-w-	priced	Apache-2.0	Search Amazon products by keyword or ASIN
-api.x.backlinks-index	api	proven	dataforseo	backlinks.index	d-p-r+s-w-	free	Apache-2.0	Backlink index totals
-api.x.baidu-news	api	proven	serpapi	baidu.news	d-p-r+s-w-	priced	Apache-2.0	Baidu News results for a query
-api.x.baidu-search	api	proven	serpapi	baidu.search	d-p-r+s-w-	priced	Apache-2.0	Baidu organic search results for a query
-api.x.bilibili-search-video-v2	api	proven	just-one-api	bilibili.search_video_v2	d-p-r+s-w-	priced	Apache-2.0	Search Bilibili videos by keyword
-api.x.bing-copilot	api	proven	serpapi	bing.copilot	d-p-r+s-w-	priced	Apache-2.0	Bing Copilot answer for a prompt
-api.x.bing-images	api	proven	serpapi	bing.images	d-p-r+s-w-	priced	Apache-2.0	Bing Images results for a query
-api.x.bing-news	api	proven	serpapi	bing.news	d-p-r+s-w-	priced	Apache-2.0	Bing News results for a query
-api.x.bing-search	api	proven	serpapi	bing.search	d-p-r+s-w-	priced	Apache-2.0	Bing organic search results for a query
-api.x.bing-shopping	api	proven	serpapi	bing.shopping	d-p-r+s-w-	priced	Apache-2.0	Bing Shopping results for a query
-api.x.bing-videos	api	proven	serpapi	bing.videos	d-p-r+s-w-	priced	Apache-2.0	Bing Videos results for a query
-api.x.brave-ai-mode	api	proven	serpapi	brave.ai_mode	d-p-r+s-w-	priced	Apache-2.0	Brave AI Mode answer for a query
-api.x.business-data-business-listings-categories	api	proven	dataforseo	business.data_business_listings_categories	d-p-r+s-w-	free	Apache-2.0	Business Listings categories
-api.x.business-data-business-listings-search-live	api	proven	dataforseo	business.data_business_listings_search_live	d?p?r+s+w?	priced	Apache-2.0	Search Google Maps businesses
-api.x.business-data-google-hotel-info-live-advanced	api	proven	dataforseo	business.data_google_hotel_info_live_advanced	d?p?r+s+w?	priced	Apache-2.0	Google Hotels details by hotel id
-api.x.business-data-google-my-business-info-live	api	proven	dataforseo	business.data_google_my_business_info_live	d?p?r+s+w?	priced	Apache-2.0	Google Business Profile details by business name, live
-api.x.companies-prospecting-filters	api	proven	lusha	companies.prospecting_filters	d-p-r+s-w-	free	Apache-2.0	List company filter values
-api.x.company-signal-filter-values	api	proven	lusha	company.signal_filter_values	d-p-r+s-w-	free	Apache-2.0	List accepted values for one company signal filter
-api.x.company-signal-filters	api	proven	lusha	company.signal_filters	d-p-r+s-w-	free	Apache-2.0	List the filter types available for company signals
-api.x.company-signal-types	api	proven	lusha	company.signal_types	d-p-r+s-w-	free	Apache-2.0	List supported company signal types
-api.x.contact-signal-types	api	proven	lusha	contact.signal_types	d-p-r+s-w-	free	Apache-2.0	List supported contact signal types
-api.x.contacts-prospecting-filters	api	proven	lusha	contacts.prospecting_filters	d-p-r+s-w-	free	Apache-2.0	List contact filter values
-api.x.dataforseo-labs-amazon-bulk-search-volume-live	api	proven	dataforseo	dataforseo.labs_amazon_bulk_search_volume_live	d?p?r+s+w?	priced	Apache-2.0	Amazon search volume for up to 1000 keywords
-api.x.dataforseo-labs-amazon-product-rank-overview-live	api	proven	dataforseo	dataforseo.labs_amazon_product_rank_overview_live	d?p?r+s+w+	priced	Apache-2.0	Amazon organic and paid rank for products by ASIN
-api.x.dataforseo-labs-amazon-ranked-keywords-live	api	proven	dataforseo	dataforseo.labs_amazon_ranked_keywords_live	d?p?r+s+w+	priced	Apache-2.0	Amazon keywords a product ranks for, by ASIN
-api.x.dataforseo-labs-amazon-related-keywords-live	api	proven	dataforseo	dataforseo.labs_amazon_related_keywords_live	d?p?r+s+w+	priced	Apache-2.0	Amazon related search keywords for a seed keyword
-api.x.dataforseo-labs-apple-bulk-app-metrics-live	api	proven	dataforseo	dataforseo.labs_apple_bulk_app_metrics_live	d?p?r+s+w+	priced	Apache-2.0	Ranking metrics for up to 1000 App Store apps
-api.x.dataforseo-labs-apple-keywords-for-app-live	api	proven	dataforseo	dataforseo.labs_apple_keywords_for_app_live	d?p?r+s+w+	priced	Apache-2.0	Keywords an App Store app ranks for, by app id
-api.x.dataforseo-labs-google-available-history	api	proven	dataforseo	dataforseo.labs_google_available_history	d-p-r+s-w-	free	Apache-2.0	Available dates for domain metrics history
-api.x.dataforseo-labs-google-bulk-app-metrics-live	api	proven	dataforseo	dataforseo.labs_google_bulk_app_metrics_live	d?p?r+s+w+	priced	Apache-2.0	Ranking metrics for up to 1000 Google Play apps
-api.x.dataforseo-labs-google-categories-for-keywords-live	api	proven	dataforseo	dataforseo.labs_google_categories_for_keywords_live	d?p?r+s+w+	priced	Apache-2.0	Google product categories for keywords
-api.x.dataforseo-labs-google-domain-rank-overview-live	api	proven	dataforseo	dataforseo.labs_google_domain_rank_overview_live	d?p?r+s+w+	priced	Apache-2.0	Google rank and traffic overview for a domain
-api.x.dataforseo-labs-google-keywords-for-app-live	api	proven	dataforseo	dataforseo.labs_google_keywords_for_app_live	d?p?r+s+w+	priced	Apache-2.0	Keywords a Google Play app ranks for, by app id
-api.x.dataforseo-labs-google-keywords-for-categories-live	api	proven	dataforseo	dataforseo.labs_google_keywords_for_categories_live	d?p?r+s+w+	priced	Apache-2.0	Keywords for Google product categories
-api.x.dataforseo-labs-google-keywords-for-site-live	api	proven	dataforseo	dataforseo.labs_google_keywords_for_site_live	d?p?r+s+w+	priced	Apache-2.0	Keywords relevant to a domain in Google
-api.x.dataforseo-labs-google-search-intent-live	api	proven	dataforseo	dataforseo.labs_google_search_intent_live	d?p?r+s+w?	priced	Apache-2.0	Search intent for up to 1000 keywords
-api.x.domain-analytics-technologies-technologies	api	proven	dataforseo	domain.analytics_technologies_technologies	d-p-r+s-w-	free	Apache-2.0	Website technology list
-api.x.domain-analytics-technologies-technology-stats-live	api	proven	dataforseo	domain.analytics_technologies_technology_stats_live	d?p?r+s+w+	priced	Apache-2.0	Technology domain counts over time
-api.x.douban-get-recent-hot-movie-v1	api	proven	just-one-api	douban.get_recent_hot_movie_v1	d-p-r+s-w-	priced	Apache-2.0	Douban recent hot movies
-api.x.douban-get-recent-hot-tv-v1	api	proven	just-one-api	douban.get_recent_hot_tv_v1	d-p-r+s-w-	priced	Apache-2.0	Douban recent hot TV shows
-api.x.douyin-search-user-v2	api	proven	just-one-api	douyin.search_user_v2	d-p-r+s-w-	priced	Apache-2.0	Search Douyin users by keyword
-api.x.douyin-search-video-v4	api	proven	just-one-api	douyin.search_video_v4	d-p-r+s-w-	priced	Apache-2.0	Search Douyin videos by keyword
-api.x.duckduckgo-light	api	proven	serpapi	duckduckgo.light	d-p-r+s-w-	priced	Apache-2.0	DuckDuckGo organic results for a query
-api.x.duckduckgo-maps	api	proven	serpapi	duckduckgo.maps	d-p-r+s-w-	priced	Apache-2.0	DuckDuckGo Maps results for a query and location
-api.x.duckduckgo-news	api	proven	serpapi	duckduckgo.news	d-p-r+s-w-	priced	Apache-2.0	DuckDuckGo News results for a query
-api.x.duckduckgo-search	api	proven	serpapi	duckduckgo.search	d-p-r+s-w-	priced	Apache-2.0	DuckDuckGo organic search results for a query
-api.x.ebay-product	api	proven	serpapi	ebay.product	d-p-r+s-w-	priced	Apache-2.0	EBay listing page by product id
-api.x.ebay-search	api	proven	serpapi	ebay.search	d-p-r+s-w-	priced	Apache-2.0	EBay listing search by keyword or category
-api.x.extract-analyze	api	proven	diffbot	extract.analyze	d-p-r+s-w-	priced	Apache-2.0	Auto detect a page type and extract it by URL
-api.x.extract-article	api	proven	diffbot	extract.article	d-p-r+s-w-	priced	Apache-2.0	Extract article text
-api.x.extract-discussion	api	proven	diffbot	extract.discussion	d-p-r+s-w-	priced	Apache-2.0	Extract forum discussion
-api.x.extract-event	api	proven	diffbot	extract.event	d-p-r+s-w-	priced	Apache-2.0	Extract event details
-api.x.extract-image	api	proven	diffbot	extract.image	d-p-r+s-w-	priced	Apache-2.0	Extract page images
-api.x.extract-job	api	proven	diffbot	extract.job	d-p-r+s-w-	priced	Apache-2.0	Extract job posting
-api.x.extract-list	api	proven	diffbot	extract.list	d-p-r+s-w-	priced	Apache-2.0	Extract index page links
-api.x.extract-product	api	proven	diffbot	extract.product	d-p-r+s-w-	priced	Apache-2.0	Extract product details
-api.x.extract-video	api	proven	diffbot	extract.video	d-p-r+s-w-	priced	Apache-2.0	Extract video page details
-api.x.facebook-profile	api	proven	serpapi	facebook.profile	d-p-r+s-w-	priced	Apache-2.0	Public Facebook profile or Page by username or id
-api.x.google-ads	api	proven	serpapi	google.ads	d-p-r+s-w-	priced	Apache-2.0	Paid ads on a Google results page for a query
-api.x.google-ai-mode	api	proven	serpapi	google.ai_mode	d-p-r+s-w-	priced	Apache-2.0	Google AI Mode answer for a query
-api.x.google-ai-overview	api	proven	serpapi	google.ai_overview	d-p-r+s-w-	priced	Apache-2.0	Google AI Overview panel by page token
-api.x.google-events	api	proven	serpapi	google.events	d-p-r+s-w-	priced	Apache-2.0	Google Events results for a query and location
-api.x.google-finance	api	proven	serpapi	google.finance	d-p-r+s-w-	priced	Apache-2.0	Google Finance quote, chart and news by ticker
-api.x.google-flights	api	proven	serpapi	google.flights	d-p-r+s-w-	priced	Apache-2.0	Google Flights itineraries by route and date
-api.x.google-hotels	api	proven	serpapi	google.hotels	d-p-r+s-w-	priced	Apache-2.0	Google Hotels results for a query and stay dates
-api.x.google-images	api	proven	serpapi	google.images	d-p-r+s-w-	priced	Apache-2.0	Google Images results for a query
-api.x.google-jobs	api	proven	serpapi	google.jobs	d-p-r+s-w-	priced	Apache-2.0	Google Jobs postings for a query and location
-api.x.google-lens	api	proven	serpapi	google.lens	d-p-r+s-w-	priced	Apache-2.0	Google Lens reverse image search by image URL
-api.x.google-light	api	proven	serpapi	google.light	d-p-r+s-w-	priced	Apache-2.0	Google organic results for a query
-api.x.google-local	api	proven	serpapi	google.local	d-p-r+s-w-	priced	Apache-2.0	Google local pack results for a query and location
-api.x.google-maps	api	proven	serpapi	google.maps	d-p-r+s-w-	priced	Apache-2.0	Google Maps place results for a query
-api.x.google-news	api	proven	serpapi	google.news	d-p-r+s-w-	priced	Apache-2.0	Google News results for a query or topic
-api.x.google-patents	api	proven	serpapi	google.patents	d-p-r+s-w-	priced	Apache-2.0	Google Patents results for a query
-api.x.google-scholar	api	proven	serpapi	google.scholar	d-p-r+s-w-	priced	Apache-2.0	Google Scholar results for a query
-api.x.google-shopping	api	proven	serpapi	google.shopping	d-p-r+s-w-	priced	Apache-2.0	Google Shopping results for a query
-api.x.google-trends	api	proven	serpapi	google.trends	d-p-r+s-w-	priced	Apache-2.0	Google Trends interest over time for search terms
-api.x.home-depot-search	api	proven	serpapi	home.depot_search	d-p-r+s-w-	priced	Apache-2.0	Search Home Depot products
-api.x.imdb-streaming-picks-query-v1	api	proven	just-one-api	imdb.streaming_picks_query_v1	d-p-r+s-w-	priced	Apache-2.0	IMDb streaming picks for Prime Video
-api.x.instagram-profile	api	proven	serpapi	instagram.profile	d-p-r+s-w-	priced	Apache-2.0	Public Instagram profile by username
-api.x.instagram-search-reels-v1	api	proven	just-one-api	instagram.search_reels_v1	d-p-r+s-w-	priced	Apache-2.0	Search Instagram Reels by keyword or hashtag
-api.x.keywords-data-bing-audience-estimation-industries	api	proven	dataforseo	keywords.data_bing_audience_estimation_industries	d-p-r+s-w-	free	Apache-2.0	Bing Ads industries for audience targeting
-api.x.keywords-data-bing-audience-estimation-job-functions	api	proven	dataforseo	keywords.data_bing_audience_estimation_job_functions	d-p-r+s-w-	free	Apache-2.0	Bing Ads job functions for audience targeting
-api.x.keywords-data-clickstream-data-bulk-search-volume-live	api	proven	dataforseo	keywords.data_clickstream_data_bulk_search_volume_live	d?p?r+s+w?	priced	Apache-2.0	Bulk clickstream volume
-api.x.keywords-data-dataforseo-trends-demography-live	api	proven	dataforseo	keywords.data_dataforseo_trends_demography_live	d?p?r+s+w+	priced	Apache-2.0	Keyword trends by age and gender
-api.x.keywords-data-dataforseo-trends-explore-live	api	proven	dataforseo	keywords.data_dataforseo_trends_explore_live	d?p?r+s+w+	priced	Apache-2.0	DataForSEO Trends keyword popularity over time
-api.x.keywords-data-dataforseo-trends-locations-country	api	proven	dataforseo	keywords.data_dataforseo_trends_locations_country	d-p-r+s-w-	free	Apache-2.0	Keyword trend location codes
-api.x.keywords-data-dataforseo-trends-merged-data-live	api	proven	dataforseo	keywords.data_dataforseo_trends_merged_data_live	d?p?r+s+w+	priced	Apache-2.0	Combined keyword trends
-api.x.keywords-data-dataforseo-trends-subregion-interests-live	api	proven	dataforseo	keywords.data_dataforseo_trends_subregion_interests_live	d?p?r+s+w+	priced	Apache-2.0	Keyword trends by region
-api.x.keywords-data-google-ads-locations-country	api	proven	dataforseo	keywords.data_google_ads_locations_country	d-p-r+s-w-	free	Apache-2.0	Google Ads location codes by country
-api.x.keywords-data-google-trends-explore-live	api	proven	dataforseo	keywords.data_google_trends_explore_live	d?p?r+s+w+	priced	Apache-2.0	Google Trends keyword popularity over time
-api.x.keywords-data-google-trends-locations-country	api	proven	dataforseo	keywords.data_google_trends_locations_country	d-p-r+s-w-	free	Apache-2.0	Google Trends location codes by country
-api.x.kuaishou-search-user-v2	api	proven	just-one-api	kuaishou.search_user_v2	d-p-r+s-w-	priced	Apache-2.0	Search Kuaishou users by keyword
-api.x.kuaishou-search-video-v2	api	proven	just-one-api	kuaishou.search_video_v2	d-p-r+s-w-	priced	Apache-2.0	Search Kuaishou videos by keyword, page paginated
-api.x.naver-ai-overview	api	proven	serpapi	naver.ai_overview	d-p-r+s-w-	priced	Apache-2.0	Naver AI overview panel for a query
-api.x.naver-search	api	proven	serpapi	naver.search	d-p-r+s-w-	priced	Apache-2.0	Naver organic search results for a query
-api.x.on-page-lighthouse-audits	api	proven	dataforseo	on.page_lighthouse_audits	d-p-r+s-w-	free	Apache-2.0	Available Lighthouse checks
-api.x.reddit-search-v1	api	proven	just-one-api	reddit.search_v1	d-p-r+s-w-	priced	Apache-2.0	Search Reddit posts by keyword
-api.x.serp-google-autocomplete-live-advanced	api	proven	dataforseo	serp.google_autocomplete_live_advanced	d?p?r+s+w?	priced	Apache-2.0	Google autocomplete suggestions for a keyword, live
-api.x.serp-google-dataset-info-live-advanced	api	proven	dataforseo	serp.google_dataset_info_live_advanced	d?p?r+s+w?	priced	Apache-2.0	Google Dataset details by dataset id, live
-api.x.serp-google-dataset-search-live-advanced	api	proven	dataforseo	serp.google_dataset_search_live_advanced	d?p?r+s+w?	priced	Apache-2.0	Google Dataset search results for a keyword, live
-api.x.serp-google-finance-explore-live-advanced	api	proven	dataforseo	serp.google_finance_explore_live_advanced	d?p?r+s+w+	priced	Apache-2.0	Google Finance Explore tab results, live
-api.x.serp-google-finance-ticker-search-live-advanced	api	proven	dataforseo	serp.google_finance_ticker_search_live_advanced	d?p?r+s+w?	priced	Apache-2.0	Google Finance ticker search by company name, live
-api.x.tiktok-search-user-v1	api	proven	just-one-api	tiktok.search_user_v1	d-p-r+s-w-	priced	Apache-2.0	Search TikTok users by keyword
-api.x.tiktok-shop-search-products-v1	api	proven	just-one-api	tiktok.shop_search_products_v1	d-p-r+s-w-	priced	Apache-2.0	Search TikTok Shop products by keyword
-api.x.tripadvisor-search	api	proven	serpapi	tripadvisor.search	d-p-r+s-w-	priced	Apache-2.0	Tripadvisor search for a destination
-api.x.twitter-search-v1	api	proven	just-one-api	twitter.search_v1	d-p-r+s-w-	priced	Apache-2.0	Search X (Twitter) by keyword
-api.x.v1-tiktok-creators-popular	api	proven	scrapecreators	tiktok.creators_popular	d-p-r+s-w-	priced	Apache-2.0	TikTok popular creators
-api.x.walmart-product	api	proven	serpapi	walmart.product	d-p-r+s-w-	priced	Apache-2.0	Walmart product page by product id
-api.x.walmart-search	api	proven	serpapi	walmart.search	d-p-r+s-w-	priced	Apache-2.0	Walmart product search by keyword
-api.x.web-search	api	proven	diffbot	web.search	d-p-r+s-w-	priced	Apache-2.0	Web search shaped for an LLM context window
-api.x.webhook-audit-log-stats	api	proven	lusha	webhook.audit_log_stats	d-p-r+s+w-	unpriced	Apache-2.0	Get webhook delivery performance stats
-api.x.webhook-audit-logs	api	proven	lusha	webhook.audit_logs	d-p-r+s+w-	unpriced	Apache-2.0	View webhook delivery attempt logs
-api.x.webhook-opt-out-subscribe	api	proven	lusha	webhook.opt_out_subscribe	d?p+r+s+w+	unpriced	Apache-2.0	Subscribe to contact opt out notifications
-api.x.webhook-secret-get	api	proven	lusha	webhook.secret_get	d-p-r+s+w-	unpriced	Apache-2.0	Get the current webhook signing secret
-api.x.webhook-subscription-get	api	proven	lusha	webhook.subscription_get	d-p-r+s+w-	unpriced	Apache-2.0	Get a webhook subscription by id
-api.x.webhook-subscription-update	api	proven	lusha	webhook.subscription_update	d-p+r+s+w+	unpriced	Apache-2.0	Update a webhook subscription
-api.x.webhook-subscriptions-create	api	proven	lusha	webhook.subscriptions_create	d?p+r+s+w+	free	Apache-2.0	Create webhook subscriptions
-api.x.webhook-subscriptions-delete	api	proven	lusha	webhook.subscriptions_delete	d+p+r+s+w+	free	Apache-2.0	Delete webhook subscriptions
-api.x.webhook-subscriptions-list	api	proven	lusha	webhook.subscriptions_list	d-p-r+s+w-	unpriced	Apache-2.0	List webhook subscriptions
-api.x.weibo-hot-search-v1	api	proven	just-one-api	weibo.hot_search_v1	d-p-r+s-w-	priced	Apache-2.0	Weibo current hot search ranking
-api.x.weixin-channels-get-account-videos-v1	api	proven	just-one-api	weixin.channels_get_account_videos_v1	d?p?r+s+w?	priced	Apache-2.0	WeChat Channels account videos by account id
-api.x.weixin-channels-get-video-comment-v1	api	proven	just-one-api	weixin.channels_get_video_comment_v1	d?p?r+s+w?	priced	Apache-2.0	WeChat Channels video comments by object id
-api.x.weixin-channels-get-video-metrics-v1	api	proven	just-one-api	weixin.channels_get_video_metrics_v1	d?p?r+s+w?	priced	Apache-2.0	WeChat Channels video interaction metrics by object id
-api.x.weixin-channels-get-video-sub-comment-v1	api	proven	just-one-api	weixin.channels_get_video_sub_comment_v1	d?p?r+s+w?	priced	Apache-2.0	WeChat Channels comment replies by video and comment id
-api.x.weixin-channels-search-account-v1	api	proven	just-one-api	weixin.channels_search_account_v1	d?p?r+s+w?	priced	Apache-2.0	Search WeChat Channels accounts by keyword
-api.x.weixin-channels-search-account-v2	api	proven	just-one-api	weixin.channels_search_account_v2	d?p?r+s+w?	priced	Apache-2.0	Search WeChat Channels accounts by keyword
-api.x.weixin-channels-search-account-v3	api	proven	just-one-api	weixin.channels_search_account_v3	d?p?r+s+w?	priced	Apache-2.0	Look up a WeChat Channels account id by keyword
-api.x.weixin-channels-search-video-v1	api	proven	just-one-api	weixin.channels_search_video_v1	d?p?r+s+w?	priced	Apache-2.0	Search WeChat Channels videos by keyword
-api.x.weixin-channels-search-video-v2	api	proven	just-one-api	weixin.channels_search_video_v2	d?p?r+s+w?	priced	Apache-2.0	Search WeChat Channels videos by keyword
-api.x.weixin-get-account-history-articles-v1	api	proven	just-one-api	weixin.get_account_history_articles_v1	d?p?r+s+w?	priced	Apache-2.0	WeChat Official Account past articles by id, URL, or name
-api.x.weixin-get-account-history-articles-v2	api	proven	just-one-api	weixin.get_account_history_articles_v2	d?p?r+s+w?	priced	Apache-2.0	WeChat Official Account past articles by id or URL
-api.x.weixin-get-article-comment-v1	api	proven	just-one-api	weixin.get_article_comment_v1	d?p?r+s+w?	priced	Apache-2.0	WeChat article comments by article URL
-api.x.weixin-search-account-v1	api	proven	just-one-api	weixin.search_account_v1	d?p?r+s+w?	priced	Apache-2.0	Search WeChat Official Accounts by keyword
-api.x.weixin-search-account-v2	api	proven	just-one-api	weixin.search_account_v2	d?p?r+s+w?	priced	Apache-2.0	Search WeChat Official Accounts by keyword
-api.x.weixin-search-article-v1	api	proven	just-one-api	weixin.search_article_v1	d?p?r+s+w?	priced	Apache-2.0	Search WeChat articles by keyword
-api.x.weixin-search-article-v2	api	proven	just-one-api	weixin.search_article_v2	d?p?r+s+w?	priced	Apache-2.0	Search WeChat articles by keyword and category
-api.x.weixin-search-miniprogram-v1	api	proven	just-one-api	weixin.search_miniprogram_v1	d?p?r+s+w?	priced	Apache-2.0	Search WeChat Mini Programs by keyword
-api.x.yahoo-images	api	proven	serpapi	yahoo.images	d-p-r+s-w-	priced	Apache-2.0	Yahoo Images results for a query
-api.x.yahoo-search	api	proven	serpapi	yahoo.search	d-p-r+s-w-	priced	Apache-2.0	Yahoo organic search results for a query
-api.x.yahoo-videos	api	proven	serpapi	yahoo.videos	d-p-r+s-w-	priced	Apache-2.0	Yahoo Videos results for a query
-api.x.yandex-images	api	proven	serpapi	yandex.images	d-p-r+s-w-	priced	Apache-2.0	Yandex Images results for a query
-api.x.yandex-search	api	proven	serpapi	yandex.search	d-p-r+s-w-	priced	Apache-2.0	Yandex organic search results for a query
-api.x.yandex-videos	api	proven	serpapi	yandex.videos	d-p-r+s-w-	priced	Apache-2.0	Yandex Videos results for a query
-api.x.yelp-search	api	proven	serpapi	yelp.search	d-p-r+s-w-	priced	Apache-2.0	Yelp business search by description and location
-api.x.youtube-captions-insert	api	proven	youtube	youtube.captions_insert	d?p?r+s+w+	free	Apache-2.0	Upload a caption track to your YouTube video
-api.x.youtube-captions-update	api	proven	youtube	youtube.captions_update	d-p-r+s+w+	free	Apache-2.0	Update a caption track on your YouTube video
-api.x.youtube-playlistimages-insert	api	proven	youtube	youtube.playlistimages_insert	d?p?r+s+w+	free	Apache-2.0	Upload a cover image for your YouTube playlist
-api.x.youtube-playlistimages-update	api	proven	youtube	youtube.playlistimages_update	d-p-r+s+w+	free	Apache-2.0	Update your YouTube playlist's cover image
 api.youtube.youtube-v3-activities	api	proven	youtube	youtube.activities	d-p-r+s-w-	unpriced	NOASSERTION	Returns a list of channel activity events that match the request criteria.
 api.youtube.youtube-v3-captions-delete	api	proven	youtube	youtube.captions	d+p-r+s+w+	unpriced	NOASSERTION	Deletes a specified caption track.
 api.youtube.youtube-v3-captions-get	api	proven	youtube	youtube.captions	d-p-r+s-w-	unpriced	NOASSERTION	Returns a list of caption tracks that are associated with a specified video.
@@ -4762,9 +4282,6 @@ api.youtube.youtube-v3-videos-getrating	api	proven	youtube	videos.getrating	d-p-
 api.youtube.youtube-v3-videos-post	api	proven	youtube	youtube.videos	d?p?r+s+w+	unpriced	NOASSERTION	Uploads a video to YouTube and optionally sets the video's metadata.
 api.youtube.youtube-v3-videos-put	api	proven	youtube	youtube.videos	d-p-r+s+w+	unpriced	NOASSERTION	Updates a video's metadata.
 api.youtube.youtube-v3-videotrainability	api	proven	youtube	youtube.videotrainability	d-p-r+s-w-	unpriced	NOASSERTION	Returns the trainability status of a video.
-api.zerobounce.companies-email-pattern	api	proven	zerobounce	email.pattern	d-p-r+s+w-	priced	Apache-2.0	Find a company's email address patterns
-api.zerobounce.people-email-find	api	proven	zerobounce	email.find	d-p-r+s+w-	priced	Apache-2.0	Find a work email from a name and domain
-api.zerobounce.people-email-verify	api	proven	zerobounce	email.verify	d-p-r+s+w-	priced	Apache-2.0	Verify an email address
 dataset.data-europa-eu.00389801-620c-4904-94ee-1d23a4bf695d-1	dataset	proven	data.europa.eu:data-gov-ie	dataset.download	d-p-r+s-w-	unpriced	CC-BY-4.0	Irish Marine Data Buoy Observation Network (IMDBON) - Deployment of weather buoy at M2 (Irish Sea) from July 2019 - December 2020
 dataset.data-europa-eu.00b9f15c-8717-4d68-af24-1e27d449b0ce	dataset	proven	data.europa.eu:data-gov-ie	dataset.download	d-p-r+s-w-	unpriced	CC-BY-4.0	Portumna LAP 2016 2022
 dataset.data-europa-eu.0154c672-601f-48ae-9b69-008c4b8d701b	dataset	proven	data.europa.eu:data-gov-ie	dataset.download	d-p-r+s-w-	unpriced	CC-BY-4.0	Deployment of Argo Float ARVOR 6901930 March 2018

@@ -311,6 +311,38 @@ struct Probe {
     observed: Option<Observed>,
 }
 
+/// Every item probed, in its order, four at a time. Each probe is a check and a run of a debug
+/// build in its own tempdir; one after the other, the taught corpus outlasted the test's time
+/// limit on a busy machine (416 s alone).
+fn probe_all<T: Sync>(items: &[T], probe_one: impl Fn(&T) -> Probe + Sync) -> Vec<Probe> {
+    const WORKERS: usize = 4;
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let slots: Vec<std::sync::Mutex<Option<Probe>>> =
+        items.iter().map(|_| std::sync::Mutex::new(None)).collect();
+    std::thread::scope(|scope| {
+        for _ in 0..WORKERS {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(item) = items.get(index) else {
+                        break;
+                    };
+                    let probed = probe_one(item);
+                    *slots[index].lock().expect("a probe slot") = Some(probed);
+                }
+            });
+        }
+    });
+    slots
+        .into_iter()
+        .map(|slot| {
+            slot.into_inner()
+                .expect("a probe slot")
+                .expect("every file is probed")
+        })
+        .collect()
+}
+
 fn probe(workflow: &Path, vars: &[(String, String)], envs: &[(String, String)]) -> Probe {
     let sandbox = tempfile::tempdir().expect("tempdir");
     let root = sandbox.path();
@@ -514,6 +546,81 @@ fn read_run_spec(dir: &Path) -> serde_json::Value {
         .expect("run spec parses")
 }
 
+/// Every runtime fixture of `root` that carries a run contract, each counted in `census` under
+/// its tier as it is gathered.
+fn tier_fixtures(root: &Path, census: &mut BTreeMap<String, (usize, usize)>) -> Vec<TierFixture> {
+    let mut fixtures: Vec<TierFixture> = Vec::new();
+    for tier in fixture_dirs(root) {
+        let tier_name = tier
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        for dir in fixture_dirs(&tier) {
+            let name = format!(
+                "{tier_name}/{}",
+                dir.file_name().unwrap_or_default().to_string_lossy()
+            );
+            let input = dir.join("input.nika");
+            let contract = dir.join("expected-run.json");
+            if !input.is_file() || !contract.is_file() {
+                continue; // a tier without a run contract (runtime/trace) owes nothing here
+            }
+            let expected_raw = std::fs::read_to_string(&contract).expect("contract");
+            verdict_json::validate(&expected_raw).expect("HARNESS_INVALID: run contract");
+            let expected: serde_json::Value = serde_json::from_str(&expected_raw)
+                .expect("HARNESS_INVALID: run contract metadata");
+            if expected["workflow_state"].as_str().is_none()
+                || expected["tasks"].as_object().is_none()
+            {
+                continue;
+            }
+            let run_spec = read_run_spec(&dir);
+            if run_spec.get("access_routes").is_some() {
+                continue; // its route world is staged by the access adapter, never here
+            }
+            census.entry(tier_name.clone()).or_insert((0, 0)).0 += 1;
+            let kv = |key: &str| -> Vec<(String, String)> {
+                run_spec[key]
+                    .as_object()
+                    .map(|m| {
+                        m.iter()
+                            .map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_owned()))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            // `inputs` and `vars` both appear across the tiers; `env` is
+            // the one permits/006 needs.
+            let mut vars = kv("inputs");
+            vars.extend(kv("vars"));
+            let env = kv("env");
+            fixtures.push(TierFixture {
+                tier: tier_name.clone(),
+                name,
+                input,
+                vars,
+                env,
+                expected,
+                expected_raw,
+            });
+        }
+    }
+
+    fixtures
+}
+
+/// One runtime fixture with a run contract, gathered before the probes run.
+struct TierFixture {
+    tier: String,
+    name: String,
+    input: PathBuf,
+    vars: Vec<(String, String)>,
+    env: Vec<(String, String)>,
+    expected: serde_json::Value,
+    expected_raw: String,
+}
+
 /// `check_run_equivalence.rs` applies the DEFER law to
 /// `runtime/permits` (7 fixtures). Every other runtime tier carries the
 /// same `input.nika` + `expected-run.json` contract and is never
@@ -544,54 +651,17 @@ fn every_runtime_tier_honors_the_equivalence_law() {
     let mut preempted = 0usize;
     let mut failures: Vec<String> = Vec::new();
 
-    for tier in fixture_dirs(&root) {
-        let tier_name = tier
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string();
-        for dir in fixture_dirs(&tier) {
-            let name = format!(
-                "{tier_name}/{}",
-                dir.file_name().unwrap_or_default().to_string_lossy()
-            );
-            let input = dir.join("input.nika");
-            let contract = dir.join("expected-run.json");
-            if !input.is_file() || !contract.is_file() {
-                continue; // a tier without a run contract (runtime/trace) owes nothing here
-            }
-            let expected_raw = std::fs::read_to_string(&contract).expect("contract");
-            verdict_json::validate(&expected_raw).expect("HARNESS_INVALID: run contract");
-            let expected: serde_json::Value = serde_json::from_str(&expected_raw)
-                .expect("HARNESS_INVALID: run contract metadata");
-            if expected["workflow_state"].as_str().is_none()
-                || expected["tasks"].as_object().is_none()
-            {
-                continue;
-            }
-            let run_spec = read_run_spec(&dir);
-            if run_spec.get("access_routes").is_some() {
-                continue; // its route world is staged by the access adapter, never here
-            }
-            let entry = census.entry(tier_name.clone()).or_insert((0, 0));
-            entry.0 += 1;
-            let kv = |key: &str| -> Vec<(String, String)> {
-                run_spec[key]
-                    .as_object()
-                    .map(|m| {
-                        m.iter()
-                            .map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_owned()))
-                            .collect()
-                    })
-                    .unwrap_or_default()
-            };
-            // `inputs` and `vars` both appear across the tiers; `env` is
-            // the one permits/006 needs.
-            let mut vars = kv("inputs");
-            vars.extend(kv("vars"));
-
-            let probe = probe(&input, &vars, &kv("env"));
-
+    let fixtures = tier_fixtures(&root, &mut census);
+    let probes = probe_all(&fixtures, |f| probe(&f.input, &f.vars, &f.env));
+    for (fixture, probe) in fixtures.iter().zip(probes) {
+        let TierFixture {
+            tier: tier_name,
+            name,
+            expected,
+            expected_raw,
+            ..
+        } = fixture;
+        {
             // The DEFER law: a runtime fixture is check-CLEAN — the
             // static judge saw nothing refusable, so the run twin owns
             // the verdict. The one lawful exception (the recovered
@@ -616,8 +686,8 @@ fn every_runtime_tier_honors_the_equivalence_law() {
                 continue;
             }
 
-            compare_run_contract(&name, &observed, &expected, &expected_raw, &mut failures);
-            entry.1 += 1;
+            compare_run_contract(name, &observed, expected, expected_raw, &mut failures);
+            census.entry(tier_name.clone()).or_insert((0, 0)).1 += 1;
         }
     }
 
@@ -687,8 +757,8 @@ fn the_taught_corpus_never_contradicts_its_check_verdict() {
     let mut deferred: Vec<String> = Vec::new();
     let mut contradictions: Vec<String> = Vec::new();
 
-    for (name, wf) in &corpus {
-        let probe = probe(wf, &[], &[]);
+    let probes = probe_all(&corpus, |(_, workflow)| probe(workflow, &[], &[]));
+    for ((name, _), probe) in corpus.iter().zip(probes) {
         let Some(observed) = probe.observed else {
             continue;
         };

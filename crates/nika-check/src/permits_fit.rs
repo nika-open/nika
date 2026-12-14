@@ -23,7 +23,9 @@
 //!   unlisted host). A path/host built from a `${{ }}` value is dynamic and
 //!   stays the runtime `NIKA-SEC-004` check.
 
-use nika_schema::raw::{RawAction, RawCommand, RawExecAction, RawInvokeAction, RawWorkflow};
+use nika_schema::raw::{
+    RawAction, RawCommand, RawExecAction, RawInvokeAction, RawTask, RawWorkflow,
+};
 use nika_schema::types::{ExecPermit, Permits};
 
 use crate::destination::{Destinations, HostGrant, host_grant_repair};
@@ -123,15 +125,7 @@ pub(crate) fn scan_escapes_with(wf: &RawWorkflow, flow: &FlowFacts) -> Vec<Capab
         destinations: &destinations,
     };
     for task in &wf.tasks {
-        let id = &task.value.id.value;
-        check_action(
-            id,
-            &task.value.action,
-            permits,
-            undeclared,
-            &consts,
-            &mut out,
-        );
+        check_action(&task.value, permits, undeclared, &consts, &mut out);
     }
     let mut escapes = out.found;
     // Dead grants: a literal `permits.net.http` entry the floor always
@@ -189,18 +183,18 @@ fn net_http(permits: Option<&Permits>) -> &[String] {
         .map_or(&[], |n| &n.http)
 }
 
-/// Check one action (a task's main verb OR an `on_finally` cleanup verb)
-/// against the boundary. The floor half runs even with no `permits:`
+/// Check one task's action against the boundary (the task rides along for
+/// its `for_each` collection). The floor half runs even with no `permits:`
 /// declared; the boundary half receives the declared block OR the F-O8
 /// zero boundary (absent = zero authority · never « nothing to check »).
 fn check_action(
-    id: &str,
-    action: &RawAction,
+    task: &RawTask,
     permits: Option<&Permits>,
     undeclared: bool,
     consts: &ConstStrings,
     out: &mut Escapes<'_>,
 ) {
+    let (id, action) = (task.id.value.as_str(), &task.action);
     if let RawAction::Invoke(a) = action {
         check_net_floor(id, a, permits, consts, out);
     }
@@ -231,12 +225,12 @@ fn check_action(
                 // outside the fs/net boundary. Check the literal effect.
                 // (A tool OUTSIDE permits.tools is already flagged below;
                 // re-flagging its effect would double-count.)
-                check_builtin_effect(id, a, permits, consts, out);
+                check_builtin_effect(task, a, permits, consts, out);
             } else if undeclared {
                 // NEP-0003 laws 1+3 · under the absent block only a
                 // STATICALLY visible resource is a check-time refusal; a
                 // computed one defers to the runtime (NIKA-SEC-004).
-                absent_effect_escape(id, a, &tool.value, consts, out);
+                absent_effect_escape(task, a, &tool.value, consts, out);
             } else {
                 escapes_tool(id, "invoke", &tool.value, out);
             }
@@ -548,12 +542,13 @@ fn escapes_tool(id: &str, surface: &str, tool: &str, out: &mut Escapes<'_>) {
 /// other non-pure tool (chart · image/tts · mcp:* · unknown) is a `tools`
 /// escape. A computed url/path is the runtime boundary's (NIKA-SEC-004).
 fn absent_effect_escape(
-    id: &str,
+    task: &RawTask,
     a: &RawInvokeAction,
     tool: &str,
     consts: &ConstStrings,
     out: &mut Escapes<'_>,
 ) {
+    let id = task.id.value.as_str();
     // THE RESOURCE defers; THE TOOL AUTHORITY does not.
     //
     // Both arms below used to `return` on an unjudgeable argument, which
@@ -606,45 +601,55 @@ fn absent_effect_escape(
             walk_root,
             ..
         }) => {
-            let Some(raw) = judgeable_arg(consts, a, path_arg) else {
+            let Some(paths) = judgeable_paths(consts, task, a, path_arg, walk_root) else {
                 escapes_tool(id, "invoke", tool, out); // the decidable conjunct
                 return;
             };
-            let path = if walk_root {
-                nika_cap::glob_walk_root(&raw)
-            } else {
-                raw
-            };
-            // G-09 (declared boundary) already withholds the grant-this-path
-            // shovel for a workspace escape. The ABSENT-block AUTH-006
-            // companion still said « and the path to permits.fs », and
-            // `--infer-permits` wrote `/etc/passwd` into the paste block
-            // (persona 7 · 2026-08-22 · applying the printed repair
-            // greened a host-file read). The tool conjunct stays; the
-            // path never does.
-            let escaping = path_escapes_workspace(&path);
-            out.push(CapabilityEscape {
-                task: id.to_owned(),
-                category: "fs",
-                detail: if escaping {
-                    format!(
-                        "invoke `{tool}` with a literal path under an absent `permits:` \
-                         block — `{path}` escapes the workspace, so the repair is never \
-                         a grant of that path"
-                    )
-                } else {
-                    format!("invoke `{tool}` with a literal path under an absent `permits:` block")
-                },
-                fix: Some(if escaping {
-                    format!("add \"{tool}\" to permits.tools")
-                } else {
-                    format!("add \"{tool}\" to permits.tools and the path to permits.fs")
-                }),
-                floor: false,
-                undeclared: false,
-            });
+            absent_fs_escapes(id, tool, &paths, out);
         }
         _ => escapes_tool(id, "invoke", tool, out),
+    }
+}
+
+/// The `fs` escapes of a task's judged paths under an ABSENT block. The
+/// sentence of a path that stays in the workspace names no path, so the
+/// known elements of a `for_each` share one finding; a path that leaves the
+/// workspace is named, and has its own.
+fn absent_fs_escapes(id: &str, tool: &str, paths: &[String], out: &mut Escapes<'_>) {
+    let mut inside_said = false;
+    for path in paths {
+        // G-09 (declared boundary) already withholds the grant-this-path
+        // shovel for a workspace escape. The ABSENT-block AUTH-006
+        // companion still said « and the path to permits.fs », and
+        // `--infer-permits` wrote `/etc/passwd` into the paste block
+        // (persona 7 · 2026-08-22 · applying the printed repair
+        // greened a host-file read). The tool conjunct stays; the
+        // path never does.
+        let escaping = path_escapes_workspace(path);
+        if !escaping && inside_said {
+            continue;
+        }
+        inside_said |= !escaping;
+        out.push(CapabilityEscape {
+            task: id.to_owned(),
+            category: "fs",
+            detail: if escaping {
+                format!(
+                    "invoke `{tool}` with a literal path under an absent `permits:` \
+                     block — `{path}` escapes the workspace, so the repair is never \
+                     a grant of that path"
+                )
+            } else {
+                format!("invoke `{tool}` with a literal path under an absent `permits:` block")
+            },
+            fix: Some(if escaping {
+                format!("add \"{tool}\" to permits.tools")
+            } else {
+                format!("add \"{tool}\" to permits.tools and the path to permits.fs")
+            }),
+            floor: false,
+            undeclared: false,
+        });
     }
 }
 
@@ -958,11 +963,23 @@ pub(super) fn chart_vl_sibling(a: &RawInvokeAction) -> Option<String> {
     nika_cap::chart_vl_sibling(&tool.value, a.args.as_ref().map(|s| &s.value))
 }
 
-/// Check a builtin invoke's LITERAL fs/net effect against the boundary,
-/// per the [`builtin_effect`] classification. A `${{ }}`-built arg is
-/// dynamic → the runtime `NIKA-SEC-004` check.
+/// That second gated file for ONE judged `out`. The scan judges an `out`
+/// that is a literal, a whole const or an element of a known `for_each`,
+/// and only the first is a literal in the args: the one derivation
+/// ([`nika_cap::chart_vl_sibling`]) is asked with the judged path in its
+/// place, beside the call's own `compile_to` (the two arguments it reads).
+/// `None` when the call writes no sibling.
+pub(super) fn chart_vl_sibling_for(a: &RawInvokeAction, out: &str) -> Option<String> {
+    let compile_to = a.args.as_ref()?.value.get("compile_to")?;
+    let args = serde_json::json!({ "compile_to": compile_to, "out": out });
+    nika_cap::chart_vl_sibling(&a.tool()?.value, Some(&args))
+}
+
+/// Check a builtin invoke's fs/net effect KNOWN before the run against the
+/// boundary, per the [`builtin_effect`] classification. Any other
+/// `${{ }}`-built arg is dynamic → the runtime `NIKA-SEC-004` check.
 fn check_builtin_effect(
-    id: &str,
+    task: &RawTask,
     a: &RawInvokeAction,
     permits: &Permits,
     consts: &ConstStrings,
@@ -971,7 +988,7 @@ fn check_builtin_effect(
     let Some(tool_ref) = a.tool() else {
         return; // a workflow: call is the composition lane's (COMP-002)
     };
-    let tool = tool_ref.value.as_str();
+    let (id, tool) = (task.id.value.as_str(), tool_ref.value.as_str());
     check_secondary_reads(id, tool, a, permits, consts, out);
     match builtin_effect(a) {
         Some(BuiltinEffect::Net { url_arg }) => {
@@ -984,35 +1001,34 @@ fn check_builtin_effect(
             recursive,
             walk_root,
         }) => {
-            let Some(raw) = judgeable_arg(consts, a, path_arg) else {
-                return;
-            };
             // A glob's arg is a PATTERN · the path the runtime opens is its
             // walk root. Judging the pattern itself would ask the undecidable
-            // question the table's doc rejects.
-            let path = if walk_root {
-                nika_cap::glob_walk_root(&raw)
-            } else {
-                raw
+            // question the table's doc rejects. A whole `${{ item }}` over a
+            // collection known before the run is judged once per element.
+            let Some(paths) = judgeable_paths(consts, task, a, path_arg, walk_root) else {
+                return;
             };
             let opener = Opener::Engine {
                 descends: recursive,
             };
-            for (active, dir_writes, cat) in [(reads, false, "fs.read"), (writes, true, "fs.write")]
-            {
-                if active && !permits.allows_path(&path, dir_writes) {
-                    out.push(fs_escape(id, tool, &path, cat, permits, dir_writes, opener));
+            let faces = [(reads, false, "fs.read"), (writes, true, "fs.write")];
+            for path in &paths {
+                for (active, dir_writes, cat) in faces {
+                    if active && !permits.allows_path(path, dir_writes) {
+                        out.push(fs_escape(id, tool, path, cat, permits, dir_writes, opener));
+                    }
                 }
-            }
-            // The chart vega sibling is a SECOND gated write — same
-            // boundary test as the artifact itself.
-            if let Some(vl) = chart_vl_sibling(a)
-                && !permits.allows_path(&vl, true)
-            {
-                let opener = Opener::Engine { descends: false };
-                let mut esc = fs_escape(id, tool, &vl, "fs.write", permits, true, opener);
-                esc.detail = format!("`{tool}` vega sibling `{vl}` is outside permits.fs.write");
-                out.push(esc);
+                // The chart vega sibling is a SECOND gated write — same
+                // boundary test as the artifact itself, beside each one.
+                if let Some(vl) = chart_vl_sibling_for(a, path)
+                    && !permits.allows_path(&vl, true)
+                {
+                    let opener = Opener::Engine { descends: false };
+                    let mut esc = fs_escape(id, tool, &vl, "fs.write", permits, true, opener);
+                    esc.detail =
+                        format!("`{tool}` vega sibling `{vl}` is outside permits.fs.write");
+                    out.push(esc);
+                }
             }
         }
         None => {}
@@ -1415,8 +1431,8 @@ pub(super) fn literal_arg(a: &RawInvokeAction, key: &str) -> Option<String> {
 /// The judgeable-argument seam — carved into the analysis substrate at the
 /// 15k wall; the paths below keep their spelling for every consumer.
 pub(super) use nika_check_analyzer::static_args::{
-    ConstStrings, judgeable_arg, judgeable_operand, judgeable_program, resolve_against_cwd,
-    resolve_const_argv, static_program, templated_url_host, url_host,
+    ConstStrings, judgeable_arg, judgeable_operand, judgeable_paths, judgeable_program,
+    resolve_against_cwd, resolve_const_argv, static_program, templated_url_host, url_host,
 };
 
 /// The raw (un-resolved) string value of `args.<key>` — a `${{ }}` value is

@@ -265,7 +265,7 @@ fn two_firers_one_run() {
     assert_eq!(verdict.code, exit::OK, "{}", verdict.line);
     assert!(
         verdict.line.starts_with(&format!(
-            "skipped doctor · overlap · pid {} tient le créneau",
+            "skipped doctor · overlap · pid {} holds the slot",
             holder.pid()
         )),
         "{}",

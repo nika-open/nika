@@ -548,7 +548,7 @@ impl<'a> ScheduleReadinessReceipt<'a> {
                 ));
             }
             ReceiptStatus::Dormant => {
-                let why = self.beat.raison.as_deref().unwrap_or("sans raison");
+                let why = self.beat.raison.as_deref().unwrap_or("no reason");
                 let until = self.beat.jusqu_au.as_deref().unwrap_or("?");
                 lines.push(format!(
                     "         · dormant — actif: false · {why} · jusqu_au {until}"
@@ -558,7 +558,7 @@ impl<'a> ScheduleReadinessReceipt<'a> {
         }
         lines.extend(self.proof_line().map(|line| format!("         {line}")));
         if let Some(par) = &self.beat.par {
-            lines.push(format!("         par: {par} — déclaré · non vérifié"));
+            lines.push(format!("         par: {par} (declared, not verified)"));
         }
         // A dormant beat is REPORTED, never COMPUTED.
         if status != ReceiptStatus::Dormant {
@@ -599,7 +599,7 @@ impl<'a> ScheduleReadinessReceipt<'a> {
     fn proof_line(&self) -> Option<String> {
         let evidence = self.evidence.as_ref()?;
         let mut line = match &evidence.last {
-            None => "· DÉCLARÉ — le registre le dit, la machine ne l'a jamais tiré".to_owned(),
+            None => "· DECLARED: the project file says it, this machine never fired it".to_owned(),
             Some(last) => self.recorded_head(last),
         };
         if let Some(state) = evidence.state {
@@ -607,14 +607,14 @@ impl<'a> ScheduleReadinessReceipt<'a> {
                 .current_slot
                 .as_ref()
                 .map_or(String::new(), |slot| format!(" · slot courant {slot}"));
-            let _ = write!(line, " · état {state}{current}");
+            let _ = write!(line, " · state {state}{current}");
         }
         if let Some((skips, fires)) = evidence.tallies {
             let _ = write!(
                 line,
                 " · {} / {}",
-                count(skips, "saut"),
-                count(fires, "tir")
+                count(skips, "skip"),
+                count(fires, "fire")
             );
         }
         if let Some(tolerance) = &self.beat.tolerance {
@@ -626,17 +626,17 @@ impl<'a> ScheduleReadinessReceipt<'a> {
     fn recorded_head(&self, last: &LastRecord) -> String {
         let head = match self.proof {
             ProofBinding::CurrentGeneration => {
-                "✓ PROUVÉ (génération + créneau · ni projet ni hôte)".to_owned()
+                "✓ PROVEN (generation + slot · neither project nor host)".to_owned()
             }
             ProofBinding::HistoricalGeneration => format!(
-                "· HISTORIQUE (autre génération que la courante {})",
+                "· HISTORY (a generation other than the current {})",
                 self.identity
                     .generation
                     .as_ref()
                     .map_or("inconnue", ArmGeneration::short)
             ),
-            ProofBinding::Legacy => "· HÉRITÉ (aucune génération enregistrée)".to_owned(),
-            _ => "✗ NON ATTRIBUÉ (créneau non dérivable de ce beat)".to_owned(),
+            ProofBinding::Legacy => "· LEGACY (no generation recorded)".to_owned(),
+            _ => "✗ UNATTRIBUTED (a slot this beat cannot derive)".to_owned(),
         };
         let generation = last
             .generation
@@ -788,7 +788,7 @@ fn decision_document(decision: &TickDecision) -> Value {
     }
 }
 
-/// `1 saut` · `3 tirs` — the report's plural, as the CLI's `count`.
+/// `1 skip` · `3 fires` — the report's plural, as the CLI's `count`.
 fn count(n: usize, noun: &str) -> String {
     format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
 }

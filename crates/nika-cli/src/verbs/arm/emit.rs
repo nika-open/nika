@@ -28,7 +28,7 @@ use nika_arm::unit_io::{self, OrphanUnit, ProjectUnits, UnitOwner};
 pub fn run(args: &ArmArgs, emit_target: EmitTarget) -> VerbOutput {
     if matches!(args.mode, Some(EmitMode::System)) {
         return VerbOutput::file(
-            "arm --emit --mode system · la portée root n'est pas émise — les unités vont dans la session de l'opérateur (LaunchAgents · systemd --user)"
+            "arm --emit --mode system · the root scope is not emitted: units go in the operator's session (LaunchAgents · systemd --user)"
                 .to_owned(),
         );
     }
@@ -127,7 +127,7 @@ fn unknown_beat(beat: Option<&str>, names: &[String]) -> Option<VerbOutput> {
     let label = beat?;
     (!names.iter().any(|name| name == label)).then(|| {
         VerbOutput::file(format!(
-            "arm --emit --beat {label} · aucun beat `{label}` dans nika.yaml · les labels: {}",
+            "arm --emit --beat {label} · no beat `{label}` in nika.yaml · the labels: {}",
             names.join(", ")
         ))
     })
@@ -165,7 +165,7 @@ fn unready_refusal(
         return None;
     }
     let mut text = format!(
-        "arm --emit · {} UNREADY — une unité n'arme jamais un beat qui ne peut pas tourner · remède: corrige-le (nika arm dit pourquoi), ou suspends-le dans nika.yaml (actif: false · raison: · jusqu_au:)",
+        "arm --emit · {} UNREADY: a unit never arms a beat that cannot run · fix: repair it (nika arm says why), or suspend it in nika.yaml (actif: false · raison: · jusqu_au:)",
         crate::text::count(unready, "beat")
     );
     for line in lines {
@@ -210,7 +210,7 @@ fn cloud_skips(registry: &ArmRegistry, names: &[String]) -> Vec<String> {
         .zip(names.iter())
         .filter(|(beat, _)| beat.is_active() && beat.locus() == Locus::Cloud)
         .map(|(_, label)| {
-            format!("# sauté · {label} · où: cloud — le cloud exécute, le calendrier demeure au registre")
+            format!("# skipped · {label} · où: cloud: the cloud runs it, the calendar stays in the project file")
         })
         .collect()
 }
@@ -223,7 +223,7 @@ pub(super) fn machine_zone() -> Result<String, VerbOutput> {
         .map(str::to_owned)
         .ok_or_else(|| {
             VerbOutput::env(
-                "arm --emit · le fuseau de cette machine n'a pas de nom IANA — une unité y tirerait à une heure que personne n'a écrite · remède: nomme le fuseau de la machine (timedatectl · réglages)"
+                "arm --emit · this machine's time zone has no IANA name: a unit would fire at an hour nobody wrote · fix: name the machine's time zone (timedatectl · System Settings)"
                     .to_owned(),
             )
         })
@@ -238,7 +238,7 @@ pub(super) fn canonical_project(file: &Path) -> Result<(PathBuf, PathBuf, String
         .map_err(|e| VerbOutput::env(format!("arm · {}: {e}", root.display())))?;
     let fingerprint = nika_runtime::project_root_fingerprint(&canonical).ok_or_else(|| {
         VerbOutput::env(format!(
-            "arm · {} ne se résout pas — aucune clé de projet pour nommer ses unités",
+            "arm · {} does not resolve: no project key to name its units",
             canonical.display()
         ))
     })?;
@@ -269,7 +269,7 @@ fn print_units(
 ) -> VerbOutput {
     if units.is_empty() {
         let mut text =
-            "aucune unité à émettre — tout beat est cloud (un beat suspendu garde la sienne)"
+            "no unit to emit: every beat is a cloud beat (a suspended beat keeps its own)"
                 .to_owned();
         for skip in skips {
             let _ = write!(text, "\n{skip}");
@@ -288,8 +288,8 @@ fn print_units(
     }
     let _ = writeln!(
         out,
-        "\n{} · rien d'écrit — `--write` les pose",
-        crate::text::count(units.len(), "unité")
+        "\n{} · nothing written: `--write` writes them",
+        crate::text::count(units.len(), "unit")
     );
     if let Err(error) = say_would_retire(&mut out, orphans, platform_target(target)) {
         return unit_error(error);
@@ -322,7 +322,7 @@ fn write_units(
     }
     let mut out = String::new();
     for unit in units {
-        let _ = writeln!(out, "écrit {}", dir.join(&unit.file_name).display());
+        let _ = writeln!(out, "wrote {}", dir.join(&unit.file_name).display());
     }
     for skip in written.skips {
         let _ = writeln!(out, "{skip}");
@@ -335,8 +335,8 @@ fn write_units(
     }
     let _ = writeln!(
         out,
-        "\n{} · rien n'est chargé — la charge demeure ton geste:",
-        crate::text::count(units.len(), "unité")
+        "\n{} · nothing is loaded: loading them stays yours to do:",
+        crate::text::count(units.len(), "unit")
     );
     let commands = match unit_io::load_commands(units, platform_target(target), Some(dir)) {
         Ok(commands) => commands,
@@ -360,7 +360,7 @@ fn say_legacy(
         if legacy.owner == UnitOwner::ThisProject {
             let _ = writeln!(
                 out,
-                "ancienne unité {} (sans la clé du projet) · retire-la avant de charger la nouvelle:",
+                "old unit {} (without the project key) · remove it before loading the new one:",
                 legacy.unit
             );
             for command in unit_io::retire_commands(&legacy, target)? {
@@ -369,14 +369,14 @@ fn say_legacy(
         } else if let UnitOwner::Other(source) = &legacy.owner {
             let _ = writeln!(
                 out,
-                "ancienne unité {} · appartient au projet {} — jamais touchée (ce projet la retire en ré-émettant)",
+                "old unit {} · belongs to project {}: never touched (that project removes it when it emits again)",
                 legacy.unit,
                 source.display()
             );
         } else {
             let _ = writeln!(
                 out,
-                "ancienne unité {} · sans marque GENERATED — étrangère, jamais touchée",
+                "old unit {} · no GENERATED mark: foreign, never touched",
                 legacy.unit
             );
         }
@@ -400,14 +400,14 @@ fn retire_orphans(
         if orphan.owner != UnitOwner::ThisProject {
             let _ = writeln!(
                 out,
-                "unité {} · sous la clé de ce projet mais sans sa marque GENERATED — jamais touchée",
+                "unit {} · under this project's key but without its GENERATED mark: never touched",
                 orphan.unit
             );
             continue;
         }
         let _ = writeln!(
             out,
-            "retire {} · plus de beat `{}` armé dans nika.yaml — décharge-la:",
+            "remove {} · no beat `{}` is armed in nika.yaml any more · unload it:",
             orphan.unit, orphan.label
         );
         for command in unit_io::orphan_unload_commands(&orphan, target)? {
@@ -416,11 +416,11 @@ fn retire_orphans(
         match unit_io::remove_orphan(&orphan, written.project) {
             Ok(()) => {
                 for path in &orphan.paths {
-                    let _ = writeln!(out, "  supprimé {}", path.display());
+                    let _ = writeln!(out, "  removed {}", path.display());
                 }
             }
             Err(error) => {
-                let _ = writeln!(out, "  NON supprimée: {}", error.into_message());
+                let _ = writeln!(out, "  NOT removed: {}", error.into_message());
             }
         }
     }
@@ -443,7 +443,7 @@ fn say_would_retire(
             .collect();
         let _ = write!(
             out,
-            "\n`--write` retirerait {} (plus de beat `{}` armé): supprime {} · décharge:",
+            "\n`--write` would remove {} (no beat `{}` is armed any more): remove {} · unload:",
             orphan.unit,
             orphan.label,
             files.join(" ")
@@ -503,13 +503,13 @@ pub(super) fn stale_unit_lines(registry: &ArmRegistry, project_file: &Path) -> V
             match emit::revision_in_unit(&body) {
                 Some(rev) if rev == current => {}
                 Some(_) => lines.push(format!(
-                    "  · {label} — {} réveille un horaire que nika.yaml ne donne plus ({}) · remède: `nika arm --emit {} --write`, puis recharge l'unité",
+                    "  · {label} — {} wakes a schedule nika.yaml no longer gives ({}) · fix: `nika arm --emit {} --write`, then reload the unit",
                     path.display(),
                     beat.cadence,
                     target.word()
                 )),
                 None => lines.push(format!(
-                    "  · {label} — {} a été écrite avant les révisions d'horaire · ré-émets-la (`nika arm --emit {} --write`) pour que nika arm la compare à nika.yaml",
+                    "  · {label} — {} was written before schedule revisions · emit it again (`nika arm --emit {} --write`) so that nika arm can compare it with nika.yaml",
                     path.display(),
                     target.word()
                 )),

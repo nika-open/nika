@@ -685,7 +685,7 @@ fn overlap_held(ctx: &FireCtx, holder: u32) -> FireVerdict {
             Some(Overlap::Sauter) => act_on_skip(
                 ctx,
                 format!(
-                    "skipped {} · overlap · pid {holder} tient le créneau · slot {}",
+                    "skipped {} · overlap · pid {holder} holds the slot · slot {}",
                     ctx.label,
                     slot.timestamp()
                 ),
@@ -727,7 +727,7 @@ fn wait_turn(ctx: &FireCtx, slot: &Zoned, holder: u32) -> FireVerdict {
             return act_on_skip(
                 ctx,
                 format!(
-                    "skipped {} · overlap-timeout · pid {holder} a tenu jusqu'au créneau suivant · slot {}",
+                    "skipped {} · overlap-timeout · pid {holder} held it until the next slot · slot {}",
                     ctx.label,
                     slot.timestamp()
                 ),
@@ -1017,7 +1017,7 @@ fn admit_due_workflow(ctx: &FireCtx) -> Result<(&Beat, f64, PinnedExecution), Fi
     let Some(plafond) = beat.plafond else {
         return Err(FireVerdict {
             line: format!(
-                "failed {} · engine fault: plafond absent après validation — à reporter avec le fichier",
+                "failed {} · engine fault: plafond missing after validation · report it with the file",
                 ctx.label
             ),
             code: exit::FILE,
@@ -1170,7 +1170,7 @@ fn with_repair(line: String, repaired: u64) -> String {
     if repaired == 0 {
         line
     } else {
-        format!("{line} · ledger réparé (-{repaired})")
+        format!("{line} · ledger repaired (-{repaired})")
     }
 }
 
@@ -1223,7 +1223,7 @@ fn verdict_line(
         exit::PAUSED => (
             kind,
             format!(
-                "paused {label} · slot {slot_rfc}{via_trace} — garé (N2: jamais repris, jamais répondu)"
+                "paused {label} · slot {slot_rfc}{via_trace} · parked: the firer never resumes it and never answers it"
             ),
         ),
         _ => (
@@ -1380,7 +1380,7 @@ mod tests {
         assert_eq!(kind, FireKind::Paused);
         assert_eq!(
             line,
-            "paused doctor · slot 2026-08-19T03:00:00Z · trace trace.ndjson — garé (N2: jamais repris, jamais répondu)"
+            "paused doctor · slot 2026-08-19T03:00:00Z · trace trace.ndjson · parked: the firer never resumes it and never answers it"
         );
     }
 

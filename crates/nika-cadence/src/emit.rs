@@ -255,7 +255,7 @@ pub enum EmitRefusal {
     /// differs, rendered without the edge's clock or in a zone the
     /// embedded tzdb does not know, would fire at an hour nobody wrote.
     #[error(
-        "beat {beat} · fuseau {cadence_tz} ≠ machine {machine_tz} — launchd tire dans le fuseau de la machine · remède: TZ={machine_tz} dans la cadence, ou --emit systemd (le fuseau y voyage dans OnCalendar=)"
+        "beat {beat} · zone {cadence_tz} ≠ machine {machine_tz}: launchd fires in the machine's zone · fix: TZ={machine_tz} in the cadence, or --emit systemd (the zone travels in OnCalendar=)"
     )]
     TzMismatch {
         /// The beat's label (D4).
@@ -267,9 +267,7 @@ pub enum EmitRefusal {
     },
     /// D6 — a policy v0 cannot keep; the refusal states the present limit
     /// and promises no release.
-    #[error(
-        "beat {beat} · {what} — {arrives} · v0 n'émet que ce qu'elle peut tenir (les défauts de la loi ⑥ demeurent)"
-    )]
+    #[error("beat {beat} · {what} — {arrives} · this emitter writes only what it can keep")]
     UnsupportedInV0 {
         /// The beat's label (D4).
         beat: String,
@@ -282,7 +280,7 @@ pub enum EmitRefusal {
     /// The cartesian product outgrew [`MAX_INTERVALS`] — a plist of n
     /// dicts is a load, not a calendar.
     #[error(
-        "beat {beat} · {n} créneaux demandés — au-delà de 500 dicts launchd n'est plus un calendrier · remède: resserre la cadence (ou --emit systemd, qui écrit les ensembles en ligne)"
+        "beat {beat} · {n} slots asked for: past 500 entries a launchd calendar is no longer a calendar · fix: narrow the cadence (or --emit systemd, which writes the sets inline)"
     )]
     TooManyIntervals {
         /// The beat's label (D4).
@@ -292,7 +290,7 @@ pub enum EmitRefusal {
     },
     /// `on-webhook` carries no calendar — no timer unit can fire it.
     #[error(
-        "beat {beat} · on-webhook n'a pas de calendrier — le beat tire à l'événement, jamais à l'horloge · remède: serve écoute l'événement — aucune unité ne le peut"
+        "beat {beat} · on-webhook has no calendar: the beat fires on its event, never on the clock · fix: nika serve listens for the event, which no unit can"
     )]
     Webhook {
         /// The beat's label (D4).
@@ -300,7 +298,7 @@ pub enum EmitRefusal {
     },
     /// A cadence that passed `validate` refuses to re-parse — an ENGINE
     /// fault, said as such (the `fire.rs` precedent), never a guess.
-    #[error("engine fault · beat {beat} · {detail} — à reporter avec le fichier")]
+    #[error("engine fault · beat {beat} · {detail} · report it with the file")]
     EngineFault {
         /// The beat's label (D4).
         beat: String,
@@ -411,7 +409,7 @@ fn beat_units(
         Err(e) => {
             return Err(EmitRefusal::EngineFault {
                 beat: label.to_owned(),
-                detail: format!("une cadence validée refuse de se relire — {e}"),
+                detail: format!("a validated cadence does not read again: {e}"),
             });
         }
     };

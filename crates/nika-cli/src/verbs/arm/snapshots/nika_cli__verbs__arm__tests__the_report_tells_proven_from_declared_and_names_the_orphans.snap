@@ -6,14 +6,14 @@ expression: shown
 
   [DORMANT] workflows/prouve.nika · TZ=Europe/Paris lundi 9h07
          · dormant — actif: false · pause estivale · jusqu_au 2099-12-31
-         ✓ PROUVÉ (génération + créneau · ni projet ni hôte) · fired · 2026-08-17T07:07:04Z · slot 2026-08-17T07:07:00Z · gen 5c50c916 · état succeeded · 1 saut / 3 tirs · tolérance 3/4
-         par: thibaut — déclaré · non vérifié
+         ✓ PROVEN (generation + slot · neither project nor host) · fired · 2026-08-17T07:07:04Z · slot 2026-08-17T07:07:00Z · gen 5c50c916 · state succeeded · 1 skip / 3 fires · tolérance 3/4
+         par: thibaut (declared, not verified)
 
   [DORMANT] workflows/declare.nika · TZ=Europe/Paris 0 3 * * *
          · dormant — actif: false · en sommeil · jusqu_au 2099-12-31
-         · DÉCLARÉ — le registre le dit, la machine ne l'a jamais tiré
+         · DECLARED: the project file says it, this machine never fired it
 
-orphelins (N4 — rapportés, JAMAIS effacés):
+orphans (reported, NEVER removed):
   · ghost — .nika/arm/ghost/
 
 READY · UNREADY · DORMANT judge the current configuration only — never OS activation, acquired authority or the current window.

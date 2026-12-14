@@ -117,22 +117,20 @@ impl V0Policy {
     const fn limit(self) -> &'static str {
         match self {
             Self::Rattraper | Self::RattraperDerniers => {
-                "ce tireur ne tient pas cette politique, `nika serve` la tient"
+                "this firer does not keep this policy, `nika serve` does"
             }
             Self::Remplacer | Self::ACompletion | Self::Decalage => {
-                "ce tireur ne tient pas cette politique"
+                "this firer does not keep this policy"
             }
         }
     }
 
     const fn today(self) -> &'static str {
         match self {
-            Self::Remplacer => "aujourd'hui: sauter (le défaut) ou file",
-            Self::ACompletion => "aujourd'hui: prochain-créneau (le défaut)",
-            Self::Rattraper | Self::RattraperDerniers => {
-                "aujourd'hui: rattraper-une-fois ou sauter"
-            }
-            Self::Decalage => "aujourd'hui le créneau tire à l'instant dit",
+            Self::Remplacer => "today: sauter (the default) or file",
+            Self::ACompletion => "today: prochain-créneau (the default)",
+            Self::Rattraper | Self::RattraperDerniers => "today: rattraper-une-fois or sauter",
+            Self::Decalage => "today the slot fires at the stated time",
         }
     }
 }
@@ -265,7 +263,7 @@ pub fn tick_decision(
     // A suspension sleeps until its `jusqu_au`, then the beat fires as an
     // active one under the same laws.
     if still_suspended(beat, now) {
-        let why = beat.raison.as_deref().unwrap_or("sans raison");
+        let why = beat.raison.as_deref().unwrap_or("no reason");
         let until = beat
             .jusqu_au
             .as_deref()
@@ -280,7 +278,7 @@ pub fn tick_decision(
     if beat.locus() == Locus::Cloud {
         return TickDecision::Skip {
             line: format!(
-                "skipped {label} · cloud — le cloud exécute, le calendrier demeure au registre"
+                "skipped {label} · cloud: the cloud runs it, the calendar stays in the project file"
             ),
             reason: "cloud".to_owned(),
             slot: None,
@@ -311,7 +309,7 @@ pub fn tick_decision(
     if matches!(cadence, Cadence::Webhook) {
         return TickDecision::Skip {
             line: format!(
-                "skipped {label} · webhook — le beat tire à l'événement, jamais à l'horloge"
+                "skipped {label} · webhook: the beat fires on its event, never on the clock"
             ),
             reason: "webhook".to_owned(),
             slot: None,
@@ -389,7 +387,7 @@ fn decide_by_clock(
             },
             _ => TickDecision::Skip {
                 line: format!(
-                    "skipped {label} · not-due — hors fenêtre, et N2 n'invente pas d'arriéré"
+                    "skipped {label} · not-due: outside the window, and no backlog is invented"
                 ),
                 reason: "not-due".to_owned(),
                 slot: None,

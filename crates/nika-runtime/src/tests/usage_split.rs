@@ -26,6 +26,7 @@ fn a_metered_terminal_carries_the_usage_split_beside_tokens() {
         agent_events: Vec::new(),
         evidence: None,
         duration_ms: 0,
+        began_at_ns: None,
         items: None,
         result: task::RunResult::Success {
             value: Value::String("y".to_owned()),

@@ -346,7 +346,12 @@ the terminal `duration_ms` carries measured task duration. The CLI/SDK event
 stream therefore cannot serve as a live provider heartbeat. `trace ls --json`
 observes the writer lease separately, which proves writer liveness only. Workflow
 `infer:` uses the buffered provider door; the kernel provider streaming API is
-separate. This preserves the deterministic event ordering described below.
+separate. This preserves the deterministic event ordering described below. Because the
+frame is written at settlement, `task_started` carries `began_at` (#2335): the
+Unix nanoseconds the task began, computed as the opening frame's stamp plus the
+run clock's time from the run's start (`RunLedger::began_at_ns`) to the task's
+start. A timeline reads `began_at` → the terminal frame as the task's span. It
+adds no stamp, so the stamp sequence and its determinism are unchanged.
 
 - `CheckReport.waves` is the schedule (the checker owns topology · the
   runtime never re-sorts · a bad index is NIKA-1701). Wave-barrier

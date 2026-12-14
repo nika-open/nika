@@ -380,6 +380,7 @@ fn try_park(
         // F-P6 · its evidence and the usage receipt ride back out.
         evidence: failed.evidence,
         duration_ms,
+        began_at_ns: None,
         items,
         usage: failed.usage,
         result: RunResult::Failed {
@@ -677,6 +678,7 @@ fn resolve_parked(
         // F-P6 · the parked failure's evidence rides back out.
         evidence,
         duration_ms,
+        began_at_ns: None,
         items,
         // the receipt of what the parked attempts burned.
         usage,

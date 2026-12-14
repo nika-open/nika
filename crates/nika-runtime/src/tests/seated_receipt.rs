@@ -20,6 +20,7 @@ fn seated_infer_receipt_exposes_no_numeric_or_responder_identity() {
         agent_events: Vec::new(),
         evidence: None,
         duration_ms: 0,
+        began_at_ns: None,
         items: None,
         result: task::RunResult::Success {
             value: Value::String("hi".to_owned()),

@@ -35,6 +35,7 @@ fn ran(agent_events: Vec<StampedAgentEvent>, result: task::RunResult) -> task::R
         cleanup_declassified: Vec::new(),
         evidence: None,
         duration_ms: 1,
+        began_at_ns: None,
         items: None,
         usage: None,
         result,

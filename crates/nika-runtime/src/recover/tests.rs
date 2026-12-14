@@ -760,6 +760,7 @@ fn pending_exec_finish(id: &str, pending: crate::recover::PendingRecovery) -> ta
             agent_events: Vec::new(),
             evidence: None,
             duration_ms: 0,
+            began_at_ns: None,
             items: None,
             result: task::RunResult::PendingRecovery(Box::new(pending)),
         })),

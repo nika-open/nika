@@ -153,6 +153,18 @@ impl RunLedger {
         self
     }
 
+    /// The Unix nanoseconds of `instant` on the run's own stamps (#2335): `run_start_ns`, the
+    /// opening frame's, plus the clock's time from the run's start to `instant`. `None` when the
+    /// ledger was not started or the clock ran backwards.
+    pub(crate) fn began_at_ns(
+        &self,
+        run_start_ns: i64,
+        instant: std::time::Instant,
+    ) -> Option<i64> {
+        let offset = instant.checked_duration_since(self.started?)?;
+        run_start_ns.checked_add(i64::try_from(offset.as_nanos()).ok()?)
+    }
+
     /// [`Self::snapshot`] with the run's elapsed time at `now`.
     pub(crate) fn snapshot_at(&self, now: std::time::Instant) -> LedgerSnapshot {
         let mut snapshot = self.snapshot();

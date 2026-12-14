@@ -170,9 +170,14 @@ fn claude_hooks_execute_from_a_nested_directory_and_preserve_user_settings() {
         .trim_end()
         .rsplit_once('\n')
         .expect("the verdict, then the fixed line");
-    assert_eq!(
-        fixed,
-        "guard_denied: nika guard denied this nika run; the verdict above says why. Repair what it names, then retry."
+    // The fixed line names the judge, the nika found on PATH (#2309).
+    let judge = fixed
+        .strip_prefix("guard_denied: nika guard denied this nika run; the verdict above says why. The judge is ")
+        .and_then(|rest| rest.strip_suffix(", which judges every nika run whatever nika binary the command names. Repair what it names, then retry."))
+        .unwrap_or_else(|| panic!("the fixed line: {fixed}"));
+    assert!(
+        judge.starts_with('/') && judge.ends_with("/nika"),
+        "the judge by its absolute path: {judge}"
     );
     let verdict: serde_json::Value = serde_json::from_str(verdict).expect("guard envelope");
     assert_eq!(verdict["hookSpecificOutput"]["permissionDecision"], "deny");

@@ -449,9 +449,13 @@ verdict_awk='{
 # (read 2026-11-26): a current Cursor payload is answered in Claude Code's
 # shape, so its deny is blocked by exit 2, and that documentation does not
 # say the reason then reaches the agent.
+# The fixed line names the judge, the nika found on PATH above, printable
+# characters only and bounded: a command may name another nika binary, and
+# the verdict is still this one's (#2309).
 denied() {
+  local judged="${bin//[^[:print:]]/?}"
   printf '%s\n' "$out" >&2
-  printf 'guard_denied: nika guard denied this nika run; the verdict above says why. Repair what it names, then retry.\n' >&2
+  printf 'guard_denied: nika guard denied this nika run; the verdict above says why. The judge is %s, which judges every nika run whatever nika binary the command names. Repair what it names, then retry.\n' "${judged:0:200}" >&2
   exit 2
 }
 shape_rc=0

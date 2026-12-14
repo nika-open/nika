@@ -38,8 +38,10 @@ chmod +x "$judge_root/nika"
 fails=0
 checks=0
 
-# The fixed line a deny ends with on stderr.
-denied_line='guard_denied: nika guard denied this nika run; the verdict above says why. Repair what it names, then retry.'
+# The fixed line a deny ends with on stderr: it names the judge, the nika the
+# hook found on PATH, by its real folder (#2309).
+judge_real="$(cd -P "$judge_root" && pwd)"
+denied_line="guard_denied: nika guard denied this nika run; the verdict above says why. The judge is $judge_real/nika, which judges every nika run whatever nika binary the command names. Repair what it names, then retry."
 
 # judge <dialect> <exit> <payload> <answer> <expected> [cut]: the shim's
 # outcome when the stub answers <answer>, its line cut short when the

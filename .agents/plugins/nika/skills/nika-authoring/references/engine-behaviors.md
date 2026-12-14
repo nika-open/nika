@@ -88,6 +88,36 @@ string (`timeout: "90s"`, `nika:date` `duration: "P1D"`), never a product.
 | `nika:chart` `semantics:` knows one money grain, `usd`; `eur` is refused | convert with `nika:jq` and label the axis, or use `count` |
 | a `nika:decide` receipt is one object | route a lane on `with.receipt.outcome` in `when:`; derive anything finer (a dimension, a list) with `nika:jq` first |
 
+## A workflow made of many `nika:jq` tasks
+
+Measured on 0.127.0, each with the shape that avoids it:
+
+- **A `#` comment ends a folded program.** `expression: >-` joins its lines
+  with spaces, so `# keep a` swallows the rest of the program and the check
+  refuses it `NIKA-VAR-005` (« unexpected end of input »). Write a program
+  that holds comments as a literal block, `expression: |`, which keeps its
+  lines.
+- **An object reaches the next task with its keys sorted.** `{zeta, alpha,
+  mid}` built in one task reads `alpha, mid, zeta` in the next
+  (`keys_unsorted`). Inside one program the order holds, so when the order
+  of a written file matters, build the text in the task that sets the order
+  (`… | tojson`) and pass the string on.
+- **One program nests at most 256 levels**, as the check estimates them:
+  each operator, keyword, path step, `,` and `;` counts, so a chain of 200
+  `elif` branches is refused `NIKA-VAR-005`. Keep the rules as data and the
+  program short: a table in `const:` passed in `input:`
+  (`{ key: …, table: "${{ const.table }}" }`) and read by
+  `.table[.key | tostring] // "none"` passes with 300 rows.
+- **A skipped task reads `null`, and so does every task after it.** A task
+  behind `after: { x: success }` is skipped when `x` is (« skipped · x was
+  skipped » on stderr), and an output that reads it prints `null`, exit 0.
+  `nika run --output json` does not say which `null` is a skip: read the
+  statuses in `--json`, or gate the reader on the value.
+- **A fan over an empty list skips its task** (« for_each · empty
+  collection »), and its output reads `null`. A task that reads it binds it
+  with `with:` and runs `when: ${{ with.<list> != null }}`; the check's
+  `skipped-read` hint names the reads that need it.
+
 ## Downloading images and other binary files
 
 `nika:fetch` refuses a body that is not text: fetching an image in

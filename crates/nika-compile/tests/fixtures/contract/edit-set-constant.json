@@ -306,7 +306,7 @@
     ],
     "provenance": {
       "cognition": "deterministicOnly",
-      "compiler_version": "0.127.0",
+      "compiler_version": "0.128.0",
       "skeleton": null,
       "spec_pin": "c795ee664dfe302826262d4a181e1daf9b29bdee",
       "suggested_file": null

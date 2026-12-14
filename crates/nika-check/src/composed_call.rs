@@ -553,15 +553,28 @@ fn reach_of_file(
             reach.files = judged.flow(Entry::Files);
             reach.order.shell_after_net = judged.order_violation();
         }
-        Err(_) => {
-            reach = Reach::unresolved(
-                "its task graph does not analyze (its own `nika check` names why) · \
-                 untrusted (fail-closed)",
-            );
+        Err(errors) => {
+            reach = Reach::unresolved(&refused_why(&errors));
         }
     }
     memo.insert(id, reach.clone());
     reach
+}
+
+/// Why a child whose task graph does not analyze is unresolved, naming what
+/// its own check refuses it with (#2333): the first finding's code and how
+/// many more, so a parent's line points at the cause, not only at the child.
+fn refused_why(errors: &[nika_schema::error::SchemaError]) -> String {
+    let named = match errors.split_first() {
+        None => "its own `nika check` names why".to_owned(),
+        Some((first, [])) => format!("its own `nika check` refuses it with {}", first.spec_code()),
+        Some((first, rest)) => format!(
+            "its own `nika check` refuses it with {} and {} more",
+            first.spec_code(),
+            rest.len()
+        ),
+    };
+    format!("its task graph does not analyze ({named}) · untrusted (fail-closed)")
 }
 
 /// One analyzed child and the reach of each call it makes.

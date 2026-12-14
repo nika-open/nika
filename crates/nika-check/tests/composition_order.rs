@@ -470,7 +470,37 @@ tasks:
         detail.contains("does not analyze") && detail.contains("may run a shell"),
         "{detail}"
     );
+    assert!(
+        detail.contains("its own `nika check` refuses it with NIKA-"),
+        "the child's own finding is named: {detail}"
+    );
     coded_row_on(&report, "run_child");
+}
+
+/// #2333 · a child refused by its own check for a cause far from the order
+/// law (a `nika:jq` program too deep) is named by that cause at its call.
+#[test]
+fn a_child_refused_by_its_own_check_is_named_by_its_finding() {
+    use std::fmt::Write as _;
+    let branches = (1..200).fold(String::new(), |mut out, i| {
+        let _ = write!(out, " elif . == {i} then \"v{i}\"");
+        out
+    });
+    let deep = format!(
+        "nika: deep\npermits: {{ tools: [\"nika:jq\"] }}\ntasks:\n  pick:\n    invoke:\n      tool: \"nika:jq\"\n      args:\n        input: 1\n        expression: 'if . == 0 then \"v0\"{branches} else \"other\" end'\n"
+    );
+    let parent = r#"nika: parent
+permits: {}
+tasks:
+  run_child:
+    invoke: { workflow: "./deep.nika" }
+"#;
+    let report = composed(parent, &[("deep.nika", &deep)]);
+    let detail = &report.order_findings[0].detail;
+    assert!(
+        detail.contains("its own `nika check` refuses it with NIKA-VAR-005"),
+        "the depth refusal is named at the call: {detail}"
+    );
 }
 
 /// A `for_each:` call stands for its closure on every item: a sink when the

@@ -568,19 +568,27 @@ impl<'a> ScheduleReadinessReceipt<'a> {
     }
 
     fn slot_lines(&self, slots_shown: usize) -> Vec<String> {
+        // A caller that asks for no slot (the `--emit` refusal) gets no slot
+        // line: an empty walk of zero slots is not a webhook (#2325).
+        if slots_shown == 0 {
+            return Vec::new();
+        }
         match Cadence::parse(&self.beat.cadence) {
             Err(error) => vec![format!("         ✗ {error}")],
             Ok(cadence) => {
+                let webhook = matches!(cadence, Cadence::Webhook);
                 let slots: Vec<String> = next_slots(&cadence, &self.now, slots_shown)
                     .map(|slot| format!("         → {}", slot.at.strftime("%Y-%m-%d %H:%M %Z")))
                     .collect();
-                if slots.is_empty() {
+                if !slots.is_empty() {
+                    slots
+                } else if webhook {
                     vec![
                         "         → no upcoming slot (a webhook beat fires on its event)"
                             .to_owned(),
                     ]
                 } else {
-                    slots
+                    vec!["         → no upcoming slot in the horizon this reader walks".to_owned()]
                 }
             }
         }

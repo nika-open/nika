@@ -561,7 +561,9 @@ struct RunArgs {
     /// and is consumed when the task asks (the CI one-pass gate). An
     /// answer whose gate does not ask (its `when:` closed, or the run
     /// ended or paused before it) is named on stderr at the end of the
-    /// run; the exit code does not change.
+    /// run; the exit code does not change. The decision is journaled
+    /// under `NIKA_OPERATOR` when it is set, else `user@host` read from
+    /// `USER`/`USERNAME`/`LOGNAME` and `HOSTNAME`/`COMPUTERNAME`/`HOST`.
     #[arg(long = "answer", value_name = "TASK=VALUE")]
     answer: Vec<String>,
     /// Run ONE task and its transitive upstream only (the regenerate-one-

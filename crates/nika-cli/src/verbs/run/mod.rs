@@ -539,18 +539,23 @@ fn executor(output_json: bool) -> Result<tokio::runtime::Runtime, u8> {
 /// before anything executes (exit 2 FILE · already printed + enveloped).
 fn require_signature_gate(source: &crate::verbs::RunSource, output_json: bool) -> Result<(), u8> {
     use crate::seal::WorkflowSig;
-    let reason = match crate::seal::check_workflow_bytes(
+    let (code, reason) = match crate::seal::check_workflow_bytes(
         std::path::Path::new(source.logical_path()),
         source.source().as_bytes(),
     ) {
         WorkflowSig::Valid(_) => return Ok(()),
-        WorkflowSig::MissingSidecar => "missing sidecar — `nika sign <file>` mints one".to_owned(),
-        WorkflowSig::NoEnrolledKey => "unknown key — nothing enrolled on this machine".to_owned(),
-        WorkflowSig::Invalid(why) => why,
+        WorkflowSig::MissingSidecar => (
+            "signature_missing",
+            "missing sidecar — `nika sign <file>` mints one".to_owned(),
+        ),
+        WorkflowSig::NoEnrolledKey => (
+            "signature_key_unknown",
+            "unknown key — nothing enrolled on this machine".to_owned(),
+        ),
+        WorkflowSig::Invalid(why) => ("signature_invalid", why),
     };
     let message = format!("--require-signature: {reason}");
-    eprintln!("nika run: {message}");
-    epilogue::emit_error_envelope(&message, output_json);
+    epilogue::say_typed_refusal(code, &message, output_json);
     Err(exit::FILE)
 }
 

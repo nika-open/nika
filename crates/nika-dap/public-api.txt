@@ -2303,6 +2303,70 @@ pub fn nika_dap::consent::keyed_checksum(key: &[u8; 32], checksum: &[u8; 32]) ->
 pub fn nika_dap::consent::workflow_path(root: &std::path::Path, file: &std::path::Path) -> core::result::Result<alloc::string::String, &'static str>
 pub fn nika_dap::consent::world_hash(key: &[u8; 32], static_digest: &str, inventory_digest: &str) -> alloc::string::String
 pub mod nika_dap::continuation
+#[non_exhaustive] pub enum nika_dap::continuation::RefusedWhy
+pub nika_dap::continuation::RefusedWhy::EngineChanged
+pub nika_dap::continuation::RefusedWhy::ForeignProject
+pub nika_dap::continuation::RefusedWhy::ForeignWorkflow
+pub nika_dap::continuation::RefusedWhy::FromUnknown
+pub nika_dap::continuation::RefusedWhy::ModelChanged
+pub nika_dap::continuation::RefusedWhy::NotAJournal
+pub nika_dap::continuation::RefusedWhy::RecordUnreadable
+pub nika_dap::continuation::RefusedWhy::RefusedRun
+pub nika_dap::continuation::RefusedWhy::Unchained
+pub nika_dap::continuation::RefusedWhy::Unreadable
+pub nika_dap::continuation::RefusedWhy::WorldChanged
+impl nika_dap::continuation::RefusedWhy
+pub const nika_dap::continuation::RefusedWhy::ALL: [Self; 11]
+pub const fn nika_dap::continuation::RefusedWhy::code(self) -> &'static str
+impl core::clone::Clone for nika_dap::continuation::RefusedWhy
+pub fn nika_dap::continuation::RefusedWhy::clone(&self) -> nika_dap::continuation::RefusedWhy
+impl core::cmp::Eq for nika_dap::continuation::RefusedWhy
+impl core::cmp::PartialEq for nika_dap::continuation::RefusedWhy
+pub fn nika_dap::continuation::RefusedWhy::eq(&self, other: &nika_dap::continuation::RefusedWhy) -> bool
+impl core::fmt::Debug for nika_dap::continuation::RefusedWhy
+pub fn nika_dap::continuation::RefusedWhy::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_dap::continuation::RefusedWhy
+impl core::marker::StructuralPartialEq for nika_dap::continuation::RefusedWhy
+impl<D> owo_colors::OwoColorize for nika_dap::continuation::RefusedWhy
+impl<Q, K> equivalent::Equivalent<K> for nika_dap::continuation::RefusedWhy where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_dap::continuation::RefusedWhy::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_dap::continuation::RefusedWhy where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_dap::continuation::RefusedWhy::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_dap::continuation::RefusedWhy where U: core::convert::From<T>
+pub fn nika_dap::continuation::RefusedWhy::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_dap::continuation::RefusedWhy where U: core::convert::Into<T>
+pub type nika_dap::continuation::RefusedWhy::Error = core::convert::Infallible
+pub fn nika_dap::continuation::RefusedWhy::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_dap::continuation::RefusedWhy where U: core::convert::TryFrom<T>
+pub type nika_dap::continuation::RefusedWhy::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_dap::continuation::RefusedWhy::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_dap::continuation::RefusedWhy where T: core::clone::Clone
+pub type nika_dap::continuation::RefusedWhy::Owned = T
+pub fn nika_dap::continuation::RefusedWhy::clone_into(&self, target: &mut T)
+pub fn nika_dap::continuation::RefusedWhy::to_owned(&self) -> T
+impl<T> core::any::Any for nika_dap::continuation::RefusedWhy where T: 'static + ?core::marker::Sized
+pub fn nika_dap::continuation::RefusedWhy::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_dap::continuation::RefusedWhy where T: ?core::marker::Sized
+pub fn nika_dap::continuation::RefusedWhy::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_dap::continuation::RefusedWhy where T: ?core::marker::Sized
+pub fn nika_dap::continuation::RefusedWhy::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_dap::continuation::RefusedWhy where T: core::clone::Clone
+pub unsafe fn nika_dap::continuation::RefusedWhy::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_dap::continuation::RefusedWhy
+pub fn nika_dap::continuation::RefusedWhy::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_dap::continuation::RefusedWhy where T: core::clone::Clone
+pub fn nika_dap::continuation::RefusedWhy::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_dap::continuation::RefusedWhy where T: 'static
+pub fn nika_dap::continuation::RefusedWhy::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> outref::AsOut<T> for nika_dap::continuation::RefusedWhy where T: core::marker::Copy
+pub fn nika_dap::continuation::RefusedWhy::as_out(&mut self) -> outref::Out<'_, T>
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_dap::continuation::RefusedWhy where T: ?core::marker::Sized
+pub fn nika_dap::continuation::RefusedWhy::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_dap::continuation::RefusedWhy::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_dap::continuation::RefusedWhy
+impl<T> tracing::instrument::WithSubscriber for nika_dap::continuation::RefusedWhy
+impl<T> typenum::type_operators::Same for nika_dap::continuation::RefusedWhy
+pub type nika_dap::continuation::RefusedWhy::Output = T
 #[non_exhaustive] pub enum nika_dap::continuation::ResumeNotice
 pub nika_dap::continuation::ResumeNotice::AccessChanged
 pub nika_dap::continuation::ResumeNotice::AccessChanged::model: alloc::string::String
@@ -2386,7 +2450,7 @@ pub nika_dap::continuation::ResumeRefusal::BrokenChain::finding: alloc::string::
 pub nika_dap::continuation::ResumeRefusal::InputsMissing
 pub nika_dap::continuation::ResumeRefusal::InputsMissing::message: alloc::string::String
 pub nika_dap::continuation::ResumeRefusal::InputsMissing::names: alloc::vec::Vec<alloc::string::String>
-pub nika_dap::continuation::ResumeRefusal::Refused(alloc::string::String)
+pub nika_dap::continuation::ResumeRefusal::Refused(nika_dap::continuation::RefusedWhy, alloc::string::String)
 impl core::clone::Clone for nika_dap::continuation::ResumeRefusal
 pub fn nika_dap::continuation::ResumeRefusal::clone(&self) -> nika_dap::continuation::ResumeRefusal
 impl core::cmp::Eq for nika_dap::continuation::ResumeRefusal

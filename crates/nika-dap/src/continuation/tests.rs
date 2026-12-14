@@ -127,7 +127,7 @@ fn a_run_refused_for_a_changed_guarded_file_does_not_continue() {
     let label = refused.display().to_string();
     let ask = ResumeAsk::new(&refused, &label, &wf, HELLO, ENGINE);
     match judged(&ask, &refused).0 {
-        Err(ResumeRefusal::Refused(message)) => assert_eq!(
+        Err(ResumeRefusal::Refused(_, message)) => assert_eq!(
             message,
             "this run was refused because a guarded file changed · review the change, then \
              start a new run"
@@ -144,7 +144,7 @@ fn a_run_refused_for_a_changed_guarded_file_does_not_continue() {
     let label = foreign.display().to_string();
     let ask = ResumeAsk::new(&foreign, &label, &wf, HELLO, ENGINE);
     match judged(&ask, &foreign).0 {
-        Err(ResumeRefusal::Refused(message)) => {
+        Err(ResumeRefusal::Refused(_, message)) => {
             assert!(message.contains("compose-brief"), "{message}");
         }
         other => panic!("another workflow refuses as that: {other:?}"),
@@ -192,7 +192,7 @@ fn a_run_stopped_for_a_changed_world_does_not_continue() {
     let label = stopped.display().to_string();
     let ask = ResumeAsk::new(&stopped, &label, &wf, HELLO, ENGINE);
     match judged(&ask, &stopped).0 {
-        Err(ResumeRefusal::Refused(message)) => assert_eq!(
+        Err(ResumeRefusal::Refused(_, message)) => assert_eq!(
             message,
             "this run stopped because the world a standing consent record bound changed · \
              review the change, then start a new run"
@@ -222,7 +222,7 @@ fn another_workflow_refuses_before_anything_is_said_of_it() {
     let (wf, label) = (parsed(HELLO), path.display().to_string());
     let (result, said) = judged(&ResumeAsk::new(&path, &label, &wf, HELLO, ENGINE), &path);
     match result {
-        Err(ResumeRefusal::Refused(message)) => assert!(message.contains("compose-brief")),
+        Err(ResumeRefusal::Refused(_, message)) => assert!(message.contains("compose-brief")),
         other => panic!("another workflow refuses: {other:?}"),
     }
     assert!(said.is_empty(), "{said:?}");
@@ -241,7 +241,7 @@ fn another_engine_refuses_unless_its_exact_version_is_declared() {
     let (wf, label) = (parsed(HELLO), path.display().to_string());
     let ask = ResumeAsk::new(&path, &label, &wf, HELLO, ENGINE);
     match judged(&ask, &path).0 {
-        Err(ResumeRefusal::Refused(message)) => {
+        Err(ResumeRefusal::Refused(_, message)) => {
             assert!(
                 message.contains("0.1.0") && message.contains(ENGINE),
                 "{message}"
@@ -318,7 +318,7 @@ fn a_journal_without_a_chain_is_trusted_unverified_or_refused_when_one_is_requir
     );
     let (result, said) = judged(&ask.requiring_a_chain(), &path);
     assert!(
-        matches!(result, Err(ResumeRefusal::Refused(_))),
+        matches!(result, Err(ResumeRefusal::Refused(..))),
         "{result:?}"
     );
     assert!(said.is_empty(), "{said:?}");
@@ -380,7 +380,7 @@ fn from_a_task_the_workflow_does_not_have_refuses() {
     let ask = ResumeAsk::new(&path, &label, &wf, HELLO, ENGINE).from_task(Some("nowhere"));
     assert!(matches!(
         judged(&ask, &path).0,
-        Err(ResumeRefusal::Refused(_))
+        Err(ResumeRefusal::Refused(..))
     ));
 }
 
@@ -469,4 +469,28 @@ fn a_record_that_withholds_bytes_is_said_with_its_count_whatever_the_plan_keeps(
     let (kept, said) = said_of(&[boot, keyless]);
     assert!(kept.is_empty());
     assert_eq!(said, [ResumeNotice::NoKeys]);
+}
+
+/// #2287 · [`RefusedWhy::ALL`] holds every reason once: a reason added
+/// without joining it would leave its code untaught.
+#[test]
+fn every_refusal_reason_is_listed_once_with_its_own_code() {
+    let listed = |why: RefusedWhy| match why {
+        RefusedWhy::Unreadable
+        | RefusedWhy::NotAJournal
+        | RefusedWhy::Unchained
+        | RefusedWhy::ForeignProject
+        | RefusedWhy::ForeignWorkflow
+        | RefusedWhy::EngineChanged
+        | RefusedWhy::ModelChanged
+        | RefusedWhy::RefusedRun
+        | RefusedWhy::WorldChanged
+        | RefusedWhy::FromUnknown
+        | RefusedWhy::RecordUnreadable => RefusedWhy::ALL.contains(&why),
+    };
+    assert!(RefusedWhy::ALL.into_iter().all(listed));
+    let codes: std::collections::BTreeSet<&str> =
+        RefusedWhy::ALL.iter().map(|why| why.code()).collect();
+    assert_eq!(codes.len(), RefusedWhy::ALL.len(), "one code per reason");
+    assert!(codes.iter().all(|code| code.starts_with("resume_")));
 }

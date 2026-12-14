@@ -92,6 +92,11 @@ fn run_with_seat_tail(
     if let Some(text) = nika_error::codes::resident_help(wire) {
         return VerbOutput::ok(text);
     }
+    // The codes `nika run --output json` puts in `error.code` when it
+    // refuses before any task starts (#2287), from the same table.
+    if let Some(text) = nika_error::codes::run_refusal_help(wire) {
+        return VerbOutput::ok(text);
+    }
     let normalized = if wire.starts_with("NIKA-") {
         wire.to_owned()
     } else {

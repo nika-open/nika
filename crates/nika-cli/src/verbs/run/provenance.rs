@@ -147,6 +147,8 @@ pub(super) fn capture_checked_source(
 fn refuse_source(out: &crate::verbs::VerbOutput, output_json: bool, json: bool) -> Box<RunVerdict> {
     if json {
         epilogue::emit_check_refusal(&crate::verbs::check::parse_fatal_json(out, None).text);
+    } else if out.code == exit::ENV {
+        epilogue::typed_diagnostic("workflow_unreadable", &refusal_text(out), output_json);
     } else {
         epilogue::emit_diagnostic(&refusal_text(out), output_json);
     }

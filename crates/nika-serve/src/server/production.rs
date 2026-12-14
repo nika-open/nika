@@ -620,7 +620,7 @@ fn refusal_text(refusal: ResumeRefusal) -> String {
         ResumeRefusal::BrokenChain { finding } => {
             format!("the interrupted attempt's journal is not intact: {finding}")
         }
-        ResumeRefusal::AccessMoved(message) | ResumeRefusal::Refused(message) => message,
+        ResumeRefusal::AccessMoved(message) | ResumeRefusal::Refused(_, message) => message,
         // A refusal newer than this resident still refuses.
         other => format!("{other:?}"),
     }

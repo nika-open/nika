@@ -357,6 +357,152 @@ mod tests {
         );
     }
 
+    /// A replay asked of an UNSEALED journal is judged, never dropped
+    /// with the seal step: a divergence is the FILE class the verify help
+    /// promises (exit 2), a reproduction is stated as one (never the
+    /// REPLAYED tier's line), and the attained tier stays chain-intact
+    /// either way, so a gate on « at least SEALED » still never passes an
+    /// unsealed journal.
+    #[test]
+    fn an_unsealed_journal_still_judges_the_replay_it_was_asked() {
+        let (pk_box, sk) = keypair();
+        let journal = sealed_journal(&["workflow_started", "workflow_completed"], &sk, &pk_box);
+        let unsealed: String = journal.lines().take(2).fold(String::new(), |mut s, l| {
+            use std::fmt::Write as _;
+            let _ = writeln!(s, "{l}");
+            s
+        });
+        let head = "0".repeat(64);
+        let judge = |replay: &ReplayCompare, require_seal: bool| {
+            evaluate(
+                "unsealed.ndjson",
+                &unsealed,
+                2,
+                &head,
+                false,
+                require_seal,
+                Some(replay),
+                &[],
+            )
+        };
+        let text = "task greeting: the output differs".to_owned();
+
+        let diverged = judge(&ReplayCompare::Diverged(text.clone()), false);
+        assert_eq!(diverged.seal, SealTier::Unsealed);
+        assert_eq!(diverged.replay, ReplayTier::Diverged(text.clone()));
+        assert_eq!(diverged.exit, TierExit::File, "a divergence is exit 2");
+        assert_eq!(diverged.attained, AttainedTier::Ok, "nothing above OK");
+        assert_eq!(
+            diverged.lines[1..],
+            [
+                "REPLAY DIVERGED — the fresh run does not reproduce this journal".to_owned(),
+                text.clone(),
+            ],
+            "the UNSEALED line first, then the divergence: {:?}",
+            diverged.lines
+        );
+
+        let reproduced = judge(&ReplayCompare::Reproduced, false);
+        assert_eq!(reproduced.replay, ReplayTier::Replayed);
+        assert_eq!(reproduced.exit, TierExit::Ok);
+        assert_eq!(
+            reproduced.attained,
+            AttainedTier::Ok,
+            "a reproduction attests no authorship: the tier stays OK"
+        );
+        let last = reproduced.lines.last().map_or("", String::as_str);
+        assert!(
+            last.starts_with("REPRODUCED — ") && last.contains("reported tier: OK"),
+            "{:?}",
+            reproduced.lines
+        );
+        assert!(
+            !reproduced.lines.iter().any(|l| l.starts_with("REPLAYED")),
+            "the REPLAYED tier is never claimed here: {:?}",
+            reproduced.lines
+        );
+
+        // `--sealed` stops the ladder with ENV, the missing input its help
+        // promises; the divergence is said and judged, and the ENV stands
+        // (the worse of the two, as verify's worst-of ranks them).
+        let required = judge(&ReplayCompare::Diverged(text.clone()), true);
+        assert_eq!(required.exit, TierExit::Env);
+        assert_eq!(required.replay, ReplayTier::Diverged(text));
+        assert!(
+            required.lines[0].contains("REQUIRED"),
+            "{:?}",
+            required.lines
+        );
+    }
+
+    /// The replay judged on an UNSEALED journal reaches no other path: a
+    /// sealed journal whose required anchor is missing, a forged seal, an
+    /// One path of that test: its name, the journal, the anchor rule, whether a seal is
+    /// required, the trusted keys and the exit the path reports without `--replay`.
+    type ReplayCase<'a> = (
+        &'a str,
+        &'a str,
+        usize,
+        bool,
+        &'a [(String, String)],
+        TierExit,
+    );
+
+    /// unattributable one and a buried one report exactly what they report
+    /// without `--replay` (ENV · FILE · ENV · FILE), the comparison not
+    /// consulted, as the `--anchored` and `--sealed` help says.
+    #[test]
+    fn a_replay_divergence_moves_no_sealed_forged_unattributable_or_buried_path() {
+        let (pk_box, sk) = keypair();
+        let journal = sealed_journal(&["workflow_started", "workflow_completed"], &sk, &pk_box);
+        let candidates = vec![(pk_box.clone(), "test".to_owned())];
+        let seal_line = journal.lines().last().expect("the seal line");
+        let appended = serde_json::json!({
+            "id": {"uuid": "01912345-0000-7000-8000-0000000000ff"},
+            "timestamp": 9999, "kind": "task_completed", "run": null,
+            "correlation": null, "fields": [],
+            "chain": sha256_hex(seal_line.as_bytes()),
+        });
+        let buried = format!("{journal}{appended}\n");
+        let forged = journal.replace("trusted comment", "truzted comment");
+        let diverged = ReplayCompare::Diverged("task greeting: the output differs".to_owned());
+        let cases: [ReplayCase<'_>; 4] = [
+            (
+                "anchor required, no sidecar",
+                &journal,
+                3,
+                true,
+                &candidates,
+                TierExit::Env,
+            ),
+            ("forged", &forged, 3, false, &candidates, TierExit::File),
+            ("unattributable", &journal, 3, false, &[], TierExit::Env),
+            ("buried", &buried, 4, false, &candidates, TierExit::File),
+        ];
+        for (case, raw, events, anchored, keys, exit) in cases {
+            let judge = |replay: Option<&ReplayCompare>| {
+                let head = "0".repeat(64);
+                evaluate(
+                    "no-sidecar.ndjson",
+                    raw,
+                    events,
+                    &head,
+                    anchored,
+                    false,
+                    replay,
+                    keys,
+                )
+            };
+            let asked = judge(Some(&diverged));
+            assert_eq!(asked, judge(None), "{case}");
+            assert_eq!(
+                (asked.exit, &asked.replay),
+                (exit, &ReplayTier::NotAsked),
+                "{case}"
+            );
+        }
+    }
+
     /// A chained journal sealed with the given key — the seal line is
     /// the terminal event, chained like every other.
     fn sealed_journal(kinds: &[&str], sk: &minisign::SecretKey, pk_box: &str) -> String {
@@ -710,7 +856,10 @@ pub enum ReplayCompare {
 
 /// The tier evaluation: seal leg → anchor leg → replay leg, then the
 /// attained tier + exit class + report lines. `torn` is carried only
-/// for the OK-line decision, which stays the CLI's.
+/// for the OK-line decision, which stays the CLI's. On an UNSEALED
+/// journal the ladder stops at the seal leg, and a `--replay` comparison
+/// is still judged there: a divergence fails it, a reproduction attains
+/// nothing above OK.
 #[must_use]
 pub fn evaluate(
     trace: &str,
@@ -744,12 +893,13 @@ pub fn evaluate(
             AnchorTier::NotPresent,
             TierExit::File,
             lines,
+            replay,
         );
     }
     let seal = seal_tier(last_complete_line(raw, events).as_ref(), events, candidates);
     let verdict = match seal_leg(&seal, require_anchor, require_seal, &mut lines) {
         Ok(verdict) => verdict,
-        Err((anchor, exit)) => return terminal_seal_report(seal, anchor, exit, lines),
+        Err((anchor, exit)) => return terminal_seal_report(seal, anchor, exit, lines, replay),
     };
     let Some((anchor, attained, mut exit)) =
         anchor_leg(trace, head, &verdict, require_anchor, &mut lines)
@@ -803,20 +953,67 @@ pub fn evaluate(
 }
 
 /// A ladder that stopped at the seal leg: nothing above chain-intact is
-/// claimed, and no later leg was consulted.
+/// claimed and the anchor is not consulted. On an UNSEALED journal a
+/// `--replay` comparison that was asked is still judged
+/// ([`unsealed_replay`]); a forged, unattributable or buried seal consults
+/// no later leg.
 fn terminal_seal_report(
     seal: SealTier,
     anchor: AnchorTier,
-    exit: TierExit,
-    lines: Vec<String>,
+    mut exit: TierExit,
+    mut lines: Vec<String>,
+    replay: Option<&ReplayCompare>,
 ) -> TierReport {
+    let replay = if matches!(seal, SealTier::Unsealed) {
+        unsealed_replay(replay, &mut exit, &mut lines)
+    } else {
+        ReplayTier::NotAsked
+    };
     TierReport {
         seal,
         anchor,
-        replay: ReplayTier::NotAsked,
+        replay,
         attained: AttainedTier::Ok,
         exit,
         lines,
+    }
+}
+
+/// The replay leg of an UNSEALED journal: the comparison is judged and
+/// worded as a reproduction, never as the REPLAYED tier (a reproduction
+/// attests no authorship, so the reported tier stays OK). A divergence is
+/// exit FILE, as the verify help promises, unless a tier the operator
+/// required (`--sealed` · `--anchored`) already made it ENV: that missing
+/// input stands, as each flag's help says and as verify's worst-of ranks
+/// the two. Not asked, it says nothing: the UNSEALED line already spoke.
+fn unsealed_replay(
+    replay: Option<&ReplayCompare>,
+    exit: &mut TierExit,
+    lines: &mut Vec<String>,
+) -> ReplayTier {
+    match replay {
+        None => ReplayTier::NotAsked,
+        Some(ReplayCompare::Reproduced) => {
+            lines.push(
+                "REPRODUCED — the fresh run reproduces this unsealed journal · reported \
+                 tier: OK (a reproduction attests no authorship)"
+                    .to_owned(),
+            );
+            ReplayTier::Replayed
+        }
+        Some(ReplayCompare::Diverged(text)) => {
+            lines
+                .push("REPLAY DIVERGED — the fresh run does not reproduce this journal".to_owned());
+            lines.push(text.clone());
+            if *exit == TierExit::Ok {
+                *exit = TierExit::File;
+            }
+            ReplayTier::Diverged(text.clone())
+        }
+        Some(ReplayCompare::CannotRun(why)) => {
+            lines.push(format!("REPLAYED — not attempted: {why}"));
+            ReplayTier::NotAttempted(why.clone())
+        }
     }
 }
 
@@ -856,11 +1053,14 @@ fn seal_leg(
                         .to_owned(),
                 );
             } else {
+                // The verifier may not be the machine that ran it: both
+                // commands are named, each with the custody it fits.
                 lines.push(
                     "UNSEALED — no run_sealed frame: the run was not signed (no \
                      signing key at run time · a run killed before its seal · or a \
-                     journal cut after it) — a run key (`nika key init`) makes later \
-                     runs seal · `--sealed` requires the tier"
+                     journal cut after it) — a run key makes later runs seal \
+                     (`nika key init`, or `nika key align` from a signed release when \
+                     the OS keychain holds one) · `--sealed` requires the tier"
                         .to_owned(),
                 );
             }

@@ -466,6 +466,8 @@ struct RunArgs {
     /// Print the typed `outputs:` as ONE JSON object on stdout
     /// (progress → stderr) · the export contract · powers
     /// `exec: nika run sub.yaml --output json` + `capture: stdout`.
+    /// A failed run prints `{"error": …}`, with the `outputs` it settled
+    /// beside it; the exit status tells the two endings apart.
     #[arg(long, value_name = "FORMAT", conflicts_with = "json")]
     output: Option<String>,
     /// Plain render: one final storyboard frame, no animation (the
@@ -614,8 +616,9 @@ struct RunArgs {
     max_cost_usd: Option<f64>,
     /// Skip the opportunistic trace collection for this invocation
     /// (ADR-100: `.nika/traces/` is bounded by default — retention
-    /// rides every run start; a collection that removes anything says
-    /// so on stderr).
+    /// rides every run start and keeps, per workflow, the newest failed
+    /// runs and, apart, the newest others; a collection that removes
+    /// anything says so on stderr and names the traces it removed).
     #[arg(long)]
     no_gc: bool,
     /// Refuse to run an unsigned or invalidly-signed workflow (exit 2 ·

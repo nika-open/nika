@@ -546,15 +546,19 @@ impl AuthoringRound {
         Some(question.key)
     }
 
-    /// The Create text an answer at an explicit Create clarification makes the request, as the
-    /// compiler reads that answer; `None` at any other question, in a revision, or when blank.
+    /// The Create text an answer at an explicit Create clarification makes the request: the line
+    /// as typed, since it becomes the request itself and is never sent as an answer (so the
+    /// answer law of a spliced literal does not judge it); `None` at any other question, in a
+    /// revision, or when blank.
     #[must_use]
     pub fn replacement(&self, line: &str) -> Option<String> {
         let question = (self.questions.first()).filter(|q| q.key == CLARIFICATION_KEY)?;
-        let literal = literal_for(question, line);
-        (self.edit.is_none())
-            .then(|| clarified(&BTreeMap::from([(CLARIFICATION_KEY.to_owned(), literal)])))
-            .flatten()
+        if self.edit.is_some() {
+            return None;
+        }
+        serde_json::from_str::<String>(&literal_for(question, line))
+            .ok()
+            .filter(|text| !text.trim().is_empty())
     }
     /// Compile this same round under the aggregate account (replay stays free).
     /// # Errors
@@ -1583,6 +1587,23 @@ mod tests {
         assert!(
             revision.answers.contains_key("const.rule_field_1") && revision.continuation.is_some(),
             "a revision never replaces its change"
+        );
+
+        // A typed replacement is the request itself, an expression island included: it is never
+        // stored as an answer, which the compiler would refuse to splice.
+        let mut island = earlier();
+        island.questions = vec![ask(CLARIFICATION_KEY)];
+        let typed = "read ./a.md and write ${{ inputs.x }} to ./b.md";
+        assert_eq!(island.replacement(typed).as_deref(), Some(typed));
+        island.answer_current(typed);
+        assert_eq!(island.intent, typed);
+        assert!(!island.answers.contains_key(CLARIFICATION_KEY));
+        let mut blank = earlier();
+        blank.questions = vec![ask(CLARIFICATION_KEY)];
+        assert_eq!(
+            blank.replacement("   "),
+            None,
+            "a blank line replaces nothing"
         );
     }
 }

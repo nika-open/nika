@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::time::Duration;
 
 use futures_util::StreamExt;
 use nika_schema::raw::ForEachValue;
@@ -71,12 +72,31 @@ pub(super) struct FanOutAccum {
 /// failure to complete stops it, whatever its index; the caller then drops what
 /// is still in flight (`cancelled`) or queued (`never_started`). Every
 /// iteration that completed before the stop is kept, folded in INPUT order.
-pub(super) async fn collect_fan_out<S>(stream: &mut S, total: usize, fail_fast: bool) -> FanOutAccum
+pub(super) async fn collect_fan_out<S, D>(
+    stream: &mut S,
+    total: usize,
+    fail_fast: bool,
+    deadline: D,
+) -> (FanOutAccum, bool)
 where
     S: futures_util::Stream<Item = (usize, RanTask)> + Unpin,
+    D: std::future::Future<Output = ()>,
 {
     let mut done = BTreeMap::new();
-    while let Some((index, ran)) = stream.next().await {
+    // The fan's deadline (#2275) races every item: when it wins, the items
+    // settled so far are kept, and the caller drops the rest (`cancelled` if
+    // they began, else `never_started`), as a `fail_fast` stop does.
+    let mut deadline = std::pin::pin!(deadline);
+    let mut timed_out = false;
+    loop {
+        let next = match futures_util::future::select(stream.next(), deadline.as_mut()).await {
+            futures_util::future::Either::Left((next, _)) => next,
+            futures_util::future::Either::Right(((), _)) => {
+                timed_out = true;
+                break;
+            }
+        };
+        let Some((index, ran)) = next else { break };
         let failed = matches!(
             ran.result,
             RunResult::Failed { .. }
@@ -108,7 +128,70 @@ where
     for (index, ran) in done {
         consume_iteration(&mut acc, index, ran);
     }
-    acc
+    (acc, timed_out)
+}
+
+/// The fan's pace (`for_each.min_interval` · #2273): each item starts at
+/// least `interval` after the item that started before it, whatever
+/// `max_parallel` admits. An item waits BEFORE it is polled as begun, so a
+/// batch that stops meanwhile records it `never_started`.
+pub(super) struct Pace {
+    interval: Option<Duration>,
+    /// The earliest start of the next item.
+    next: std::sync::Mutex<Option<std::time::Instant>>,
+}
+
+impl Pace {
+    pub(super) fn new(interval: Option<Duration>) -> Self {
+        Self {
+            interval,
+            next: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// How long an item admitted at `now` waits for its start, its start
+    /// reserved: none for the first, else until `interval` after the start
+    /// reserved before it.
+    fn reserve(&self, now: std::time::Instant) -> Duration {
+        let Some(interval) = self.interval else {
+            return Duration::ZERO;
+        };
+        let mut next = self
+            .next
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let start = next.map_or(now, |at| at.max(now));
+        *next = start.checked_add(interval).or(*next);
+        start.saturating_duration_since(now)
+    }
+
+    /// Run `item` once its start comes, on `clock`.
+    pub(super) async fn paced<C, F>(&self, clock: &C, item: F) -> F::Output
+    where
+        C: nika_kernel::clock::ClockDyn,
+        F: std::future::Future,
+    {
+        let wait = self.reserve(clock.now());
+        if !wait.is_zero() {
+            clock.sleep(wait).await;
+        }
+        item.await
+    }
+}
+
+/// The failure of a fan its deadline stopped (`for_each.deadline` · #2275):
+/// the timeout code, never retryable, naming the deadline and how many items
+/// settled.
+pub(super) fn deadline_record(deadline: Duration, settled: usize, total: usize) -> TaskErrorRecord {
+    TaskErrorRecord::new(
+        crate::record::TIMEOUT_CODE,
+        format!(
+            "the fan exceeded its deadline of {} ms · {settled} of {total} items settled; the \
+             others were stopped or never started",
+            deadline.as_millis()
+        ),
+        false,
+    )
 }
 
 fn consume_iteration(acc: &mut FanOutAccum, index: usize, iter_ran: RanTask) {
@@ -630,7 +713,11 @@ mod tests {
     /// collector that waited for them fails the bound instead of hanging.
     async fn collect_then_nothing(done: Vec<(usize, RanTask)>, fail_fast: bool) -> FanOutAccum {
         let mut stream = futures_util::stream::iter(done).chain(futures_util::stream::pending());
-        let collected = collect_fan_out(&mut stream, 3, fail_fast);
+        let collected = async {
+            collect_fan_out(&mut stream, 3, fail_fast, std::future::pending())
+                .await
+                .0
+        };
         tokio::time::timeout(std::time::Duration::from_secs(5), collected)
             .await
             .expect("the first completed failure stops the batch")
@@ -683,7 +770,9 @@ mod tests {
             (0, ok_iter(0, "alpha")),
             (1, ok_iter(1, "beta")),
         ]);
-        let acc = collect_fan_out(&mut stream, 3, true).await;
+        let acc = collect_fan_out(&mut stream, 3, true, std::future::pending())
+            .await
+            .0;
         assert!(acc.first_error.is_none());
         assert_eq!(acc.outputs, ["alpha", "beta", "gamma"].map(Value::from));
         let indexes: Vec<&Value> = acc.items.iter().map(|r| &r["index"]).collect();
@@ -731,7 +820,9 @@ mod tests {
             (2, failed),
             (3, ran_child(3, "delta", None)),
         ]);
-        let acc = collect_fan_out(&mut stream, 4, false).await;
+        let acc = collect_fan_out(&mut stream, 4, false, std::future::pending())
+            .await
+            .0;
         assert_eq!(
             acc.items,
             vec![
@@ -820,7 +911,9 @@ mod tests {
             (1, failed_iter(1, "beta")),
             (2, failed_iter(2, "gamma")),
         ]);
-        let acc = collect_fan_out(&mut stream, 3, false).await;
+        let acc = collect_fan_out(&mut stream, 3, false, std::future::pending())
+            .await
+            .0;
         assert_eq!(
             acc.failed_items,
             vec!["alpha", "beta", "gamma"],
@@ -1011,7 +1104,9 @@ mod tests {
             ),
         );
         let mut stream = futures_util::stream::iter([(0, skipped), (1, recovered)]);
-        let acc = collect_fan_out(&mut stream, 2, false).await;
+        let acc = collect_fan_out(&mut stream, 2, false, std::future::pending())
+            .await
+            .0;
         let rows: Vec<(&Value, &Value, &Value)> = (acc.items.iter())
             .map(|r| (&r["status"], &r["code"], &r["child"]))
             .collect();
@@ -1052,7 +1147,9 @@ mod tests {
             (0, recovered(0, a.clone())),
             (1, ok_iter(1, "y")),
         ]);
-        let acc = collect_fan_out(&mut stream, 3, false).await;
+        let acc = collect_fan_out(&mut stream, 3, false, std::future::pending())
+            .await
+            .0;
         assert_eq!(acc.recovered_rows, vec![(0, a.clone()), (2, b.clone())]);
         let first = (acc.first_error, acc.first_recovered_from);
         let rows = &acc.recovered_rows;
@@ -1076,7 +1173,9 @@ mod tests {
             },
         );
         let mut stream = futures_util::stream::iter([(0, skip), (1, recovered(1, c.clone()))]);
-        let acc = collect_fan_out(&mut stream, 2, false).await;
+        let acc = collect_fan_out(&mut stream, 2, false, std::future::pending())
+            .await
+            .0;
         assert_eq!(acc.recovered_rows, vec![(0, None), (1, c)]);
         assert_eq!(crate::resume::fan_out_identity(&acc.recovered_rows), None);
     }
@@ -1108,7 +1207,9 @@ mod tests {
             },
         );
         let mut stream = futures_util::stream::iter([(0, ok), (1, skip)]);
-        let acc = collect_fan_out(&mut stream, 2, false).await;
+        let acc = collect_fan_out(&mut stream, 2, false, std::future::pending())
+            .await
+            .0;
         assert!(acc.first_error.is_none(), "skip does not fail the parent");
         assert_eq!(acc.recovered_items, vec!["beta"]);
         let kept = acc

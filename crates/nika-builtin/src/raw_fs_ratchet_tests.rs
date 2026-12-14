@@ -47,9 +47,9 @@ fn the_raw_fs_is_reached_only_through_its_three_accessors() {
     );
     assert_eq!(
         count(lib, "self.boundary_fs()"),
-        11,
+        12,
         "the boundary's own judgment, the parent a write needs, the write judged again once its \
-         parents exist, and a media output refused in a state folder"
+         parents exist, a media output refused in a state folder, and a chart's vega file"
     );
 }
 

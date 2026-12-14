@@ -295,6 +295,49 @@ impl<T> core::convert::From<T> for nika_kernel_runtime::tool_executor::StopOutco
 pub fn nika_kernel_runtime::tool_executor::StopOutcome::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_kernel_runtime::tool_executor::StopOutcome where T: 'static
 pub fn nika_kernel_runtime::tool_executor::StopOutcome::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub enum nika_kernel_runtime::tool_executor::StoppedRedirect
+pub nika_kernel_runtime::tool_executor::StoppedRedirect::Limit
+pub nika_kernel_runtime::tool_executor::StoppedRedirect::Limit::hops: alloc::vec::Vec<nika_kernel_core::io::http::RedirectHop>
+pub nika_kernel_runtime::tool_executor::StoppedRedirect::Limit::max: u8
+pub nika_kernel_runtime::tool_executor::StoppedRedirect::Loop
+pub nika_kernel_runtime::tool_executor::StoppedRedirect::Loop::first: usize
+pub nika_kernel_runtime::tool_executor::StoppedRedirect::Loop::hops: alloc::vec::Vec<nika_kernel_core::io::http::RedirectHop>
+impl nika_kernel_runtime::tool_executor::StoppedRedirect
+pub fn nika_kernel_runtime::tool_executor::StoppedRedirect::hops_mut(&mut self) -> &mut [nika_kernel_core::io::http::RedirectHop]
+pub fn nika_kernel_runtime::tool_executor::StoppedRedirect::to_value(&self) -> serde_json::value::Value
+impl core::clone::Clone for nika_kernel_runtime::tool_executor::StoppedRedirect
+pub fn nika_kernel_runtime::tool_executor::StoppedRedirect::clone(&self) -> nika_kernel_runtime::tool_executor::StoppedRedirect
+impl core::cmp::Eq for nika_kernel_runtime::tool_executor::StoppedRedirect
+impl core::cmp::PartialEq for nika_kernel_runtime::tool_executor::StoppedRedirect
+pub fn nika_kernel_runtime::tool_executor::StoppedRedirect::eq(&self, other: &nika_kernel_runtime::tool_executor::StoppedRedirect) -> bool
+impl core::fmt::Debug for nika_kernel_runtime::tool_executor::StoppedRedirect
+pub fn nika_kernel_runtime::tool_executor::StoppedRedirect::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_kernel_runtime::tool_executor::StoppedRedirect
+impl<D> owo_colors::OwoColorize for nika_kernel_runtime::tool_executor::StoppedRedirect
+impl<T, U> core::convert::Into<U> for nika_kernel_runtime::tool_executor::StoppedRedirect where U: core::convert::From<T>
+pub fn nika_kernel_runtime::tool_executor::StoppedRedirect::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_kernel_runtime::tool_executor::StoppedRedirect where U: core::convert::Into<T>
+pub type nika_kernel_runtime::tool_executor::StoppedRedirect::Error = core::convert::Infallible
+pub fn nika_kernel_runtime::tool_executor::StoppedRedirect::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_kernel_runtime::tool_executor::StoppedRedirect where U: core::convert::TryFrom<T>
+pub type nika_kernel_runtime::tool_executor::StoppedRedirect::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_kernel_runtime::tool_executor::StoppedRedirect::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_kernel_runtime::tool_executor::StoppedRedirect where T: core::clone::Clone
+pub type nika_kernel_runtime::tool_executor::StoppedRedirect::Owned = T
+pub fn nika_kernel_runtime::tool_executor::StoppedRedirect::clone_into(&self, target: &mut T)
+pub fn nika_kernel_runtime::tool_executor::StoppedRedirect::to_owned(&self) -> T
+impl<T> core::any::Any for nika_kernel_runtime::tool_executor::StoppedRedirect where T: 'static + ?core::marker::Sized
+pub fn nika_kernel_runtime::tool_executor::StoppedRedirect::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_kernel_runtime::tool_executor::StoppedRedirect where T: ?core::marker::Sized
+pub fn nika_kernel_runtime::tool_executor::StoppedRedirect::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_kernel_runtime::tool_executor::StoppedRedirect where T: ?core::marker::Sized
+pub fn nika_kernel_runtime::tool_executor::StoppedRedirect::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_kernel_runtime::tool_executor::StoppedRedirect where T: core::clone::Clone
+pub unsafe fn nika_kernel_runtime::tool_executor::StoppedRedirect::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_kernel_runtime::tool_executor::StoppedRedirect
+pub fn nika_kernel_runtime::tool_executor::StoppedRedirect::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_kernel_runtime::tool_executor::StoppedRedirect where T: 'static
+pub fn nika_kernel_runtime::tool_executor::StoppedRedirect::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub enum nika_kernel_runtime::tool_executor::ToolExecError
 pub nika_kernel_runtime::tool_executor::ToolExecError::ExecutionFailed
 pub nika_kernel_runtime::tool_executor::ToolExecError::ExecutionFailed::name: alloc::string::String
@@ -512,6 +555,7 @@ pub fn nika_kernel_runtime::tool_executor::ToolCallId::as_any(&self) -> &(dyn co
 impl<T> serde_core::de::DeserializeOwned for nika_kernel_runtime::tool_executor::ToolCallId where T: for<'de> serde_core::de::Deserialize<'de>
 #[non_exhaustive] pub struct nika_kernel_runtime::tool_executor::ToolErrorDetails
 pub nika_kernel_runtime::tool_executor::ToolErrorDetails::accepted: core::option::Option<alloc::vec::Vec<u16>>
+pub nika_kernel_runtime::tool_executor::ToolErrorDetails::redirect: core::option::Option<alloc::boxed::Box<nika_kernel_runtime::tool_executor::StoppedRedirect>>
 pub nika_kernel_runtime::tool_executor::ToolErrorDetails::spent: core::option::Option<nika_kernel_runtime::tool_executor::SpentBeforeFailure>
 pub nika_kernel_runtime::tool_executor::ToolErrorDetails::status_code: core::option::Option<u16>
 pub nika_kernel_runtime::tool_executor::ToolErrorDetails::stopped_call: core::option::Option<alloc::boxed::Box<nika_kernel_runtime::tool_executor::StoppedCall>>
@@ -520,6 +564,7 @@ pub fn nika_kernel_runtime::tool_executor::ToolErrorDetails::is_empty(&self) -> 
 pub fn nika_kernel_runtime::tool_executor::ToolErrorDetails::new() -> Self
 pub fn nika_kernel_runtime::tool_executor::ToolErrorDetails::to_value(&self) -> serde_json::value::Value
 pub fn nika_kernel_runtime::tool_executor::ToolErrorDetails::with_accepted(self, accepted: alloc::vec::Vec<u16>) -> Self
+pub fn nika_kernel_runtime::tool_executor::ToolErrorDetails::with_redirect(self, stopped: nika_kernel_runtime::tool_executor::StoppedRedirect) -> Self
 pub fn nika_kernel_runtime::tool_executor::ToolErrorDetails::with_spent(self, spent: nika_kernel_runtime::tool_executor::SpentBeforeFailure) -> Self
 pub fn nika_kernel_runtime::tool_executor::ToolErrorDetails::with_status_code(self, status: u16) -> Self
 pub fn nika_kernel_runtime::tool_executor::ToolErrorDetails::with_stopped_call(self, stopped: nika_kernel_runtime::tool_executor::StoppedCall) -> Self

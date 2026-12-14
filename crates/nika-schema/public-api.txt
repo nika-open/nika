@@ -1574,6 +1574,7 @@ pub nika_schema::raw::action::RawExecAction::command: nika_schema::raw::action::
 pub nika_schema::raw::action::RawExecAction::cwd: core::option::Option<nika_source::span::Spanned<alloc::string::String>>
 pub nika_schema::raw::action::RawExecAction::decode: core::option::Option<nika_source::span::Spanned<nika_vocab::decode::DecodeMode>>
 pub nika_schema::raw::action::RawExecAction::env: alloc::vec::Vec<(nika_source::span::Spanned<alloc::string::String>, nika_source::span::Spanned<alloc::string::String>)>
+pub nika_schema::raw::action::RawExecAction::ok_exit: core::option::Option<nika_source::span::Spanned<alloc::vec::Vec<u8>>>
 pub nika_schema::raw::action::RawExecAction::stdin: core::option::Option<nika_source::span::Spanned<alloc::string::String>>
 impl nika_schema::raw::action::RawExecAction
 pub fn nika_schema::raw::action::RawExecAction::new(command: nika_source::span::Spanned<alloc::string::String>) -> Self
@@ -1845,6 +1846,7 @@ pub fn nika_schema::raw::task::LiftEntry::as_any(&self) -> &(dyn core::any::Any 
 #[non_exhaustive] pub struct nika_schema::raw::task::RawTask
 pub nika_schema::raw::task::RawTask::action: nika_schema::raw::action::RawAction
 pub nika_schema::raw::task::RawTask::after: alloc::vec::Vec<(nika_source::span::Spanned<alloc::string::String>, nika_source::span::Spanned<nika_vocab::after::AfterPredicate>)>
+pub nika_schema::raw::task::RawTask::deadline: core::option::Option<nika_source::span::Spanned<core::time::Duration>>
 pub nika_schema::raw::task::RawTask::extract: alloc::vec::Vec<(nika_source::span::Spanned<alloc::string::String>, nika_source::span::Spanned<alloc::string::String>)>
 pub nika_schema::raw::task::RawTask::fail_fast: core::option::Option<nika_source::span::Spanned<bool>>
 pub nika_schema::raw::task::RawTask::for_each: core::option::Option<nika_source::span::Spanned<nika_schema::raw::task::ForEachValue>>
@@ -1853,6 +1855,7 @@ pub nika_schema::raw::task::RawTask::id: nika_source::span::Spanned<alloc::strin
 pub nika_schema::raw::task::RawTask::lift: alloc::vec::Vec<nika_schema::raw::task::LiftEntry>
 pub nika_schema::raw::task::RawTask::max_items: core::option::Option<nika_source::span::Spanned<u32>>
 pub nika_schema::raw::task::RawTask::max_parallel: core::option::Option<nika_source::span::Spanned<u32>>
+pub nika_schema::raw::task::RawTask::min_interval: core::option::Option<nika_source::span::Spanned<core::time::Duration>>
 pub nika_schema::raw::task::RawTask::on_error: core::option::Option<nika_source::span::Spanned<nika_vocab::on_error::OnError>>
 pub nika_schema::raw::task::RawTask::retry: core::option::Option<nika_source::span::Spanned<nika_vocab::retry::RetryConfig>>
 pub nika_schema::raw::task::RawTask::returns: core::option::Option<nika_source::span::Spanned<serde_json::value::Value>>
@@ -2357,6 +2360,7 @@ pub nika_schema::raw::RawExecAction::command: nika_schema::raw::action::RawComma
 pub nika_schema::raw::RawExecAction::cwd: core::option::Option<nika_source::span::Spanned<alloc::string::String>>
 pub nika_schema::raw::RawExecAction::decode: core::option::Option<nika_source::span::Spanned<nika_vocab::decode::DecodeMode>>
 pub nika_schema::raw::RawExecAction::env: alloc::vec::Vec<(nika_source::span::Spanned<alloc::string::String>, nika_source::span::Spanned<alloc::string::String>)>
+pub nika_schema::raw::RawExecAction::ok_exit: core::option::Option<nika_source::span::Spanned<alloc::vec::Vec<u8>>>
 pub nika_schema::raw::RawExecAction::stdin: core::option::Option<nika_source::span::Spanned<alloc::string::String>>
 impl nika_schema::raw::action::RawExecAction
 pub fn nika_schema::raw::action::RawExecAction::new(command: nika_source::span::Spanned<alloc::string::String>) -> Self
@@ -2473,6 +2477,7 @@ pub fn nika_schema::raw::action::RawInvokeAction::as_any(&self) -> &(dyn core::a
 #[non_exhaustive] pub struct nika_schema::raw::RawTask
 pub nika_schema::raw::RawTask::action: nika_schema::raw::action::RawAction
 pub nika_schema::raw::RawTask::after: alloc::vec::Vec<(nika_source::span::Spanned<alloc::string::String>, nika_source::span::Spanned<nika_vocab::after::AfterPredicate>)>
+pub nika_schema::raw::RawTask::deadline: core::option::Option<nika_source::span::Spanned<core::time::Duration>>
 pub nika_schema::raw::RawTask::extract: alloc::vec::Vec<(nika_source::span::Spanned<alloc::string::String>, nika_source::span::Spanned<alloc::string::String>)>
 pub nika_schema::raw::RawTask::fail_fast: core::option::Option<nika_source::span::Spanned<bool>>
 pub nika_schema::raw::RawTask::for_each: core::option::Option<nika_source::span::Spanned<nika_schema::raw::task::ForEachValue>>
@@ -2481,6 +2486,7 @@ pub nika_schema::raw::RawTask::id: nika_source::span::Spanned<alloc::string::Str
 pub nika_schema::raw::RawTask::lift: alloc::vec::Vec<nika_schema::raw::task::LiftEntry>
 pub nika_schema::raw::RawTask::max_items: core::option::Option<nika_source::span::Spanned<u32>>
 pub nika_schema::raw::RawTask::max_parallel: core::option::Option<nika_source::span::Spanned<u32>>
+pub nika_schema::raw::RawTask::min_interval: core::option::Option<nika_source::span::Spanned<core::time::Duration>>
 pub nika_schema::raw::RawTask::on_error: core::option::Option<nika_source::span::Spanned<nika_vocab::on_error::OnError>>
 pub nika_schema::raw::RawTask::retry: core::option::Option<nika_source::span::Spanned<nika_vocab::retry::RetryConfig>>
 pub nika_schema::raw::RawTask::returns: core::option::Option<nika_source::span::Spanned<serde_json::value::Value>>

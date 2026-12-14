@@ -717,6 +717,49 @@ for_each:
 - The cap is part of the task's identity on resume: changing it changes
   what the fan refuses.
 
+#### `for_each.min_interval:` · *optional · space the starts of the items*
+
+```yaml
+for_each:
+  items: ${{ with.pages }}     # pages of one host
+  max_parallel: 1
+  min_interval: "1s"           # at most one item starts per second
+```
+
+- **A duration** · the `timeout:` format. Each item starts at least
+  `min_interval` after the item that started before it, whatever
+  `max_parallel` admits; the first item starts at once.
+- **An item that waits for its start has not started** · a batch that stops
+  meanwhile (`fail_fast`, the budget, `deadline`, an operator's Stop)
+  records it `never_started`.
+- **Use cases** · read another party's server politely · stay under a
+  provider's rate, in the file that declares the fan rather than in a child
+  workflow that waits.
+
+#### `for_each.deadline:` · *optional · bound the whole fan in time*
+
+```yaml
+for_each:
+  items: ${{ with.addresses }}
+  max_parallel: 4
+  deadline: "2m"               # give up on the batch after two minutes
+timeout: "10s"                 # each item, its retries included
+```
+
+- **A duration** · the `timeout:` format, measured from the fan's start.
+  `timeout:` on a `for_each` task bounds each iteration (§`timeout`);
+  `deadline` bounds the fan.
+- **When it passes** · no item starts any more; the items running are
+  abandoned and recorded `cancelled`; the items already settled keep their
+  outcome in the `items` table. The task fails with `NIKA-TIMEOUT-001`, never
+  retryable. On a fan `on_error:` judges each item, so it does not recover
+  the deadline: a task that must go on reads the failure through its
+  `after:` edge. A fan whose every item settled before the deadline is
+  unaffected.
+- **Use cases** · a watch that reads sixty addresses one at a time, each
+  under its own `timeout:`, and must answer within minutes even when a host
+  hangs.
+
 #### `for_each.fail_fast:` · *optional · abort-on-error policy*
 
 ```yaml
@@ -1843,7 +1886,7 @@ that paints run state onto this graph joins the two by task `id`.
 
 ## Forward-compat
 
-v1 ships with these task fields · `with` · `after` · `when` · `for_each` · `retry` · `on_error` · `timeout` · `extract` · `returns` · `lift` · plus the verb selector. (`max_parallel`, `max_items` and `fail_fast` are sub-fields of `for_each`; `on_finally` is dead — cleanup is a task on an `unwind` edge.) Additional fields may be added in minor bumps (additive only). (Output *shape* is per-verb · not a task field · see [02-verbs.md](./02-verbs.md#what--tasksidoutput--holds--per-verb).)
+v1 ships with these task fields · `with` · `after` · `when` · `for_each` · `retry` · `on_error` · `timeout` · `extract` · `returns` · `lift` · plus the verb selector. (`max_parallel`, `max_items`, `fail_fast`, `min_interval` and `deadline` are sub-fields of `for_each`; `on_finally` is dead — cleanup is a task on an `unwind` edge.) Additional fields may be added in minor bumps (additive only). (Output *shape* is per-verb · not a task field · see [02-verbs.md](./02-verbs.md#what--tasksidoutput--holds--per-verb).)
 
 Out of scope for v1 · `parallel:` for explicit concurrency control · `include:` for textual composition (the call half ships as `invoke: { workflow: <path> }` · [14](./14-composition.md)). See [08-out-of-scope.md](./08-out-of-scope.md).
 

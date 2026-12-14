@@ -466,7 +466,10 @@ async fn observed(answers: Vec<Answer>) -> (CompileOutcome, Vec<Meta>, Canned) {
 // ── Product parity with the reference ───────────────────────────────────────────────────────
 
 /// Reviewed prompt identities for [`three_calls`] under the unchanged legacy framing.
-/// Captured at nika-spec 5c30616d, whose vendored pack adds project connections: the `nika:fetch`
+/// Captured at nika-spec c795ee66, whose vendored pack lets a fetch follow and report its
+/// redirects: the `nika:fetch` contract the System message quotes gains `redirects:`, the
+/// `hops` of its result and the two refusals of a stopped chain. Before it, at nika-spec
+/// 5c30616d, whose vendored pack adds project connections: the `nika:fetch`
 /// contract the System message quotes gains its `connection:` and `path:` arguments. Before it,
 /// at nika-spec c5dcd97, whose vendored pack changes one line the System message
 /// quotes: the `etl-state` skeleton's fetch recovery says « the fetch failed », no longer
@@ -493,9 +496,9 @@ async fn observed(answers: Vec<Answer>) -> (CompileOutcome, Vec<Meta>, Canned) {
 /// calls. The assertions below independently compare the observer with the legacy framing over
 /// each exact request before checking these values.
 const REVIEWED_PROMPTS: [&str; 3] = [
-    "c92e98435a5bec8ae2c0c7cf03def74c54571bd522dc48bf35586a26dbda3f56",
-    "8b7905bde6980b9e648062687ac4c8103c224c13c18bb5a0bebb13bee60e868e",
-    "d301fea1e4f72afc61d9d893d2056733573127b66b70e9fa97451b03aeb61b01",
+    "36ebf3be8d94bc9120398f2e3f4f9c234bb2be4678b9e07037347e4265f7d852",
+    "5b4e0d94df19a634baa001a249705979858d5881e910c0b64a4101c6f9435aff",
+    "062e6be7eacc679a1c5583e00bf64af106f223d8136a2c10b5f453baab88b29b",
 ];
 /// Legacy response identities, unchanged by the new prompt conventions.
 const PRE_CHANGE_FRAMED: [&str; 3] = [

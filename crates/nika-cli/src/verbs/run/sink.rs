@@ -729,6 +729,8 @@ impl<W: Write> EventSink for FoldSink<W> {
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod live_clock_tests;
+#[cfg(test)]
+mod trace_note_tests;
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
@@ -1179,6 +1181,7 @@ mod tests {
                 &mut stderr,
                 &path,
                 "trace: exact",
+                None,
                 false,
                 None,
             );
@@ -1333,7 +1336,8 @@ pub(super) fn surface_trace(
     sensitive: bool,
 ) -> TraceSurface {
     // Seal before fsync so the signature is part of the durable chain.
-    let sealed = nika_dap::journal::seal_journal_with(&mut trace, workflow_hash, teardown);
+    let outcome = nika_dap::journal::seal_journal_outcome(&mut trace, workflow_hash, teardown);
+    let sealed = outcome == nika_dap::journal::SealOutcome::Sealed;
     trace.finalize();
     let path = trace.path().map(std::path::Path::to_path_buf);
     let head = trace.chain_head().to_owned();
@@ -1356,6 +1360,10 @@ pub(super) fn surface_trace(
     let Some(path) = path else {
         return TraceSurface::default();
     };
+    // Why a kept journal stayed unsealed: the seal path's own reason, and
+    // custody (attributes only, no keychain data) where no key was handed over.
+    let unsealed =
+        nika_cli_host::doctor::unsealed::unsealed_note(outcome, nika_dap::seal::quiet_custody);
     let anchor = anchor_line(&path, count, &head, sealed);
     let mut stdout = std::io::stdout().lock();
     let mut stderr = std::io::stderr().lock();
@@ -1365,21 +1373,21 @@ pub(super) fn surface_trace(
         &mut stderr,
         &path,
         &anchor,
+        unsealed.as_ref(),
         sensitive,
         autopsy,
     );
     TraceSurface {
         path: Some(path),
-        proof: Some(nika_cli_host::run_settlement::TraceProof {
-            head,
-            len: count,
-            sealed,
-        }),
+        proof: Some(nika_cli_host::run_settlement::TraceProof::new(
+            head, count, sealed, unsealed,
+        )),
         note_error: written.err(),
         lost: false,
     }
 }
 
+/// The trace note, then `unsealed · <why> · <fix>` when the journal stayed unsealed.
 #[allow(clippy::too_many_arguments)]
 fn write_trace_note(
     note: TraceNote,
@@ -1387,12 +1395,17 @@ fn write_trace_note(
     stderr: &mut dyn Write,
     path: &std::path::Path,
     anchor: &str,
+    unsealed: Option<&nika_cli_host::doctor::unsealed::UnsealedNote>,
     sensitive: bool,
     autopsy: Option<&str>,
 ) -> std::io::Result<()> {
+    let unsealed = unsealed.map(|why| format!("unsealed · {} · {}", why.words, why.fix));
+    let lines = || std::iter::once(anchor).chain(unsealed.as_deref());
     match note {
         TraceNote::Stdout => {
-            writeln!(stdout, "    {anchor}")?;
+            for line in lines() {
+                writeln!(stdout, "    {line}")?;
+            }
             if sensitive {
                 writeln!(
                     stdout,
@@ -1411,7 +1424,9 @@ fn write_trace_note(
             stdout.flush()?;
         }
         TraceNote::Stderr => {
-            writeln!(stderr, "nika run: {anchor}")?;
+            for line in lines() {
+                writeln!(stderr, "nika run: {line}")?;
+            }
             stderr.flush()?;
         }
         TraceNote::Silent => {}

@@ -175,6 +175,9 @@ envelope	NIKA-PARSE	check-reject	conformance/tests/core/envelope/051-run-access-
 envelope	NIKA-PARSE	check-reject	conformance/tests/core/envelope/052-run-reasoning-effort-block-scalar-refused
 envelope	NIKA-PARSE	check-reject	conformance/tests/core/envelope/055-secret-source-vault-withdrawn-refused
 dag	NIKA-PARSE	check-reject	conformance/tests/core/dag-topology/027-foreach-max-items-literal-over-cap-refused
+dag	(positive)	positive-check	conformance/tests/core/dag-topology/029-foreach-min-interval-and-deadline-pass
+dag	NIKA-PARSE	check-reject	conformance/tests/core/dag-topology/030-foreach-min-interval-not-a-duration-refused
+dag	NIKA-PARSE	check-reject	conformance/tests/core/dag-topology/031-foreach-deadline-not-a-duration-refused
 verbs	NIKA-PARSE	check-reject	conformance/tests/core/verbs-shape/027-infer-numbers-are-literals-refused
 verbs	NIKA-PARSE	check-reject	conformance/tests/core/verbs-shape/028-agent-max-turns-over-ceiling-refused
 envelope	(positive)	positive-check	conformance/tests/core/envelope/053-run-reasoning-effort-inner-space-passes
@@ -268,6 +271,16 @@ verbs	(positive)	positive-check	conformance/tests/stdlib/hash/033-encoding-sri-v
 verbs	NIKA-BUILTIN	check-reject	conformance/tests/stdlib/hash/034-encoding-sri-default-blake3-refused
 verbs	(positive)	positive-check	conformance/tests/stdlib/hash/035-encoding-oci-blake3-valid
 verbs	NIKA-BUILTIN	check-reject	conformance/tests/stdlib/hash/036-encoding-oci-sha384-refused
+verbs	(positive)	positive-check	conformance/tests/stdlib/fetch-redirects/001-hops-valid
+verbs	(positive)	positive-check	conformance/tests/stdlib/fetch-redirects/002-follow-false-with-accept-valid
+verbs	(positive)	positive-check	conformance/tests/stdlib/fetch-redirects/003-max-twenty-valid
+verbs	(positive)	positive-check	conformance/tests/stdlib/fetch-redirects/004-max-templated-valid
+verbs	NIKA-BUILTIN	check-reject	conformance/tests/stdlib/fetch-redirects/005-max-over-ceiling-refused
+verbs	NIKA-BUILTIN	check-reject	conformance/tests/stdlib/fetch-redirects/006-follow-not-boolean-refused
+verbs	NIKA-BUILTIN	check-reject	conformance/tests/stdlib/fetch-redirects/007-unknown-key-refused
+verbs	NIKA-BUILTIN	check-reject	conformance/tests/stdlib/fetch-redirects/008-max-beside-follow-false-refused
+verbs	NIKA-BUILTIN	check-reject	conformance/tests/stdlib/fetch-redirects/009-traverse-excludes-redirects-refused
+verbs	NIKA-BUILTIN	check-reject	conformance/tests/stdlib/fetch-redirects/010-max-beside-follow-false-templated-refused
 verbs	NIKA-BUILTIN	check-reject	conformance/tests/deep/030-decide-without-evidence
 verbs	NIKA-BUILTIN	check-reject	conformance/tests/deep/031-decide-without-bundle
 verbs	NIKA-BUILTIN	check-reject	conformance/tests/deep/032-decide-without-args
@@ -589,6 +602,11 @@ authority	NIKA-SEC-009	check-reject	DECLARED-UNQUALIFIED (engine-check; 02 §MCP
 verbs	(positive)	positive-check	conformance/tests/core/verbs-shape/013-mcp-dotted-tool-valid
 verbs	NIKA-PARSE	check-reject	conformance/tests/core/verbs-shape/014-mcp-tool-outside-grammar-refused
 verbs	(mcp-listing)	approve-listing	DECLARED-UNQUALIFIED (engine-runtime; 02 §MCP approval and pins: a tool list that holds a dotted name such as files.read beside a name outside the reference tool segment such as café or search~v2 is read whole and pinned, nothing refused and the server's other tools kept; approval names each tool no workflow can name, and the dotted one is called as mcp:<server>/files.read)
+verbs	(positive)	positive-check	conformance/tests/core/errors/010-exec-ok-exit-valid
+verbs	(positive)	positive-check	conformance/tests/core/errors/011-exec-ok-exit-structured-valid
+verbs	NIKA-PARSE	check-reject	conformance/tests/core/errors/012-exec-ok-exit-empty-refused
+verbs	NIKA-PARSE	check-reject	conformance/tests/core/errors/013-exec-ok-exit-out-of-range-refused
+verbs	NIKA-PARSE	check-reject	conformance/tests/core/errors/014-exec-ok-exit-duplicate-refused
 dag	(item-seat-evidence)	trace-projection	conformance/tests/runtime/trace/034-item-seat-evidence-own-rows
 dag	(item-seat-evidence)	trace-projection	conformance/tests/runtime/trace/035-item-seat-evidence-absent
 dag	(item-seat-evidence)	trace-projection	conformance/tests/runtime/trace/036-item-seat-evidence-failed-after-prompt
@@ -652,4 +670,10 @@ authority	NIKA-AUTH-013	check-reject	conformance/tests/core/authority/119-state-
 authority	NIKA-FILE-001	check-reject	conformance/tests/core/authority/119-state-folder-file-prompt-in-folder-refused
 authority	NIKA-AUTH-013	check-reject	conformance/tests/core/authority/120-state-folder-write-overwrite-yes-refused
 authority	NIKA-AUTH-013	check-reject	conformance/tests/core/authority/121-state-folder-child-named-on-refused
+authority	NIKA-SEC-004	check-reject	conformance/tests/core/authority/123-read-for-each-const-list-outside-read-refused
+authority	(positive)	positive-check	conformance/tests/core/authority/124-read-for-each-const-list-inside-read-passes
+authority	NIKA-SEC-004	check-reject	conformance/tests/core/authority/125-read-for-each-literal-list-outside-read-refused
+authority	NIKA-AUTH-006	check-reject	conformance/tests/core/authority/126-read-for-each-known-list-no-permits-block-refused
+authority	(positive)	positive-check	conformance/tests/core/authority/127-read-for-each-literal-list-inside-read-passes
+authority	(positive)	positive-check	conformance/tests/core/authority/128-read-for-each-inputs-default-list-left-to-the-run
 errors	(recovered-task-resume)	journal-evidence	DECLARED-UNQUALIFIED (engine-runtime; 17 §A recovered task on resume: a recovered task's recover: evaluated again on each resume, its task_recovered with reevaluated: true and its mark on task_completed, and where that evaluation fails or a declared compatibility refuses it, the mark with no value on its task_failed (recovered_from, def_hash, def_hash_core, input_hash, the recorded items rows, reevaluated only where it was evaluated); a resume needs a journal of an earlier leg, owed to the engine's resume tests)

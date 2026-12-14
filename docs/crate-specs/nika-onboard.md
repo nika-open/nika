@@ -244,7 +244,10 @@ What a host says of the compiler's own grammar lives here too (C10 · D-H):
 `human_reasons` keeps the reasons a human can act on (machine sentences
 dropped, duplicates folded, the fidelity grammar's closed forms said plainly, a
 cut answer named as an internal limit), `clarified` gives the words an
-answered `intent.clarification` puts in place of the request, `asks_for_syntax`
+answered `intent.clarification` puts in place of the request, by the compiler's
+own answer law (`nika_compile::literal_answer`: a JSON string that is not blank and
+opens no expression island), so a host keys a round by exactly the words the core
+replaces the request with (the CLI and the Session both do), `asks_for_syntax`
 and `clause_of` read a question that would ask a human for code and the clause
 it quotes, and `clauses_understood` counts the outcome's ledger. They
 descended from `nika-session`, which re-exports the ones its runtime calls.

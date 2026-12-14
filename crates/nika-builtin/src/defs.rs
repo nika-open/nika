@@ -58,7 +58,8 @@ pub const TOOLS_EXPORT_VERSION: u32 = 1;
 /// `nika_tools` tool emit.
 ///
 /// One entry per builtin: the model-facing definition (`name` ·
-/// `description` · `parameters` JSON-Schema, whose own `required` may carry
+/// `description` · `parameters` JSON-Schema, and `output`, the JSON Schema
+/// of the value a successful call returns · #2268), whose `required` may carry
 /// CONDITIONAL model hints for `wait`/`fetch`) JOINED with the check-time
 /// contract from the catalog (`category` · declared `args` vocabulary ·
 /// the UNCONDITIONALLY-`required` subset `nika check` scans for). The two
@@ -79,6 +80,7 @@ pub fn tools_json() -> serde_json::Value {
                 "category": entry.map(|b| b.category.as_str()),
                 "description": d.description,
                 "parameters": d.parameters,
+                "output": crate::outputs::output_schema(bare),
                 "args": entry.map_or(&[][..], |b| b.args),
                 "required": entry.map_or(&[][..], |b| b.required),
                 "standalone_invoke": !agent_only,
@@ -360,7 +362,7 @@ fn net_defs() -> Vec<ToolDef> {
     vec![
         def(
             "fetch",
-            "HTTP request + content extraction · default: extracted body, non-2xx is an error. response.accept opts into exact named statuses as {status_code, url, body}; no response headers. SSRF-defended.",
+            "HTTP request + content extraction · default: extracted body, non-2xx is an error. response.accept opts into exact named statuses as {status_code, url, body}; redirects adds every answer of the redirect chain as hops. SSRF-defended on every hop.",
             serde_json::json!({
                 "url": s("the URL · or name a project connection with connection + path instead"),
                 "connection": s("a connection the project's nika.yaml declares · the engine adds its credential; exclusive with url"),
@@ -370,11 +372,19 @@ fn net_defs() -> Vec<ToolDef> {
                 "body": { "description": "request body (objects auto-JSON) · at most one of body/form/multipart" },
                 "form": { "type": "object", "description": "application/x-www-form-urlencoded scalar fields · POST/PUT/PATCH only" },
                 "multipart": { "type": "array", "description": "multipart/form-data parts · {name, value} text or {name, path, filename?, content_type?} file (path is permits.fs.read-gated · ≤32 MiB total) · POST/PUT/PATCH only" },
-                "traverse": { "type": "object", "description": "bounded same-origin crawl · { max_pages: 1..=25 (required), respect_robots?: bool (default true) } · GET only · excludes mode/selector/jq/body/form/multipart/headers/response · emits { url, page_count, pages[], assets } page digests" },
+                "traverse": { "type": "object", "description": "bounded same-origin crawl · { max_pages: 1..=25 (required), respect_robots?: bool (default true) } · GET only · excludes mode/selector/jq/body/form/multipart/headers/response/redirects · emits { url, page_count, pages[], assets } page digests" },
                 "response": {
                     "type": "object", "additionalProperties": false, "required": ["accept"],
                     "description": "Observe exactly the accepted final HTTP statuses as {status_code, url, body}; body uses mode extraction, url omits userinfo/query/fragment, headers are absent. Unlisted statuses still fail. Excludes traverse.",
                     "properties": { "accept": { "type": "array", "minItems": 1, "maxItems": nika_types::net::MAX_FETCH_RESPONSE_STATUSES, "uniqueItems": true, "items": { "type": "integer", "minimum": 200, "maximum": 599 } } }
+                },
+                "redirects": {
+                    "type": "object", "additionalProperties": false,
+                    "description": "Report every answer of the redirect chain as hops [{url (query kept), status_code, location, content_type, elapsed_ms}], the final one last, beside {status_code, url, body}. follow: false returns the first answer, a redirect included (list its status in response.accept); max: how many redirects to follow. A loop and a chain past max fail apart, with their hops in error.details.redirects. Excludes traverse.",
+                    "properties": {
+                        "follow": { "type": "boolean" },
+                        "max": { "type": "integer", "minimum": 0, "maximum": nika_cap::MAX_FETCH_REDIRECTS }
+                    }
                 },
                 "mode": s("markdown (default) | article | text | selector | jq | metadata | links | feed | sitemap | raw"),
                 "selector": s("CSS selector (mode: selector only)"),
@@ -420,7 +430,7 @@ fn media_defs() -> Vec<ToolDef> {
     vec![
         def(
             "chart",
-            "Render a DETERMINISTIC chart artifact from rows + a semantic spec (bar | line | area_band | scatter | heatmap) — byte-identical SVG saved at `out`, sha256 in outputs (the trace-chain receipt) · optional Vega-Lite sibling via compile_to. Pure compute + one permit-gated write: no network, no clock, re-runs are idempotent.",
+            "Render a DETERMINISTIC chart artifact from rows + a semantic spec (bar | line | area_band | scatter | heatmap) — byte-identical SVG saved at `out`, sha256 in outputs (the trace-chain receipt) · optional Vega-Lite sibling via compile_to. Pure compute + permit-gated writes (the svg, and the .vl.json beside it under compile_to): no network, no clock, re-runs are idempotent.",
             serde_json::json!({
                 "data": {
                     "description": "rows · array of flat objects (strings + numbers) · or { path: <json file> }",
@@ -434,7 +444,7 @@ fn media_defs() -> Vec<ToolDef> {
                 "semantics": { "type": "object", "description": "field → usd | duration_ms | tokens | count | delta | percent | timestamp | category (drives formatting + palettes · delta ⇒ diverging anchored 0)" },
                 "chart": { "type": "object", "description": "{ type, x, y, y_lo?, y_hi? (area_band bounds), y2? (actual overlay), color? (series split · heatmap value), title?, width?, height? } — x/y/… are field names" },
                 "out": s("artifact path ending .svg (fs-permit gated · parents created · idempotent)"),
-                "compile_to": s("vega_lite — also writes the .vl.json sibling next to the svg"),
+                "compile_to": s("vega_lite — also writes the .vl.json sibling next to the svg (fs-permit gated as out is)"),
             }),
             &["data", "chart", "out"],
         ),
@@ -450,7 +460,7 @@ fn media_defs() -> Vec<ToolDef> {
                 "speed": { "type": "number", "description": "0.25..=4.0 (openai/local · warned-dropped elsewhere)" },
                 "output_dir": s("directory the audio lands in (created if missing · fs-permit gated)"),
                 "filename_prefix": s("filename stem (default: metadata.page_slug, else `speech`)"),
-                "metadata": { "type": "object", "description": "free-form provenance echoed into output + manifest" },
+                "metadata": { "type": "object", "description": "free-form provenance written into the sidecar manifest (not into the output)" },
                 "manifest": { "type": "boolean", "description": "write the sidecar provenance manifest (default true)" },
                 "timeout_ms": { "type": "integer", "description": "per-request cap · default 120000 (local 300000) · max 600000" },
             }),

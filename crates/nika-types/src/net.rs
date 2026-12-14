@@ -341,7 +341,7 @@ pub const MAX_TRAVERSE_PAGES: u64 = 25;
 
 /// Single-fetch arguments excluded by `traverse:`. The static shape
 /// checker and runtime crawl parser share this closed vocabulary.
-pub const TRAVERSE_EXCLUDED_KEYS: [&str; 8] = [
+pub const TRAVERSE_EXCLUDED_KEYS: [&str; 9] = [
     "mode",
     "selector",
     "jq",
@@ -350,6 +350,7 @@ pub const TRAVERSE_EXCLUDED_KEYS: [&str; 8] = [
     "multipart",
     "headers",
     "response",
+    "redirects",
 ];
 
 /// Maximum number of explicitly named final statuses in one fetch

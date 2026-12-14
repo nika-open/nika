@@ -42,6 +42,8 @@ pub mod data;
 pub mod date;
 pub mod decide;
 pub mod defs;
+mod outputs;
+pub use outputs::output_schema;
 pub mod file;
 pub mod image;
 pub(crate) mod image_compose;
@@ -74,8 +76,8 @@ use nika_kernel::io::clock::ClockDyn;
 use nika_kernel::io::fs::{FsListDyn, FsMetaDyn, FsReadDyn, FsWriteDyn};
 use nika_kernel::io::http::{HttpGetDyn, HttpPostDyn};
 use nika_kernel::runtime::tool_executor::{
-    SpentBeforeFailure, ToolBatchDyn, ToolCall, ToolErrorDetails, ToolErrorMeta, ToolExecError,
-    ToolExecuteDyn, ToolResult,
+    SpentBeforeFailure, StoppedRedirect, ToolBatchDyn, ToolCall, ToolErrorDetails, ToolErrorMeta,
+    ToolExecError, ToolExecuteDyn, ToolResult,
 };
 
 pub use defs::{TOOLS_EXPORT_VERSION, tool_defs, tools_json};
@@ -121,6 +123,9 @@ pub struct BuiltinFailure {
     /// provider answered): it crosses to the run's ledger on the error's
     /// typed details, so a failed call's spend is never invisible.
     pub(crate) spent: Option<SpentBeforeFailure>,
+    /// The redirect chain a `nika:fetch` that asked for its hops stopped (a loop, or past its
+    /// limit), with the answers it received: it crosses on the error's typed details.
+    pub(crate) redirect: Option<StoppedRedirect>,
 }
 
 impl BuiltinFailure {
@@ -133,7 +138,15 @@ impl BuiltinFailure {
             transient: false,
             details: None,
             spent: None,
+            redirect: None,
         }
+    }
+
+    /// Add the redirect chain the call stopped.
+    #[must_use]
+    pub(crate) fn with_redirect(mut self, stopped: StoppedRedirect) -> Self {
+        self.redirect = Some(stopped);
+        self
     }
 
     /// Add what the call had already billed when it failed (C-D3): two
@@ -886,14 +899,21 @@ where
         Ok(path)
     }
 
-    /// `nika:chart` under the boundary — gate the `out:` artifact (WRITE ·
-    /// its `.vl.json` sibling shares the directory and clearance) and the
-    /// optional `data.path` source (READ) BEFORE any compute.
+    /// `nika:chart` under the boundary — gate the `out:` artifact (WRITE),
+    /// the `.vl.json` file `compile_to: vega_lite` writes beside it (WRITE)
+    /// and the optional `data.path` source (READ) BEFORE any compute.
     async fn guarded_chart(&self, args: &Args) -> BuiltinOutcome {
         if let Some(out) = args.get("out").and_then(serde_json::Value::as_str) {
             self.fs_boundary
                 .enforce_output(self.boundary_fs(), out)
                 .await?;
+            // The `.vl.json` beside `out` is a second write, judged and recorded as `out` is,
+            // before any folder is made: a grant of the svg alone admits no file beside it.
+            if let Some(vega) = chart::vega_target(args) {
+                self.fs_boundary
+                    .enforce_output(self.boundary_fs(), &vega)
+                    .await?;
+            }
             // #433 option C · same declared-intent tree creation as
             // `guarded_fs` — chart's `.vl.json` sibling shares the directory.
             self.fs_boundary
@@ -989,6 +1009,9 @@ fn render(call_id: &str, outcome: BuiltinOutcome) -> ToolResult {
             let mut details = public_details(failure.details.as_ref());
             if let Some(spent) = failure.spent {
                 details = details.with_spent(spent);
+            }
+            if let Some(stopped) = failure.redirect {
+                details = details.with_redirect(stopped);
             }
             ToolResult::error(call_id, format!("{} · {}", failure.code, failure.message))
                 .with_error_meta(
@@ -1612,6 +1635,53 @@ mod tests {
         assert_eq!(refused.error_meta.expect("coded").details, None);
     }
 
+    /// A chain that loops, asked for with `redirects:`, crosses the wire with
+    /// its hops under `details.redirects`; the same chain without it carries none.
+    #[tokio::test]
+    async fn a_stopped_redirect_chain_reaches_the_error_details_when_asked() {
+        use nika_kernel::io::http::{HttpError, RedirectHop};
+        use serde_json::json;
+        let looped = || HttpError::RedirectLoop {
+            first: 0,
+            hops: vec![
+                RedirectHop::new("https://service.test/a", 302)
+                    .with_location(Some("/b".to_owned())),
+                RedirectHop::new("https://service.test/b", 302)
+                    .with_location(Some("/a".to_owned())),
+            ],
+        };
+        let asked = dispatcher(
+            MockFs::new(),
+            MockHttp::new().enqueue_err(looped()),
+            MockClock::new(),
+        )
+        .execute(call(
+            "nika:fetch",
+            json!({"url": "https://service.test/a", "redirects": {}}),
+        ))
+        .await
+        .expect("dispatches");
+        let details = asked.error_meta.expect("coded").details.expect("details");
+        assert_eq!(
+            details.to_value(),
+            json!({"redirects": {"stopped": "loop", "first_hop": 0, "hops": [
+                {"url": "https://service.test/a", "status_code": 302, "location": "/b",
+                 "content_type": null, "elapsed_ms": null},
+                {"url": "https://service.test/b", "status_code": 302, "location": "/a",
+                 "content_type": null, "elapsed_ms": null},
+            ]}})
+        );
+        let plain = dispatcher(
+            MockFs::new(),
+            MockHttp::new().enqueue_err(looped()),
+            MockClock::new(),
+        )
+        .execute(call("nika:fetch", json!({"url": "https://service.test/a"})))
+        .await
+        .expect("dispatches");
+        assert_eq!(plain.error_meta.expect("coded").details, None);
+    }
+
     /// A boundary refusal (the `permits.net.http` escape · the SSRF floor)
     /// happens before any response, so it reports no status facts, even on
     /// an opted-in call. The agent loop's hard stop keys on that undetailed
@@ -1620,36 +1690,58 @@ mod tests {
     #[tokio::test]
     async fn a_boundary_refusal_carries_no_status_facts() {
         use nika_kernel::io::http::HttpError;
-        let refusals = [
-            (
-                HttpError::SsrfBlocked {
-                    url: "http://169.254.169.254/".to_owned(),
-                },
-                "NIKA-SEC-005",
-            ),
-            (
-                HttpError::HostNotAllowed {
-                    host: "elsewhere.test".to_owned(),
-                },
-                "NIKA-SEC-004",
-            ),
-        ];
-        for (err, code) in refusals {
-            let refused = dispatcher(
-                MockFs::new(),
-                MockHttp::new().enqueue_err(err),
-                MockClock::new(),
-            )
-            .execute(call(
-                "nika:fetch",
-                serde_json::json!({"url": "https://service.test/x",
-                        "response": {"accept": [200]}}),
-            ))
-            .await
-            .expect("dispatches");
-            let meta = refused.error_meta.expect("coded");
-            assert_eq!(meta.spec_code.as_deref(), Some(code));
-            assert_eq!(meta.details, None, "{code}");
+        let refusals = || {
+            [
+                (
+                    HttpError::SsrfBlocked {
+                        url: "http://169.254.169.254/".to_owned(),
+                    },
+                    "NIKA-SEC-005",
+                ),
+                (
+                    HttpError::HostNotAllowed {
+                        host: "elsewhere.test".to_owned(),
+                    },
+                    "NIKA-SEC-004",
+                ),
+                (
+                    HttpError::RedirectWouldCarrySecret {
+                        host: "elsewhere.test".to_owned(),
+                        carrier: "the URL",
+                    },
+                    "NIKA-SEC-004",
+                ),
+                (
+                    HttpError::ConnectionLeftOrigin {
+                        host: String::new(),
+                    },
+                    "NIKA-SEC-017",
+                ),
+            ]
+        };
+        // Opted in through `response:` and through `redirects:` (#2308): a
+        // boundary refusal still carries no fact, and never a hop.
+        for opt_in in [
+            serde_json::json!({"response": {"accept": [200]}}),
+            serde_json::json!({"redirects": {}}),
+        ] {
+            for (err, code) in refusals() {
+                let mut args = serde_json::json!({"url": "https://service.test/x"});
+                args.as_object_mut()
+                    .expect("args")
+                    .extend(opt_in.as_object().expect("opt-in").clone());
+                let refused = dispatcher(
+                    MockFs::new(),
+                    MockHttp::new().enqueue_err(err),
+                    MockClock::new(),
+                )
+                .execute(call("nika:fetch", args))
+                .await
+                .expect("dispatches");
+                let meta = refused.error_meta.expect("coded");
+                assert_eq!(meta.spec_code.as_deref(), Some(code));
+                assert_eq!(meta.details, None, "{code} under {opt_in}");
+            }
         }
     }
 
@@ -1686,6 +1778,9 @@ mod tests {
 /// regression for the `..`/symlink permits bypass.
 #[cfg(test)]
 mod boundary_dispatch_tests;
+/// A chart's `.vl.json` is judged at run as its `out` is.
+#[cfg(test)]
+mod chart_vega_dispatch_tests;
 #[cfg(test)]
 mod raw_fs_ratchet_tests;
 #[cfg(test)]

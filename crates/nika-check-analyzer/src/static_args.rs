@@ -4,16 +4,48 @@
 //! The arguments a static check may JUDGE: a literal, or a bare
 //! `${{ const.<name> }}` resolved through the file's own `const:` table —
 //! and the host of a literal or authority-literal URL through the SAME
-//! WHATWG parser the runtime dials with.
+//! WHATWG parser the runtime dials with. A whole `${{ item }}` in the
+//! argument that names a builtin's target is judged too, once per element,
+//! when the task's `for_each` collection is known before the run
+//! ([`judgeable_paths`]).
 //!
 //! Carved out of `nika-check::permits_fit` at the parent's 15k wall
 //! (2026-09-06 · the documentation-host advisory was the line that crossed
 //! it): three rungs (PERMITS · the hints · `--infer-permits`) read these
 //! through one seam, and the seam reads the AST alone.
 
-use nika_schema::raw::{RawCommand, RawInvokeAction, RawWorkflow};
+use nika_schema::raw::{ForEachValue, RawCommand, RawInvokeAction, RawTask, RawWorkflow};
+use std::collections::BTreeSet;
 
-/// The `const:` string values, resolved once per scan.
+/// What one `const:` entry holds that a static check reads: a string, or an
+/// array of strings none of which holds a `${{` (the one array a `for_each`
+/// collection is known from). Any other value is not kept.
+#[derive(Debug)]
+enum ConstValue {
+    Text(String),
+    Texts(Vec<String>),
+}
+
+impl ConstValue {
+    fn of(value: &serde_json::Value) -> Option<Self> {
+        if let Some(text) = value.as_str() {
+            return Some(Self::Text(text.to_owned()));
+        }
+        let texts: Option<Vec<String>> = value
+            .as_array()?
+            .iter()
+            .map(|el| {
+                el.as_str()
+                    .filter(|s| !s.contains("${{"))
+                    .map(str::to_owned)
+            })
+            .collect();
+        texts.map(Self::Texts)
+    }
+}
+
+/// The `const:` string values, and the arrays of strings, resolved once per
+/// scan.
 ///
 /// `const:` is the ONE authority a run cannot move. Measured 2026-07-28,
 /// `nika run <file> --var p=X` on a file whose `p` is a const answers with
@@ -31,7 +63,7 @@ use nika_schema::raw::{RawCommand, RawInvokeAction, RawWorkflow};
 /// lint forbids `std::collections::HashMap` in favour of `rustc_hash`, which
 /// `nika-check` does not otherwise pull in).
 #[derive(Debug, Default)]
-pub struct ConstStrings(Vec<(String, String)>);
+pub struct ConstStrings(Vec<(String, ConstValue)>);
 
 impl ConstStrings {
     #[must_use]
@@ -48,10 +80,29 @@ impl ConstStrings {
                         } => v,
                         VarDecl::Typed { default: None, .. } => return None,
                     };
-                    Some((k.value.clone(), v.as_str()?.to_owned()))
+                    Some((k.value.clone(), ConstValue::of(v)?))
                 })
                 .collect(),
         )
+    }
+
+    /// The entry a bare `${{ const.<name> }}` names, whatever it holds.
+    fn value_of(&self, expr: &str) -> Option<&ConstValue> {
+        let (authority, name) = crate::static_ref::bare_static_ref(expr)?;
+        if authority != "const." {
+            return None;
+        }
+        self.0.iter().find(|(k, _)| k == name).map(|(_, v)| v)
+    }
+
+    /// A bare `${{ const.<name> }}` resolved to its declared array of
+    /// strings: the [`Self::resolve`] discipline, over the one array a
+    /// `for_each` collection is known from.
+    fn resolve_list(&self, expr: &str) -> Option<&[String]> {
+        match self.value_of(expr)? {
+            ConstValue::Texts(texts) => Some(texts.as_slice()),
+            ConstValue::Text(_) => None,
+        }
     }
 
     /// A bare `${{ const.<name> }}` resolved to its declared string.
@@ -65,14 +116,10 @@ impl ConstStrings {
     /// what let a boundary escape through.
     #[must_use]
     pub fn resolve(&self, expr: &str) -> Option<&str> {
-        let (authority, name) = crate::static_ref::bare_static_ref(expr)?;
-        if authority != "const." {
-            return None;
+        match self.value_of(expr)? {
+            ConstValue::Text(text) => Some(text.as_str()),
+            ConstValue::Texts(_) => None,
         }
-        self.0
-            .iter()
-            .find(|(k, _)| k == name)
-            .map(|(_, v)| v.as_str())
     }
 }
 
@@ -96,6 +143,96 @@ pub fn judgeable_arg(consts: &ConstStrings, a: &RawInvokeAction, key: &str) -> O
         return consts.resolve(s).map(str::to_owned);
     }
     Some(s.to_owned())
+}
+
+/// The elements of `task`'s `for_each` collection, when every one of them
+/// is known before the run. A value known before the run is judged at check
+/// exactly like a literal, and a collection is known in two shapes:
+///
+/// - a literal `items:` list whose elements are each a string [`judgeable_operand`]
+///   reads (a literal with no `${{`, or one whole `${{ const.<name> }}` naming
+///   a string);
+/// - one whole `${{ const.<name> }}` naming an array of strings, none of
+///   which holds a `${{`.
+///
+/// Everything else is `None` and stays the run's: a collection read from
+/// `inputs.*` (a caller can replace it, default or not) or from a task
+/// output, an element that is not a string or carries any other template,
+/// and a collection longer than `max_items:`, which the run refuses before
+/// its first item. Elements come back in the order written, duplicates kept.
+fn known_items(consts: &ConstStrings, task: &RawTask) -> Option<Vec<String>> {
+    let items: Vec<String> = match &task.for_each.as_ref()?.value {
+        ForEachValue::List(list) => list
+            .as_array()?
+            .iter()
+            .map(|el| judgeable_operand(el.as_str()?, consts).map(str::to_owned))
+            .collect::<Option<_>>()?,
+        ForEachValue::Expression(expr) => consts.resolve_list(expr)?.to_vec(),
+        // A collection form this scan does not know is not a known one.
+        _ => return None,
+    };
+    let over_cap = task
+        .max_items
+        .as_ref()
+        .is_some_and(|cap| items.len() > cap.value as usize);
+    (!over_cap).then_some(items)
+}
+
+/// Every path `args.<key>` can name that this scan can judge, each one once,
+/// in the order met: the [`judgeable_arg`] law, over a `for_each` task.
+///
+/// - a literal, or one whole `${{ const.<name> }}`: that one path;
+/// - one whole `${{ item }}` in a task whose collection is known before the
+///   run (a literal `items:` list of such strings, or one whole
+///   `${{ const.<name> }}` naming an array of strings, in both cases no
+///   longer than `max_items:`): each element.
+///
+/// `walk_root` is the effect table's flag for a glob: the argument is a
+/// pattern and the path the run opens is [`nika_cap::glob_walk_root`] of it,
+/// so two patterns that walk one root are one path here.
+///
+/// `None` when nothing is judgeable, and the value stays the run's: a
+/// `${{ item }}` with text around the island, an `item.<field>`, the item
+/// carried through a `with:` binding, a collection of any other shape, and
+/// a known collection with no element (the run skips the task).
+#[must_use]
+pub fn judgeable_paths(
+    consts: &ConstStrings,
+    task: &RawTask,
+    a: &RawInvokeAction,
+    key: &str,
+    walk_root: bool,
+) -> Option<Vec<String>> {
+    let raw = a.args.as_ref()?.value.get(key)?.as_str()?;
+    let values = if is_whole_item(raw) {
+        known_items(consts, task)?
+    } else {
+        vec![judgeable_arg(consts, a, key)?]
+    };
+    // A set beside the list: the order met is kept, and a long collection is
+    // not compared element against element.
+    let mut seen = BTreeSet::new();
+    let mut paths = Vec::with_capacity(values.len());
+    for value in values {
+        let path = if walk_root {
+            nika_cap::glob_walk_root(&value)
+        } else {
+            value
+        };
+        if seen.insert(path.clone()) {
+            paths.push(path);
+        }
+    }
+    (!paths.is_empty()).then_some(paths)
+}
+
+/// `${{ item }}` and nothing else: the island is the whole value, so the
+/// run renders exactly the element.
+fn is_whole_item(value: &str) -> bool {
+    value
+        .strip_prefix("${{")
+        .and_then(|rest| rest.strip_suffix("}}"))
+        .is_some_and(|inner| inner.trim() == "item")
 }
 
 /// The host of a literal URL (`https://api.x.com/p` → `api.x.com`), via the
@@ -213,3 +350,6 @@ pub fn resolve_against_cwd(script: &str, cwd: Option<&str>) -> Option<String> {
         Some(c) => Some(format!("{}/{script}", c.trim_end_matches('/'))),
     }
 }
+
+#[cfg(test)]
+mod tests;

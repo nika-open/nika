@@ -89,12 +89,15 @@ tasks:
     exec:
       command: ["echo", "x"]
       decode: bytes
+      ok_exit: [0, 1]
   fanout:
     for_each:
       items: ["a", "b", "c"]
       max_parallel: 2
       max_items: 10
       fail_fast: true
+      min_interval: "250ms"
+      deadline: "1m"
     invoke:
       tool: "nika:log"
       args:

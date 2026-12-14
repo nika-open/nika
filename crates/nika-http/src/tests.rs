@@ -636,6 +636,169 @@ mod e2e {
         assert_eq!(resp.final_url, format!("http://{dest}/final"));
     }
 
+    fn redirect(status: &str, location: &str) -> String {
+        format!(
+            "HTTP/1.1 {status}\r\nLocation: {location}\r\nContent-Type: text/html\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+    }
+
+    #[tokio::test]
+    async fn a_chain_keeps_every_answer_with_its_query_and_location() {
+        let addr = serve(vec![
+            redirect("302 Found", "/r2?gtin=1"),
+            redirect("301 Moved Permanently", "/final?gtin=1"),
+            ok_response("page"),
+        ])
+        .await;
+        let resp = client(1 << 20)
+            .get(HttpRequest::get(format!("http://{addr}/r1")))
+            .await
+            .expect("the chain lands");
+        let seen: Vec<(String, u16, Option<String>)> = resp
+            .hops
+            .iter()
+            .map(|hop| (hop.url.clone(), hop.status, hop.location.clone()))
+            .collect();
+        assert_eq!(
+            seen,
+            vec![
+                (
+                    format!("http://{addr}/r1"),
+                    302,
+                    Some("/r2?gtin=1".to_owned())
+                ),
+                (
+                    format!("http://{addr}/r2?gtin=1"),
+                    301,
+                    Some("/final?gtin=1".to_owned())
+                ),
+                (format!("http://{addr}/final?gtin=1"), 200, None),
+            ]
+        );
+        assert_eq!(resp.hops[0].content_type.as_deref(), Some("text/html"));
+        assert_eq!(resp.final_url, format!("http://{addr}/final?gtin=1"));
+    }
+
+    #[tokio::test]
+    async fn a_loop_is_told_apart_from_a_long_chain() {
+        let addr = serve(vec![
+            redirect("302 Found", "/b"),
+            redirect("302 Found", "/a#again"),
+        ])
+        .await;
+        let err = client(1 << 20)
+            .get(HttpRequest::get(format!("http://{addr}/a")))
+            .await
+            .expect_err("the chain goes back to /a");
+        let (first, hops) = match err {
+            HttpError::RedirectLoop { first, hops } => Some((first, hops)),
+            _ => None,
+        }
+        .expect("a loop");
+        assert_eq!(first, 0);
+        assert_eq!(
+            hops.iter().map(|hop| hop.url.as_str()).collect::<Vec<_>>(),
+            [format!("http://{addr}/a"), format!("http://{addr}/b")]
+        );
+    }
+
+    /// A POST answered `303 See Other` to its own URL is followed as a GET of that URL: a new
+    /// request, never a loop. A POST answered `307` to its own URL resends the POST: a loop.
+    #[tokio::test]
+    async fn a_redirect_that_changes_the_method_is_not_a_loop() {
+        let addr = serve(vec![
+            redirect("303 See Other", "/form"),
+            ok_response("done"),
+        ])
+        .await;
+        let mut post = HttpRequest::post(format!("http://{addr}/form"));
+        post.body = Some(bytes::Bytes::from_static(b"a=1"));
+        let resp = client(1 << 20)
+            .post(post)
+            .await
+            .expect("the 303 is followed as a GET");
+        assert_eq!(resp.body.as_ref(), b"done");
+        assert_eq!(resp.hops.len(), 2);
+
+        let addr = serve(vec![redirect("307 Temporary Redirect", "/form")]).await;
+        let mut post = HttpRequest::post(format!("http://{addr}/form"));
+        post.body = Some(bytes::Bytes::from_static(b"a=1"));
+        let err = client(1 << 20)
+            .post(post)
+            .await
+            .expect_err("the 307 resends the same POST");
+        assert!(
+            matches!(err, HttpError::RedirectLoop { first: 0, .. }),
+            "{err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_request_sets_its_own_limit_and_the_long_chain_keeps_its_answers() {
+        let addr = serve(vec![
+            redirect("302 Found", "/2"),
+            redirect("302 Found", "/3"),
+            redirect("302 Found", "/4"),
+        ])
+        .await;
+        let mut request = HttpRequest::get(format!("http://{addr}/1"));
+        request.max_redirects = Some(2);
+        let err = client(1 << 20)
+            .get(request)
+            .await
+            .expect_err("three redirects, two allowed");
+        let (max, hops) = match err {
+            HttpError::TooManyRedirects { max, hops } => Some((max, hops)),
+            _ => None,
+        }
+        .expect("a long chain");
+        assert_eq!(max, 2);
+        assert_eq!(
+            hops.len(),
+            3,
+            "the third redirect was received, never followed"
+        );
+        assert_eq!(hops[2].location.as_deref(), Some("/4"));
+    }
+
+    #[tokio::test]
+    async fn a_request_never_follows_past_the_ceiling() {
+        let ceiling = usize::from(MAX_REDIRECTS_CEILING);
+        let addr = serve(
+            (0..=ceiling + 1)
+                .map(|n| redirect("302 Found", &format!("/{}", n + 1)))
+                .collect(),
+        )
+        .await;
+        let mut request = HttpRequest::get(format!("http://{addr}/0"));
+        request.max_redirects = Some(u8::MAX);
+        let err = client(1 << 20)
+            .get(request)
+            .await
+            .expect_err("a request asking for 255 runs under the ceiling");
+        let (max, hops) = match err {
+            HttpError::TooManyRedirects { max, hops } => Some((max, hops)),
+            _ => None,
+        }
+        .expect("a long chain");
+        assert_eq!(max, MAX_REDIRECTS_CEILING);
+        assert_eq!(hops.len(), ceiling + 1);
+    }
+
+    #[tokio::test]
+    async fn follow_false_returns_the_redirect_itself() {
+        let addr = serve(vec![redirect("307 Temporary Redirect", "/next")]).await;
+        let mut request = HttpRequest::get(format!("http://{addr}/start"));
+        request.follow_redirects = false;
+        let resp = client(1 << 20).get(request).await.expect("the 307 itself");
+        assert_eq!(resp.status, 307);
+        assert_eq!(
+            resp.headers.get("location").map(String::as_str),
+            Some("/next")
+        );
+        assert_eq!(resp.hops.len(), 1);
+    }
+
     #[tokio::test]
     async fn cross_origin_redirect_strips_credentials_and_303_demotes() {
         // Echo destination shows exactly what crossed the wire.

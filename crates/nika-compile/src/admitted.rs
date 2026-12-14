@@ -7,12 +7,14 @@
 //! « …, budget=0 » became a business filter on a field named `budget`. Recognition is
 //! [`crate::money`]'s and admission the caller's: an admitted span must be one of the request's
 //! own directives; the request is read with those spans blanked (the same bytes, the same
-//! offsets), never as business clauses, and the decision records each one beside the original
-//! request's identity. A directive with no currency whose anchor names an observed field
+//! offsets), never as business clauses, and the decision records each one beside the identity
+//! of the words compiled, as written (a replacement request's when one replaces the request).
+//! A directive with no currency whose anchor names an observed field
 //! (« budget=0 » over a file with a `budget` column) reads both ways: it stays text and is asked.
 //! A door that meters no seat states its operator's money instead (R4 B15 · the CLI): every
-//! directive of the words the compiler reads is admitted, a replacement request's on the seats'
-//! door, never the words of a request it replaced.
+//! directive of the words the compiler reads is admitted, a replacement request's on every door
+//! that takes one (the deterministic door reads the replacement before its money), never the
+//! words of a request it replaced.
 
 use std::ops::Range;
 
@@ -112,17 +114,18 @@ pub fn reading(request: &CompileRequest) -> Result<(CompileRequest, Option<Value
 
 /// A creation's clarification replaces its request. A host admission belongs to those exact
 /// bytes: changed words discard it, identical words keep it and their blanked reading. On a
-/// door that states money, the answer's own directives are read afresh. A revision's change
-/// is never replaced: its money is read by [`read`].
+/// door that states money, the answer's own directives are read afresh ([`replacement`], which
+/// keeps a skeleton named beside its ceiling as written, as [`read`] does). An answer the
+/// replacement law admits nothing from (`clarification::stated`: blank, no string, an
+/// expression island) replaces nothing, so the request's own money is read, as on the
+/// deterministic door. A revision's change is never replaced: its money is read by [`read`].
 fn clarified(request: &CompileRequest) -> Option<Result<(CompileRequest, Option<Value>), String>> {
     let Input::Create(original) = &request.input else {
         return None;
     };
-    let raw = request.answers.get("intent.clarification")?;
-    let text = serde_json::from_str::<Value>(raw)
-        .ok()?
-        .as_str()?
-        .to_owned();
+    let text = crate::clarification::stated(request, &mut crate::initial())
+        .ok()
+        .flatten()?;
     if !request.stated_money {
         if text != *original {
             return Some(Ok((request.clone().with_admitted_money(Vec::new()), None)));
@@ -143,11 +146,10 @@ fn clarified(request: &CompileRequest) -> Option<Result<(CompileRequest, Option<
     let mut reading = request.clone();
     reading.stated_money = false;
     Some(replacement(request, &text).map(|read| match read {
-        Some((blanked, money)) => {
-            reading.answers.insert(
-                "intent.clarification".to_owned(),
-                json!(blanked).to_string(),
-            );
+        Some((words, money)) => {
+            reading
+                .answers
+                .insert("intent.clarification".to_owned(), json!(words).to_string());
             (reading, Some(money))
         }
         None => (reading, None),
@@ -173,7 +175,9 @@ fn every(found: &Directives) -> Vec<Range<usize>> {
 
 /// A replacement request the operator states on the seats' door (`intent.clarification`), read
 /// by the same law: its text with its directives blanked and their record, or `None` when it
-/// states none. The words of the request it replaced grant it nothing.
+/// states none. A replacement that names a skeleton only once its directives are blanked is
+/// returned as written and its record says so, as [`read`] reads the same words given directly.
+/// The words of the request it replaced grant it nothing.
 ///
 /// # Errors
 /// The refusal of a malformed or conflicting directive.
@@ -186,11 +190,15 @@ pub fn replacement(
     let Some((blanked, records)) = blank(request, text, &found, &spans)? else {
         return Ok(None);
     };
-    let read_sha = crate::intent_sha256(&blanked);
-    Ok(Some((
-        blanked,
-        json!({"directives": records, "read_intent_sha256": read_sha}),
-    )))
+    // No skeleton request (« hello budget 2 USD »): both doors read these words as written.
+    let written = crate::money::skeleton(blanked.trim());
+    let words = if written { text.to_owned() } else { blanked };
+    let read_sha = crate::intent_sha256(&words);
+    let mut money = json!({"directives": records, "read_intent_sha256": read_sha});
+    if written {
+        money["read_as_written"] = json!(true);
+    }
+    Ok(Some((words, money)))
 }
 
 /// `intent` with each admitted span blanked (the same bytes, the same offsets) and the record
@@ -235,12 +243,17 @@ fn blank(
     Ok(Some((text, records)))
 }
 
-/// Record what the caller admitted beside the outcome of the reading: the original request's
-/// identity, each directive, and a question where one reads both ways.
+/// Record what the caller admitted beside the outcome of the reading: the identity of the words
+/// compiled (their money included; a creation's replacement request when one replaces it, on
+/// every door alike), each directive, and a question where one reads both ways.
 pub fn record(request: &CompileRequest, money: Value, out: &mut CompileOutcome) {
-    let intent = match &request.input {
-        Input::Create(intent) => intent.clone(),
-        Input::Edit { .. } => match crate::revise_intent(request) {
+    let replaced = crate::clarification::stated(request, &mut crate::initial())
+        .ok()
+        .flatten();
+    let intent = match (&request.input, replaced) {
+        (Input::Create(_), Some(replacement)) => replacement,
+        (Input::Create(intent), None) => intent.clone(),
+        (Input::Edit { .. }, _) => match crate::revise_intent(request) {
             Some(intent) => intent,
             None => return,
         },

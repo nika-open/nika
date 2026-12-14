@@ -36,10 +36,8 @@ pub enum KeyAction {
 #[must_use]
 pub fn run(action: KeyAction) -> VerbOutput {
     match action {
-        KeyAction::Init { force } => match crate::seal::key_init(force) {
-            Ok(fp) => VerbOutput::ok(format!(
-                "run-signing key minted · fingerprint {fp}\n  every run on this machine now seals its journal (verify: nika trace verify <file>)"
-            )),
+        KeyAction::Init { force } => match crate::seal::key_init_placed(force) {
+            Ok((fp, place)) => VerbOutput::ok(minted(&fp, place)),
             Err(msg) => VerbOutput::file(format!("nika key init: {msg}")),
         },
         KeyAction::Trust => match crate::seal::key_trust() {
@@ -74,9 +72,67 @@ pub fn run(action: KeyAction) -> VerbOutput {
     }
 }
 
+/// What `nika key init` minted and which runs seal with it: that depends on
+/// the place custody stored the key, so the place is said, never « every
+/// run on this machine ». The `fingerprint <fp>` token stays as scripts read it.
+fn minted(fp: &str, place: crate::seal::KeyPlace) -> String {
+    use crate::seal::KeyPlace;
+    let (stored, who) = match place {
+        KeyPlace::Explicit => (
+            "in the pair NIKA_RUN_KEY_FILE and NIKA_RUN_PUB_FILE name",
+            "runs seal with it while both variables name this pair; a run without them uses this machine's own key or stays unsealed (nika doctor says which)",
+        ),
+        KeyPlace::Keychain => (
+            "in the OS keychain",
+            "this build seals with it when run from a terminal; a run that does not open the keychain (no terminal, NIKA_KEYCHAIN=off, an ad-hoc build, nika serve) reads ~/.nika/keys, which nika key align (from this build, on a terminal) fills with this key",
+        ),
+        KeyPlace::Files => (
+            "in ~/.nika/keys (0600)",
+            "runs as this user seal with it, unless NIKA_RUN_KEY_FILE and NIKA_RUN_PUB_FILE name another pair or a run that opens the OS keychain finds a key there (nika doctor says which)",
+        ),
+        // A place newer than this verb: said as unknown, never as every run.
+        _ => (
+            "in a place this verb does not name",
+            "nika doctor says which runs seal with it",
+        ),
+    };
+    format!(
+        "run-signing key minted · fingerprint {fp} · {stored}\n  {who} · verify: nika trace verify <file>"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each place says which runs seal with the key, and none claims every
+    /// run on the machine: the explicit pair names its two variables, the
+    /// keychain sends the runs that do not open it to `nika key align`.
+    #[test]
+    fn key_init_says_which_runs_seal_with_the_key_it_placed() {
+        use crate::seal::KeyPlace;
+        let fp = "0123456789abcdef";
+        for place in [KeyPlace::Explicit, KeyPlace::Keychain, KeyPlace::Files] {
+            let said = minted(fp, place);
+            assert!(said.contains(&format!("fingerprint {fp} · ")), "{said}");
+            assert!(!said.contains("every run on this machine"), "{said}");
+            assert!(
+                said.ends_with(" · verify: nika trace verify <file>"),
+                "{said}"
+            );
+        }
+        let explicit = minted(fp, KeyPlace::Explicit);
+        assert!(
+            explicit.contains("NIKA_RUN_KEY_FILE") && explicit.contains("NIKA_RUN_PUB_FILE"),
+            "{explicit}"
+        );
+        let keychain = minted(fp, KeyPlace::Keychain);
+        assert!(
+            keychain.contains("in the OS keychain") && keychain.contains("nika key align"),
+            "{keychain}"
+        );
+        assert!(minted(fp, KeyPlace::Files).contains("in ~/.nika/keys (0600)"));
+    }
 
     /// A hostile/CI machine without a key answers honestly (never a
     /// panic, never a fabricated fingerprint).

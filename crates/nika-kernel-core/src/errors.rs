@@ -392,7 +392,11 @@ impl NikaErrorCode for HttpError {
             | Self::RedirectWouldCarrySecret { .. }
             | Self::ConnectionLeftOrigin { .. }
             | Self::ConnectionKeptHeader { .. } => NIKA_145,
-            Self::Other { .. } => NIKA_149,
+            // A redirect chain that loops or runs past its limit: the class `Other` gave it
+            // before the two were told apart, so no new code.
+            Self::RedirectLoop { .. } | Self::TooManyRedirects { .. } | Self::Other { .. } => {
+                NIKA_149
+            }
         }
     }
 }

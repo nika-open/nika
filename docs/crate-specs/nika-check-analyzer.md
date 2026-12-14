@@ -117,9 +117,18 @@ module reads and which reads none of them back:
   `SeatTerms`), with the seat's own terms read from its row. `nika-check`
   re-exports both at their historical paths and keeps the journey's
   projection and its classification
+- `matching` · maximum bipartite matching and its König witness
+  (`hopcroft_karp`, `koenig_witness`): index arithmetic over adjacency
+  lists, with nothing of a workflow in it. Moved out of `nika-check`'s
+  `analysis.rs` at its 25k wall (ADR-154 · 2026-12-13) with the same bodies,
+  their docs and their two unit tests, the two entry points made `pub`;
+  `nika-check` keeps the
+  closure, the task cap that bounds both functions, and the width,
+  pinch-point and blast-radius read over them
 
-The boundary was measured, not themed · **33** edges point into this
-plane from the rest of `nika-check`, and **0** point back out.
+The boundary was measured, not themed · **33** edges pointed into this
+plane from the rest of `nika-check` when it was carved, and **0** point back
+out; the matching move adds the call from `analysis.rs`.
 
 ## 2. Surface law
 

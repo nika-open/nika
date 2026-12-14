@@ -13,6 +13,21 @@ use std::time::Duration;
 /// The D2 line: one line, reasons grouped in a stable order, the
 /// display fold's bytes vocabulary.
 #[test]
+fn the_gc_line_names_the_traces_it_removed() {
+    let name = |n: usize| format!("wf-{n}.ndjson");
+    let line = gc_line(&GcReport::new(1, 0, 0, 11, 999).with_removed(vec![name(1)]));
+    assert_eq!(
+        line,
+        "trace gc · removed 1 (1 rotated) · kept 11 · 999B · gone wf-1.ndjson"
+    );
+    let line = gc_line(&GcReport::new(5, 0, 0, 10, 999).with_removed((1..=5).map(name).collect()));
+    assert!(
+        line.ends_with("· gone wf-1.ndjson, wf-2.ndjson, wf-3.ndjson and 2 more"),
+        "{line}"
+    );
+}
+
+#[test]
 fn the_gc_line_groups_reasons_in_the_d2_form() {
     let line = gc_line(&GcReport::new(1, 2, 1, 12, 41_000_000));
     assert!(!line.contains('\n'), "EXACTLY one line: {line:?}");

@@ -425,7 +425,7 @@ async fn follow_redirects_false_returns_the_3xx() {
 }
 
 #[tokio::test]
-async fn redirect_loop_exceeds_max_redirects() {
+async fn a_self_redirect_is_a_loop_before_the_limit() {
     let _net = net_guard();
     // The fixture repeats its last response forever: a self-redirect.
     let addr_placeholder = serve(vec![redirect_response("/again")]).await;
@@ -435,10 +435,14 @@ async fn redirect_loop_exceeds_max_redirects() {
         .get(HttpRequest::get(format!("http://{addr_placeholder}/loop")))
         .await
         .unwrap_err();
-    assert!(
-        matches!(err, HttpError::Other { ref reason } if reason.contains("redirect")),
-        "got {err:?}"
-    );
+    // `/loop` → `/again` → `/again`: the second request of `/again` is never sent.
+    let (first, hops) = match err {
+        HttpError::RedirectLoop { first, hops } => Some((first, hops)),
+        _ => None,
+    }
+    .expect("a loop");
+    assert_eq!(first, 1);
+    assert_eq!(hops.len(), 2);
 }
 
 #[tokio::test]

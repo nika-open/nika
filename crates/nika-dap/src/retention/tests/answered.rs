@@ -260,9 +260,14 @@ fn a_collection_removes_an_answered_pause_written_by_the_journal_writer() {
     let kept_bytes = bytes(&waiting) + bytes(&newest);
 
     let report = collect(dir.path(), &caps(0, 1), SystemTime::now()).expect("it collects");
+    let mut gone = vec![name_of(&pause), name_of(&leg)];
+    gone.sort();
+    let mut removed = report.removed.clone();
+    removed.sort();
+    assert_eq!(removed, gone, "the removed traces are named");
     assert_eq!(
         report,
-        GcReport::new(2, 0, 0, 2, kept_bytes),
+        GcReport::new(2, 0, 0, 2, kept_bytes).with_removed(report.removed.clone()),
         "the continuation and its pause rotate; the waiting pause and the newest run stay"
     );
     let mut kept = vec![name_of(&waiting), name_of(&newest)];

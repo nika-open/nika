@@ -207,6 +207,7 @@ async fn traverse_excludes_observation_and_headers_before_http() {
     for extra in [
         json!({"response": {"accept": [404]}}),
         json!({"headers": {"x-test": "v"}}),
+        json!({"redirects": {"follow": false}}),
     ] {
         let http = MockHttp::new();
         let mut args = json!({"url": "https://service.test", "traverse": {"max_pages": 1}})
@@ -233,4 +234,184 @@ async fn head_observation_preserves_empty_body_and_one_head_request() {
     let sent = http.sent_requests();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].method, HttpMethod::Head);
+}
+
+/// A chain as a transport reports it: every answer, the final one last.
+fn chain() -> nika_kernel::io::http::HttpResponse {
+    use nika_kernel::io::http::{HttpResponse, RedirectHop};
+    use std::time::Duration;
+    HttpResponse::new(
+        200,
+        std::collections::BTreeMap::from([("content-type".to_owned(), "text/plain".to_owned())]),
+        bytes::Bytes::from_static(b"page /final"),
+        "https://service.test/final?gtin=1",
+    )
+    .with_hops(vec![
+        RedirectHop::new("https://user:pw@service.test/r1", 302)
+            .with_location(Some("/r2?gtin=1".to_owned()))
+            .with_elapsed(Duration::from_millis(3)),
+        RedirectHop::new("https://service.test/r2?gtin=1", 301)
+            .with_location(Some("https://service.test/final?gtin=1".to_owned()))
+            .with_elapsed(Duration::from_millis(2)),
+        RedirectHop::new("https://service.test/final?gtin=1", 200)
+            .with_content_type(Some("text/plain".to_owned()))
+            .with_elapsed(Duration::from_millis(5)),
+    ])
+}
+
+#[tokio::test]
+async fn redirects_reports_every_hop_with_its_query_and_location() {
+    let http = MockHttp::new().enqueue_response(chain());
+    let result = observe(&http, json!({"redirects": {}}))
+        .await
+        .expect("the chain lands");
+    assert_eq!(
+        result,
+        json!({
+            "status_code": 200,
+            "url": "https://service.test/final",
+            "body": "page /final",
+            "hops": [
+                {"url": "https://service.test/r1", "status_code": 302,
+                 "location": "/r2?gtin=1", "content_type": null, "elapsed_ms": 3},
+                {"url": "https://service.test/r2?gtin=1", "status_code": 301,
+                 "location": "https://service.test/final?gtin=1", "content_type": null,
+                 "elapsed_ms": 2},
+                {"url": "https://service.test/final?gtin=1", "status_code": 200,
+                 "location": null, "content_type": "text/plain", "elapsed_ms": 5},
+            ],
+        })
+    );
+    let sent = http.sent_requests();
+    assert!(sent[0].follow_redirects);
+    assert_eq!(
+        sent[0].max_redirects, None,
+        "the engine's limit when max is absent"
+    );
+}
+
+#[tokio::test]
+async fn redirects_alone_opts_into_the_observation_with_the_default_two_hundred() {
+    let mut args = serde_json::Map::from_iter([
+        ("url".to_owned(), json!("https://service.test/probe")),
+        ("mode".to_owned(), json!("raw")),
+        ("redirects".to_owned(), json!({"max": 2})),
+    ]);
+    let http = MockHttp::new().enqueue_ok(200, "fine");
+    let result = super::fetch(&http, &MockFs::new(), &FsBoundary::unbounded(), &args)
+        .await
+        .expect("a 2xx");
+    // A transport that records no hop gives the final answer alone, untimed.
+    assert_eq!(
+        result["hops"],
+        json!([{"url": "https://service.test/probe", "status_code": 200, "location": null,
+                "content_type": null, "elapsed_ms": null}])
+    );
+    assert_eq!(http.sent_requests()[0].max_redirects, Some(2));
+    args.insert("redirects".to_owned(), json!({"follow": false}));
+    let http = MockHttp::new().enqueue_ok_with_headers(302, [("location", "/next")], "");
+    let fail = super::fetch(&http, &MockFs::new(), &FsBoundary::unbounded(), &args)
+        .await
+        .expect_err("a 302 not listed in response.accept");
+    assert!(!http.sent_requests()[0].follow_redirects);
+    assert!(
+        fail.message.contains("`response.accept` lists its status"),
+        "{}",
+        fail.message
+    );
+}
+
+#[tokio::test]
+async fn follow_false_returns_the_redirect_as_data_when_listed() {
+    let http = MockHttp::new().enqueue_ok_with_headers(307, [("location", "/next?a=1")], "");
+    let result = observe(
+        &http,
+        json!({"response": {"accept": [200, 307]}, "redirects": {"follow": false}}),
+    )
+    .await
+    .expect("the 307 itself");
+    assert_eq!(result["status_code"], 307);
+    assert_eq!(result["hops"][0]["location"], "/next?a=1");
+    assert!(!http.sent_requests()[0].follow_redirects);
+}
+
+#[tokio::test]
+async fn a_loop_and_a_long_chain_fail_apart_with_their_hops_when_asked() {
+    use nika_kernel::io::http::{HttpError, RedirectHop};
+    use nika_kernel::runtime::tool_executor::StoppedRedirect;
+    fn hops() -> Vec<RedirectHop> {
+        vec![
+            RedirectHop::new("https://service.test/a", 302).with_location(Some("/b".to_owned())),
+            RedirectHop::new("https://service.test/b", 302).with_location(Some("/a".to_owned())),
+        ]
+    }
+    fn error(looped: bool) -> HttpError {
+        if looped {
+            HttpError::RedirectLoop {
+                first: 0,
+                hops: hops(),
+            }
+        } else {
+            HttpError::TooManyRedirects {
+                max: 1,
+                hops: hops(),
+            }
+        }
+    }
+    for (looped, stopped, words) in [
+        (
+            true,
+            StoppedRedirect::Loop {
+                first: 0,
+                hops: hops(),
+            },
+            "redirect loop: hop 2 went back to the URL of hop 1",
+        ),
+        (
+            false,
+            StoppedRedirect::Limit {
+                max: 1,
+                hops: hops(),
+            },
+            "too many redirects (max 1)",
+        ),
+    ] {
+        let http = MockHttp::new().enqueue_err(error(looped));
+        let fail = observe(&http, json!({"redirects": {"max": 1}}))
+            .await
+            .expect_err("the chain stopped");
+        assert_eq!(fail.code, "NIKA-BUILTIN-FETCH-001");
+        assert!(!fail.transient, "the same chain stops again");
+        assert!(fail.message.contains(words), "{}", fail.message);
+        assert_eq!(fail.redirect, Some(stopped));
+        assert!(fail.details.is_none(), "no status fabricated");
+        // Without `redirects:` the failure keeps its words and no hop.
+        let http = MockHttp::new().enqueue_err(error(looped));
+        let fail = observe(&http, json!({}))
+            .await
+            .expect_err("the chain stopped");
+        assert!(fail.message.contains(words), "{}", fail.message);
+        assert_eq!(fail.redirect, None);
+    }
+}
+
+#[tokio::test]
+async fn a_malformed_redirects_policy_refuses_before_any_request() {
+    for redirects in [
+        Value::Null,
+        json!(true),
+        json!({"follow": "no"}),
+        json!({"max": 21}),
+        json!({"max": -1}),
+        json!({"follow": false, "max": 2}),
+        json!({"hops": true}),
+        json!({"max": "${{ inputs.max }}"}),
+    ] {
+        let http = MockHttp::new();
+        let fail = observe(&http, json!({"redirects": redirects}))
+            .await
+            .expect_err("shape");
+        assert_eq!(fail.code, "NIKA-BUILTIN-FETCH-001");
+        assert!(http.sent_requests().is_empty(), "{redirects}");
+    }
 }

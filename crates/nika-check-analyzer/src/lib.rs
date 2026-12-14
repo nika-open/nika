@@ -53,6 +53,7 @@ pub mod hint_catalog;
 pub mod journey_seat;
 pub mod journey_types;
 mod jq_lint;
+pub mod matching;
 mod mcp_cost;
 mod media_quote;
 pub mod model_scope;

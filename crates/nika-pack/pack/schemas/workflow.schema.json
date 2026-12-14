@@ -477,7 +477,7 @@
           "required": [
             "items"
           ],
-          "description": "Fan this task out over a collection · ONE block, so the concurrency is visible where the fan-out is declared. `max_parallel`, `max_items` and `fail_fast` live here because they have no meaning without it.",
+          "description": "Fan this task out over a collection · ONE block, so the concurrency is visible where the fan-out is declared. `max_parallel`, `max_items`, `fail_fast`, `min_interval` and `deadline` live here because they have no meaning without it.",
           "properties": {
             "items": {
               "type": [
@@ -496,6 +496,16 @@
               "minimum": 1,
               "description": "The fan's hard ceiling on the count axis · a longer collection fails the task before its first item (NIKA-VAR-006, naming the count and the cap), never a truncation · a literal list longer than the cap is refused at parse · spec/03-dag.md §for_each.max_items."
             },
+            "min_interval": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*$",
+              "description": "The least time between the starts of two items · a Go-duration string (the `timeout:` format) · an item waiting for its start has not started (`never_started` if the batch stops) · spec/03-dag.md §for_each.min_interval."
+            },
+            "deadline": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*$",
+              "description": "Bound the whole fan in time, from its start · a Go-duration string · when it passes no item starts, the running ones are cancelled, the settled ones keep their outcome, and the task fails NIKA-TIMEOUT-001, never retryable · `timeout:` bounds each item · spec/03-dag.md §for_each.deadline."
+            },
             "fail_fast": {
               "type": "boolean",
               "description": "Whether the fan-out abandons the batch on the first failure · default true. False finishes every item and yields null at a failed index, so the batch reports what it could."
@@ -512,7 +522,7 @@
         "timeout": {
           "type": "string",
           "pattern": "^[0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*$",
-          "description": "Go-duration string · quoted · e.g. \"30s\" \"5m\" \"1h30m\" \"2.5s\". Max 24h."
+          "description": "Go-duration string · quoted · e.g. \"30s\" \"5m\" \"1h30m\" \"2.5s\". Max 24h. On a `for_each` task it bounds each iteration; `for_each.deadline` bounds the fan."
         },
         "with": {
           "type": "object",
@@ -718,6 +728,18 @@
             "combined",
             "structured"
           ]
+        },
+        "ok_exit": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "description": "The exit codes that settle as success, in every capture mode (`structured` included) · any other exit fails the task NIKA-EXEC-001 · absent: [0], or every exit under `capture: structured` (spec 02 §exec)."
         },
         "decode": {
           "type": "string",

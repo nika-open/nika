@@ -651,6 +651,42 @@ impl<T> core::clone::CloneToUninit for nika_cap::CertEffects where T: core::clon
 pub unsafe fn nika_cap::CertEffects::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_cap::CertEffects
 pub fn nika_cap::CertEffects::from(t: T) -> T
+#[non_exhaustive] pub struct nika_cap::FetchRedirects
+pub nika_cap::FetchRedirects::follow: bool
+pub nika_cap::FetchRedirects::max: core::option::Option<u8>
+impl nika_cap::FetchRedirects
+pub const fn nika_cap::FetchRedirects::new(follow: bool, max: core::option::Option<u8>) -> Self
+impl core::clone::Clone for nika_cap::FetchRedirects
+pub fn nika_cap::FetchRedirects::clone(&self) -> nika_cap::FetchRedirects
+impl core::cmp::Eq for nika_cap::FetchRedirects
+impl core::cmp::PartialEq for nika_cap::FetchRedirects
+pub fn nika_cap::FetchRedirects::eq(&self, other: &nika_cap::FetchRedirects) -> bool
+impl core::fmt::Debug for nika_cap::FetchRedirects
+pub fn nika_cap::FetchRedirects::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_cap::FetchRedirects
+impl core::marker::StructuralPartialEq for nika_cap::FetchRedirects
+impl<T, U> core::convert::Into<U> for nika_cap::FetchRedirects where U: core::convert::From<T>
+pub fn nika_cap::FetchRedirects::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_cap::FetchRedirects where U: core::convert::Into<T>
+pub type nika_cap::FetchRedirects::Error = core::convert::Infallible
+pub fn nika_cap::FetchRedirects::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_cap::FetchRedirects where U: core::convert::TryFrom<T>
+pub type nika_cap::FetchRedirects::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_cap::FetchRedirects::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_cap::FetchRedirects where T: core::clone::Clone
+pub type nika_cap::FetchRedirects::Owned = T
+pub fn nika_cap::FetchRedirects::clone_into(&self, target: &mut T)
+pub fn nika_cap::FetchRedirects::to_owned(&self) -> T
+impl<T> core::any::Any for nika_cap::FetchRedirects where T: 'static + ?core::marker::Sized
+pub fn nika_cap::FetchRedirects::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_cap::FetchRedirects where T: ?core::marker::Sized
+pub fn nika_cap::FetchRedirects::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_cap::FetchRedirects where T: ?core::marker::Sized
+pub fn nika_cap::FetchRedirects::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_cap::FetchRedirects where T: core::clone::Clone
+pub unsafe fn nika_cap::FetchRedirects::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_cap::FetchRedirects
+pub fn nika_cap::FetchRedirects::from(t: T) -> T
 #[non_exhaustive] pub struct nika_cap::FsPermits
 pub nika_cap::FsPermits::read: alloc::vec::Vec<alloc::string::String>
 pub nika_cap::FsPermits::write: alloc::vec::Vec<alloc::string::String>
@@ -1259,6 +1295,7 @@ pub const nika_cap::JQ_CLOCK_DEFS: &str
 pub const nika_cap::JQ_RUN_START_VAR: &str
 pub const nika_cap::JQ_STD_SHADOWS: &str
 pub const nika_cap::JQ_STD_SHADOW_PROBES: &str
+pub const nika_cap::MAX_FETCH_REDIRECTS: u8
 pub const nika_cap::MAX_JQ_PROGRAM_BYTES: usize
 pub const nika_cap::MAX_JQ_PROGRAM_DEPTH: usize
 pub const nika_cap::PURE_INTERNAL_TOOLS: &[&str]
@@ -1276,6 +1313,7 @@ pub fn nika_cap::chart_vl_sibling(tool: &str, args: core::option::Option<&serde_
 pub fn nika_cap::code_bearing_path_class(path: &str) -> core::option::Option<(&'static str, &'static str)>
 pub fn nika_cap::compose_child_env(lookup: impl core::ops::function::Fn(&str) -> core::option::Option<alloc::string::String>, passthrough: &[alloc::string::String], authored: &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub fn nika_cap::expand_home_grant(glob: &str, home: &str) -> alloc::string::String
+pub fn nika_cap::fetch_redirects(value: &serde_json::value::Value) -> core::result::Result<nika_cap::FetchRedirects, alloc::string::String>
 pub fn nika_cap::fetch_response_statuses(value: &serde_json::value::Value) -> core::result::Result<alloc::vec::Vec<u16>, alloc::string::String>
 pub fn nika_cap::file_plumbing_computed_operand(program: &str, args: &[&str]) -> bool
 pub fn nika_cap::file_plumbing_computed_shell(line: &str) -> bool

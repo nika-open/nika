@@ -28,7 +28,9 @@ exclude_re = [
   "atspi_role_to_ax",
   "build_node_atspi",
   "build_raw_tree_atspi",
-  # nika-schema · check/analysis.rs graph-fixpoint fns. Mutating these breaks
+  # nika-check · analysis.rs graph-fixpoint fns, and the bipartite matching
+  # it calls in nika-check-analyzer · matching.rs (`hopcroft_karp`, `hk_bfs`,
+  # `hk_dfs`, `koenig_witness`). Mutating these breaks
   # loop convergence → unbounded allocation → vm-compressor OOM/jetsam →
   # machine reboot (2026-06-18 floor-v2 diagnosis). They diverge-by-design;
   # correctness is pinned by the König/reach property suite

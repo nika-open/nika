@@ -328,7 +328,16 @@ use nika_cli_host::run_protocol::first_nika_code;
 /// failed task row's detail (it carries the wire code), else the
 /// workflow-level detail (run-end typed-output breaches), else a stable
 /// fallback — stdout never goes silent on a machine consumer.
-pub(super) fn run_failure_envelope(view: &crate::RunView) -> String {
+///
+/// The `outputs:` the run settled ride beside the error (#2276), the same
+/// map `--json` carries on its `workflow_failed` frame: a run that builds a
+/// report and then fails on it gives both from one flag, and the exit
+/// status tells the two endings apart. An output whose task did not finish
+/// is absent; a run that settled none prints no `outputs` key.
+pub(super) fn run_failure_envelope(
+    view: &crate::RunView,
+    outputs: &BTreeMap<String, Value>,
+) -> String {
     let failed = view
         .rows()
         .iter()
@@ -341,7 +350,18 @@ pub(super) fn run_failure_envelope(view: &crate::RunView) -> String {
             .clone()
             .unwrap_or_else(|| "workflow failed".to_owned()),
     };
-    escape_hidden_json(error_envelope_line(&message))
+    let line = error_envelope_line(&message);
+    if outputs.is_empty() {
+        return escape_hidden_json(line);
+    }
+    match serde_json::from_str::<Value>(&line) {
+        Ok(Value::Object(mut envelope)) => {
+            envelope.insert("outputs".to_owned(), serde_json::json!(outputs));
+            escape_hidden_json(Value::Object(envelope).to_string())
+        }
+        // The envelope line is always one object; were it not, it is printed as it is.
+        _ => escape_hidden_json(line),
+    }
 }
 
 /// Write DEL, the C1 controls and the format characters (a bidi override) in a JSON line as
@@ -961,9 +981,13 @@ mod tests {
         for ev in crate::demo::failure() {
             view.apply(&ev);
         }
-        let line = super::run_failure_envelope(&view);
+        let line = super::run_failure_envelope(&view, &BTreeMap::new());
         let v: Value = serde_json::from_str(&line).expect("envelope is JSON");
         assert_eq!(v["error"]["code"], json!("NIKA-431"), "{line}");
+        assert!(
+            v.get("outputs").is_none(),
+            "no settled output, no key: {line}"
+        );
         assert!(
             v["error"]["message"]
                 .as_str()
@@ -973,7 +997,7 @@ mod tests {
         );
 
         // An empty view (nothing folded) still yields a stable envelope.
-        let empty = super::run_failure_envelope(&crate::RunView::new());
+        let empty = super::run_failure_envelope(&crate::RunView::new(), &BTreeMap::new());
         let v: Value = serde_json::from_str(&empty).expect("fallback is JSON");
         assert_eq!(v["error"]["message"], json!("workflow failed"));
     }
@@ -994,7 +1018,7 @@ mod tests {
                 .with_field(task)
                 .with_field(KeyValue::new("detail", Field::String(detail.to_owned()))),
         );
-        let line = super::run_failure_envelope(&view);
+        let line = super::run_failure_envelope(&view, &BTreeMap::new());
         assert!(
             !line
                 .chars()
@@ -1011,6 +1035,32 @@ mod tests {
             json!(format!("task `build` failed — {detail}"))
         );
         assert_eq!(v["error"]["code"], json!("NIKA-EXEC-001"));
+    }
+
+    /// #2276 · a failed run's envelope keeps the outputs it settled beside the
+    /// error: one flag serves both endings, the exit status tells them apart.
+    #[test]
+    fn run_failure_envelope_keeps_the_settled_outputs() {
+        let mut view = crate::RunView::new();
+        for ev in crate::demo::failure() {
+            view.apply(&ev);
+        }
+        let outputs = BTreeMap::from([(
+            "report".to_owned(),
+            json!({"rows": 3, "problems": ["row 2 has no name\u{202e}"]}),
+        )]);
+        let line = super::run_failure_envelope(&view, &outputs);
+        assert!(!line.contains('\n'), "one line: {line}");
+        assert!(
+            line.contains("\\u202e"),
+            "hidden characters escaped: {line}"
+        );
+        let v: Value = serde_json::from_str(&line).expect("envelope is JSON");
+        assert_eq!(v["error"]["code"], json!("NIKA-431"));
+        assert_eq!(
+            v["outputs"],
+            json!({"report": {"rows": 3, "problems": ["row 2 has no name\u{202e}"]}})
+        );
     }
 
     #[test]

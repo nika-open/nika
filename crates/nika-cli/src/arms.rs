@@ -84,6 +84,10 @@ pub(crate) fn test_arm(
     plain_theme: Theme,
 ) -> u8 {
     match resolve_lazy_target(file, "test") {
+        // No case named, nothing bound, nothing to pin: every case the folder holds.
+        Ok(file) if case.is_none() && vars.is_empty() && !update => {
+            verbs::test::run_every_case_at(&file, answer, at.as_deref(), plain_theme)
+        }
         Ok(file) => verbs::test::run_case_at(
             &file,
             update,

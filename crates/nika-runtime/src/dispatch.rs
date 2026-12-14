@@ -1070,6 +1070,9 @@ where
         // it MUST see the mode (omitting this ran every exec in stdout
         // mode · `tasks.X.output.exit_code` was unresolvable).
         input.capture = capture_mode(action.capture.as_ref().map(|c| c.value));
+        // `ok_exit:` (#2307): the exits that succeed, in every capture mode.
+        input.ok_exit = (action.ok_exit.as_ref())
+            .map(|codes| codes.value.iter().map(|&code| i32::from(code)).collect());
         // The RAW-bytes pipeline (spec 09 §decode · W3) activates when a
         // `decode:` is declared OR a `returns:` contract types the
         // stream — never under `capture: structured` (already an

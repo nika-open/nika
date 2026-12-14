@@ -194,6 +194,10 @@ and says the check cannot know whether the seat sends the data on. The
 routing reference documents both fields. A report from an older binary
 reads as before.
 
+## 0.128.0 — 2026-12-14
+
+Lockstep on the engine wave.
+
 ## 0.127.0 — 2026-12-09
 
 Lockstep on the engine wave.

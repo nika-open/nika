@@ -1283,4 +1283,6 @@ mod tests {
             "~ is not /** · /etc/passwd still needs an absolute grant"
         );
     }
+
+    mod grant_folder;
 }

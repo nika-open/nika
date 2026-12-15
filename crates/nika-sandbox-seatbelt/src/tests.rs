@@ -7,6 +7,8 @@ mod state_folder;
 mod user_temp;
 #[cfg(unix)]
 mod write_denied;
+#[cfg(unix)]
+mod write_grant_folder;
 use super::*;
 
 fn apply(outcome: ShellAdapterOutcome) -> Result<(), nika_kernel::ShellError> {

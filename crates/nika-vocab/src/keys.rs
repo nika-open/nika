@@ -89,6 +89,7 @@ pub const INFER_KEYS: &[&str] = &[
     "schema",
     "thinking",
     "vision",
+    "classify",
 ];
 
 /// `exec:` fields (spec `02-verbs.md` §exec field table).
@@ -124,6 +125,9 @@ pub const AGENT_IMAGES_DRAW_KEYS: &[&str] = &["model", "max"];
 /// `thinking:` sub-fields (spec `02-verbs.md` · `{ enabled, budget_tokens }`).
 pub const THINKING_KEYS: &[&str] = &["enabled", "budget_tokens"];
 
+/// `infer.classify:` sub-fields (spec `02-verbs.md` §Classification · a closed shape).
+pub const CLASSIFY_KEYS: &[&str] = &["options", "none", "min_confidence"];
+
 /// The child keys legal inside the block introduced by `block_key` —
 /// `None` when the key introduces no closed keyset this door knows
 /// (free-form maps like `args:` / `with:` / `env:`, or an unknown
@@ -140,6 +144,7 @@ pub fn known_child_keys(block_key: &str, parent: Option<&str>) -> Option<&'stati
         "invoke" => Some(INVOKE_KEYS),
         "agent" => Some(AGENT_KEYS),
         "thinking" => Some(THINKING_KEYS),
+        "classify" if parent == Some("infer") => Some(CLASSIFY_KEYS),
         "images" if parent == Some("agent") => Some(AGENT_IMAGES_KEYS),
         "draw" if parent == Some("images") => Some(AGENT_IMAGES_DRAW_KEYS),
         "permits" => Some(PERMITS_KEYS),

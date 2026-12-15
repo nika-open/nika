@@ -48,6 +48,7 @@ envelope	NIKA-SEC-gate	check-reject	conformance/envelope/secrets-two-sinks-one-s
 envelope	NIKA-SEC-006	check-reject	conformance/envelope/secrets-route-task-model.nika
 envelope	NIKA-SEC-006	check-reject	conformance/envelope/secrets-route-exec-cwd.nika
 envelope	NIKA-SEC-006	check-reject	conformance/envelope/secrets-route-agent-images-save.nika
+envelope	NIKA-SEC-006	check-reject	conformance/envelope/secrets-leak-classify-criterion.nika
 envelope	NIKA-SEC-006	check-reject	conformance/envelope/secrets-route-media-args-model.nika
 envelope	NIKA-SEC-006	check-reject	conformance/envelope/secrets-route-builtin-path.nika
 errors	NIKA-BUILTIN	recovered	conformance/errors/foreach-recover-null-alignment.nika
@@ -281,6 +282,54 @@ verbs	NIKA-BUILTIN	check-reject	conformance/tests/stdlib/fetch-redirects/007-unk
 verbs	NIKA-BUILTIN	check-reject	conformance/tests/stdlib/fetch-redirects/008-max-beside-follow-false-refused
 verbs	NIKA-BUILTIN	check-reject	conformance/tests/stdlib/fetch-redirects/009-traverse-excludes-redirects-refused
 verbs	NIKA-BUILTIN	check-reject	conformance/tests/stdlib/fetch-redirects/010-max-beside-follow-false-templated-refused
+verbs	(positive)	positive-check	conformance/tests/core/infer-classify/001-options-with-none-and-floor-valid
+verbs	(positive)	positive-check	conformance/tests/core/infer-classify/002-decision-model-valid
+verbs	(positive)	positive-check	conformance/tests/core/infer-classify/003-options-from-an-input-valid
+verbs	(positive)	positive-check	conformance/tests/core/infer-classify/004-templated-criterion-valid
+verbs	(positive)	positive-check	conformance/tests/core/infer-classify/005-thirty-two-options-and-floor-one-valid
+verbs	(positive)	positive-check	conformance/tests/core/infer-classify/006-confidence-read-by-jq-valid
+verbs	NIKA-PARSE	check-reject	conformance/tests/core/infer-classify/007-one-option-without-none-refused
+verbs	NIKA-PARSE	check-reject	conformance/tests/core/infer-classify/008-thirty-three-options-refused
+verbs	NIKA-PARSE	check-reject	conformance/tests/core/infer-classify/009-key-off-pattern-refused
+verbs	NIKA-PARSE	check-reject	conformance/tests/core/infer-classify/010-key-none-reserved-refused
+verbs	NIKA-PARSE	check-reject	conformance/tests/core/infer-classify/011-empty-criterion-refused
+verbs	NIKA-PARSE	check-reject	conformance/tests/core/infer-classify/012-none-not-boolean-refused
+verbs	NIKA-PARSE	check-reject	conformance/tests/core/infer-classify/013-min-confidence-zero-refused
+verbs	NIKA-PARSE	check-reject	conformance/tests/core/infer-classify/014-min-confidence-over-one-refused
+verbs	NIKA-PARSE	check-reject	conformance/tests/core/infer-classify/015-unknown-key-refused
+verbs	NIKA-PARSE	check-reject	conformance/tests/core/infer-classify/016-present-null-refused
+verbs	NIKA-PARSE	check-reject	conformance/tests/core/infer-classify/017-beside-schema-refused
+verbs	NIKA-TYPE-003	check-reject	conformance/tests/core/infer-classify/018-beside-returns-refused
+verbs	NIKA-INFER-008	check-reject	conformance/tests/core/infer-classify/019-decision-model-without-classify-refused
+verbs	NIKA-INFER-008	check-reject	conformance/tests/core/infer-classify/020-decision-model-inherited-refused
+verbs	NIKA-INFER-008	check-reject	conformance/tests/core/infer-classify/021-decision-model-with-temperature-refused
+verbs	NIKA-INFER-008	check-reject	conformance/tests/core/infer-classify/022-options-const-one-entry-refused
+verbs	NIKA-PARSE	check-reject	conformance/tests/core/infer-classify/023-min-confidence-templated-refused
+verbs	NIKA-VAR-003	check-reject	conformance/tests/core/infer-classify/024-binding-unknown-member-refused
+verbs	(positive)	positive-check	conformance/tests/core/infer-classify/025-single-option-with-none-valid
+verbs	(positive)	positive-check	conformance/tests/core/infer-classify/026-templated-model-valid
+verbs	NIKA-INFER-008	check-reject	conformance/tests/core/infer-classify/027-decision-model-on-agent-refused
+verbs	NIKA-INFER-008	check-reject	conformance/tests/core/infer-classify/028-decision-model-with-thinking-refused
+verbs	NIKA-INFER-008	check-reject	conformance/tests/core/infer-classify/029-decision-model-with-vision-refused
+verbs	NIKA-VAR-003	check-reject	conformance/tests/core/infer-classify/030-binding-unoffered-probability-refused
+verbs	NIKA-PARSE	check-reject	conformance/tests/core/infer-classify/031-options-two-expressions-refused
+verbs	(positive)	positive-check	conformance/tests/stdlib/providers/008-valid-decision-typesafe
+verbs	NIKA-INFER-008	check-reject	conformance/tests/stdlib/providers/009-typesafe-unlisted-version-refused
+verbs	NIKA-INFER-008	check-reject	conformance/tests/stdlib/providers/010-typesafe-without-classify-refused
+verbs	NIKA-INFER-007	run-fail	DECLARED-UNQUALIFIED (engine-runtime; 02 §Classification: a validated answer whose confidence is below classify.min_confidence, or null under it, fails the task, not transient, the answer at error.details.classification beside error.details.min_confidence and never the task output; mock/echo under a floor is the offline case; no runtime fixture yet)
+verbs	NIKA-INFER-008	run-fail	DECLARED-UNQUALIFIED (engine-runtime; 02 §Classification: options that render at run to a value breaking the options law, and a model rendered at run that is a decision model on an infer: without classify:, on an agent: or beside temperature:, thinking: or vision:, each refused before any provider call; no runtime fixture yet)
+verbs	NIKA-INFER-002	run-fail	DECLARED-UNQUALIFIED (engine-runtime; 02 §Classification: an answer whose choice is not an offered key, whose probabilities do not map exactly the offered keys to numbers in [0, 1], or whose confidence is neither such a number nor null, never coerced and never the task output; no runtime fixture yet)
+verbs	(infer-classification-evidence)	journal-evidence	DECLARED-UNQUALIFIED (engine-runtime; 17 §Classification records: one infer_classified frame per validated answer and attempt, written before the floor is judged, the offered keys, the criteria digest, the three fields, reported_by and the floor with its verdict, none for an answer refused NIKA-INFER-002 or NIKA-INFER-008; no reader assertion or fixture yet)
+verbs	(infer-classification-cost)	spend-reading	DECLARED-UNQUALIFIED (engine-runtime; 02 §Classification: a classification priced from its model's sourced rate: by its tokens; on a model whose output is free, a ceiling of the request limit in force (the catalog's, or the larger one an engine option sets) times the input rate, never max_tokens times a rate; at a price per call where the catalog sources one; unpriced without a rate, never derived from another model's rate, and a price per call needing no token report; no runtime fixture yet)
+verbs	(positive)	positive-check	conformance/tests/stdlib/fetch-headers/001-headers-valid
+verbs	(positive)	positive-check	conformance/tests/stdlib/fetch-headers/002-headers-false-valid
+verbs	(positive)	positive-check	conformance/tests/stdlib/fetch-headers/003-headers-templated-valid
+verbs	(positive)	positive-check	conformance/tests/stdlib/fetch-headers/004-headers-beside-redirects-valid
+verbs	NIKA-BUILTIN	check-reject	conformance/tests/stdlib/fetch-headers/005-headers-string-refused
+verbs	NIKA-BUILTIN	check-reject	conformance/tests/stdlib/fetch-headers/006-headers-integer-refused
+verbs	NIKA-BUILTIN	check-reject	conformance/tests/stdlib/fetch-headers/007-headers-null-refused
+verbs	NIKA-BUILTIN	check-reject	conformance/tests/stdlib/fetch-headers/008-headers-without-accept-refused
+verbs	NIKA-BUILTIN	check-reject	conformance/tests/stdlib/fetch-headers/009-headers-not-boolean-beside-templated-accept-refused
 verbs	NIKA-BUILTIN	check-reject	conformance/tests/deep/030-decide-without-evidence
 verbs	NIKA-BUILTIN	check-reject	conformance/tests/deep/031-decide-without-bundle
 verbs	NIKA-BUILTIN	check-reject	conformance/tests/deep/032-decide-without-args

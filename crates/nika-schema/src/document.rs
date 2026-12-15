@@ -665,6 +665,7 @@ fn keyset(workflow: &RawWorkflow, path: &Path) -> Option<&'static str> {
         ["tasks", _, "for_each", _] => "for_each",
         ["tasks", _, "lift", _, _] => "lift",
         ["tasks", id, "infer", "thinking", _] if verb(id) == Some("infer") => "thinking",
+        ["tasks", id, "infer", "classify", _] if verb(id) == Some("infer") => "classify",
         ["tasks", id, "infer", "vision", _, _] if verb(id) == Some("infer") => "vision",
         ["tasks", id, "agent", "vision", _, _] if verb(id) == Some("agent") => "vision",
         _ => return None,

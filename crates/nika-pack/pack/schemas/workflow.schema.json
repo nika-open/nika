@@ -628,6 +628,12 @@
         "prompt"
       ],
       "additionalProperties": false,
+      "not": {
+        "required": [
+          "classify",
+          "schema"
+        ]
+      },
       "properties": {
         "prompt": {
           "$ref": "#/$defs/promptText"
@@ -654,6 +660,67 @@
         "schema": {
           "description": "JSON Schema · the structured-output contract the model's reply must satisfy, inline or the schema of a project file. The out-of-core hatch; the typed door is task-level `returns:` (both on one task is NIKA-TYPE-003).",
           "$ref": "#/$defs/schemaContract"
+        },
+        "classify": {
+          "description": "A bounded classification · the answer is `{ choice, probabilities, confidence }` over the offered options, a fact that carries its uncertainty: `choice` one offered key, `probabilities` and `confidence` the numbers the model reported, or null when it reports none (the engine never makes one up). Any model answers it: a decision model through its choice interface, a generative one through a closed JSON Schema over the keys. Exclusive with `schema:`; beside `returns:` it is NIKA-TYPE-003 (spec/02-verbs.md §Classification).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "options"
+          ],
+          "properties": {
+            "options": {
+              "description": "The options · 1 to 32 entries when `none` is offered (the default), 2 to 32 under `none: false`, each key an option (the task-id pattern, never `none`, the key the engine reserves), each value its criterion: what the input must be for the option to fit, a non-empty string that may interpolate `${{ }}` · or one whole `${{ }}` expression rendering to such a mapping, judged again at run before any provider call (NIKA-INFER-008).",
+              "oneOf": [
+                {
+                  "type": "object",
+                  "minProperties": 1,
+                  "maxProperties": 32,
+                  "propertyNames": {
+                    "pattern": "^[a-z][a-z0-9_]*$",
+                    "not": {
+                      "const": "none"
+                    }
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                {
+                  "type": "string",
+                  "pattern": "^\\$\\{\\{(?:[^}]|\\}[^}])*\\}\\}(?![\\s\\S])"
+                }
+              ]
+            },
+            "none": {
+              "type": "boolean",
+              "description": "Whether the option `none`, « none of the options fits », is offered after the task's own · default true · a literal."
+            },
+            "min_confidence": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1,
+              "description": "The least confidence the task accepts · a literal number, 0 < x <= 1 · an answer below it, or one with no confidence, fails the task NIKA-INFER-007 so `on_error:` or a `failure` edge takes over."
+            }
+          },
+          "if": {
+            "required": [
+              "none"
+            ],
+            "properties": {
+              "none": {
+                "const": false
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "options": {
+                "minProperties": 2
+              }
+            }
+          }
         },
         "thinking": {
           "description": "Extended thinking · `{ enabled, budget_tokens }` — reasoning the model may spend before it answers (spec/02-verbs.md §infer).",

@@ -17,6 +17,7 @@ mod web_link;
 use bytes::Bytes;
 use nika_cap::JqClock;
 use nika_extract::{ExtractMode, ExtractOptions};
+use nika_kernel::io::clock::ClockDyn;
 use nika_kernel::io::fs::{FsMetaDyn, FsReadDyn};
 use nika_kernel::io::http::{
     HttpError, HttpGetDyn, HttpMethod, HttpPostDyn, HttpRequest, RequestSecrets,
@@ -240,7 +241,11 @@ fn effect_safe_retry(method: &str, request: &HttpRequest) -> bool {
 
 /// [`fetch_with_echo`] without the echo warning: the tests' entry.
 #[cfg(test)]
-pub(crate) async fn fetch_with_clock<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn>(
+pub(crate) async fn fetch_with_clock<
+    H: HttpGetDyn + HttpPostDyn,
+    F: FsReadDyn + FsMetaDyn,
+    K: ClockDyn + Sync,
+>(
     http: &H,
     fs: &F,
     boundary: &FsBoundary,
@@ -250,6 +255,7 @@ pub(crate) async fn fetch_with_clock<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn +
         Option<std::time::Duration>,
         &RequestSecrets,
         Option<&nika_kernel::http::CallConnection>,
+        &K,
     ),
 ) -> BuiltinOutcome {
     fetch_with_echo(http, fs, boundary, args, jq_clock, call)
@@ -285,7 +291,14 @@ pub(crate) async fn fetch_with_clock<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn +
 /// The echo scan's warning rides beside the outcome (ADR-157): a connection fetch's response and
 /// extracted value are scanned for its credential before release ([`crate::net_echo`]); the
 /// warning names the connection, the count and the forms.
-pub(crate) async fn fetch_with_echo<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn>(
+///
+/// `call` carries the task's deadline and the clock the run times the task's budget on: whether
+/// the task's own `timeout:` ran out while the request was out is read on that clock (#2361).
+pub(crate) async fn fetch_with_echo<
+    H: HttpGetDyn + HttpPostDyn,
+    F: FsReadDyn + FsMetaDyn,
+    K: ClockDyn + Sync,
+>(
     http: &H,
     fs: &F,
     boundary: &FsBoundary,
@@ -295,9 +308,10 @@ pub(crate) async fn fetch_with_echo<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + 
         Option<std::time::Duration>,
         &RequestSecrets,
         Option<&nika_kernel::http::CallConnection>,
+        &K,
     ),
 ) -> (BuiltinOutcome, Option<String>) {
-    let (deadline, secrets, connection) = call;
+    let (deadline, secrets, connection, clock) = call;
     // A connection fetch calls the URL its path resolves to; the echo scan then reads the raw
     // response first (a status kept as data stays masked), and the extracted value last.
     let bound = match connection_url(args, connection) {
@@ -319,6 +333,7 @@ pub(crate) async fn fetch_with_echo<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + 
         secrets,
         connection,
         echo: echo.as_ref(),
+        clock,
     };
     match fetch_value(http, fs, boundary, args, jq_clock, call).await {
         Ok(value) => match &echo {
@@ -334,22 +349,24 @@ pub(crate) async fn fetch_with_echo<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + 
 }
 
 /// One fetch as [`fetch_with_echo`] prepared it: its URL (the connection's resolved one, or
-/// `url:`), the task's deadline, the run's secrets, the connection it is bound to, and its scan.
-struct FetchCall<'a> {
+/// `url:`), the task's deadline, the run's secrets, the connection it is bound to, its scan, and
+/// the clock the run times the task's budget on.
+struct FetchCall<'a, K> {
     url: &'a str,
     deadline: Option<std::time::Duration>,
     secrets: &'a RequestSecrets,
     connection: Option<&'a nika_kernel::http::CallConnection>,
     echo: Option<&'a crate::net_echo::Echo>,
+    clock: &'a K,
 }
 
-async fn fetch_value<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn>(
+async fn fetch_value<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn, K: ClockDyn + Sync>(
     http: &H,
     fs: &F,
     boundary: &FsBoundary,
     args: &Args,
     jq_clock: JqClock,
-    call: FetchCall<'_>,
+    call: FetchCall<'_, K>,
 ) -> BuiltinOutcome {
     const C: &str = "NIKA-BUILTIN-FETCH-001";
     let FetchCall {
@@ -358,6 +375,7 @@ async fn fetch_value<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn>(
         secrets,
         connection,
         echo,
+        clock,
     } = call;
     // The bounded-crawl family owns its arg surface and output shape.
     if args.contains_key("traverse") {
@@ -383,9 +401,9 @@ async fn fetch_value<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn>(
     }
     response_policy.steer(&mut request);
     let retry_safe = effect_safe_retry(&method, &request);
-    // The task's own clock started before this point: a request still out when the task's
-    // `timeout:` has run is the task timing out, whichever timer fires first.
-    let started = std::time::Instant::now();
+    // Read on the injected clock the runtime times the task's budget on, which started before
+    // this point: a request still out when the task's `timeout:` has run is the task timing out.
+    let started = clock.now();
     // MUTATION (equivalent under the mock): GET/HEAD route to .get(), all
     // else to .post() — but a test double serves both identically and the
     // recorded request carries its own method, so deleting this arm is
@@ -396,7 +414,8 @@ async fn fetch_value<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn>(
         _ => http.post(request).await,
     }
     .map_err(|e| {
-        let failure = request_failure(C, &e, url, (retry_safe, deadline, started));
+        let elapsed = clock.now().saturating_duration_since(started);
+        let failure = request_failure(C, &e, url, (retry_safe, deadline, elapsed));
         response_policy.stopped(failure, &e)
     })?;
     let response = response_policy.released(response, echo);
@@ -640,7 +659,12 @@ pub(crate) async fn fetch<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn>
         boundary,
         args,
         JqClock::at(nika_types::timestamp::Timestamp::EPOCH),
-        (None, &RequestSecrets::default(), None),
+        (
+            None,
+            &RequestSecrets::default(),
+            None,
+            &nika_kernel_mock::MockClock::new(),
+        ),
     )
     .await
 }
@@ -839,13 +863,13 @@ fn charset_label(content_type: &str) -> Option<&str> {
 }
 
 /// The failure a fetch request that did not come back becomes (split out of `fetch_with_clock`
-/// at the 100-line ratchet): `deadline` is the task's `timeout:`, `started` when the request
-/// left.
+/// at the 100-line ratchet): `deadline` is the task's `timeout:`, `elapsed` how long the request
+/// was out, on the run's clock.
 fn request_failure(
     code: &'static str,
     e: &HttpError,
     url: &str,
-    (retry_safe, deadline, started): (bool, Option<std::time::Duration>, std::time::Instant),
+    (retry_safe, deadline, elapsed): (bool, Option<std::time::Duration>, std::time::Duration),
 ) -> BuiltinFailure {
     // A security-boundary error (permits.net.http → SEC-004 · SSRF floor
     // → SEC-005) takes its spec-plane code, and says no `failure`.
@@ -855,7 +879,7 @@ fn request_failure(
     // The request ran out the task's own `timeout:`: the task times out (`NIKA-TIMEOUT-001`,
     // never retryable, no `failure`), whichever of the two timers fired first (#2361).
     if let (HttpError::Timeout { .. }, Some(deadline)) = (e, deadline)
-        && started.elapsed() >= deadline
+        && elapsed >= deadline
     {
         return BuiltinFailure::new(
             nika_dataflow::record::TIMEOUT_CODE,

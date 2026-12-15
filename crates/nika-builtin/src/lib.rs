@@ -702,7 +702,7 @@ where
     }
 
     /// The `nika:fetch` plumbing (kept out of `route`'s match for the fn-length budget — pure
-    /// delegation): the task's deadline bounds the request.
+    /// delegation): the task's deadline bounds the request, read on the dispatcher's clock.
     async fn route_fetch(
         &self,
         args: &Args,
@@ -720,7 +720,7 @@ where
             &self.fs_boundary,
             args,
             jq_clock,
-            (deadline, secrets, connection),
+            (deadline, secrets, connection, self.clock.as_ref()),
         )
         .await;
         // The echo scan's warning rides the seam's own lane, as a glob's does.

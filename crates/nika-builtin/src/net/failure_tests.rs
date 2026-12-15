@@ -9,8 +9,9 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use nika_kernel::io::clock::ClockDyn;
 use nika_kernel::runtime::tool_executor::RequestFailure;
-use nika_kernel_mock::{MockFs, MockHttp};
+use nika_kernel_mock::{MockClock, MockFs, MockHttp};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
@@ -30,11 +31,21 @@ fn loopback(configure: impl FnOnce(&mut nika_http::HttpConfig)) -> nika_http::Re
     nika_http::ReqwestHttp::with_config(config).expect("client builds")
 }
 
-/// One fetch, with the task's `timeout:` when given.
+/// One fetch, with the task's `timeout:` when given, on a clock that does not move.
 async fn fetch_over<H: HttpGetDyn + HttpPostDyn>(
     http: &H,
     value: &Value,
     deadline: Option<Duration>,
+) -> BuiltinOutcome {
+    fetch_timed(http, value, deadline, &MockClock::new()).await
+}
+
+/// One fetch, with the task's `timeout:` when given, read on `clock`.
+async fn fetch_timed<H: HttpGetDyn + HttpPostDyn, K: ClockDyn + Sync>(
+    http: &H,
+    value: &Value,
+    deadline: Option<Duration>,
+    clock: &K,
 ) -> BuiltinOutcome {
     super::fetch_with_clock(
         http,
@@ -42,9 +53,38 @@ async fn fetch_over<H: HttpGetDyn + HttpPostDyn>(
         &FsBoundary::unbounded(),
         &args(value),
         JqClock::at(nika_types::timestamp::Timestamp::EPOCH),
-        (deadline, &RequestSecrets::default(), None),
+        (deadline, &RequestSecrets::default(), None, clock),
     )
     .await
+}
+
+/// A clock the test drives: each reading moves it `step` forward, so a request reads as having
+/// taken exactly one step, whatever the wall clock did meanwhile.
+struct Ticking {
+    clock: MockClock,
+    step: Duration,
+}
+
+impl Ticking {
+    fn by(step: Duration) -> Self {
+        Self {
+            clock: MockClock::new(),
+            step,
+        }
+    }
+}
+
+impl ClockDyn for Ticking {
+    fn now(&self) -> std::time::Instant {
+        self.clock.advance(self.step);
+        self.clock.now()
+    }
+
+    fn system_now(&self) -> std::time::SystemTime {
+        self.clock.system_now()
+    }
+
+    async fn sleep(&self, _duration: Duration) {}
 }
 
 /// A server that answers each connection in turn with the next of `replies`, after `delay`.
@@ -127,21 +167,36 @@ async fn the_transports_own_bound_is_timeout() {
     );
 }
 
-/// The task's own `timeout:` running out while the request is out is the task timing out:
-/// `NIKA-TIMEOUT-001`, never retryable, with no `failure` and no details.
+/// Whether the task's own `timeout:` ran out is read on the injected clock, the one the runtime
+/// times the task's budget on, never on the wall clock: the same transport timeout settles the
+/// task `NIKA-TIMEOUT-001` (never retryable, no `failure`, no details) when that clock says the
+/// request outlasted the task's 200 ms, and stays FETCH-001 `timeout` (a shorter bound of the
+/// transport, retryable for a GET) when it says it did not.
 #[tokio::test]
-async fn the_tasks_own_timeout_is_the_task_timing_out() {
-    let slow = serve(Duration::from_secs(5), vec![reply("200 OK", "late")]).await;
-    let failure = fetch_over(
-        &loopback(|_| {}),
-        &json!({"url": format!("http://{slow}/"), "mode": "raw"}),
-        Some(Duration::from_millis(200)),
-    )
-    .await
-    .expect_err("the task's clock runs out");
+async fn the_injected_clock_decides_whether_the_task_timed_out() {
+    let timed_out = || MockHttp::new().enqueue_err(HttpError::Timeout { duration_ms: 200 });
+    let call = json!({"url": "https://service.test/slow", "mode": "raw"});
+    let deadline = Some(Duration::from_millis(200));
+    let past = Ticking::by(Duration::from_millis(250));
+    let failure = fetch_timed(&timed_out(), &call, deadline, &past)
+        .await
+        .expect_err("the task's clock ran out");
     assert_eq!(said(&failure), ("NIKA-TIMEOUT-001", None, false));
     assert_eq!(failure.details, None);
     assert!(failure.message.contains("200 ms"), "{}", failure.message);
+    let within = Ticking::by(Duration::from_millis(50));
+    let failure = fetch_timed(&timed_out(), &call, deadline, &within)
+        .await
+        .expect_err("the transport's own bound fired");
+    assert_eq!(said(&failure), (FETCH, Some(RequestFailure::Timeout), true));
+    let exactly = Ticking::by(Duration::from_millis(200));
+    let failure = fetch_timed(&timed_out(), &call, deadline, &exactly)
+        .await
+        .expect_err("the task's clock reached its timeout");
+    assert_eq!(
+        failure.code, "NIKA-TIMEOUT-001",
+        "the budget's own boundary"
+    );
 }
 
 /// A reserved name (`.invalid`) is never looked up: `dns`, over the enforcing transport the

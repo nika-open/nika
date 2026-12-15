@@ -2,7 +2,7 @@
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
 use super::*;
-use nika_kernel_mock::{MockFs, MockHttp};
+use nika_kernel_mock::{MockClock, MockFs, MockHttp};
 use serde_json::{Value, json};
 
 async fn observe(http: &MockHttp, extra: Value) -> BuiltinOutcome {
@@ -401,7 +401,12 @@ async fn echo_refusing_call(http: &MockHttp, extra: Value) -> BuiltinOutcome {
         &FsBoundary::default(),
         &args,
         JqClock::at(nika_types::timestamp::Timestamp::EPOCH),
-        (None, &RequestSecrets::default(), Some(&connection)),
+        (
+            None,
+            &RequestSecrets::default(),
+            Some(&connection),
+            &MockClock::new(),
+        ),
     )
     .await
     .0

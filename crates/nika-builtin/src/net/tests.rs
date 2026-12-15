@@ -2,7 +2,7 @@
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
 use super::*;
-use nika_kernel_mock::{MockFs, MockHttp};
+use nika_kernel_mock::{MockClock, MockFs, MockHttp};
 
 fn args(v: serde_json::Value) -> Args {
     match v {
@@ -593,7 +593,12 @@ async fn the_task_timeout_rides_the_fetch_request() {
             &FsBoundary::unbounded(),
             &request,
             clock,
-            (deadline, &RequestSecrets::default(), None),
+            (
+                deadline,
+                &RequestSecrets::default(),
+                None,
+                &MockClock::new(),
+            ),
         )
         .await
         .expect("ok");
@@ -625,7 +630,12 @@ async fn a_timed_out_fetch_names_the_task_timeout() {
             &FsBoundary::unbounded(),
             &request,
             clock,
-            (deadline, &RequestSecrets::default(), None),
+            (
+                deadline,
+                &RequestSecrets::default(),
+                None,
+                &MockClock::new(),
+            ),
         )
         .await
         .expect_err("timed out");
@@ -1324,7 +1334,7 @@ async fn connection_fetch(
         &FsBoundary::default(),
         &args(value),
         JqClock::at(nika_types::timestamp::Timestamp::EPOCH),
-        (None, &RequestSecrets::default(), bound),
+        (None, &RequestSecrets::default(), bound, &MockClock::new()),
     )
     .await
 }
@@ -1490,7 +1500,12 @@ async fn a_connection_response_that_echoes_its_credential_is_masked_or_refused()
                 &FsBoundary::default(),
                 &args(serde_json::json!({ "connection": "api", "path": "/me", "mode": "raw" })),
                 JqClock::at(nika_types::timestamp::Timestamp::EPOCH),
-                (None, &RequestSecrets::default(), Some(&connection)),
+                (
+                    None,
+                    &RequestSecrets::default(),
+                    Some(&connection),
+                    &MockClock::new(),
+                ),
             )
             .await
         }

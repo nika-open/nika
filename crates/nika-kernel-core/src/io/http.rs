@@ -690,14 +690,27 @@ pub const SENSITIVE_HEADERS: [&str; 20] = [
 ];
 
 /// The words that make a header name credential-shaped wherever they sit in it.
-const CREDENTIAL_WORDS: [&str; 7] = [
-    "token", "secret", "session", "api-key", "api_key", "apikey", "cookie",
+const CREDENTIAL_WORDS: [&str; 13] = [
+    "token",
+    "secret",
+    "session",
+    "api-key",
+    "api_key",
+    "apikey",
+    "cookie",
+    "jwt",
+    "password",
+    "credential",
+    "access-key",
+    "access_key",
+    "accesskey",
 ];
 
 /// True when `name` carries a credential (case-insensitive): a
 /// [`SENSITIVE_HEADERS`] entry, or a credential-shaped name, one that
 /// contains `token`, `secret`, `session`, `api-key` (`api_key`, `apikey`),
-/// `cookie`, or `auth` outside the `content-*` family. The shape catches a
+/// `cookie`, `jwt`, `password`, `credential`, `access-key` (`access_key`,
+/// `accesskey`), or `auth` outside the `content-*` family. The shape catches a
 /// vendor's header the list has never heard of (`x-amz-security-token`,
 /// `x-session-id`) at the price of hiding a harmless one; the list stays
 /// the gate's source of truth for what this engine sends.
@@ -1041,6 +1054,12 @@ mod tests {
             "x-apikey",
             "x-cookie-jar",
             "x-oauth-scopes",
+            "x-jwt-assertion",
+            "x-user-password",
+            "x-goog-credential",
+            "x-access-key",
+            "x_access_key",
+            "x-accesskey-id",
         ];
         let kept = [
             "content-type",

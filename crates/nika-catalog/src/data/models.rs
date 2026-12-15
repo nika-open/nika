@@ -179,11 +179,20 @@ fn pricing_provider_matches(row_provider: &str, query: &str) -> bool {
 /// the provider's own endpoint. A dispatch whose usage is incomplete, or whose
 /// prompt exceeds its tariff's admitted context, stays unpriced there while
 /// the floor still reads this row.
+///
+/// A catalog nickname prices as the wire model it names (`deepseek/flash` as
+/// `deepseek/deepseek-flash`), the model a dispatch sends: the alias and the
+/// full id price alike (#2366).
 #[cfg(feature = "pricing")]
 #[must_use]
 pub fn find_pricing_for(model: &str) -> Option<&'static ModelPricing> {
     match model.split_once('/') {
-        Some((provider, name)) => find_pricing_scoped(provider, name),
+        Some((provider, name)) => {
+            let wire = crate::data::find_provider(provider)
+                .and_then(|row| row.models.iter().find(|m| m.id == name))
+                .map_or(name, |m| m.model);
+            find_pricing_scoped(provider, wire)
+        }
         None => find_pricing(model),
     }
 }
@@ -589,6 +598,17 @@ mod tests {
         // SAME row — one resolution, two spellings.
         let scoped = find_pricing_scoped("openai", "gpt-4o-mini").expect("scoped hit");
         assert!(std::ptr::eq(p, scoped));
+    }
+
+    /// #2366 · a catalog nickname prices as the wire model it names: `deepseek/flash` and
+    /// `deepseek/deepseek-flash` resolve to the same row, so check, the budget floor and the
+    /// run's refusal read one price.
+    #[test]
+    fn a_nickname_prices_as_the_wire_model_it_names() {
+        let full = find_pricing_for("deepseek/deepseek-flash").expect("the full id is priced");
+        let alias = find_pricing_for("deepseek/flash").expect("the nickname is priced");
+        assert!(std::ptr::eq(full, alias), "{alias:?} vs {full:?}");
+        assert!(find_pricing_for("deepseek/no-such-nickname").is_none());
     }
 
     #[test]

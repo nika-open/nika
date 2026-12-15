@@ -141,8 +141,15 @@ pub fn verdict_layers_for(
         };
         let tail =
             chosen_over_with_rejections(lane.candidates, &lane.plan.outranked, &lane.plan.rejected);
+        // A catalog nickname is priced, admitted and sent as the wire model it names: the line
+        // says which (#2366). A seat's model names are its own, never the catalog's.
+        let runs_as = (lane.plan.chosen != nika_types::access::AccessClass::Harness)
+            .then(|| nickname_of(model))
+            .flatten()
+            .map(|wire| format!(" · runs as `{wire}`"))
+            .unwrap_or_default();
         lines.push(format!(
-            "{model} → {} ({} · {} · {}) · {note}{tail}",
+            "{model} → {} ({} · {} · {}){runs_as} · {note}{tail}",
             lane.plan.access,
             lane.plan.chosen.as_str(),
             lane.plan.billing.as_str(),
@@ -369,6 +376,15 @@ pub fn pricing_section(
         },
         "models": models,
     })
+}
+
+/// The full id a catalog nickname resolves to (`deepseek/flash` → `deepseek/deepseek-flash`),
+/// `None` for a name that is its own wire id.
+fn nickname_of(model: &str) -> Option<String> {
+    let (provider, name) = model.split_once('/')?;
+    nika_catalog::nickname_wire(provider, name)
+        .filter(|wire| *wire != name)
+        .map(|wire| format!("{provider}/{wire}"))
 }
 
 /// The words a pin refusal carries (every variant is a message · the
@@ -694,6 +710,63 @@ mod tests {
             assert_eq!(layers.run_ready(), Some(false));
             assert!(!layers.blockers.is_empty());
         }
+    }
+
+    /// #2366 · an API lane on a catalog nickname says the full id it runs as; a full id and a
+    /// seat's own model name say nothing more.
+    #[test]
+    fn a_nickname_lane_says_what_it_runs_as() {
+        use nika_providers::{LaneVerdict, ResolvedLane};
+        use nika_types::access::{AccessClass, AccessPlan};
+        let lane = |model: &str, provider: &str, access: &str, chosen: AccessClass| {
+            let plan = AccessPlan::new(
+                model,
+                provider,
+                access,
+                chosen,
+                chosen.default_billing(),
+                false,
+                Vec::new(),
+            );
+            (
+                model.to_owned(),
+                LaneVerdict::Admitted(ResolvedLane::new(plan, 1)),
+            )
+        };
+        let lanes = [
+            lane("deepseek/flash", "deepseek", "deepseek", AccessClass::Api),
+            lane(
+                "deepseek/deepseek-flash",
+                "deepseek",
+                "deepseek",
+                AccessClass::Api,
+            ),
+            lane(
+                "opencode/big-pickle",
+                "opencode",
+                "opencode",
+                AccessClass::Harness,
+            ),
+        ]
+        .into_iter()
+        .collect();
+        let plan = ExecutionAccessPlan::new(lanes, None, Some("opencode".to_owned()), None);
+        let layers = verdict_layers_for(&plan, true, &[], None);
+        let shown = |model: &str| {
+            layers
+                .access_lines
+                .iter()
+                .find(|text| text.starts_with(&format!("{model} →")))
+                .cloned()
+                .unwrap_or_else(|| panic!("a line for {model}: {:?}", layers.access_lines))
+        };
+        assert!(
+            shown("deepseek/flash").contains(" · runs as `deepseek/deepseek-flash` · "),
+            "{}",
+            shown("deepseek/flash")
+        );
+        assert!(!shown("deepseek/deepseek-flash").contains("runs as"));
+        assert!(!shown("opencode/big-pickle").contains("runs as"));
     }
 
     /// W3-F1 · a refused pin (a seat this machine lacks) is a blocker

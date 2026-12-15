@@ -1622,7 +1622,7 @@ pub fn nika_kernel_core::io::http::RequestSecrets::as_any(&self) -> &(dyn core::
 pub const nika_kernel_core::io::http::MAX_HOP_HEADERS: usize
 pub const nika_kernel_core::io::http::MAX_HOP_HEADER_BYTES: usize
 pub const nika_kernel_core::io::http::MAX_REDIRECTS_CEILING: u8
-pub const nika_kernel_core::io::http::SENSITIVE_HEADERS: [&str; 12]
+pub const nika_kernel_core::io::http::SENSITIVE_HEADERS: [&str; 20]
 pub trait nika_kernel_core::io::http::HttpClient: nika_kernel_core::io::http::HttpGet + nika_kernel_core::io::http::HttpPost
 impl<T: nika_kernel_core::io::http::HttpGet + nika_kernel_core::io::http::HttpPost> nika_kernel_core::io::http::HttpClient for T
 pub trait nika_kernel_core::io::http::HttpGet: core::marker::Send + core::marker::Sync

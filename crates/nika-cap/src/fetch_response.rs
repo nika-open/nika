@@ -162,14 +162,33 @@ mod tests {
             fetch_response_statuses(&json!({"accept": [301, 200], "headers": true})),
             Ok(vec![301, 200])
         );
-        for value in [
-            json!({"accept": [200], "headers": "yes"}),
-            json!({"accept": [200], "headers": 1}),
-            json!({"headers": true}),
-        ] {
-            assert!(fetch_response_headers(&value).is_err(), "{value}");
-            assert!(check(&value).is_err(), "{value}");
+        let not_a_boolean = "`response.headers:` must be `true` or `false`";
+        let refusals = [
+            (json!({"accept": [200], "headers": "yes"}), not_a_boolean),
+            (json!({"accept": [200], "headers": 1}), not_a_boolean),
+            (json!({"accept": [200], "headers": null}), not_a_boolean),
+            (
+                json!({"headers": true}),
+                "`response.accept:` is required — list the exact accepted final HTTP statuses",
+            ),
+            (
+                json!({"accept": [200], "headers": true, "cookies": true}),
+                "`response.cookies:` is not a response field — the shape is closed",
+            ),
+        ];
+        for (value, said) in refusals {
+            assert_eq!(
+                fetch_response_headers(&value),
+                Err(said.to_owned()),
+                "{value}"
+            );
+            assert_eq!(check(&value), Err(said.to_owned()), "{value}");
         }
+        // A templated `accept` does not hide a literal `headers` that is not a boolean.
+        assert_eq!(
+            check(&json!({"accept": "${{ inputs.codes }}", "headers": "yes"})),
+            Err(not_a_boolean.to_owned())
+        );
         assert_eq!(
             check(&json!({"accept": [200], "headers": "${{ inputs.h }}"})),
             Ok(())

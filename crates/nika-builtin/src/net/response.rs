@@ -44,9 +44,9 @@ impl Policy {
         })
     }
 
-    /// The response as the extraction reads it: the hops the output does not show dropped
-    /// first, so a credential a server echoed into a `Location` the workflow never reads is
-    /// neither counted nor refused, then a connection's echo scan.
+    /// The response as the extraction reads it: the hops and hop headers the output does not
+    /// show dropped first, so a credential a server echoed into a `Location` or a header the
+    /// workflow never reads is neither counted nor refused, then a connection's echo scan.
     pub(super) fn released(
         &self,
         mut response: HttpResponse,
@@ -57,6 +57,10 @@ impl Policy {
             let last = self.headers.then(|| response.hops.pop()).flatten();
             response.hops.clear();
             response.hops.extend(last);
+        }
+        if !self.headers {
+            // Without `headers: true` a hop's headers change nothing (#2331).
+            unheard(&mut response.hops);
         }
         crate::net_echo::Echo::mask_maybe(echo, response)
     }
@@ -70,19 +74,26 @@ impl Policy {
     }
 
     /// A chain the transport stopped (a loop, or past its limit) keeps its answers on the
-    /// failure, when the call asked for them with `redirects:`.
+    /// failure, when the call asked for them with `redirects:`. Their headers go: the hops of a
+    /// stopped chain keep the shape of the redirect evidence, which shows none, so a header can
+    /// neither reach the failure nor trip a connection's echo scan.
     pub(super) fn stopped(&self, failure: BuiltinFailure, error: &HttpError) -> BuiltinFailure {
         if self.redirects.is_none() {
             return failure;
         }
+        let kept = |hops: &[RedirectHop]| {
+            let mut hops = hops.to_vec();
+            unheard(&mut hops);
+            hops
+        };
         let stopped = match error {
             HttpError::RedirectLoop { first, hops } => StoppedRedirect::Loop {
                 first: *first,
-                hops: hops.clone(),
+                hops: kept(hops),
             },
             HttpError::TooManyRedirects { max, hops } => StoppedRedirect::Limit {
                 max: *max,
-                hops: hops.clone(),
+                hops: kept(hops),
             },
             _ => return failure,
         };
@@ -174,8 +185,17 @@ fn links_value(hop: &RedirectHop) -> Value {
     )
 }
 
+/// The hops' headers dropped, and their count of headers left out with them.
+fn unheard(hops: &mut [RedirectHop]) {
+    for hop in hops {
+        hop.headers.clear();
+        hop.headers_left_out = 0;
+    }
+}
+
 /// Every answer of the chain, the final one last. A transport that records none (a test double)
-/// gives the final answer alone, untimed: never a made-up time.
+/// gives the final answer alone, untimed and without headers: never a made-up time, and never
+/// headers in an order or a grouping the transport did not report.
 fn hops(response: &HttpResponse, requested: &str) -> Vec<RedirectHop> {
     if !response.hops.is_empty() {
         return response.hops.clone();
@@ -188,13 +208,7 @@ fn hops(response: &HttpResponse, requested: &str) -> Vec<RedirectHop> {
     vec![
         RedirectHop::new(url, response.status)
             .with_location(response.headers.get("location").cloned())
-            .with_content_type(response.headers.get("content-type").cloned())
-            .with_headers(
-                response
-                    .headers
-                    .iter()
-                    .map(|(name, value)| (name.clone(), value.clone())),
-            ),
+            .with_content_type(response.headers.get("content-type").cloned()),
     ]
 }
 

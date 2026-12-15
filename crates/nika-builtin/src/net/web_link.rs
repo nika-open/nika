@@ -5,13 +5,21 @@
 //! (a linkset, the next page, a canonical address), each with its target resolved against the
 //! answer's URL. The parse follows the algorithm of RFC 8288 Appendix B: a field holds
 //! comma-separated link values, a comma inside `<...>` or a quoted string does not end one, a
-//! parameter name is case-insensitive, the first occurrence of a parameter wins, and a value that
-//! does not parse is skipped without ending the field. Nothing here panics on any input.
+//! parameter name is case-insensitive, an unquoted parameter value runs to the next `;` or `,`
+//! (`type=application/linkset+json`, an unquoted `anchor=https://...`), the first occurrence of a
+//! parameter wins, and a value that does not parse is skipped without ending the field. A link
+//! keeps at most [`MAX_PARAMS`] parameters, so a 16 KiB field costs linear work. Nothing here
+//! panics on any input.
 
 use serde_json::{Map, Value, json};
 
 /// The most links one answer reports.
 pub(crate) const MAX_LINKS: usize = 64;
+
+/// The most parameters one link keeps (`rel` and `anchor` among them); the rest are read past,
+/// not kept. Each parameter is compared with the kept ones (the first occurrence wins), so the
+/// bound keeps that comparison constant per parameter.
+pub(crate) const MAX_PARAMS: usize = 32;
 
 /// One link: its target and its relation types, with the target attributes RFC 8288 names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,12 +100,14 @@ fn link_value(cursor: &mut Cursor<'_>, base: Option<&url::Url>) -> Option<WebLin
     cursor.eat('>')?;
     let mut params: Vec<(String, String)> = Vec::new();
     loop {
-        cursor.skip(|c| c == ' ' || c == '\t');
+        cursor.skip(is_ows);
         match cursor.peek() {
             None | Some(',') => break,
             Some(';') => {
                 cursor.bump();
-                if let Some((name, value)) = link_param(cursor)
+                let (name, value) = link_param(cursor)?;
+                if !name.is_empty()
+                    && params.len() < MAX_PARAMS
                     && !params.iter().any(|(known, _)| *known == name)
                 {
                     params.push((name, value));
@@ -133,20 +143,29 @@ fn link_value(cursor: &mut Cursor<'_>, base: Option<&url::Url>) -> Option<WebLin
     })
 }
 
-/// `token BWS [ "=" BWS ( token / quoted-string ) ]`, the name lowercase; a bare name reads `""`.
+/// One parameter after its `;`, as RFC 8288 Appendix B.3 reads it: the name runs to the first
+/// `=`, `;` or `,`, its trailing whitespace dropped, lowercase; a bare name reads `""`. A value
+/// is a quoted string, or else runs to the first `;` or `,`, its trailing whitespace dropped (an
+/// unquoted value is not limited to a token: `type=font/woff2`). An empty name is returned for
+/// the caller to ignore; `None` is an unterminated quoted string, which ends the field.
 fn link_param(cursor: &mut Cursor<'_>) -> Option<(String, String)> {
-    cursor.skip(|c| c == ' ' || c == '\t');
-    let name = cursor.take_while(is_token)?.to_ascii_lowercase();
-    cursor.skip(|c| c == ' ' || c == '\t');
+    cursor.skip(is_ows);
+    let name = cursor
+        .take_to(|c| matches!(c, '=' | ';' | ','))
+        .trim_end_matches(is_ows)
+        .to_ascii_lowercase();
     if cursor.peek() != Some('=') {
         return Some((name, String::new()));
     }
     cursor.bump();
-    cursor.skip(|c| c == ' ' || c == '\t');
+    cursor.skip(is_ows);
     let value = if cursor.peek() == Some('"') {
         cursor.quoted()?
     } else {
-        cursor.take_while(is_token)?.to_owned()
+        cursor
+            .take_to(|c| matches!(c, ';' | ','))
+            .trim_end_matches(is_ows)
+            .to_owned()
     };
     Some((name, value))
 }
@@ -185,9 +204,9 @@ fn resolve(reference: &str, base: Option<&url::Url>) -> String {
         .map_or_else(|| reference.to_owned(), |url| url.to_string())
 }
 
-/// RFC 9110 `tchar`.
-fn is_token(c: char) -> bool {
-    c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c)
+/// RFC 9110 `OWS`: a space or a horizontal tab.
+const fn is_ows(c: char) -> bool {
+    matches!(c, ' ' | '\t')
 }
 
 /// A position in a field value.
@@ -234,21 +253,18 @@ impl<'a> Cursor<'a> {
         Some(taken)
     }
 
-    /// The longest nonempty prefix whose characters all pass; `None` when the first does not.
-    fn take_while(&mut self, mut kept: impl FnMut(char) -> bool) -> Option<&'a str> {
-        let end = self
-            .rest
-            .find(|c: char| !kept(c))
-            .unwrap_or(self.rest.len());
-        if end == 0 {
-            return None;
-        }
-        let (taken, rest) = self.rest.split_at(end);
+    /// The text before the first character `end` matches (all of it when none does), which
+    /// stays; possibly empty.
+    fn take_to(&mut self, end: impl FnMut(char) -> bool) -> &'a str {
+        let at = self.rest.find(end).unwrap_or(self.rest.len());
+        let (taken, rest) = self.rest.split_at(at);
         self.rest = rest;
-        Some(taken)
+        taken
     }
 
-    /// A quoted string, its quotes dropped and its `\` escapes undone; `None` when unterminated.
+    /// A quoted string, its quotes dropped and its `\` escapes undone. `None` when it is not
+    /// terminated: it then runs to the end of the field (RFC 8288 Appendix B.4), which it
+    /// consumes, so nothing inside it is read as a further link.
     fn quoted(&mut self) -> Option<String> {
         self.eat('"')?;
         let mut value = String::new();
@@ -259,10 +275,14 @@ impl<'a> Cursor<'a> {
                     self.rest = &self.rest[at + 1..];
                     return Some(value);
                 }
-                '\\' => value.push(chars.next()?.1),
+                '\\' => match chars.next() {
+                    Some((_, escaped)) => value.push(escaped),
+                    None => break,
+                },
                 c => value.push(c),
             }
         }
+        self.rest = "";
         None
     }
 
@@ -367,6 +387,90 @@ mod tests {
             .map(|link| link.rel)
             .collect();
         assert_eq!(rels, [vec!["next".to_owned()], vec!["last".to_owned()]]);
+    }
+
+    /// An unquoted value runs to the next `;` or `,` (RFC 8288 Appendix B.3), not to the end of
+    /// a token: a media type with its `/` and `+`, and an absolute `anchor`, keep the link.
+    #[test]
+    fn an_unquoted_value_runs_to_the_next_separator() {
+        assert_eq!(
+            link("</01/09506000134352?linkType=all>; rel=linkset; type=application/linkset+json"),
+            [json!({
+                "href": "https://id.example/01/09506000134352?linkType=all",
+                "rel": ["linkset"],
+                "anchor": null,
+                "type": "application/linkset+json",
+                "hreflang": null,
+                "title": null,
+                "params": {},
+            })]
+        );
+        let links = link(
+            "</f.woff2>; rel=preload; as=font; type=font/woff2; crossorigin, \
+             </c>; rel=describedby; anchor=https://other.example/thing?id=1 , \
+             </d> ; rel = next ; type = text/html",
+        );
+        assert_eq!(links.len(), 3, "{links:?}");
+        assert_eq!(links[0]["type"], "font/woff2");
+        assert_eq!(links[0]["params"], json!({"as": "font", "crossorigin": ""}));
+        assert_eq!(links[1]["href"], "https://id.example/c");
+        assert_eq!(links[1]["anchor"], "https://other.example/thing?id=1");
+        assert_eq!(links[2]["rel"], json!(["next"]));
+        assert_eq!(
+            links[2]["type"], "text/html",
+            "whitespace around `=` and `;`"
+        );
+    }
+
+    /// A link keeps its first [`MAX_PARAMS`] parameters and reads past the rest, so a field of
+    /// thousands of parameters is read in one pass and the link still lands.
+    #[test]
+    fn parameters_are_bounded_per_link() {
+        let many = (0..40)
+            .map(|n| format!("; p{n}=v{n}"))
+            .collect::<Vec<_>>()
+            .concat();
+        let links = link(&format!("</a>; rel=next{many}, </b>; rel=prev"));
+        assert_eq!(links.len(), 2, "{links:?}");
+        assert_eq!(links[0]["rel"], json!(["next"]));
+        let kept = links[0]["params"].as_object().expect("params");
+        assert_eq!(kept.len(), MAX_PARAMS - 1, "rel is the first of the 32");
+        assert_eq!(kept["p0"], "v0");
+        assert_eq!(kept[&format!("p{}", MAX_PARAMS - 2)], "v30");
+        assert!(!kept.contains_key(&format!("p{}", MAX_PARAMS - 1)));
+        assert_eq!(
+            links[1]["rel"],
+            json!(["prev"]),
+            "the next link is still read"
+        );
+
+        // A 16 KiB field of distinct names: each is compared with at most 32 kept ones.
+        let distinct = (0..2_000)
+            .map(|n| format!(";q{n}=1"))
+            .collect::<Vec<_>>()
+            .concat();
+        assert!(distinct.len() > 14 * 1024, "{}", distinct.len());
+        let links = link(&format!("</big>; rel=item{distinct}"));
+        assert_eq!(links.len(), 1);
+        assert_eq!(
+            links[0]["params"].as_object().map(Map::len),
+            Some(MAX_PARAMS - 1)
+        );
+        let repeated = link(&format!("</big>; rel=item{}", ";p=1;p=2".repeat(1_000)));
+        assert_eq!(
+            repeated[0]["params"],
+            json!({"p": "1"}),
+            "a repeat keeps its first"
+        );
+    }
+
+    /// An unterminated quoted string runs to the end of the field: its link is malformed and
+    /// nothing inside it is read as another link; the links before it stay.
+    #[test]
+    fn an_unterminated_quoted_string_ends_the_field() {
+        let links = link(r#"</a>; rel=next, </b>; title="open, </c>; rel=prev"#);
+        let hrefs: Vec<&Value> = links.iter().map(|link| &link["href"]).collect();
+        assert_eq!(hrefs, [&json!("https://id.example/a")]);
     }
 
     /// One answer reports at most [`MAX_LINKS`] links.

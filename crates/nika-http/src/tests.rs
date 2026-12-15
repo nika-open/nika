@@ -500,8 +500,9 @@ mod e2e {
 
     /// Serve `responses` in order on a fresh loopback listener; each
     /// connection gets the REQUEST HEAD echoed nowhere — the canned
-    /// response verbatim. Returns the bound address.
-    async fn serve(responses: Vec<String>) -> std::net::SocketAddr {
+    /// response verbatim (bytes, so a head may carry a non-UTF-8 value).
+    /// Returns the bound address.
+    async fn serve<R: AsRef<[u8]> + Send + 'static>(responses: Vec<R>) -> std::net::SocketAddr {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind loopback");
@@ -513,7 +514,7 @@ mod e2e {
                 };
                 let mut buf = [0u8; 8192];
                 let _ = socket.read(&mut buf).await;
-                let _ = socket.write_all(response.as_bytes()).await;
+                let _ = socket.write_all(response.as_ref()).await;
                 let _ = socket.shutdown().await;
             }
         });
@@ -677,6 +678,47 @@ mod e2e {
         );
         assert_eq!(resp.hops[0].content_type.as_deref(), Some("text/html"));
         assert_eq!(resp.final_url, format!("http://{addr}/final?gtin=1"));
+    }
+
+    /// #2331 · every answer of a chain records its response headers as the
+    /// wire carried them: names lowercase, two `Link` and two `Set-Cookie`
+    /// kept apart (each name's values together, where it first appears, in
+    /// the order received), a credential redacted, and a value that is not
+    /// UTF-8 read lossily rather than dropped.
+    #[tokio::test]
+    async fn every_answer_records_its_headers_as_received() {
+        let mut redirect = b"HTTP/1.1 302 Found\r\nLocation: /final\r\n\
+            Link: </a>; rel=\"next\"\r\nSet-Cookie: sid=one\r\n\
+            Link: </b>; rel=linkset; type=application/linkset+json\r\n\
+            Set-Cookie: sid=two\r\nX-Latin: caf"
+            .to_vec();
+        redirect.push(0xE9);
+        redirect.extend_from_slice(b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        let landed = ok_response("page").into_bytes();
+        let addr = serve(vec![redirect, landed]).await;
+        let resp = client(1 << 20)
+            .get(HttpRequest::get(format!("http://{addr}/start")))
+            .await
+            .expect("the chain lands");
+        let pair = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        assert_eq!(
+            resp.hops[0].headers,
+            [
+                pair("location", "/final"),
+                pair("link", "</a>; rel=\"next\""),
+                pair("link", "</b>; rel=linkset; type=application/linkset+json"),
+                pair("set-cookie", "[redacted]"),
+                pair("set-cookie", "[redacted]"),
+                pair("x-latin", "caf\u{FFFD}"),
+                pair("content-length", "0"),
+                pair("connection", "close"),
+            ]
+        );
+        assert_eq!(resp.hops[0].headers_left_out, 0);
+        assert_eq!(
+            resp.hops[1].headers,
+            [pair("content-length", "4"), pair("connection", "close")]
+        );
     }
 
     #[tokio::test]

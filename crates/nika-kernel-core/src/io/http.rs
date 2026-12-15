@@ -498,18 +498,16 @@ impl RedirectHop {
     }
 
     /// The answer's response headers, as received: each name lowercased, a value that carries
-    /// a credential (`set-cookie`, `set-cookie2`, or a name on the kernel's credential list)
-    /// redacted, the rest kept in order until [`MAX_HOP_HEADERS`] entries or
-    /// [`MAX_HOP_HEADER_BYTES`] bytes; what is past the bound is counted, not kept.
+    /// a credential ([`is_credential_header`]: `set-cookie`, `www-authenticate`, an API key, a
+    /// credential-shaped name) redacted, the rest kept in order until [`MAX_HOP_HEADERS`]
+    /// entries or [`MAX_HOP_HEADER_BYTES`] bytes; what is past the bound is counted, not kept.
     #[must_use]
     pub fn with_headers(mut self, headers: impl IntoIterator<Item = (String, String)>) -> Self {
         let mut kept = Vec::new();
         let (mut bytes, mut left_out) = (0_usize, 0_usize);
         for (name, value) in headers {
             let name = name.to_ascii_lowercase();
-            let value = if matches!(name.as_str(), "set-cookie" | "set-cookie2")
-                || is_credential_header(&name)
-            {
+            let value = if is_credential_header(&name) {
                 REDACTED.to_owned()
             } else {
                 value
@@ -529,12 +527,21 @@ impl RedirectHop {
 
     /// The headers as a workflow reads them: `[{name, value}, …]` in the order the transport
     /// hands them over (a repeated header's values together, where its name first appears).
+    /// [`Self::headers`] is a public field anyone can set without [`Self::with_headers`], so the
+    /// projection lowercases each name and redacts each credential again.
     #[must_use]
     pub fn headers_value(&self) -> serde_json::Value {
         serde_json::Value::Array(
             self.headers
                 .iter()
-                .map(|(name, value)| serde_json::json!({"name": name, "value": value}))
+                .map(|(name, value)| {
+                    let value = if is_credential_header(name) {
+                        REDACTED
+                    } else {
+                        value.as_str()
+                    };
+                    serde_json::json!({"name": name.to_ascii_lowercase(), "value": value})
+                })
                 .collect(),
         )
     }
@@ -654,29 +661,65 @@ impl HttpStreamResponse {
 /// list does not name — the list cannot silently fall behind the wires
 /// again.
 ///
-/// Response-only names (`set-cookie`, `www-authenticate`) are harmless
-/// in the request-strip duty: they are never present to drop.
-pub const SENSITIVE_HEADERS: [&str; 12] = [
+/// Response-only names (`set-cookie`, `www-authenticate`,
+/// `authentication-info`) are harmless in the request-strip duty: they are
+/// never present to drop. A third duty reads them: the response headers
+/// `nika:fetch` shows (`response.headers: true`, #2331) read `[redacted]`
+/// for every name [`is_credential_header`] answers for.
+pub const SENSITIVE_HEADERS: [&str; 20] = [
     "authorization",
     "proxy-authorization",
     "www-authenticate",
+    "proxy-authenticate",
+    "authentication-info",
+    "proxy-authentication-info",
     "cookie",
     "cookie2",
     "set-cookie",
+    "set-cookie2",
     "x-api-key",
     "x-goog-api-key",
     "xi-api-key",
     "api-key",
     "apikey",
     "x-auth-token",
+    "x-subject-token",
+    "x-csrf-token",
+    "x-amzn-remapped-authorization",
+    "access-token",
 ];
 
-/// True when `name` is a [`SENSITIVE_HEADERS`] entry (case-insensitive).
+/// The words that make a header name credential-shaped wherever they sit in it.
+const CREDENTIAL_WORDS: [&str; 7] = [
+    "token", "secret", "session", "api-key", "api_key", "apikey", "cookie",
+];
+
+/// True when `name` carries a credential (case-insensitive): a
+/// [`SENSITIVE_HEADERS`] entry, or a credential-shaped name, one that
+/// contains `token`, `secret`, `session`, `api-key` (`api_key`, `apikey`),
+/// `cookie`, or `auth` outside the `content-*` family. The shape catches a
+/// vendor's header the list has never heard of (`x-amz-security-token`,
+/// `x-session-id`) at the price of hiding a harmless one; the list stays
+/// the gate's source of truth for what this engine sends.
 #[must_use]
 pub fn is_credential_header(name: &str) -> bool {
     SENSITIVE_HEADERS
         .iter()
         .any(|s| name.eq_ignore_ascii_case(s))
+        || credential_shaped(name)
+}
+
+/// A name that contains one of [`CREDENTIAL_WORDS`], or `auth` outside `content-*`.
+fn credential_shaped(name: &str) -> bool {
+    let contains = |word: &str| {
+        name.as_bytes()
+            .windows(word.len())
+            .any(|window| window.eq_ignore_ascii_case(word.as_bytes()))
+    };
+    let content_family = name
+        .get(..8)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("content-"));
+    CREDENTIAL_WORDS.iter().any(|word| contains(word)) || (contains("auth") && !content_family)
 }
 
 fn redacted_headers(headers: &BTreeMap<String, String>) -> BTreeMap<&str, &str> {
@@ -942,6 +985,92 @@ mod tests {
         ]);
         assert_eq!(big.headers, [("x-small".to_owned(), "v".to_owned())]);
         assert_eq!(big.headers_left_out, 1);
+    }
+
+    /// #2331 · every credential header reads `[redacted]` in any case: the seven the spec
+    /// requires, the response-side credentials the list adds, and a credential-shaped name; a
+    /// name outside them keeps its value. A `pub` field set without `with_headers` is redacted
+    /// again where it becomes output.
+    #[test]
+    fn every_credential_header_is_redacted_in_any_case() {
+        let required = [
+            "set-cookie",
+            "set-cookie2",
+            "authorization",
+            "proxy-authorization",
+            "www-authenticate",
+            "cookie",
+            "cookie2",
+        ];
+        let added = [
+            "proxy-authenticate",
+            "authentication-info",
+            "proxy-authentication-info",
+            "x-subject-token",
+            "x-csrf-token",
+            "x-amzn-remapped-authorization",
+            "access-token",
+        ];
+        let shaped = [
+            "x-amz-security-token",
+            "x-session-id",
+            "x-client-secret",
+            "x-vendor-api-key",
+            "x_api_key",
+            "x-apikey",
+            "x-cookie-jar",
+            "x-oauth-scopes",
+        ];
+        let kept = [
+            "content-type",
+            "content-authoring-tool",
+            "link",
+            "etag",
+            "cache-control",
+            "x-request-id",
+            "location",
+        ];
+        let cases = |name: &str| {
+            let title: String = name
+                .split('-')
+                .map(|part| {
+                    let mut chars = part.chars();
+                    chars.next().map_or_else(String::new, |first| {
+                        first.to_ascii_uppercase().to_string() + chars.as_str()
+                    })
+                })
+                .collect::<Vec<_>>()
+                .join("-");
+            [name.to_owned(), name.to_ascii_uppercase(), title]
+        };
+        for (names, redacted) in [
+            (&required[..], true),
+            (&added[..], true),
+            (&shaped[..], true),
+            (&kept[..], false),
+        ] {
+            for name in names.iter().flat_map(|name| cases(name)) {
+                assert_eq!(is_credential_header(&name), redacted, "{name}");
+                let shown = if redacted { "[redacted]" } else { "v-1" };
+                let hop = RedirectHop::new("https://a.test/", 200)
+                    .with_headers([(name.clone(), "v-1".to_owned())]);
+                assert_eq!(
+                    hop.headers,
+                    [(name.to_ascii_lowercase(), shown.to_owned())],
+                    "{name}"
+                );
+                let mut set_directly = RedirectHop::new("https://a.test/", 200);
+                set_directly.headers = vec![(name.clone(), "v-1".to_owned())];
+                assert_eq!(
+                    set_directly.headers_value(),
+                    serde_json::json!([{"name": name.to_ascii_lowercase(), "value": shown}]),
+                    "{name}"
+                );
+            }
+        }
+        for name in required.iter().chain(&added) {
+            assert!(SENSITIVE_HEADERS.contains(name), "{name} is listed");
+        }
     }
 
     /// A secret is found as written and percent-encoded, whichever hex case and space form the

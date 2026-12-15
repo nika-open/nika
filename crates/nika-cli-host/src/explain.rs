@@ -244,38 +244,7 @@ fn closer_line(code: &str) -> &'static str {
         // The per-user temp folder class is the seatbelt crate's
         // `user_temp_failure`; the capture sentence is `ExecVerb::run`, which
         // consumes an authority refusal before its capture split.
-        "NIKA-SEC-001" => {
-            "`nika check` catches a literal argv before a run (the same \
-             floor predicate the run judges with); a templated command — \
-             a `${{ }}` island — is judged at RUN. A confined child the \
-             OS sandbox denied is also this code: `exec` runs inside the \
-             sandbox built from `permits:` — Seatbelt (`/usr/bin/sandbox-exec`) \
-             on macOS, bubblewrap (`/usr/bin/bwrap`) on Linux, the backend \
-             `nika doctor` names. A non-zero exit whose stderr reports a denial \
-             is classified as the sandbox's refusal, but the engine reads only \
-             that stderr text: a program's own permission error (a file its OS \
-             permissions refuse, inside the grant) reads the same. On macOS, \
-             the refusal names the path when stderr carries it. On Linux, the \
-             refusal is one fixed sentence chosen by the first launcher line on \
-             stderr, and copies none of it: the launcher's report that it could \
-             not find the command's program in the jail (the jail holds the \
-             system folders and the paths `permits:` grants, so install the \
-             program under one of them or grant its folder in \
-             `permits.fs.read`), its report that the program is not executable \
-             there, or that the task's stderr holds the launcher's line. Check the relevant \
-             `permits.fs.read` / `permits.fs.write` and OS access, the file's \
-             own permissions included; an unknown operation stays unknown (a \
-             path on stderr is not proof a grant is missing). On macOS, a \
-             failure line that names a file directly in the per-user temp \
-             folder (`/var/folders/…/T/<name>`) is classified the same way, \
-             with no denial word on it: `sips` writes its scratch file there \
-             whatever `TMPDIR` says, and the sandbox admits that folder only \
-             through `permits.fs`. On macOS, a line that states another cause \
-             (`No such file or directory`, `No space left on device` and the \
-             like) is not classified. A classified exit fails the \
-             task under `capture: structured` too: it is never read as \
-             `exit_code` data."
-        }
+        "NIKA-SEC-001" => SEC_001_CLOSER,
         // #1396: check's own EXEC row says « a templated argv is the
         // RUN's verdict », and an exit status can never be a check-time
         // finding — the blanket closer contradicted the card it explained.
@@ -303,6 +272,39 @@ fn closer_line(code: &str) -> &'static str {
         _ => "`nika check` catches this before a run ever starts.",
     }
 }
+
+/// The closer of `NIKA-SEC-001`: what check catches before a run, how a sandbox refusal is
+/// classified on each platform, and what to check.
+const SEC_001_CLOSER: &str = "`nika check` catches a literal argv before a run (the same \
+         floor predicate the run judges with); a templated command — \
+         a `${{ }}` island — is judged at RUN. A confined child the \
+         OS sandbox denied is also this code: `exec` runs inside the \
+         sandbox built from `permits:` — Seatbelt (`/usr/bin/sandbox-exec`) \
+         on macOS, bubblewrap (`/usr/bin/bwrap`) on Linux, the backend \
+         `nika doctor` names. A non-zero exit whose stderr reports a denial \
+         is classified as the sandbox's refusal, but the engine reads only \
+         that stderr text: a program's own permission error (a file its OS \
+         permissions refuse, inside the grant) reads the same. On macOS, \
+         the refusal names the path when stderr carries it. On Linux, the \
+         refusal is one fixed sentence chosen by the first launcher line on \
+         stderr, and copies none of it: the launcher's report that it could \
+         not find the command's program in the jail (the jail holds the \
+         system folders and the paths `permits:` grants, so install the \
+         program under one of them or grant its folder in \
+         `permits.fs.read`), its report that the program is not executable \
+         there, or that the task's stderr holds the launcher's line. Check the relevant \
+         `permits.fs.read` / `permits.fs.write` and OS access, the file's \
+         own permissions included; an unknown operation stays unknown (a \
+         path on stderr is not proof a grant is missing). On macOS, a \
+         failure line that names a file directly in the per-user temp \
+         folder (`/var/folders/…/T/<name>`) is classified the same way, \
+         with no denial word on it: `sips` writes its scratch file there \
+         whatever `TMPDIR` says, and the sandbox admits that folder only \
+         through `permits.fs`. On macOS, a line that states another cause \
+         (`No such file or directory`, `No space left on device` and the \
+         like) is not classified. A classified exit fails the \
+         task under `capture: structured` too: it is never read as \
+         `exit_code` data.";
 
 /// ADR-157 · what check refuses for a credential store, what the run refuses again, that the
 /// rule does not confine a harness seat, and that no workflow writes the engine's own folder.

@@ -18,6 +18,15 @@ Envelope: nine keys — `nika` · `model` · `inputs` · `const` · `secrets` ·
 - `invoke:` builtin/MCP tool (`tool`, `args`) — HTTP fetch = `tool: nika:fetch` (a tool, not a verb)
 - `agent:` multi-turn loop (`prompt`, `tools`, `max_turns`, `max_tokens_total`)
 
+## Task shapes (each checked clean on 0.128.0; examples in the authoring skill's `references/language.md`)
+- `for_each:` is a block: `items:` (required) · `max_parallel:` (absent = UNBOUNDED, cap it for a fan that reaches a host · 1 = sequential) · `max_items: 50` (a longer list fails, never truncated: `NIKA-PARSE-019` for a literal list, `NIKA-VAR-006` at run for a computed one) · `min_interval: "1s"` (least time between two starts) · `deadline: "2m"` (the whole fan, `NIKA-TIMEOUT-001`, never retried; the task's `timeout:` bounds each item) · `fail_fast:`.
+- A fan over an earlier task's output binds it first: `with: { rows: "${{ tasks.listed.output }}" }`, then `items: ${{ with.rows }}`. A direct `tasks.` reference in `items:` is `NIKA-VAR-021`; `nika check --fix` hoists it.
+- `group: sources` on each member; one consumer reads `with: { all: "${{ group.sources }}" }`, an array of `{ id, status, output, error, duration_ms }`.
+- `exec:` `ok_exit: [0, 1]` settles those exit codes as success in every capture mode; any other exit fails `NIKA-EXEC-001`.
+- `retry:` `backoff_strategy:` is `fixed`, `linear` or `exponential` (the default).
+- `nika:fetch` `redirects: { max: 3 }` (or `follow: false`) adds `hops` to the output, one `{ url, status_code, location, content_type, elapsed_ms }` per answer; every hop's host must be in `permits.net.http`.
+- A rule table: `nika test <file> --case <name> --var key=value --update` pins one case (`<file>.<name>.case.json` holds its inputs, and may hold `expect`); `nika test <file>` runs every case.
+
 ## The 3 value authorities (the family is closed)
 - `inputs:` typed parameters a caller supplies (`--var key=value` at run time — a DEPLOYMENT-supplied value is one of these too: `required: false` with a `default:`) · `const:` fixed values baked into the file · `secrets:` governed store references. The value authorities are exactly three.
 - Any other namespace refuses `NIKA-VALUES-003`. `config:` is NOT among them — since the 9-key envelope it is not a field at all, so it refuses `NIKA-PARSE-005` (measured), with no dedicated migration teaching. `vars:` and `env:` are dead envelope fields (`NIKA-VALUES-001` · `NIKA-VALUES-002`) — classify each entry by the role it plays; `nika check --fix` migrates the `vars:` half, `env:` is a human classification.

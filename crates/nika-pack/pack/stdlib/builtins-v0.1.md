@@ -519,7 +519,7 @@ invoke: { tool: "nika:fetch", args: { url: "https://example.com/article", mode: 
 | `mode` | extraction mode · see `extract-modes-v0.1.md` · default `markdown` (a body served as text, such as CSV or JSON, comes back as served · [extract-modes §a body served as text](./extract-modes-v0.1.md#the-canonical-modes)) |
 | `jq` | a jq expression · only with `mode: jq` (structured JSON extraction · replaces the former JSONPath mode) |
 | `traverse` | bounded same-origin crawl · `{ max_pages: 1..=25 (required), respect_robots?: bool (default true) }` · GET only · excludes `mode`/`selector`/`jq`/`body`/`form`/`multipart`/`headers`/`response`/`redirects` |
-| `response` | optional closed object `{ accept: [200, 404] }` · `accept` is required: 1..=16 distinct integer final HTTP statuses in 200..=599 · no ranges, wildcards, strings, booleans or floats · excludes `traverse` |
+| `response` | optional closed object `{ accept: [200, 404], headers?: bool }` · `accept` is required: 1..=16 distinct integer final HTTP statuses in 200..=599 · no ranges, wildcards, strings, booleans or floats · `headers` (default `false`) adds each answer's headers and the links they announce · see **Response headers and links** below · excludes `traverse` |
 | `redirects` | optional closed object `{ follow?: bool (default true), max?: 0..=20 }` · reports every answer of the redirect chain as `hops` · `max` with `follow: false` is refused · excludes `traverse` · see **Redirects as evidence** below |
 
 **Payload exclusivity (normative)** · at most ONE of `body` · `form` ·
@@ -597,9 +597,11 @@ including a 2xx only when explicitly listed:
 failure rules. `url` identifies the final response route after redirects,
 serialized as an HTTP(S) URL without userinfo, query or fragment; it is
 `null` when that identity is unavailable or invalid. An engine MUST NOT
-substitute the requested URL for an unknown final destination. Response
-headers are not emitted, except each hop's `Location` and `Content-Type`
-under `redirects` (**Redirects as evidence** below). The presence of `response`, never the status
+substitute the requested URL for an unknown final destination. Without
+`response.headers: true`, response headers are not emitted, except each hop's
+`Location` and `Content-Type` under `redirects` (**Redirects as evidence**
+below); with it, each answer carries its headers and links (**Response headers
+and links** below). The presence of `response`, never the status
 itself, determines this output shape. Without `response`, the extracted
 body and existing diagnostics are unchanged.
 
@@ -674,6 +676,88 @@ judged by the workflow's `permits.net.http` and the SSRF floor as the first requ
 Literal malformed policies refuse at check; resolved ones, agent tool calls included, are judged
 again before any request. Unknown keys, a present null, a `follow` that is not a boolean and a
 `max` that is not an integer in `0..=20` are errors, never coerced.
+
+**Why a request failed (normative)** · an engine MUST set `error.details.failure` on every
+`NIKA-BUILTIN-FETCH-001` of `nika:fetch` that follows a request attempt: one word of the closed set
+below, chosen from what the engine observed, never taken from what the server sent. A refusal of
+the permits or the SSRF floor (`NIKA-SEC-004` · `NIKA-SEC-005` · `NIKA-SEC-017`), a resolved
+policy refused before any request, and a task that settles `NIKA-TIMEOUT-001` carry no `failure`.
+When the task's own `timeout:` expires, the task settles `NIKA-TIMEOUT-001`, whichever timer fires
+first.
+
+| `failure` | What failed |
+|---|---|
+| `status` | an answer was received and its status is not accepted (the default 2xx, or `response.accept`). The status is judged at the head: an unaccepted status is `status` whatever then happens to its body. `error.details.status_code` carries it |
+| `timeout` | a bound the engine sets for the request itself elapsed before the whole answer arrived: during the name lookup, the connection, the handshake, the head or the body. It takes precedence over `dns`, `connect` and `tls` |
+| `dns` | the host name leads to no address: its lookup fails or returns none, or the engine declines by its own rule to look it up (a reserved documentation name) |
+| `connect` | no answer could be received: the connection was refused, reset, unreachable, or closed before the whole answer arrived, a body cut mid-stream included |
+| `tls` | the TLS handshake failed: the certificate, its name, or the protocol |
+| `too_large` | the body passed the engine's size cap |
+| `loop` | the redirect chain went back to a URL it had requested. An engine MUST detect a loop with or without `redirects` |
+| `limit` | the redirect chain went past `redirects.max`, or past the engine's cap when no `max` is given |
+| `extract` | the whole answer was received and its status accepted, but its body could not be read in the asked `mode` |
+| `other` | any other failure of the request |
+
+A `traverse` root refused by its robots probe is `other`: `status` describes the page's own answer
+only.
+
+- `error.details.redirects` is present only with `redirects`, as **Redirects as evidence** says,
+  for `loop` and `limit` alike.
+- The code stays `NIKA-BUILTIN-FETCH-001`, so a `retry.on_codes` or a recovery that names it is
+  unchanged. `transient` is never derived from `failure`: the status table for `status`, `false`
+  for `loop` and `limit` with or without `redirects`, the existing rules elsewhere, and `false` on
+  every failure under the effect-safe retry law.
+- `status`, `loop`, `limit`, `too_large` and `extract` are the engine's own judgments and are never
+  widened. The transport classes may be: `tls` to `connect`, for an engine that cannot tell a
+  failed handshake from a failed connection, and `timeout`, `dns`, `connect` or `tls` to `other`,
+  when the engine's HTTP stack does not say which. An engine never reports a class it did not
+  observe.
+- The set is closed for this version of the stdlib. A class added later is an addition to this
+  table, announced in the changelog; a workflow that branches on `failure` keeps a default branch.
+
+**Response headers and links (normative)** · `response.headers: true` makes what an answer says in
+its headers an observation: its header fields, and the links its `Link` fields announce. It grants
+no network permission and changes no request. `headers` is a boolean beside `accept`, which it
+never replaces; absent, it is `false`.
+
+- **The headers.** The final answer, the `{status_code, url, body}` object, also carries
+  `headers`: a list of `{name, value}`, one entry per header field in the order received, the name
+  lowercase. A repeated header stays as separate entries, never joined, its values in the order
+  received; an engine whose HTTP stack keeps the values of one name together MAY list them at the
+  place that name first appears. The value of a credential header reads `"[redacted]"`: an engine
+  MUST redact `set-cookie`, `set-cookie2`, `authorization`, `proxy-authorization`,
+  `www-authenticate`, `cookie` and `cookie2`, and MAY redact more credential headers. One answer
+  keeps at most 64 entries and 16 KiB of names plus values as emitted; a header that would pass
+  either bound is left out, and `headers_left_out` counts the headers left out, present only when
+  it is more than 0.
+- **The links.** It also carries `links`: the links its `Link` header fields announce
+  ([RFC 8288](https://www.rfc-editor.org/rfc/rfc8288)), at most 64, in the order written, the
+  links of several `Link` fields added up. Each is
+  `{href, rel, anchor, type, hreflang, title, params}`. `href` and `anchor` are resolved against
+  the answer's URL without its userinfo, query or fragment, so a credential the requested URL
+  carried never reaches them, and are written as given when they cannot be resolved; `anchor` is
+  `null` when absent. `rel` is the list of relation types, lowercase, in the order written
+  (`rel="next linkset"` gives two), empty when the link has none. `type`, `hreflang` and `title`
+  are strings, `null` when absent; a UTF-8 `title*` is decoded per
+  [RFC 8187](https://www.rfc-editor.org/rfc/rfc8187) into `title` when there is no plain `title`.
+  Parameter names are read in any case, and a parameter written twice keeps its first value;
+  `params` is an object of the remaining parameters, names lowercase, values strings. A malformed
+  link value is skipped, and the next one still read. The links are read from the headers the
+  answer keeps: a `Link` field past the bound announces none.
+- **The hops.** With `redirects`, every entry of `hops` carries the same `headers`,
+  `headers_left_out` (when it is more than 0) and `links` for its own answer, the links resolved
+  against that answer's URL. The hops of a stopped chain at `error.details.redirects` keep the
+  shape **Redirects as evidence** gives them.
+- **Without `headers: true`** nothing changes: no `headers`, `headers_left_out` or `links`, on the
+  answer or on a hop.
+- **A connection request** is masked as its response is: the echo scan reads the value of every
+  header kept, and the links are read from the masked values.
+
+Literal malformed policies refuse at check (`NIKA-BUILTIN`, `validation_error`); resolved ones,
+agent tool calls included, are judged again before any request. A `headers` that is not a boolean,
+a present null included, is an error, never coerced, and a templated `accept` does not hide it.
+`headers` does not stand alone: `response` still requires `accept`, and every other key stays
+refused.
 
 **Connections (normative)** · a fetch that names `connection` calls the project's API with the
 credential the project declares; the workflow never holds it.

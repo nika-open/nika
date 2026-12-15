@@ -7,7 +7,7 @@
 #   sealed outcome_class enum) · the 15 ledger sections (canon/EXCEPTIONS.md ·
 #   SSOT-1 §18) stay AUTHORED and are carried verbatim — editing those is legal.
 # regenerate: python3 scripts/ssot-compiler.py --emit-canon
-# body-sha256: e1905f2c5ffc7e7fd44623e4ed5ce49aebb4f268fbdb680af80e6872bef504d5
+# body-sha256: 750e323cfffe8250add520bf357f2c9c8ff1dda5bc5ce811b115147813aa62ff
 #   (digest of every byte below the end-of-header line · detached self-hash per PAA-006)
 # ---- end generated header (SSOT-1 §21-23 · the canon flip · C0)
 # nika canonical registry · the single source of truth for Nika canonical facts
@@ -60,12 +60,12 @@ counts:
   verbs: 4
   namespaces: 6
   builtins: 30
-  providers: 18
+  providers: 19
   extract_modes: 10
   templates: 22
   error_namespaces: 25
   error_categories: 12
-  error_codes: 124
+  error_codes: 126
   pillars: 5
   # ---- extended v0.2 · 2026-05-27 · lifecycle + diamond + steal + severity
   lifecycle_product: 4
@@ -175,7 +175,7 @@ builtins:
 # Membership and kind mirror canon/providers.yaml (CF-14); stdlib/providers-v0.1.md is the prose home.
 # Sovereignty · 5 local providers (sovereignty Rule 1 · zero-cloud default path).
 providers:
-  count: 18
+  count: 19
   reference: stdlib/providers-v0.1.md
   # Presentation order (operator lock 2026-06-12 · supernovae-alignment Rule 3) ·
   # local/open-weight FIRST (sovereignty default) · then cloud with mistral (EU ·
@@ -201,6 +201,7 @@ providers:
       - huggingface
       - nvidia
       - moonshot
+      - typesafe
     test:
       - mock
 
@@ -317,7 +318,7 @@ error_categories:
 # check binds the prose table to it (same row set · same fields).
 # transient · false | engine-assessed
 error_codes:
-  count: 124
+  count: 126
   scope: spec-normative floor only · per-builtin and per-provider codes resolve through nika explain and are not enumerated here
   reference: spec/05-errors.md
   items:
@@ -371,7 +372,7 @@ error_codes:
     - { code: NIKA-DAG-008, category: validation_error, transient: "false", failure: "a group.<name> fold names a group no task declares — including a bare group and the group a renamed member left empty" }
     - { code: NIKA-DAG-009, category: validation_error, transient: "false", failure: "an unwind task declares group: — cleanup never enters G_p, so it cannot be a fan-in member" }
     - { code: NIKA-TYPE-001, category: validation_error, transient: "false", failure: "unknown type name (in types: · returns: · an outputs: type) — did-you-mean when close" }
-    - { code: NIKA-TYPE-003, category: validation_error, transient: "false", failure: "returns: and schema: on the same task — one contract, one spelling" }
+    - { code: NIKA-TYPE-003, category: validation_error, transient: "false", failure: "returns: and schema: on the same task, or returns: beside an infer classify: — one contract, one spelling" }
     - { code: NIKA-TYPE-004, category: validation_error, transient: "false", failure: "returns: type unreachable from the declared decode: (an object contract over decode: text · …)" }
     - { code: NIKA-TYPE-005, category: security_error, transient: "false", failure: "a secret-carrying type in a lowered position (reserved with secret<T> · W4)" }
     - { code: NIKA-TYPE-006, category: validation_error, transient: "false", failure: "regex pattern outside the locked dialect (backreference · lookaround · named group · inline flags · lazy/possessive · word-boundary · unicode-class — spec 09 §the regex dialect)" }
@@ -389,11 +390,13 @@ error_codes:
     - { code: NIKA-VAR-021, category: validation_error, transient: "false", failure: "a tasks.* reference outside the boundary (with: · after: · on_error.recover · an unwind task reading its producer · workflow outputs) — hoist it into with: (check --fix applies it)" }
     - { code: NIKA-VAR-009, category: validation_error, transient: "false", failure: "typed outputs value did not match its declared type: at run end (the output half of the callable contract)" }
     - { code: NIKA-INFER-001, category: provider_error, transient: "engine-assessed", failure: "provider call failed (HTTP error · provider refusal)" }
-    - { code: NIKA-INFER-002, category: validation_error, transient: "false", failure: "structured output failed schema validation (after any engine-internal retries)" }
+    - { code: NIKA-INFER-002, category: validation_error, transient: "false", failure: "structured output failed schema validation, or a classification answer that does not fit the options offered (02 §Classification) (after any engine-internal retries)" }
     - { code: NIKA-INFER-003, category: validation_error, transient: "false", failure: "the provider reported no token usage for a priced model — the ledger cannot bill the call honestly (fail-closed · R3-F1)" }
     - { code: NIKA-INFER-004, category: validation_error, transient: "false", failure: "the provider spent tokens yet the visible answer is empty — a thinking model ate the budget on its reasoning trace (fail-closed · #651 · raise max_tokens or use a no-think variant)" }
     - { code: NIKA-INFER-005, category: budget_error, transient: "false", failure: "the provider stopped at the output cap (max_tokens) — the visible answer is cut; it rides error.details.partial_output with the provider's stop reason, is never the task output and is never validated against schema:" }
     - { code: NIKA-INFER-006, category: validation_error, transient: "false", failure: "the chosen route cannot carry the request as written: an agent task's vision: on the engine's own loop, a source: url entry of it on a seat, or a reference image past the size limits or of another type (02 §Reference images), or, under images save, an image whose bytes are not the type its save path's extension names, or an images draw on any declared route but claude-code (02 §Harness images)" }
+    - { code: NIKA-INFER-007, category: validation_error, transient: "false", failure: "a classification fell short of its floor: the answer's confidence is below classify.min_confidence, or the model reported none while the floor is set (02 §Classification); the validated answer rides error.details.classification, never the task output" }
+    - { code: NIKA-INFER-008, category: validation_error, transient: "false", failure: "the classification cannot be asked as written: a decision model on an infer without classify: or on an agent, a decision model beside temperature:, thinking: or vision:, or classify.options that break the options law once rendered or read through a constant (02 §Classification)" }
     - { code: NIKA-EXEC-001, category: process_error, transient: "false", failure: "non-zero exit code (default capture modes)" }
     - { code: NIKA-EXEC-002, category: process_error, transient: "false", failure: "spawn failure (command not found · permission)" }
     - { code: NIKA-INVOKE-001, category: validation_error, transient: "false", failure: "unknown tool (unresolvable nika:/mcp: id)" }
@@ -424,7 +427,7 @@ error_codes:
     - { code: NIKA-SEC-003, category: security_error, transient: "false", failure: "run-recursion bound — nested-run depth exceeded OR self-launching workflow" }
     - { code: NIKA-SEC-004, category: security_error, transient: "false", failure: "effect outside the declared permits: capability boundary (fs/net/exec/tool)" }
     - { code: NIKA-SEC-005, category: security_error, transient: "false", failure: "SSRF block — a nika:fetch/nika:notify URL resolves to a loopback/private/link-local/metadata target (always-on engine floor · independent of permits:)" }
-    - { code: NIKA-SEC-006, category: security_error, transient: "false", failure: "secret flow — a secrets.<name> value reaches an unsanctioned sink (exec argument · invoke payload · infer/agent prompt · infer/agent vision entry), or a route field whatever its egress (a task model · an exec cwd · an agent images.save · a media builtin args.model · a builtin file-path argument) · the diagnostic carries the taint path + the egress clause that would sanction a send, or the route field it reached (spec 10 · flow rules and route fields in 01 §egress)" }
+    - { code: NIKA-SEC-006, category: security_error, transient: "false", failure: "secret flow — a secrets.<name> value reaches an unsanctioned sink (exec argument · invoke payload · infer/agent prompt · infer/agent vision entry · a classify criterion), or a route field whatever its egress (a task model · an exec cwd · an agent images.save · a media builtin args.model · a builtin file-path argument) · the diagnostic carries the taint path + the egress clause that would sanction a send, or the route field it reached (spec 10 · flow rules and route fields in 01 §egress)" }
     - { code: NIKA-SEC-007, category: security_error, transient: "false", failure: "secret egress — a tainted value reaches the workflow boundary (outputs:) · the diagnostic carries the taint path (spec 10 · the to: outputs sanction in 01 §egress)" }
     - { code: NIKA-SEC-008, category: security_error, transient: "false", failure: "data-as-code sink · a nika:fetch resolved URL path names a code-bearing class (serialized-executable · script/interpreter · executable binary/module · the closed NEP-0006 list) and the task declares no door — no lift: entry naming the data-as-code law · the read hides an execution sink (F-O7 · NEP-0006)" }
     - { code: NIKA-SEC-009, category: security_error, transient: "false", failure: "lethal trifecta complete — the declared boundary grants private read (fs.read non-empty, a closed workflow's entries for its own state folder excepted (10 §The state folder) · a nika:fetch through a project connection that does not declare reads_private: false · a call to a remote MCP server bound to such a connection, for a tool whose approval declares no role · a call to an mcp: tool whose approval declares a role that reads private data) + untrusted ingress (a nika:fetch builtin invoked · an mcp:* tool invoked · an agent: whose whitelist admits ingress) + external egress (net.http non-empty · an escaping fs.write glob · exec enabled · a call to an mcp: tool whose approval declares a role that sends data out), the untrusted content REACHES an egress-capable task's effect surface (a realized flow · an agent: whose own whitelist admits ingress and egress and that holds a private read of its own, a read tool in that whitelist or a source: file entry of its vision: whatever its path form, is its own source and its own sink), and no credited human gate dominates it: a blocking invoke: nika:prompt (no default:), where a choice or input gate counts only before an egress task that tests its answer and a gate with on_error: or for_each: counts before none (10 §The credited gate · NEP-0002 v2.0 · the Rule of Two as a static check)" }

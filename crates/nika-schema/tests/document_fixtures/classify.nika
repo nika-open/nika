@@ -1,0 +1,15 @@
+# A bounded classification (spec 02 §Classification): every key of infer.classify.
+nika: classify-doors
+inputs:
+  text: { type: string, required: true }
+tasks:
+  kind:
+    infer:
+      model: mock/decision
+      prompt: "${{ inputs.text }}"
+      classify:
+        options:
+          invoice: "the document asks for payment"
+          receipt: "the document confirms a payment"
+        none: false
+        min_confidence: 0.7

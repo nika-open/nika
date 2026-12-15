@@ -566,6 +566,12 @@ fn probes() -> Vec<(&'static str, String)> {
             ),
         ),
         (
+            "tasks/*/infer/classify",
+            task(
+                "    infer:\n      prompt: x\n      classify:\n        options:\n          a: \"x\"\n        zz_probe: 1\n",
+            ),
+        ),
+        (
             "tasks/*/infer/vision/*",
             task(
                 "    infer:\n      prompt: x\n      vision:\n        - source: file\n          path: a.png\n          zz_probe: 1\n",
@@ -668,6 +674,10 @@ fn schema_keysets() -> BTreeMap<&'static str, Vec<String>> {
             at("/$defs/infer/properties/thinking"),
         ),
         (
+            "tasks/*/infer/classify",
+            at("/$defs/infer/properties/classify"),
+        ),
+        (
             "tasks/*/infer/vision/*",
             at("/$defs/infer/properties/vision/items"),
         ),
@@ -691,6 +701,7 @@ fn vocab_keysets() -> BTreeMap<&'static str, Vec<String>> {
         ("tasks/*/invoke", own(keys::INVOKE_KEYS)),
         ("tasks/*/agent", own(keys::AGENT_KEYS)),
         ("tasks/*/infer/thinking", own(keys::THINKING_KEYS)),
+        ("tasks/*/infer/classify", own(keys::CLASSIFY_KEYS)),
         ("tasks/*/retry", own(keys::RETRY_KEYS)),
         ("tasks/*/on_error", own(keys::ON_ERROR_KEYS)),
         ("inputs/*", own(keys::INPUT_KEYS)),

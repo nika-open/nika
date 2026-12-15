@@ -271,6 +271,10 @@ pub const PROVIDERS: &[Entry] = &[
         name: "scaleway",
         doc: "Scaleway Generative APIs (cloud, separate endpoint and credentials).",
     },
+    Entry {
+        name: "typesafe",
+        doc: "TypeSafe System One decision models (cloud): they answer only an infer: with classify:.",
+    },
 ];
 
 /// Look an entry up by name in a table — the shared lookup behind hover.

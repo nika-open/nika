@@ -11,10 +11,10 @@ use marked_yaml::types::{MarkedMappingNode, MarkedScalarNode, Node};
 use nika_types::classify::{is_whole_expression, options_findings};
 
 use super::Cx;
-use super::verbs::CLASSIFY_KEYS;
 use crate::error::SchemaError;
 use crate::raw::{Classify, ClassifyOptions};
 use crate::source::Spanned;
+use nika_vocab::keys::CLASSIFY_KEYS;
 
 /// Parse `infer.classify:` when present.
 pub(super) fn parse(

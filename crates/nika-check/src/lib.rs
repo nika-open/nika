@@ -490,7 +490,9 @@ pub struct CheckReport {
     /// `nika:uuid` builtin). Additive: `report_version` stays 1.
     pub run_decl_findings: Vec<RunDeclFinding>,
     /// Every classification refusal (spec 02 §Classification · `NIKA-INFER-008` ·
-    /// `NIKA-TYPE-003` beside `returns:`). Additive: `report_version` stays 1.
+    /// `NIKA-TYPE-003` beside `returns:`). Additive: `report_version` stays 1, and an empty list
+    /// is left out of the JSON so every report without a classification keeps its bytes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub classify_findings: Vec<ClassifyFinding>,
     /// Every effect-safe-retry refusal (#1371 · `NIKA-SEC-016`): a
     /// declared `retry:` on a `nika:fetch` whose method replays side

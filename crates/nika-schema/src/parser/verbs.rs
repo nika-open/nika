@@ -85,9 +85,6 @@ const DRAW_PROVIDERS: &[&str] = nika_types::media::IMAGE_PROVIDERS;
 /// `thinking:` sub-fields (spec `02-verbs.md` · `{ enabled, budget_tokens }`).
 pub(crate) const THINKING_KEYS: &[&str] = &["enabled", "budget_tokens"];
 
-/// `classify:` sub-fields (spec `02-verbs.md` §Classification) · a closed shape.
-pub(crate) const CLASSIFY_KEYS: &[&str] = &["options", "none", "min_confidence"];
-
 /// Locate the task's verb and parse its body.
 ///
 /// Spec `02-verbs.md` · « A task **must** specify exactly one of these.

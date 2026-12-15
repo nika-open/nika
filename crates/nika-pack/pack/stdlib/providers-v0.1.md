@@ -1,8 +1,10 @@
 # Stdlib v0.1 · Providers
 
-> The canonical <!-- canon:providers -->18<!-- /canon --> providers shipped with v0.1-compliant engines. Each
-> provider implements the same interface (LLM chat completion + optional
-> streaming + vision + structured output) against a different backend.
+> The canonical <!-- canon:providers -->19<!-- /canon --> providers shipped with v0.1-compliant engines. Each
+> generative provider implements the same interface (LLM chat completion +
+> optional streaming + vision + structured output) against a different
+> backend; the decision provider answers `classify:` through its choice
+> interface ([§Model interfaces](#model-interfaces--generative-and-decision)).
 > You select one with a single `model: <provider>/<name>` field.
 
 ---
@@ -62,6 +64,7 @@ tasks:
 | `huggingface` | HF Inference Providers router (100+ open-weights · 18 backends · zero markup) | cloud | `${{ secrets.* }}` |
 | `nvidia` | NVIDIA API (Nemotron 3 · Open Model License · NIM self-hostable) | cloud | `${{ secrets.* }}` |
 | `moonshot` | Moonshot AI API (Kimi K3 · frontier open-weight · thinking model · CN) | cloud | `${{ secrets.* }}` |
+| `typesafe` | TypeSafe System One API (decision models · the Jev family · answers `classify:` only) | cloud | `${{ secrets.* }}` |
 | `groq` | Groq Cloud (fastest open-weight) | cloud | `${{ secrets.* }}` |
 | `deepseek` | DeepSeek API (reasoning · cost-efficient) | cloud | `${{ secrets.* }}` |
 | `gemini` | Google Gemini API (long context · multimodal) | cloud | `${{ secrets.* }}` |
@@ -94,7 +97,7 @@ retain their explicit project path. Service model limits are published in
 Three different lists ride the tool/model surface, and each obeys a
 different law — naming them kills a recurring confusion:
 
-1. **The provider PREFIX list is CLOSED at <!-- canon:providers -->18<!-- /canon -->** — a
+1. **The provider PREFIX list is CLOSED at <!-- canon:providers -->19<!-- /canon -->** — a
    list may be closed in the language only because an escape hatch
    exists (§The `openai` escape hatch: any OpenAI-compatible server,
    today, without waiting for anyone). A closure with a door is a
@@ -136,6 +139,33 @@ IANA-registry pattern (the RFC freezes; the registry lives):
 - Removal is a tombstone, never a deletion (workflows citing a retired
   prefix must keep failing with a TAUGHT error, not an unknown one).
 
+## Model interfaces · generative and decision
+
+A model answers through one of two **interfaces**, a fact of the
+implementation's catalog, recorded beside the model's rate:
+
+- **`generative`** · the model answers with text: the common contract below,
+  every provider of this page but `typesafe`. A model the catalog does not
+  list takes its provider's interface when every model the catalog lists for
+  that provider shares one interface (`typesafe`: decision); otherwise it is
+  generative.
+- **`decision`** · the model answers a bounded choice natively: it receives a
+  text and the options with their criteria, and returns the option it
+  chose with the probabilities and the confidence it reports. It is priced
+  as its provider publishes: by its tokens, often with the output free, or
+  at a price per call.
+
+A workflow reaches a decision model only through `infer:` with `classify:`
+([02 §Classification](../spec/02-verbs.md#classification--classify-normative)),
+which every model also answers, a generative one through a closed JSON
+Schema over the option keys. A decision model named anywhere else is refused
+(`NIKA-INFER-008`). The interface is a fact of each model, and a provider
+may serve both kinds; a provider whose models answer bounded choices
+joins the prefixes under the policy above, its catalog rows saying
+`decision`. `typesafe` is the first such provider and serves decision
+models only ([§`typesafe`](#typesafe)); `mock/decision` is the decision
+model every engine knows.
+
 ## Local vs cloud · the prefix decides
 
 The **provider prefix IS the local/cloud signal** (no separate `local:` flag,
@@ -144,7 +174,7 @@ no hidden config to read):
 ```
 ollama/…  lmstudio/…  llamacpp/…  localai/…  vllm/…   → LOCAL · localhost · no key · sovereign
 anthropic/…  openai/…  groq/…  mistral/…  deepseek/…   → CLOUD · remote API · key via ${{ secrets.* }}
-  …  gemini/…  xai/…  openrouter/…  huggingface/…  nvidia/…  moonshot/…
+  …  gemini/…  xai/…  openrouter/…  huggingface/…  nvidia/…  moonshot/…  typesafe/…
 mock/…                                                 → TEST  · deterministic fixture
 ```
 
@@ -238,9 +268,10 @@ no key). This keeps workflows portable + secrets masked.
 
 ---
 
-## Common contract · all providers
+## Common contract · all generative providers
 
-Every provider supports ·
+Every generative provider supports · (a decision provider answers only
+`infer:` with `classify:` · [§Model interfaces](#model-interfaces--generative-and-decision))
 
 ```yaml
 infer:
@@ -250,6 +281,7 @@ infer:
   temperature: 0.0 to 2.0      # optional
   max_tokens: <int>            # optional
   schema: { ... }              # optional · structured output
+  classify: { options: { ... } }  # optional · a bounded classification · exclusive with schema:
 ```
 
 The engine MUST route the request to the provider's API, format the response, and return it as task output.
@@ -556,6 +588,62 @@ sovereignty posture in ADR-105).
 
 ---
 
+### `typesafe`
+
+```yaml
+infer:
+  model: typesafe/jev-1.14.0
+  prompt: "..."
+  classify:
+    options:
+      billing: "a payment or subscription issue"
+      technical: "a bug or an integration problem"
+```
+
+The **TypeSafe System One API** · decision models, the Jev family. Its
+interface is **`decision`**: every model of this prefix answers a bounded
+choice natively, through `infer:` with `classify:`
+([02 §Classification](../spec/02-verbs.md#classification--classify-normative)),
+and nothing else; a model of this prefix the catalog does not list takes the
+same interface. Named on an `infer:` without `classify:`, on an `agent:`, or
+beside `temperature:`, `thinking:` or `vision:`, it is refused
+(`NIKA-INFER-008`). The prefix is one seat for the classification, never its
+owner: the same `classify:` runs unchanged on every generative provider of
+this page, and a workflow moves between seats by its `model:` line. Added
+2026-12-15.
+
+**Models** · `typesafe/jev-1.14.0` · `typesafe/jev-1.13.0`. As for any
+provider, an exact version is recommended: a name that moves from one
+version to the next answers the same workflow with another model. The vendor
+lists its versions on its [models page](https://docs.typesafe.ai/models).
+
+**Price** · by its tokens, at the rate the vendor publishes per million
+input tokens, the output free. The rate is catalog data with its source and
+its date, never language surface; without it the call reads `unpriced`,
+never zero
+([07 §The spend-honesty law](../spec/07-conformance.md#the-spend-honesty-law--normative--cost-and-energy-alike)).
+The input is billed, so the provider's token report is required
+(`NIKA-INFER-003`). The output being free, the ceiling is the request limit
+in force (the catalog's, or the larger one an engine option sets) times the
+input rate, never `max_tokens` times a rate
+([02 §Classification](../spec/02-verbs.md#classification--classify-normative)).
+
+**Limits** · a request holds at most 64k tokens, and one question at most 32k,
+on both versions. The vendor's long-context option, which raises both
+limits, is an engine option the operator sets, never a language field: no
+workflow key reaches it.
+
+**Auth** · `TYPESAFE_API_KEY` env var.
+
+**Wire** · a dialect of its own (System One), the adapter owed to each
+engine: the classification is sent as one choice question whose criteria are
+the task's options. The API has no « none » of its own, so the engine sends
+`none` as an option whose criterion is « none of the other options fits »
+(02 §Classification). The vendor's other question types (a score, a box)
+have no language form.
+
+---
+
 ### `groq`
 
 ```yaml
@@ -642,6 +730,17 @@ infer:
 - `mock-error` · returns a configured error
 - `mock-streaming` · streams a configured response
 - `mock-json` · returns structured JSON matching a configured schema
+- **`decision` · the test DECISION model** (`model: mock/decision` · interface
+  `decision`) · answers only `infer:` with `classify:`, deterministically:
+  `choice` is the first of the task's own keys in code-point order,
+  `probabilities` maps it to `1` and every other offered key to `0`, and
+  `confidence` is `1`. Named anywhere else it is refused like any decision
+  model (`NIKA-INFER-008`).
+
+Under `classify:`, `mock/echo` answers as a generative model: `choice` is the first of the task's own keys in
+code-point order, `probabilities` and `confidence` are `null`, so a
+`min_confidence` always fails it (`NIKA-INFER-007`), the fallback path made
+testable offline.
 
 The configured-response forms (`mock-error` · `mock-streaming` ·
 `mock-json`) read their fixture from **engine config** (NOT workflow YAML ·
@@ -663,6 +762,7 @@ When using the same workflow with different providers ·
 - The **system message** is provider-agnostic
 - The **temperature** is normalized to 0.0-2.0 (engine maps to provider-specific scale)
 - The **structured output** uses JSON Schema (engine adapts to provider's native mechanism · JSON mode · function calling · etc.)
+- The **classification** (`classify:`) is model-agnostic · a decision model answers it through its choice interface, a generative one through the closed schema over the option keys ([02 §Classification](../spec/02-verbs.md#classification--classify-normative))
 - The **vision input** is provider-agnostic in the workflow · the engine adapts
 
 A workflow can switch providers with one line change (`model: ollama/qwen3.5:9b` → `model: mistral/mistral-large-latest`, or any other `<provider>/<name>`) for most use cases.
@@ -686,4 +786,4 @@ The reference engine implements `provider_options:` as best-effort pass-through.
 
 ---
 
-🦋 *<!-- canon:providers -->18<!-- /canon --> providers · 1 contract · sovereignty preserved.*
+🦋 *<!-- canon:providers -->19<!-- /canon --> providers · 1 contract · sovereignty preserved.*

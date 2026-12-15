@@ -411,6 +411,65 @@ Measured: with `./in/data.json` missing, the run exits 1 and
 written. Moving `after:` from `report` to `records` alone sends the report to
 quarantine.
 
+**After a gate, or after a send that carries a secret**, the report can
+read neither the gate's answer nor the send's record. A task that binds the
+answer without testing it in `when:` is refused `NIKA-SEC-014`, and one
+that tests it is skipped on « no », which a report must not be. The send's
+`output` and `status` carry the secret's taint: bound into the report's
+arguments they are refused `NIKA-SEC-006`, into `outputs:` `NIKA-SEC-007`
+([engine behaviors](engine-behaviors.md), « A secret's taint reaches every
+value of the call »). The report reads `nika:inspect` `view: records`
+instead: one `{ id, status, duration_ms }` per settled task and no output,
+so it says whether the send ran (`success`) or was skipped on « no »
+(`skipped`) without reading either value.
+
+```yaml
+nika: gated-send-report
+secrets:
+  team_hook:
+    source: env
+    key: TEAM_WEBHOOK_URL
+    egress:
+      - to: "nika:notify"
+        host_from_self: true
+permits:
+  tools: ["nika:prompt", "nika:notify", "nika:inspect", "nika:write"]
+  net:
+    http: ["hooks.slack.com"]
+  fs:
+    write: ["./out/run-report.json"]
+tasks:
+  approve:
+    invoke:
+      tool: "nika:prompt"
+      args: { message: "Send the nightly note to the team channel?" }
+  send:
+    with: { go: "${{ tasks.approve.output }}" }
+    when: ${{ with.go == true }}
+    invoke:
+      tool: "nika:notify"
+      args: { channel: webhook, target: "${{ secrets.team_hook }}", message: "Nightly report is ready" }
+  records:
+    after: { send: terminal }
+    invoke: { tool: "nika:inspect", args: { view: records } }
+  report:
+    after: { send: terminal }
+    with: { records: "${{ tasks.records.output }}" }
+    invoke:
+      tool: "nika:write"
+      args: { path: "./out/run-report.json", content: { records: "${{ with.records }}" }, create_dirs: true, overwrite: true }
+```
+
+Checked on 0.128.0: clean, its one hint the gate's `headless-prompt`
+advice (no `default:`, as a gate should be). It was not run, since a run
+asks the gate and sends. The same `records` and `report` behind a
+secret-bearing `exec:` ran on 0.128.0 and wrote
+`{ "id": "send", "status": "success" }`, then `"skipped"` when the send's
+`when:` was false. Adding `go: "${{ tasks.approve.output }}"` to the
+report's `with:` is refused `NIKA-SEC-014`, even unused; binding
+`sent: "${{ tasks.send.status }}"` and writing `${{ with.sent }}` in the
+report's `content:` is refused `NIKA-SEC-006`.
+
 ### Approve once, then let it run
 
 This is the kit's one statement of the gate rule; every other page links
@@ -473,6 +532,11 @@ How check counts a gate, measured on 0.125.0:
   A refused confirm is the value `false`, not an error, so every effect reads
   the answer: `with: { go: ... }` and `when: ${{ with.go == true }}` (check
   raises a `consent` hint on an effect whose reading it cannot prove).
+- A task that binds the answer tests it, a run report included: bound and
+  not tested in `when:`, it is refused `NIKA-SEC-014` (0.128.0). A report that must
+  run whatever the answer reads `nika:inspect` `view: records` instead
+  (« The always-run report » above, which also covers a send that carries
+  a secret).
 - A `mode: choice` or `mode: input` gate counts only before an effect whose
   `when:` tests its answer (`when: ${{ with.pick == 'send' }}`); the same
   choice gate without that `when:` is refused `NIKA-SEC-009`.

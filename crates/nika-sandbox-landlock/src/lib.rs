@@ -50,6 +50,12 @@
 //!   prefixes are added read-only; SENSITIVE user paths (`~/.ssh`, `~/.aws`,
 //!   arbitrary `$HOME` files) are bound NOWHERE, so they are absent from the
 //!   jail's mount namespace (deny-default · the strongest form of read-deny).
+//! - **Programs** — a command starts only from a path the jail holds: the
+//!   system folders or a declared grant. A refusal is one fixed sentence,
+//!   chosen by the first launcher line on stderr: the launcher's report that
+//!   it could not find the program (with where to install it), its report
+//!   that the program is not executable, or that the task's stderr holds the
+//!   line. No refusal copies a character of stderr.
 //!
 //! ## Coarseness (honest limits · identical to the sibling)
 //!
@@ -153,21 +159,64 @@ impl CommandSandbox for LandlockSandbox {
 /// any other non-zero so `capture: structured` cannot swallow a jail deny.
 /// A missing bind still surfaces as ENOENT (`No such file`); that class is
 /// not distinguishable from an authored miss and stays process.
+/// What a refusal says is [`refusal_reason`]'s.
 fn classify_terminal_outcome(status: i32, stderr: &str) -> ShellAdapterOutcome {
     if status == 0 {
         return ShellAdapterOutcome::process();
     }
-    let launcher_diagnostic = stderr
+    let launcher_line = stderr
         .lines()
         .map(str::trim_start)
-        .any(|line| line.starts_with("bwrap:"));
-    if status == 126 || launcher_diagnostic || stderr_signals_confinement_denial(stderr) {
-        ShellAdapterOutcome::authority_refusal(format!(
-            "landlock/bwrap refused the confined process (status {status})"
-        ))
+        .find(|line| line.starts_with("bwrap:"));
+    if status == 126 || launcher_line.is_some() || stderr_signals_confinement_denial(stderr) {
+        ShellAdapterOutcome::authority_refusal(refusal_reason(status, launcher_line))
     } else {
         ShellAdapterOutcome::process()
     }
+}
+
+/// The reason of a refusal: one fixed sentence, chosen by the first launcher line, trimmed at
+/// the end, and copying no character of it:
+/// - `bwrap: execvp <anything>: No such file or directory`: the launcher's report that it could
+///   not find the command's program in the jail, what the jail holds ([`system_folders`] and
+///   the declared grants) and where to install the program;
+/// - `bwrap: execvp <anything>: Permission denied`: the launcher's report that the program is
+///   not executable in the jail, and what to check;
+/// - any other launcher line: that the task's stderr holds it.
+///
+/// With no launcher line, the reason is the first sentence alone.
+fn refusal_reason(status: i32, launcher_line: Option<&str>) -> String {
+    let refused = format!("landlock/bwrap refused the confined process (status {status})");
+    let Some(line) = launcher_line.map(str::trim_end) else {
+        return refused;
+    };
+    let execvp = line.strip_prefix("bwrap: execvp ");
+    if execvp.is_some_and(|rest| rest.ends_with(": No such file or directory")) {
+        format!(
+            "{refused}: stderr carries the launcher's report that it could not find the \
+             command's program in the jail, which holds the system folders ({}) and the paths \
+             the workflow grants. If the program is installed elsewhere, install it under one \
+             of them or grant its folder for reading in `permits.fs.read`.",
+            system_folders()
+        )
+    } else if execvp.is_some_and(|rest| rest.ends_with(": Permission denied")) {
+        format!(
+            "{refused}: stderr carries the launcher's report that the command's program is not \
+             executable in the jail; make it executable, or check that its folder is granted \
+             for reading."
+        )
+    } else {
+        format!("{refused}: stderr carries a line from the launcher; the task's stderr holds it.")
+    }
+}
+
+/// The folders of [`SYSTEM_RO_BINDS`] a program can be installed under, as a refusal names
+/// them: every entry not under `/etc`.
+fn system_folders() -> String {
+    (SYSTEM_RO_BINDS.iter().copied())
+        .filter(|path| !Path::new(path).starts_with("/etc"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The availability DECISION, pure — Linux AND the launcher binary both
@@ -484,7 +533,7 @@ fn unbound_writes(spec: &SandboxSpec) -> Option<String> {
         .collect();
     (!absent.is_empty()).then(|| {
         format!(
-            "nika exec: the Linux jail binds only paths that exist, so a jailed command cannot \
+            "nika sandbox: the Linux jail binds only paths that exist, so a jailed command cannot \
              create {}: {} · grant the directory instead, and make sure it exists before an \
              exec writes into it",
             if absent.len() == 1 {
@@ -617,6 +666,8 @@ const SYSTEM_ROOTS: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod refusal;
 
     fn apply(outcome: ShellAdapterOutcome) -> Result<(), nika_kernel::ShellError> {
         nika_kernel::ShellResult::new(126, r#"{"ok":true}"#, "", std::time::Duration::ZERO)
@@ -1102,7 +1153,7 @@ mod tests {
         assert_eq!(
             line,
             format!(
-                "nika exec: the Linux jail binds only paths that exist, so a jailed command \
+                "nika sandbox: the Linux jail binds only paths that exist, so a jailed command \
                  cannot create these write grants: {}, {} · grant the directory instead, and \
                  make sure it exists before an exec writes into it",
                 file.display(),

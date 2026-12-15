@@ -13,7 +13,12 @@
 #     be read from the command; a refused resume is
 #     told to run the same resume line again, never to start over, after
 #     giving again what the first run was given (exit 3) or fixing the
-#     file (exit 2); any other failed command draws nothing; a broken
+#     file (exit 2); the exit code is read as the run's only when the run
+#     ends the line (its arguments, redirections and a final tee-like pipe
+#     after it at most): after another command, a second run or a pipe
+#     into another program, the code is said to maybe be another command's,
+#     no exit meaning is stated, and the trace written in the last minutes
+#     is named; any other failed command draws nothing; a broken
 #     payload is said, never fatal;
 #   · the compaction notes name the run that waits and the workflow changed
 #     in the session, never the question's text; nothing to keep is silence;
@@ -159,6 +164,55 @@ check "and says where to look" "$out" "nika trace ls"
 touch "$P/$TRACE"
 out="$(failure 'nika run workflows/a.nika' 1 "$P" | hint)"
 check "a trace written just now is named again" "$out" "$TRACE"
+
+# ── the exit code is the run's only when the run ends the line
+# The line of the public report: the run wrote its trace, then `ls` failed
+# with 2. Read as the run's, exit 2 would say « no trace, do not read one ».
+out="$(failure 'nika run workflows/a.nika --max-cost-usd 0.05; ls missing-dir' 2 "$P" | hint)"
+rc=$?
+refuse "a command after the run: exit 2 is not called a refusal" "$out" "is a refusal before anything ran"
+refuse "and the run is not said to have left no trace" "$out" "left no trace"
+check "the code is said to be the whole line's" "$out" "may belong to another command"
+check "and the trace written since the line started is named" "$out" "$TRACE"
+check "and its time is to be read" "$out" "nika trace ls"
+check "a second run still needs the person's yes" "$out" "needs the person's yes"
+if [ "$rc" -eq 0 ]; then echo "ok   and the hook still exits 0"; else
+  echo "FAIL the hint exited $rc on a chained line"
+  FAILS=$((FAILS + 1))
+fi
+for code in 1 3 4; do
+  out="$(failure 'nika run workflows/a.nika && ls missing-dir' "$code" "$P" | hint)"
+  check "exit $code after a chained command may be another command's" "$out" "may belong to another command"
+  refuse "exit $code after a chained command is not called a pause" "$out" "is a pause, not a failure"
+  refuse "exit $code after a chained command is not called a refusal" "$out" "is a refusal before anything ran"
+done
+for line in 'nika run workflows/a.nika | grep -v ok' 'nika run workflows/a.nika || true' \
+  'nika run workflows/a.nika; nika run workflows/b.nika' 'nika run workflows/a.nika &' \
+  'nika run workflows/a.nika | tail -5 | grep x' 'nika run workflows/a.nika --var tag=#1; ls missing-dir'; do
+  out="$(failure "$line" 2 "$P" | hint)"
+  check "the code is not the run's: $line" "$out" "may belong to another command"
+done
+out="$(failure 'nika run workflows/a.nika --resume .nika/traces/t.ndjson --answer approve=true; ls x' 3 "$P" | hint)"
+refuse "a chained resume line is not told its resume was refused" "$out" "refused the resume"
+check "and is told the code may be another command's" "$out" "may belong to another command"
+for line in 'nika run workflows/a.nika 2>&1' 'nika run workflows/a.nika >run.log 2>&1' \
+  'nika run workflows/a.nika;' 'nika run workflows/a.nika 2>&1 | tail -20' \
+  'nika run workflows/a.nika | tee run.log' 'cd other && nika run workflows/a.nika 2>/dev/null'; do
+  out="$(failure "$line" 2 "$ROOT" | hint)"
+  check "the run ends the line, its code is read: $line" "$out" "is a refusal before anything ran"
+  refuse "and no other command is blamed: $line" "$out" "may belong to another command"
+done
+out="$(failure 'nika run workflows/a.nika 2>&1 | tee run.log' 4 "$P" | hint)"
+check "a final tee keeps the pause readable" "$out" "is a pause, not a failure"
+touch -t 202501010000 "$P/$TRACE"
+out="$(failure 'nika run workflows/a.nika; ls missing-dir' 2 "$P" | hint)"
+refuse "an old trace is not named for a chained line" "$out" "$TRACE"
+check "and the line is told no recent trace exists" "$out" "was written in the last"
+check "and how to see what refused the run" "$out" "nika check <file>"
+touch "$P/$TRACE"
+out="$(failure "cd \$WORK && nika run a.nika; ls missing-dir" 2 "$P" | hint)"
+refuse "a chained line with an unread folder names no trace" "$out" ".ndjson"
+check "and says where to list them" "$out" "nika trace ls"
 
 # ── the notes kept through a compaction
 cat >"$ROOT/bin/nika" <<STUB

@@ -101,6 +101,12 @@ nothing else changes.
 
 ## A run that was refused, a run that stopped
 
+The exit code a shell reports is the whole line's. It is the run's only
+when `nika run` was the last command of the line; after a chained command,
+a second run or a pipe into another program it may belong to that other
+command, so read the newest trace written since the line started (`nika
+trace ls` gives the age of each) before giving the code any meaning below.
+
 Exit 2 or 3 is a refusal before anything ran: no step ran, nothing was
 paid, and the run left no trace. Do not read a trace for it: with no trace
 named, `nika trace outputs` reads the latest one in the project, which is

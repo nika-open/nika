@@ -27,10 +27,14 @@ repair, because that classification is yours.
 
 **`permits:` is the boundary, and ABSENT MEANS ZERO AUTHORITY:** any
 effect under no block refuses `NIKA-AUTH-006` at check, before a token
-is spent. A pure-compute body states the zero explicitly as
-`permits: {}`. `nika check --infer-permits <file>` prints the tightest
-block — paste it in, and from then on the boundary is default-deny: a
-new host, path or tool must be added consciously, in a reviewable diff.
+is spent. Once a block is declared, an effect it does not grant refuses
+`NIKA-SEC-004`, and the finding names the axis and the grant to add
+(`[NIKA-SEC-004 · tools] … fix: add "nika:write" to permits.tools`;
+the same for `fs`, `net` and `exec`). A pure-compute body states the
+zero explicitly as `permits: {}`. `nika check --infer-permits <file>`
+prints the tightest block — paste it in, and from then on the boundary
+is default-deny: a new host, path or tool must be added consciously, in
+a reviewable diff.
 A permit bound is always a literal, never an interpolation
 (`NIKA-AUTH-007`), and `*.example.com` is refused — a subdomain
 wildcard hands the boundary to the zone operator; name exact hosts

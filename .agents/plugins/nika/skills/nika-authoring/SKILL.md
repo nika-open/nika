@@ -132,8 +132,10 @@ tool and read grants, or explicitly supply the required files as context.
   `invoke`, `agent` per task. Use `nika spec --schema` and `nika catalog --tools`.
 - Values belong in `inputs:`, `const:`, `secrets:`. Bind task data with `with:`;
   `after:` orders without data. Secrets use declared stores and `egress:` sinks.
-- `permits:` bounds intended effects. Missing grants mean zero authority
-  (`NIKA-AUTH-006`); pure compute declares `permits: {}`. Review
+- `permits:` bounds intended effects. An absent block is zero authority
+  (`NIKA-AUTH-006` on any effect); under a declared block, an effect it does
+  not grant is `NIKA-SEC-004`, naming `tools`, `fs`, `net` or `exec`. Pure
+  compute declares `permits: {}`. Review
   `nika check <file> --infer-permits` proposals against the requested scope.
   Do not widen grants merely to silence findings. For `lift:` (`law: taint` or
   `law: data-as-code`), read the language reference; a lift grants no permit.

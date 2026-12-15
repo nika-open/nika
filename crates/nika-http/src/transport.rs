@@ -24,7 +24,7 @@ pub(super) fn map_send_error(
             duration_ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
         };
     }
-    if let Some(tls) = tls_failure(error) {
+    if let Some(tls) = handshake_failure(error.is_connect(), error) {
         return HttpError::Tls {
             reason: format!("{}: {tls}", endpoint_origin(endpoint)),
         };
@@ -40,6 +40,17 @@ pub(super) fn map_send_error(
     } else {
         HttpError::Other { reason }
     }
+}
+
+/// A failed TLS handshake: the TLS library's error in the chain of an error raised while
+/// connecting (`connecting`, reqwest's `is_connect`). The same library's error raised later, a
+/// fatal alert or a bad record in the middle of a body, is not a handshake: the caller keeps the
+/// mapping it had (a body cut mid-stream is no `Tls`, so never retried as a connection).
+pub(super) fn handshake_failure<'e>(
+    connecting: bool,
+    error: &'e (dyn Error + 'static),
+) -> Option<&'e rustls::Error> {
+    connecting.then(|| tls_failure(error)).flatten()
 }
 
 /// The TLS library's own error in the source chain, when the handshake failed (the certificate,
@@ -171,6 +182,24 @@ mod tests {
             "not tls",
         )));
         assert_eq!(tls_failure(&other_io), None);
+    }
+
+    /// #2361 review · the TLS library's error is a failed handshake only while connecting: the
+    /// same error raised by a body read or a stream chunk (a fatal alert, a bad record mid-body)
+    /// is not, and keeps the mapping it had.
+    #[test]
+    fn a_tls_error_after_the_handshake_is_not_a_handshake_failure() {
+        let alert = || {
+            Wrap(Box::new(std::io::Error::other(std::io::Error::new(
+                ErrorKind::InvalidData,
+                rustls::Error::DecryptError,
+            ))))
+        };
+        assert_eq!(
+            handshake_failure(true, &alert()),
+            Some(&rustls::Error::DecryptError)
+        );
+        assert_eq!(handshake_failure(false, &alert()), None);
     }
 
     #[test]

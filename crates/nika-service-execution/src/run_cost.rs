@@ -512,9 +512,11 @@ pub fn readiness(
     })
 }
 
-/// Where the fresh choice an unknown-cost route needs can be made, and where it cannot (#2365).
-const ASKED_ONCE: &str = "a `nika run` on a terminal asks it once, and a run without a terminal \
-     (CI, a schedule, an agent, `--json`) refuses whatever `--max-cost-usd` says";
+/// Where `nika run` makes the fresh choice an unknown-cost route needs, and where it cannot
+/// (#2365). Other hosts answer it their own way (`nika serve` asks its client; a standing rule
+/// admits a scheduled run), so the words claim only `nika run`'s.
+const ASKED_ONCE: &str = "`nika run` asks it once on a terminal, and `nika run` without a \
+     terminal (`--json`, CI, an agent's shell) refuses it whatever `--max-cost-usd` says";
 
 /// Why the routes of `models` are of unknown cost to the Run's admission, in the words Check
 /// and the Run's refusal share (#2365): the admission takes only an exact sourced tariff, never

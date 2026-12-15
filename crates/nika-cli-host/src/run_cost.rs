@@ -225,14 +225,14 @@ pub fn prepare(
     if dispatch.as_ref().is_ok_and(|bound| bound.requests() == 0) {
         return Ok(RunCostPlan::Zero(Box::new(run_observer(wf))));
     }
-    // A host that cannot ask names the routes and the way forward (#2365): a ceiling does not
-    // admit an unknown price, a terminal's one-time choice or a tariffed model does.
+    // A host that cannot ask names the routes and one more way forward (#2365): its own
+    // refusal says where the choice can be made, a ceiling alone never admits an unknown price,
+    // and a model whose route has a tariff needs no choice.
     ask().map_err(|refusal| {
         let models: Vec<&str> = unknown.iter().map(|(model, _)| model.as_str()).collect();
         format!(
-            "{refusal} · {}, so `--max-cost-usd` cannot admit it: run it from a terminal, where \
-             `nika run` asks once before any request, or choose a model whose route has an \
-             admission tariff; nothing ran",
+            "{refusal} · {}: a ceiling alone admits no unknown price, and a model whose route \
+             has an admission tariff needs no choice; nothing ran",
             nika_service_execution::run_cost::no_admission_tariff(&models)
         )
     })?;

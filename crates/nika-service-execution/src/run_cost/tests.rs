@@ -939,7 +939,7 @@ fn readiness_names_the_same_typed_bound_and_zero_needs_no_choice() {
         "{one}"
     );
     assert!(
-        one.contains("refuses whatever `--max-cost-usd` says"),
+        one.contains("`nika run` without a terminal (`--json`, CI, an agent's shell) refuses it"),
         "{one}"
     );
     let empty = FAN.replace("[a, b, c]", "[]");

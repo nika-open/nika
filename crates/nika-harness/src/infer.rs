@@ -268,20 +268,52 @@ pub struct HarnessInferOutcome {
     pub transmitted_effort: Option<String>,
 }
 
-/// The effort a one-shot may put on its command line: a level word (`low`, `xhigh`), lower-case
-/// ASCII letters only and at most 16 of them, so no value can reach the command as anything but
-/// one plain word. `Err` is the refusal, before the seat is spawned.
-pub(crate) fn effort_word(effort: &str) -> Result<&str, InferGradeError> {
-    if !effort.is_empty() && effort.len() <= 16 && effort.bytes().all(|b| b.is_ascii_lowercase()) {
-        return Ok(effort);
+/// The one-shot effort `seat` carries `level` with, or the refusal before the seat is spawned:
+/// a seat whose one-shot takes no effort, or a level outside the closed list its CLI documents
+/// (#2372).
+pub(crate) fn one_shot_effort(
+    seat: &str,
+    level: &str,
+) -> Result<nika_types::access::OneShotEffort, InferGradeError> {
+    let Some(effort) =
+        nika_types::access::HarnessRuntime::lookup(seat).and_then(|row| row.one_shot_effort)
+    else {
+        return Err(refused(format!(
+            "reasoning effort `{}` cannot ride this direct one-shot: its command carries no \
+             effort flag; nothing was sent",
+            crate::quote::quoted(level)
+        )));
+    };
+    if !effort.takes(level) {
+        return Err(refused(format!(
+            "reasoning effort `{}` is not a level the `{seat}` one-shot takes ({}, as {} \
+             documents it); nothing was sent",
+            crate::quote::quoted(level),
+            effort.levels_line(),
+            effort.measured
+        )));
     }
-    Err(InferGradeError::Refused {
-        witness: format!(
-            "reasoning effort `{}` is not a level word a one-shot command carries (lower-case \
-             letters only); nothing was sent",
-            crate::quote::quoted(effort)
-        ),
-    })
+    Ok(effort)
+}
+
+/// The refusal of an effort on a CLI older than the first version measured to take its flag:
+/// its spawn-time `--version` answered `version`, before any prompt (#2372).
+pub(crate) fn effort_version(
+    effort: &nika_types::access::OneShotEffort,
+    seat: &str,
+    version: (u32, u32, u32),
+) -> Result<(), InferGradeError> {
+    if effort.carried_on(version) {
+        return Ok(());
+    }
+    let (major, minor, patch) = version;
+    let (since_major, since_minor, since_patch) = effort.since;
+    Err(refused(format!(
+        "the `{seat}` one-shot answered {major}.{minor}.{patch}, older than \
+         {since_major}.{since_minor}.{since_patch}, the first version measured to take `{}` \
+         ({}): update it, or drop the effort; nothing was sent",
+        effort.flag, effort.measured
+    )))
 }
 
 /// The codex config key a one-shot sets the effort through (`codex exec -c <key>=<level>`).
@@ -463,13 +495,11 @@ impl CodexExec {
         if let Some(model) = model {
             command.arg("--model").arg(model);
         }
-        // #2372 · the effort rides the config key every attested codex-cli reads (`-c` is its
-        // config override on all the measured minors: 0.160, 0.162, 0.174).
-        let effort = request.effort.as_deref().map(effort_word).transpose()?;
+        let effort = attested.effort(request.effort.as_deref())?;
         if let Some(effort) = effort {
             command
                 .arg("-c")
-                .arg(format!("{CODEX_EFFORT_KEY}={effort}"));
+                .arg(format!("{CODEX_EFFORT_KEY}=\"{effort}\""));
         }
         if let Some(path) = schema_path.as_deref() {
             command.arg("--output-schema").arg(path);
@@ -550,6 +580,17 @@ struct Attested {
 }
 
 impl Attested {
+    /// The level the one-shot carries (#2372): a documented level, on a minor measured to take
+    /// the effort key, set through `-c` as a TOML string; `None` when none was asked.
+    fn effort<'a>(&self, level: Option<&'a str>) -> Result<Option<&'a str>, InferGradeError> {
+        let Some(level) = level else {
+            return Ok(None);
+        };
+        let carried = one_shot_effort("codex", level)?;
+        effort_version(&carried, "codex", (self.version.0, self.version.1, 0))?;
+        Ok(Some(level))
+    }
+
     /// A model the catalog handed to the seat does not list would run on
     /// an entry nobody read back: it is refused before the prompt. A
     /// profile with no catalog, or a request that names no Codex model,
@@ -636,16 +677,7 @@ impl InferGradeSeat {
                 Adapter::Codex(_) => "codex",
                 Adapter::OneShot(one_shot) => one_shot.cli().seat(),
             };
-            if nika_types::access::HarnessRuntime::lookup(seat)
-                .and_then(|row| row.one_shot_effort)
-                .is_none()
-            {
-                return Err(refused(format!(
-                    "reasoning effort `{effort}` cannot ride this direct one-shot: its command \
-                     carries no effort flag; nothing was sent"
-                )));
-            }
-            effort_word(effort)?;
+            one_shot_effort(seat, effort)?;
         }
         match &self.adapter {
             Adapter::Codex(codex) => codex.run(request).await,

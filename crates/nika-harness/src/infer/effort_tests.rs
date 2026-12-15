@@ -14,7 +14,7 @@
 
 use nika_kernel::ai::provider::{InferRequest, Message, ProviderInferDyn, ReasoningEffort, Role};
 
-use super::tests::scripted_codex;
+use super::tests::{scripted_codex, scripted_codex_with};
 use super::*;
 
 /// A scripted `codex` that leaves a marker for every prompt it receives,
@@ -48,11 +48,20 @@ fn recording_codex(args: &Path) -> (tempfile::TempDir, PathBuf) {
     .to_string();
     let started = r#"{"type":"turn.started"}"#;
     let completed = r#"{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}"#;
-    scripted_codex(&format!(
-        "for arg in \"$@\"; do printf '%s\\n' \"$arg\" >> '{}'; done\ncat >/dev/null\n\
-         printf '%s\\n' '{started}'\nprintf '%s\\n' '{item}'\nprintf '%s\\n' '{completed}'\n",
-        args.display()
-    ))
+    // The measured catalog minor (0.174), the first codex-cli measured to take the effort key.
+    let prelude = super::catalog_tests::catalog_minor(
+        "false",
+        &super::catalog_tests::ships(),
+        super::catalog_tests::EFFECTIVE_IS_THE_FILE,
+    );
+    scripted_codex_with(
+        &prelude,
+        &format!(
+            "for arg in \"$@\"; do printf '%s\\n' \"$arg\" >> '{}'; done\ncat >/dev/null\n\
+             printf '%s\\n' '{started}'\nprintf '%s\\n' '{item}'\nprintf '%s\\n' '{completed}'\n",
+            args.display()
+        ),
+    )
 }
 
 /// The `-c` override a recorded call carried for the effort, if any.
@@ -83,7 +92,7 @@ async fn an_explicit_authoring_effort_rides_the_native_seat() {
     assert!(format!("{:?}", response.content).contains("the answer"));
     assert_eq!(
         effort_override(&args).as_deref(),
-        Some("model_reasoning_effort=high")
+        Some("model_reasoning_effort=\"high\"")
     );
 }
 
@@ -116,12 +125,13 @@ async fn a_direct_codex_seat_carries_and_records_the_effort() {
     let args = room.path().join("args");
     let (_dir, bin) = recording_codex(&args);
     let outcome = seat(bin)
-        .run(HarnessInferRequest::new("hi", "openai/gpt-5.5").with_effort(Some("xhigh".into())))
+        .run(HarnessInferRequest::new("hi", "openai/gpt-a").with_effort(Some("xhigh".into())))
         .await
         .expect("the effort rides the one-shot");
+    // A TOML string: the value `-c` reads can only be the level.
     assert_eq!(
         effort_override(&args).as_deref(),
-        Some("model_reasoning_effort=xhigh")
+        Some("model_reasoning_effort=\"xhigh\"")
     );
     assert_eq!(
         (
@@ -139,7 +149,16 @@ async fn an_effort_no_flag_can_carry_is_refused_before_the_seat_runs() {
     let room = tempfile::tempdir().expect("tempdir");
     let marker = room.path().join("prompts");
     let (_dir, bin) = marking_codex(&marker);
-    for effort in ["high; rm -rf", "HIGH", "", "averyveryverylongeffort"] {
+    for effort in [
+        "high; rm -rf",
+        "HIGH",
+        "High",
+        "true",
+        "inf",
+        "nan",
+        "ultra",
+        "",
+    ] {
         let err = seat(bin.clone())
             .run(HarnessInferRequest::new("hi", "openai/gpt-5.5").with_effort(Some(effort.into())))
             .await
@@ -164,4 +183,25 @@ async fn an_effort_no_flag_can_carry_is_refused_before_the_seat_runs() {
         err.to_string().contains("`low`") && err.to_string().contains("no effort flag"),
         "{err}"
     );
+}
+
+/// #2372 · a codex-cli older than the first version measured to take the effort key refuses the
+/// effort at its spawn-time attestation: no prompt reaches it.
+#[tokio::test]
+async fn an_effort_on_a_codex_older_than_measured_is_refused_before_the_prompt() {
+    let room = tempfile::tempdir().expect("tempdir");
+    let marker = room.path().join("prompts");
+    let (_dir, bin) = marking_codex(&marker);
+    let err = seat(bin)
+        .run(HarnessInferRequest::new("hi", "openai/gpt-5.5").with_effort(Some("high".into())))
+        .await
+        .expect_err("0.160 was not measured to take the effort key");
+    let text = err.to_string();
+    assert!(
+        text.contains("answered 0.160.0, older than 0.174.0")
+            && text.contains("`model_reasoning_effort`")
+            && text.contains("nothing was sent"),
+        "{text}"
+    );
+    assert!(!marker.exists(), "zero prompts");
 }

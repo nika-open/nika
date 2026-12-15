@@ -941,7 +941,7 @@ pub nika_types::access::HarnessRuntime::id: &'static str
 pub nika_types::access::HarnessRuntime::image_channel: core::option::Option<nika_types::access::SeatImageChannel>
 pub nika_types::access::HarnessRuntime::needs_account: bool
 pub nika_types::access::HarnessRuntime::not_installed: &'static str
-pub nika_types::access::HarnessRuntime::one_shot_effort: core::option::Option<&'static str>
+pub nika_types::access::HarnessRuntime::one_shot_effort: core::option::Option<nika_types::access::OneShotEffort>
 pub nika_types::access::HarnessRuntime::served_id_is_model_namespace: bool
 pub nika_types::access::HarnessRuntime::serves_engine_tools: bool
 pub nika_types::access::HarnessRuntime::sign_in_unjudged: core::option::Option<&'static str>
@@ -994,6 +994,48 @@ impl<T> core::clone::CloneToUninit for nika_types::access::HarnessRuntime where 
 pub unsafe fn nika_types::access::HarnessRuntime::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_types::access::HarnessRuntime
 pub fn nika_types::access::HarnessRuntime::from(t: T) -> T
+#[non_exhaustive] pub struct nika_types::access::OneShotEffort
+pub nika_types::access::OneShotEffort::flag: &'static str
+pub nika_types::access::OneShotEffort::levels: &'static [&'static str]
+pub nika_types::access::OneShotEffort::measured: &'static str
+pub nika_types::access::OneShotEffort::since: (u32, u32, u32)
+impl nika_types::access::OneShotEffort
+pub fn nika_types::access::OneShotEffort::carried_on(&self, version: (u32, u32, u32)) -> bool
+pub fn nika_types::access::OneShotEffort::levels_line(&self) -> alloc::string::String
+pub fn nika_types::access::OneShotEffort::takes(&self, level: &str) -> bool
+impl core::clone::Clone for nika_types::access::OneShotEffort
+pub fn nika_types::access::OneShotEffort::clone(&self) -> nika_types::access::OneShotEffort
+impl core::cmp::Eq for nika_types::access::OneShotEffort
+impl core::cmp::PartialEq for nika_types::access::OneShotEffort
+pub fn nika_types::access::OneShotEffort::eq(&self, other: &nika_types::access::OneShotEffort) -> bool
+impl core::fmt::Debug for nika_types::access::OneShotEffort
+pub fn nika_types::access::OneShotEffort::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for nika_types::access::OneShotEffort
+pub fn nika_types::access::OneShotEffort::hash<__H: core::hash::Hasher>(&self, state: &mut __H)
+impl core::marker::Copy for nika_types::access::OneShotEffort
+impl core::marker::StructuralPartialEq for nika_types::access::OneShotEffort
+impl<T, U> core::convert::Into<U> for nika_types::access::OneShotEffort where U: core::convert::From<T>
+pub fn nika_types::access::OneShotEffort::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_types::access::OneShotEffort where U: core::convert::Into<T>
+pub type nika_types::access::OneShotEffort::Error = core::convert::Infallible
+pub fn nika_types::access::OneShotEffort::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_types::access::OneShotEffort where U: core::convert::TryFrom<T>
+pub type nika_types::access::OneShotEffort::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_types::access::OneShotEffort::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_types::access::OneShotEffort where T: core::clone::Clone
+pub type nika_types::access::OneShotEffort::Owned = T
+pub fn nika_types::access::OneShotEffort::clone_into(&self, target: &mut T)
+pub fn nika_types::access::OneShotEffort::to_owned(&self) -> T
+impl<T> core::any::Any for nika_types::access::OneShotEffort where T: 'static + ?core::marker::Sized
+pub fn nika_types::access::OneShotEffort::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_types::access::OneShotEffort where T: ?core::marker::Sized
+pub fn nika_types::access::OneShotEffort::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_types::access::OneShotEffort where T: ?core::marker::Sized
+pub fn nika_types::access::OneShotEffort::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_types::access::OneShotEffort where T: core::clone::Clone
+pub unsafe fn nika_types::access::OneShotEffort::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_types::access::OneShotEffort
+pub fn nika_types::access::OneShotEffort::from(t: T) -> T
 #[non_exhaustive] pub struct nika_types::access::ProfileBinding
 pub nika_types::access::ProfileBinding::launch_option: &'static str
 pub nika_types::access::ProfileBinding::measured_on: &'static str

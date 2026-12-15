@@ -460,6 +460,20 @@ mod seats {
             .with_effort(Some("high".into()));
         let codex = plan(&[infer("openai/gpt-5.5")], &probes, None, &req);
         assert!(codex.is_admitted(), "{:?}", codex.pin_refusal);
+        // The level reaching the command is one of the CLI's documented levels: anything else
+        // is refused at plan time, before a seat starts.
+        for level in ["High", "true", "inf", "nan", "ultra", "high; rm -rf", ""] {
+            let req = AccessRequirement::new()
+                .with_via(Some("codex".into()))
+                .with_effort(Some(level.into()));
+            let (code, message) = refusal(&plan(&[infer("openai/gpt-5.5")], &probes, None, &req));
+            assert_eq!(code, "1800", "{level:?}");
+            assert!(
+                message.contains(&format!("`run.reasoning.effort: {level}` is not a level"))
+                    && message.contains("none · minimal · low · medium · high · xhigh · max"),
+                "{message}"
+            );
+        }
         let probes =
             vec![harness_probe("grok-build", &["xai"], true, true).with_product_present(true)];
         let req = AccessRequirement::new()

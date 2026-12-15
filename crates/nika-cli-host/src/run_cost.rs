@@ -225,7 +225,17 @@ pub fn prepare(
     if dispatch.as_ref().is_ok_and(|bound| bound.requests() == 0) {
         return Ok(RunCostPlan::Zero(Box::new(run_observer(wf))));
     }
-    ask()?;
+    // A host that cannot ask names the routes and the way forward (#2365): a ceiling does not
+    // admit an unknown price, a terminal's one-time choice or a tariffed model does.
+    ask().map_err(|refusal| {
+        let models: Vec<&str> = unknown.iter().map(|(model, _)| model.as_str()).collect();
+        format!(
+            "{refusal} · {}, so `--max-cost-usd` cannot admit it: run it from a terminal, where \
+             `nika run` asks once before any request, or choose a model whose route has an \
+             admission tariff; nothing ran",
+            nika_service_execution::run_cost::no_admission_tariff(&models)
+        )
+    })?;
     // The host's own review stays a message: the typed reason renders its words.
     let dispatch = dispatch.map_err(|e| e.to_string())?;
     let launch = match launch {

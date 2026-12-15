@@ -277,6 +277,12 @@ fn a_non_terminal_stdin_gets_no_question_and_sends_nothing() {
         text.contains("cannot obtain a fresh one-time choice"),
         "{text}"
     );
+    // #2365 · the refusal names the route without a tariff and the way forward.
+    assert!(
+        text.contains("has no exact admission tariff in this binary")
+            && text.contains("`--max-cost-usd` cannot admit it: run it from a terminal"),
+        "{text}"
+    );
     assert!(!String::from_utf8_lossy(&out.stderr).contains("continue once?"));
     assert_eq!(calls(root.path()), 0);
 }

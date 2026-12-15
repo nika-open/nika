@@ -48,8 +48,13 @@
 //!   files of the run root, of each folder above it that a write grant
 //!   reaches and of each write mount. Each folder above them that a write
 //!   mount holds inside it stays where it is (`SandboxSpec::fs_write_denied`;
-//!   each backend holds what it can). A spec without a write grant denies
-//!   nothing.
+//!   each backend holds what it can), except the path a write grant written
+//!   without `*` and without a trailing `/` names: there a regular file is
+//!   created, written in place and appended to, and nothing else
+//!   (`SandboxSpec::fs_write_file_only`), so a file granted beside its folder
+//!   is written while it is never removed or replaced, nor made a folder, a
+//!   link or a pipe. Both lists follow from the grants alone, never from what
+//!   stands on disk. A spec without a write grant denies nothing.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -110,7 +115,7 @@ pub fn spec_of_with_home(
     let mut spec = SandboxSpec::new();
     spec.fs_read = read.iter().map(|g| absolutize(root, g, home)).collect();
     spec.fs_write = write.iter().map(|g| absolutize(root, g, home)).collect();
-    spec.fs_write_denied = denied_writes(root, &spec.fs_write);
+    (spec.fs_write_denied, spec.fs_write_file_only) = held_writes(root, &spec.fs_write);
     for (grant, access) in spec
         .fs_read
         .iter()
@@ -168,8 +173,10 @@ pub fn read_only_project_paths(folder: &str) -> Vec<String> {
     out
 }
 
-/// The paths an exec jail never writes, whatever its write grants open
-/// (`SandboxSpec::fs_write_denied`), each once:
+/// The paths an exec jail holds whatever its write grants open, each once, as
+/// `(denied, file_only)`.
+///
+/// `denied` (`SandboxSpec::fs_write_denied`), the paths it never writes:
 /// - the project paths of the run root ([`read_only_project_paths`]);
 /// - the project paths of each folder from the run root up, and of each write
 ///   mount and each folder above it, that a write mount reaches (a mount that
@@ -177,13 +184,23 @@ pub fn read_only_project_paths(folder: &str) -> Vec<String> {
 /// - as a folder entry, each folder above one of those paths that a write
 ///   mount holds inside it, so the path stays where it is.
 ///
-/// Empty when nothing is writable. Every path is spelled from the same root
-/// as the grants, folded lexically; the jail resolves it.
-fn denied_writes(root: &Path, writes: &[String]) -> Vec<String> {
+/// `file_only` (`SandboxSpec::fs_write_file_only`), the paths that take a
+/// regular file and nothing else: each such folder entry that a write grant
+/// written without `*` and without a trailing `/` names
+/// ([`file_and_folder_mounts`]), so a file granted beside its folder is
+/// written while no folder, link or pipe is made there. A project path, the
+/// folder a grant written with `*` or a trailing `/` names, the run root and
+/// each folder above it stay in `denied` when such a grant names them too.
+///
+/// Both empty when nothing is writable. Nothing is read on disk: both lists
+/// follow from the grants alone. Every path is spelled from the same root as
+/// the grants, folded lexically; the jail resolves it.
+fn held_writes(root: &Path, writes: &[String]) -> (Vec<String>, Vec<String>) {
     if writes.is_empty() {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let mounts = write_mounts(writes);
+    let (files, folders) = file_and_folder_mounts(writes);
     let root = lexically_normalize(root);
     // A relative root names no folder the jail can hold.
     let anchored = root.starts_with('/');
@@ -206,16 +223,44 @@ fn denied_writes(root: &Path, writes: &[String]) -> Vec<String> {
         }
     }
     let held = out.clone();
+    let mut file_only = Vec::new();
     for path in &held {
         for folder in Path::new(path).ancestors().skip(1) {
             let folder = folder.to_string_lossy();
             let folder = folder.trim_end_matches('/');
-            if mounts.iter().any(|mount| holds_inside(mount, folder)) {
+            if !mounts.iter().any(|mount| holds_inside(mount, folder)) {
+                continue;
+            }
+            let named = |list: &[String]| list.iter().any(|entry| same_name(entry, folder));
+            // A project path, a folder a grant names, the run root and the folders above it stay
+            // held whatever names them.
+            let stays_held =
+                named(&held) || named(&folders) || (anchored && reaches(folder, &root));
+            if named(&files) && !stays_held {
+                push_once(&mut file_only, folder.to_owned());
+            } else {
                 push_once(&mut out, folder.to_owned());
             }
         }
     }
-    out
+    (out, file_only)
+}
+
+/// The write mounts of the grants that may name a file, then those of the
+/// grants that name a folder, each folded as [`write_mounts`] folds it. A
+/// grant names a folder when it is written with a `*` (its mount is the
+/// folder before the pattern), or when it ends with `/`, `/.` or `/..`, as
+/// written or as [`absolutize`] keeps it, relative or absolute.
+fn file_and_folder_mounts(writes: &[String]) -> (Vec<String>, Vec<String>) {
+    let (files, folders): (Vec<String>, Vec<String>) =
+        (writes.iter().cloned()).partition(|grant| !grant.contains('*') && !folder_intent(grant));
+    (write_mounts(&files), write_mounts(&folders))
+}
+
+/// Whether `grant` is written as a folder: it ends with `/`, or its last
+/// component is `.` or `..`.
+fn folder_intent(grant: &str) -> bool {
+    grant.ends_with('/') || matches!(grant.rsplit('/').next(), Some("." | ".."))
 }
 
 /// Each absolute write mount, folded lexically (`.`, `..`, `//`) and without
@@ -265,6 +310,7 @@ fn strip_folder<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
 }
 
 /// Whether two spellings name the same entry on the host's default volume.
+/// ASCII letter case only: the profile's literal rules fold the other spellings.
 fn same_name(a: &str, b: &str) -> bool {
     if cfg!(target_os = "macos") {
         a.eq_ignore_ascii_case(b)
@@ -415,16 +461,14 @@ fn fold_trailing<'a>(base: PathBuf, comps: impl Iterator<Item = &'a Component<'a
 /// operator, never a silent widening. `~/` · `$HOME/` · `${HOME}/` expand first so
 /// the jail lists the live absolute path.
 fn absolutize(root: &Path, glob: &str, home: Option<&str>) -> String {
-    let directory_intent =
-        |g: &str| g.ends_with('/') || matches!(g.rsplit('/').next(), Some("." | ".."));
-    let directory = directory_intent(glob);
+    let directory = folder_intent(glob);
     let mut glob = match home {
         Some(h) => expand_home_grant(glob, h),
         None => glob.to_owned(),
     };
     // Expanding `~/` (or `$HOME/`) drops its empty suffix. Keep that
     // directory marker too, before the absolute-path fast path.
-    if directory && !directory_intent(&glob) {
+    if directory && !folder_intent(&glob) {
         glob.push('/');
     }
     if glob.starts_with('/') {
@@ -472,6 +516,8 @@ mod tests {
     use nika_schema::types::{FsPermits, NetPermits, Permits};
 
     use super::*;
+
+    mod nested_grants;
 
     fn permits(read: &[&str], write: &[&str], http: &[&str]) -> Permits {
         let mut p = Permits::new();

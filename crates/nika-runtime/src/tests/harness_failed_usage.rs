@@ -515,7 +515,7 @@ async fn signed_out(answer: Answer) {
 /// own words (#2375).
 const SIGNED_OUT: &str = "agent inference failed: provider error: harness unavailable: the app \
                           refused this account: its sign-in has expired or was revoked, or its \
-                          plan or client is not served; the app said: ";
+                          plan or client is not served; the app said: \"";
 
 /// A prompt result whose session failure offers `login` (the app's sign-in is gone), with
 /// `usage` when it sends one.

@@ -1756,8 +1756,8 @@ mod tests {
         assert_eq!(
             reason,
             format!(
-                "{}; the app said: unexpected status 401 Unauthorized: Your refresh token was \
-                 already used; sign in again.",
+                "{}; the app said: \"unexpected status 401 Unauthorized: Your refresh token \
+                 was already used; sign in again.\"",
                 crate::client::SIGN_IN_EXPIRED
             )
         );

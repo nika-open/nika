@@ -267,7 +267,7 @@ fn signed_out(played: Played) {
         panic!("the lost sign-in, got {:?}", played.error);
     };
     // Our sentence, then the app's own words, whichever the app said (#2375).
-    let said = format!("{}; the app said: ", crate::client::SIGN_IN_EXPIRED);
+    let said = format!("{}; the app said: \"", crate::client::SIGN_IN_EXPIRED);
     assert!(
         reason.starts_with(&said) && reason.len() > said.len(),
         "{reason}"
@@ -312,7 +312,7 @@ async fn a_login_failure_with_counts_sends_the_turn_with_them() {
     assert_eq!(
         reason,
         format!(
-            "{}; the app said: Please run",
+            "{}; the app said: \"Please run\"",
             crate::client::SIGN_IN_EXPIRED
         )
     );

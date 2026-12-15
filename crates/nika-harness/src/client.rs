@@ -1227,29 +1227,23 @@ use wire::QUOTA_KIND;
 pub(crate) const SIGN_IN_EXPIRED: &str = "the app refused this account: its sign-in has expired or was revoked, or its plan or client \
      is not served";
 
-/// The most of the app's own refusal [`signed_out`] quotes, in characters.
-const REFUSAL_CHARS: usize = 300;
-
 /// The unavailable harness a refused account leaves: no retry heals it before the human signs
 /// in again, changes the account's plan or gives the app what it asks for. The app's own
 /// refusal rides after our sentence, so an expired sign-in, a plan without the product and a
 /// missing provider key read apart: quoted as every seat's words are ([`crate::quote`]: one
-/// line, no path, no control character, no run that could be a key or a token), with no word
-/// that names an address (an account's e-mail), and at most [`REFUSAL_CHARS`] characters.
+/// line, no path, no control character, no run that could be a key or a token, at most
+/// [`crate::offer::MAX_REASON_BYTES`] bytes), with no word that names an address (an account's
+/// e-mail), between quotation marks.
 pub(crate) fn signed_out(said: &str) -> HarnessError {
     let shown: Vec<&str> = said
         .split_whitespace()
         .map(|word| if word.contains('@') { "…" } else { word })
         .collect();
-    let mut quoted = crate::quote::quoted(&shown.join(" "));
-    if let Some((cut, _)) = quoted.char_indices().nth(REFUSAL_CHARS) {
-        quoted.truncate(cut);
-        quoted.push('…');
-    }
+    let quoted = crate::quote::quoted(&shown.join(" "));
     let reason = if quoted.is_empty() {
         SIGN_IN_EXPIRED.to_owned()
     } else {
-        format!("{SIGN_IN_EXPIRED}; the app said: {quoted}")
+        format!("{SIGN_IN_EXPIRED}; the app said: \"{quoted}\"")
     };
     HarnessError::Unavailable { reason }
 }
@@ -2012,15 +2006,16 @@ mod sign_in_tests {
         assert_eq!(
             reason(&plan),
             format!(
-                "{SIGN_IN_EXPIRED}; the app said: Your current subscription does not include \
-                 this coding product (jsonrpc -32000)"
+                "{SIGN_IN_EXPIRED}; the app said: \"Your current subscription does not include \
+                 this coding product (jsonrpc -32000)\""
             )
         );
         let key = signed_out("provider authentication required (jsonrpc -32000)");
         assert_eq!(
             reason(&key),
             format!(
-                "{SIGN_IN_EXPIRED}; the app said: provider authentication required (jsonrpc -32000)"
+                "{SIGN_IN_EXPIRED}; the app said: \"provider authentication required (jsonrpc \
+                 -32000)\""
             )
         );
         assert!(is_signed_out(&plan) && is_signed_out(&key));
@@ -2040,8 +2035,13 @@ mod sign_in_tests {
         assert!(!shown.contains('\u{1b}'), "{shown}");
         let long = signed_out(&"refused ".repeat(200));
         let quoted = reason(&long)
-            .strip_prefix(&format!("{SIGN_IN_EXPIRED}; the app said: "))
-            .expect("the sentence opens the reason");
-        assert!(quoted.chars().count() <= REFUSAL_CHARS + 1, "{quoted}");
+            .strip_prefix(&format!("{SIGN_IN_EXPIRED}; the app said: \""))
+            .and_then(|rest| rest.strip_suffix('"'))
+            .expect("the sentence opens the reason and the quote closes it");
+        assert!(
+            quoted.len() <= crate::offer::MAX_REASON_BYTES,
+            "{} bytes: {quoted}",
+            quoted.len()
+        );
     }
 }

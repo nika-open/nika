@@ -255,6 +255,37 @@ fn provider_findings(probe: &Probe, out: &mut Vec<Finding>) {
     }
 }
 
+/// The decision provider's key: its name is shown, its value never read here.
+const DECISION_KEY: &str = "TYPESAFE_API_KEY";
+
+/// The decision provider (#2368): the bounded decision models `nika compile --decision-model` and
+/// the Session seat, never a task's `model:`, with its key by name and presence only and the
+/// models it documents a capacity for, the default first.
+fn decision_finding(key_present: bool) -> Finding {
+    let models = nika_onboard::compile::decide::system_one::MODELS;
+    let listed: Vec<String> = (models.iter().enumerate())
+        .map(|(at, model)| {
+            let default = if at == 0 { " (default)" } else { "" };
+            format!("typesafe/{model}{default}")
+        })
+        .collect();
+    let key = if key_present {
+        format!("{DECISION_KEY} present (not validated)")
+    } else {
+        format!("{DECISION_KEY} unset")
+    };
+    Finding {
+        level: Level::Ok,
+        label: "decision".to_owned(),
+        detail: format!(
+            "typesafe · decision models for `nika compile --decision-model` and the Session \
+             (`NIKA_SESSION_DECISION_MODEL`), never a task's `model:` · {key} · {}",
+            listed.join(" · ")
+        ),
+        fix: None,
+    }
+}
+
 /// Operator-visible mint. Same recipe `nika serve --bind` prints.
 const SERVE_TOKEN_MINT: &str = "umask 077 && mkdir -p .nika && openssl rand -hex 24 > .nika/serve.token \
      && chmod 600 .nika/serve.token";
@@ -1422,6 +1453,7 @@ pub(crate) fn run_with_custody(
     let at = usize::from(!findings.is_empty());
     findings.splice(at..at, crate::binary_identity::doctor_findings(&identity));
     findings.extend(extra);
+    findings.push(decision_finding(crate::probe::env_present(DECISION_KEY)));
     // P3 B6 · every shipped agentic CLI runtime (always listed · label
     // `runtime`, never the MCP-wire `agent` column), and under the Codex
     // seat's row the state of its `infer:` route, which rides another

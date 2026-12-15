@@ -254,6 +254,10 @@ impl ResolveRefusal {
     }
 }
 
+/// The provider of the bounded decision models (`typesafe/jev-1.14.0`): reached through
+/// `--decision-model` and the Session, never through a workflow's `model:`.
+const DECISION_PROVIDER: &str = "typesafe";
+
 /// The MODELS-rung law (#320): why a `<provider>/<model>` string cannot
 /// resolve in THIS binary — `None` when it can. Lives beside the resolver
 /// (the set it interrogates is [`CANONICAL_IDS`]) and is shared by every
@@ -312,6 +316,18 @@ pub fn resolve_refusal_at(model: &str, effective_endpoint: Option<&str>) -> Opti
                 // the pasteable id (`xai/grok-3`). Unknown names stay
                 // catalog_warning (providers ship models weekly).
                 return wrong_seat_refusal(canonical, name);
+            }
+            // A decision model is never a task's `model:` (#2368): its provider serves the
+            // bounded decisions of `nika compile` and the Session, and says where.
+            if provider == DECISION_PROVIDER {
+                return Some(
+                    ResolveRefusal::new(format!(
+                        "`{model}` is a decision model: provider `{DECISION_PROVIDER}` serves \
+                         the bounded decisions of `nika compile --decision-model {model}` and of \
+                         the Session (`NIKA_SESSION_DECISION_MODEL`), never a task's `model:`"
+                    ))
+                    .with_code(PREFIX_REFUSAL_CODE),
+                );
             }
             // The shared did-you-mean metric (nika-types::suggest — the
             // same threshold the parser/checker suggest with): `antropic`
@@ -832,6 +848,19 @@ mod tests {
         let serves = serves.iter().map(|id| (*id).to_owned()).collect();
         let probe = crate::probe::harness_access_probe(seat, serves, true, true, true);
         (plan, probe)
+    }
+
+    /// #2368 · a workflow that names a decision model learns where decision models are used.
+    #[test]
+    fn a_decision_model_in_a_workflow_says_where_it_is_used() {
+        let refusal = resolve_refusal("typesafe/jev-1.14.0").expect("never a task's model");
+        assert_eq!(
+            refusal.why,
+            "`typesafe/jev-1.14.0` is a decision model: provider `typesafe` serves the bounded \
+             decisions of `nika compile --decision-model typesafe/jev-1.14.0` and of the Session \
+             (`NIKA_SESSION_DECISION_MODEL`), never a task's `model:`"
+        );
+        assert_eq!(refusal.code, Some(PREFIX_REFUSAL_CODE));
     }
 
     /// #2371 · a prefix only a seat serves waits for the plan; a prefix an API provider owns,

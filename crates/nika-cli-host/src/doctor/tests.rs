@@ -1533,3 +1533,25 @@ fn the_key_source_and_a_key_conflict_are_named() {
         Some("export NIKA_ANTHROPIC_API_KEY=…  # a live key")
     );
 }
+
+/// #2368 · the decision provider is listed: its key by name and presence only, never a value, and
+/// its models, the current published one first and named the default.
+#[test]
+fn the_decision_provider_names_its_key_and_its_models() {
+    for (present, key) in [
+        (true, "TYPESAFE_API_KEY present (not validated)"),
+        (false, "TYPESAFE_API_KEY unset"),
+    ] {
+        let row = super::decision_finding(present);
+        assert_eq!(row.label, "decision");
+        assert_eq!(row.level, Level::Ok);
+        assert_eq!(
+            row.detail,
+            format!(
+                "typesafe · decision models for `nika compile --decision-model` and the Session \
+                 (`NIKA_SESSION_DECISION_MODEL`), never a task's `model:` · {key} · \
+                 typesafe/jev-1.14.0 (default) · typesafe/jev-1.13.0"
+            )
+        );
+    }
+}

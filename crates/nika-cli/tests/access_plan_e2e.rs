@@ -1156,3 +1156,53 @@ fn a_seat_model_on_its_seat_runs_and_never_exits_zero_on_the_check_report() {
         "the seat was started\nstdout: {stdout}\nstderr: {stderr}"
     );
 }
+
+/// #2371 · the negative half: the same seat-only model with its seat absent, or present on PATH
+/// while `NIKA_HARNESS_HOSTS=off` keeps every host program absent. The run and its dry run exit
+/// non-zero, start nothing and write no trace.
+#[test]
+fn a_seat_model_without_its_seat_starts_nothing_and_records_nothing() {
+    let run: &[&str] = &[
+        "run",
+        "seat.nika",
+        "--access",
+        "opencode",
+        "--max-cost-usd",
+        "0.01",
+    ];
+    let dry: &[&str] = &["run", "seat.nika", "--access", "opencode", "--dry-run"];
+    for (name, seat_on_path, hosts) in [
+        ("seat-absent", false, "on"),
+        ("seat-hosts-off", true, "off"),
+    ] {
+        let rig = Rig::new(name, false);
+        if seat_on_path {
+            let fake = rig.root.join("bin").join("opencode");
+            std::fs::write(&fake, FAKE_OPENCODE).expect("fake seat");
+            let mut perm = std::fs::metadata(&fake).expect("meta").permissions();
+            perm.set_mode(0o755);
+            std::fs::set_permissions(&fake, perm).expect("chmod");
+        }
+        std::fs::write(rig.root.join("work").join("seat.nika"), SEAT_MODEL).expect("workflow");
+        for args in [run, dry] {
+            let out = rig.nika_with(args, false, &[("NIKA_HARNESS_HOSTS", hosts)]);
+            let stdout = text(&out.stdout);
+            let stderr = text(&out.stderr);
+            assert!(
+                out.status.code().is_some_and(|code| code != 0),
+                "{name} {args:?} refuses\nstdout: {stdout}\nstderr: {stderr}"
+            );
+            let traces = std::fs::read_dir(rig.root.join("work").join(".nika").join("traces"))
+                .map(Iterator::count)
+                .unwrap_or(0);
+            assert_eq!(
+                traces, 0,
+                "{name} {args:?} records nothing\nstderr: {stderr}"
+            );
+            assert!(
+                !rig.root.join("home").join("seat-invocations").exists(),
+                "{name} {args:?} starts no seat"
+            );
+        }
+    }
+}

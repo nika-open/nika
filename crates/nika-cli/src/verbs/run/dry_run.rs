@@ -87,7 +87,10 @@ pub(super) fn lane(
                     json,
                     theme,
                 );
-                super::epilogue::emit_diagnostic(&out.text, output_json);
+                // A machine reader never gets a passing check before the refusal (#2371).
+                if !(out.code == exit::OK && (output_json || json)) {
+                    super::epilogue::emit_diagnostic(&out.text, output_json);
+                }
                 return RunVerdict::bare(super::epilogue::refusal_code(
                     out.code,
                     output_json || json,

@@ -929,6 +929,11 @@ fn scoped_clean_gate(
             json,
             theme,
         );
+        // A machine reader never gets a passing check object before the refusal: only the
+        // refusal's own envelope, when the rendered check disagrees with the gate.
+        if out.code == exit::OK && (output_json || json) {
+            return epilogue::refusal_code(out.code, true);
+        }
         if json {
             epilogue::emit_check_refusal(&out.text);
         } else {

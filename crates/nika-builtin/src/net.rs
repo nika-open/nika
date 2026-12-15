@@ -434,26 +434,35 @@ async fn fetch_value<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn>(
         },
         jq_clock,
     };
-    // Dropping this future cancels a `mode: jq` extraction: the helper process evaluating it
-    // (a registered `nika_dataflow::jq` isolation) is closed.
+    let body = extracted(plan, C)
+        .await
+        .map_err(|failure| response_policy.annotate(failure, response.status))?;
+    Ok(response_policy.finish(&response, url, body))
+}
+
+/// The body of an accepted answer, extracted on the blocking pool (split out of `fetch_value`
+/// at the 100-line ratchet). Dropping this future cancels a `mode: jq` extraction: the helper
+/// process evaluating it (a registered `nika_dataflow::jq` isolation) is closed. A body that
+/// cannot be read in its mode is `extract`; a task that did not finish never judged the body,
+/// so it is `other` (#2361).
+async fn extracted(plan: ExtractPlan, code: &'static str) -> BuiltinOutcome {
     let cancel = nika_dataflow::jq::JqCancel::new();
     let _cancelled_on_drop = cancel.on_drop();
-    // An accepted answer whose body cannot be read in its mode is `extract`; a task that did
-    // not finish never judged the body, so it is `other`.
-    let body = tokio::task::spawn_blocking(move || cancel.scope(|| plan.run(C)))
+    tokio::task::spawn_blocking(move || cancel.scope(|| plan.run(code)))
         .await
         .map_err(|e| {
-            BuiltinFailure::new(C, format!("extraction task failed: {e}"))
+            BuiltinFailure::new(code, format!("extraction task failed: {e}"))
                 .with_failure(RequestFailure::Other)
         })
         .and_then(|result| {
-            result.map_err(|failure| match failure.code {
-                C => failure.with_failure(RequestFailure::Extract),
-                _ => failure,
+            result.map_err(|failure| {
+                if failure.code == code {
+                    failure.with_failure(RequestFailure::Extract)
+                } else {
+                    failure
+                }
             })
         })
-        .map_err(|failure| response_policy.annotate(failure, response.status))?;
-    Ok(response_policy.finish(&response, url, body))
 }
 
 /// The refusal (`code`) of a status the response policy does not admit. `details.status_code`

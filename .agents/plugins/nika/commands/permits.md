@@ -7,7 +7,9 @@ allowed-tools: Bash(nika check:*), Read, Edit, Glob
 Declare the blast radius — permits are data in the file, reviewable
 in a diff, default-deny once declared. An ABSENT block is not the
 unconfined floor: it is ZERO authority, and any effect under it
-refuses `NIKA-AUTH-006` at check, before a token is spent.
+refuses `NIKA-AUTH-006` at check, before a token is spent. A declared
+block that misses a grant refuses that effect `NIKA-SEC-004`, naming
+the axis (`tools`, `fs`, `net`, `exec`) and the grant.
 
 Target: `$ARGUMENTS` (no argument? `Glob` for `*.nika` — one
 match runs, several ask).

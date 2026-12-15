@@ -76,7 +76,8 @@ sub-second pure-shell pipelines with zero AI and zero HTTP (a
    use `mock/echo` only for a deliberate simulated rehearsal. Repair the
    final candidate from diagnostics and require `--native-strict` readiness.
 5. **Declare the boundary**: `permits:` is mandatory — an effect under
-   no block refuses `NIKA-AUTH-006` at check.
+   no block refuses `NIKA-AUTH-006` at check, and one a declared block
+   does not grant refuses `NIKA-SEC-004`.
    `nika check <file> --infer-permits` proposes a block;
    review it against intended effects before applying it. The script trusted its author; the workflow trusts
    nobody by default (a pure-compute port still declares

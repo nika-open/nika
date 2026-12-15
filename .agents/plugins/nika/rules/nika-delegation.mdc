@@ -127,6 +127,7 @@ available and authorized. A skill route does not require delegation.
   unpriced. Metered caps can overshoot for calls already admitted. A local
   model is "unpriced", never "free".
 - Every effect needs a `permits:` block: absent means ZERO authority
-  (`NIKA-AUTH-006`), never the unconfined floor.
+  (`NIKA-AUTH-006`), never the unconfined floor, and a declared block
+  that does not grant an effect refuses it `NIKA-SEC-004`.
 - Missing binary: `brew install nika-open/tap/nika` — never
   improvise YAML from memory when the oracle is unavailable.

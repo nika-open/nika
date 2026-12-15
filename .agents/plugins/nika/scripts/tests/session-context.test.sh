@@ -164,7 +164,16 @@ deny unknown-version 'Version drift:'
 NIKA_TEST_VERSION='nika 0.119.0 (1234567)'
 play "$ROOT" "{\"cwd\":\"$WS\"}"
 need plugin-behind 'plugin kit 0.118.7'
-need plugin-behind 'Refresh the kit from your marketplace'
+# A kit behind the binary is said to lag. A newer kit exists only once one
+# is published, so the refresh is never promised, and the binary's own
+# answers are named for what the kit does not teach yet.
+need plugin-behind 'The kit lags the binary'
+need plugin-behind 'finds a newer kit only once one is published'
+need plugin-behind 'claude plugin marketplace update nika'
+need plugin-behind 'nika spec --schema'
+need plugin-behind 'nika explain <code>'
+need plugin-behind 'the MCP oracle'
+deny plugin-behind 'Refresh the kit from your marketplace'
 
 # 7 · init's project copy has no plugin manifest. The producer stamps a
 # version in the copied hook; a newer binary must route to scaffold refresh,
@@ -179,7 +188,8 @@ play "$ROOT" "{\"cwd\":\"$WS\"}"
 need project-hook 'project hook scaffold 0.117.2'
 need project-hook 'nika binary 0.118.7'
 need project-hook 'nika init'
-deny project-hook 'Refresh the kit from your marketplace'
+need project-hook 'nika spec --schema'
+deny project-hook 'marketplace'
 
 if [ "$FAILS" -gt 0 ]; then
   say "── $FAILS failure(s)"

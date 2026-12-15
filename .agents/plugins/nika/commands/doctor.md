@@ -7,7 +7,11 @@ Run `nika doctor --json`. Read `summary` and `findings[]`; distinguish tool
 failure from advisory findings. Prioritize failures affecting the requested
 work, then relevant kit drift or missing provider access. Relay the actual
 per-client fix command: marketplace refresh, plugin refresh and host restart
-can be distinct operations.
+can be distinct operations. A kit that lags the binary is fixed by a refresh
+only once a newer kit is published: say so rather than promising one, and
+meanwhile take what the kit does not teach from the binary itself:
+`nika spec --schema` for fields, `nika explain <code>` for a finding, and
+the MCP oracle (`nika_schema`, `nika_explain`, `nika_check`).
 
 When a check and a run seem to disagree, look at which binary answers each.
 Where the kit's scripts are installed, `"${CLAUDE_PLUGIN_ROOT}/bin/nika-kit"`

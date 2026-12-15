@@ -135,7 +135,7 @@ in the published specification. Names come from `nika catalog --tools`,
 | `outputs:` with `value`, `type`, `description` | the run hands back typed results | `09-returns-typed-door` |
 | `.nika/traces/` and `nika trace outputs`, `nika trace peek` | read what a past run produced | [validation](validation-and-execution.md) |
 
-There is no memory builtin in 0.125.0: memory is a file the workflow
+There is no memory builtin in 0.128.0: memory is a file the workflow
 reads and writes, inside its declared `fs` boundary.
 
 ## Composition
@@ -162,15 +162,17 @@ reaches what they do not: a database, a mailbox, a ticket tracker, a
 service's own API.
 
 - **The shelf.** The binary carries a shelf of the MCP servers it knows, each
-  with its package, the key variable it needs and its pricing class. 0.125.0
-  prints no list of it: the server's own documentation gives its
-  launch command. A package or a key variable named there is not a way to
+  with its package or remote, the key variable it needs and its pricing
+  class. 0.128.0 prints it with `nika catalog --mcp`; 0.125.0 printed no
+  list of it, and there the server's own documentation gives its launch
+  command. A package or a key variable named there is not a way to
   start the server by itself: « The sandbox and the key » below says what
   can start and how a key reaches it.
 - **Hubs.** One kind of server is a hub: one server and one key, behind which
-  sit many providers. `firecrawl` is on the 0.125.0 shelf (package
-  `firecrawl-mcp`, key `FIRECRAWL_API_KEY`, freemium): web search, scrape,
-  crawl and its data-provider discovery. No builtin runs a web search, and
+  sit many providers; `nika catalog --mcp` lists them first. `firecrawl` is
+  on the 0.128.0 shelf as a search server (package `firecrawl-mcp`, key
+  `FIRECRAWL_API_KEY`, freemium): web search, scrape, crawl and its
+  data-provider discovery. No builtin runs a web search, and
   `traverse` crawls 25 pages at most; a hub reaches further, on its own
   account.
 - **The call.** A task calls a tool as `invoke: { tool: "mcp:<server>/<tool>",

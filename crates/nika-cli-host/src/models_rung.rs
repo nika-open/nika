@@ -102,6 +102,33 @@ fn seat_note(seat: &str) -> &'static str {
     }
 }
 
+/// The ACCESS line of one admitted lane: the path that serves `model`, its classes, what is
+/// known of it before a run, and the paths it was chosen over.
+fn admitted_line(model: &str, lane: &nika_providers::ResolvedLane) -> String {
+    let note = match lane.plan.chosen {
+        nika_types::access::AccessClass::Harness => seat_note(&lane.plan.access),
+        nika_types::access::AccessClass::Api => "key present · not validated (check never dials)",
+        nika_types::access::AccessClass::Mock => "mock · this model route never dials",
+        _ => "present · liveness judged at run",
+    };
+    let tail =
+        chosen_over_with_rejections(lane.candidates, &lane.plan.outranked, &lane.plan.rejected);
+    // A catalog nickname is priced, admitted and sent as the wire model it names: the line
+    // says which (#2366). A seat's model names are its own, never the catalog's.
+    let runs_as = (lane.plan.chosen != nika_types::access::AccessClass::Harness)
+        .then(|| nickname_of(model))
+        .flatten()
+        .map(|wire| format!(" · runs as `{wire}`"))
+        .unwrap_or_default();
+    format!(
+        "{model} → {} ({} · {} · {}){runs_as} · {note}{tail}",
+        lane.plan.access,
+        lane.plan.chosen.as_str(),
+        lane.plan.billing.as_str(),
+        lane.plan.trust.as_str()
+    )
+}
+
 /// [`verdict_layers`] with the model-less task the seat must serve
 /// (W3-F13): `modelless` names the first `infer:`/`agent:` task whose
 /// effective model is empty, including alongside explicit model lanes.
@@ -130,32 +157,10 @@ pub fn verdict_layers_for(
         blockers.push(format!("access: {line}"));
         lines.push(line);
     }
-    for (model, lane) in plan.admitted() {
-        let note = match lane.plan.chosen {
-            nika_types::access::AccessClass::Harness => seat_note(&lane.plan.access),
-            nika_types::access::AccessClass::Api => {
-                "key present · not validated (check never dials)"
-            }
-            nika_types::access::AccessClass::Mock => "mock · this model route never dials",
-            _ => "present · liveness judged at run",
-        };
-        let tail =
-            chosen_over_with_rejections(lane.candidates, &lane.plan.outranked, &lane.plan.rejected);
-        // A catalog nickname is priced, admitted and sent as the wire model it names: the line
-        // says which (#2366). A seat's model names are its own, never the catalog's.
-        let runs_as = (lane.plan.chosen != nika_types::access::AccessClass::Harness)
-            .then(|| nickname_of(model))
-            .flatten()
-            .map(|wire| format!(" · runs as `{wire}`"))
-            .unwrap_or_default();
-        lines.push(format!(
-            "{model} → {} ({} · {} · {}){runs_as} · {note}{tail}",
-            lane.plan.access,
-            lane.plan.chosen.as_str(),
-            lane.plan.billing.as_str(),
-            lane.plan.trust.as_str()
-        ));
-    }
+    lines.extend(
+        plan.admitted()
+            .map(|(model, lane)| admitted_line(model, lane)),
+    );
     for (model, refusal) in plan.lanes.iter().filter_map(|(m, v)| match v {
         nika_providers::LaneVerdict::Refused(r) => Some((m, r)),
         _ => None,

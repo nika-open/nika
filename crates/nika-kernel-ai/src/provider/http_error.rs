@@ -11,8 +11,9 @@ use crate::text::one_line;
 /// Unknown provider identifiers are omitted: an identifier-shaped string can
 /// still be a credential. Only the closed vocabulary below crosses this seam
 /// for decisions. The provider's own message may ride beside it for the person
-/// to read ([`ProviderHttpError::with_message`]); one reading only is made of it,
-/// a spent key's spending limit, which can only end retries.
+/// to read ([`ProviderHttpError::with_message`]); one reading only is made of it:
+/// a spent key's spending limit becomes a spent quota, NIKA-330 and final, in
+/// place of the authentication failure or rate limit its status alone reads.
 /// This is an in-process diagnostic, not a serialized response contract.
 #[derive(Debug)]
 #[non_exhaustive]

@@ -262,22 +262,10 @@ impl OneShotExec {
                 ] {
                     args.push(a.into());
                 }
-                if let Some(system) = &request.system {
-                    args.push("--system-prompt".into());
-                    args.push(system.into());
-                }
-                if let Some(model) = model {
-                    args.push("--model".into());
-                    args.push(model.into());
-                }
-                if let Some(effort) = &request.effort {
-                    args.push(CLAUDE_EFFORT.into());
-                    args.push(effort.into());
-                }
-                if let Some(schema) = schema {
-                    args.push("--json-schema".into());
-                    args.push(schema.into());
-                }
+                push_option(&mut args, "--system-prompt", request.system.as_deref());
+                push_option(&mut args, "--model", model);
+                push_option(&mut args, CLAUDE_EFFORT, request.effort.as_deref());
+                push_option(&mut args, "--json-schema", schema);
                 (args, Some(format!("{}\n", request.prompt)))
             }
             Cli::Grok => {
@@ -293,18 +281,13 @@ impl OneShotExec {
                 ] {
                     args.push(a.into());
                 }
-                if let Some(system) = &request.system {
-                    args.push("--system-prompt-override".into());
-                    args.push(system.into());
-                }
-                if let Some(model) = model {
-                    args.push("-m".into());
-                    args.push(model.into());
-                }
-                if let Some(schema) = schema {
-                    args.push("--json-schema".into());
-                    args.push(schema.into());
-                }
+                push_option(
+                    &mut args,
+                    "--system-prompt-override",
+                    request.system.as_deref(),
+                );
+                push_option(&mut args, "-m", model);
+                push_option(&mut args, "--json-schema", schema);
                 (args, None)
             }
             Cli::Copilot => {
@@ -326,14 +309,8 @@ impl OneShotExec {
                 ] {
                     args.push(a.into());
                 }
-                if let Some(model) = model {
-                    args.push("--model".into());
-                    args.push(model.into());
-                }
-                if let Some(effort) = &request.effort {
-                    args.push(COPILOT_EFFORT.into());
-                    args.push(effort.into());
-                }
+                push_option(&mut args, "--model", model);
+                push_option(&mut args, COPILOT_EFFORT, request.effort.as_deref());
                 (args, None)
             }
         }
@@ -451,6 +428,14 @@ fn refused(witness: String) -> InferGradeError {
     InferGradeError::Refused { witness }
 }
 
+/// Append `flag` and its value, when there is one.
+fn push_option(args: &mut Vec<OsString>, flag: &str, value: Option<impl Into<OsString>>) {
+    if let Some(value) = value {
+        args.push(flag.into());
+        args.push(value.into());
+    }
+}
+
 /// The model name forwarded to the CLI, when the request names this seat's provider.
 fn model_arg(cli: Cli, requested: &str) -> Option<&str> {
     let (provider, model) = requested.split_once('/')?;
@@ -458,7 +443,6 @@ fn model_arg(cli: Cli, requested: &str) -> Option<&str> {
         .then_some(model)
 }
 
-/// The two-sided spawn-time judgement: a version inside the pin AND the product token.
 /// The `MAJOR.MINOR.PATCH` a `--version` answer names for the judged `MAJOR.MINOR`: its patch is
 /// read after `MAJOR.MINOR.` (`2.1.347 (Claude Code)`, `GitHub Copilot CLI 1.0.100.`), and an
 /// answer that names none reads 0, which fails a gate on a measured patch closed.
@@ -478,6 +462,7 @@ fn full_version(answer: &str, (major, minor): (u32, u32)) -> (u32, u32, u32) {
     (major, minor, patch)
 }
 
+/// The two-sided spawn-time judgement: a version inside the pin AND the product token.
 fn judge_identity(cli: Cli, command: &Path, answer: &str) -> Result<(u32, u32), InferGradeError> {
     let seen = crate::probe::judge_version(cli.seat(), answer, &cli.pin()).map_err(|e| {
         refused(format!(

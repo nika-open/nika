@@ -516,19 +516,7 @@ impl CodexExec {
         let mut child = command
             .spawn()
             .map_err(|e| execution(format!("cannot spawn `{}`: {e}", self.command.display())))?;
-        let mut stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| execution("spawned without stdin".to_owned()))?;
-        stdin
-            .write_all(render_prompt(&request).as_bytes())
-            .await
-            .map_err(|e| execution(format!("stdin: {e}")))?;
-        stdin
-            .shutdown()
-            .await
-            .map_err(|e| execution(format!("stdin close: {e}")))?;
-        drop(stdin);
+        hand_prompt(&mut child, &render_prompt(&request)).await?;
 
         let timeout = request.timeout.unwrap_or(DEFAULT_TIMEOUT);
         let output = tokio::time::timeout(timeout, child.wait_with_output())
@@ -539,20 +527,7 @@ impl CodexExec {
             return Err(execution("event stream exceeded 8 MiB".to_owned()));
         }
         if !output.status.success() {
-            // The seat's OWN refusal is the witness: in `--json` mode codex
-            // writes it as an `error` event on stdout and leaves stderr
-            // empty (measured on 0.118.7: « The 'gpt-4o-mini' model is not
-            // supported when using Codex with a ChatGPT account » rode a
-            // 400 the run rendered as `exited 1 · `).
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let witness = crate::quote::quoted(&match stderr.trim() {
-                "" => refusal_from_events(&output.stdout).unwrap_or_default(),
-                said => said.to_owned(),
-            });
-            return Err(execution(format!(
-                "codex exec exited {} · {witness}",
-                output.status
-            )));
+            return Err(failed_exit(&output));
         }
         let observed = parse_events(&output.stdout, attested.profile)?;
         let transmitted_effort = effort.map(str::to_owned);
@@ -568,6 +543,38 @@ impl CodexExec {
             transmitted_effort,
         })
     }
+}
+
+/// Write `prompt` to the child's stdin and close it, so the seat reads one whole prompt.
+async fn hand_prompt(
+    child: &mut tokio::process::Child,
+    prompt: &str,
+) -> Result<(), InferGradeError> {
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| execution("spawned without stdin".to_owned()))?;
+    stdin
+        .write_all(prompt.as_bytes())
+        .await
+        .map_err(|e| execution(format!("stdin: {e}")))?;
+    stdin
+        .shutdown()
+        .await
+        .map_err(|e| execution(format!("stdin close: {e}")))
+}
+
+/// The failure of a `codex exec` that exited non-zero. The seat's OWN refusal is the witness:
+/// in `--json` mode codex writes it as an `error` event on stdout and leaves stderr empty
+/// (measured on 0.118.7: « The 'gpt-4o-mini' model is not supported when using Codex with a
+/// `ChatGPT` account » rode a 400 the run rendered as `exited 1 · `).
+fn failed_exit(output: &std::process::Output) -> InferGradeError {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let witness = crate::quote::quoted(&match stderr.trim() {
+        "" => refusal_from_events(&output.stdout).unwrap_or_default(),
+        said => said.to_owned(),
+    });
+    execution(format!("codex exec exited {} · {witness}", output.status))
 }
 
 /// What the spawn-time attestation established: the version, the form of

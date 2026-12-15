@@ -466,8 +466,13 @@ async fn observed(answers: Vec<Answer>) -> (CompileOutcome, Vec<Meta>, Canned) {
 // ── Product parity with the reference ───────────────────────────────────────────────────────
 
 /// Reviewed prompt identities for [`three_calls`] under the unchanged legacy framing.
-/// Captured at nika-spec c795ee66, whose vendored pack lets a fetch follow and report its
-/// redirects: the `nika:fetch` contract the System message quotes gains `redirects:`, the
+/// Captured on 2026-12-15 at nika-spec aa5e24b7, whose vendored pack says why a fetch failed: the
+/// `nika:fetch` contract the System message quotes gains `error.details.failure`, its ten classes
+/// and their laws. Before it, at nika-spec 7b7cc694, whose vendored pack lets a fetch read its
+/// response headers:
+/// the `nika:fetch` contract the System message quotes gains `response.headers`, the `headers`
+/// and `links` of an answer and their bounds. Before it, at nika-spec c795ee66, whose vendored
+/// pack lets a fetch follow and report its redirects: the `nika:fetch` contract the System message quotes gains `redirects:`, the
 /// `hops` of its result and the two refusals of a stopped chain. Before it, at nika-spec
 /// 5c30616d, whose vendored pack adds project connections: the `nika:fetch`
 /// contract the System message quotes gains its `connection:` and `path:` arguments. Before it,
@@ -496,9 +501,9 @@ async fn observed(answers: Vec<Answer>) -> (CompileOutcome, Vec<Meta>, Canned) {
 /// calls. The assertions below independently compare the observer with the legacy framing over
 /// each exact request before checking these values.
 const REVIEWED_PROMPTS: [&str; 3] = [
-    "36ebf3be8d94bc9120398f2e3f4f9c234bb2be4678b9e07037347e4265f7d852",
-    "5b4e0d94df19a634baa001a249705979858d5881e910c0b64a4101c6f9435aff",
-    "062e6be7eacc679a1c5583e00bf64af106f223d8136a2c10b5f453baab88b29b",
+    "0d14285cac5b62c225abb728fda609d1c0d36320e99c0de7451fee09feb7a59f",
+    "d4943644bac39915308e7f2c882a206e4cd538dfc57ee0b0b0ff86704ef046f0",
+    "26f3c7157d42ccf4c51154df8f70f00969bb910216a313c65e3022c158c15a3f",
 ];
 /// Legacy response identities, unchanged by the new prompt conventions.
 const PRE_CHANGE_FRAMED: [&str; 3] = [

@@ -66,6 +66,8 @@ use nika_types::net::{MAX_TRAVERSE_PAGES, TRAVERSE_EXCLUDED_KEYS};
 
 use crate::{Args, BuiltinFailure, BuiltinOutcome};
 
+use nika_kernel::runtime::tool_executor::RequestFailure;
+
 const C: &str = "NIKA-BUILTIN-FETCH-001";
 
 /// Aggregate-asset caps (across the whole crawl · first-seen order).
@@ -217,13 +219,17 @@ async fn digest_page(
 ) -> Result<Option<(serde_json::Value, Vec<String>)>, BuiltinFailure> {
     let digested = tokio::task::spawn_blocking(move || page_digest_discovering(&text, Some(&base)))
         .await
-        .map_err(|e| BuiltinFailure::new(C, format!("extraction task failed: {e}")))?;
+        .map_err(|e| {
+            BuiltinFailure::new(C, format!("extraction task failed: {e}"))
+                .with_failure(RequestFailure::Other)
+        })?;
     match digested {
         Ok(pair) => Ok(Some(pair)),
         Err(refusal) if is_root => Err(BuiltinFailure::new(
             C,
             format!("root page refused before parsing: {refusal}"),
-        )),
+        )
+        .with_failure(RequestFailure::Extract)),
         Err(refusal) => {
             pages.push(serde_json::json!({
                 "url": crate::wire::redact_url(page_url),
@@ -259,7 +265,9 @@ async fn robots_for<H: HttpGetDyn>(
                  (set `respect_robots: false` only if you own the site)",
                 crate::wire::redact_url(root_url.as_str())
             ),
-        ));
+        )
+        // A root its robots probe refuses is `other`: `status` is the page's own answer.
+        .with_failure(RequestFailure::Other));
     }
     Ok(disallows)
 }
@@ -285,8 +293,10 @@ async fn fetch_page<H: HttpGetDyn>(
         Ok(response) => response,
         Err(e) => {
             if is_root {
-                return Err(crate::net::net_security_failure(&e)
-                    .unwrap_or_else(|| BuiltinFailure::new(C, format!("request failed: {e}"))));
+                return Err(crate::net::net_security_failure(&e).unwrap_or_else(|| {
+                    BuiltinFailure::new(C, format!("request failed: {e}"))
+                        .with_failure(crate::net::failure_of(&e))
+                }));
             }
             return Ok(Fetched::Recorded(serde_json::json!({
                 "url": crate::wire::redact_url(page_url), "error": e.to_string()
@@ -304,7 +314,8 @@ async fn fetch_page<H: HttpGetDyn>(
                 ),
             )
             .with_transient(crate::net::is_transient_status(response.status))
-            .with_details(serde_json::json!({ "status_code": response.status })));
+            .with_details(serde_json::json!({ "status_code": response.status }))
+            .with_failure(RequestFailure::Status));
         }
         return Ok(Fetched::Recorded(serde_json::json!({
             "url": crate::wire::redact_url(page_url), "status": response.status
@@ -503,11 +514,12 @@ async fn fetch_robots_disallows<H: HttpGetDyn>(
             crate::net::is_transient_status(response.status),
         )),
         Err(error) => {
-            let transient = matches!(
-                error,
-                nika_kernel::io::http::HttpError::Timeout { .. }
-                    | nika_kernel::io::http::HttpError::Connection { .. }
-            );
+            // A boundary refusal (the declared permits, the SSRF floor) keeps its security code:
+            // it is no unreachable robots.txt, and says no `failure`.
+            if let Some(security) = crate::net::net_security_failure(&error) {
+                return Err(security);
+            }
+            let transient = crate::net::transport_transient(&error);
             Err(robots_unreachable(&origin, &error.to_string(), transient))
         }
     }
@@ -524,6 +536,7 @@ fn robots_unreachable(origin: &str, why: &str, transient: bool) -> BuiltinFailur
         ),
     )
     .with_transient(transient)
+    .with_failure(RequestFailure::Other)
 }
 
 /// `User-agent: *` group `Disallow:` path prefixes (the 1994 de-facto
@@ -831,6 +844,11 @@ mod tests {
             matches!(&fail, Err(f) if f.code == C && f.message.contains("robots.txt")),
             "{fail:?}"
         );
+        assert_eq!(
+            fail.as_ref().err().and_then(|f| f.failure),
+            Some(RequestFailure::Other),
+            "#2361 · a root its robots probe refuses is `other`, never `status`"
+        );
         assert_eq!(http.sent_requests().len(), 1, "only robots was fetched");
     }
 
@@ -893,6 +911,71 @@ mod tests {
             matches!(&fail, Err(f) if f.code == C && f.message.contains("503") && f.transient),
             "{fail:?}"
         );
+        assert_eq!(
+            fail.as_ref().err().and_then(|f| f.failure),
+            Some(RequestFailure::Status)
+        );
+    }
+
+    /// #2361 · a root that answers 404 fails like a single fetch: `status`, its status beside
+    /// it, not retryable.
+    #[tokio::test]
+    async fn a_missing_root_is_status() {
+        let http = MockHttp::new()
+            .enqueue_ok(404, Vec::new())
+            .enqueue_ok(404, Vec::new());
+        let fail = traverse(
+            &http,
+            "https://acme.test/",
+            &args(serde_json::json!({
+                "url": "https://acme.test/", "traverse": { "max_pages": 3 }
+            })),
+        )
+        .await
+        .expect_err("the root is missing");
+        assert_eq!(
+            (fail.code, fail.failure, fail.transient),
+            (C, Some(RequestFailure::Status), false)
+        );
+        assert_eq!(fail.details, Some(serde_json::json!({"status_code": 404})));
+    }
+
+    /// #2361 review · the robots probe refused by a boundary (a host outside the declared
+    /// permits, a private address behind a name) keeps its security code and says no `failure`:
+    /// it is no unreachable robots.txt.
+    #[tokio::test]
+    async fn a_robots_probe_refused_by_a_boundary_keeps_its_security_code() {
+        use nika_kernel::io::http::HttpError;
+        for (error, code) in [
+            (
+                HttpError::HostNotAllowed {
+                    host: "elsewhere.test".to_owned(),
+                },
+                "NIKA-SEC-004",
+            ),
+            (
+                HttpError::SsrfBlocked {
+                    url: "https://internal.test/robots.txt".to_owned(),
+                },
+                "NIKA-SEC-005",
+            ),
+        ] {
+            let http = MockHttp::new().enqueue_err(error);
+            let fail = traverse(
+                &http,
+                "https://acme.test/",
+                &args(serde_json::json!({
+                    "url": "https://acme.test/", "traverse": { "max_pages": 5 }
+                })),
+            )
+            .await
+            .expect_err("refused at the boundary");
+            assert_eq!(
+                (fail.code, fail.failure, fail.transient),
+                (code, None, false)
+            );
+            assert_eq!(http.sent_requests().len(), 1, "no page was spent");
+        }
     }
 
     #[tokio::test]
@@ -969,6 +1052,11 @@ mod tests {
             matches!(&fail, Err(f) if f.code == C && f.transient && f.message.contains("9309")),
             "{fail:?}"
         );
+        assert_eq!(
+            fail.as_ref().err().and_then(|f| f.failure),
+            Some(RequestFailure::Other),
+            "#2361 · the robots probe's own 5xx is not the page's status"
+        );
         assert_eq!(http.sent_requests().len(), 1, "no page was spent");
     }
 
@@ -989,6 +1077,10 @@ mod tests {
         assert!(
             matches!(&fail, Err(f) if f.code == C && f.transient && f.message.contains("unreachable")),
             "{fail:?}"
+        );
+        assert_eq!(
+            fail.as_ref().err().and_then(|f| f.failure),
+            Some(RequestFailure::Other)
         );
         assert_eq!(http.sent_requests().len(), 1);
     }

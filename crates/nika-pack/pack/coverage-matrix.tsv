@@ -281,6 +281,15 @@ verbs	NIKA-BUILTIN	check-reject	conformance/tests/stdlib/fetch-redirects/007-unk
 verbs	NIKA-BUILTIN	check-reject	conformance/tests/stdlib/fetch-redirects/008-max-beside-follow-false-refused
 verbs	NIKA-BUILTIN	check-reject	conformance/tests/stdlib/fetch-redirects/009-traverse-excludes-redirects-refused
 verbs	NIKA-BUILTIN	check-reject	conformance/tests/stdlib/fetch-redirects/010-max-beside-follow-false-templated-refused
+verbs	(positive)	positive-check	conformance/tests/stdlib/fetch-headers/001-headers-valid
+verbs	(positive)	positive-check	conformance/tests/stdlib/fetch-headers/002-headers-false-valid
+verbs	(positive)	positive-check	conformance/tests/stdlib/fetch-headers/003-headers-templated-valid
+verbs	(positive)	positive-check	conformance/tests/stdlib/fetch-headers/004-headers-beside-redirects-valid
+verbs	NIKA-BUILTIN	check-reject	conformance/tests/stdlib/fetch-headers/005-headers-string-refused
+verbs	NIKA-BUILTIN	check-reject	conformance/tests/stdlib/fetch-headers/006-headers-integer-refused
+verbs	NIKA-BUILTIN	check-reject	conformance/tests/stdlib/fetch-headers/007-headers-null-refused
+verbs	NIKA-BUILTIN	check-reject	conformance/tests/stdlib/fetch-headers/008-headers-without-accept-refused
+verbs	NIKA-BUILTIN	check-reject	conformance/tests/stdlib/fetch-headers/009-headers-not-boolean-beside-templated-accept-refused
 verbs	NIKA-BUILTIN	check-reject	conformance/tests/deep/030-decide-without-evidence
 verbs	NIKA-BUILTIN	check-reject	conformance/tests/deep/031-decide-without-bundle
 verbs	NIKA-BUILTIN	check-reject	conformance/tests/deep/032-decide-without-args

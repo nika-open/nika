@@ -339,7 +339,8 @@ report carries `degraded: true` and the run exits 0. Three limits:
 - `NIKA-BUILTIN-FETCH-001` is the one code of every `nika:fetch` failure: a
   refused connection, a 404 and a body that is not text all carry it.
   `on_codes` keeps a refused permit loud; it cannot tell a dead network from
-  a missing page.
+  a missing page. The error's `details.failure` can: `connect`, `status`,
+  `extract` and seven more words say why the request failed.
 - `nika:inspect` `view: records` reports a recovered task as `success`, so a
   run report built from the records alone hides the recovery: the `degraded`
   flag is what tells it. After the run, `nika trace outputs <trace> --json`

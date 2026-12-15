@@ -60,6 +60,7 @@ in the published specification. Names come from `nika catalog --tools`,
 | `exec:` with `ok_exit: [0, 1]` | keep a command's streams and still stop on an exit it does not allow (`capture: structured` included) | spec 02 §exec |
 | `nika:fetch` `response: { accept: [200, 404] }` | a status is an answer, not a failure (a health probe) | stdlib §`nika:fetch` |
 | `nika:fetch` `redirects: { follow?, max? }` | where a link leads, hop by hop: each answer's URL (query kept), status, `Location`, type and time in `hops`; `follow: false` stops at the first answer; a loop and a chain past `max` fail apart, their hops in `error.details.redirects` | stdlib §`nika:fetch` |
+| `nika:fetch` `response: { accept: [...], headers: true }` | what an answer says in its headers (a `Link` to a linkset, a canonical address, a cache policy): `headers` as `[{name, value}]` on the final answer and on each hop with `redirects:`, names lowercase, repeats kept apart, `set-cookie` and other credentials `[redacted]`, bounded; `links` parses the `Link` headers (RFC 8288: `href` resolved, `rel` list, `type`, `title`), so `rel="linkset"` or `rel="next"` is a field read | stdlib §`nika:fetch` |
 | `nika:fetch` `method:`, `headers:`, `body:`, `form:`, `multipart:` | an API call, a form post, a file upload (a send: propose it) | stdlib §`nika:fetch` |
 | `nika:read`, `nika:glob`, `nika:grep` | local files, a folder of them, a search across them | `image-fx-batch` |
 | `exec:` with `permits.exec: [<program>]` | a program has no builtin twin (git, a test runner) | `standup-digest` |

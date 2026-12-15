@@ -76,8 +76,8 @@ use nika_kernel::io::clock::ClockDyn;
 use nika_kernel::io::fs::{FsListDyn, FsMetaDyn, FsReadDyn, FsWriteDyn};
 use nika_kernel::io::http::{HttpGetDyn, HttpPostDyn};
 use nika_kernel::runtime::tool_executor::{
-    SpentBeforeFailure, StoppedRedirect, ToolBatchDyn, ToolCall, ToolErrorDetails, ToolErrorMeta,
-    ToolExecError, ToolExecuteDyn, ToolResult,
+    RequestFailure, SpentBeforeFailure, StoppedRedirect, ToolBatchDyn, ToolCall, ToolErrorDetails,
+    ToolErrorMeta, ToolExecError, ToolExecuteDyn, ToolResult,
 };
 
 pub use defs::{TOOLS_EXPORT_VERSION, tool_defs, tools_json};
@@ -126,6 +126,9 @@ pub struct BuiltinFailure {
     /// The redirect chain a `nika:fetch` that asked for its hops stopped (a loop, or past its
     /// limit), with the answers it received: it crosses on the error's typed details.
     pub(crate) redirect: Option<StoppedRedirect>,
+    /// Why the request a `nika:fetch` sent failed (#2361): it crosses on the error's typed
+    /// details as `failure`, beside `status_code`, `accepted` and `redirects`.
+    pub(crate) failure: Option<RequestFailure>,
 }
 
 impl BuiltinFailure {
@@ -139,7 +142,15 @@ impl BuiltinFailure {
             details: None,
             spent: None,
             redirect: None,
+            failure: None,
         }
+    }
+
+    /// Say why the request failed.
+    #[must_use]
+    pub(crate) fn with_failure(mut self, failure: RequestFailure) -> Self {
+        self.failure = Some(failure);
+        self
     }
 
     /// Add the redirect chain the call stopped.
@@ -691,7 +702,7 @@ where
     }
 
     /// The `nika:fetch` plumbing (kept out of `route`'s match for the fn-length budget — pure
-    /// delegation): the task's deadline bounds the request.
+    /// delegation): the task's deadline bounds the request, read on the dispatcher's clock.
     async fn route_fetch(
         &self,
         args: &Args,
@@ -709,7 +720,7 @@ where
             &self.fs_boundary,
             args,
             jq_clock,
-            (deadline, secrets, connection),
+            (deadline, secrets, connection, self.clock.as_ref()),
         )
         .await;
         // The echo scan's warning rides the seam's own lane, as a glob's does.
@@ -1012,6 +1023,9 @@ fn render(call_id: &str, outcome: BuiltinOutcome) -> ToolResult {
             }
             if let Some(stopped) = failure.redirect {
                 details = details.with_redirect(stopped);
+            }
+            if let Some(class) = failure.failure {
+                details = details.with_failure(class);
             }
             ToolResult::error(call_id, format!("{} · {}", failure.code, failure.message))
                 .with_error_meta(
@@ -1576,7 +1590,8 @@ mod tests {
     }
 
     /// Producer to wire: the real `nika:fetch` failures through the dispatcher
-    /// carry their status facts; a transport failure fabricates none.
+    /// carry their status facts and why they failed (#2361); a transport
+    /// failure fabricates no status, and says only why.
     #[tokio::test]
     async fn fetch_failures_through_the_dispatcher_carry_their_status_facts() {
         use serde_json::json;
@@ -1598,6 +1613,7 @@ mod tests {
                 ToolErrorDetails::new()
                     .with_status_code(503)
                     .with_accepted(vec![200])
+                    .with_failure(RequestFailure::Status)
             )
         );
         assert!(meta.transient, "a keyless GET 503 stays retryable");
@@ -1608,7 +1624,11 @@ mod tests {
         .await;
         assert_eq!(
             missing.error_meta.expect("coded").details,
-            Some(ToolErrorDetails::new().with_status_code(404))
+            Some(
+                ToolErrorDetails::new()
+                    .with_status_code(404)
+                    .with_failure(RequestFailure::Status)
+            )
         );
         let html = fetched(
             MockHttp::new().enqueue_ok(404, "<html>not json</html>"),
@@ -1623,6 +1643,7 @@ mod tests {
                 ToolErrorDetails::new()
                     .with_status_code(404)
                     .with_accepted(vec![404])
+                    .with_failure(RequestFailure::Extract)
             )
         );
         let refused = fetched(
@@ -1632,11 +1653,15 @@ mod tests {
             json!({"url": "https://service.test/x", "response": {"accept": [200]}}),
         )
         .await;
-        assert_eq!(refused.error_meta.expect("coded").details, None);
+        assert_eq!(
+            refused.error_meta.expect("coded").details,
+            Some(ToolErrorDetails::new().with_failure(RequestFailure::Connect))
+        );
     }
 
     /// A chain that loops, asked for with `redirects:`, crosses the wire with
-    /// its hops under `details.redirects`; the same chain without it carries none.
+    /// its hops under `details.redirects`; the same chain without it carries
+    /// none. Both say `failure: loop` (#2361).
     #[tokio::test]
     async fn a_stopped_redirect_chain_reaches_the_error_details_when_asked() {
         use nika_kernel::io::http::{HttpError, RedirectHop};
@@ -1664,7 +1689,7 @@ mod tests {
         let details = asked.error_meta.expect("coded").details.expect("details");
         assert_eq!(
             details.to_value(),
-            json!({"redirects": {"stopped": "loop", "first_hop": 0, "hops": [
+            json!({"failure": "loop", "redirects": {"stopped": "loop", "first_hop": 0, "hops": [
                 {"url": "https://service.test/a", "status_code": 302, "location": "/b",
                  "content_type": null, "elapsed_ms": null},
                 {"url": "https://service.test/b", "status_code": 302, "location": "/a",
@@ -1679,7 +1704,11 @@ mod tests {
         .execute(call("nika:fetch", json!({"url": "https://service.test/a"})))
         .await
         .expect("dispatches");
-        assert_eq!(plain.error_meta.expect("coded").details, None);
+        assert_eq!(
+            plain.error_meta.expect("coded").details,
+            Some(ToolErrorDetails::new().with_failure(RequestFailure::Loop)),
+            "without `redirects:` the loop says why, and carries no hop"
+        );
     }
 
     /// A boundary refusal (the `permits.net.http` escape · the SSRF floor)

@@ -2,7 +2,7 @@
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
 use super::*;
-use nika_kernel_mock::{MockFs, MockHttp};
+use nika_kernel_mock::{MockClock, MockFs, MockHttp};
 
 fn args(v: serde_json::Value) -> Args {
     match v {
@@ -543,7 +543,16 @@ async fn fetch_transport_failures_are_transient() {
     for err in [
         HttpError::Timeout { duration_ms: 5000 },
         HttpError::Connection {
-            reason: "dns resolution failed".to_owned(),
+            reason: "connection refused".to_owned(),
+        },
+        // #2361 · a failed lookup or handshake, told apart, stays as retryable as the
+        // connection failure it was reported as before.
+        HttpError::Dns {
+            host: "x.test".to_owned(),
+            reason: "no address".to_owned(),
+        },
+        HttpError::Tls {
+            reason: "https://x.test: handshake".to_owned(),
         },
     ] {
         let http = MockHttp::new().enqueue_err(err);
@@ -584,7 +593,12 @@ async fn the_task_timeout_rides_the_fetch_request() {
             &FsBoundary::unbounded(),
             &request,
             clock,
-            (deadline, &RequestSecrets::default(), None),
+            (
+                deadline,
+                &RequestSecrets::default(),
+                None,
+                &MockClock::new(),
+            ),
         )
         .await
         .expect("ok");
@@ -592,12 +606,19 @@ async fn the_task_timeout_rides_the_fetch_request() {
     }
 }
 
-/// A fetch that met its deadline names the setting that gives it
-/// longer, the task's `timeout:`, declared or not.
+/// A fetch that met the transport's own deadline names the setting that
+/// gives it longer, the task's `timeout:`. A bound that fires before a
+/// declared task `timeout:` (the name lookup's) is not the task's, so the
+/// message does not send the author there. Both are `timeout` (#2361); the
+/// task's own `timeout:` running out is `failure_tests`' case.
 #[tokio::test]
 async fn a_timed_out_fetch_names_the_task_timeout() {
     use nika_kernel::io::http::HttpError;
-    for deadline in [Some(std::time::Duration::from_secs(180)), None] {
+    use nika_kernel::runtime::tool_executor::RequestFailure;
+    for (deadline, named) in [
+        (None, true),
+        (Some(std::time::Duration::from_secs(180)), false),
+    ] {
         let http = MockHttp::new().enqueue_err(HttpError::Timeout {
             duration_ms: 30_000,
         });
@@ -609,11 +630,23 @@ async fn a_timed_out_fetch_names_the_task_timeout() {
             &FsBoundary::unbounded(),
             &request,
             clock,
-            (deadline, &RequestSecrets::default(), None),
+            (
+                deadline,
+                &RequestSecrets::default(),
+                None,
+                &MockClock::new(),
+            ),
         )
         .await
         .expect_err("timed out");
-        assert!(fail.message.contains("`timeout:`"), "{}", fail.message);
+        assert_eq!(fail.code, "NIKA-BUILTIN-FETCH-001");
+        assert_eq!(fail.failure, Some(RequestFailure::Timeout));
+        assert_eq!(
+            fail.message.contains("`timeout:`"),
+            named,
+            "{}",
+            fail.message
+        );
         assert!(fail.transient, "a GET that timed out stays retryable");
     }
 }
@@ -1301,7 +1334,7 @@ async fn connection_fetch(
         &FsBoundary::default(),
         &args(value),
         JqClock::at(nika_types::timestamp::Timestamp::EPOCH),
-        (None, &RequestSecrets::default(), bound),
+        (None, &RequestSecrets::default(), bound, &MockClock::new()),
     )
     .await
 }
@@ -1467,7 +1500,12 @@ async fn a_connection_response_that_echoes_its_credential_is_masked_or_refused()
                 &FsBoundary::default(),
                 &args(serde_json::json!({ "connection": "api", "path": "/me", "mode": "raw" })),
                 JqClock::at(nika_types::timestamp::Timestamp::EPOCH),
-                (None, &RequestSecrets::default(), Some(&connection)),
+                (
+                    None,
+                    &RequestSecrets::default(),
+                    Some(&connection),
+                    &MockClock::new(),
+                ),
             )
             .await
         }

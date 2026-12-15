@@ -109,7 +109,10 @@ pub(crate) fn transport_deadline(
 /// Transport-layer failure → provider error (no HTTP status yet).
 pub(crate) fn map_http_err(e: &HttpError) -> ProviderError {
     match e {
-        HttpError::Connection { reason } => ProviderError::Connection {
+        // A failed lookup or handshake was a failed connection before #2361 told them apart.
+        HttpError::Connection { reason }
+        | HttpError::Dns { reason, .. }
+        | HttpError::Tls { reason } => ProviderError::Connection {
             reason: format!(
                 "{reason}; check the provider endpoint and service, then use an authored \
                  retry.max_attempts with bounded backoff if appropriate. The provider may \

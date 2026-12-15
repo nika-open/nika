@@ -430,6 +430,37 @@ fn seat_names(
             .any(|probe| probe.id == seat && probe.serves.iter().any(|id| id == prefix))
 }
 
+/// Whether `model` is named under a namespace of models only a seat this binary ships serves,
+/// as its own (`opencode/big-pickle`, `github/gpt-5`): no API provider of this binary owns the
+/// prefix, and the seat's session accepts or refuses the name. Before a frozen plan chooses a
+/// route, such a model is the plan's to admit or refuse, never refused for its prefix alone
+/// (#2371: an admission that judged it on API rows refused a run the check called ready). A
+/// binary without harness seats ships none.
+#[must_use]
+pub fn seat_namespace(model: &str) -> bool {
+    #[cfg(feature = "access-harness")]
+    {
+        let Some((prefix, _)) = model.split_once('/') else {
+            return false;
+        };
+        if CANONICAL_IDS.contains(&canonical_provider(prefix)) {
+            return false;
+        }
+        nika_harness::registry().is_ok_and(|rows| {
+            rows.iter().any(|row| {
+                nika_types::access::HarnessRuntime::lookup(&row.adapter.id)
+                    .is_some_and(|runtime| runtime.served_id_is_model_namespace)
+                    && row.serves.contains(&prefix)
+            })
+        })
+    }
+    #[cfg(not(feature = "access-harness"))]
+    {
+        let _ = model;
+        false
+    }
+}
+
 fn custom_compat_endpoint(provider: &str, effective: Option<&str>) -> bool {
     let default = CATALOG_WIRED
         .iter()
@@ -801,6 +832,24 @@ mod tests {
         let serves = serves.iter().map(|id| (*id).to_owned()).collect();
         let probe = crate::probe::harness_access_probe(seat, serves, true, true, true);
         (plan, probe)
+    }
+
+    /// #2371 · a prefix only a seat serves waits for the plan; a prefix an API provider owns,
+    /// an unknown one and a bare name do not.
+    #[test]
+    fn a_seat_only_namespace_waits_for_the_plan() {
+        for model in [
+            "openai/gpt-5",
+            "xai/grok-5",
+            "not-a-seat/model",
+            "big-pickle",
+        ] {
+            assert!(!seat_namespace(model), "{model}");
+        }
+        #[cfg(feature = "access-harness")]
+        for model in ["opencode/big-pickle", "github/gpt-5"] {
+            assert!(seat_namespace(model), "{model}");
+        }
     }
 
     /// A seat whose served id is a namespace of models of its own takes a model named under

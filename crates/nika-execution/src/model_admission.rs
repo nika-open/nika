@@ -54,6 +54,11 @@ pub fn model_admission_findings_for_plan(
         } else {
             requirement.model.as_str()
         };
+        // With no frozen plan yet, a model named under a seat's own namespace waits for the
+        // plan: the run's plan-bound gate judges it on the route it chose (#2371).
+        if plan.is_none() && nika_providers::seat_namespace(model) {
+            continue;
+        }
         if let Some(refusal) = nika_providers::resolve_refusal_for_plan(model, probes, plan) {
             findings.push(format!("model `{model}`: {}", refusal.why));
         }

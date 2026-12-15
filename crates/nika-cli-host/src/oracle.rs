@@ -463,6 +463,34 @@ fn needs_access_rows(wf: &RawWorkflow, access_pin: Option<&str>) -> bool {
             .is_some_and(|requirement| requirement.selects_path())
 }
 
+/// The MODELS rung exactly as [`judge`] reads it: over this machine's access rows and the plan
+/// frozen under `access_pin`. A door that refuses on the rung before it renders a report (the
+/// run's clean gate) asks here, so it never refuses on a model the report it prints shows
+/// resolving (a seat's own model, `opencode/big-pickle`, judged without its seat, #2371).
+#[must_use]
+pub fn models_audit(
+    wf: &RawWorkflow,
+    report: &CheckReport,
+    access_pin: Option<&str>,
+) -> ModelsAudit {
+    judged_models(wf, report, access_pin).1
+}
+
+fn judged_models(
+    wf: &RawWorkflow,
+    report: &CheckReport,
+    access_pin: Option<&str>,
+) -> (ExecutionAccessPlan, ModelsAudit) {
+    let probes = if needs_access_rows(wf, access_pin) {
+        nika_service_execution::access::access_probes_env()
+    } else {
+        Vec::new()
+    };
+    let plan = crate::access::resolve_plan_over(wf, report, None, access_pin, &probes);
+    let models = crate::models_rung::unresolvable_models_for_plan(report, wf, &probes, Some(&plan));
+    (plan, models)
+}
+
 /// Judge an already-checked workflow — the fold every door shares: the
 /// MODELS rung, the frozen plan under `access_pin`, the layered verdicts,
 /// the grade, the drift rows.
@@ -474,14 +502,7 @@ pub fn judge(
     judged: Judged,
     access_pin: Option<&str>,
 ) -> Verdict {
-    let probes = if needs_access_rows(wf, access_pin) {
-        nika_service_execution::access::access_probes_env()
-    } else {
-        Vec::new()
-    };
-    let plan = crate::access::resolve_plan_over(wf, report, None, access_pin, &probes);
-    let mut models =
-        crate::models_rung::unresolvable_models_for_plan(report, wf, &probes, Some(&plan));
+    let (plan, mut models) = judged_models(wf, report, access_pin);
     let valid = report.is_clean() && models.findings.is_empty() && skills.findings.is_empty();
     let mut capacity = thinking_findings(wf);
     capacity.extend(capacity_findings(wf));

@@ -129,9 +129,8 @@ fn admitted_pair_preserves_the_ambient_refusal_for_its_callers() {
             WORKFLOW,
             &target.path,
             target.repair_target,
-            &wf,
-            &report,
-            &skills,
+            (&wf, &report, &skills),
+            None,
             json,
             theme(),
         );

@@ -1083,3 +1083,76 @@ fn sdk_snapshot_admits_the_explicit_compat_endpoint_without_dialing_it() {
     assert!(!rig.root.join("home/seat-invocations").exists());
     assert!(!rig.root.join("work/.nika/traces").exists());
 }
+
+/// A seat that needs no account (`opencode`) whose own model the task names. Its product answers
+/// `--version`; its ACP speaker leaves at once, so a run that starts fails its task, recorded.
+const FAKE_OPENCODE: &str = r#"#!/bin/sh
+if [ "${1-}" = "--version" ]; then
+    printf '%s\n' '2.4.4'
+    exit 0
+fi
+printf '%s\n' invoked >> "$HOME/seat-invocations"
+exit 1
+"#;
+
+const SEAT_MODEL: &str = "nika: seat-model
+model: opencode/big-pickle
+tasks:
+  ask:
+    agent:
+      prompt: answer with one word
+";
+
+/// #2371 · a model named under a seat's own namespace (`opencode/big-pickle`) resolves on the
+/// check's access rows. The run's clean gate judged it on API rows alone, refused, printed the
+/// check that passed, and exited 0 with no run and no trace. The run now starts on the seat
+/// (here it fails, its seat leaving at once), records a trace, and never exits 0 without one.
+#[test]
+fn a_seat_model_on_its_seat_runs_and_never_exits_zero_on_the_check_report() {
+    let rig = Rig::new("seat-model", false);
+    let fake = rig.root.join("bin").join("opencode");
+    std::fs::write(&fake, FAKE_OPENCODE).expect("fake seat");
+    let mut perm = std::fs::metadata(&fake).expect("meta").permissions();
+    perm.set_mode(0o755);
+    std::fs::set_permissions(&fake, perm).expect("chmod");
+    std::fs::write(rig.root.join("work").join("seat.nika"), SEAT_MODEL).expect("workflow");
+    let check = rig.nika(&["check", "seat.nika", "--access", "opencode"], false);
+    assert_eq!(
+        check.status.code(),
+        Some(0),
+        "the check passes on the seat\n{}",
+        text(&check.stdout)
+    );
+    let run = rig.nika(
+        &[
+            "run",
+            "seat.nika",
+            "--access",
+            "opencode",
+            "--max-cost-usd",
+            "0.01",
+        ],
+        false,
+    );
+    let stdout = text(&run.stdout);
+    let stderr = text(&run.stderr);
+    assert!(
+        !stdout.contains("nika check ·"),
+        "the run does not print a passing check as its refusal\nstdout: {stdout}\nstderr: {stderr}"
+    );
+    assert_eq!(
+        run.status.code(),
+        Some(1),
+        "the run started on the seat and its task failed\nstdout: {stdout}\nstderr: {stderr}"
+    );
+    let traces = std::fs::read_dir(rig.root.join("work").join(".nika").join("traces"))
+        .map(Iterator::count)
+        .unwrap_or(0);
+    assert_eq!(traces, 1, "the run is recorded\nstderr: {stderr}");
+    let invoked =
+        std::fs::read_to_string(rig.root.join("home").join("seat-invocations")).unwrap_or_default();
+    assert!(
+        invoked.lines().count() >= 1,
+        "the seat was started\nstdout: {stdout}\nstderr: {stderr}"
+    );
+}

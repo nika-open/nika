@@ -664,7 +664,7 @@ fn ollama_fixture() -> (nika_schema::raw::RawWorkflow, nika_check::CheckReport) 
 fn dry_run_plan_names_the_overridden_model() {
     let (wf, admitted) = ollama_fixture();
     let (wf, report) =
-        dry_run_swap(&wf, "mock/echo", &admitted).expect("mock/echo resolves in this binary");
+        dry_run_swap(&wf, "mock/echo", &admitted, None).expect("mock/echo resolves in this binary");
     let p = nika_check::plan::payload("hello-ai.nika", &wf, &report);
     let model = p["cost"]["tasks"][0]["model"]
         .as_str()
@@ -681,7 +681,7 @@ fn dry_run_plan_names_the_overridden_model() {
 #[test]
 fn dry_run_refuses_a_model_that_does_not_resolve() {
     let (wf, admitted) = ollama_fixture();
-    let refused = dry_run_swap(&wf, "nonexistent/model", &admitted);
+    let refused = dry_run_swap(&wf, "nonexistent/model", &admitted, None);
     assert!(
         refused.is_err(),
         "a swap to an unresolvable provider must not render a plan"
@@ -780,9 +780,17 @@ fn clean_gate_renders_the_report_that_refused_without_rechecking_files() {
         &source,
         true,
         plain_theme(),
-        (false, None),
+        (false, None, None),
     );
     assert!(matches!(result, Err(code) if code == exit::FILE));
+}
+
+/// #2371 · a refusal the gate renders as a passing check keeps a refusal's exit: never 0.
+#[test]
+fn a_gate_refusal_never_exits_zero() {
+    assert_eq!(super::epilogue::refusal_code(exit::OK, false), exit::FILE);
+    assert_eq!(super::epilogue::refusal_code(exit::FILE, false), exit::FILE);
+    assert_eq!(super::epilogue::refusal_code(exit::ENV, true), exit::ENV);
 }
 
 /// The live clock (#2010) adds `Instant` time to the first stamp. Under

@@ -22,16 +22,14 @@ pub(super) fn swap(
     wf: &RawWorkflow,
     model: &str,
     admitted: &CheckReport,
+    access_pin: Option<&str>,
 ) -> Result<(RawWorkflow, CheckReport), Box<(RawWorkflow, CheckReport)>> {
     let swapped = crate::verbs::with_model_override(wf, model);
     let mut report = nika_check::check(&swapped);
     (report.connections.mcp_reaches).clone_from(&admitted.connections.mcp_reaches);
     crate::verbs::stamp_judged_semantic(&swapped, &mut report);
-    let models = crate::verbs::check::models_rung::unresolvable_models_over(
-        &report,
-        &swapped,
-        &nika_service_execution::access::provider_probes_env(),
-    );
+    // The MODELS rung as the check that would render a refusal judges it (#2371).
+    let models = nika_cli_host::oracle::models_audit(&swapped, &report, access_pin);
     let thinking = crate::verbs::check::models_rung::thinking_findings(&swapped);
     if report.is_clean() && models.findings.is_empty() && thinking.is_empty() {
         Ok((swapped, report))
@@ -68,7 +66,7 @@ pub(super) fn lane(
         return RunVerdict::bare(exit::FILE);
     }
     if let Some(model) = model_override {
-        match swap(wf, model, report) {
+        match swap(wf, model, report, plan.pin.as_deref()) {
             Ok((wf, report)) => {
                 if let Some(verdict) = access_refusal(plan, output_json) {
                     return verdict;
@@ -84,14 +82,16 @@ pub(super) fn lane(
                     source,
                     file,
                     repair_target,
-                    &wf,
-                    &report,
-                    skills,
+                    (&wf, &report, skills),
+                    plan.pin.as_deref(),
                     json,
                     theme,
                 );
                 super::epilogue::emit_diagnostic(&out.text, output_json);
-                return RunVerdict::bare(out.code);
+                return RunVerdict::bare(super::epilogue::refusal_code(
+                    out.code,
+                    output_json || json,
+                ));
             }
         }
     }

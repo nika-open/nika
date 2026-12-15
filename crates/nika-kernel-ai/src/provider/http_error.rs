@@ -11,7 +11,8 @@ use crate::text::one_line;
 /// Unknown provider identifiers are omitted: an identifier-shaped string can
 /// still be a credential. Only the closed vocabulary below crosses this seam
 /// for decisions. The provider's own message may ride beside it for the person
-/// to read ([`ProviderHttpError::with_message`]); nothing classifies it.
+/// to read ([`ProviderHttpError::with_message`]); one reading only is made of it,
+/// a spent key's spending limit, which can only end retries.
 /// This is an in-process diagnostic, not a serialized response contract.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -47,15 +48,16 @@ impl ProviderHttpError {
 
     /// Attach the provider's own words about the failure, for the person to read.
     ///
-    /// They are relayed, never classified: transience and quota still come from
-    /// the status and the closed vocabulary. Every `withheld` value (the
-    /// credential the call sent) and every credential-shaped word reads
-    /// `[withheld]`, control and invisible formatting characters are removed,
-    /// and one line of at most 400 characters remains. Empty text attaches nothing.
-    ///
-    /// One reading is made of them, and it can only end retries: a 402, 403 or 429 whose
-    /// words say the key's spending limit is reached ([`names_a_spending_limit`]) is a spent
-    /// key, final, never an authentication failure or a rate limit (#2367).
+    /// Every `withheld` value (the credential the call sent) and every
+    /// credential-shaped word reads `[withheld]`, control and invisible formatting
+    /// characters are removed, and one line of at most 400 characters remains.
+    /// Empty text attaches nothing. Transience and quota come from the status and
+    /// the closed vocabulary, but for one reading of the words (#2367): a 402, 403
+    /// or 429 whose words name a key, spending, credit or budget limit
+    /// ([`names_a_spending_limit`]) takes the code `key_limit_reached`, a spent
+    /// quota: NIKA-330, final, labelled « the key's spending limit is reached »,
+    /// never an authentication failure. The reading can only end retries: a 429
+    /// whose words mention a credit limit becomes final (it fails closed).
     #[must_use]
     pub fn with_message(mut self, message: &str, withheld: &[&str]) -> Self {
         self.message = readable(message, withheld).map(String::into_boxed_str);

@@ -250,6 +250,8 @@ fn a_key_past_its_spending_limit_is_final_and_says_so() {
     };
     assert_eq!(details.status(), 403);
     assert!(!error.is_transient(), "{error}");
+    // A spent quota (NIKA-330), never the authentication failure a 403 reads (NIKA-333).
+    assert_eq!(error.nika_code().num, 330);
     let text = error.to_string();
     assert!(
         text.contains("the key's spending limit is reached"),
@@ -257,4 +259,22 @@ fn a_key_past_its_spending_limit_is_final_and_says_so() {
     );
     assert!(text.contains("Key limit exceeded (total limit)"), "{text}");
     assert!(!text.contains("authentication failed"), "{text}");
+}
+
+/// #2367 · the reading can only end retries: a 429 whose words mention a credit limit is
+/// final (it fails closed), and a 429 that names no limit stays the transient rate limit.
+#[test]
+fn a_rate_limit_naming_a_credit_limit_fails_closed() {
+    let body = br#"{"error":{"message":"You exceeded your credit limit for this period."}}"#;
+    let error = status_error(429, body, Some("30"), None);
+    assert!(!error.is_transient(), "{error}");
+    assert_eq!(error.nika_code().num, 330);
+    let plain = status_error(
+        429,
+        br#"{"error":{"message":"Too many requests."}}"#,
+        None,
+        None,
+    );
+    assert!(plain.is_transient(), "{plain}");
+    assert_eq!(plain.nika_code().num, 332);
 }

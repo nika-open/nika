@@ -123,8 +123,9 @@ resolver's failed lookup, empty answer, or reserved documentation name) is
 `HttpError::Dns`; a failed TLS handshake is `HttpError::Tls`, told by
 `rustls::Error` in the chain of an error raised while connecting, never by its
 text (#2361). A rustls error after the handshake (a fatal alert, a bad record
-mid-body) is no `Tls` and keeps the mapping above. Diagnostics identify the final endpoint's origin and the
-known connection cause, without reproducing URL credentials, path or query.
+mid-body) is no `Tls` and keeps the mapping above. Diagnostics identify the
+final endpoint's origin and the known connection cause, without reproducing URL
+credentials, path or query.
 This classifies transport only; consumers still own effect-safe retry policy.
 
 **Timeout scope (documented)**: `timeout` is PER-HOP, so a redirect

@@ -260,13 +260,14 @@ const DECISION_KEY: &str = "TYPESAFE_API_KEY";
 
 /// The decision provider (#2368): the bounded decision models `nika compile --decision-model` and
 /// the Session seat, never a task's `model:`, with its key by name and presence only and the
-/// models it documents a capacity for, the default first.
+/// models it documents a capacity for, the current published one first. Nothing selects one by
+/// default: a door names its decision model.
 fn decision_finding(key_present: bool) -> Finding {
     let models = nika_onboard::compile::decide::system_one::MODELS;
     let listed: Vec<String> = (models.iter().enumerate())
         .map(|(at, model)| {
-            let default = if at == 0 { " (default)" } else { "" };
-            format!("typesafe/{model}{default}")
+            let current = if at == 0 { " (current)" } else { "" };
+            format!("typesafe/{model}{current}")
         })
         .collect();
     let key = if key_present {

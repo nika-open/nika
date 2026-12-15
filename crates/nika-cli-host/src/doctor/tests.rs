@@ -1535,7 +1535,7 @@ fn the_key_source_and_a_key_conflict_are_named() {
 }
 
 /// #2368 · the decision provider is listed: its key by name and presence only, never a value, and
-/// its models, the current published one first and named the default.
+/// its models, the current published one first: nothing selects it by default.
 #[test]
 fn the_decision_provider_names_its_key_and_its_models() {
     for (present, key) in [
@@ -1550,7 +1550,7 @@ fn the_decision_provider_names_its_key_and_its_models() {
             format!(
                 "typesafe · decision models for `nika compile --decision-model` and the Session \
                  (`NIKA_SESSION_DECISION_MODEL`), never a task's `model:` · {key} · \
-                 typesafe/jev-1.14.0 (default) · typesafe/jev-1.13.0"
+                 typesafe/jev-1.14.0 (current) · typesafe/jev-1.13.0"
             )
         );
     }

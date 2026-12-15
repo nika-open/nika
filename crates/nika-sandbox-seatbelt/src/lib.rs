@@ -38,6 +38,10 @@
 //!   that denies every removal there. The file is created, written in place
 //!   and appended to; it is never removed or replaced by a rename, and no
 //!   folder, link or pipe is made there (measured on macOS 27.3 only).
+//!   The folder of each write grant stays where it is: a `deny
+//!   file-write-unlink` rule on the spelling its grant is allowed by, after
+//!   every allow rule, so it is written inside but never removed, renamed or
+//!   swapped as a whole (measured on macOS 27.3 only).
 //! - **Reads** — the system paths every binary + the dynamic linker need are
 //!   always allowed (else nothing runs); the declared `fs_read` prefixes are
 //!   added; SENSITIVE user paths (`~/.ssh`, `~/.aws`, arbitrary home files)
@@ -549,9 +553,10 @@ fn build_profile(spec: &SandboxSpec, cwd: Option<&Path>) -> Result<String, Comma
     }
 
     // After every allow rule: the paths no write grant opens, the paths that take a regular file
-    // only, then the folders no jail reaches.
+    // only, the folder of each write grant, then the folders no jail reaches.
     write_denied_paths(&mut p, &spec.fs_write_denied)?;
     write_file_only_paths(&mut p, &spec.fs_write_file_only)?;
+    write_grant_folders(&mut p, &spec.fs_write)?;
     denied_folders(&mut p, &spec.fs_denied)?;
     // The very last rule: every state folder, read and write (SBPL's last match wins).
     p.push_str(STATE_FOLDER_DENY);
@@ -620,6 +625,32 @@ fn write_file_only_paths(p: &mut String, paths: &[String]) -> Result<(), Command
              (require-not (vnode-type REGULAR-FILE))))"
         );
         let _ = writeln!(p, "(deny file-write-unlink (literal {path}))");
+    }
+    Ok(())
+}
+
+/// The folder of each write grant ([`SandboxSpec::fs_write`], its literal prefix): one `deny
+/// file-write-unlink` rule on an exact `literal`, in the one spelling the grant's own allow rule
+/// uses ([`grant_subpath`]: its existing ancestors canonical, its own name as written), written
+/// after every allow rule. Seatbelt checks the removal, the rename
+/// and the swap of an entry as a removal at its path, and only at that path, so the folder is
+/// written inside but never removed, renamed or swapped as a whole, while everything in it stays
+/// writable; the rule holds a folder that exists. A grant with no literal prefix adds no rule.
+/// Measured with `sandbox-exec` on macOS 27.3 only.
+fn write_grant_folders(p: &mut String, writes: &[String]) -> Result<(), CommandSandboxError> {
+    use std::fmt::Write as _;
+    let mut spellings = std::collections::BTreeSet::new();
+    for glob in writes {
+        if let Some(prefix) = grant_subpath(glob)? {
+            spellings.insert(prefix);
+        }
+    }
+    for path in &spellings {
+        let _ = writeln!(
+            p,
+            "(deny file-write-unlink (literal {}))",
+            sbpl_string(path)?
+        );
     }
     Ok(())
 }

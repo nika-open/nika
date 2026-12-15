@@ -193,8 +193,10 @@ pub struct HarnessInferRequest {
     pub schema: Option<Value>,
     /// Task deadline.
     pub timeout: Option<Duration>,
-    /// An explicit native reasoning effort: forwarded exactly by an ACP completion, refused
-    /// by a direct one-shot seat (its argv carries no effort selection) — never dropped.
+    /// An explicit native reasoning effort: forwarded exactly by an ACP completion and by a
+    /// direct one-shot whose CLI takes an effort flag
+    /// ([`nika_types::access::HarnessRuntime::one_shot_effort`]), refused by one whose CLI takes
+    /// none — never dropped.
     pub effort: Option<String>,
 }
 
@@ -258,7 +260,32 @@ pub struct HarnessInferOutcome {
     /// The responding model the CLI itself named (`modelUsage` · `assistant.message.model`),
     /// when it named exactly one; absent stays absent (never copied from the request).
     pub observed_model: Option<String>,
+    /// The flag the one-shot carried the requested effort with (`model_reasoning_effort`,
+    /// `--effort`, `--reasoning-effort`), when it carried one: what the adapter sent, never a
+    /// read-back (a one-shot reports no effort in effect).
+    pub effort_option: Option<String>,
+    /// The effort value sent beside [`Self::effort_option`], exactly as requested.
+    pub transmitted_effort: Option<String>,
 }
+
+/// The effort a one-shot may put on its command line: a level word (`low`, `xhigh`), lower-case
+/// ASCII letters only and at most 16 of them, so no value can reach the command as anything but
+/// one plain word. `Err` is the refusal, before the seat is spawned.
+pub(crate) fn effort_word(effort: &str) -> Result<&str, InferGradeError> {
+    if !effort.is_empty() && effort.len() <= 16 && effort.bytes().all(|b| b.is_ascii_lowercase()) {
+        return Ok(effort);
+    }
+    Err(InferGradeError::Refused {
+        witness: format!(
+            "reasoning effort `{}` is not a level word a one-shot command carries (lower-case \
+             letters only); nothing was sent",
+            crate::quote::quoted(effort)
+        ),
+    })
+}
+
+/// The codex config key a one-shot sets the effort through (`codex exec -c <key>=<level>`).
+const CODEX_EFFORT_KEY: &str = "model_reasoning_effort";
 
 /// The only admitted P4 adapter.
 #[derive(Debug, Clone)]
@@ -436,6 +463,14 @@ impl CodexExec {
         if let Some(model) = model {
             command.arg("--model").arg(model);
         }
+        // #2372 · the effort rides the config key every attested codex-cli reads (`-c` is its
+        // config override on all the measured minors: 0.160, 0.162, 0.174).
+        let effort = request.effort.as_deref().map(effort_word).transpose()?;
+        if let Some(effort) = effort {
+            command
+                .arg("-c")
+                .arg(format!("{CODEX_EFFORT_KEY}={effort}"));
+        }
         if let Some(path) = schema_path.as_deref() {
             command.arg("--output-schema").arg(path);
         }
@@ -490,12 +525,17 @@ impl CodexExec {
             )));
         }
         let observed = parse_events(&output.stdout, attested.profile)?;
+        let transmitted_effort = effort.map(str::to_owned);
         Ok(HarnessInferOutcome {
             output: observed.final_text,
             requested_model: request.requested_model,
             usage_observed: true,
             attested_version: attested.version,
             observed_model: None,
+            effort_option: transmitted_effort
+                .as_ref()
+                .map(|_| CODEX_EFFORT_KEY.to_owned()),
+            transmitted_effort,
         })
     }
 }
@@ -589,11 +629,23 @@ impl InferGradeSeat {
         &self,
         request: HarnessInferRequest,
     ) -> Result<HarnessInferOutcome, InferGradeError> {
+        // #2372 · an effort rides the one-shot whose CLI takes an effort flag, refused here
+        // for one whose CLI takes none: never dropped.
         if let Some(effort) = &request.effort {
-            return Err(refused(format!(
-                "reasoning effort `{effort}` cannot ride this direct one-shot: its command \
-                 carries no effort selection; nothing was sent"
-            )));
+            let seat = match &self.adapter {
+                Adapter::Codex(_) => "codex",
+                Adapter::OneShot(one_shot) => one_shot.cli().seat(),
+            };
+            if nika_types::access::HarnessRuntime::lookup(seat)
+                .and_then(|row| row.one_shot_effort)
+                .is_none()
+            {
+                return Err(refused(format!(
+                    "reasoning effort `{effort}` cannot ride this direct one-shot: its command \
+                     carries no effort flag; nothing was sent"
+                )));
+            }
+            effort_word(effort)?;
         }
         match &self.adapter {
             Adapter::Codex(codex) => codex.run(request).await,

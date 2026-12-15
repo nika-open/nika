@@ -212,17 +212,20 @@ async fn a_declared_service_tier_is_refused_before_the_direct_seat_is_spawned() 
     );
 }
 
-/// Without `vision:` the direct seat meets its other gates: here the effort guard refuses,
-/// so the vision refusal never fires on a task that names no image.
+/// Without `vision:` the direct seat meets its other gates: here the effort guard refuses on a
+/// one-shot whose CLI takes no effort flag (`grok -p`; codex, claude-code and copilot carry it,
+/// #2372), so the vision refusal never fires on a task that names no image.
 #[tokio::test]
 async fn without_vision_the_direct_seat_meets_its_other_gates() {
     let err = verb()
-        .run_on_harness("codex", ask(Vec::new()))
+        .run_on_harness("grok-build", ask(Vec::new()))
         .await
         .expect_err("the effort guard refuses");
     assert!(
         matches!(&err, VerbInferError::HarnessAccess { detail }
-            if detail.contains("`high`") && detail.contains("nothing was sent")),
+            if detail.contains("`high`")
+                && detail.contains("no effort flag")
+                && detail.contains("nothing was sent")),
         "{err:?}"
     );
 }

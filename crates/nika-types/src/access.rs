@@ -239,6 +239,12 @@ pub struct HarnessRuntime {
     /// (`resolve_access::default_rank`), and `nika doctor` prints these words beside its
     /// sign-in file instead of calling it ready.
     pub sign_in_unjudged: Option<&'static str>,
+    /// The flag the seat's direct one-shot (`infer:` outside `acp`) carries a reasoning effort
+    /// with, on the versions its one-shot attests: `codex` sets `model_reasoning_effort`
+    /// through `codex exec -c`, `claude-code` takes `--effort`, `copilot` takes
+    /// `--reasoning-effort`. `None`: its one-shot carries no effort (`grok-build`), or the seat
+    /// has no one-shot, so an effort on an `infer:` there is refused before the run (#2372).
+    pub one_shot_effort: Option<&'static str>,
 }
 
 /// What still serves Gemini CLI since Google stopped serving personal accounts on it, on
@@ -262,6 +268,7 @@ impl HarnessRuntime {
         free_model_terms: None,
         served_id_is_model_namespace: true,
         sign_in_unjudged: Some(GEMINI_CLI_SERVED),
+        one_shot_effort: None,
     };
     /// Qwen Code (native ACP).
     pub const QWEN_CODE: Self = Self {
@@ -276,6 +283,7 @@ impl HarnessRuntime {
         free_model_terms: None,
         served_id_is_model_namespace: true,
         sign_in_unjudged: None,
+        one_shot_effort: None,
     };
     /// Kimi Code (native ACP).
     pub const KIMI_CODE: Self = Self {
@@ -290,6 +298,7 @@ impl HarnessRuntime {
         free_model_terms: None,
         served_id_is_model_namespace: true,
         sign_in_unjudged: None,
+        one_shot_effort: None,
     };
     /// `OpenCode` (native ACP · `opencode acp`).
     pub const OPENCODE: Self = Self {
@@ -304,6 +313,7 @@ impl HarnessRuntime {
         free_model_terms: Some(OPENCODE_FREE_MODEL_TERMS),
         served_id_is_model_namespace: true,
         sign_in_unjudged: None,
+        one_shot_effort: None,
     };
     /// Codex (ACP speaker is `codex-acp`).
     pub const CODEX: Self = Self {
@@ -318,6 +328,7 @@ impl HarnessRuntime {
         free_model_terms: None,
         served_id_is_model_namespace: true,
         sign_in_unjudged: None,
+        one_shot_effort: Some("model_reasoning_effort"),
     };
     /// GitHub Copilot CLI (native ACP · `copilot --acp`).
     pub const COPILOT: Self = Self {
@@ -332,6 +343,7 @@ impl HarnessRuntime {
         free_model_terms: None,
         served_id_is_model_namespace: true,
         sign_in_unjudged: None,
+        one_shot_effort: Some("--reasoning-effort"),
     };
     /// Grok Build (native ACP · `grok agent stdio`).
     pub const GROK_BUILD: Self = Self {
@@ -346,6 +358,7 @@ impl HarnessRuntime {
         free_model_terms: None,
         served_id_is_model_namespace: true,
         sign_in_unjudged: None,
+        one_shot_effort: None,
     };
     /// Google Antigravity (native ACP · `agy acp`).
     pub const ANTIGRAVITY: Self = Self {
@@ -360,6 +373,7 @@ impl HarnessRuntime {
         free_model_terms: None,
         served_id_is_model_namespace: false,
         sign_in_unjudged: None,
+        one_shot_effort: None,
     };
     /// Claude Code (ACP speaker is `claude-agent-acp`).
     pub const CLAUDE_CODE: Self = Self {
@@ -374,6 +388,7 @@ impl HarnessRuntime {
         free_model_terms: None,
         served_id_is_model_namespace: true,
         sign_in_unjudged: None,
+        one_shot_effort: Some("--effort"),
     };
 
     /// Shipped runtimes in G-3 probe order (gemini first · Anthropic last of the seats a model

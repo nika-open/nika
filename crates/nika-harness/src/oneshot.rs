@@ -265,6 +265,10 @@ impl OneShotExec {
                     args.push("--model".into());
                     args.push(model.into());
                 }
+                if let Some(effort) = &request.effort {
+                    args.push("--effort".into());
+                    args.push(effort.into());
+                }
                 if let Some(schema) = schema {
                     args.push("--json-schema".into());
                     args.push(schema.into());
@@ -320,6 +324,10 @@ impl OneShotExec {
                 if let Some(model) = model {
                     args.push("--model".into());
                     args.push(model.into());
+                }
+                if let Some(effort) = &request.effort {
+                    args.push("--reasoning-effort".into());
+                    args.push(effort.into());
                 }
                 (args, None)
             }
@@ -399,12 +407,21 @@ impl OneShotExec {
             )));
         }
         let read = read?;
+        // What the command carried: the CLI's effort flag and the requested level, as sent.
+        let flag = nika_types::access::HarnessRuntime::lookup(self.cli.seat())
+            .and_then(|row| row.one_shot_effort);
+        let (effort_option, transmitted_effort) = match (flag, request.effort) {
+            (Some(flag), Some(effort)) => (Some(flag.to_owned()), Some(effort)),
+            _ => (None, None),
+        };
         Ok(HarnessInferOutcome {
             output: read.text,
             requested_model: request.requested_model,
             usage_observed: read.usage_observed,
             attested_version,
             observed_model: read.observed_model,
+            effort_option,
+            transmitted_effort,
         })
     }
 
@@ -991,6 +1008,36 @@ mod tests {
             .collect();
         assert!(joined.iter().any(|a| a == "--available-tools"));
         assert!(joined.iter().any(|a| a == "--no-ask-user"));
+    }
+
+    /// #2372 · Claude Code takes `--effort`, Copilot CLI `--reasoning-effort`, each with the
+    /// level exactly as asked; no effort asked, no flag.
+    #[test]
+    fn each_cli_carries_an_effort_with_its_own_flag() {
+        let joined = |cli: Cli, effort: Option<&str>| {
+            let request = HarnessInferRequest::new("q", "claude-code/default")
+                .with_effort(effort.map(str::to_owned));
+            let (args, _) = OneShotExec::new(cli).argv(&request);
+            args.iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect::<Vec<String>>()
+        };
+        for (cli, flag) in [
+            (Cli::Claude, "--effort"),
+            (Cli::Copilot, "--reasoning-effort"),
+        ] {
+            let args = joined(cli, Some("low"));
+            assert!(
+                args.windows(2).any(|w| w[0] == flag && w[1] == "low"),
+                "{args:?}"
+            );
+            assert!(!joined(cli, None).iter().any(|a| a == flag));
+            assert_eq!(
+                nika_types::access::HarnessRuntime::lookup(cli.seat())
+                    .and_then(|row| row.one_shot_effort),
+                Some(flag)
+            );
+        }
     }
 
     /// Each one-shot CLI is a host program: with hosts off, a stub under its name that would

@@ -298,6 +298,8 @@ impl DecisionSeat for TypesafeSeat {
 #[cfg(test)]
 mod regression_tests;
 #[cfg(test)]
+mod runtime_live_tests;
+#[cfg(test)]
 mod wire_tests;
 
 #[cfg(test)]

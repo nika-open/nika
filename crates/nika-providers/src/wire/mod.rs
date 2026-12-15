@@ -24,6 +24,7 @@ mod openai_schema;
 pub(crate) mod reasoning;
 #[cfg(test)]
 mod refusal_tests;
+pub(crate) mod system_one;
 
 use std::collections::VecDeque;
 use std::pin::Pin;
@@ -281,6 +282,8 @@ pub(crate) fn gen_ai_system(provider_id: &str) -> GenAiSystem {
         // speak the OpenAI-compatible dialect; mock is Unknown by design.
         "groq" | "openrouter" | "huggingface" | "nvidia" | "moonshot" | "scaleway" | "ollama"
         | "lmstudio" | "llamacpp" | "localai" | "vllm" => GenAiSystem::OpenAiCompatible,
+        // The decision service speaks its own dialect (System One), no OpenAI-compatible one.
+        "typesafe" => GenAiSystem::Custom,
         _ => GenAiSystem::Unknown,
     }
 }

@@ -656,6 +656,9 @@ where
                 wire::openai_compat::infer_routed(self, request, route, call).await
             }
             WireFormat::Gemini => wire::gemini::infer_routed(self, request, route, call).await,
+            WireFormat::SystemOne => {
+                wire::system_one::infer_routed(self, request, route, call).await
+            }
             WireFormat::Mock => wire::mock::answer(self, &request),
         }
     }
@@ -669,6 +672,13 @@ where
             WireFormat::Anthropic => wire::anthropic::infer_stream(self, request).await,
             WireFormat::OpenAiCompat => wire::openai_compat::infer_stream(self, request).await,
             WireFormat::Gemini => wire::gemini::infer_stream(self, request).await,
+            // A decision model answers one bounded choice, never a stream of text.
+            WireFormat::SystemOne => Err(ProviderError::Other {
+                reason: format!(
+                    "`{}/{}` is a decision model: it answers one bounded choice, never a stream",
+                    self.profile.id, self.wire_model
+                ),
+            }),
             WireFormat::Mock => wire::mock::answer_stream(self, &request),
         }
     }
@@ -806,9 +816,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn profiles_view_exposes_the_canonical_eighteen() {
+    async fn profiles_view_exposes_the_canonical_nineteen() {
         let reg = ProviderRegistry::new(Arc::new(NoHttp), hermetic());
-        assert_eq!(reg.profiles().len(), 18);
+        assert_eq!(reg.profiles().len(), 19);
     }
 
     #[test]

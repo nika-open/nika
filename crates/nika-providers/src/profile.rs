@@ -31,6 +31,9 @@ pub enum WireFormat {
     /// Deterministic in-process mock (zero network · zero key) — the
     /// `hello.yaml` first-run surface.
     Mock,
+    /// The `TypeSafe` System One decision service (`typesafe` · stdlib/providers §`typesafe`):
+    /// one bounded choice per request (spec 02 §Classification), never text.
+    SystemOne,
 }
 
 impl WireFormat {
@@ -40,7 +43,7 @@ impl WireFormat {
     /// Schema, never through a choice, so the registry refuses one before any byte leaves.
     #[must_use]
     pub fn answers_choice(self) -> bool {
-        matches!(self, Self::Mock)
+        matches!(self, Self::Mock | Self::SystemOne)
     }
 
     /// Whether this wire family supports native `response_format:
@@ -176,8 +179,8 @@ impl Profile {
     }
 }
 
-/// The canonical provider ids, in canon order (12 cloud · 5 local · 1 test).
-pub const CANONICAL_IDS: [&str; 18] = [
+/// The canonical provider ids, in canon order (13 cloud · 5 local · 1 test).
+pub const CANONICAL_IDS: [&str; 19] = [
     "anthropic",
     "openai",
     "scaleway",
@@ -190,6 +193,7 @@ pub const CANONICAL_IDS: [&str; 18] = [
     "huggingface",
     "nvidia",
     "moonshot",
+    "typesafe",
     "ollama",
     "lmstudio",
     "llamacpp",
@@ -652,7 +656,7 @@ pub(crate) fn pricing_provider_matches(row_provider: &str, query: &str) -> bool 
 /// gemini's `base_url` is a STEM (`…/v1beta`) — the s8.6 adapter appends
 /// `/models/{model}:generateContent` per request (unlike the other wires,
 /// whose `base_url` is the complete endpoint).
-const CATALOG_WIRED: [(&str, WireFormat, &str); 13] = [
+const CATALOG_WIRED: [(&str, WireFormat, &str); 14] = [
     (
         "anthropic",
         WireFormat::Anthropic,
@@ -727,6 +731,8 @@ const CATALOG_WIRED: [(&str, WireFormat, &str); 13] = [
         WireFormat::OpenAiCompat,
         "https://api.moonshot.ai/v1/chat/completions",
     ),
+    // The decision service: its base URL; the wire appends `/v1/systemone`.
+    ("typesafe", WireFormat::SystemOne, "https://api.typesafe.ai"),
     ("mock", WireFormat::Mock, ""),
 ];
 
@@ -1144,7 +1150,7 @@ mod tests {
             bare.why.contains("bare model id")
                 && bare
                     .why
-                    .contains("17 wired in this build (5 local · 12 cloud · plus mock)"),
+                    .contains("18 wired in this build (5 local · 13 cloud · plus mock)"),
             "{}",
             bare.why
         );
@@ -1434,9 +1440,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn seed_yields_the_canonical_eighteen() {
+    fn seed_yields_the_canonical_nineteen() {
         let profiles = seed();
-        assert_eq!(profiles.len(), 18, "12 cloud · 5 local · mock");
+        assert_eq!(profiles.len(), 19, "13 cloud · 5 local · mock");
         assert!(
             profiles
                 .iter()

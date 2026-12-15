@@ -466,7 +466,10 @@ async fn observed(answers: Vec<Answer>) -> (CompileOutcome, Vec<Meta>, Canned) {
 // ── Product parity with the reference ───────────────────────────────────────────────────────
 
 /// Reviewed prompt identities for [`three_calls`] under the unchanged legacy framing.
-/// Captured at nika-spec 7b7cc694, whose vendored pack lets a fetch read its response headers:
+/// Captured on 2026-12-15 at nika-spec aa5e24b7, whose vendored pack says why a fetch failed: the
+/// `nika:fetch` contract the System message quotes gains `error.details.failure`, its ten classes
+/// and their laws. Before it, at nika-spec 7b7cc694, whose vendored pack lets a fetch read its
+/// response headers:
 /// the `nika:fetch` contract the System message quotes gains `response.headers`, the `headers`
 /// and `links` of an answer and their bounds. Before it, at nika-spec c795ee66, whose vendored
 /// pack lets a fetch follow and report its redirects: the `nika:fetch` contract the System message quotes gains `redirects:`, the
@@ -498,9 +501,9 @@ async fn observed(answers: Vec<Answer>) -> (CompileOutcome, Vec<Meta>, Canned) {
 /// calls. The assertions below independently compare the observer with the legacy framing over
 /// each exact request before checking these values.
 const REVIEWED_PROMPTS: [&str; 3] = [
-    "1e9dd5c70ee43ce5367f9164345b8b860d40d8edbdd702c5ebea10ea9eadda46",
-    "0162e2463892a99b49ec301ed8ae48e9a880e38d803574e2341b8fb7a8f1b582",
-    "730cc831673dfa17ccf332ac6b4914a841bafe4e35ff6c897211c1ed1609fe8f",
+    "0d14285cac5b62c225abb728fda609d1c0d36320e99c0de7451fee09feb7a59f",
+    "d4943644bac39915308e7f2c882a206e4cd538dfc57ee0b0b0ff86704ef046f0",
+    "26f3c7157d42ccf4c51154df8f70f00969bb910216a313c65e3022c158c15a3f",
 ];
 /// Legacy response identities, unchanged by the new prompt conventions.
 const PRE_CHANGE_FRAMED: [&str; 3] = [

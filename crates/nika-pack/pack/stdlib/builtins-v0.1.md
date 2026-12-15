@@ -677,6 +677,44 @@ Literal malformed policies refuse at check; resolved ones, agent tool calls incl
 again before any request. Unknown keys, a present null, a `follow` that is not a boolean and a
 `max` that is not an integer in `0..=20` are errors, never coerced.
 
+**Why a request failed (normative)** · an engine MUST set `error.details.failure` on every
+`NIKA-BUILTIN-FETCH-001` of `nika:fetch` that follows a request attempt: one word of the closed set
+below, chosen from what the engine observed, never taken from what the server sent. A refusal of
+the permits or the SSRF floor (`NIKA-SEC-004` · `NIKA-SEC-005` · `NIKA-SEC-017`), a resolved
+policy refused before any request, and a task that settles `NIKA-TIMEOUT-001` carry no `failure`.
+When the task's own `timeout:` expires, the task settles `NIKA-TIMEOUT-001`, whichever timer fires
+first.
+
+| `failure` | What failed |
+|---|---|
+| `status` | an answer was received and its status is not accepted (the default 2xx, or `response.accept`). The status is judged at the head: an unaccepted status is `status` whatever then happens to its body. `error.details.status_code` carries it |
+| `timeout` | a bound the engine sets for the request itself elapsed before the whole answer arrived: during the name lookup, the connection, the handshake, the head or the body. It takes precedence over `dns`, `connect` and `tls` |
+| `dns` | the host name leads to no address: its lookup fails or returns none, or the engine declines by its own rule to look it up (a reserved documentation name) |
+| `connect` | no answer could be received: the connection was refused, reset, unreachable, or closed before the whole answer arrived, a body cut mid-stream included |
+| `tls` | the TLS handshake failed: the certificate, its name, or the protocol |
+| `too_large` | the body passed the engine's size cap |
+| `loop` | the redirect chain went back to a URL it had requested. An engine MUST detect a loop with or without `redirects` |
+| `limit` | the redirect chain went past `redirects.max`, or past the engine's cap when no `max` is given |
+| `extract` | the whole answer was received and its status accepted, but its body could not be read in the asked `mode` |
+| `other` | any other failure of the request |
+
+A `traverse` root refused by its robots probe is `other`: `status` describes the page's own answer
+only.
+
+- `error.details.redirects` is present only with `redirects`, as **Redirects as evidence** says,
+  for `loop` and `limit` alike.
+- The code stays `NIKA-BUILTIN-FETCH-001`, so a `retry.on_codes` or a recovery that names it is
+  unchanged. `transient` is never derived from `failure`: the status table for `status`, `false`
+  for `loop` and `limit` with or without `redirects`, the existing rules elsewhere, and `false` on
+  every failure under the effect-safe retry law.
+- `status`, `loop`, `limit`, `too_large` and `extract` are the engine's own judgments and are never
+  widened. The transport classes may be: `tls` to `connect`, for an engine that cannot tell a
+  failed handshake from a failed connection, and `timeout`, `dns`, `connect` or `tls` to `other`,
+  when the engine's HTTP stack does not say which. An engine never reports a class it did not
+  observe.
+- The set is closed for this version of the stdlib. A class added later is an addition to this
+  table, announced in the changelog; a workflow that branches on `failure` keeps a default branch.
+
 **Response headers and links (normative)** · `response.headers: true` makes what an answer says in
 its headers an observation: its header fields, and the links its `Link` fields announce. It grants
 no network permission and changes no request. `headers` is a boolean beside `accept`, which it

@@ -1115,7 +1115,10 @@ mod tests {
         // A guide may be linked from more than one passage: reachability is per guide.
         let mut linked = std::collections::BTreeSet::new();
         for part in skill.split("](references/").skip(1) {
-            let relative = part.split(')').next().expect("reference link");
+            let link = part.split(')').next().expect("reference link");
+            // A link may name a section of a guide (`language.md#common-mistakes`): the file is
+            // the part before the anchor.
+            let relative = link.split('#').next().expect("reference file");
             assert!(
                 std::fs::read_to_string(references.join(relative)).is_ok(),
                 "reference {relative} is readable"

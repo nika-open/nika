@@ -710,7 +710,8 @@ const CREDENTIAL_WORDS: [&str; 13] = [
 /// [`SENSITIVE_HEADERS`] entry, or a credential-shaped name, one that
 /// contains `token`, `secret`, `session`, `api-key` (`api_key`, `apikey`),
 /// `cookie`, `jwt`, `password`, `credential`, `access-key` (`access_key`,
-/// `accesskey`), or `auth` outside the `content-*` family. The shape catches a
+/// `accesskey`) outside the CORS `access-control-*` family, or `auth`
+/// outside the `content-*` family. The shape catches a
 /// vendor's header the list has never heard of (`x-amz-security-token`,
 /// `x-session-id`) at the price of hiding a harmless one; the list stays
 /// the gate's source of truth for what this engine sends.
@@ -722,17 +723,23 @@ pub fn is_credential_header(name: &str) -> bool {
         || credential_shaped(name)
 }
 
-/// A name that contains one of [`CREDENTIAL_WORDS`], or `auth` outside `content-*`.
+/// A name that contains one of [`CREDENTIAL_WORDS`] outside `access-control-*`, or `auth`
+/// outside `content-*`.
 fn credential_shaped(name: &str) -> bool {
     let contains = |word: &str| {
         name.as_bytes()
             .windows(word.len())
             .any(|window| window.eq_ignore_ascii_case(word.as_bytes()))
     };
-    let content_family = name
-        .get(..8)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("content-"));
-    CREDENTIAL_WORDS.iter().any(|word| contains(word)) || (contains("auth") && !content_family)
+    let family = |prefix: &str| {
+        name.get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    };
+    // A CORS header names what a request may carry (`access-control-allow-credentials`), never a
+    // credential; a `content-*` header describes the body.
+    let cors = family("access-control-");
+    (!cors && CREDENTIAL_WORDS.iter().any(|word| contains(word)))
+        || (contains("auth") && !family("content-"))
 }
 
 fn redacted_headers(headers: &BTreeMap<String, String>) -> BTreeMap<&str, &str> {
@@ -1069,6 +1076,7 @@ mod tests {
             "cache-control",
             "x-request-id",
             "location",
+            "access-control-allow-credentials",
         ];
         let cases = |name: &str| {
             let title: String = name

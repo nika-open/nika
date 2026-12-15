@@ -60,13 +60,13 @@ async fn fetch_timed<H: HttpGetDyn + HttpPostDyn, K: ClockDyn + Sync>(
 
 /// A clock the test drives: each reading moves it `step` forward, so a request reads as having
 /// taken exactly one step, whatever the wall clock did meanwhile.
-struct Ticking {
+pub(crate) struct Ticking {
     clock: MockClock,
     step: Duration,
 }
 
 impl Ticking {
-    fn by(step: Duration) -> Self {
+    pub(crate) fn by(step: Duration) -> Self {
         Self {
             clock: MockClock::new(),
             step,

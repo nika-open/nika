@@ -43,6 +43,25 @@ pub struct SandboxSpec {
     /// contents stay writable, and mounts each existing file read-only over it
     /// (a link where it points); it leaves out a path that does not exist.
     pub fs_write_denied: Vec<String>,
+    /// Absolute paths where the child may create a regular file, write it in
+    /// place and append to it, and may never remove it, replace it by a
+    /// rename, or make a folder, a link or a pipe there. A folder or a link
+    /// that stands there is never renamed or removed; writing inside such a
+    /// folder stays open. A path is listed here, not in
+    /// [`Self::fs_write_denied`], when the child may hold a file at it: one of
+    /// [`Self::fs_write`] names it, and a wider one holds it.
+    ///
+    /// Seatbelt denies, under each spelling it denies a path of
+    /// [`Self::fs_write_denied`] by, every write that would leave anything but
+    /// a regular file at the path, and every removal there, whether anything
+    /// stands there or not. A tool that writes atomically (a temporary file,
+    /// then a rename onto the target) fails there once the file exists.
+    /// Under a write mount, Bubblewrap binds each folder that stands there
+    /// over itself, as it binds a folder of [`Self::fs_write_denied`], and
+    /// each regular file that stands there over itself read-write, so it
+    /// stays writable in place and is neither removed nor replaced; it leaves
+    /// out a path that does not exist when it builds the jail.
+    pub fs_write_file_only: Vec<String>,
     /// The folders no jail reads or writes, whatever a grant opens, each with everything in it:
     /// the engine's own folder in the operator's home (`~/.nika`), the run root's state folder
     /// and the state folder of every project root the engine keeps a record for (spec 10 §The
@@ -486,6 +505,7 @@ mod tests {
         let spec = SandboxSpec::new();
         assert_eq!(spec, SandboxSpec::default());
         assert_eq!(spec.fs_write_denied, Vec::<String>::new());
+        assert_eq!(spec.fs_write_file_only, Vec::<String>::new());
     }
 
     #[test]

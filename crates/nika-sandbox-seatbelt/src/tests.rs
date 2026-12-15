@@ -8,6 +8,8 @@ mod user_temp;
 #[cfg(unix)]
 mod write_denied;
 #[cfg(unix)]
+mod write_file_only;
+#[cfg(unix)]
 mod write_grant_folder;
 use super::*;
 

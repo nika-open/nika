@@ -32,6 +32,12 @@
 //!   `deny file-write*` rule on each of its spellings, after every allow rule.
 //!   A `literal` matches a name as the volume does, so on a volume that reads
 //!   another letter case as the same name the rule holds that spelling too.
+//!   Each path of `fs_write_file_only` takes a regular file and nothing else:
+//!   two rules on each of its spellings, after every allow rule, one that
+//!   denies every write leaving anything but a regular file there and one
+//!   that denies every removal there. The file is created, written in place
+//!   and appended to; it is never removed or replaced by a rename, and no
+//!   folder, link or pipe is made there (measured on macOS 27.3 only).
 //!   The folder of each write grant stays where it is: a `deny
 //!   file-write-unlink` rule on the spelling its grant is allowed by, after
 //!   every allow rule, so it is written inside but never removed, renamed or
@@ -546,9 +552,10 @@ fn build_profile(spec: &SandboxSpec, cwd: Option<&Path>) -> Result<String, Comma
         _ => p.push_str("(allow network-outbound (remote ip \"localhost:*\"))\n"),
     }
 
-    // After every allow rule: the paths no write grant opens, the folder of each write grant,
-    // then the folders no jail reaches.
+    // After every allow rule: the paths no write grant opens, the paths that take a regular file
+    // only, the folder of each write grant, then the folders no jail reaches.
     write_denied_paths(&mut p, &spec.fs_write_denied)?;
+    write_file_only_paths(&mut p, &spec.fs_write_file_only)?;
     write_grant_folders(&mut p, &spec.fs_write)?;
     denied_folders(&mut p, &spec.fs_denied)?;
     // The very last rule: every state folder, read and write (SBPL's last match wins).
@@ -581,6 +588,43 @@ fn write_denied_paths(p: &mut String, paths: &[String]) -> Result<(), CommandSan
         .collect();
     for path in &spellings {
         let _ = writeln!(p, "(deny file-write* (literal {}))", sbpl_string(path)?);
+    }
+    Ok(())
+}
+
+/// The paths that take a regular file and nothing else
+/// ([`SandboxSpec::fs_write_file_only`]): two rules on the same exact
+/// `literal` per spelling the kernel may report each path by
+/// ([`denied_spellings`]), written after every allow rule. The first denies
+/// every write there unless the entry is a regular file
+/// (`require-not (vnode-type REGULAR-FILE)`); the second denies every removal
+/// there (`file-write-unlink`), which a rename onto the path or a swap with it
+/// is checked under too. Every spelling crosses [`sbpl_string`] like a
+/// granted path.
+///
+/// Measured with `sandbox-exec` on macOS 27.3 only: a regular file at the
+/// path is created, overwritten, appended to, and renamed into place while
+/// nothing stands there; once it stands there it is not removed, replaced by
+/// a rename or swapped with another entry (`renamex_np`, `renameatx_np`), so
+/// a tool that writes atomically (a temporary file, then a rename onto the
+/// target) fails there; a folder, a link or a pipe is never made there,
+/// renamed or cloned onto it, or, standing there, renamed or removed; writing
+/// inside a folder that stands there is not refused; a hard link there to a
+/// path of [`SandboxSpec::fs_write_denied`] is refused by that path's own rule.
+fn write_file_only_paths(p: &mut String, paths: &[String]) -> Result<(), CommandSandboxError> {
+    use std::fmt::Write as _;
+    let spellings: std::collections::BTreeSet<String> = paths
+        .iter()
+        .flat_map(|path| denied_spellings(path.as_str()))
+        .collect();
+    for path in &spellings {
+        let path = sbpl_string(path)?;
+        let _ = writeln!(
+            p,
+            "(deny file-write* (require-all (literal {path}) \
+             (require-not (vnode-type REGULAR-FILE))))"
+        );
+        let _ = writeln!(p, "(deny file-write-unlink (literal {path}))");
     }
     Ok(())
 }

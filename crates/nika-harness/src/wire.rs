@@ -878,7 +878,8 @@ pub(crate) fn turn_failure(result: &Value) -> Option<HarnessError> {
             .is_some_and(|actions| actions.iter().any(|a| a.as_str() == Some(action)))
     };
     if offers("login") {
-        return Some(crate::client::signed_out());
+        let said = failure.get("title").and_then(Value::as_str).unwrap_or("");
+        return Some(crate::client::signed_out(said));
     }
     let word = |key: &str, absent: &str| {
         failure
@@ -1751,8 +1752,15 @@ mod tests {
         let Some(HarnessError::Unavailable { reason }) = turn_failure(&expired) else {
             panic!("a login failure is the signed-out harness");
         };
-        assert_eq!(reason, crate::client::SIGN_IN_EXPIRED);
-        assert!(!reason.contains("refresh token"));
+        // #2375 · our sentence, then the app's own words, so the cause reads apart.
+        assert_eq!(
+            reason,
+            format!(
+                "{}; the app said: unexpected status 401 Unauthorized: Your refresh token was \
+                 already used; sign in again.",
+                crate::client::SIGN_IN_EXPIRED
+            )
+        );
     }
 
     /// NIK-275 review · claude-agent-acp 0.81.1 implements the same Air extension: once the

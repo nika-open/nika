@@ -1218,27 +1218,47 @@ const SIGN_IN_KIND: &str = "authentication_failed";
 // Its error line carries the adapter's own words for it (`wire::parse_line`).
 use wire::QUOTA_KIND;
 
-/// The reason a harness whose app refuses the account is unavailable: our own words, never the
-/// adapter's (its prose may carry account details). ACP's `auth_required` (`-32000`) carries more
-/// than a lost sign-in: adapters also answer it for a plan that does not include the app and for a
-/// client the service no longer serves, and signing in again heals neither, so the words name all
-/// three.
+/// The reason a harness whose app refuses the account is unavailable, in our own words. ACP's
+/// `auth_required` (`-32000`) carries more than a lost sign-in: adapters also answer it for a
+/// plan that does not include the app, for a client the service no longer serves and for a
+/// provider key the app's configured model needs, and signing in again heals none of those, so
+/// the words name the three causes the app's account decides, and [`signed_out`] quotes the
+/// app's own refusal beside them (#2375).
 pub(crate) const SIGN_IN_EXPIRED: &str = "the app refused this account: its sign-in has expired or was revoked, or its plan or client \
      is not served";
 
+/// The most of the app's own refusal [`signed_out`] quotes, in characters.
+const REFUSAL_CHARS: usize = 300;
+
 /// The unavailable harness a refused account leaves: no retry heals it before the human signs
-/// in again, or changes the account's plan, in the app.
-pub(crate) fn signed_out() -> HarnessError {
-    HarnessError::Unavailable {
-        reason: SIGN_IN_EXPIRED.to_owned(),
+/// in again, changes the account's plan or gives the app what it asks for. The app's own
+/// refusal rides after our sentence, so an expired sign-in, a plan without the product and a
+/// missing provider key read apart: quoted as every seat's words are ([`crate::quote`]: one
+/// line, no path, no control character, no run that could be a key or a token), with no word
+/// that names an address (an account's e-mail), and at most [`REFUSAL_CHARS`] characters.
+pub(crate) fn signed_out(said: &str) -> HarnessError {
+    let shown: Vec<&str> = said
+        .split_whitespace()
+        .map(|word| if word.contains('@') { "…" } else { word })
+        .collect();
+    let mut quoted = crate::quote::quoted(&shown.join(" "));
+    if let Some((cut, _)) = quoted.char_indices().nth(REFUSAL_CHARS) {
+        quoted.truncate(cut);
+        quoted.push('…');
     }
+    let reason = if quoted.is_empty() {
+        SIGN_IN_EXPIRED.to_owned()
+    } else {
+        format!("{SIGN_IN_EXPIRED}; the app said: {quoted}")
+    };
+    HarnessError::Unavailable { reason }
 }
 
-/// Whether `error` is the lost sign-in [`signed_out`] gives. The rule for a turn that fails
-/// with it (`turn.rs`): a lost sign-in counts no call unless the seat reported output with it;
-/// then it keeps its counts and counts one call.
+/// Whether `error` is the lost sign-in [`signed_out`] gives, by the sentence it opens with. The
+/// rule for a turn that fails with it (`turn.rs`): a lost sign-in counts no call unless the seat
+/// reported output with it; then it keeps its counts and counts one call.
 pub(crate) fn is_signed_out(error: &HarnessError) -> bool {
-    matches!(error, HarnessError::Unavailable { reason } if reason == SIGN_IN_EXPIRED)
+    matches!(error, HarnessError::Unavailable { reason } if reason.starts_with(SIGN_IN_EXPIRED))
 }
 
 /// The failure an error answer to the prompt is. The adapter's typed kind it knows keeps its
@@ -1276,7 +1296,7 @@ const INTERNAL_ERROR: i64 = -32603;
 ///   it is. An unknown code fails closed: it is never retried.
 fn request_error(code: i64, message: String, kind: Option<&str>) -> HarnessError {
     if kind == Some(SIGN_IN_KIND) || code == AUTH_REQUIRED {
-        return signed_out();
+        return signed_out(&message);
     }
     match code {
         INTERNAL_ERROR if kind != Some(QUOTA_KIND) => HarnessError::Session { reason: message },
@@ -1970,3 +1990,58 @@ mod session_tests;
 
 #[cfg(test)]
 pub(crate) mod refusal_tests;
+
+/// #2375 · a refused account keeps our sentence and quotes the app's own refusal beside it.
+#[cfg(test)]
+mod sign_in_tests {
+    use super::*;
+
+    fn reason(error: &HarnessError) -> &str {
+        match error {
+            HarnessError::Unavailable { reason } => reason,
+            other => panic!("a refused account is unavailable, got {other:?}"),
+        }
+    }
+
+    /// A plan without the product and a missing provider key read apart, after the same words.
+    #[test]
+    fn the_apps_refusal_rides_after_our_sentence() {
+        let plan = signed_out(
+            "Your current subscription does not include this coding product (jsonrpc -32000)",
+        );
+        assert_eq!(
+            reason(&plan),
+            format!(
+                "{SIGN_IN_EXPIRED}; the app said: Your current subscription does not include \
+                 this coding product (jsonrpc -32000)"
+            )
+        );
+        let key = signed_out("provider authentication required (jsonrpc -32000)");
+        assert_eq!(
+            reason(&key),
+            format!(
+                "{SIGN_IN_EXPIRED}; the app said: provider authentication required (jsonrpc -32000)"
+            )
+        );
+        assert!(is_signed_out(&plan) && is_signed_out(&key));
+        assert!(!plan.is_transient());
+        assert_eq!(reason(&signed_out("  ")), SIGN_IN_EXPIRED);
+    }
+
+    /// No address, no token-shaped run, no control character and no more than the bound.
+    #[test]
+    fn the_quote_carries_no_secret_and_stays_bounded() {
+        let said = signed_out(
+            "account person@example.com refused\u{1b}[31m key sk-live-abcdefghijklmnopqrstuvwxyz0123",
+        );
+        let shown = reason(&said);
+        assert!(!shown.contains("person@example.com"), "{shown}");
+        assert!(!shown.contains("abcdefghijklmnopqrstuvwxyz"), "{shown}");
+        assert!(!shown.contains('\u{1b}'), "{shown}");
+        let long = signed_out(&"refused ".repeat(200));
+        let quoted = reason(&long)
+            .strip_prefix(&format!("{SIGN_IN_EXPIRED}; the app said: "))
+            .expect("the sentence opens the reason");
+        assert!(quoted.chars().count() <= REFUSAL_CHARS + 1, "{quoted}");
+    }
+}

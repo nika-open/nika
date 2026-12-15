@@ -1648,8 +1648,8 @@ mod tests {
         assert_eq!(project_blockers(inline.as_str()).0, Vec::<String>::new());
     }
 
-    /// A model override never repairs an invalid access pin. Without the
-    /// override, the missing model is also disclosed beside that refusal.
+    /// A model override never repairs an invalid access pin. The refused pin is the one cause
+    /// the access layer names: never also « no seat is pinned » beside it (#2375).
     #[test]
     fn a_mixed_workflows_refused_pin_survives_model_overrides() {
         for model_override in [None, Some("mock/echo")] {
@@ -1667,7 +1667,7 @@ mod tests {
             assert!(
                 audit.verdict.layers.blockers[0].contains("pin `not-a-real-access-pin` refused")
             );
-            assert_eq!(has_modelless_blocker(&audit), model_override.is_none());
+            assert!(!has_modelless_blocker(&audit));
         }
     }
 
@@ -1699,7 +1699,11 @@ mod tests {
                 );
                 assert_eq!(audit.verdict.layers.access_ready, Some(false));
                 assert_eq!(audit.verdict.layers.run_ready(), Some(false));
-                assert_eq!(has_modelless_blocker(&audit), model_override.is_none());
+                // A refused pin is the one access cause: no « no seat is pinned » beside it.
+                assert_eq!(
+                    has_modelless_blocker(&audit),
+                    model_override.is_none() && access_pin.is_none()
+                );
                 assert!(audit.verdict.layers.blockers.iter().any(|line| {
                     line.contains("unavailable-provider/model → no path on this machine")
                 }));

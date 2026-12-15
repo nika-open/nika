@@ -177,6 +177,9 @@ pub fn verdict_layers_for(
                 seat_note(seat)
             ));
             true
+        } else if plan.pin.is_some() && plan.pin_refusal.is_some() {
+            // The pin named a seat and was refused: its blocker above is the one cause (#2375).
+            false
         } else {
             let line = format!(
                 "task `{task}` names no model and no seat is pinned · set `model: <provider/name>` or run with `--access <seat>`"
@@ -712,6 +715,16 @@ mod tests {
                 && layers.blockers[0].contains("not installed"),
             "{:?}",
             layers.blockers
+        );
+        // #2375 · one cause: the refused pin, never also « no seat is pinned ».
+        assert_eq!(layers.blockers.len(), 1, "{:?}", layers.blockers);
+        assert!(
+            !layers
+                .access_lines
+                .iter()
+                .any(|line| line.contains("no seat is pinned")),
+            "{:?}",
+            layers.access_lines
         );
     }
 

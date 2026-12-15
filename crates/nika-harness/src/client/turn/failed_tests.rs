@@ -266,7 +266,12 @@ fn signed_out(played: Played) {
     let Some(HarnessError::Unavailable { reason }) = played.error else {
         panic!("the lost sign-in, got {:?}", played.error);
     };
-    assert_eq!(reason, crate::client::SIGN_IN_EXPIRED);
+    // Our sentence, then the app's own words, whichever the app said (#2375).
+    let said = format!("{}; the app said: ", crate::client::SIGN_IN_EXPIRED);
+    assert!(
+        reason.starts_with(&said) && reason.len() > said.len(),
+        "{reason}"
+    );
 }
 
 fn working() -> Vec<Value> {
@@ -304,7 +309,13 @@ async fn a_login_failure_with_counts_sends_the_turn_with_them() {
     let Some(HarnessError::Unavailable { reason }) = played.error else {
         panic!("the lost sign-in, got {:?}", played.error);
     };
-    assert_eq!(reason, crate::client::SIGN_IN_EXPIRED);
+    assert_eq!(
+        reason,
+        format!(
+            "{}; the app said: Please run",
+            crate::client::SIGN_IN_EXPIRED
+        )
+    );
 }
 
 /// claude-agent-acp 0.81.1's lost sign-in, as the wire's model of its typed failures has it:

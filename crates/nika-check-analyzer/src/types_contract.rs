@@ -76,6 +76,20 @@ pub fn lowered_returns(wf: &RawWorkflow) -> BTreeMap<String, serde_json::Value> 
     out
 }
 
+/// Every output shape a verb declares beside `schema:` and `returns:`: an agent's
+/// `{ message, images }` ([`images_outputs`]) and an `infer:` classification's
+/// `{ choice, probabilities, confidence }` ([`crate::classify_outputs`]). The two never name
+/// the same task (an agent carries no `classify:`).
+#[must_use]
+pub fn verb_outputs(
+    wf: &RawWorkflow,
+    lowered: &BTreeMap<String, serde_json::Value>,
+) -> BTreeMap<String, serde_json::Value> {
+    let mut out = images_outputs(wf, lowered);
+    out.extend(crate::classify_outputs(wf));
+    out
+}
+
 /// `task id → the shape of .output` for every `agent:` that declares `images:` (spec 02
 /// §Harness images): the object `{ message, images }`, where `message` is what `.output`
 /// holds without `images:` — the declared `schema:` or `lower(returns)` (`lowered`, the

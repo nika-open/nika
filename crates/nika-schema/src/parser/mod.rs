@@ -20,6 +20,7 @@
 //! analyzer's job (collected errors) — the parser only validates the
 //! fields it sees.
 
+mod classify;
 pub(crate) mod envelope;
 pub(crate) mod envelope_values;
 pub(crate) mod for_each;

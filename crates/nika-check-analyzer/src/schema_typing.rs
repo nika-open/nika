@@ -90,7 +90,7 @@ pub fn scan_types(wf: &RawWorkflow) -> (Vec<SchemaTypeFinding>, Vec<Unverifiable
     // the shapes map can borrow either surface.
     let lowered = crate::lowered_returns(wf);
     // An agent's `images:` wraps that shape as `{ message, images }` (spec 02 §Harness images).
-    let imaged = crate::images_outputs(wf, &lowered);
+    let imaged = crate::verb_outputs(wf, &lowered);
     let shapes = declared_shapes(wf, &lowered, &imaged);
     // NO early return when `shapes` is empty: with zero declared shapes
     // every deep ref into an existing task is unverifiable — the F3 case
@@ -393,6 +393,8 @@ fn action_texts(action: &RawAction) -> Vec<&str> {
             if let Some(system) = &a.system {
                 texts.push(&system.value);
             }
+            let criteria = a.classify.iter().flat_map(|c| c.value.texts());
+            texts.extend(criteria.map(|t| t.value.as_str()));
             texts
         }
         RawAction::Agent(a) => {

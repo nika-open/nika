@@ -104,6 +104,13 @@ const TABLE: &[Row] = &[
         "123",
         "[{ source: file, path: \"./scan.png\" }]",
     ),
+    row(
+        "infer",
+        "classify",
+        FieldType::Map,
+        "123",
+        "{ options: { invoice: \"asks for payment\" } }",
+    ),
     // ── exec (spec 02 §exec + 09 §decode) ───────────────────────────
     row(
         "exec",

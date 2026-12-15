@@ -204,6 +204,12 @@ fn verb_help(num: u16) -> &'static str {
         436 => {
             "The provider stopped at the output cap (`max_tokens`): the answer is cut, so it is not the task output. Raise `max_tokens` (a model that reasons by default spends part of the cap on reasoning), or recover the partial answer from error.details.partial_output through `on_error:`."
         }
+        437 => {
+            "The classification is valid but not sure enough: its confidence is below `classify.min_confidence`, or the model reported none. Asking the same model again is no cure: take it over through `on_error:` with `on_codes: [NIKA-INFER-007]`, or a task on the failure edge that asks a generative model or a person. The answer rides error.details.classification."
+        }
+        438 => {
+            "The classification cannot be asked as written. A decision model answers only an `infer:` with `classify:`, and never beside `temperature:`, `thinking:` or `vision:`; rendered options hold 1 to 32 entries (2 to 32 under `none: false`), each key matching ^[a-z][a-z0-9_]*$ and never `none`, each criterion a non-empty string."
+        }
         440 => {
             "The command exited non-zero. Inspect stderr, or use capture: structured to branch on the exit code instead of failing."
         }
@@ -1932,8 +1938,8 @@ mod tests {
     fn verb_codes_have_their_category_and_range() {
         // Verb 430-479 · s9 infer 430-439 · s10 exec 440-449 · s11 invoke 450-459.
         for c in [
-            NIKA_430, NIKA_431, NIKA_432, NIKA_433, NIKA_440, NIKA_441, NIKA_442, NIKA_450,
-            NIKA_451, NIKA_452,
+            NIKA_430, NIKA_431, NIKA_432, NIKA_433, NIKA_437, NIKA_438, NIKA_440, NIKA_441,
+            NIKA_442, NIKA_450, NIKA_451, NIKA_452,
         ] {
             assert_eq!(c.category, Category::Verb, "{c}");
             assert!((430..=459).contains(&c.num), "{c}");

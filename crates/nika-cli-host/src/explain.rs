@@ -353,6 +353,22 @@ fn run_verdict_closer(code: &str) -> Option<&'static str> {
              launch, a file past the size limits and bytes of another type are the RUN's \
              verdict."
         }
+        // An answer's confidence exists only once a model answered (spec 02 §Classification).
+        "NIKA-INFER-007" => {
+            "a RUN verdict: `nika check` never sees an answer, so it cannot catch this. It \
+             hints a floor beside a literal generative model, which reports no confidence and \
+             so fails every answer; the answer that fell short rides \
+             `error.details.classification`."
+        }
+        // classify.rs (nika-check-analyzer): check reads a literal model and literal or constant
+        // options; what renders at run is judged before any provider call.
+        "NIKA-INFER-008" => {
+            "`nika check` catches a decision model it can read (the task's literal `model:` or \
+             the workflow's it inherits) on an `infer:` without `classify:`, on an `agent:` or \
+             beside `temperature:`, `thinking:` or `vision:`, and options read through a \
+             whole `${{ const.<name> }}`, before a run; a model or options that render at run \
+             are the RUN's verdict, before any provider call."
+        }
         // project_files.rs: check judges a project file's path; an agent's `vision:` file is
         // walked only when the run reads it.
         "NIKA-FILE-001" => {
@@ -980,6 +996,18 @@ mod tests {
             "the honest split is taught:\n{}",
             exec.text
         );
+    }
+
+    /// Spec 02 §Classification: the floor is the run's alone, and the refusal of a classification
+    /// that cannot be asked is check's for what it can read and the run's for what renders.
+    #[test]
+    fn the_classification_codes_say_what_check_catches_and_what_the_run_decides() {
+        let floor = run_verdict_closer("NIKA-INFER-007").expect("a closer");
+        assert!(
+            floor.starts_with("a RUN verdict") && floor.contains("error.details.classification")
+        );
+        let refused = run_verdict_closer("NIKA-INFER-008").expect("a closer");
+        assert!(refused.contains("before a run") && refused.contains("RUN's verdict, before any"));
     }
 
     /// Spec 02 §Reference images: the two codes an agent's `vision:` refuses with are partly

@@ -30,11 +30,17 @@ pub struct ProviderModel {
     pub context_window_tokens: u32,
     /// Maximum tokens the model can emit in a single response.
     pub max_output_tokens: u32,
+    /// How the model answers: with text, or with a bounded choice (spec 02 §Classification).
+    #[cfg_attr(
+        feature = "serde",
+        serde(skip_serializing_if = "ModelInterface::is_generative")
+    )]
+    pub interface: ModelInterface,
 }
 
 impl ProviderModel {
     /// Explicit constructor — required because the struct is
-    /// `#[non_exhaustive]` (invariant #19).
+    /// `#[non_exhaustive]` (invariant #19). The model answers with text.
     #[must_use]
     pub const fn new(
         id: &'static str,
@@ -47,6 +53,46 @@ impl ProviderModel {
             model,
             context_window_tokens,
             max_output_tokens,
+            interface: ModelInterface::Generative,
+        }
+    }
+
+    /// The same model answering through `interface`.
+    #[must_use]
+    pub const fn with_interface(mut self, interface: ModelInterface) -> Self {
+        self.interface = interface;
+        self
+    }
+}
+
+/// How a model answers (spec 02 §Classification · stdlib/providers §Model interfaces): a fact of
+/// the catalog, recorded beside the model's limits.
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum ModelInterface {
+    /// The model answers with text: the contract every generative provider implements.
+    #[default]
+    Generative,
+    /// The model answers a bounded choice natively and reports its probabilities: it answers
+    /// only an `infer:` with `classify:`.
+    Decision,
+}
+
+impl ModelInterface {
+    /// Whether the model answers with text.
+    #[must_use]
+    pub const fn is_generative(&self) -> bool {
+        matches!(self, Self::Generative)
+    }
+
+    /// The catalog's word: `generative` · `decision`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Generative => "generative",
+            Self::Decision => "decision",
         }
     }
 }
@@ -226,7 +272,7 @@ pub struct Provider {
     ///
     /// Closed set, validated at build time:
     /// `"anthropic" | "openai-chat" | "openai-responses" | "gemini" |
-    /// "cohere" | "ai21" | "bedrock" | "voyage" | "mock"`.
+    /// "cohere" | "ai21" | "bedrock" | "voyage" | "system-one" | "mock"`.
     /// `None` means bespoke / no known family (rare).
     ///
     /// Note: Session 2a capability rules scope by `providers` (exact id match)
@@ -341,6 +387,7 @@ mod tests {
         model: "claude-sonnet-4-5-20250929",
         context_window_tokens: 200_000,
         max_output_tokens: 8_192,
+        interface: ModelInterface::Generative,
     }];
 
     fn anthropic_fixture() -> Provider {

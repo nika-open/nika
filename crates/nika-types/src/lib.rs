@@ -48,6 +48,7 @@ pub mod types;
 // ─── L0 shared types (descended from kernel, Phase 0) ──────────────
 pub mod cancel;
 pub mod checkpoint;
+pub mod classify;
 pub mod compression;
 pub mod embedding;
 pub mod exec;

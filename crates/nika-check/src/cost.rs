@@ -348,24 +348,31 @@ pub(super) fn ceiling(wf: &RawWorkflow) -> CostCeiling {
             .map_or(1, |r| u64::from(r.value.max_attempts.max(1)));
         let gated = task.value.when.is_some();
 
-        let (usd, min_path_usd, unbounded_reason) = match (max_tokens, iterations) {
-            (None, _) => (None, None, Some(UnboundedReason::NoTokenLimit)),
-            (Some(_), None) => (None, None, Some(UnboundedReason::UnknownIterations)),
-            (Some(tokens), Some(n)) => match model.as_deref().and_then(output_price_per_million) {
-                Some(price) => {
+        // A free output bounds the call by the request limit, never by max_tokens (spec 07).
+        let free = model
+            .as_deref()
+            .and_then(nika_check_analyzer::free_output_call_usd);
+        let (usd, min_path_usd, unbounded_reason) =
+            match (max_tokens.or(free.map(|_| 0)), iterations) {
+                (None, _) => (None, None, Some(UnboundedReason::NoTokenLimit)),
+                (Some(_), None) => (None, None, Some(UnboundedReason::UnknownIterations)),
+                (Some(tokens), Some(n)) => match free.or_else(|| {
                     #[allow(clippy::cast_precision_loss)]
-                    let per_call = (tokens as f64) * price / 1_000_000.0;
-                    #[allow(clippy::cast_precision_loss)]
-                    let worst = per_call * (n as f64) * (attempts as f64);
-                    #[allow(clippy::cast_precision_loss)]
-                    let cheapest = if gated { 0.0 } else { per_call * (n as f64) };
-                    bounded_total_usd += worst;
-                    min_path_total_usd += cheapest;
-                    (Some(worst), Some(cheapest), None)
-                }
-                None => (None, None, Some(UnboundedReason::NoPrice)),
-            },
-        };
+                    let at = |price: f64| (tokens as f64) * price / 1_000_000.0;
+                    model.as_deref().and_then(output_price_per_million).map(at)
+                }) {
+                    Some(per_call) => {
+                        #[allow(clippy::cast_precision_loss)]
+                        let worst = per_call * (n as f64) * (attempts as f64);
+                        #[allow(clippy::cast_precision_loss)]
+                        let cheapest = if gated { 0.0 } else { per_call * (n as f64) };
+                        bounded_total_usd += worst;
+                        min_path_total_usd += cheapest;
+                        (Some(worst), Some(cheapest), None)
+                    }
+                    None => (None, None, Some(UnboundedReason::NoPrice)),
+                },
+            };
         if usd.is_none() {
             has_unbounded = true;
         }

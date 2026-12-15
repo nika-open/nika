@@ -40,6 +40,7 @@ pub(crate) const INFER_KEYS: &[&str] = &[
     "schema",
     "thinking",
     "vision",
+    "classify",
 ];
 
 /// `exec:` fields (spec `02-verbs.md` §exec field table + `decode:` ·
@@ -78,6 +79,9 @@ const DRAW_PROVIDERS: &[&str] = nika_types::media::IMAGE_PROVIDERS;
 
 /// `thinking:` sub-fields (spec `02-verbs.md` · `{ enabled, budget_tokens }`).
 pub(crate) const THINKING_KEYS: &[&str] = &["enabled", "budget_tokens"];
+
+/// `classify:` sub-fields (spec `02-verbs.md` §Classification) · a closed shape.
+pub(crate) const CLASSIFY_KEYS: &[&str] = &["options", "none", "min_confidence"];
 
 /// Locate the task's verb and parse its body.
 ///
@@ -154,6 +158,18 @@ fn parse_infer_body(cx: &Cx<'_>, body: &MarkedMappingNode) -> Result<RawInferAct
     (action.schema, action.schema_file) = parse_schema(cx, body)?;
     action.thinking = parse_thinking(cx, body)?;
     action.vision = parse_vision(cx, body)?;
+    action.classify = super::classify::parse(cx, body)?;
+    if let Some(classify) = &action.classify
+        && (action.schema.is_some() || action.schema_file.is_some())
+    {
+        return Err(SchemaError::Validation {
+            message: "`infer.classify:` and `infer.schema:` both shape the answer — keep one: \
+                      classify: answers { choice, probabilities, confidence } over the options \
+                      (02 §Classification)"
+                .to_owned(),
+            span: Some(classify.span),
+        });
+    }
     Ok(action)
 }
 

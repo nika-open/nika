@@ -45,6 +45,7 @@ pub mod authored_schema;
 mod builtin_floor;
 mod builtin_shape;
 mod capacity;
+pub mod classify;
 mod dag;
 pub mod edges;
 pub mod exec_read_path;
@@ -85,6 +86,9 @@ use nika_schema::types::AfterPredicate;
 
 pub use builtin_floor::{floor_calls, iteration_count, priced_builtin_floor, unpriced_cloud_seat};
 pub use capacity::{CapacityFinding, capacity_findings};
+pub use classify::{
+    ClassifyFinding, classify_findings, classify_outputs, floor_hints, free_output_call_usd,
+};
 pub use edges::{Edge, EdgeKind, RecoveryRead, Route, SettledState, role_of_field, witness_routes};
 pub use mcp_cost::{
     McpCalls, McpCatalogLookup, McpCost, McpCostClass, McpPriceData, McpRegistryEntry, mcp_costs,
@@ -103,7 +107,7 @@ pub use thinking::{
     MIN_REASONING_MAX_TOKENS, REASONING_COMFORT_MAX_TOKENS, ThinkingFinding, catalog_knows,
     reasoning_cap_hints, thinking_findings,
 };
-pub use types_contract::{images_outputs, lowered_returns, returns_type};
+pub use types_contract::{images_outputs, lowered_returns, returns_type, verb_outputs};
 
 /// The analyzer's output — the Graph IR plus its waves · lowering is
 /// the runtime's job.

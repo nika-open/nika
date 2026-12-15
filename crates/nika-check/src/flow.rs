@@ -1238,6 +1238,13 @@ fn sink_fields(action: &RawAction) -> Vec<&str> {
         RawAction::Infer(a) => {
             let mut fields = prompt_system_fields(a.prompt.value.as_str(), a.system.as_ref());
             fields.extend(vision_fields(&a.vision));
+            // A `classify:` criterion reaches the model with the prompt (spec 02 §Classification).
+            fields.extend(
+                a.classify
+                    .iter()
+                    .flat_map(|c| c.value.texts())
+                    .map(|t| t.value.as_str()),
+            );
             fields
         }
         // An `agent:`'s `vision:` entries ride its first prompt to the seat's

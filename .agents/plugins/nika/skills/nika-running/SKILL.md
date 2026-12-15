@@ -103,8 +103,9 @@ nothing else changes.
 
 The exit code a shell reports is the whole line's. It is the run's only
 when `nika run` was the last command of the line; after a chained command,
-a second run or a pipe into another program it may belong to that other
-command, so read the newest trace written since the line started (`nika
+a second run or any pipe (`| tail` included: without `pipefail` the line
+takes the code of the pipe's last program) it may belong to that other
+command, so run `nika run` on a line of its own when its code matters, and read the newest trace written since the line started (`nika
 trace ls` gives the age of each) before giving the code any meaning below.
 
 Exit 2 or 3 is a refusal before anything ran: no step ran, nothing was

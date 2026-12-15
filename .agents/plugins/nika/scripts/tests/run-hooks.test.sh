@@ -196,14 +196,19 @@ out="$(failure 'nika run workflows/a.nika --resume .nika/traces/t.ndjson --answe
 refuse "a chained resume line is not told its resume was refused" "$out" "refused the resume"
 check "and is told the code may be another command's" "$out" "may belong to another command"
 for line in 'nika run workflows/a.nika 2>&1' 'nika run workflows/a.nika >run.log 2>&1' \
-  'nika run workflows/a.nika;' 'nika run workflows/a.nika 2>&1 | tail -20' \
-  'nika run workflows/a.nika | tee run.log' 'cd other && nika run workflows/a.nika 2>/dev/null'; do
+  'nika run workflows/a.nika;' 'cd other && nika run workflows/a.nika 2>/dev/null'; do
   out="$(failure "$line" 2 "$ROOT" | hint)"
   check "the run ends the line, its code is read: $line" "$out" "is a refusal before anything ran"
   refuse "and no other command is blamed: $line" "$out" "may belong to another command"
 done
-out="$(failure 'nika run workflows/a.nika 2>&1 | tee run.log' 4 "$P" | hint)"
-check "a final tee keeps the pause readable" "$out" "is a pause, not a failure"
+# Without pipefail a pipe gives the line its last program's code: `| tail` hides a refusal
+# or a pause (0) and a sink's own failure is not the run's, so no pipe keeps the code.
+for line in 'nika run workflows/a.nika 2>&1 | tail -20' 'nika run workflows/a.nika | tee run.log' \
+  'nika run workflows/a.nika | head -5' 'nika run workflows/a.nika | cat'; do
+  out="$(failure "$line" 1 "$P" | hint)"
+  check "a piped run's code is not read as the run's: $line" "$out" "may belong to another command"
+  refuse "and is not called a pause: $line" "$out" "is a pause, not a failure"
+done
 touch -t 202501010000 "$P/$TRACE"
 out="$(failure 'nika run workflows/a.nika; ls missing-dir' 2 "$P" | hint)"
 refuse "an old trace is not named for a chained line" "$out" "$TRACE"

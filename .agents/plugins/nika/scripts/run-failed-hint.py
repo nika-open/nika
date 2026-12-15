@@ -20,11 +20,12 @@ access the first run was given); on exit 2 the file is fixed first.
 
 The exit code in the payload is the whole line's. It is read as the
 run's only when `nika run` is the last command of the line: after it come
-only its own arguments, redirections, and at most a final `| tee`,
-`| tail`, `| head` or `| cat`. On any other line (a command chained
-after the run, a pipe into another program, a second run) the code may
-belong to another command: the hint says so, states no exit meaning, and
-names the newest trace written within the last few minutes, if any.
+only its own arguments and redirections. A pipe after the run gives the
+line the code of the pipe's last program (the shell sets no `pipefail`),
+so a piped run is read like any other line where the code may belong to
+another command (a command chained after the run, a second run): the hint
+says so, states no exit meaning, and names the newest trace written within
+the last few minutes, if any.
 
 It reads the hook payload on stdin and the trace folder; it never calls
 the binary. Any other failed command draws no output. It cannot block and
@@ -104,12 +105,10 @@ UNREAD = frozenset("$`*?[]{}~\\")
 # Words that move the shell's folder, or run text this hook does not read.
 MOVERS = frozenset(("pushd", "popd", "eval", "source", ".", "exec", "builtin", "command"))
 # What may follow the run's own words without taking its exit code: a
-# redirection (its target is the next word), and one final pipe into a
-# program that only passes the text on. Each of these fails with 1 at
-# most, which the hint reads as a run to read, never as a refusal (2, 3)
-# or a pause (4).
+# redirection (its target is the next word). A pipe never: without
+# `pipefail` the line's code is the pipe's last program's, so `| tail`
+# turns a refusal or a pause into 0 and a sink's own failure into the code.
 REDIRECTIONS = frozenset((">", ">>", "<", ">&", "<&", "&>", "&>>", ">|", "<>", "<<<"))
-SINKS = frozenset(("tee", "tail", "head", "cat"))
 OPERATORS = frozenset(";&|()<>")
 
 
@@ -117,11 +116,10 @@ def run_is_last(command):
     """Whether the line's exit code is the code of its one `nika run`.
 
     True when the line holds one `nika run` and nothing after it but its
-    own arguments, redirections, a final `;`, and at most one last pipe
-    into one of `SINKS`. A second run, a `;`, `&&`, `||` or `&` followed by
-    another command, a pipe into any other program, a here-document, a
-    group or a quote this hook cannot close all make it False: the code
-    may then belong to another command.
+    own arguments, redirections and a final `;`. A second run, a `;`,
+    `&&`, `||` or `&` followed by another command, any pipe, a
+    here-document, a group or a quote this hook cannot close all make it
+    False: the code may then belong to another command.
     """
     runs = list(RUN.finditer(command))
     if len(runs) != 1:
@@ -137,7 +135,7 @@ def run_is_last(command):
         tokens = list(lexer)
     except ValueError:
         return False
-    index, ended, piped = 0, False, False
+    index, ended = 0, False
     while index < len(tokens):
         token = tokens[index]
         if not set(token) <= OPERATORS:
@@ -148,11 +146,6 @@ def run_is_last(command):
             index += 2
         elif token == ";":
             ended, index = True, index + 1
-        elif token in ("|", "|&") and not ended and not piped:
-            following = tokens[index + 1] if index + 1 < len(tokens) else ""
-            if os.path.basename(following) not in SINKS:
-                return False
-            piped, index = True, index + 2
         else:
             return False
     return True

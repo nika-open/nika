@@ -188,6 +188,42 @@ pub enum VerbInferError {
         detail: String,
     },
 
+    /// The classification cannot be asked as written (NIKA-438 · wire `NIKA-INFER-008` · spec
+    /// 02 §Classification): a decision model without `classify:` or beside `temperature:`,
+    /// `thinking:` or `vision:`, or options that break the options law once rendered. Refused
+    /// before any provider call; no retry changes it.
+    #[error("the classification cannot be asked on `{model}`: {detail}")]
+    #[diagnostic(code(nika::verb::infer_classify_refused))]
+    ClassifyRefused {
+        /// The model the task asks (`provider/name`).
+        model: String,
+        /// What breaks the law, and the repair.
+        detail: String,
+    },
+
+    /// The validated classification fell short of its floor (NIKA-437 · wire
+    /// `NIKA-INFER-007` · spec 02 §The confidence floor): its confidence is below
+    /// `classify.min_confidence`, or the model reported none. The answer rides the error's
+    /// `details.classification`, never the task output.
+    #[error(
+        "the classification on `{model}` fell short of its floor: confidence {confidence} under \
+         min_confidence {min_confidence} — take it over through on_error: (on_codes: \
+         [NIKA-INFER-007]) or a task on the failure edge"
+    )]
+    #[diagnostic(code(nika::verb::infer_classify_floor))]
+    BelowFloor {
+        /// The model that answered (`provider/name`).
+        model: String,
+        /// The answer's confidence, `none reported` when the model reported none.
+        confidence: String,
+        /// The task's floor.
+        min_confidence: f64,
+        /// The validated answer and its record (the trace keeps it).
+        classified: Box<crate::classify::Classified>,
+        /// The spend of the call that answered (billed whether or not it cleared the floor).
+        spend: Box<SpendOnFailure>,
+    },
+
     /// The `model:` string did not resolve to a provider profile.
     #[error("model `{model}` failed to resolve: {source}")]
     #[diagnostic(code(nika::verb::infer_model_resolution))]
@@ -214,10 +250,12 @@ impl VerbInferError {
             | Self::EmptyAnswer { spend, .. }
             | Self::AnswerCut { spend, .. }
             | Self::AnswerInterrupted { spend, .. }
-            | Self::SchemaValidation { spend, .. } => spend.has_signal().then_some(spend),
+            | Self::SchemaValidation { spend, .. }
+            | Self::BelowFloor { spend, .. } => spend.has_signal().then_some(spend),
             Self::HarnessAccess { .. }
             | Self::Harness { .. }
             | Self::InvalidParam { .. }
+            | Self::ClassifyRefused { .. }
             | Self::ModelResolution { .. } => None,
         }
     }
@@ -237,6 +275,24 @@ impl VerbInferError {
                 "stop_reason": stop_reason,
             })),
             Self::Harness { source } => Some(access_details(source)),
+            Self::BelowFloor {
+                classified,
+                min_confidence,
+                ..
+            } => Some(serde_json::json!({
+                "classification": classified.output(),
+                "min_confidence": min_confidence,
+            })),
+            _ => None,
+        }
+    }
+
+    /// The validated classification an error carries (an answer under its floor), for the
+    /// trace's `infer_classified` record (spec 17 §Classification records).
+    #[must_use]
+    pub fn classified(&self) -> Option<&crate::classify::Classified> {
+        match self {
+            Self::BelowFloor { classified, .. } => Some(classified),
             _ => None,
         }
     }
@@ -298,6 +354,8 @@ impl NikaErrorCode for VerbInferError {
             Self::EmptyAnswer { .. } => codes::NIKA_435,
             Self::AnswerCut { .. } => codes::NIKA_436,
             Self::SchemaValidation { .. } => codes::NIKA_431,
+            Self::BelowFloor { .. } => codes::NIKA_437,
+            Self::ClassifyRefused { .. } => codes::NIKA_438,
             Self::InvalidParam { .. } => codes::NIKA_432,
             Self::ModelResolution { .. } => codes::NIKA_433,
             Self::Harness { source } => source.nika_code(),
@@ -328,6 +386,8 @@ impl NikaErrorCode for VerbInferError {
             Self::EmptyAnswer { .. } => "NIKA-INFER-004".to_owned(),
             Self::AnswerCut { .. } => "NIKA-INFER-005".to_owned(),
             Self::SchemaValidation { .. } => "NIKA-INFER-002".to_owned(),
+            Self::BelowFloor { .. } => "NIKA-INFER-007".to_owned(),
+            Self::ClassifyRefused { .. } => "NIKA-INFER-008".to_owned(),
             Self::InvalidParam { .. } => self.nika_code().to_string(),
         }
     }
@@ -353,6 +413,8 @@ impl NikaErrorCode for VerbInferError {
             | Self::SchemaValidation { .. }
             | Self::UsageUnmetered { .. }
             | Self::InvalidParam { .. }
+            | Self::BelowFloor { .. }
+            | Self::ClassifyRefused { .. }
             | Self::ModelResolution { .. } => false,
         }
     }

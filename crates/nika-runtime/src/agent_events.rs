@@ -430,6 +430,11 @@ fn fields_of(event: &AgentEvent) -> Option<(EventKind, Vec<(&'static str, FieldV
         | AgentEvent::HarnessSessionOpened { .. }
         | AgentEvent::HarnessImageRequestObserved { .. } => harness_fields(event),
         AgentEvent::VisionSent { vision_image } => Some(vision_sent(vision_image)),
+        // An `infer:` task's validated classification (spec 17 §Classification records).
+        AgentEvent::InferClassified { classification } => Some((
+            EventKind::InferClassified,
+            vec![("classification", s(classification))],
+        )),
         AgentEvent::ToolsSelected {
             turn,
             offered,

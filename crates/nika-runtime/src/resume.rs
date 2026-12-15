@@ -1299,7 +1299,7 @@ fn infer_value(a: &RawInferAction, scope: Option<&Scope<'_>>) -> Option<Value> {
             _ => None,
         })
         .collect::<Option<Vec<_>>>()?;
-    Some(json!({
+    let mut value = json!({
         "prompt": text(&a.prompt, scope)?,
         "system": opt_text(a.system.as_ref(), scope)?,
         "model": opt_text(a.model.as_ref(), scope)?,
@@ -1313,6 +1313,33 @@ fn infer_value(a: &RawInferAction, scope: Option<&Scope<'_>>) -> Option<Value> {
             "budget_tokens": t.value.budget_tokens,
         })),
         "vision": vision,
+    });
+    // A classification is part of the question (spec 02 §Classification): its rendered options
+    // and its floor key the step. Present only on a `classify:` task, so every other key holds.
+    if let Some(classify) = &a.classify {
+        value["classify"] = classify_value(&classify.value, scope)?;
+    }
+    Some(value)
+}
+
+/// The key of a `classify:`: each criterion as rendered (or the options expression), `none`, and
+/// the floor as its display string (no float in a key).
+fn classify_value(c: &nika_schema::raw::Classify, scope: Option<&Scope<'_>>) -> Option<Value> {
+    let options = match &c.options {
+        nika_schema::raw::ClassifyOptions::Literal(entries) => {
+            let mut map = serde_json::Map::new();
+            for (key, criterion) in entries {
+                map.insert(key.value.clone(), text(criterion, scope)?);
+            }
+            Value::Object(map)
+        }
+        nika_schema::raw::ClassifyOptions::Expression(expression) => text(expression, scope)?,
+        _ => return None,
+    };
+    Some(json!({
+        "options": options,
+        "none": c.none,
+        "min_confidence": c.min_confidence.as_ref().map(|f| f.value.to_string()),
     }))
 }
 

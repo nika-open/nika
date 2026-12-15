@@ -169,6 +169,40 @@ pub enum ResponseFormat {
     Json,
     /// JSON output conforming to a schema.
     JsonSchema(serde_json::Value),
+    /// A bounded choice a decision model answers natively (spec 02 §Classification): the reply
+    /// is one JSON text `{ "choice", "probabilities", "confidence" }`, each number the model's
+    /// own report or `null`. Only a decision wire answers it; a generative model is asked the
+    /// same question through [`Self::JsonSchema`].
+    Choice(ChoiceFormat),
+}
+
+/// The bounded choice of [`ResponseFormat::Choice`]: the task's own options, each key with its
+/// criterion, and whether `none` (« none of the options fits ») is offered after them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ChoiceFormat {
+    /// The task's own options in code-point order: key → criterion.
+    pub options: std::collections::BTreeMap<String, String>,
+    /// Whether the option `none` is offered after the task's own.
+    pub none: bool,
+}
+
+impl ChoiceFormat {
+    /// A choice among `options`, `none` offered or not.
+    #[must_use]
+    pub fn new(options: std::collections::BTreeMap<String, String>, none: bool) -> Self {
+        Self { options, none }
+    }
+
+    /// The offered keys: the task's own in code-point order, then `none` when offered.
+    #[must_use]
+    pub fn offered(&self) -> Vec<String> {
+        let mut keys: Vec<String> = self.options.keys().cloned().collect();
+        if self.none {
+            keys.push("none".to_owned());
+        }
+        keys
+    }
 }
 
 // Need custom PartialEq for ResponseFormat because serde_json::Value

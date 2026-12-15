@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
+#![allow(clippy::expect_used, clippy::panic)]
+
+//! `infer:` with `classify:` through the real parse → check → run chain over the mock wire
+//! (spec 02 §Classification · spec 17 §Classification records): the answer is the task output,
+//! a confidence under the floor fails `NIKA-INFER-007` with the answer kept, rendered options
+//! that break the law fail `NIKA-INFER-008` before any call, and every validated answer writes
+//! one `infer_classified` frame, a failed one included.
+
+use std::sync::Arc;
+
+use nika_event::{Event, EventKind};
+use nika_kernel_mock::{
+    MockClock, MockProvider, MockShell, MockToolDefinitionProvider, MockToolExecutor,
+};
+use nika_providers::{ProviderRegistry, ProvidersConfig};
+use nika_runtime::{DeterministicStamper, RunOutcome, Runtime, RuntimeConfig, TaskStatus, VecSink};
+use nika_types::resource::Value as FieldValue;
+use nika_verb_agent::AgentVerb;
+use nika_verb_exec::ExecVerb;
+use nika_verb_infer::InferVerb;
+use nika_verb_invoke::InvokeVerb;
+use serde_json::{Value, json};
+
+async fn run(yaml: &str) -> (RunOutcome, Vec<Event>) {
+    let wf = nika_schema::parse(
+        yaml,
+        nika_schema::FileId::new(0),
+        nika_schema::ParseMode::Strict,
+    )
+    .expect("fixture parses");
+    let report = nika_check::check(&wf);
+    assert!(
+        report.is_clean(),
+        "the fixture passes the check: {:?}",
+        report.findings
+    );
+    let registry = Arc::new(ProviderRegistry::without_http(ProvidersConfig::default()));
+    let invoke = Arc::new(InvokeVerb::new(Arc::new(MockToolExecutor::new())));
+    let runtime = Runtime::new(
+        ExecVerb::new(Arc::new(MockShell::new())),
+        Arc::clone(&invoke),
+        InferVerb::new(registry, "mock/echo"),
+        AgentVerb::new(
+            Arc::new(MockProvider::new("mock")),
+            invoke,
+            Arc::new(MockToolDefinitionProvider::new()),
+            "mock/echo",
+        ),
+        MockClock::new(),
+        RuntimeConfig::default(),
+    );
+    let mut stamper = DeterministicStamper::new();
+    let mut sink = VecSink::new();
+    let outcome = runtime
+        .run(&wf, &report, &mut stamper, &mut sink)
+        .await
+        .expect("the run settles");
+    (outcome, sink.into_events())
+}
+
+fn field<'a>(event: &'a Event, key: &str) -> Option<&'a FieldValue> {
+    event.fields.iter().find(|f| f.key == key).map(|f| &f.value)
+}
+
+/// The `classification` records of the run's `infer_classified` frames, with their task and
+/// attempt, in journal order.
+fn classified(events: &[Event]) -> Vec<(String, i64, Value)> {
+    events
+        .iter()
+        .filter(|e| e.kind == EventKind::InferClassified)
+        .map(|e| {
+            let Some(FieldValue::String(task)) = field(e, "task") else {
+                panic!("a task field");
+            };
+            let Some(FieldValue::Int(attempt)) = field(e, "attempt") else {
+                panic!("an attempt field");
+            };
+            let Some(FieldValue::String(record)) = field(e, "classification") else {
+                panic!("a classification field");
+            };
+            (
+                task.clone(),
+                *attempt,
+                serde_json::from_str(record).expect("compact JSON"),
+            )
+        })
+        .collect()
+}
+
+const OPTIONS: &str = "        options:\n          invoice: \"the document asks for payment\"\n          receipt: \"the document confirms a payment\"\n";
+
+/// A decision model answers natively; the output is the closed object and `when:` decides over
+/// its `choice`; one frame records the answer and its floor's verdict.
+#[tokio::test]
+async fn a_decision_answer_is_the_output_and_its_record_is_kept() {
+    let yaml = format!(
+        "nika: classify-run\ntasks:\n  kind:\n    infer:\n      model: mock/decision\n      prompt: \"Pay 40 EUR by Friday.\"\n      classify:\n{OPTIONS}        min_confidence: 0.7\n  pay:\n    with:\n      kind: ${{{{ tasks.kind.output.choice }}}}\n    when: ${{{{ with.kind == \"invoice\" }}}}\n    infer:\n      prompt: \"an invoice to pay\"\n"
+    );
+    let (outcome, events) = run(&yaml).await;
+    assert!(outcome.ok, "{:?}", outcome.records["kind"].error);
+    assert_eq!(
+        outcome.records["kind"].output,
+        json!({ "choice": "invoice",
+                "probabilities": { "invoice": 1.0, "none": 0.0, "receipt": 0.0 },
+                "confidence": 1.0 })
+    );
+    assert_eq!(
+        outcome.records["pay"].status,
+        TaskStatus::Success,
+        "when: read the choice"
+    );
+    let frames = classified(&events);
+    assert_eq!(frames.len(), 1);
+    let (task, attempt, record) = &frames[0];
+    assert_eq!((task.as_str(), *attempt), ("kind", 1));
+    assert_eq!(record["schema"], "nika/infer-classification@1");
+    assert_eq!(record["model"], "mock/decision");
+    assert_eq!(record["interface"], "decision");
+    assert_eq!(record["offered"], json!(["invoice", "receipt", "none"]));
+    assert_eq!(record["reported_by"], "model");
+    assert_eq!(record["min_confidence"], json!(0.7));
+    assert_eq!(record["cleared"], json!(true));
+    assert_eq!(record["criteria_sha256"].as_str().map(str::len), Some(64));
+    let frame_at = events
+        .iter()
+        .position(|e| e.kind == EventKind::InferClassified);
+    let done_at = events.iter().position(|e| {
+        e.kind == EventKind::TaskCompleted
+            && matches!(field(e, "task"), Some(FieldValue::String(t)) if t == "kind")
+    });
+    assert!(frame_at < done_at, "the record precedes the terminal frame");
+}
+
+/// `mock/echo` reports no confidence, so a floor fails it (`NIKA-INFER-007`): the answer rides
+/// `error.details.classification` beside the floor, never the output, and its frame is written.
+#[tokio::test]
+async fn a_floor_without_a_confidence_fails_with_the_answer_kept() {
+    let yaml = format!(
+        "nika: classify-floor\ntasks:\n  kind:\n    infer:\n      model: mock/echo\n      prompt: \"Pay 40 EUR by Friday.\"\n      classify:\n{OPTIONS}        min_confidence: 0.7\n"
+    );
+    let (outcome, events) = run(&yaml).await;
+    assert!(!outcome.ok);
+    let record = &outcome.records["kind"];
+    assert_eq!(record.status, TaskStatus::Failure);
+    let error = record.error.as_ref().expect("an error");
+    assert_eq!(error.code, "NIKA-INFER-007");
+    assert!(!error.transient);
+    let details = Value::Object(error.details.clone().expect("details"));
+    assert_eq!(
+        details,
+        json!({ "classification": { "choice": "invoice", "probabilities": null, "confidence": null },
+                "min_confidence": 0.7 })
+    );
+    let frames = classified(&events);
+    assert_eq!(
+        frames.len(),
+        1,
+        "an answer under its floor keeps its record"
+    );
+    assert_eq!(frames[0].2["cleared"], json!(false));
+    assert_eq!(frames[0].2["reported_by"], "none");
+    assert_eq!(frames[0].2["interface"], "generative");
+}
+
+/// Options that render at run are judged before any call (`NIKA-INFER-008`), and no frame is
+/// written for a classification never asked.
+#[tokio::test]
+async fn rendered_options_that_break_the_law_fail_before_any_call() {
+    let yaml = "nika: classify-rendered\ninputs:\n  labels: { type: { map: string }, default: { only: \"x\" } }\ntasks:\n  kind:\n    infer:\n      prompt: \"Which?\"\n      classify:\n        options: \"${{ inputs.labels }}\"\n        none: false\n";
+    let (outcome, events) = run(yaml).await;
+    let error = outcome.records["kind"].error.as_ref().expect("an error");
+    assert_eq!(error.code, "NIKA-INFER-008");
+    assert!(error.message.contains("holds 1 entry"), "{}", error.message);
+    assert!(classified(&events).is_empty());
+}
+
+/// A decision model that renders at run on an `agent:` is refused before anything is sent.
+#[tokio::test]
+async fn a_rendered_decision_model_on_an_agent_is_refused() {
+    let yaml = "nika: classify-agent\ninputs:\n  m: { type: string, default: \"mock/decision\" }\ntasks:\n  loop:\n    agent:\n      model: \"${{ inputs.m }}\"\n      prompt: \"Sort the inbox.\"\n      max_tokens_total: 100\n";
+    let (outcome, _) = run(yaml).await;
+    let error = outcome.records["loop"].error.as_ref().expect("an error");
+    assert_eq!(error.code, "NIKA-INFER-008");
+}

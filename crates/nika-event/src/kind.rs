@@ -255,6 +255,12 @@ pub enum EventKind {
     /// `approval_decided` frame whose `source` is `standing`, in the same
     /// chain, so no reader takes the reuse for a fresh decision.
     ConsentReused,
+    // ── additive · classification (spec 17 §Classification records) ──
+    /// The answer of an `infer:` task with `classify:` the engine validated, per attempt
+    /// (`task` + `attempt` + optional `iteration` + `classification`, the
+    /// `nika/infer-classification@1` record as compact JSON). Written once the floor is judged,
+    /// before the task fails on it; never for an answer refused before or after the call.
+    InferClassified,
 }
 
 impl EventKind {
@@ -308,6 +314,7 @@ impl EventKind {
             Self::NotifyFailed => "notify_failed",
             Self::QuarantineRecorded => "quarantine_recorded",
             Self::ConsentReused => "consent_reused",
+            Self::InferClassified => "infer_classified",
         }
     }
 
@@ -377,7 +384,7 @@ impl EventKind {
             | Self::TaskRecovered
             | Self::TaskCancelled
             | Self::TaskCacheHit => EventClass::Task,
-            Self::VerbInvoked | Self::ToolInvoked => EventClass::Dispatch,
+            Self::VerbInvoked | Self::ToolInvoked | Self::InferClassified => EventClass::Dispatch,
             Self::CheckpointWritten | Self::RunSealed | Self::QuarantineRecorded => {
                 EventClass::Durability
             }
@@ -489,6 +496,7 @@ mod tests {
         EventKind::NotifyFailed,
         EventKind::QuarantineRecorded,
         EventKind::ConsentReused,
+        EventKind::InferClassified,
     ];
 
     #[test]
@@ -538,10 +546,11 @@ mod tests {
                 | EventKind::NotifyDelivered
                 | EventKind::NotifyFailed
                 | EventKind::QuarantineRecorded
-                | EventKind::ConsentReused => {}
+                | EventKind::ConsentReused
+                | EventKind::InferClassified => {}
             }
         }
-        assert_eq!(ALL.len(), 41, "extend ALL when a variant is added");
+        assert_eq!(ALL.len(), 42, "extend ALL when a variant is added");
     }
 
     /// FCI-003: the canonical wire slug has TWO independent encoders — the
@@ -614,7 +623,7 @@ mod tests {
             let expected = match k.as_str() {
                 s if s.starts_with("workflow_") => Some(EventClass::Workflow),
                 s if s.starts_with("task_") => Some(EventClass::Task),
-                "verb_invoked" | "tool_invoked" => Some(EventClass::Dispatch),
+                "verb_invoked" | "tool_invoked" | "infer_classified" => Some(EventClass::Dispatch),
                 "checkpoint_written" | "run_sealed" | "quarantine_recorded" => {
                     Some(EventClass::Durability)
                 }

@@ -311,6 +311,75 @@ async fn no_class_before_a_request_or_on_a_security_refusal() {
     assert_eq!(said(&blocked), ("NIKA-SEC-005", None, false));
 }
 
+/// #2361 review · a mode that resolves to `jq` with no `jq:` program is refused before any
+/// request, so it carries no class.
+#[tokio::test]
+async fn a_jq_mode_without_its_program_refuses_before_the_request() {
+    let http = MockHttp::new().enqueue_ok(200, "{}");
+    let refused = fetch_over(
+        &http,
+        &json!({"url": "https://service.test/x", "mode": "jq"}),
+        None,
+    )
+    .await
+    .expect_err("no program to run");
+    assert_eq!(said(&refused), (FETCH, None, false));
+    assert!(refused.message.contains("`jq:`"), "{}", refused.message);
+    assert!(http.sent_requests().is_empty(), "the request was not spent");
+}
+
+/// A failure the transport does not tell apart is `other`, the broader class.
+#[tokio::test]
+async fn an_untold_transport_failure_is_other() {
+    let failure = fetch_over(
+        &MockHttp::new().enqueue_err(HttpError::Other {
+            reason: "response body decoding failed".to_owned(),
+        }),
+        &json!({"url": "https://service.test/x", "mode": "raw"}),
+        None,
+    )
+    .await
+    .expect_err("the exchange failed");
+    assert_eq!(said(&failure), (FETCH, Some(RequestFailure::Other), false));
+}
+
+/// Pins today's gap (#2388): the status is not yet judged at the head. The transport reads the
+/// whole body before it hands a status over, so an unaccepted 404 whose body passes the cap
+/// reads `too_large`, and one whose body is cut reads `connect`, where the stdlib says `status`.
+/// When the transport hands the status over first, this test changes with it.
+#[tokio::test]
+async fn an_unaccepted_status_whose_body_fails_is_not_yet_status() {
+    let big = serve(
+        Duration::ZERO,
+        vec![reply("404 Not Found", &"x".repeat(64))],
+    )
+    .await;
+    let too_large = fetch_over(
+        &loopback(|config| config.max_response_bytes = 8),
+        &json!({"url": format!("http://{big}/"), "mode": "raw"}),
+        None,
+    )
+    .await
+    .expect_err("past the cap");
+    assert_eq!(too_large.failure, Some(RequestFailure::TooLarge));
+    let cut = serve(
+        Duration::ZERO,
+        vec![
+            b"HTTP/1.1 404 Not Found\r\nContent-Length: 100\r\nConnection: close\r\n\r\nshort"
+                .to_vec(),
+        ],
+    )
+    .await;
+    let cut = fetch_over(
+        &loopback(|_| {}),
+        &json!({"url": format!("http://{cut}/"), "mode": "raw"}),
+        None,
+    )
+    .await
+    .expect_err("the body stops short");
+    assert_eq!(cut.failure, Some(RequestFailure::Connect));
+}
+
 /// The class crosses to the task's error beside the facts already there: `status_code` and
 /// `accepted` for a status, `redirects` for a stopped chain.
 #[test]

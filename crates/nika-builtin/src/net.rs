@@ -503,6 +503,11 @@ fn extraction_mode(
             "`jq:` is «a jq expression · only with mode: jq» (builtins-v0.1.md §nika:fetch)",
         ));
     }
+    // `mode: jq` reads its program from `jq:`: a templated mode that resolves to `jq` without
+    // one is refused here, before the request is spent (#2361 review).
+    if mode == ExtractMode::Jq {
+        req_str(args, "jq", code)?;
+    }
 
     Ok((mode, selector))
 }

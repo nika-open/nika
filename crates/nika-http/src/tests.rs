@@ -383,8 +383,21 @@ async fn guarded_resolver_does_not_dial_documentation_hosts() {
         .downcast_ref::<HttpError>()
         .expect("the resolver emits the kernel error type");
     assert!(
-        matches!(http, HttpError::Connection { reason } if reason.contains("RFC 2606")),
-        "{http}"
+        matches!(http, HttpError::Dns { host, reason }
+            if host == "api.example.com" && reason.contains("RFC 2606")),
+        "#2361 · a name that is not looked up is a DNS failure, typed: {http}"
+    );
+    // The typed identity survives the resolver seam reqwest wraps it in.
+    let through_the_seam = find_http_error(&Wrap {
+        msg: "client error (Connect)",
+        source: Box::new(HttpError::Dns {
+            host: "h.invalid".to_owned(),
+            reason: "r".to_owned(),
+        }),
+    });
+    assert!(
+        matches!(&through_the_seam, Some(HttpError::Dns { host, .. }) if host == "h.invalid"),
+        "{through_the_seam:?}"
     );
 }
 
@@ -719,6 +732,37 @@ mod e2e {
             resp.hops[1].headers,
             [pair("content-length", "4"), pair("connection", "close")]
         );
+    }
+
+    /// #2361 · a server that does not speak TLS, spoken TLS to: the handshake
+    /// fails, and the transport says so by the TLS library's own error type.
+    #[tokio::test]
+    async fn a_failed_handshake_is_a_tls_failure() {
+        let addr = serve(vec![ok_response("plain")]).await;
+        let err = client(1 << 20)
+            .get(HttpRequest::get(format!("https://{addr}/")))
+            .await
+            .expect_err("no TLS on the other side");
+        assert!(
+            matches!(&err, HttpError::Tls { reason } if reason.starts_with("https://127.0.0.1:")),
+            "{err:?}"
+        );
+    }
+
+    /// #2361 · a port nothing listens on stays a connection failure, never TLS.
+    #[tokio::test]
+    async fn a_refused_tls_connection_is_not_a_tls_failure() {
+        let closed = {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind loopback");
+            listener.local_addr().expect("addr")
+        };
+        let err = client(1 << 20)
+            .get(HttpRequest::get(format!("https://{closed}/")))
+            .await
+            .expect_err("nothing listens");
+        assert!(matches!(err, HttpError::Connection { .. }), "{err:?}");
     }
 
     #[tokio::test]

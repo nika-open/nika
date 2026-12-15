@@ -18,6 +18,7 @@ futures-core = { workspace = true }   # HttpStreamResponse body stream
 reqwest      = { workspace = true, features = ["stream"] }   # the HTTP backend (rustls · no default features) · `stream` powers send_streaming
 hyper        = { workspace = true }   # typed incomplete-message causes inside reqwest; no second transport
 url          = { workspace = true }   # SSRF parse + redirect Location join
+rustls       = { workspace = true }   # the TLS library reqwest speaks through: its error type tells a failed handshake (#2361)
 # tokio::net::lookup_host powers the SSRF DNS-resolve check; reqwest rides
 # the same runtime. `net` on top of the workspace base set (rt · macros · time).
 tokio        = { workspace = true, features = ["net"] }

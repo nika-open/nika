@@ -1251,6 +1251,9 @@ pub nika_kernel_core::io::http::HttpError::ConnectionKeptHeader
 pub nika_kernel_core::io::http::HttpError::ConnectionKeptHeader::header: alloc::string::String
 pub nika_kernel_core::io::http::HttpError::ConnectionLeftOrigin
 pub nika_kernel_core::io::http::HttpError::ConnectionLeftOrigin::host: alloc::string::String
+pub nika_kernel_core::io::http::HttpError::Dns
+pub nika_kernel_core::io::http::HttpError::Dns::host: alloc::string::String
+pub nika_kernel_core::io::http::HttpError::Dns::reason: alloc::string::String
 pub nika_kernel_core::io::http::HttpError::HostNotAllowed
 pub nika_kernel_core::io::http::HttpError::HostNotAllowed::host: alloc::string::String
 pub nika_kernel_core::io::http::HttpError::Other
@@ -1265,6 +1268,8 @@ pub nika_kernel_core::io::http::HttpError::SsrfBlocked
 pub nika_kernel_core::io::http::HttpError::SsrfBlocked::url: alloc::string::String
 pub nika_kernel_core::io::http::HttpError::Timeout
 pub nika_kernel_core::io::http::HttpError::Timeout::duration_ms: u64
+pub nika_kernel_core::io::http::HttpError::Tls
+pub nika_kernel_core::io::http::HttpError::Tls::reason: alloc::string::String
 pub nika_kernel_core::io::http::HttpError::TooLarge
 pub nika_kernel_core::io::http::HttpError::TooLarge::max: u64
 pub nika_kernel_core::io::http::HttpError::TooLarge::size: u64

@@ -66,6 +66,8 @@ use nika_types::net::{MAX_TRAVERSE_PAGES, TRAVERSE_EXCLUDED_KEYS};
 
 use crate::{Args, BuiltinFailure, BuiltinOutcome};
 
+use nika_kernel::runtime::tool_executor::RequestFailure;
+
 const C: &str = "NIKA-BUILTIN-FETCH-001";
 
 /// Aggregate-asset caps (across the whole crawl · first-seen order).
@@ -217,13 +219,17 @@ async fn digest_page(
 ) -> Result<Option<(serde_json::Value, Vec<String>)>, BuiltinFailure> {
     let digested = tokio::task::spawn_blocking(move || page_digest_discovering(&text, Some(&base)))
         .await
-        .map_err(|e| BuiltinFailure::new(C, format!("extraction task failed: {e}")))?;
+        .map_err(|e| {
+            BuiltinFailure::new(C, format!("extraction task failed: {e}"))
+                .with_failure(RequestFailure::Other)
+        })?;
     match digested {
         Ok(pair) => Ok(Some(pair)),
         Err(refusal) if is_root => Err(BuiltinFailure::new(
             C,
             format!("root page refused before parsing: {refusal}"),
-        )),
+        )
+        .with_failure(RequestFailure::Extract)),
         Err(refusal) => {
             pages.push(serde_json::json!({
                 "url": crate::wire::redact_url(page_url),
@@ -259,7 +265,9 @@ async fn robots_for<H: HttpGetDyn>(
                  (set `respect_robots: false` only if you own the site)",
                 crate::wire::redact_url(root_url.as_str())
             ),
-        ));
+        )
+        // A root its robots probe refuses is `other`: `status` is the page's own answer.
+        .with_failure(RequestFailure::Other));
     }
     Ok(disallows)
 }
@@ -285,8 +293,10 @@ async fn fetch_page<H: HttpGetDyn>(
         Ok(response) => response,
         Err(e) => {
             if is_root {
-                return Err(crate::net::net_security_failure(&e)
-                    .unwrap_or_else(|| BuiltinFailure::new(C, format!("request failed: {e}"))));
+                return Err(crate::net::net_security_failure(&e).unwrap_or_else(|| {
+                    BuiltinFailure::new(C, format!("request failed: {e}"))
+                        .with_failure(crate::net::failure_of(&e))
+                }));
             }
             return Ok(Fetched::Recorded(serde_json::json!({
                 "url": crate::wire::redact_url(page_url), "error": e.to_string()
@@ -304,7 +314,8 @@ async fn fetch_page<H: HttpGetDyn>(
                 ),
             )
             .with_transient(crate::net::is_transient_status(response.status))
-            .with_details(serde_json::json!({ "status_code": response.status })));
+            .with_details(serde_json::json!({ "status_code": response.status }))
+            .with_failure(RequestFailure::Status));
         }
         return Ok(Fetched::Recorded(serde_json::json!({
             "url": crate::wire::redact_url(page_url), "status": response.status
@@ -503,11 +514,7 @@ async fn fetch_robots_disallows<H: HttpGetDyn>(
             crate::net::is_transient_status(response.status),
         )),
         Err(error) => {
-            let transient = matches!(
-                error,
-                nika_kernel::io::http::HttpError::Timeout { .. }
-                    | nika_kernel::io::http::HttpError::Connection { .. }
-            );
+            let transient = crate::net::transport_transient(&error);
             Err(robots_unreachable(&origin, &error.to_string(), transient))
         }
     }
@@ -524,6 +531,7 @@ fn robots_unreachable(origin: &str, why: &str, transient: bool) -> BuiltinFailur
         ),
     )
     .with_transient(transient)
+    .with_failure(RequestFailure::Other)
 }
 
 /// `User-agent: *` group `Disallow:` path prefixes (the 1994 de-facto

@@ -543,7 +543,16 @@ async fn fetch_transport_failures_are_transient() {
     for err in [
         HttpError::Timeout { duration_ms: 5000 },
         HttpError::Connection {
-            reason: "dns resolution failed".to_owned(),
+            reason: "connection refused".to_owned(),
+        },
+        // #2361 · a failed lookup or handshake, told apart, stays as retryable as the
+        // connection failure it was reported as before.
+        HttpError::Dns {
+            host: "x.test".to_owned(),
+            reason: "no address".to_owned(),
+        },
+        HttpError::Tls {
+            reason: "https://x.test: handshake".to_owned(),
         },
     ] {
         let http = MockHttp::new().enqueue_err(err);
@@ -592,12 +601,19 @@ async fn the_task_timeout_rides_the_fetch_request() {
     }
 }
 
-/// A fetch that met its deadline names the setting that gives it
-/// longer, the task's `timeout:`, declared or not.
+/// A fetch that met the transport's own deadline names the setting that
+/// gives it longer, the task's `timeout:`. A bound that fires before a
+/// declared task `timeout:` (the name lookup's) is not the task's, so the
+/// message does not send the author there. Both are `timeout` (#2361); the
+/// task's own `timeout:` running out is `failure_tests`' case.
 #[tokio::test]
 async fn a_timed_out_fetch_names_the_task_timeout() {
     use nika_kernel::io::http::HttpError;
-    for deadline in [Some(std::time::Duration::from_secs(180)), None] {
+    use nika_kernel::runtime::tool_executor::RequestFailure;
+    for (deadline, named) in [
+        (None, true),
+        (Some(std::time::Duration::from_secs(180)), false),
+    ] {
         let http = MockHttp::new().enqueue_err(HttpError::Timeout {
             duration_ms: 30_000,
         });
@@ -613,7 +629,14 @@ async fn a_timed_out_fetch_names_the_task_timeout() {
         )
         .await
         .expect_err("timed out");
-        assert!(fail.message.contains("`timeout:`"), "{}", fail.message);
+        assert_eq!(fail.code, "NIKA-BUILTIN-FETCH-001");
+        assert_eq!(fail.failure, Some(RequestFailure::Timeout));
+        assert_eq!(
+            fail.message.contains("`timeout:`"),
+            named,
+            "{}",
+            fail.message
+        );
         assert!(fail.transient, "a GET that timed out stays retryable");
     }
 }

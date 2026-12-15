@@ -1300,7 +1300,7 @@ mod e2e {
         let (outcome, sink) = run_plane(&yaml, &http, MockProvider::new("mock")).await;
         assert!(!outcome.ok);
         assert_eq!(http.sent_requests().len(), 3, "exactly the bounded retries");
-        let facts = serde_json::json!({"status_code": 503, "accepted": [200]});
+        let facts = serde_json::json!({"status_code": 503, "accepted": [200], "failure": "status"});
         let error = outcome.records["probe"].error.as_ref().expect("failure");
         assert_eq!(error.code, FETCH);
         assert!(error.transient);
@@ -1316,21 +1316,23 @@ mod e2e {
         assert_eq!(frame["payload"]["error"], error.to_value());
     }
 
-    /// No policy: the status alone. An accepted status whose extraction
-    /// fails: both facts. A transport failure: none (never fabricated), and
-    /// the error keeps its three-field shape.
+    /// No policy: the status and why it failed. An accepted status whose
+    /// extraction fails: both facts and `extract`. A transport failure: why
+    /// it failed alone (#2361 · no status is ever fabricated).
     #[tokio::test]
     async fn each_failure_carries_exactly_the_facts_it_observed() {
         let cases = [
             (
                 nika_kernel_mock::MockHttp::new().enqueue_ok(404, "gone"),
                 "url: \"https://service.test/missing\"",
-                Some(serde_json::json!({"status_code": 404})),
+                Some(serde_json::json!({"status_code": 404, "failure": "status"})),
             ),
             (
                 nika_kernel_mock::MockHttp::new().enqueue_ok(404, "<html>not json</html>"),
                 "url: \"https://service.test/html\", mode: jq, jq: \".\", response: { accept: [404] }",
-                Some(serde_json::json!({"status_code": 404, "accepted": [404]})),
+                Some(
+                    serde_json::json!({"status_code": 404, "accepted": [404], "failure": "extract"}),
+                ),
             ),
             (
                 nika_kernel_mock::MockHttp::new().enqueue_err(
@@ -1339,7 +1341,7 @@ mod e2e {
                     },
                 ),
                 "url: \"https://service.test/x\", response: { accept: [200] }",
-                None,
+                Some(serde_json::json!({"failure": "connect"})),
             ),
         ];
         for (http, args, facts) in cases {
@@ -1352,10 +1354,6 @@ mod e2e {
             assert_eq!(error.code, FETCH, "{args}");
             let value = error.to_value();
             assert_eq!(value.get("details").cloned(), facts, "{args}");
-            if facts.is_none() {
-                let keys: Vec<&String> = value.as_object().expect("object").keys().collect();
-                assert_eq!(keys, ["code", "message", "transient"], "{args}");
-            }
             assert_eq!(terminal_outcome(&sink, "probe")["payload"]["error"], value);
         }
     }
@@ -1380,7 +1378,7 @@ mod e2e {
         assert_eq!(skipped["cause"], "error_skip");
         assert_eq!(
             skipped["payload"]["error"]["details"],
-            serde_json::json!({"status_code": 503, "accepted": [200]})
+            serde_json::json!({"status_code": 503, "accepted": [200], "failure": "status"})
         );
         assert_eq!(
             outcome.records["code"].output,

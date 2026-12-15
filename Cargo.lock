@@ -4975,6 +4975,7 @@ dependencies = [
  "nika-types",
  "proptest",
  "reqwest 0.12.28",
+ "rustls",
  "tokio",
  "url",
 ]

@@ -961,28 +961,30 @@ async fn guarded_lookup(
     port: u16,
     allow_loopback: bool,
 ) -> Result<Vec<std::net::SocketAddr>, HttpError> {
+    // A host that leads to no address is `Dns` (#2361): typed, so a caller tells it from a
+    // refused connection without reading this text. A lookup past its bound stays `Timeout`.
+    let dns = |reason: String| HttpError::Dns {
+        host: host.to_owned(),
+        reason,
+    };
     if nika_types::net::is_documentation_host(host) {
-        return Err(HttpError::Connection {
-            reason: format!("documentation host `{host}` is not dialed (RFC 2606/6761)"),
-        });
+        return Err(dns(
+            "a documentation host is not looked up (RFC 2606/6761)".to_owned()
+        ));
     }
     let lookup = tokio::time::timeout(DNS_RESOLVE_TIMEOUT, tokio::net::lookup_host((host, port)))
         .await
         .map_err(|_| HttpError::Timeout {
             duration_ms: u64::try_from(DNS_RESOLVE_TIMEOUT.as_millis()).unwrap_or(u64::MAX),
         })?
-        .map_err(|e| HttpError::Connection {
-            reason: format!("DNS resolution failed for {host}: {e}"),
-        })?;
+        .map_err(|e| dns(e.to_string()))?;
     let addrs: Vec<std::net::SocketAddr> = lookup.collect();
     match classify_resolved(addrs.iter().copied(), allow_loopback) {
         ResolveVerdict::AllPublic => Ok(addrs),
         ResolveVerdict::Private => Err(HttpError::SsrfBlocked {
             url: host.to_owned(),
         }),
-        ResolveVerdict::Empty => Err(HttpError::Connection {
-            reason: format!("DNS returned no addresses for {host}"),
-        }),
+        ResolveVerdict::Empty => Err(dns("the lookup returned no address".to_owned())),
     }
 }
 
@@ -1052,6 +1054,13 @@ fn find_http_error(error: &(dyn std::error::Error + 'static)) -> Option<HttpErro
                     duration_ms: *duration_ms,
                 },
                 HttpError::Connection { reason } => HttpError::Connection {
+                    reason: reason.clone(),
+                },
+                HttpError::Dns { host, reason } => HttpError::Dns {
+                    host: host.clone(),
+                    reason: reason.clone(),
+                },
+                HttpError::Tls { reason } => HttpError::Tls {
                     reason: reason.clone(),
                 },
                 HttpError::TooLarge { size, max } => HttpError::TooLarge {

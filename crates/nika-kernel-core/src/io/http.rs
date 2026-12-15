@@ -799,6 +799,27 @@ pub enum HttpError {
         reason: String,
     },
 
+    /// The host name leads to no address: its lookup failed or returned none, or the transport
+    /// declined by its own rule to look it up (a reserved documentation name). Told apart from
+    /// [`Self::Connection`], which carried it before, so a caller can say why a request failed
+    /// (#2361); a caller that retries a failed connection retries this too.
+    #[error("DNS lookup failed for {host}: {reason}")]
+    Dns {
+        /// The host name looked up.
+        host: String,
+        /// Why it led to no address.
+        reason: String,
+    },
+
+    /// The TLS handshake failed: the certificate, its name, or the protocol. Told apart from
+    /// [`Self::Connection`], which carried it before (#2361); a caller that retries a failed
+    /// connection retries this too.
+    #[error("TLS handshake failed: {reason}")]
+    Tls {
+        /// What the TLS library reported, with the origin it was talking to.
+        reason: String,
+    },
+
     /// SSRF protection blocked the URL.
     #[error("SSRF blocked: {url}")]
     SsrfBlocked {

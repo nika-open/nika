@@ -22,7 +22,11 @@
 #   · version handshake — the kit is cut against a binary release
 #     train; when the two diverge at major.minor (patch drift is
 #     normal between trains) the seed names both versions and the
-#     exact align command, direction-aware.
+#     exact align command, direction-aware. A binary ahead of the
+#     plugin kit is said as a kit that lags: a marketplace refresh
+#     finds a newer kit only once one is published, so the seed
+#     names the binary's own answers (spec --schema, explain, the
+#     oracle) instead of promising one.
 #
 # The context string is STATIC — fixed content, hand-escaped once.
 # The ONLY interpolated tokens are version strings sanitized to
@@ -261,8 +265,11 @@ refresh=' Generate a fresh scaffold with nika init <new-dir> --yes, then review 
 if [ -z "$kitv" ]; then
   kitv="$(printf '%s' "$kit_raw" | sed -nE 's/.*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' | release_version)"
   kit_label='plugin kit'
-  refresh=' Refresh the kit from your marketplace (Codex: codex plugin marketplace upgrade nika · Claude Code: claude plugin marketplace update nika, then claude plugin update nika@nika).'
+  refresh=' The kit lags the binary and may not teach what the binary added. A marketplace refresh (Codex: codex plugin marketplace upgrade nika · Claude Code: claude plugin marketplace update nika, then claude plugin update nika@nika) finds a newer kit only once one is published for this binary, so a refresh that changes nothing is not a fault.'
 fi
+# Whichever copy lags, the binary itself answers for what it added. The
+# kit cannot know whether a newer copy exists, so it never says one does.
+truth=' Meanwhile the binary answers for itself: nika spec --schema (every field), nika explain <code> (every finding) and the MCP oracle (nika_schema, nika_explain, nika_check).'
 binv="$("$bin" --version 2>/dev/null | sed -nE 's/^nika ([^[:space:]]+).*$/\1/p' | release_version || true)"
 if [ -n "$kitv" ] && [ -n "$binv" ]; then
   kit_maj="$(printf '%s' "$kitv" | cut -d. -f1)"
@@ -273,7 +280,7 @@ if [ -n "$kitv" ] && [ -n "$binv" ]; then
     if [ "$bin_maj" -lt "$kit_maj" ] || { [ "$bin_maj" -eq "$kit_maj" ] && [ "$bin_min" -lt "$kit_min" ]; }; then
       drift=' Version drift: '"$kit_label $kitv"' rides ahead of nika binary '"$binv"'. Update the nika executable resolved by PATH using its installation method, then verify nika --version.'
     elif [ "$bin_maj" -gt "$kit_maj" ] || { [ "$bin_maj" -eq "$kit_maj" ] && [ "$bin_min" -gt "$kit_min" ]; }; then
-      drift=' Version drift: nika binary '"$binv"' rides ahead of '"$kit_label $kitv"'.'"$refresh"
+      drift=' Version drift: nika binary '"$binv"' rides ahead of '"$kit_label $kitv"'.'"$refresh$truth"
     fi
   fi
 fi

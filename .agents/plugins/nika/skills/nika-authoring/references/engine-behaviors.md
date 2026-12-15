@@ -3,7 +3,8 @@
 Read this reference for the matching task; return to [the skill](../SKILL.md) for scope and completion.
 
 Each was measured with `nika check`, and with runs where a run is named:
-on 0.125.0, except "An assert beside a write", measured on this release's
+on 0.128.0, except « A workflow made of many `nika:jq` tasks », measured
+on 0.127.0, and "An assert beside a write", measured on this release's
 binary. Design around them; none is a defect of your file.
 
 ## A secret's taint reaches every value of the call
@@ -45,9 +46,10 @@ tasks:
 ```
 
 Keep the secret's `egress:` narrow: one `to:` and, for `nika:fetch`, its host
-(`egress: [{ to: "nika:fetch", host: "api.example.com" }]`). The fix line
-that adds `nika:write` to `to:` would also clear the finding, and would let
-the secret's flow reach the file: never widen it just to read a status.
+(`egress: [{ to: "nika:fetch", host: "api.example.com" }]`). The finding's
+own fix line says to keep the `egress:` as it is: adding `nika:write` to
+`to:` would let the secret's flow reach the file. Never widen it just to
+read a status.
 
 ## Expressions
 
@@ -84,7 +86,7 @@ string (`timeout: "90s"`, `nika:date` `duration: "P1D"`), never a product.
 | `infer.schema:` from `${{ const.x }}` is refused `NIKA-PARSE-019` | write the schema out in the task, and again in `nika:validate` when both use it |
 | jq has no `\p{…}` class: `test("\\p{L}")` is refused `NIKA-VAR-005` | a code-point range: `test("[\\x{0590}-\\x{05FF}]")` works |
 | jq `label` is a keyword: `def label: …` is refused `NIKA-VAR-005` | name the function otherwise; `.label` and `{label: .}` work |
-| `nika:date` refuses a bare date (`base: "2026-11-24"`) at run, `NIKA-BUILTIN-DATE-001` | a full RFC 3339 timestamp (`2026-11-24T00:00:00Z`), or `op: parse` with `format: "%Y-%m-%d"` first |
+| `nika:date` refuses a bare date (`base: "2026-11-24"`), `NIKA-BUILTIN-DATE-001`: at check on 0.128.0, at run on 0.125.0 | a full RFC 3339 timestamp (`2026-11-24T00:00:00Z`), or `op: parse` with `format: "%Y-%m-%d"` first |
 | `nika:chart` `semantics:` knows one money grain, `usd`; `eur` is refused | convert with `nika:jq` and label the axis, or use `count` |
 | a `nika:decide` receipt is one object | route a lane on `with.receipt.outcome` in `when:`; derive anything finer (a dimension, a list) with `nika:jq` first |
 
@@ -127,9 +129,9 @@ UTF-8 »), measured. Binary is file-mediated: an `exec:` of `curl --fail
 in `net.http` and the path in `fs.write`, then the path feeds `nika:image_fx`,
 `nika:image_compose` or `infer.vision`. Plain check admits it;
 `--native-strict` flags it `native-first/001`, pointing at `nika:fetch`,
-which cannot do it. That flag cannot clear on 0.125.0: say so in the
+which cannot do it. That flag cannot clear on 0.128.0: say so in the
 hand-over instead of looping. An MCP tool that returns image content also
-works: its bytes flow into `nika:write` `content:`.
+works (measured on 0.125.0): its bytes flow into `nika:write` `content:`.
 
 ## A skipped write leaves the last run's file
 

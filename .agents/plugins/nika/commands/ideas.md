@@ -33,7 +33,7 @@ the plugin is installed. A project where `nika init` ran holds the
 references its binary carried, under
 `.agents/skills/nika-authoring/references/`: list that folder before you
 count on a guide, since a binary can carry fewer of them than the plugin
-(0.125.0 writes neither of these two). Without the two guides (the folder
+(0.125.0 writes neither of these two; 0.128.0 writes both). Without the two guides (the folder
 lacks them, or a client only has the MCP server), say so and work from the
 oracle instead: `nika catalog --tools` or `nika_tools` for the builtins, and
 `nika_examples` for the deep examples (`release-radar`,

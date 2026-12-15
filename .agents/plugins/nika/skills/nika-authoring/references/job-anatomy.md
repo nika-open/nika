@@ -99,7 +99,7 @@ a private read (`permits.fs.read` is not empty), outside content (a
 (`permits.net.http` is not empty, a write outside the project, or
 `permits.exec`). When all three hold, every task the outside content reaches
 needs a gate above it, and check refuses the file `NIKA-SEC-009` until one
-stands at the root. Measured on 0.125.0:
+stands at the root. Measured on 0.128.0:
 
 | The job already | The addition | Check |
 |---|---|---|
@@ -297,7 +297,7 @@ join's), so a run where every page died does not read as a quiet week.
 ### A dead source
 
 A source that failed must not look like a source that answered. Measured on
-0.125.0:
+0.128.0:
 
 - **Retry first.** `retry:` re-attempts a transient failure and gives up at
   once on the rest. A refused connection is transient (measured); the
@@ -490,7 +490,7 @@ grounds, and any one is enough:
 - **An effect that cannot be undone.** A deletion, a deploy, a payment.
   Check does not judge this:
   `NIKA-SEC-009` reads the trifecta only, and a workflow that deletes every
-  file a glob returns checks clean with no hint (measured on 0.125.0). A
+  file a glob returns checks clean with no hint (measured on 0.128.0). A
   clean check is never the proof that no gate is needed.
 
 On a send or an irreversible effect the gate is there by default, and only
@@ -525,7 +525,7 @@ it now runs without asking. Around the rule:
   resumed only with their answer: `--resume <trace> --answer <task>=<answer>`,
   with every `--var` the first run was given.
 
-How check counts a gate, measured on 0.125.0:
+How check counts a gate, measured on 0.128.0:
 
 - A `mode: confirm` gate counts by its position: it must stand on every path
   to the effect, data edges included, which in practice makes it the root.
@@ -533,7 +533,7 @@ How check counts a gate, measured on 0.125.0:
   the answer: `with: { go: ... }` and `when: ${{ with.go == true }}` (check
   raises a `consent` hint on an effect whose reading it cannot prove).
 - A task that binds the answer tests it, a run report included: bound and
-  not tested in `when:`, it is refused `NIKA-SEC-014` (0.128.0). A report that must
+  not tested in `when:`, it is refused `NIKA-SEC-014`. A report that must
   run whatever the answer reads `nika:inspect` `view: records` instead
   (« The always-run report » above, which also covers a send that carries
   a secret).

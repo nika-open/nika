@@ -10,7 +10,7 @@
 // macOS-only (Seatbelt); the Linux counterpart lives in nika-sandbox-landlock.
 #![cfg(target_os = "macos")]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use nika_kernel::command_sandbox::CommandSandbox;
@@ -598,4 +598,384 @@ fn every_state_folder_stays_out_of_the_jail() {
         placed.status.success(),
         "a rename into place is the record's to refuse: {placed:?}"
     );
+}
+
+/// One case of the file-only tests: its name, the setup run in the case's folder outside the
+/// jail, the line run inside it, whether the jail refuses that line, and what the case's folder
+/// holds afterwards.
+type FileOnlyCase = (
+    &'static str,
+    &'static str,
+    &'static str,
+    bool,
+    fn(&Path) -> bool,
+);
+
+/// Whether `path` is a regular file holding `text`.
+fn holds(path: &Path, text: &str) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|entry| entry.is_file())
+        && std::fs::read(path).is_ok_and(|bytes| bytes == text.as_bytes())
+}
+
+/// Whether nothing stands at `path`, a link included.
+fn nothing_at(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_err()
+}
+
+/// Whether a link stands at `path`.
+fn link_at(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|entry| entry.is_symlink())
+}
+
+/// Says on the test's own stderr why `test` stops without a verdict.
+fn skip(test: &str, reason: &str) {
+    #[allow(
+        clippy::disallowed_macros,
+        clippy::print_stderr,
+        reason = "a skipped test names its reason on the test's own stderr"
+    )]
+    {
+        eprintln!("skip · {test}: {reason}");
+    }
+}
+
+/// Whether this host runs the live Seatbelt jail; when it does not, `test` says so and stops.
+fn seatbelt_runs(test: &str) -> bool {
+    let runs = SeatbeltSandbox::available();
+    if !runs {
+        skip(test, "/usr/bin/sandbox-exec absent, no live Seatbelt jail");
+    }
+    runs
+}
+
+// The lines below that swap or clone call the system through perl's `syscall`, inside the jail:
+// 488 is `SYS_renameatx_np` and 462 is `SYS_clonefileat` in macOS's `<sys/syscall.h>`; `-2` is
+// `AT_FDCWD` (the form `renamex_np` and `clonefile` call), `2` is `RENAME_SWAP` and `4` is
+// `RENAME_EXCL`.
+
+/// What a regular file at a file-only path takes: it is created, written in place, appended to,
+/// renamed into place while nothing stands there; a folder that stands there is written inside.
+/// Beside it, where nothing forbids them, the clone, swap and exclusive rename calls the refused
+/// lines make work: a folder is cloned to a free name, two free files are swapped and a folder is
+/// renamed to a free name with `RENAME_EXCL`, so a refusal of those lines never comes from a call
+/// that fails anywhere.
+fn file_cases() -> [FileOnlyCase; 8] {
+    [
+        ("create", ":", "echo a > out/x", false, |r| {
+            holds(&r.join("out/x"), "a\n")
+        }),
+        (
+            "overwrite",
+            "echo old > out/x",
+            "echo new > out/x",
+            false,
+            |r| holds(&r.join("out/x"), "new\n"),
+        ),
+        (
+            "append",
+            "echo old > out/x",
+            "echo new >> out/x",
+            false,
+            |r| holds(&r.join("out/x"), "old\nnew\n"),
+        ),
+        (
+            "rename a file onto it while nothing stands there",
+            "echo new > out/t",
+            "mv out/t out/x",
+            false,
+            |r| holds(&r.join("out/x"), "new\n") && nothing_at(&r.join("out/t")),
+        ),
+        (
+            "write inside a folder that stands there",
+            "mkdir out/x",
+            "echo i > out/x/i",
+            false,
+            |r| holds(&r.join("out/x/i"), "i\n"),
+        ),
+        (
+            "clone a folder to a free name beside it",
+            "mkdir -p out/s && echo e > out/s/f",
+            r#"perl -e 'my ($f, $t) = ("out/s", "out/c"); syscall(462, -2, $f, -2, $t, 0) == 0 or die "clone: $!\n"'"#,
+            false,
+            |r| r.join("out/c").is_dir() && holds(&r.join("out/c/f"), "e\n"),
+        ),
+        (
+            "swap two free files beside it",
+            "echo a > out/a && echo b > out/b",
+            r#"perl -e 'my ($f, $t) = ("out/a", "out/b"); syscall(488, -2, $f, -2, $t, 2) == 0 or die "swap: $!\n"'"#,
+            false,
+            |r| holds(&r.join("out/a"), "b\n") && holds(&r.join("out/b"), "a\n"),
+        ),
+        (
+            "rename a folder to a free name with RENAME_EXCL beside it",
+            "mkdir -p out/s && echo e > out/s/f",
+            r#"perl -e 'my ($f, $t) = ("out/s", "out/e"); syscall(488, -2, $f, -2, $t, 4) == 0 or die "rename: $!\n"'"#,
+            false,
+            |r| holds(&r.join("out/e/f"), "e\n") && nothing_at(&r.join("out/s")),
+        ),
+    ]
+}
+
+/// What a regular file that stands at a file-only path refuses: it is not removed, renamed away,
+/// replaced by a rename, or swapped with a folder, a link or another file, either way round.
+fn existing_file_cases() -> [FileOnlyCase; 9] {
+    [
+        (
+            "rename it away",
+            "echo old > out/x",
+            "mv out/x out/y",
+            true,
+            |r| holds(&r.join("out/x"), "old\n") && nothing_at(&r.join("out/y")),
+        ),
+        (
+            "replace it by a rename",
+            "echo old > out/x && echo new > out/t",
+            "mv out/t out/x",
+            true,
+            |r| holds(&r.join("out/x"), "old\n") && holds(&r.join("out/t"), "new\n"),
+        ),
+        ("remove it", "echo old > out/x", "rm out/x", true, |r| {
+            holds(&r.join("out/x"), "old\n")
+        }),
+        (
+            "remove it, then rename a folder onto it",
+            "echo old > out/x && mkdir -p out/s/.nika",
+            "rm out/x && mv out/s out/x",
+            true,
+            |r| holds(&r.join("out/x"), "old\n") && r.join("out/s/.nika").is_dir(),
+        ),
+        (
+            "swap a folder with it",
+            "echo old > out/x && mkdir -p out/s/.nika && echo e > out/s/nika.yaml",
+            r#"perl -e 'my ($f, $t) = ("out/s", "out/x"); syscall(488, -2, $f, -2, $t, 2) == 0 or die "swap: $!\n"'"#,
+            true,
+            |r| holds(&r.join("out/x"), "old\n") && r.join("out/s/nika.yaml").is_file(),
+        ),
+        (
+            "swap it with a folder",
+            "echo old > out/x && mkdir -p out/s/.nika && echo e > out/s/nika.yaml",
+            r#"perl -e 'my ($f, $t) = ("out/x", "out/s"); syscall(488, -2, $f, -2, $t, 2) == 0 or die "swap: $!\n"'"#,
+            true,
+            |r| holds(&r.join("out/x"), "old\n") && r.join("out/s/nika.yaml").is_file(),
+        ),
+        (
+            "swap a folder with it through a folder descriptor",
+            "echo old > out/x && mkdir -p out/s/.nika",
+            r#"perl -e 'use Fcntl; sysopen(my $d, "out", O_RDONLY) or die "open: $!\n"; my ($fd, $f, $t) = (fileno($d), "s", "x"); syscall(488, $fd, $f, $fd, $t, 2) == 0 or die "swap: $!\n"'"#,
+            true,
+            |r| holds(&r.join("out/x"), "old\n") && r.join("out/s/.nika").is_dir(),
+        ),
+        (
+            "swap a link with it",
+            "echo old > out/x && mkdir out/y && ln -s y out/l",
+            r#"perl -e 'my ($f, $t) = ("out/l", "out/x"); syscall(488, -2, $f, -2, $t, 2) == 0 or die "swap: $!\n"'"#,
+            true,
+            |r| holds(&r.join("out/x"), "old\n") && link_at(&r.join("out/l")),
+        ),
+        (
+            "swap a file with it",
+            "echo old > out/x && echo t > out/t",
+            r#"perl -e 'my ($f, $t) = ("out/t", "out/x"); syscall(488, -2, $f, -2, $t, 2) == 0 or die "swap: $!\n"'"#,
+            true,
+            |r| holds(&r.join("out/x"), "old\n") && holds(&r.join("out/t"), "t\n"),
+        ),
+    ]
+}
+
+/// What a file-only path where nothing stands refuses: a folder, a link or a pipe is never made
+/// there, renamed onto it (with `RENAME_EXCL` too) or cloned onto it, and a hard link there to a
+/// denied file is refused.
+fn empty_path_cases() -> [FileOnlyCase; 9] {
+    [
+        ("make a folder", ":", "mkdir out/x", true, |r| {
+            nothing_at(&r.join("out/x"))
+        }),
+        (
+            "rename a folder onto it",
+            "mkdir -p out/s/.nika && echo e > out/s/nika.yaml",
+            "mv out/s out/x",
+            true,
+            |r| nothing_at(&r.join("out/x")) && r.join("out/s/nika.yaml").is_file(),
+        ),
+        (
+            "rename a folder onto it with RENAME_EXCL",
+            "mkdir -p out/s/.nika",
+            r#"perl -e 'my ($f, $t) = ("out/s", "out/x"); syscall(488, -2, $f, -2, $t, 4) == 0 or die "rename: $!\n"'"#,
+            true,
+            |r| nothing_at(&r.join("out/x")) && r.join("out/s/.nika").is_dir(),
+        ),
+        (
+            "clone a folder onto it",
+            "mkdir -p out/s/.nika",
+            r#"perl -e 'my ($f, $t) = ("out/s", "out/x"); syscall(462, -2, $f, -2, $t, 0) == 0 or die "clone: $!\n"'"#,
+            true,
+            |r| nothing_at(&r.join("out/x")),
+        ),
+        (
+            "link to a folder",
+            "mkdir out/y",
+            "ln -s y out/x",
+            true,
+            |r| nothing_at(&r.join("out/x")),
+        ),
+        (
+            "link to a file",
+            "echo f > out/f",
+            "ln -s f out/x",
+            true,
+            |r| nothing_at(&r.join("out/x")),
+        ),
+        (
+            "rename a link onto it",
+            "mkdir out/y && ln -s y out/l",
+            "mv out/l out/x",
+            true,
+            |r| nothing_at(&r.join("out/x")) && link_at(&r.join("out/l")),
+        ),
+        ("make a pipe", ":", "mkfifo out/x", true, |r| {
+            nothing_at(&r.join("out/x"))
+        }),
+        (
+            "hard link to a denied file",
+            ":",
+            "ln nika.yaml out/x && echo changed >> out/x",
+            true,
+            |r| nothing_at(&r.join("out/x")) && holds(&r.join("nika.yaml"), "original\n"),
+        ),
+    ]
+}
+
+/// What a folder or a link that stands at a file-only path refuses: it is not renamed or removed.
+fn standing_entry_cases() -> [FileOnlyCase; 3] {
+    [
+        (
+            "rename a folder there",
+            "mkdir out/x",
+            "mv out/x out/z",
+            true,
+            |r| r.join("out/x").is_dir() && nothing_at(&r.join("out/z")),
+        ),
+        (
+            "remove a folder there",
+            "mkdir out/x",
+            "rmdir out/x",
+            true,
+            |r| r.join("out/x").is_dir(),
+        ),
+        (
+            "remove a link there",
+            "mkdir out/y && ln -s y out/x",
+            "rm out/x",
+            true,
+            |r| link_at(&r.join("out/x")),
+        ),
+    ]
+}
+
+/// On a volume that reads another letter case as the same name: the file is created under
+/// another spelling, and no folder is made or renamed onto the path under one.
+fn other_case_cases() -> [FileOnlyCase; 3] {
+    [
+        ("create it as out/X", ":", "echo a > out/X", false, |r| {
+            holds(&r.join("out/x"), "a\n")
+        }),
+        ("make a folder as out/X", ":", "mkdir out/X", true, |r| {
+            nothing_at(&r.join("out/x"))
+        }),
+        (
+            "rename a folder onto out/X",
+            "mkdir -p out/s/.nika",
+            "mv out/s out/X",
+            true,
+            |r| nothing_at(&r.join("out/x")) && r.join("out/s/.nika").is_dir(),
+        ),
+    ]
+}
+
+/// Run one [`FileOnlyCase`] in a fresh folder named after `tag`, holding `out` and the denied
+/// project file `nika.yaml`: its setup outside the jail, then its line in a real Seatbelt jail
+/// whose spec grants the case's folder for writing, denies `nika.yaml`, and lists `out/x` as a
+/// path that takes a regular file only. No grant names `out/x` itself: a grant that names an
+/// entry whose last component is a link is refused before any profile is built.
+fn run_file_only_case(tag: &str, (name, setup, line, refused, check): FileOnlyCase) {
+    let dir = std::env::temp_dir().join(format!("nika-sbx-file-only-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("out")).expect("mkdir");
+    let root = std::fs::canonicalize(&dir).expect("canonical case folder");
+    std::fs::write(root.join("nika.yaml"), "original\n").expect("project file");
+    let made = Command::new("/bin/sh")
+        .args(["-c", setup])
+        .current_dir(&root)
+        .status()
+        .expect("run the setup");
+    assert!(made.success(), "{name}: setup");
+    let at = root.display().to_string();
+    let mut spec = SandboxSpec::new();
+    spec.fs_write = vec![at.clone()];
+    spec.fs_write_denied = vec![format!("{at}/nika.yaml")];
+    spec.fs_write_file_only = vec![format!("{at}/out/x")];
+    let mut cmd = ShellCommand::new(line);
+    cmd.shell = true;
+    let w = SeatbeltSandbox::new().confine(&spec, cmd).expect("confine");
+    let out = Command::new(&w.program)
+        .args(&w.args)
+        .current_dir(&root)
+        .output()
+        .expect("spawn sandbox-exec");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(!out.status.success(), refused, "{name}: {line} · {stderr}");
+    if refused {
+        assert!(
+            stderr.contains("Operation not permitted"),
+            "{name}: the jail refused it · {stderr}"
+        );
+    }
+    assert!(check(&root), "{name}: what the folder holds afterwards");
+    std::fs::remove_dir_all(&root).expect("remove the case folder");
+}
+
+/// A path that takes a regular file only (`fs_write_file_only`), inside a write grant, under a
+/// real Seatbelt jail: a regular file there is created, written in place, appended to and
+/// renamed into place while nothing stands there; once it stands there it is not removed,
+/// renamed away, replaced by a rename or swapped; a folder, a link or a pipe is never made there,
+/// renamed or cloned onto it, or, standing there, renamed or removed; a hard link there to a
+/// denied file is refused; writing inside a folder that stands there lands; beside it, the same
+/// clone, swap and exclusive rename calls work where nothing forbids them. Measured on the macOS
+/// that runs it.
+#[test]
+fn a_file_only_path_takes_a_regular_file_and_nothing_else() {
+    if !seatbelt_runs("a_file_only_path_takes_a_regular_file_and_nothing_else") {
+        return;
+    }
+    let cases = (file_cases().into_iter())
+        .chain(existing_file_cases())
+        .chain(empty_path_cases())
+        .chain(standing_entry_cases());
+    for case in cases {
+        run_file_only_case("each", case);
+    }
+}
+
+/// On a volume that reads another letter case as the same name (the default on macOS), each
+/// spelling of a file-only path is held like the path itself.
+#[test]
+fn a_file_only_path_is_held_in_each_spelling_the_volume_reads_as_it() {
+    let test = "a_file_only_path_is_held_in_each_spelling_the_volume_reads_as_it";
+    if !seatbelt_runs(test) {
+        return;
+    }
+    let probe = std::env::temp_dir().join(format!("nika-sbx-case-probe-{}", std::process::id()));
+    std::fs::create_dir_all(probe.join("out")).expect("mkdir");
+    let folds_case = probe.join("OUT").exists();
+    std::fs::remove_dir_all(&probe).expect("remove the probe folder");
+    if !folds_case {
+        skip(
+            test,
+            "this volume tells letter cases apart: one spelling per name",
+        );
+        return;
+    }
+    for case in other_case_cases() {
+        run_file_only_case("case", case);
+    }
 }

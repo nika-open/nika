@@ -44,7 +44,13 @@
 //!   removed while its contents stay writable; then each existing file under
 //!   a write bind is mounted read-only over it (`--ro-bind`), and a link to
 //!   such a file where it points. A path that does not exist is left out:
-//!   bwrap mounts only an existing source.
+//!   bwrap mounts only an existing source. Each path of `fs_write_file_only`
+//!   at or under a write bind is held as the jail is built: an existing folder
+//!   is bound over itself the same way, and an existing regular file is bound
+//!   over itself read-write after every write bind, whatever the order of the
+//!   grants, so it stays writable in place and, a mount point, it can be
+//!   neither removed nor replaced. A link there, and a path that does not
+//!   exist, are left out: a file the command creates there is a plain file.
 //! - **Reads** — the system paths every binary + the dynamic linker need are
 //!   bound read-only (`--ro-bind`, else nothing runs); the declared `fs_read`
 //!   prefixes are added read-only; SENSITIVE user paths (`~/.ssh`, `~/.aws`,
@@ -242,19 +248,17 @@ fn build_jail_args(spec: &SandboxSpec) -> Result<Vec<String>, CommandSandboxErro
     let (mounts, masks) = write_mounts(&spec.fs_denied, &readable, &writable)?;
     a.extend(mounts);
 
-    // The paths no write grant opens, after every write bind · each folder the jail holds is
-    // bound over itself, shallowest first, so it stays where it is while its contents stay
-    // writable; then each file it holds is mounted read-only over it.
-    let (folders, files) = held_over(&spec.fs_write_denied, &writable);
-    for folder in folders {
-        a.push("--bind".to_owned());
-        a.push(folder.clone());
-        a.push(folder);
+    // The paths no write grant opens and the paths that take a regular file only, after every
+    // write bind · each folder the jail holds is bound over itself, shallowest first, so it stays
+    // where it is while its contents stay writable; then each file that takes a regular file
+    // only is bound over itself read-write, so it stays writable and in place; then each denied
+    // file is mounted read-only over it.
+    let held = held_over(&spec.fs_write_denied, &spec.fs_write_file_only, &writable);
+    for path in held.folders.into_iter().chain(held.writable_files) {
+        a.extend(["--bind".to_owned(), path.clone(), path]);
     }
-    for path in files {
-        a.push("--ro-bind".to_owned());
-        a.push(path.clone());
-        a.push(path);
+    for path in held.read_only_files {
+        a.extend(["--ro-bind".to_owned(), path.clone(), path]);
     }
 
     a.extend(masks);
@@ -402,19 +406,57 @@ fn held_chain(masks: &[String], bound: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// The [`SandboxSpec::fs_write_denied`] entries the jail holds, folded, once each, as
-/// `(folders, files)`:
-/// - each existing folder at or under one of the `writable` binds, a write bind included,
-///   bound over itself after every write bind (shallowest first) so no later bind covers it
-///   and it can be neither renamed nor removed while its contents stay writable;
-/// - each existing file at or under one of them, mounted read-only over itself; a link to a
-///   file is held where it points, when that file is under a write bind too.
+/// What [`held_over`] holds in place after every write bind, each path folded, once.
+struct Held {
+    /// The folders bound over themselves read-write, shallowest first.
+    folders: Vec<String>,
+    /// The regular files of [`SandboxSpec::fs_write_file_only`] bound over themselves
+    /// read-write.
+    writable_files: Vec<String>,
+    /// The files of [`SandboxSpec::fs_write_denied`] mounted read-only over themselves.
+    read_only_files: Vec<String>,
+}
+
+/// The [`SandboxSpec::fs_write_denied`] and [`SandboxSpec::fs_write_file_only`] entries the
+/// jail holds ([`Held`]):
+/// - each existing folder of either list at or under one of the `writable` binds, a write bind
+///   included, bound over itself after every write bind (shallowest first) so no later bind
+///   covers it and it can be neither renamed nor removed while its contents stay writable;
+/// - each existing regular file of `file_only` at or under one of them, a write bind included,
+///   bound over itself read-write after every write bind, so a wider write bind listed after
+///   its own grant never covers it: it stays writable in place and can be neither removed nor
+///   replaced;
+/// - each existing file of `denied` at or under one of them, mounted read-only over itself; a
+///   link to a file is held where it points, when that file is under a write bind too.
 ///
 /// bwrap mounts only an existing source, so a path that does not exist is left out; one under
-/// no write bind is read-only in the jail already; a link to a folder is left out.
-fn held_over(denied: &[String], writable: &[String]) -> (Vec<String>, Vec<String>) {
+/// no write bind is read-only in the jail already; a link to a folder is left out, and so is a
+/// link at a path of `file_only`. Each entry is read on disk here, when the jail is built.
+fn held_over(denied: &[String], file_only: &[String], writable: &[String]) -> Held {
     let mut folders: Vec<String> = Vec::new();
+    let mut writable_files: Vec<String> = Vec::new();
     let mut files: Vec<String> = Vec::new();
+    for path in file_only
+        .iter()
+        .filter_map(|path| fold_sandbox_prefix(path.as_str()))
+        .filter(|path| writable.iter().any(|bind| under(path, bind)))
+    {
+        // Never followed: a link stands for neither a folder nor a file here.
+        let Ok(entry) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        let kind = entry.file_type();
+        let held = if kind.is_dir() {
+            &mut folders
+        } else if kind.is_file() {
+            &mut writable_files
+        } else {
+            continue;
+        };
+        if !held.contains(&path) {
+            held.push(path);
+        }
+    }
     for path in denied
         .iter()
         .filter_map(|path| fold_sandbox_prefix(path.as_str()))
@@ -444,7 +486,11 @@ fn held_over(denied: &[String], writable: &[String]) -> (Vec<String>, Vec<String
     }
     // A folder bound after one inside it would cover that mount.
     folders.sort_by_key(|folder| folder.matches('/').count());
-    (folders, files)
+    Held {
+        folders,
+        writable_files,
+        read_only_files: files,
+    }
 }
 
 /// Whether `path` is `folder` or sits under it.
@@ -616,6 +662,8 @@ const SYSTEM_ROOTS: &[&str] = &[
 
 #[cfg(test)]
 mod tests {
+    mod file_only;
+
     use super::*;
 
     fn apply(outcome: ShellAdapterOutcome) -> Result<(), nika_kernel::ShellError> {

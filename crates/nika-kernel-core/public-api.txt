@@ -2320,6 +2320,7 @@ pub nika_kernel_core::io::process::SandboxSpec::fs_denied: alloc::vec::Vec<alloc
 pub nika_kernel_core::io::process::SandboxSpec::fs_read: alloc::vec::Vec<alloc::string::String>
 pub nika_kernel_core::io::process::SandboxSpec::fs_write: alloc::vec::Vec<alloc::string::String>
 pub nika_kernel_core::io::process::SandboxSpec::fs_write_denied: alloc::vec::Vec<alloc::string::String>
+pub nika_kernel_core::io::process::SandboxSpec::fs_write_file_only: alloc::vec::Vec<alloc::string::String>
 pub nika_kernel_core::io::process::SandboxSpec::net: nika_kernel_core::io::process::NetPolicy
 impl nika_kernel_core::io::process::SandboxSpec
 pub fn nika_kernel_core::io::process::SandboxSpec::new() -> Self

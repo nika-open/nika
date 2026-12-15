@@ -618,6 +618,8 @@ const SYSTEM_ROOTS: &[&str] = &[
 mod tests {
     use super::*;
 
+    mod refusal;
+
     fn apply(outcome: ShellAdapterOutcome) -> Result<(), nika_kernel::ShellError> {
         nika_kernel::ShellResult::new(126, r#"{"ok":true}"#, "", std::time::Duration::ZERO)
             .with_adapter_outcome(outcome)
@@ -1102,7 +1104,7 @@ mod tests {
         assert_eq!(
             line,
             format!(
-                "nika exec: the Linux jail binds only paths that exist, so a jailed command \
+                "nika sandbox: the Linux jail binds only paths that exist, so a jailed command \
                  cannot create these write grants: {}, {} · grant the directory instead, and \
                  make sure it exists before an exec writes into it",
                 file.display(),

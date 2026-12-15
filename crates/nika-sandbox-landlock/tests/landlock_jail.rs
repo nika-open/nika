@@ -12,6 +12,7 @@
 
 use std::path::PathBuf;
 use std::process::Command;
+use std::time::Duration;
 
 use nika_kernel::command_sandbox::CommandSandbox;
 use nika_kernel::process::{SandboxSpec, ShellCommand};
@@ -185,6 +186,42 @@ fn confined_can_create_a_new_file_in_a_write_granted_directory() {
     let landed = std::fs::read_to_string(&target).expect("the created file is on the host");
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(landed, "created\n", "the jailed write reached the host");
+}
+
+/// A line in the launcher's words on stderr gives the fixed sentence.
+#[test]
+fn a_line_in_the_launchers_words_gives_the_fixed_sentence() {
+    if !LandlockSandbox::available() {
+        return; // no bwrap on this runner — skip, not fail (matches the sibling)
+    }
+    let line = "bwrap: execvp tool: No such file or directory";
+    let out = run(
+        &SandboxSpec::new(),
+        "/bin/sh",
+        &["-c", &format!("echo '{line}' >&2; exit 1")],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    // Anti-vacuity: the command ran and wrote exactly that line, the launcher nothing else.
+    assert_eq!(stderr, format!("{line}\n"), "the command's stderr");
+    let status = out.status.code().expect("an exit status");
+    assert_eq!(status, 1, "stderr {stderr:?}");
+    let outcome = LandlockSandbox::new().classify_outcome(status, &stderr);
+    let refused = nika_kernel::ShellResult::new(status, "", stderr.clone(), Duration::ZERO)
+        .with_adapter_outcome(outcome)
+        .into_process_result();
+    let reason = match refused {
+        Err(nika_kernel::ShellError::Blocked { reason }) => reason,
+        Err(other) => format!("another error: {other}"),
+        Ok(_) => "the command's own outcome".to_owned(),
+    };
+    assert_eq!(
+        reason,
+        "landlock/bwrap refused the confined process (status 1): stderr carries the launcher's \
+         report that it could not find the command's program in the jail, which holds the system \
+         folders (/usr, /bin, /sbin, /lib, /lib64) and the paths the workflow grants. If the \
+         program is installed elsewhere, install it under one of them or grant its folder for \
+         reading in `permits.fs.read`."
+    );
 }
 
 /// The entries a jail never writes, in the order [`Project::held`] reads them.

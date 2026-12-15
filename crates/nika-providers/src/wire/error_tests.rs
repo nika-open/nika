@@ -238,3 +238,23 @@ fn openrouters_documented_error_type_is_a_typed_overflow() {
         "{other:?}"
     );
 }
+
+/// #2367 · `OpenRouter` answers a key past its limit with a 403 and the limit in its words: the
+/// run reads a spent key with those words, final, never « authentication failed ».
+#[test]
+fn a_key_past_its_spending_limit_is_final_and_says_so() {
+    let body = br#"{"error":{"message":"Key limit exceeded (total limit). Manage it using https://openrouter.ai/settings/keys.","code":403}}"#;
+    let error = status_error(403, body, None, None);
+    let ProviderError::HttpResponse { details } = &error else {
+        panic!("{error:?}")
+    };
+    assert_eq!(details.status(), 403);
+    assert!(!error.is_transient(), "{error}");
+    let text = error.to_string();
+    assert!(
+        text.contains("the key's spending limit is reached"),
+        "{text}"
+    );
+    assert!(text.contains("Key limit exceeded (total limit)"), "{text}");
+    assert!(!text.contains("authentication failed"), "{text}");
+}

@@ -52,9 +52,18 @@ impl ProviderHttpError {
     /// credential the call sent) and every credential-shaped word reads
     /// `[withheld]`, control and invisible formatting characters are removed,
     /// and one line of at most 400 characters remains. Empty text attaches nothing.
+    ///
+    /// One reading is made of them, and it can only end retries: a 402, 403 or 429 whose
+    /// words say the key's spending limit is reached ([`names_a_spending_limit`]) is a spent
+    /// key, final, never an authentication failure or a rate limit (#2367).
     #[must_use]
     pub fn with_message(mut self, message: &str, withheld: &[&str]) -> Self {
         self.message = readable(message, withheld).map(String::into_boxed_str);
+        if matches!(self.status, 402 | 403 | 429)
+            && self.message.as_deref().is_some_and(names_a_spending_limit)
+        {
+            self.code = Some(KEY_LIMIT_REACHED);
+        }
         self
     }
 
@@ -95,13 +104,16 @@ impl ProviderHttpError {
         self.retry_after.as_deref().and_then(delay_ms)
     }
 
-    /// An explicit quota/credit exhaustion signal, never inferred from prose.
+    /// An explicit quota/credit exhaustion signal, never inferred from prose but for the one
+    /// reading [`Self::with_message`] makes: a key whose spending limit is reached.
     #[must_use]
     pub fn is_quota_exhausted(&self) -> bool {
-        [self.code, self.error_type]
-            .into_iter()
-            .flatten()
-            .any(|s| matches!(s, "insufficient_quota" | "credit_balance_exhausted"))
+        [self.code, self.error_type].into_iter().flatten().any(|s| {
+            matches!(
+                s,
+                "insufficient_quota" | "credit_balance_exhausted" | KEY_LIMIT_REACHED
+            )
+        })
     }
 
     /// Whether waiting may help. Exhausted credit is always terminal.
@@ -131,7 +143,9 @@ impl ProviderHttpError {
 
 impl std::fmt::Display for ProviderHttpError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let label = if self.code == Some("credit_balance_exhausted") {
+        let label = if self.code == Some(KEY_LIMIT_REACHED) {
+            "the key's spending limit is reached: raise the key's limit with the provider or use another key; automatic retry disabled"
+        } else if self.code == Some("credit_balance_exhausted") {
             "provider quota exhausted (credit balance): top up the account or seat another model; automatic retry disabled"
         } else if self.is_quota_exhausted() {
             "provider quota exhausted; automatic retry disabled"
@@ -157,11 +171,34 @@ impl std::fmt::Display for ProviderHttpError {
             write!(f, "; the provider said: \"{message}\"")?;
         }
         write!(f, "; usage and billing unknown")?;
-        if matches!(self.status, 401 | 403) {
+        if matches!(self.status, 401 | 403) && self.code != Some(KEY_LIMIT_REACHED) {
             write!(f, " — {}", super::auth_failure_help())?;
         }
         Ok(())
     }
+}
+
+/// The code a key whose spending limit is reached carries ([`names_a_spending_limit`]).
+const KEY_LIMIT_REACHED: &str = "key_limit_reached";
+
+/// What a provider says when the key's own spending limit is reached, lower-cased: `OpenRouter`
+/// answers a key past its limit with a 403 « Key limit exceeded (total limit) … ». A rate limit
+/// (« Rate limit exceeded ») and a usage window that comes back by itself are not among them.
+const SPENDING_LIMIT_WORDS: [&str; 6] = [
+    "key limit",
+    "spend limit",
+    "spending limit",
+    "spending cap",
+    "credit limit",
+    "budget limit",
+];
+
+/// Whether the provider's words say the key's spending limit is reached.
+fn names_a_spending_limit(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    SPENDING_LIMIT_WORDS
+        .iter()
+        .any(|words| lower.contains(words))
 }
 
 /// Longest provider message kept, in characters: a quota notice with its links fits.
@@ -267,6 +304,7 @@ fn safe_identifier(value: &str) -> Option<&'static str> {
     match value {
         "insufficient_quota" => Some("insufficient_quota"),
         "credit_balance_exhausted" => Some("credit_balance_exhausted"),
+        "key_limit_reached" => Some(KEY_LIMIT_REACHED),
         "rate_limit_exceeded" => Some("rate_limit_exceeded"),
         "rate_limit_error" => Some("rate_limit_error"),
         "requests" => Some("requests"),

@@ -170,7 +170,9 @@ pub(crate) async fn stream_status_error(
 /// Non-2xx status + body → sanitized metadata. Do not retain raw bodies,
 /// request identifiers, credentials, or arbitrary identifier-shaped strings:
 /// the provider's own message reaches the person only as the kernel reduces it,
-/// with `key` (the credential the call sent) withheld, and nothing classifies it.
+/// with `key` (the credential the call sent) withheld, and nothing classifies it
+/// but the one reading that can only end retries (a spent key's spending limit,
+/// `ProviderHttpError::with_message`).
 pub(crate) fn status_error(
     status: u16,
     body: &[u8],

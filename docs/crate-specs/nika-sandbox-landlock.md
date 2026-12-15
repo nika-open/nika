@@ -54,6 +54,14 @@ ride the outer launcher so the confined child inherits them.
   command that had to create that file failed far from the cause (on Linux
   only: Seatbelt's path filter admits a file that does not exist yet). An
   existing source that vanishes before the mount fails the launcher loudly.
+  A refusal is one fixed sentence chosen by the first launcher line on
+  stderr: the launcher's report that it could not find the command's program
+  in the jail (the jail holds the system folders and the paths `permits:`
+  grants, so install the program under one of them or grant its folder in
+  `permits.fs.read`), its report that the program is not executable there,
+  or, for any other launcher line, that the task's stderr holds it. No
+  refusal copies a character of stderr, and the stderr line about unbound
+  write grants starts `nika sandbox:`.
 - **Reads** — the system trees (linker, libs, shell) are `--ro-bind`; declared
   `fs_read` prefixes add read-only reach; `$HOME` is bound NOWHERE, so sensitive
   files (`~/.ssh`, `~/.aws`) are absent from the jail — deny-default by absence.

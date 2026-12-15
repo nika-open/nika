@@ -254,8 +254,15 @@ fn closer_line(code: &str) -> &'static str {
              `nika doctor` names. A non-zero exit whose stderr reports a denial \
              is classified as the sandbox's refusal, but the engine reads only \
              that stderr text: a program's own permission error (a file its OS \
-             permissions refuse, inside the grant) reads the same. The refusal \
-             names the path when stderr carries it. Check the relevant \
+             permissions refuse, inside the grant) reads the same. On macOS, \
+             the refusal names the path when stderr carries it. On Linux, the \
+             refusal is one fixed sentence chosen by the first launcher line on \
+             stderr, and copies none of it: the launcher's report that it could \
+             not find the command's program in the jail (the jail holds the \
+             system folders and the paths `permits:` grants, so install the \
+             program under one of them or grant its folder in \
+             `permits.fs.read`), its report that the program is not executable \
+             there, or that the task's stderr holds the launcher's line. Check the relevant \
              `permits.fs.read` / `permits.fs.write` and OS access, the file's \
              own permissions included; an unknown operation stays unknown (a \
              path on stderr is not proof a grant is missing). On macOS, a \
@@ -263,9 +270,9 @@ fn closer_line(code: &str) -> &'static str {
              folder (`/var/folders/…/T/<name>`) is classified the same way, \
              with no denial word on it: `sips` writes its scratch file there \
              whatever `TMPDIR` says, and the sandbox admits that folder only \
-             through `permits.fs`. A line that states another cause (`No such \
-             file or directory`, `No space left on device` and the like) is \
-             not classified. A classified exit fails the \
+             through `permits.fs`. On macOS, a line that states another cause \
+             (`No such file or directory`, `No space left on device` and the \
+             like) is not classified. A classified exit fails the \
              task under `capture: structured` too: it is never read as \
              `exit_code` data."
         }
@@ -1356,6 +1363,13 @@ mod tests {
             "a program's own permission error",
             "reads the same",
             "the file's own permissions included",
+            "On macOS, the refusal names the path when stderr carries it.",
+            "On Linux, the refusal is one fixed sentence chosen by the first launcher line on \
+             stderr, and copies none of it: the launcher's report that it could not find the \
+             command's program in the jail (the jail holds the system folders and the paths \
+             `permits:` grants, so install the program under one of them or grant its folder in \
+             `permits.fs.read`), its report that the program is not executable there, or that \
+             the task's stderr holds the launcher's line.",
         ] {
             assert!(
                 floor.text.contains(fact),
@@ -1383,7 +1397,8 @@ mod tests {
             "is classified the same way",
             "whatever `TMPDIR` says",
             "only through `permits.fs`",
-            "A line that states another cause (`No such file or directory`",
+            "On macOS, a line that states another cause (`No such file or directory`, `No space \
+             left on device` and the like) is not classified.",
             "is not classified",
             "under `capture: structured` too",
         ] {

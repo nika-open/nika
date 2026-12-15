@@ -74,9 +74,10 @@ fn a_file_only_path_is_held_by_its_two_rules_in_each_spelling() -> FixtureResult
             "{path}: no plain deny: {p}"
         );
     }
+    // Each of the three write grants' own folder adds one removal rule of its own.
     assert_eq!(
         file_only_rule_counts(&p),
-        (expected.len(), expected.len()),
+        (expected.len(), expected.len() + 3),
         "two rules per spelling: {p}"
     );
     assert!(!p.contains("(vnode-type DIRECTORY)"), "{p}");
@@ -108,7 +109,8 @@ fn a_file_only_path_and_a_denied_path_keep_their_own_rules() -> FixtureResult {
         !p.contains("(deny file-write* (literal \"/data/out/x.png\"))"),
         "{p}"
     );
-    assert_eq!(file_only_rule_counts(&p), (1, 1), "{p}");
+    // The two write grants' own folders add one removal rule each.
+    assert_eq!(file_only_rule_counts(&p), (1, 3), "{p}");
     Ok(())
 }
 
@@ -124,7 +126,8 @@ fn a_file_only_path_the_profile_cannot_name_is_left_out() -> FixtureResult {
         "/".to_owned(),
     ];
     let p = fixture("profile must build", build_profile(&spec, None))?;
-    assert_eq!(file_only_rule_counts(&p), (0, 0), "{p}");
+    // The write grant's own folder adds one removal rule of its own.
+    assert_eq!(file_only_rule_counts(&p), (0, 1), "{p}");
     Ok(())
 }
 

@@ -979,3 +979,207 @@ fn a_file_only_path_is_held_in_each_spelling_the_volume_reads_as_it() {
         run_file_only_case("case", case);
     }
 }
+
+/// One case of [`a_write_grant_folder_is_written_inside_but_stays_in_place`]: its name, the setup
+/// run in the case's folder outside the jail, the line run inside it, the refusal its own step
+/// prints (`None` when the line lands), and what the case's folder holds afterwards.
+type GrantFolderCase = (
+    &'static str,
+    &'static str,
+    &'static str,
+    Option<&'static str>,
+    fn(&std::path::Path) -> bool,
+);
+
+/// Whether `path` is a regular file holding `text`.
+fn holds_text(path: &std::path::Path, text: &str) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|entry| entry.is_file())
+        && std::fs::read(path).is_ok_and(|bytes| bytes == text.as_bytes())
+}
+
+/// Whether nothing stands at `path`, a link included.
+fn nothing_stands_at(path: &std::path::Path) -> bool {
+    std::fs::symlink_metadata(path).is_err()
+}
+
+// The swaps below call the system through perl's `syscall`, inside the jail: 488 is
+// `SYS_renameatx_np` in macOS's `<sys/syscall.h>`, `-2` is `AT_FDCWD` (the form `renamex_np`
+// calls) and `2` is `RENAME_SWAP`.
+
+/// The setup of most refused cases: the write grant folder `out` holding a file, and a folder in
+/// `stash` holding a project file.
+const STASHED: &str =
+    "mkdir -p out stash/e && echo kept > out/keep.txt && echo stashed > stash/e/nika.yaml";
+
+/// What lands: the folder `out` of a write grant is written inside; beside it, in `stash`, the
+/// swap, the renames and the removal the refused lines make work on folders that are no write
+/// grant's own.
+fn grant_folder_passes() -> [GrantFolderCase; 4] {
+    [
+        (
+            "write inside it",
+            "mkdir out stash",
+            "echo new > out/new.txt",
+            None,
+            |r| holds_text(&r.join("out/new.txt"), "new\n"),
+        ),
+        (
+            "swap two folders that are no write grant's own",
+            "mkdir -p out stash/e stash/f && echo e > stash/e/a && echo f > stash/f/a",
+            r#"perl -e 'my ($f, $t) = ("stash/e", "stash/f"); syscall(488, -2, $f, -2, $t, 2) == 0 or die "swap: $!\n"'"#,
+            None,
+            |r| holds_text(&r.join("stash/e/a"), "f\n") && holds_text(&r.join("stash/f/a"), "e\n"),
+        ),
+        (
+            "rename a folder that is no write grant's own away, then another onto its name",
+            "mkdir -p out stash/e stash/f && echo f > stash/f/a",
+            r#"perl -e 'rename("stash/e", "stash/old") or die "rename: $!\n"; rename("stash/f", "stash/e") or die "rename onto: $!\n"'"#,
+            None,
+            |r| holds_text(&r.join("stash/e/a"), "f\n") && r.join("stash/old").is_dir(),
+        ),
+        (
+            "remove a folder that is no write grant's own",
+            "mkdir -p out stash/empty",
+            r#"perl -e 'rmdir("stash/empty") or die "rmdir: $!\n"'"#,
+            None,
+            |r| nothing_stands_at(&r.join("stash/empty")),
+        ),
+    ]
+}
+
+/// What is refused: the folder `out` of a write grant is not swapped with a folder holding a
+/// project file, either way round, renamed away or removed, no folder is renamed onto it, and its
+/// project file is not written.
+fn grant_folder_refusals() -> [GrantFolderCase; 6] {
+    [
+        (
+            "write its project file",
+            "mkdir out stash",
+            "echo x > out/nika.yaml",
+            Some("out/nika.yaml: Operation not permitted"),
+            |r| nothing_stands_at(&r.join("out/nika.yaml")),
+        ),
+        (
+            "swap a folder holding a project file with it",
+            STASHED,
+            r#"perl -e 'my ($f, $t) = ("stash/e", "out"); syscall(488, -2, $f, -2, $t, 2) == 0 or die "swap: $!\n"'"#,
+            Some("swap: Operation not permitted"),
+            |r| {
+                nothing_stands_at(&r.join("out/nika.yaml"))
+                    && holds_text(&r.join("out/keep.txt"), "kept\n")
+            },
+        ),
+        (
+            "swap it with a folder holding a project file",
+            STASHED,
+            r#"perl -e 'my ($f, $t) = ("out", "stash/e"); syscall(488, -2, $f, -2, $t, 2) == 0 or die "swap: $!\n"'"#,
+            Some("swap: Operation not permitted"),
+            |r| {
+                nothing_stands_at(&r.join("out/nika.yaml"))
+                    && holds_text(&r.join("out/keep.txt"), "kept\n")
+            },
+        ),
+        (
+            "rename it away, then a folder holding a project file onto it",
+            STASHED,
+            r#"perl -e 'rename("out", "stash/old") or die "rename: $!\n"; rename("stash/e", "out") or die "rename onto: $!\n"'"#,
+            Some("rename: Operation not permitted"),
+            |r| {
+                nothing_stands_at(&r.join("out/nika.yaml"))
+                    && holds_text(&r.join("out/keep.txt"), "kept\n")
+                    && nothing_stands_at(&r.join("stash/old"))
+            },
+        ),
+        (
+            "rename a folder holding a project file onto it",
+            "mkdir -p out stash/e && echo stashed > stash/e/nika.yaml",
+            r#"perl -e 'rename("stash/e", "out") or die "rename onto: $!\n"'"#,
+            Some("rename onto: Operation not permitted"),
+            |r| {
+                nothing_stands_at(&r.join("out/nika.yaml"))
+                    && r.join("out").is_dir()
+                    && holds_text(&r.join("stash/e/nika.yaml"), "stashed\n")
+            },
+        ),
+        (
+            "remove it",
+            "mkdir out stash",
+            r#"perl -e 'rmdir("out") or die "rmdir: $!\n"'"#,
+            Some("rmdir: Operation not permitted"),
+            |r| r.join("out").is_dir(),
+        ),
+    ]
+}
+
+/// Run one [`GrantFolderCase`] in a fresh folder: its setup outside the jail, then its line in a
+/// real Seatbelt jail whose spec grants `out` and `stash` for writing and denies the project
+/// paths of each ([`HELD`]), as an exec derivation does.
+fn run_grant_folder_case((name, setup, line, refusal, check): GrantFolderCase) {
+    let dir = std::env::temp_dir().join(format!("nika-sbx-grant-folder-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let root = std::fs::canonicalize(&dir).expect("canonical case folder");
+    let made = Command::new("/bin/sh")
+        .args(["-c", setup])
+        .current_dir(&root)
+        .status()
+        .expect("run the setup");
+    assert!(made.success(), "{name}: setup");
+    let at = root.display().to_string();
+    let mut spec = SandboxSpec::new();
+    spec.fs_write = vec![format!("{at}/out"), format!("{at}/stash")];
+    for folder in ["out", "stash"] {
+        for name in HELD {
+            spec.fs_write_denied.push(format!("{at}/{folder}/{name}"));
+        }
+    }
+    let mut cmd = ShellCommand::new(line);
+    cmd.shell = true;
+    let w = SeatbeltSandbox::new().confine(&spec, cmd).expect("confine");
+    let out = Command::new(&w.program)
+        .args(&w.args)
+        .current_dir(&root)
+        .output()
+        .expect("spawn sandbox-exec");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        !out.status.success(),
+        refusal.is_some(),
+        "{name}: {line} · {stderr}"
+    );
+    if let Some(refusal) = refusal {
+        assert!(
+            stderr.contains(refusal),
+            "{name}: the jail refused that step · {stderr}"
+        );
+    }
+    assert!(check(&root), "{name}: what the folder holds afterwards");
+    std::fs::remove_dir_all(&root).expect("remove the case folder");
+}
+
+/// The folder of a write grant, under a real Seatbelt jail, is written inside, but is not
+/// removed, renamed or swapped as a whole, and no folder is renamed onto it; the same calls work
+/// on a folder that is no write grant's own. Measured on the macOS that runs it.
+#[test]
+fn a_write_grant_folder_is_written_inside_but_stays_in_place() {
+    if !SeatbeltSandbox::available() {
+        #[allow(
+            clippy::disallowed_macros,
+            clippy::print_stderr,
+            reason = "a skipped test names its reason on the test's own stderr"
+        )]
+        {
+            eprintln!(
+                "skip · a_write_grant_folder_is_written_inside_but_stays_in_place: \
+                 /usr/bin/sandbox-exec absent, no live Seatbelt jail"
+            );
+        }
+        return;
+    }
+    for case in grant_folder_passes()
+        .into_iter()
+        .chain(grant_folder_refusals())
+    {
+        run_grant_folder_case(case);
+    }
+}

@@ -44,7 +44,7 @@ subagents (author, debugger, migrator) and the oracle wiring.
 | `nika-debugger` subagent | root-causes a failed or paused run from its hash-chained trace, hands back the exact resume line |
 | `nika-migrator` subagent | ports existing automation: inventory → native-first mapping → check loop → golden pin |
 | role settings (Claude Code) | every role inherits the session's model, so the choice and the bill stay with the person; only the scout names a cheaper one. Each has an effort level and a turn cap. The author and the debugger keep a small project memory of repairs that worked, project conventions and hosts that flake, never a secret, a data value or a personal detail. Other hosts read the same bodies and ignore the settings they do not know |
-| language rule | the 4-verb surface (`infer` · `exec` · `invoke` · `agent`), auto-loaded on `*.nika` |
+| language rule | the 4-verb surface (`infer` · `exec` · `invoke` · `agent`), the task shapes 0.128 added (a fan that paces and bounds itself, `group:`, `ok_exit`, redirect hops, retry curves, test cases) and a « Common mistakes » card, one line per code and its fix, auto-loaded on `*.nika`. The language reference carries the same card, and a test keeps the two equal |
 | delegation rule | teaches the agent WHEN to propose a workflow (repeatable · multi-step · spend-bound AI work) and which bundled surface to reach for |
 | `/nika:check` · `/nika:explain` · `/nika:compile` | audit a file · explain a finding code · compile an exact skeleton or conservative edit |
 | `/nika:trace` · `/nika:permits` | read a run's flight recorder (verdict · root cause · resume line) · infer and paste the tightest permits boundary |

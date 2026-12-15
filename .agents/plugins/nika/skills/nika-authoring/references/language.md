@@ -347,3 +347,19 @@ when tools are offered. With `nika:done` granted, expect budget exhaustion;
 `mock/echo` remains the ordinary tool-call rehearsal. Model overrides leave
 other task effects and per-task model pins unchanged: a fetch still reaches
 its host.
+
+## Common mistakes
+
+Each was met on 0.128.0 with `nika check` and, where it shows only at run,
+a run with no model. The language rule carries the same card, line for
+line (a test keeps the two equal). Code → fix:
+
+- `NIKA-SEC-006` (into a task's arguments) or `NIKA-SEC-007` (into `outputs:`) on reading a secret-bearing task's record (`tasks.send.output`, `.status`) → keep that record out of every value: test it in a `when:` only, or order the next task with `after: { send: success }`; never widen the secret's `egress:` to read a status.
+- `NIKA-SEC-014` on a task that binds a confirm gate's answer without testing it → every task that binds the answer tests it: `when: ${{ with.go == true }}`.
+- `NIKA-BUILTIN-FETCH-001` « documentation host … is not dialed » on `example.com`, `example.org` or `*.invalid` (RFC 2606/6761; check warns with a `documentation-host` hint) → a real host in any file that runs; keep those names for files that are never run.
+- `NIKA-SEC-004 · … reached by a redirect from …` at run, after a clean check → add the redirect's host to `permits.net.http`; check's `NIKA-DRIFT-001` hint calls that entry unused, keep it.
+- `NIKA-VAR-021` on a `tasks.` reference inside a task body (`args:`, `for_each.items:`) → bind it in `with:` and read `${{ with.alias }}`; `nika check --fix` hoists it.
+- `NIKA-AUTH-006` → the file has no `permits:` block: add one (`nika check --infer-permits` prints it). `NIKA-SEC-004 · tools|fs|net|exec` → the block exists and misses that grant: add the one thing the finding names.
+- `NIKA-PARSE-*` → the check stopped at the parse and shows nothing else yet: fix it and check again, the other findings appear only once the file parses.
+- `NIKA-PARSE-005` on `net.http:` or `fs.read:` under `permits:` → the keys nest: `net: { http: ["host"] }`, `fs: { read: ["./path"] }`.
+- `NIKA-SEC-001` « … was denied » at run, after a clean check, on an `exec:` whose program opens a file → grant that file in `permits.fs.read` (measured on macOS).

@@ -286,7 +286,8 @@ fn the_machine_inventory_comes_from_probe_rows_and_the_catalogue() {
     assert!(served(&ModelInventory::from_probes(&[local]), "ollama").is_empty());
     let offered = ModelInventory::from_probes(&[listed]);
     assert_eq!(served(&offered, "ollama"), ["ollama/qwen3:8b"]);
-    // The rehearsal backend is compiled in: its catalogue models stay classed `mock`.
+    // The rehearsal backend is compiled in: its catalogue models stay classed `mock`, less
+    // `mock/decision`, which answers only a classification (spec 02 §Decision models).
     assert_eq!(served(&offered, "mock"), ["mock/mock-default", "mock/echo"]);
 }
 

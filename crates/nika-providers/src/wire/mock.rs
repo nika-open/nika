@@ -112,6 +112,7 @@ pub(crate) fn infer<H>(rp: &ResolvedProvider<H>, request: &InferRequest) -> Infe
             mock_schema::example(schema).to_string()
         }
         ResponseFormat::JsonSchema(schema) => mock_schema::synthesize(schema).to_string(),
+        ResponseFormat::Choice(choice) => decision_answer(choice).to_string(),
         _ => format!("mock({model}) · {echo}", model = rp.wire_model()),
     };
     let usage = usage_for(&echo, &text);
@@ -126,6 +127,19 @@ pub(crate) fn infer<H>(rp: &ResolvedProvider<H>, request: &InferRequest) -> Infe
     resp.gen_ai.response_id = resp.request_id.clone();
     resp.gen_ai.response_model = Some(rp.wire_model().to_owned());
     resp
+}
+
+/// `mock/decision`'s answer to a bounded choice (stdlib/providers §mock): the first of the
+/// task's own keys in code-point order, its probability `1` and every other offered key's `0`,
+/// and a confidence of `1`. Deterministic, offline, never a sampled number.
+fn decision_answer(choice: &nika_kernel::ai::provider::ChoiceFormat) -> serde_json::Value {
+    let offered = choice.offered();
+    let chosen = offered.first().cloned().unwrap_or_default();
+    let probabilities: serde_json::Map<String, serde_json::Value> = offered
+        .iter()
+        .map(|key| (key.clone(), serde_json::json!(u8::from(*key == chosen))))
+        .collect();
+    serde_json::json!({ "choice": chosen, "probabilities": probabilities, "confidence": 1 })
 }
 
 /// The mock's dispatch door (R4 B16): the mock is no qualified route for an explicit reasoning
@@ -693,6 +707,36 @@ mod tests {
                 "done:ToolUse".to_owned()
             ],
             "{kinds:?}"
+        );
+    }
+
+    /// stdlib/providers §mock: the decision answer names the first own key in code-point order,
+    /// `1` for it and `0` for every other offered key, `none` included, and a confidence of `1`.
+    #[test]
+    fn a_choice_is_answered_with_the_first_own_key_and_reported_numbers() {
+        let options = [
+            ("receipt", "confirms a payment"),
+            ("invoice", "asks for payment"),
+        ]
+        .into_iter()
+        .map(|(k, c)| (k.to_owned(), c.to_owned()))
+        .collect();
+        let mut request = req("Which kind?");
+        request.response_format = nika_kernel::ai::provider::ResponseFormat::Choice(
+            nika_kernel::ai::provider::ChoiceFormat::new(options, true),
+        );
+        let response = infer(&resolved(), &request);
+        let ContentBlock::Text { text } = &response.content[0] else {
+            panic!("a text answer");
+        };
+        let answer: serde_json::Value = serde_json::from_str(text).expect("pure JSON");
+        assert_eq!(
+            answer,
+            serde_json::json!({
+                "choice": "invoice",
+                "probabilities": { "invoice": 1, "receipt": 0, "none": 0 },
+                "confidence": 1
+            })
         );
     }
 

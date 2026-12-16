@@ -716,3 +716,78 @@ async fn dot_variant_under_cap_refuses_before_the_prologue() {
     assert!(msg.contains("claude-opus-4.1"), "names the seat");
     assert!(msg.contains("nika catalog"), "names the catalog");
 }
+
+// ── #2368 · a decision model the run seats is judged at launch ─────────────────────────────────
+//
+// Spec 02 §Decision models: the check judges the model it can read (a literal, its own or the one
+// a task inherits); a model that renders is judged before any provider call. A const seats
+// `typesafe/jev-1.14.0` here, so the check stays clean and the launch refuses, before the
+// prologue, a decision model asked where it cannot answer.
+
+fn decision_const_wf(tasks: &str) -> RawWorkflow {
+    parse(&format!(
+        "nika: decision-const\nconst:\n  m: typesafe/jev-1.14.0\ntasks:\n{tasks}"
+    ))
+}
+
+#[tokio::test]
+async fn a_rendered_decision_model_is_refused_at_launch_where_it_cannot_answer() {
+    for (tasks, task, refusal) in [
+        (
+            "  t:\n    infer: { prompt: \"x\", model: \"${{ const.m }}\" }\n",
+            "t",
+            "infer.model `typesafe/jev-1.14.0` is a decision model",
+        ),
+        (
+            "  l:\n    agent: { prompt: \"x\", model: \"${{ const.m }}\" }\n",
+            "l",
+            "agent.model `typesafe/jev-1.14.0` is a decision model",
+        ),
+    ] {
+        let wf = decision_const_wf(tasks);
+        let report = nika_check::check(&wf);
+        assert!(
+            report.classify_findings.is_empty(),
+            "the check leaves a model that renders to the run: {:?}",
+            report.classify_findings
+        );
+        let err = gates(
+            &wf,
+            &report,
+            &BTreeMap::new(),
+            None,
+            None,
+            (None, &[], None),
+        )
+        .expect_err("a decision model asked where it cannot answer");
+        let RuntimeError::ReportMismatch { detail } = &err else {
+            panic!("the MODELS rung returns a report mismatch: {err}");
+        };
+        assert!(
+            detail.contains(&format!("`{task}` · NIKA-INFER-008: {refusal}")),
+            "{detail}"
+        );
+        // The zero-effect boundary: the whole run refuses before any event.
+        let err = run_refused(&runtime_with(MockShell::new()), &wf).await;
+        assert_eq!(err.spec_code(), "NIKA-1707");
+    }
+}
+
+#[test]
+fn a_rendered_decision_model_a_classification_asks_is_admitted() {
+    let wf = decision_const_wf(
+        "  t:\n    infer:\n      prompt: \"x\"\n      model: \"${{ const.m }}\"\n      classify:\n        \
+         options:\n          invoice: \"asks for payment\"\n",
+    );
+    let report = nika_check::check(&wf);
+    assert!(report.is_clean(), "{:?}", report.classify_findings);
+    let admitted = gates(
+        &wf,
+        &report,
+        &BTreeMap::new(),
+        None,
+        None,
+        (None, &[], None),
+    );
+    assert!(admitted.is_ok(), "{admitted:?}");
+}

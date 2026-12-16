@@ -94,6 +94,12 @@ pub(crate) fn of(report: &CheckReport) -> Vec<SpecCode> {
         }
         _ => SpecCode::new("PARSE", 28, SpecCategory::ValidationError),
     }));
+    codes.extend(
+        report
+            .classify_findings
+            .iter()
+            .map(crate::ClassifyFinding::spec_code),
+    );
     // F-P15 · the write-write law (NEP-0014 law 1) — the security
     // class: an effect overlap the boundary never sanctioned.
     codes.extend(

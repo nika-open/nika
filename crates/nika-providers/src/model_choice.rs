@@ -253,10 +253,22 @@ pub fn admitted_output_price(provider: &str, model: &str, endpoint: &str) -> Opt
     Some(nano / 1000.0)
 }
 
-/// The model names a route offers for `provider`: its observed listing; else the catalogue's
+/// The model names a route offers for `provider` to run a task or author one: [`listed_models`],
+/// less the decision models, which answer only an `infer:` with `classify:` (spec 02 §Decision
+/// models) and so are never a model a task runs on.
+fn route_models(probe: Option<&ProviderProbe>, provider: &str) -> Vec<String> {
+    let mut models = listed_models(probe, provider);
+    models.retain(|name| {
+        let model = format!("{provider}/{name}");
+        nika_catalog::model_interface(&model).is_generative()
+    });
+    models
+}
+
+/// The model names a route lists for `provider`: its observed listing; else the catalogue's
 /// (row ids, then priced ids; a model whose price row is deprecated is retired upstream and never
 /// offered) on a vendor endpoint, a seat or the mock; else none.
-fn route_models(probe: Option<&ProviderProbe>, provider: &str) -> Vec<String> {
+fn listed_models(probe: Option<&ProviderProbe>, provider: &str) -> Vec<String> {
     let listing = probe.and_then(|p| p.readiness.model_listing.as_ref());
     if let Some(listing) = listing.filter(|l| l.protocol_compatible == Some(true)) {
         return listing.models.clone();

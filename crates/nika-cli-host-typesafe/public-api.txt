@@ -8,7 +8,7 @@ pub nika_cli_host_typesafe::batch::BatchExchange::error: core::option::Option<ni
 pub nika_cli_host_typesafe::batch::BatchExchange::model: core::option::Option<alloc::string::String>
 pub nika_cli_host_typesafe::batch::BatchExchange::outcomes: alloc::vec::Vec<&'static str>
 pub nika_cli_host_typesafe::batch::BatchExchange::unasked: alloc::vec::Vec<alloc::string::String>
-pub nika_cli_host_typesafe::batch::BatchExchange::usage: nika_compile_seats::decide::system_one::Usage
+pub nika_cli_host_typesafe::batch::BatchExchange::usage: nika_providers::system_one::Usage
 impl core::clone::Clone for nika_cli_host_typesafe::batch::BatchExchange
 pub fn nika_cli_host_typesafe::batch::BatchExchange::clone(&self) -> nika_cli_host_typesafe::batch::BatchExchange
 impl core::cmp::PartialEq for nika_cli_host_typesafe::batch::BatchExchange
@@ -248,7 +248,7 @@ pub type nika_cli_host_typesafe::Exchange::Output = T
 #[non_exhaustive] pub struct nika_cli_host_typesafe::ExchangeError
 pub nika_cli_host_typesafe::ExchangeError::delivery: nika_cli_host_typesafe::Delivery
 pub nika_cli_host_typesafe::ExchangeError::error: nika_compile_seats::decide::DecisionError
-pub nika_cli_host_typesafe::ExchangeError::usage: nika_compile_seats::decide::system_one::Usage
+pub nika_cli_host_typesafe::ExchangeError::usage: nika_providers::system_one::Usage
 impl core::clone::Clone for nika_cli_host_typesafe::ExchangeError
 pub fn nika_cli_host_typesafe::ExchangeError::clone(&self) -> nika_cli_host_typesafe::ExchangeError
 impl core::cmp::Eq for nika_cli_host_typesafe::ExchangeError

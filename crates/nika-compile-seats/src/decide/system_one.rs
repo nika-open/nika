@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nika_compile::surface::sha256;
+use nika_providers::system_one::unit;
 use serde_json::{Map, Value, json};
 
 use super::batch::unsent;
@@ -36,134 +37,10 @@ const BESIDE: &str = "This question reads the request state together with `own_s
 const WHOLE: &str =
     "This question reads `own_state` as its whole state, in place of the request state.";
 
-/// The `detail.error_type` of a request the service refuses as more tokens than the model's
-/// context holds (HTTP 400 on `jev-1.13.0`, no numbers: the documented capacities are 64k tokens
-/// per request and 32k for the state with the longest question, and the code names neither).
-const MAX_TOKENS: &str = "max_tokens_exceeded";
-
-/// The `detail.error_type` of a request the service refuses as invalid (HTTP 400 on
-/// `jev-1.13.0`, where the API reference documents 422 for a body that fails validation).
-const INVALID: &str = "api_usage_error";
-
-/// Why one non-success System One response answered no question, as far as its body names a
-/// closed reason: never its words, which may reflect the request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Refusal {
-    /// More tokens than the model's context holds (`max_tokens_exceeded`): the only refusal that
-    /// the same questions asked in smaller requests may avoid. It does not say which documented
-    /// capacity was exceeded, so it never says a smaller request will fit.
-    Capacity {
-        /// The response status.
-        status: u16,
-    },
-    /// An invalid request (`api_usage_error`): asking it again, whole or in parts, cannot cure it.
-    Invalid {
-        /// The response status.
-        status: u16,
-    },
-    /// Any other non-success response, whatever its body: its status alone.
-    Status(u16),
-}
-
-impl Refusal {
-    /// The status of the response.
-    #[must_use]
-    pub const fn status(&self) -> u16 {
-        match self {
-            Self::Capacity { status } | Self::Invalid { status } | Self::Status(status) => *status,
-        }
-    }
-
-    /// The journal's word: `capacity` · `invalid` · `status`.
-    #[must_use]
-    pub const fn word(&self) -> &'static str {
-        match self {
-            Self::Capacity { .. } => "capacity",
-            Self::Invalid { .. } => "invalid",
-            Self::Status(_) => "status",
-        }
-    }
-}
-
-impl std::fmt::Display for Refusal {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let status = self.status();
-        match self {
-            Self::Capacity { .. } => write!(
-                f,
-                "typesafe http status {status}: {MAX_TOKENS}, the request reads more tokens than the model's context holds"
-            ),
-            Self::Invalid { .. } => write!(
-                f,
-                "typesafe http status {status}: {INVALID}, the service refused the request as invalid"
-            ),
-            Self::Status(_) => write!(f, "typesafe http status {status}"),
-        }
-    }
-}
-
-/// The refusal one response (`status`, `body`) makes, by the closed reason a 4xx body names in
-/// `detail.error_type`; `None` for a success.
-#[must_use]
-pub fn refusal(status: u16, body: &[u8]) -> Option<Refusal> {
-    let parsed = serde_json::from_slice::<Value>(body).ok();
-    refused(status, parsed.as_ref())
-}
-
-fn refused(status: u16, parsed: Option<&Value>) -> Option<Refusal> {
-    if (200..300).contains(&status) {
-        return None;
-    }
-    let named = parsed.and_then(|body| body["detail"]["error_type"].as_str());
-    Some(match named {
-        Some(MAX_TOKENS) if (400..500).contains(&status) => Refusal::Capacity { status },
-        Some(INVALID) if (400..500).contains(&status) => Refusal::Invalid { status },
-        _ => Refusal::Status(status),
-    })
-}
-
-/// What one request's response reported it used, counted once per physical request, never per
-/// question: `None` when it did not say.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Usage {
-    /// Reported input tokens.
-    pub input_tokens: Option<u64>,
-    /// Reported output tokens.
-    pub output_tokens: Option<u64>,
-    /// The service's reported billing units — never relabelled as input tokens.
-    pub billing_units: Option<u64>,
-}
-
-impl Usage {
-    /// The usage a parsed System One response reports.
-    #[must_use]
-    pub fn of(parsed: &Value) -> Self {
-        let count = |name: &str| parsed["usage"].get(name).and_then(Value::as_u64);
-        Self {
-            input_tokens: count("input_tokens"),
-            output_tokens: count("output_tokens"),
-            billing_units: count("billing_units"),
-        }
-    }
-
-    /// Whether the response reported any of it.
-    #[must_use]
-    pub fn reported(&self) -> bool {
-        self.input_tokens.is_some() || self.output_tokens.is_some() || self.billing_units.is_some()
-    }
-
-    /// Its journal projection.
-    #[must_use]
-    pub fn record(&self) -> Value {
-        json!({
-            "input_tokens": self.input_tokens,
-            "output_tokens": self.output_tokens,
-            "billing_units": self.billing_units,
-        })
-    }
-}
+// The refusal by closed reason, the usage a response reports and the reading of one answer are
+// the provider layer's (`nika_providers::system_one`), shared with the runtime's `typesafe`
+// provider; re-exported here so every path of the seat stays.
+pub use nika_providers::system_one::{Refusal, Usage, refusal};
 
 /// The body of ONE request for `questions` (their ids distinct): the state they read alike,
 /// once; each question with its whole instructions and options, and what it reads beyond the
@@ -405,27 +282,14 @@ pub fn read_state(body: &Value, id: &str) -> Option<Value> {
 /// # Errors
 /// The response names no model or no answer to `id`, or the answer is not a choice.
 pub fn answer(parsed: &Value, id: &str) -> Result<(ChoiceAnswer, Option<u64>), String> {
-    let model = (parsed.get("model").and_then(Value::as_str)).ok_or("response lacks model")?;
-    let answer =
-        (parsed.get("answers").and_then(|a| a.get(id))).ok_or("response lacks the answer")?;
-    if answer.get("type").and_then(Value::as_str) != Some("choice") {
-        return Err("answer is not a choice".to_owned());
-    }
-    let choice = (answer.get("choice").and_then(Value::as_str)).ok_or("answer lacks choice")?;
-    let mut result = ChoiceAnswer::new(choice, model);
-    if let Some(map) = answer.get("probabilities").and_then(Value::as_object) {
-        for (key, value) in map {
-            if let Some(p) = unit(Some(value)) {
-                result.probabilities.insert(key.clone(), p);
-            }
-        }
-    }
-    result.confidence = unit(answer.get("confidence"));
+    let reply = nika_providers::system_one::choice_reply(parsed, id)?;
+    let mut result = ChoiceAnswer::new(reply.choice, reply.model);
+    result.probabilities = reply.probabilities;
+    result.confidence = reply.confidence;
     // Billing units are the service's own accounting, not tokens: never relabelled as input.
-    let usage = Usage::of(parsed);
-    result.input_tokens = usage.input_tokens;
-    result.output_tokens = usage.output_tokens;
-    Ok((result, usage.billing_units))
+    result.input_tokens = reply.usage.input_tokens;
+    result.output_tokens = reply.usage.output_tokens;
+    Ok((result, reply.usage.billing_units))
 }
 
 /// What one System One response says about the questions it was asked.
@@ -453,7 +317,7 @@ pub fn read(
     let parsed = serde_json::from_slice::<Value>(body);
     let usage = parsed.as_ref().map_or_else(|_| Usage::default(), Usage::of);
     let written = serde_json::from_slice::<Listed>(body).map(|listed| listed.answers);
-    let read = match (&parsed, refused(status, parsed.as_ref().ok())) {
+    let read = match (&parsed, Refusal::of(status, parsed.as_ref().ok())) {
         (_, Some(refusal)) => Err(refusal.to_string()),
         (Err(error), None) => Err(format!("response is not JSON: {error}")),
         (Ok(parsed), None) => {
@@ -546,13 +410,6 @@ fn answer_to(
         "chosen"
     };
     (outcome, Ok(answer))
-}
-
-/// A reported probability or concentration, kept only within `0..=1`.
-fn unit(value: Option<&Value>) -> Option<f64> {
-    value
-        .and_then(Value::as_f64)
-        .filter(|p| (0.0..=1.0).contains(p))
 }
 
 /// A response's top-level shape as written: its `answers` keys, repeats kept.
@@ -974,11 +831,11 @@ impl Partition {
             counts.peek()?;
             counts.sum()
         };
-        Usage {
-            input_tokens: total(|u| u.input_tokens),
-            output_tokens: total(|u| u.output_tokens),
-            billing_units: total(|u| u.billing_units),
-        }
+        Usage::new(
+            total(|u| u.input_tokens),
+            total(|u| u.output_tokens),
+            total(|u| u.billing_units),
+        )
     }
 
     /// The model the first response that named one named.

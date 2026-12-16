@@ -76,6 +76,67 @@ impl Thinking {
     }
 }
 
+/// `infer.classify:` — a bounded classification (spec `02-verbs.md` §Classification): the
+/// model picks one of the offered options, and the answer says how sure it is.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct Classify {
+    /// `options:` — the task's own options, literal or rendered at run.
+    pub options: ClassifyOptions,
+    /// `none:` — whether the option `none` is offered after the task's own · default `true`.
+    pub none: bool,
+    /// `min_confidence:` — the least confidence the task accepts, `0 < x <= 1`.
+    pub min_confidence: Option<Spanned<f64>>,
+}
+
+impl Classify {
+    /// A classification over `options`, `none` offered and no floor.
+    #[must_use]
+    pub fn new(options: ClassifyOptions) -> Self {
+        Self {
+            options,
+            none: true,
+            min_confidence: None,
+        }
+    }
+
+    /// The criteria texts and the options expression: every field of the classification a
+    /// `${{ }}` may sit in, each a provider-egress text like the prompt.
+    #[must_use]
+    pub fn texts(&self) -> Vec<&Spanned<String>> {
+        match &self.options {
+            ClassifyOptions::Literal(entries) => {
+                entries.iter().map(|(_, criterion)| criterion).collect()
+            }
+            ClassifyOptions::Expression(expression) => vec![expression],
+        }
+    }
+
+    /// The offered keys when the options are literal (the task's own in code-point order, then
+    /// `none` when offered) · `None` when they render at run.
+    #[must_use]
+    pub fn offered_keys(&self) -> Option<Vec<String>> {
+        match &self.options {
+            ClassifyOptions::Literal(entries) => Some(nika_types::classify::offered_keys(
+                entries.iter().map(|(key, _)| key.value.as_str()),
+                self.none,
+            )),
+            ClassifyOptions::Expression(_) => None,
+        }
+    }
+}
+
+/// The `options:` of a classification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ClassifyOptions {
+    /// A literal mapping, in source order: each option key with its criterion (a criterion may
+    /// interpolate `${{ }}`, judged again at run once rendered).
+    Literal(Vec<(Spanned<String>, Spanned<String>)>),
+    /// One whole `${{ }}` expression that renders to such a mapping at run.
+    Expression(Spanned<String>),
+}
+
 /// One `infer.vision:` input — `{ source: file|url, path|url }`
 /// (spec `02-verbs.md` §infer fields table).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,6 +199,8 @@ pub struct RawInferAction {
     pub thinking: Option<Spanned<Thinking>>,
     /// `vision:` — image inputs.
     pub vision: Vec<Spanned<VisionInput>>,
+    /// `classify:` — a bounded classification · exclusive with `schema:`.
+    pub classify: Option<Spanned<Classify>>,
     /// `prompt: { file }` — `prompt` holds the file's text once composed.
     pub prompt_file: Option<ProjectFileRef>,
     /// `system: { file }` — `system` holds the file's text once composed.
@@ -159,6 +222,7 @@ impl RawInferAction {
             schema: None,
             thinking: None,
             vision: Vec::new(),
+            classify: None,
             prompt_file: None,
             system_file: None,
             schema_file: None,

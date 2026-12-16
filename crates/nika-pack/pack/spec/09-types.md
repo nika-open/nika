@@ -319,7 +319,9 @@ meaning, per verb ·
 - **One contract per task** · `returns:` and a verb-level `schema:` on
   the same task is `NIKA-TYPE-003` (two spellings of one contract — the
   one-obvious-way law). `schema:` alone stays legal: it is the
-  out-of-core hatch, with the weaker static walk.
+  out-of-core hatch, with the weaker static walk. `returns:` beside an
+  `infer:` `classify:` is `NIKA-TYPE-003` too: the classification declares
+  the output's shape ([02 §Classification](./02-verbs.md#classification--classify-normative)).
 - **Gradual and honest** · no `returns:` = the output is `Unknown`.
   Nothing is invented: completion offers nothing beneath it, the walk
   stops, and every read is a run-time concern (exactly today's
@@ -412,7 +414,7 @@ value MUST conform to its declared type — checked, never warnings
 | Code | Failure | Category | `transient` |
 |---|---|---|---|
 | `NIKA-TYPE-001` | unknown type name in any type position (`returns:` · an `inputs:`/`outputs:` `type:` · a field) — with named types retired the name environment is empty, so the refusal teaches the inline form | `validation_error` | false |
-| `NIKA-TYPE-003` | `returns:` and `schema:` on the same task — one contract, one spelling | `validation_error` | false |
+| `NIKA-TYPE-003` | `returns:` and `schema:` on the same task, or `returns:` beside an `infer:` `classify:` — one contract, one spelling | `validation_error` | false |
 | `NIKA-TYPE-004` | `returns:` type unreachable from the declared `decode:` (an object over `decode: text` · …) | `validation_error` | false |
 | `NIKA-TYPE-005` | a secret-carrying type in a lowered position (reserved with `secret<T>` · W4) | `security_error` | false |
 | `NIKA-TYPE-101` | run-time contract violation — the decoded value does not fit `returns:` (`exec:`/`invoke:` lane; `infer:`/`agent:` violations stay `NIKA-INFER-002`-class, one voice with the structured-output lane) | `validation_error` | false |

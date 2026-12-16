@@ -547,9 +547,10 @@ fn unsettled<'w>(wf: &'w RawWorkflow, settled: &BTreeSet<String>) -> Cow<'w, Raw
 /// The MODELS rung `nika check` applies to a literal seat, over every seat
 /// this run uses before any effect, literal or rendered: the ONE resolver's
 /// refusal (through a declared default, as the check's rung reads it), then
-/// the thinking and capacity laws. A report judged over a template never saw
-/// the value a binding gave it, so the run re-derives the rung here and
-/// refuses NIKA-1707 with the rung's own words.
+/// the thinking, capacity and classification laws (a decision model asked
+/// where it cannot answer · `NIKA-INFER-008`). A report judged over a
+/// template never saw the value a binding gave it, so the run re-derives the
+/// rung here and refuses NIKA-1707 with the rung's own words.
 fn models_refusal(
     wf: &RawWorkflow,
     report: &CheckReport,
@@ -582,6 +583,16 @@ fn models_refusal(
         .collect();
     why.extend(nika_check::thinking_findings(wf).into_iter().map(|f| f.why));
     why.extend(nika_check::capacity_findings(wf).into_iter().map(|f| f.why));
+    // Spec 02 §Decision models: a decision model the run seats (a `model:` that renders, the
+    // operator's `--model`) is judged before any provider call, by the check's own
+    // classification laws over the literal the run will ask. The file's own literal findings
+    // already left its report dirty, refused by the trust gate.
+    why.extend(
+        report
+            .classify_findings
+            .iter()
+            .map(|f| format!("`{}` · {}: {}", f.task, f.code, f.detail)),
+    );
     let why = (!why.is_empty()).then(|| why.join(" · "))?;
     let detail = format!("the MODELS rung refuses a seat this run uses: {why}");
     Some(RuntimeError::ReportMismatch { detail })

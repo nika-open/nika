@@ -114,7 +114,7 @@ impl<'a> WorkflowIndex<'a> {
                 .collect(),
             bindings,
             schemas,
-            imaged: super::types_contract::images_outputs(wf, &lowered),
+            imaged: super::types_contract::verb_outputs(wf, &lowered),
             lowered,
         }
     }
@@ -399,6 +399,9 @@ pub(crate) fn action_surfaces(
             strings.push(&infer.prompt);
             strings.extend(infer.system.as_ref());
             strings.extend(infer.model.as_ref());
+            // A classification's criteria (and a templated options expression) render like the
+            // prompt (spec 02 §Classification).
+            strings.extend(infer.classify.iter().flat_map(|c| c.value.texts()));
             for vision in &infer.vision {
                 match &vision.value {
                     nika_schema::raw::VisionInput::File { path } => strings.push(path),

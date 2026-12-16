@@ -368,6 +368,9 @@ pub fn nika_compile_seats::compose::rank(candidates: &[nika_compile_seats::compo
 pub fn nika_compile_seats::compose::signature(plan: &nika_compile_reader::plan::Plan) -> alloc::vec::Vec<alloc::string::String>
 pub mod nika_compile_seats::decide
 pub mod nika_compile_seats::decide::system_one
+pub use nika_compile_seats::decide::system_one::Refusal
+pub use nika_compile_seats::decide::system_one::Usage
+pub use nika_compile_seats::decide::system_one::refusal
 #[non_exhaustive] pub enum nika_compile_seats::decide::system_one::Order
 pub nika_compile_seats::decide::system_one::Order::Alphabetical
 pub nika_compile_seats::decide::system_one::Order::Question
@@ -418,63 +421,6 @@ impl<T> outref::AsOut<T> for nika_compile_seats::decide::system_one::Order where
 pub fn nika_compile_seats::decide::system_one::Order::as_out(&mut self) -> outref::Out<'_, T>
 impl<T> typenum::type_operators::Same for nika_compile_seats::decide::system_one::Order
 pub type nika_compile_seats::decide::system_one::Order::Output = T
-#[non_exhaustive] pub enum nika_compile_seats::decide::system_one::Refusal
-pub nika_compile_seats::decide::system_one::Refusal::Capacity
-pub nika_compile_seats::decide::system_one::Refusal::Capacity::status: u16
-pub nika_compile_seats::decide::system_one::Refusal::Invalid
-pub nika_compile_seats::decide::system_one::Refusal::Invalid::status: u16
-pub nika_compile_seats::decide::system_one::Refusal::Status(u16)
-impl nika_compile_seats::decide::system_one::Refusal
-pub const fn nika_compile_seats::decide::system_one::Refusal::status(&self) -> u16
-pub const fn nika_compile_seats::decide::system_one::Refusal::word(&self) -> &'static str
-impl core::clone::Clone for nika_compile_seats::decide::system_one::Refusal
-pub fn nika_compile_seats::decide::system_one::Refusal::clone(&self) -> nika_compile_seats::decide::system_one::Refusal
-impl core::cmp::Eq for nika_compile_seats::decide::system_one::Refusal
-impl core::cmp::PartialEq for nika_compile_seats::decide::system_one::Refusal
-pub fn nika_compile_seats::decide::system_one::Refusal::eq(&self, other: &nika_compile_seats::decide::system_one::Refusal) -> bool
-impl core::fmt::Debug for nika_compile_seats::decide::system_one::Refusal
-pub fn nika_compile_seats::decide::system_one::Refusal::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::fmt::Display for nika_compile_seats::decide::system_one::Refusal
-pub fn nika_compile_seats::decide::system_one::Refusal::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for nika_compile_seats::decide::system_one::Refusal
-impl core::marker::StructuralPartialEq for nika_compile_seats::decide::system_one::Refusal
-impl<D> owo_colors::OwoColorize for nika_compile_seats::decide::system_one::Refusal
-impl<Q, K> equivalent::Equivalent<K> for nika_compile_seats::decide::system_one::Refusal where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_compile_seats::decide::system_one::Refusal::equivalent(&self, key: &K) -> bool
-impl<Q, K> hashbrown::Equivalent<K> for nika_compile_seats::decide::system_one::Refusal where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_compile_seats::decide::system_one::Refusal::equivalent(&self, key: &K) -> bool
-impl<T, U> core::convert::Into<U> for nika_compile_seats::decide::system_one::Refusal where U: core::convert::From<T>
-pub fn nika_compile_seats::decide::system_one::Refusal::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_compile_seats::decide::system_one::Refusal where U: core::convert::Into<T>
-pub type nika_compile_seats::decide::system_one::Refusal::Error = core::convert::Infallible
-pub fn nika_compile_seats::decide::system_one::Refusal::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_compile_seats::decide::system_one::Refusal where U: core::convert::TryFrom<T>
-pub type nika_compile_seats::decide::system_one::Refusal::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_compile_seats::decide::system_one::Refusal::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_compile_seats::decide::system_one::Refusal where T: core::clone::Clone
-pub type nika_compile_seats::decide::system_one::Refusal::Owned = T
-pub fn nika_compile_seats::decide::system_one::Refusal::clone_into(&self, target: &mut T)
-pub fn nika_compile_seats::decide::system_one::Refusal::to_owned(&self) -> T
-impl<T> alloc::string::ToString for nika_compile_seats::decide::system_one::Refusal where T: core::fmt::Display + ?core::marker::Sized
-pub fn nika_compile_seats::decide::system_one::Refusal::to_string(&self) -> alloc::string::String
-impl<T> core::any::Any for nika_compile_seats::decide::system_one::Refusal where T: 'static + ?core::marker::Sized
-pub fn nika_compile_seats::decide::system_one::Refusal::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_compile_seats::decide::system_one::Refusal where T: ?core::marker::Sized
-pub fn nika_compile_seats::decide::system_one::Refusal::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_compile_seats::decide::system_one::Refusal where T: ?core::marker::Sized
-pub fn nika_compile_seats::decide::system_one::Refusal::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_compile_seats::decide::system_one::Refusal where T: core::clone::Clone
-pub unsafe fn nika_compile_seats::decide::system_one::Refusal::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_compile_seats::decide::system_one::Refusal
-pub fn nika_compile_seats::decide::system_one::Refusal::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_compile_seats::decide::system_one::Refusal where T: core::clone::Clone
-pub fn nika_compile_seats::decide::system_one::Refusal::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_compile_seats::decide::system_one::Refusal where T: 'static
-pub fn nika_compile_seats::decide::system_one::Refusal::as_any(&self) -> &(dyn core::any::Any + 'static)
-impl<T> outref::AsOut<T> for nika_compile_seats::decide::system_one::Refusal where T: core::marker::Copy
-pub fn nika_compile_seats::decide::system_one::Refusal::as_out(&mut self) -> outref::Out<'_, T>
-impl<T> typenum::type_operators::Same for nika_compile_seats::decide::system_one::Refusal
-pub type nika_compile_seats::decide::system_one::Refusal::Output = T
 #[non_exhaustive] pub struct nika_compile_seats::decide::system_one::Attempt
 pub nika_compile_seats::decide::system_one::Attempt::bytes: usize
 pub nika_compile_seats::decide::system_one::Attempt::elapsed_ms: core::option::Option<u64>
@@ -483,14 +429,14 @@ pub nika_compile_seats::decide::system_one::Attempt::halved: bool
 pub nika_compile_seats::decide::system_one::Attempt::halves: core::option::Option<usize>
 pub nika_compile_seats::decide::system_one::Attempt::items: alloc::vec::Vec<usize>
 pub nika_compile_seats::decide::system_one::Attempt::model: core::option::Option<alloc::string::String>
-pub nika_compile_seats::decide::system_one::Attempt::refusal: core::option::Option<nika_compile_seats::decide::system_one::Refusal>
+pub nika_compile_seats::decide::system_one::Attempt::refusal: core::option::Option<nika_providers::system_one::Refusal>
 pub nika_compile_seats::decide::system_one::Attempt::sent: bool
 pub nika_compile_seats::decide::system_one::Attempt::sha256: alloc::string::String
 pub nika_compile_seats::decide::system_one::Attempt::split_below: core::option::Option<usize>
 pub nika_compile_seats::decide::system_one::Attempt::split_bytes: core::option::Option<usize>
 pub nika_compile_seats::decide::system_one::Attempt::status: core::option::Option<u16>
 pub nika_compile_seats::decide::system_one::Attempt::unasked: alloc::vec::Vec<alloc::string::String>
-pub nika_compile_seats::decide::system_one::Attempt::usage: nika_compile_seats::decide::system_one::Usage
+pub nika_compile_seats::decide::system_one::Attempt::usage: nika_providers::system_one::Usage
 impl core::clone::Clone for nika_compile_seats::decide::system_one::Attempt
 pub fn nika_compile_seats::decide::system_one::Attempt::clone(&self) -> nika_compile_seats::decide::system_one::Attempt
 impl core::cmp::PartialEq for nika_compile_seats::decide::system_one::Attempt
@@ -575,7 +521,7 @@ pub fn nika_compile_seats::decide::system_one::Partition::seeded(self, below: co
 pub fn nika_compile_seats::decide::system_one::Partition::timed(&mut self, at: usize, elapsed: core::time::Duration)
 pub fn nika_compile_seats::decide::system_one::Partition::unasked(&self) -> alloc::vec::Vec<alloc::string::String>
 pub fn nika_compile_seats::decide::system_one::Partition::unsent(&self, batch: &nika_compile_seats::decide::ChoiceBatch, word: &str) -> core::option::Option<serde_json::value::Value>
-pub fn nika_compile_seats::decide::system_one::Partition::usage(&self) -> nika_compile_seats::decide::system_one::Usage
+pub fn nika_compile_seats::decide::system_one::Partition::usage(&self) -> nika_providers::system_one::Usage
 pub fn nika_compile_seats::decide::system_one::Partition::waiting(&self) -> bool
 pub fn nika_compile_seats::decide::system_one::Partition::withhold(&mut self, word: &'static str, error: &nika_compile_seats::decide::DecisionError)
 impl core::clone::Clone for nika_compile_seats::decide::system_one::Partition
@@ -654,67 +600,12 @@ impl<T> nika_error::traits::AsAny for nika_compile_seats::decide::system_one::Re
 pub fn nika_compile_seats::decide::system_one::Reply::as_any(&self) -> &(dyn core::any::Any + 'static)
 impl<T> typenum::type_operators::Same for nika_compile_seats::decide::system_one::Reply
 pub type nika_compile_seats::decide::system_one::Reply::Output = T
-#[non_exhaustive] pub struct nika_compile_seats::decide::system_one::Usage
-pub nika_compile_seats::decide::system_one::Usage::billing_units: core::option::Option<u64>
-pub nika_compile_seats::decide::system_one::Usage::input_tokens: core::option::Option<u64>
-pub nika_compile_seats::decide::system_one::Usage::output_tokens: core::option::Option<u64>
-impl nika_compile_seats::decide::system_one::Usage
-pub fn nika_compile_seats::decide::system_one::Usage::of(parsed: &serde_json::value::Value) -> Self
-pub fn nika_compile_seats::decide::system_one::Usage::record(&self) -> serde_json::value::Value
-pub fn nika_compile_seats::decide::system_one::Usage::reported(&self) -> bool
-impl core::clone::Clone for nika_compile_seats::decide::system_one::Usage
-pub fn nika_compile_seats::decide::system_one::Usage::clone(&self) -> nika_compile_seats::decide::system_one::Usage
-impl core::cmp::Eq for nika_compile_seats::decide::system_one::Usage
-impl core::cmp::PartialEq for nika_compile_seats::decide::system_one::Usage
-pub fn nika_compile_seats::decide::system_one::Usage::eq(&self, other: &nika_compile_seats::decide::system_one::Usage) -> bool
-impl core::default::Default for nika_compile_seats::decide::system_one::Usage
-pub fn nika_compile_seats::decide::system_one::Usage::default() -> nika_compile_seats::decide::system_one::Usage
-impl core::fmt::Debug for nika_compile_seats::decide::system_one::Usage
-pub fn nika_compile_seats::decide::system_one::Usage::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for nika_compile_seats::decide::system_one::Usage
-impl core::marker::StructuralPartialEq for nika_compile_seats::decide::system_one::Usage
-impl<D> owo_colors::OwoColorize for nika_compile_seats::decide::system_one::Usage
-impl<Q, K> equivalent::Equivalent<K> for nika_compile_seats::decide::system_one::Usage where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_compile_seats::decide::system_one::Usage::equivalent(&self, key: &K) -> bool
-impl<Q, K> hashbrown::Equivalent<K> for nika_compile_seats::decide::system_one::Usage where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_compile_seats::decide::system_one::Usage::equivalent(&self, key: &K) -> bool
-impl<T, U> core::convert::Into<U> for nika_compile_seats::decide::system_one::Usage where U: core::convert::From<T>
-pub fn nika_compile_seats::decide::system_one::Usage::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_compile_seats::decide::system_one::Usage where U: core::convert::Into<T>
-pub type nika_compile_seats::decide::system_one::Usage::Error = core::convert::Infallible
-pub fn nika_compile_seats::decide::system_one::Usage::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_compile_seats::decide::system_one::Usage where U: core::convert::TryFrom<T>
-pub type nika_compile_seats::decide::system_one::Usage::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_compile_seats::decide::system_one::Usage::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_compile_seats::decide::system_one::Usage where T: core::clone::Clone
-pub type nika_compile_seats::decide::system_one::Usage::Owned = T
-pub fn nika_compile_seats::decide::system_one::Usage::clone_into(&self, target: &mut T)
-pub fn nika_compile_seats::decide::system_one::Usage::to_owned(&self) -> T
-impl<T> core::any::Any for nika_compile_seats::decide::system_one::Usage where T: 'static + ?core::marker::Sized
-pub fn nika_compile_seats::decide::system_one::Usage::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_compile_seats::decide::system_one::Usage where T: ?core::marker::Sized
-pub fn nika_compile_seats::decide::system_one::Usage::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_compile_seats::decide::system_one::Usage where T: ?core::marker::Sized
-pub fn nika_compile_seats::decide::system_one::Usage::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_compile_seats::decide::system_one::Usage where T: core::clone::Clone
-pub unsafe fn nika_compile_seats::decide::system_one::Usage::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_compile_seats::decide::system_one::Usage
-pub fn nika_compile_seats::decide::system_one::Usage::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_compile_seats::decide::system_one::Usage where T: core::clone::Clone
-pub fn nika_compile_seats::decide::system_one::Usage::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_compile_seats::decide::system_one::Usage where T: 'static
-pub fn nika_compile_seats::decide::system_one::Usage::as_any(&self) -> &(dyn core::any::Any + 'static)
-impl<T> outref::AsOut<T> for nika_compile_seats::decide::system_one::Usage where T: core::marker::Copy
-pub fn nika_compile_seats::decide::system_one::Usage::as_out(&mut self) -> outref::Out<'_, T>
-impl<T> typenum::type_operators::Same for nika_compile_seats::decide::system_one::Usage
-pub type nika_compile_seats::decide::system_one::Usage::Output = T
 pub const nika_compile_seats::decide::system_one::MODELS: [&str; 2]
 pub fn nika_compile_seats::decide::system_one::answer(parsed: &serde_json::value::Value, id: &str) -> core::result::Result<(nika_compile_seats::decide::ChoiceAnswer, core::option::Option<u64>), alloc::string::String>
 pub fn nika_compile_seats::decide::system_one::body(model: &str, questions: &[&nika_compile_seats::decide::ChoiceQuestion], order: nika_compile_seats::decide::system_one::Order) -> alloc::vec::Vec<u8>
 pub fn nika_compile_seats::decide::system_one::criteria(question: &nika_compile_seats::decide::ChoiceQuestion) -> serde_json::map::Map<alloc::string::String, serde_json::value::Value>
-pub fn nika_compile_seats::decide::system_one::read(questions: &[&nika_compile_seats::decide::ChoiceQuestion], status: u16, body: &[u8]) -> (nika_compile_seats::decide::system_one::Usage, core::result::Result<nika_compile_seats::decide::system_one::Reply, alloc::string::String>)
+pub fn nika_compile_seats::decide::system_one::read(questions: &[&nika_compile_seats::decide::ChoiceQuestion], status: u16, body: &[u8]) -> (nika_providers::system_one::Usage, core::result::Result<nika_compile_seats::decide::system_one::Reply, alloc::string::String>)
 pub fn nika_compile_seats::decide::system_one::read_state(body: &serde_json::value::Value, id: &str) -> core::option::Option<serde_json::value::Value>
-pub fn nika_compile_seats::decide::system_one::refusal(status: u16, body: &[u8]) -> core::option::Option<nika_compile_seats::decide::system_one::Refusal>
 pub fn nika_compile_seats::decide::system_one::request(model: &str, questions: &[&nika_compile_seats::decide::ChoiceQuestion]) -> serde_json::value::Value
 pub fn nika_compile_seats::decide::system_one::request_bytes(model: &str, questions: &[&nika_compile_seats::decide::ChoiceQuestion]) -> alloc::vec::Vec<u8>
 pub fn nika_compile_seats::decide::system_one::sent_order(question: &nika_compile_seats::decide::ChoiceQuestion) -> alloc::vec::Vec<alloc::string::String>

@@ -148,10 +148,12 @@ fn resolve_on(fake: &Arc<FakeHttp>, id: &str, requires_key: bool) -> ResolvedPro
         .expect("parity profile resolves")
 }
 
+/// The generative wires the parity checks hold to one contract: the decision wire answers a
+/// bounded choice, never text, and has its own tests (`wire/system_one/tests.rs`).
 fn wired_http_profiles() -> Vec<(&'static str, WireFormat, bool)> {
     seed()
         .into_iter()
-        .filter(|p| !matches!(p.wire, WireFormat::Mock))
+        .filter(|p| !matches!(p.wire, WireFormat::Mock | WireFormat::SystemOne))
         .map(|p| (p.id, p.wire, p.requires_key))
         .collect()
 }

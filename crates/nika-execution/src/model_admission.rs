@@ -3,9 +3,12 @@
 
 //! The effective-model judgments shared by snapshot admission and execution.
 
+use std::collections::BTreeMap;
+
 use nika_schema::raw::RawWorkflow;
 
-/// Judge model resolution, thinking and capacity before any workflow effect.
+/// Judge model resolution, thinking, capacity and the decision-model law before any workflow
+/// effect.
 ///
 /// An override replaces only the envelope default; explicit task models keep
 /// their authority. This uses the same pure judges as the MODELS rung and
@@ -39,6 +42,7 @@ pub fn model_admission_findings_for_plan(
     probes: &[nika_providers::probe::ProviderProbe],
     plan: Option<&nika_providers::ExecutionAccessPlan>,
 ) -> Vec<String> {
+    let own_classify = nika_check::analyzer::classify_findings(workflow);
     let effective = model_override.map(|model| nika_check::with_model_override(workflow, model));
     let workflow = effective.as_ref().unwrap_or(workflow);
     let report = nika_check::check(workflow);
@@ -72,6 +76,21 @@ pub fn model_admission_findings_for_plan(
         nika_check::capacity_findings(workflow)
             .into_iter()
             .map(|finding| format!("task `{}`: {}", finding.task, finding.why)),
+    );
+    // Spec 02 §Decision models: a decision model the operator's `--model` or a `model:` that
+    // renders seats (a const, a declared default, as the resolver above reads them) is judged
+    // before any provider call. The file's own literal findings are its check's, said there.
+    let rendered = nika_check::analyzer::rendered_models(workflow, &BTreeMap::new());
+    findings.extend(
+        nika_check::analyzer::classify_findings(rendered.as_ref().unwrap_or(workflow))
+            .into_iter()
+            .filter(|finding| !own_classify.contains(finding))
+            .map(|finding| {
+                format!(
+                    "task `{}`: {}: {}",
+                    finding.task, finding.code, finding.detail
+                )
+            }),
     );
     findings
 }
@@ -148,5 +167,60 @@ mod tests {
         assert!(model_admission_findings(&envelope, Some("mock/echo")).is_empty());
         let task = workflow("mock/echo", 32, Some("openai/gpt-5.2"));
         assert!(!model_admission_findings(&task, Some("mock/echo")).is_empty());
+    }
+
+    fn parse(yaml: &str) -> RawWorkflow {
+        nika_schema::parse(
+            yaml,
+            nika_schema::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("fixture parses")
+    }
+
+    /// #2368 · spec 02 §Decision models: a decision model the operator's `--model` or a const
+    /// seats is refused where it cannot be asked, and admitted where a classification asks it; a
+    /// literal one is its check's finding, never said twice.
+    #[test]
+    fn a_seated_decision_model_is_judged_where_it_is_asked() {
+        let plain = parse("nika: d\ntasks:\n  t:\n    infer: { prompt: hi }\n");
+        let constant = parse(
+            "nika: d\nconst:\n  m: typesafe/jev-1.14.0\ntasks:\n  t:\n    infer: { prompt: hi, \
+             model: \"${{ const.m }}\" }\n",
+        );
+        for (wf, model_override) in [(&plain, Some("typesafe/jev-1.14.0")), (&constant, None)] {
+            let findings = model_admission_findings(wf, model_override);
+            assert_eq!(findings.len(), 1, "{findings:?}");
+            let finding = &findings[0];
+            assert!(
+                finding.starts_with("task `t`: NIKA-INFER-008: "),
+                "{finding}"
+            );
+            assert!(
+                finding.contains("`typesafe/jev-1.14.0`")
+                    && finding.contains("is a decision model"),
+                "{finding}"
+            );
+        }
+        let classified = parse(
+            "nika: d\nconst:\n  m: typesafe/jev-1.14.0\ntasks:\n  t:\n    infer:\n      prompt: \
+             hi\n      model: \"${{ const.m }}\"\n      classify:\n        options:\n          \
+             invoice: \"asks for payment\"\n",
+        );
+        assert_eq!(
+            model_admission_findings(&classified, None),
+            Vec::<String>::new()
+        );
+        let literal =
+            parse("nika: d\ntasks:\n  t:\n    infer: { prompt: hi, model: typesafe/jev-1.14.0 }\n");
+        assert_eq!(
+            nika_check::analyzer::classify_findings(&literal).len(),
+            1,
+            "the check refuses it"
+        );
+        assert_eq!(
+            model_admission_findings(&literal, None),
+            Vec::<String>::new()
+        );
     }
 }

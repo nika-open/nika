@@ -22,6 +22,7 @@ nika-harness   = { path = "../nika-harness", version = "0.128.0", optional = tru
 jsonschema     = { workspace = true }
 miette         = { workspace = true }
 serde_json     = { workspace = true }
+sha2           = { workspace = true } # the criteria digest of an infer_classified record (spec 17)
 thiserror      = { workspace = true }
 
 [dev-dependencies]

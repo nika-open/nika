@@ -26,8 +26,12 @@
 #     switch: a nickname keeps its model until it is moved here.
 #   * two nicknames may name one wire only as aliases of one model, with
 #     identical token limits (and facts).
+#   * interface (@1.3 · optional) ∈ {generative, decision}: how the model
+#     answers (spec 02 §Classification). An absent key means generative. A
+#     model a provider's rows do not list takes the provider's interface
+#     when every listed row shares one (nika_catalog::model_interface).
 
-schema = "nika/llm-providers@1.2"
+schema = "nika/llm-providers@1.3"
 
 [[providers]]
 id = "anthropic"
@@ -1026,6 +1030,42 @@ max_output_tokens = 1048576
 limits_source = "https://platform.kimi.ai/docs/guide/kimi-k3-quickstart"
 as_of = "2026-11-24"
 
+# TypeSafe System One (https://docs.typesafe.ai/models, read 2026-12-15): the
+# Jev decision models answer a bounded choice natively, through infer:
+# with classify: only (spec 02 §Classification · stdlib/providers §typesafe).
+# Both versions take 64k tokens per request and 32k per question; the
+# long-context header that raises both to 262k is an engine option, never a
+# workflow key. The output holds no text, so its token limit is the request's.
+[[providers]]
+id = "typesafe"
+name = "TypeSafe System One"
+aliases = []
+env_var = "TYPESAFE_API_KEY"
+default_model = "jev-1.14.0"
+cheap_model = "jev-1.14.0"
+requires_key = true
+description = "TypeSafe System One — the Jev decision models, answering infer: with classify: natively."
+api_dialect = "system-one"
+tags = []
+
+[[providers.models]]
+id = "jev-1.14.0"
+model = "jev-1.14.0"
+context_window_tokens = 64000
+max_output_tokens = 64000
+limits_source = "https://docs.typesafe.ai/models"
+as_of = "2026-12-15"
+interface = "decision"
+
+[[providers.models]]
+id = "jev-1.13.0"
+model = "jev-1.13.0"
+context_window_tokens = 64000
+max_output_tokens = 64000
+limits_source = "https://docs.typesafe.ai/models"
+as_of = "2026-12-15"
+interface = "decision"
+
 [[providers]]
 id = "qwen"
 name = "Qwen (Alibaba DashScope)"
@@ -1425,3 +1465,12 @@ id = "echo"
 model = "echo"
 context_window_tokens = 1000000
 max_output_tokens = 1000000
+
+# The decision model every engine knows (stdlib/providers §mock): it answers
+# only infer: with classify:, deterministically and offline.
+[[providers.models]]
+id = "decision"
+model = "decision"
+context_window_tokens = 1000000
+max_output_tokens = 1000000
+interface = "decision"

@@ -80,6 +80,10 @@ pub struct ProviderModelEntry {
     /// The retirement floor the provider publishes for this model.
     #[serde(default)]
     pub lifecycle: Option<LifecycleEntry>,
+    /// How the model answers (schema `@1.3`): `generative` (text, the default when absent) or
+    /// `decision` (a bounded choice answered natively · spec 02 §Classification).
+    #[serde(default)]
+    pub interface: Option<String>,
 }
 
 /// A published retirement floor (schema `@1.2`): the provider retires the
@@ -282,6 +286,18 @@ fn validate_provider_models(p: &ProviderEntry, ctx: &str) -> Result<HashSet<Stri
                 format!("provider {:?}: model {:?} has zero token limit", p.id, m.id),
             ));
         }
+        if let Some(interface) = m.interface.as_deref()
+            && !matches!(interface, "generative" | "decision")
+        {
+            return Err(CodegenError::schema_validation(
+                ctx,
+                format!(
+                    "provider {:?}: model {:?}: interface must be generative or decision \
+                     (got {interface:?})",
+                    p.id, m.id
+                ),
+            ));
+        }
     }
     Ok(seen_wires)
 }
@@ -327,11 +343,11 @@ pub(crate) fn validate_data_policy(dp: &DataPolicyEntry, provider_id: &str) -> R
 pub(crate) fn validate_api_dialect(dialect: &str, provider_id: &str) -> Result<(), String> {
     match dialect {
         "anthropic" | "openai-chat" | "openai-responses" | "gemini" | "cohere" | "ai21"
-        | "bedrock" | "voyage" | "mock" => Ok(()),
+        | "bedrock" | "voyage" | "system-one" | "mock" => Ok(()),
         _ => Err(format!(
             "provider {provider_id:?}: unknown api_dialect {dialect:?} — \
              must be one of anthropic / openai-chat / openai-responses / gemini / \
-             cohere / ai21 / bedrock / voyage / mock"
+             cohere / ai21 / bedrock / voyage / system-one / mock"
         )),
     }
 }
@@ -466,6 +482,15 @@ fn write_models(out: &mut String, models: &[ProviderModelEntry]) {
             "                max_output_tokens: {},",
             m.max_output_tokens
         );
+        let interface = if m.interface.as_deref() == Some("decision") {
+            "Decision"
+        } else {
+            "Generative"
+        };
+        let _ = writeln!(
+            out,
+            "                interface: crate::types::ModelInterface::{interface},"
+        );
         let _ = writeln!(out, "            }},");
     }
     let _ = writeln!(out, "        ],");
@@ -484,6 +509,7 @@ mod tests {
             limits_source: None,
             as_of: None,
             lifecycle: None,
+            interface: None,
         }
     }
 

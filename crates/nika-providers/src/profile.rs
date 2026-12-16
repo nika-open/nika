@@ -31,6 +31,9 @@ pub enum WireFormat {
     /// Deterministic in-process mock (zero network · zero key) — the
     /// `hello.yaml` first-run surface.
     Mock,
+    /// The `TypeSafe` System One decision service (`typesafe` · stdlib/providers §`typesafe`):
+    /// one bounded choice per request (spec 02 §Classification), never text.
+    SystemOne,
 }
 
 impl WireFormat {
@@ -167,8 +170,8 @@ impl Profile {
     }
 }
 
-/// The canonical provider ids, in canon order (12 cloud · 5 local · 1 test).
-pub const CANONICAL_IDS: [&str; 18] = [
+/// The canonical provider ids, in canon order (13 cloud · 5 local · 1 test).
+pub const CANONICAL_IDS: [&str; 19] = [
     "anthropic",
     "openai",
     "scaleway",
@@ -181,6 +184,7 @@ pub const CANONICAL_IDS: [&str; 18] = [
     "huggingface",
     "nvidia",
     "moonshot",
+    "typesafe",
     "ollama",
     "lmstudio",
     "llamacpp",
@@ -254,10 +258,6 @@ impl ResolveRefusal {
     }
 }
 
-/// The provider of the bounded decision models (`typesafe/jev-1.14.0`): reached through
-/// `--decision-model` and the Session, never through a workflow's `model:`.
-const DECISION_PROVIDER: &str = "typesafe";
-
 /// The MODELS-rung law (#320): why a `<provider>/<model>` string cannot
 /// resolve in THIS binary — `None` when it can. Lives beside the resolver
 /// (the set it interrogates is [`CANONICAL_IDS`]) and is shared by every
@@ -314,20 +314,12 @@ pub fn resolve_refusal_at(model: &str, effective_endpoint: Option<&str>) -> Opti
                 // Persona 12 · a unique catalog id on the WRONG seat
                 // (`groq/grok-3`) is not a snapshot miss. The repair is
                 // the pasteable id (`xai/grok-3`). Unknown names stay
-                // catalog_warning (providers ship models weekly).
+                // catalog_warning (providers ship models weekly). The decision
+                // provider (`typesafe`) is one of them: an `infer:` with `classify:`
+                // asks its models (nika-spec 3202c03e), and the check refuses one
+                // named anywhere else with where decision models answer (#2368 ·
+                // `NIKA-INFER-008`).
                 return wrong_seat_refusal(canonical, name);
-            }
-            // A decision model is never a task's `model:` (#2368): its provider serves the
-            // bounded decisions of `nika compile` and the Session, and says where.
-            if provider == DECISION_PROVIDER {
-                return Some(
-                    ResolveRefusal::new(format!(
-                        "`{model}` is a decision model: provider `{DECISION_PROVIDER}` serves \
-                         the bounded decisions of `nika compile --decision-model {model}` and of \
-                         the Session (`NIKA_SESSION_DECISION_MODEL`), never a task's `model:`"
-                    ))
-                    .with_code(PREFIX_REFUSAL_CODE),
-                );
             }
             // The shared did-you-mean metric (nika-types::suggest — the
             // same threshold the parser/checker suggest with): `antropic`
@@ -690,7 +682,7 @@ pub(crate) fn pricing_provider_matches(row_provider: &str, query: &str) -> bool 
 /// gemini's `base_url` is a STEM (`…/v1beta`) — the s8.6 adapter appends
 /// `/models/{model}:generateContent` per request (unlike the other wires,
 /// whose `base_url` is the complete endpoint).
-const CATALOG_WIRED: [(&str, WireFormat, &str); 13] = [
+const CATALOG_WIRED: [(&str, WireFormat, &str); 14] = [
     (
         "anthropic",
         WireFormat::Anthropic,
@@ -765,6 +757,8 @@ const CATALOG_WIRED: [(&str, WireFormat, &str); 13] = [
         WireFormat::OpenAiCompat,
         "https://api.moonshot.ai/v1/chat/completions",
     ),
+    // The decision service: its base URL; the wire appends `/v1/systemone`.
+    ("typesafe", WireFormat::SystemOne, "https://api.typesafe.ai"),
     ("mock", WireFormat::Mock, ""),
 ];
 
@@ -850,17 +844,14 @@ mod tests {
         (plan, probe)
     }
 
-    /// #2368 · a workflow that names a decision model learns where decision models are used.
+    /// #2368 · a decision model named in a workflow resolves on its own seat: an `infer:` with
+    /// `classify:` asks it (nika-spec 3202c03e). Named where it cannot be asked, the check
+    /// refuses it with where decision models answer (`NIKA-INFER-008`, nika-check-analyzer).
     #[test]
-    fn a_decision_model_in_a_workflow_says_where_it_is_used() {
-        let refusal = resolve_refusal("typesafe/jev-1.14.0").expect("never a task's model");
-        assert_eq!(
-            refusal.why,
-            "`typesafe/jev-1.14.0` is a decision model: provider `typesafe` serves the bounded \
-             decisions of `nika compile --decision-model typesafe/jev-1.14.0` and of the Session \
-             (`NIKA_SESSION_DECISION_MODEL`), never a task's `model:`"
-        );
-        assert_eq!(refusal.code, Some(PREFIX_REFUSAL_CODE));
+    fn a_decision_model_in_a_workflow_resolves_on_its_own_seat() {
+        for model in ["typesafe/jev-1.14.0", "typesafe/jev-1.13.0"] {
+            assert_eq!(resolve_refusal(model), None, "{model}");
+        }
     }
 
     /// #2371 · a prefix only a seat serves waits for the plan; a prefix an API provider owns,
@@ -1213,7 +1204,7 @@ mod tests {
             bare.why.contains("bare model id")
                 && bare
                     .why
-                    .contains("17 wired in this build (5 local · 12 cloud · plus mock)"),
+                    .contains("18 wired in this build (5 local · 13 cloud · plus mock)"),
             "{}",
             bare.why
         );
@@ -1503,9 +1494,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn seed_yields_the_canonical_eighteen() {
+    fn seed_yields_the_canonical_nineteen() {
         let profiles = seed();
-        assert_eq!(profiles.len(), 18, "12 cloud · 5 local · mock");
+        assert_eq!(profiles.len(), 19, "13 cloud · 5 local · mock");
         assert!(
             profiles
                 .iter()

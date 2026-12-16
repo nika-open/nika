@@ -206,6 +206,18 @@ CORRECTIONS = [
     ("deepseek", "deepseek-v4-flash-vision-exp", FLASH_PEAK, DEEPSEEK_PRICING, SERVED_BY_FLASH),
 ]
 
+# Vendor rows: a model models.dev does not list, priced from its vendor's own
+# page, with the page and the date it was read emitted above the row. The
+# TypeSafe decision models (spec 02 §Classification) bill the input per token
+# and the output not at all.
+#
+# (provider, model, input, output, context_window_tokens, source)
+TYPESAFE_MODELS = "https://docs.typesafe.ai/models"
+VENDOR_ROWS = [
+    ("typesafe", "jev-1.14.0", 0.042, 0.0, 64000, TYPESAFE_MODELS),
+    ("typesafe", "jev-1.13.0", 0.042, 0.0, 64000, TYPESAFE_MODELS),
+]
+
 rules = []
 seen = set()
 for engine_id, upstream_id in PROVIDERS.items():
@@ -256,6 +268,19 @@ for prov, mid, inp, outp, status in SUPPLEMENTS:
             "max_output_tokens": None, "context_window_tokens": None,
             "open_weights": None, "status": status,
         })
+
+for prov, mid, inp, outp, context, source in VENDOR_ROWS:
+    if (prov, mid) in seen:
+        print(f"NOTE vendor row now listed upstream, drop it: {prov}/{mid}", file=sys.stderr)
+        continue
+    seen.add((prov, mid))
+    rules.append({
+        "provider": prov, "pattern": mid, "input": inp, "output": outp,
+        "cache_read": None, "cache_write": None,
+        "max_output_tokens": None, "context_window_tokens": context,
+        "open_weights": False, "status": None,
+        "sourced": f"# sourced from {source} (read 2026-12-15): input per token, output free",
+    })
 
 for prov, mid, fields, source, reason in CORRECTIONS:
     row = next((r for r in rules if (r["provider"], r["pattern"]) == (prov, mid)), None)
@@ -359,6 +384,8 @@ for r in rules:
         out.append(r["corrected"])
     if r.get("kept"):
         out.append(r["kept"])
+    if r.get("sourced"):
+        out.append(r["sourced"])
     out.append("[[rules]]")
     out.append(f'provider = "{prov}"')
     out.append(f'model_pattern = "{r["pattern"]}"')

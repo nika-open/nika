@@ -6594,6 +6594,26 @@ context_window_tokens = 200000
 open_weights = false
 status = "deprecated"
 
+# ── typesafe (2 models) ──
+
+# sourced from https://docs.typesafe.ai/models (read 2026-12-15): input per token, output free
+[[rules]]
+provider = "typesafe"
+model_pattern = "jev-1.13.0"
+input_per_million = 0.042
+output_per_million = 0.0
+context_window_tokens = 64000
+open_weights = false
+
+# sourced from https://docs.typesafe.ai/models (read 2026-12-15): input per token, output free
+[[rules]]
+provider = "typesafe"
+model_pattern = "jev-1.14.0"
+input_per_million = 0.042
+output_per_million = 0.0
+context_window_tokens = 64000
+open_weights = false
+
 # ── xai (7 models) ──
 
 [[rules]]

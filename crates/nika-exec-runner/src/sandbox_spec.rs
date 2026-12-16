@@ -49,7 +49,8 @@
 //!   reaches and of each write mount. Each folder above them that a write
 //!   mount holds inside it stays where it is (`SandboxSpec::fs_write_denied`;
 //!   each backend holds what it can), except the path a write grant written
-//!   without `*` and without a trailing `/` names: there a regular file is
+//!   without `*`, without a trailing `/` and holding no other write grant
+//!   names: there a regular file is
 //!   created, written in place and appended to, and nothing else
 //!   (`SandboxSpec::fs_write_file_only`), so a file granted beside its folder
 //!   is written while it is never removed or replaced, nor made a folder, a
@@ -190,11 +191,12 @@ pub fn read_only_project_paths(folder: &str) -> Vec<String> {
 ///
 /// `file_only` (`SandboxSpec::fs_write_file_only`), the paths that take a
 /// regular file and nothing else: each such folder entry that a write grant
-/// written without `*` and without a trailing `/` names
-/// ([`file_and_folder_mounts`]), so a file granted beside its folder is
-/// written while no folder, link or pipe is made there. A project path, the
-/// folder a grant written with `*` or a trailing `/` names, the run root and
-/// each folder above it stay in `denied` when such a grant names them too.
+/// written without `*`, without a trailing `/` and holding no other write
+/// grant names ([`file_and_folder_mounts`]), so a file granted beside its
+/// folder is written while no folder, link or pipe is made there. A project
+/// path, the folder a grant written with `*` or a trailing `/` or holding
+/// another write grant names, the run root and each folder above it stay in
+/// `denied` when such a grant names them too.
 ///
 /// Both empty when nothing is writable. Nothing is read on disk: both lists
 /// follow from the grants alone. Every path is spelled from the same root as
@@ -253,12 +255,18 @@ fn held_writes(root: &Path, writes: &[String]) -> (Vec<String>, Vec<String>) {
 /// The write mounts of the grants that may name a file, then those of the
 /// grants that name a folder, each folded as [`write_mounts`] folds it. A
 /// grant names a folder when it is written with a `*` (its mount is the
-/// folder before the pattern), or when it ends with `/`, `/.` or `/..`, as
-/// written or as [`absolutize`] keeps it, relative or absolute.
+/// folder before the pattern), when it ends with `/`, `/.` or `/..`, as
+/// written or as [`absolutize`] keeps it, relative or absolute, or when it
+/// holds another write grant inside it.
 fn file_and_folder_mounts(writes: &[String]) -> (Vec<String>, Vec<String>) {
     let (files, folders): (Vec<String>, Vec<String>) =
         (writes.iter().cloned()).partition(|grant| !grant.contains('*') && !folder_intent(grant));
-    (write_mounts(&files), write_mounts(&folders))
+    let (files, mut folders) = (write_mounts(&files), write_mounts(&folders));
+    let all: Vec<String> = files.iter().chain(&folders).cloned().collect();
+    let (holders, files): (Vec<String>, Vec<String>) =
+        (files.into_iter()).partition(|file| all.iter().any(|other| holds_inside(file, other)));
+    folders.extend(holders);
+    (files, folders)
 }
 
 /// Whether `grant` is written as a folder: it ends with `/`, or its last

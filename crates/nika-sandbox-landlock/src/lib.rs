@@ -23,11 +23,11 @@
 //!   `Allowlist` re-shares it too and the child gets the egress proxy's env
 //!   contract (the Anthropic sandbox-runtime model — the proxy in
 //!   `nika-exec-runner` serves exactly the declared `permits.net.http` set).
-//!   HONEST LIMIT, stated loudly: bwrap cannot express a loopback-only
-//!   fence, so on Linux the allowlist arm's OS floor is the env contract —
-//!   an env-honoring client (curl · wget · node · python) is confined to
-//!   the allowlist, while a client that strips its proxy env reaches
-//!   anything (unlike macOS, where the Seatbelt port fence closes that).
+//!   On Linux, what holds the allowlist is the egress proxy the child's
+//!   environment names: an env-honoring client (curl · wget · node · python)
+//!   is confined to it, and the OS floor is the shared network namespace,
+//!   since bwrap cannot express a loopback-only fence (on macOS the Seatbelt
+//!   port fence holds the allowlist at the OS as well).
 //!   srt's own answer — `--unshare-net` + a socat bridge over a
 //!   bind-mounted unix socket pair — is the named follow-on that brings
 //!   Linux to the same strength.

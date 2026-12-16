@@ -39,10 +39,10 @@
 //!   lexically — the `FsBoundary::resolve_effective` algorithm, sync). An
 //!   identity that escapes the declared set is REFUSED before spawn and
 //!   attested (`fs.path_mismatch`), never silently rewritten or mounted:
-//!   the receipt does not lie — judged = mounted. A parallel task swapping
-//!   the link between this re-gate and the mount is the DECLARED residual
-//!   window (NEP-0009 law 6); the fd-pin projection (`--bind-fd` · bwrap ≥
-//!   0.10.0) closes it as a named follow-on.
+//!   the receipt does not lie — judged = mounted. The identity judged here
+//!   is the identity of the path when the jail is derived (NEP-0009 law 6);
+//!   the fd-pin projection (`--bind-fd` · bwrap ≥ 0.10.0) is the named
+//!   follow-on.
 //! - **A jail never writes a project's own files**, whatever its write
 //!   grants open: the project file, the `.nika` folder and the MCP state
 //!   files of the run root, of each folder above it that a write grant

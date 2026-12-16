@@ -1019,3 +1019,65 @@ fn request_bound_is_the_sequential_projection_of_the_one_law() {
         Err(E::Cardinality)
     );
 }
+
+/// The declared-free guard reads the route of each task: on one model, the task whose own route
+/// is the declared-free API lane is judged on its shape, and the task the run's seat serves is
+/// not. Asked by the model, one answer would cover both.
+#[test]
+fn the_free_route_guard_reads_the_route_of_each_task() {
+    use nika_providers::probe::{ExecutionLocus, ProviderProbe, ProviderReadiness};
+    let seat = nika_providers::probe::harness_access_probe(
+        "codex",
+        vec!["openrouter".to_owned()],
+        true,
+        true,
+        true,
+    );
+    let key = ProviderProbe::new(
+        "openrouter",
+        true,
+        true,
+        "OPENROUTER_API_KEY",
+        false,
+        ProviderReadiness::new(
+            true,
+            true,
+            None,
+            None,
+            true,
+            ExecutionLocus::Cloud,
+            nika_types::access::AccessClass::Api,
+        ),
+        "https://fixture.invalid",
+    );
+    let look = "vision: [{ source: file, path: './image.png' }]";
+    let source = |own: &str| {
+        format!(
+            "nika: two\nmodel: {FREE}\nrun:\n  access: {{ via: codex, protocol: acp }}\npermits: \
+             {{ fs: {{ read: [\"./image.png\"] }} }}\ntasks:\n  seated:\n    infer: {{ prompt: \
+             text, max_tokens: 64, {look} }}\n  free:\n    infer: {{ prompt: text, max_tokens: \
+             64{own} }}\n"
+        )
+    };
+    let judged = |own: &str| {
+        let wf = parsed(&source(own));
+        let report = nika_check::check(&wf);
+        let plan = crate::access::resolve_plan_over(
+            &wf,
+            &report,
+            None,
+            None,
+            &[seat.clone(), key.clone()],
+        );
+        declared_free_shape(&wf, &plan, &nika_providers::ProvidersConfig::new(), None)
+    };
+    let own_free = ", access: { via: openrouter, protocol: api }";
+    assert_eq!(
+        judged(own_free),
+        Ok(true),
+        "the seated vision is the seat's"
+    );
+    let refusal = judged(&format!("{own_free}, {look}")).expect_err("the free task's vision");
+    assert_eq!((refusal.task.as_str(), refusal.shape), ("free", "vision"));
+    assert_eq!(judged(""), Ok(false), "both on the seat: no free route");
+}

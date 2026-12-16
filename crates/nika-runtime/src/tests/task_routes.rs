@@ -145,9 +145,13 @@ type Seated = Runtime<
 >;
 
 fn runtime(root: &std::path::Path) -> Seated {
+    runtime_with(root, MockShell::new())
+}
+
+fn runtime_with(root: &std::path::Path, shell: MockShell) -> Seated {
     let invoke = Arc::new(InvokeVerb::new(Arc::new(MockToolExecutor::new())));
     Runtime::new(
-        ExecVerb::new(Arc::new(MockShell::new())),
+        ExecVerb::new(Arc::new(shell)),
         Arc::clone(&invoke),
         InferVerb::new(
             Arc::new(nika_providers::ProviderRegistry::without_http(
@@ -301,5 +305,59 @@ async fn vision_is_refused_on_the_route_of_its_own_task() {
     assert!(
         detail.contains("declare a seat (`agent.access.protocol: acp`)"),
         "the remedy names the block that selects the task's route: {detail}"
+    );
+}
+
+/// A model only the run decides is judged against the cap before its request, on the route of
+/// the task that calls it: the task the run's seat serves is the subscription's to bound and
+/// is sent, the task on its own API route is refused before any request (`NIKA-1704`). Asked by
+/// the model, both would ride the seat.
+#[tokio::test]
+async fn a_run_decided_model_is_judged_on_the_route_of_its_task() {
+    // An id no catalog prices: under a cap it is refused unless a seat bounds it.
+    const UNPRICED: &str = "gemini/nika-b20-unpriced-canary";
+    let project = Project::new("decided");
+    let wf = parse(
+        "nika: decided\npermits: { exec: [\"true\"] }\nrun:\n  access: { via: codex, protocol: \
+         acp }\ntasks:\n  pick:\n    exec: { command: [\"true\"] }\n  on_seat:\n    with: { m: \
+         \"${{ tasks.pick.output }}\" }\n    agent: { prompt: \"write\", model: \"${{ with.m }}\" }\n  \
+         on_key:\n    with: { m: \"${{ tasks.pick.output }}\" }\n    agent:\n      prompt: \
+         \"paint\"\n      model: \"${{ with.m }}\"\n      access: { via: gemini, protocol: api }\n",
+    );
+    let none = BTreeMap::new();
+    let ask = |task: &RawTask| {
+        let asked = nika_schema::selection::task_requirement(&wf, task, &none).expect("picked");
+        RouteAsk::new(Vec::new(), VerbNeeds::new(false, true)).asking(asked)
+    };
+    let (on_seat, on_key) = (&wf.tasks[1].value, &wf.tasks[2].value);
+    let own = [(on_key.id.value.clone(), ask(on_key))];
+    let rows = [harness("codex", "gemini"), api("gemini")];
+    let plan = ExecutionAccessPlan::resolve(Some(&ask(on_seat)), &own, &rows, None);
+    assert!(plan.is_admitted(), "{:?}", plan.refusal());
+    let codex = Arc::new(Tape::default());
+    let runtime = runtime_with(&project.0, MockShell::new().enqueue_ok(UNPRICED))
+        .with_harness_backend(codex.clone(), "codex".into())
+        .expect("seated")
+        .with_access_plan(plan)
+        .with_max_cost_usd(Some(0.0));
+    let mut sink = VecSink::new();
+    let report = nika_check::check(&wf);
+    let outcome = runtime
+        .run(&wf, &report, &mut DeterministicStamper::new(), &mut sink)
+        .await
+        .expect("the launch cannot judge a model only the run decides");
+    assert_eq!(
+        *codex.asked.lock().expect("asked"),
+        [("write".to_owned(), None)]
+    );
+    assert_eq!(outcome.records["on_seat"].status, TaskStatus::Success);
+    let refused = outcome.records["on_key"].error.as_ref().expect("refused");
+    assert_eq!(refused.code, "NIKA-1704", "{}", refused.message);
+    assert!(
+        refused
+            .message
+            .contains("refused before the provider request"),
+        "{}",
+        refused.message
     );
 }

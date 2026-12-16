@@ -1696,6 +1696,7 @@ impl<T> core::convert::From<T> for nika_types::checkpoint::ToolCallRecord
 pub fn nika_types::checkpoint::ToolCallRecord::from(t: T) -> T
 impl<T> serde_core::de::DeserializeOwned for nika_types::checkpoint::ToolCallRecord where T: for<'de> serde_core::de::Deserialize<'de>
 pub mod nika_types::classify
+pub const nika_types::classify::DECISION_ANSWERS: &str
 pub const nika_types::classify::MAX_OPTIONS: usize
 pub const nika_types::classify::NONE_CRITERION: &str
 pub const nika_types::classify::NONE_KEY: &str

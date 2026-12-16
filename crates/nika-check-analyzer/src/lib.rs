@@ -727,6 +727,33 @@ tasks:
         );
     }
 
+    /// The input an `access.via` reads must exist, under `run:` as in a task: an undeclared one
+    /// keeps the code every unresolved reference has (conformance envelope/082).
+    #[test]
+    fn an_undeclared_input_in_an_access_via_is_unresolved() {
+        for (body, place) in [
+            (
+                "run:\n  access: { via: \"${{ inputs.seat }}\", protocol: acp }\ntasks:\n  go:\n    \
+                 infer: { prompt: hi }\n",
+                "run.access.via",
+            ),
+            (
+                "tasks:\n  go:\n    agent: { prompt: hi, access: { via: \"${{ inputs.seat }}\", \
+                 protocol: acp } }\n",
+                "task `go`",
+            ),
+        ] {
+            let errors = analyze_yaml(&format!("nika: t\n{body}")).expect_err("undeclared");
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            assert_eq!(errors[0].spec_code().to_string(), "NIKA-VAR-001");
+            assert!(
+                matches!(&errors[0], SchemaError::UnresolvedNamespaceRef { reference, location, .. }
+                    if reference == "inputs.seat" && location == place),
+                "{errors:?}"
+            );
+        }
+    }
+
     #[test]
     fn dead_vars_ref_refuses_with_values_001() {
         // C2 · a `${{ vars.X }}` read is the dead namespace's refusal,

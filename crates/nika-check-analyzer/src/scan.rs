@@ -243,6 +243,27 @@ pub(super) fn scan_workflow(wf: &RawWorkflow, errors: &mut Vec<SchemaError>) {
     if let Some(model) = &wf.model {
         scan_string(model, &envelope_ctx("model", "model:"), &index, errors);
     }
+    // The one expression `run:` admits: the input a `via:` reads (spec 01 §run). The parser
+    // keeps its form and judges the input when it is declared; here it must exist.
+    if let Some(run) = &wf.run
+        && let Some(access) = &run.value.access
+    {
+        let ctx = envelope_ctx("run.access.via", "run.access:");
+        scan_via(access, run.span, &ctx, &index, errors);
+    }
+}
+
+/// The input an `access.via` reads, resolved like any reference (`NIKA-VAR-001`).
+fn scan_via(
+    access: &nika_schema::types::RunAccess,
+    span: Span,
+    ctx: &ScanCtx<'_>,
+    index: &WorkflowIndex<'_>,
+    errors: &mut Vec<SchemaError>,
+) {
+    if let Some(via) = access.via.as_ref().filter(|via| via.input().is_some()) {
+        scan_string(&Spanned::new(via.to_string(), span), ctx, index, errors);
+    }
 }
 
 /// Scan one task's surfaces.
@@ -348,6 +369,10 @@ fn scan_task(task: &RawTask, index: &WorkflowIndex<'_>, errors: &mut Vec<SchemaE
     }
     // Verb fields — body surfaces.
     scan_action(&task.action, &body_ctx("a verb field"), index, errors);
+    if let Some(access) = task.action.own_access() {
+        let ctx = body_ctx("a verb field");
+        scan_via(&access.value, access.span, &ctx, index, errors);
+    }
 
     // `output:` bindings — reserved names + pure-jq (no `${{`).
     check_output_bindings(task, errors);

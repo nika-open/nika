@@ -834,6 +834,7 @@ pub use adapter::AdapterIdentity;
 mod selection;
 pub use selection::{
     AccessFallback, AccessProtocol, AccessRequirement, SelectedValue, SelectionEvidence,
+    SelectionSite,
 };
 
 // The service tier a run asks of its route (`run.access.service_tier`): the language's two

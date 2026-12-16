@@ -194,9 +194,8 @@ pub fn declares_harness_access(wf: &RawWorkflow) -> bool {
     };
     access.protocol == Some(nika_types::access::AccessProtocol::Acp)
         || (access.protocol.is_none() && access.profile.is_some())
-        || access
-            .via
-            .as_deref()
+        || (access.via.as_ref())
+            .and_then(nika_schema::types::AccessVia::route)
             .is_some_and(|via| nika_types::access::HarnessRuntime::lookup(via).is_some())
 }
 

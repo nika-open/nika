@@ -11,6 +11,7 @@
 use marked_yaml::types::{MarkedMappingNode, MarkedScalarNode};
 // `agent.images:` and `agent.images.draw:` sub-fields (spec `02-verbs.md` §Harness images): the
 // vocabulary crate's own lists, so the editor's door and the parser never disagree.
+use nika_types::access::SelectionSite;
 use nika_vocab::keys::{AGENT_IMAGES_DRAW_KEYS, AGENT_IMAGES_KEYS};
 
 use crate::error::SchemaError;
@@ -41,6 +42,8 @@ pub(crate) const INFER_KEYS: &[&str] = &[
     "thinking",
     "vision",
     "classify",
+    "access",
+    "reasoning",
 ];
 
 /// `exec:` fields (spec `02-verbs.md` §exec field table + `decode:` ·
@@ -66,6 +69,8 @@ pub(crate) const AGENT_KEYS: &[&str] = &[
     "schema",
     "images",
     "vision",
+    "access",
+    "reasoning",
 ];
 
 /// The entries an `agent:` task's `vision:` list may hold (spec `02-verbs.md` §Reference
@@ -153,6 +158,8 @@ fn parse_infer_body(cx: &Cx<'_>, body: &MarkedMappingNode) -> Result<RawInferAct
     action.prompt_file = prompt_file;
     (action.system, action.system_file) = parse_text(cx, body, "system")?;
     action.model = cx.opt_scalar(body, "model")?;
+    action.access = super::run_access::parse_access(cx, body, SelectionSite::Infer)?;
+    action.reasoning = super::run_access::parse_reasoning(cx, body, SelectionSite::Infer)?;
     action.temperature = parse_temperature(cx, body)?;
     action.max_tokens = parse_u32_field(cx, body, "max_tokens")?;
     (action.schema, action.schema_file) = parse_schema(cx, body)?;
@@ -175,6 +182,7 @@ fn parse_infer_body(cx: &Cx<'_>, body: &MarkedMappingNode) -> Result<RawInferAct
 
 /// Parse `exec:` — shell command.
 fn parse_exec_body(cx: &Cx<'_>, body: &MarkedMappingNode) -> Result<RawExecAction, SchemaError> {
+    cx.refuse_misplaced_selection(body, EXEC_KEYS, "`exec:`")?;
     cx.check_unknown_keys(body, EXEC_KEYS, "`exec:`")?;
     let command = parse_command(cx, body)?;
     let mut action = RawExecAction::with_command(command);
@@ -299,6 +307,7 @@ fn parse_invoke_body(
     cx: &Cx<'_>,
     body: &MarkedMappingNode,
 ) -> Result<RawInvokeAction, SchemaError> {
+    cx.refuse_misplaced_selection(body, INVOKE_KEYS, "`invoke:`")?;
     cx.check_unknown_keys(body, INVOKE_KEYS, "`invoke:`")?;
     if body.get_node("tool").is_some() && body.get_node("workflow").is_some() {
         return Err(SchemaError::Validation {
@@ -354,6 +363,8 @@ fn parse_agent_body(cx: &Cx<'_>, body: &MarkedMappingNode) -> Result<RawAgentAct
     action.prompt_file = prompt_file;
     (action.system, action.system_file) = parse_text(cx, body, "system")?;
     action.model = cx.opt_scalar(body, "model")?;
+    action.access = super::run_access::parse_access(cx, body, SelectionSite::Agent)?;
+    action.reasoning = super::run_access::parse_reasoning(cx, body, SelectionSite::Agent)?;
     // `tools:` — whitelist globs · default-deny (« if absent the agent
     // gets NO tools · pure conversation · least-privilege »).
     action.tools = parse_string_list(cx, body, "tools")?;

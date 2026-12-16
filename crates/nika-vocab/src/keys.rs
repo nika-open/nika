@@ -56,13 +56,13 @@ pub const RUN_KEYS: &[&str] = &["entropy", "clock", "access", "reasoning"];
 /// the single-key map idiom of the `assert:` vocabulary).
 pub const RUN_ENTROPY_MAP_KEYS: &[&str] = &["seeded"];
 
-/// Keys of `run.access` (closed in both modes: a typo'd `protocl:` would
-/// silently let the run reach its model another way, a misspelled
+/// Keys of an `access:` block, the run's or a task's own (closed in both
+/// modes: a typo'd `protocl:` would silently reach the model another way, a misspelled
 /// `service_tier:` would silently keep the route's default tier, and a
 /// misspelled `profile:` would silently run the application's default).
 pub const RUN_ACCESS_KEYS: &[&str] = &["via", "protocol", "fallback", "service_tier", "profile"];
 
-/// Keys of `run.reasoning` (closed).
+/// Keys of a `reasoning:` block, the run's or a task's own (closed).
 pub const RUN_REASONING_KEYS: &[&str] = &["effort"];
 
 /// Keys of an `on_error:` block (spec 05 §`on_error` · exactly one
@@ -89,6 +89,8 @@ pub const INFER_KEYS: &[&str] = &[
     "schema",
     "thinking",
     "vision",
+    "access",
+    "reasoning",
 ];
 
 /// `exec:` fields (spec `02-verbs.md` §exec field table).
@@ -113,6 +115,8 @@ pub const AGENT_KEYS: &[&str] = &[
     "schema",
     "images",
     "vision",
+    "access",
+    "reasoning",
 ];
 
 /// `agent.images:` sub-fields (spec `02-verbs.md` §Harness images · `{ save, draw }`).
@@ -146,11 +150,13 @@ pub fn known_child_keys(block_key: &str, parent: Option<&str>) -> Option<&'stati
         "fs" if parent == Some("permits") => Some(PERMITS_FS_KEYS),
         "net" if parent == Some("permits") => Some(PERMITS_NET_KEYS),
         // `run:` is the envelope block only at the root (a task may be
-        // named `run`); `access:`/`reasoning:` are run vocabulary only
-        // under it.
+        // named `run`); `access:`/`reasoning:` are a selection only under
+        // it and under the two verbs that call a model.
         "run" if parent.is_none() => Some(RUN_KEYS),
-        "access" if parent == Some("run") => Some(RUN_ACCESS_KEYS),
-        "reasoning" if parent == Some("run") => Some(RUN_REASONING_KEYS),
+        "access" if matches!(parent, Some("run" | "infer" | "agent")) => Some(RUN_ACCESS_KEYS),
+        "reasoning" if matches!(parent, Some("run" | "infer" | "agent")) => {
+            Some(RUN_REASONING_KEYS)
+        }
         _ => None,
     }
 }
@@ -180,5 +186,21 @@ mod tests {
             known_child_keys("draw", None).is_none(),
             "`draw:` is images vocabulary only under `images:`"
         );
+        for parent in ["run", "infer", "agent"] {
+            assert_eq!(
+                known_child_keys("access", Some(parent)),
+                Some(RUN_ACCESS_KEYS),
+                "{parent}"
+            );
+            assert_eq!(
+                known_child_keys("reasoning", Some(parent)),
+                Some(RUN_REASONING_KEYS),
+                "{parent}"
+            );
+        }
+        for parent in ["exec", "invoke", "args"] {
+            assert_eq!(known_child_keys("access", Some(parent)), None, "{parent}");
+        }
+        assert_eq!(known_child_keys("access", None), None);
     }
 }

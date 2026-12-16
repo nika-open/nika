@@ -61,8 +61,12 @@
 //! ```
 //!
 //! Every key is optional and absence keeps today's resolution; an empty
-//! `access:` or `reasoning:` selects nothing and is refused at parse. The
-//! values are literals (no `${{ }}`): they are resolved before task 1.
+//! `access:` or `reasoning:` selects nothing and is refused at parse. An
+//! `infer:` or `agent:` task may carry the same two blocks beside its
+//! `model:`; which one serves a task is answered in one place,
+//! `nika_schema::selection`. The values are literals, resolved before task 1,
+//! with one exception: `via:` may be exactly one `${{ inputs.<name> }}` over a
+//! closed choice of route ids ([`AccessVia`]).
 //! Whether a route, model, tier or effort is AVAILABLE is never judged
 //! here — the access resolver refuses before task 1, and a live session
 //! refuses an unoffered model, effort or tier before its first prompt.
@@ -144,13 +148,85 @@ impl RunClock {
     }
 }
 
-/// The parsed `run.access:` block — each key `Some` only when authored.
+/// `access.via:` — the route, in the two forms the language has (spec 01 §run).
+///
+/// Closed on purpose: a reader decides what each form means to it, and a third form would be a
+/// new law for every one of them.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum AccessVia {
+    /// One route id, as the file writes it.
+    Route(String),
+    /// Exactly `${{ inputs.<name> }}`: the name of the input whose closed choice holds every
+    /// route a run can take. The expression itself names no route.
+    Input(String),
+}
+
+impl AccessVia {
+    /// The form `text` is written in: a route id, or exactly one `${{ inputs.<name> }}` and
+    /// nothing around it. `None` for anything else, text around the expression included.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        if is_route_id(text) {
+            return Some(Self::Route(text.to_owned()));
+        }
+        // The white space the schema's pattern admits inside the island, and no other.
+        let space = |c: char| matches!(c, '\t' | '\n' | '\u{c}' | '\r' | ' ');
+        let name = text
+            .strip_prefix("${{")?
+            .strip_suffix("}}")?
+            .trim_matches(space)
+            .strip_prefix("inputs.")?;
+        let starts = name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+        (starts && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+            .then(|| Self::Input(name.to_owned()))
+    }
+
+    /// The route a literal names; `None` when an input picks it.
+    #[must_use]
+    pub fn route(&self) -> Option<&str> {
+        match self {
+            Self::Route(id) => Some(id),
+            Self::Input(_) => None,
+        }
+    }
+
+    /// The input that picks the route; `None` for a literal.
+    #[must_use]
+    pub fn input(&self) -> Option<&str> {
+        match self {
+            Self::Route(_) => None,
+            Self::Input(name) => Some(name),
+        }
+    }
+}
+
+impl std::fmt::Display for AccessVia {
+    /// The value as the file writes it, the expression in its canonical spacing.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Route(id) => f.write_str(id),
+            Self::Input(name) => write!(f, "${{{{ inputs.{name} }}}}"),
+        }
+    }
+}
+
+/// Whether `id` is a route id as `via:` takes it: `^[a-z][a-z0-9-]*$`, the shape a profile
+/// name has (spec 01 §run).
+#[must_use]
+pub fn is_route_id(id: &str) -> bool {
+    nika_types::access::is_profile_name(id)
+}
+
+/// A parsed `access:` block, the run's or a task's own — each key `Some` only when authored.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct RunAccess {
-    /// `via:` — the one route id, verbatim (shape-checked at parse; the
-    /// access resolver judges whether this machine offers it).
-    pub via: Option<String>,
+    /// `via:` — one route id, or the input that picks one (shape-checked at
+    /// parse; the access resolver judges whether this machine offers it).
+    pub via: Option<AccessVia>,
     /// `protocol:` — `acp` | `api`.
     pub protocol: Option<AccessProtocol>,
     /// `fallback:` — `none` (the only value; absent behaves the same).
@@ -168,19 +244,29 @@ impl RunAccess {
     /// The route, protocol and fallback as authored (INV-019). A declared
     /// service tier joins through [`Self::with_service_tier`], so a caller
     /// written before the key existed still builds the block it built.
+    ///
+    /// `via` is a literal route id; one an input picks joins through
+    /// [`Self::with_via`].
     #[must_use]
-    pub const fn new(
+    pub fn new(
         via: Option<String>,
         protocol: Option<AccessProtocol>,
         fallback: Option<AccessFallback>,
     ) -> Self {
         Self {
-            via,
+            via: via.map(AccessVia::Route),
             protocol,
             fallback,
             service_tier: None,
             profile: None,
         }
+    }
+
+    /// Attach the authored `via:`, in either form.
+    #[must_use]
+    pub fn with_via(mut self, via: Option<AccessVia>) -> Self {
+        self.via = via;
+        self
     }
 
     /// Attach the authored `service_tier:`.
@@ -196,9 +282,21 @@ impl RunAccess {
         self.profile = profile;
         self
     }
+
+    /// What the block asks over the route `via`, the literal one or the one an input picked:
+    /// the author's other keys, whole.
+    #[must_use]
+    pub fn requirement(&self, via: Option<String>) -> AccessRequirement {
+        AccessRequirement::new()
+            .with_via(via)
+            .with_protocol(self.protocol)
+            .with_fallback(self.fallback)
+            .with_service_tier(self.service_tier)
+            .with_profile(self.profile.clone())
+    }
 }
 
-/// The parsed `run.reasoning:` block.
+/// A parsed `reasoning:` block, the run's or a task's own.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct RunReasoning {
@@ -262,22 +360,21 @@ impl RunDecl {
         self
     }
 
-    /// The access requirement this declaration carries — `None` when the
-    /// file declares neither `access:` nor `reasoning:` (today's
-    /// resolution, unchanged).
+    /// The run's own block as the file WRITES it — `None` when the file
+    /// declares neither `access:` nor `reasoning:` (today's resolution,
+    /// unchanged). A `via:` an input picks keeps its expression, which names no
+    /// route: a resolver given it refuses. Which selection serves a task, and
+    /// the route its input picked, are `nika_schema::selection`'s answers.
     #[must_use]
     pub fn access_requirement(&self) -> Option<AccessRequirement> {
         if self.access.is_none() && self.reasoning.is_none() {
             return None;
         }
         let access = self.access.clone().unwrap_or_default();
+        let via = access.via.as_ref().map(ToString::to_string);
         Some(
-            AccessRequirement::new()
-                .with_via(access.via)
-                .with_protocol(access.protocol)
-                .with_fallback(access.fallback)
-                .with_service_tier(access.service_tier)
-                .with_profile(access.profile)
+            access
+                .requirement(via)
                 .with_effort(self.reasoning.as_ref().and_then(|r| r.effort.clone())),
         )
     }

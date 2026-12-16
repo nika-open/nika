@@ -181,7 +181,9 @@ fn parse_task(
     // task fields + the 4 verb keys.
     let mut known: Vec<&str> = TASK_KEYS.to_vec();
     known.extend_from_slice(VERB_KEYS);
-    cx.check_unknown_keys(mapping, &known, &format!("task `{task_label}`"))?;
+    let location = format!("task `{task_label}`");
+    cx.refuse_misplaced_selection(mapping, &known, &location)?;
+    cx.check_unknown_keys(mapping, &known, &location)?;
 
     let action = parse_verb(cx, mapping, &task_label)?;
     let mut task = RawTask::new(id, action);

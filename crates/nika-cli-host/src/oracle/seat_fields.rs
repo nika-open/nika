@@ -68,7 +68,7 @@ pub(super) fn judge(
 ) -> SeatFields {
     let access = (wf.run.as_ref()).and_then(|run| run.value.access.as_ref());
     let declared = access
-        .and_then(|access| access.via.as_deref())
+        .and_then(|access| access.via.as_ref()?.route())
         .filter(|via| HarnessRuntime::lookup(via).is_some());
     // A profile declared with no protocol selects `acp` (spec 01 §run).
     let acp = access.is_some_and(|access| {

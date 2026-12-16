@@ -12,7 +12,7 @@
 //! is CLOSED per the spec field tables — strict mode rejects unknowns.
 
 use crate::source::Spanned;
-use crate::types::{CaptureMode, DecodeMode};
+use crate::types::{CaptureMode, DecodeMode, RunAccess, RunReasoning};
 
 /// The action a task performs — one of the 4 verbs.
 #[derive(Debug, Clone)]
@@ -50,6 +50,28 @@ impl RawAction {
             Self::Infer(a) => &a.vision,
             Self::Agent(a) => &a.vision,
             Self::Exec(_) | Self::Invoke(_) => &[],
+        }
+    }
+
+    /// The `access:` an `infer:` or an `agent:` task writes of its own, beside its `model:`.
+    /// `None` when it writes none, and for a verb that calls no model. What serves the task is
+    /// [`crate::selection`]'s answer, never this field alone.
+    #[must_use]
+    pub fn own_access(&self) -> Option<&Spanned<RunAccess>> {
+        match self {
+            Self::Infer(a) => a.access.as_ref(),
+            Self::Agent(a) => a.access.as_ref(),
+            Self::Exec(_) | Self::Invoke(_) => None,
+        }
+    }
+
+    /// The `reasoning:` an `infer:` or an `agent:` task writes of its own.
+    #[must_use]
+    pub fn own_reasoning(&self) -> Option<&RunReasoning> {
+        match self {
+            Self::Infer(a) => a.reasoning.as_ref(),
+            Self::Agent(a) => a.reasoning.as_ref(),
+            Self::Exec(_) | Self::Invoke(_) => None,
         }
     }
 }
@@ -189,6 +211,11 @@ pub struct RawInferAction {
     /// `model:` — `<provider>/<name>` · ONE string · « there is no
     /// separate `provider:` field » (spec `01-envelope.md` §model).
     pub model: Option<Spanned<String>>,
+    /// `access:` — the task's own route, in the shape of `run.access` · it replaces the run's
+    /// whole (spec `01-envelope.md` §A task's own route).
+    pub access: Option<Spanned<RunAccess>>,
+    /// `reasoning:` — the native effort asked of the task's route.
+    pub reasoning: Option<RunReasoning>,
     /// `temperature:` — sampling temperature (number 0-2).
     pub temperature: Option<Spanned<f64>>,
     /// `max_tokens:` — max output tokens.
@@ -217,6 +244,8 @@ impl RawInferAction {
             prompt,
             system: None,
             model: None,
+            access: None,
+            reasoning: None,
             temperature: None,
             max_tokens: None,
             schema: None,
@@ -410,6 +439,11 @@ pub struct RawAgentAction {
     pub system: Option<Spanned<String>>,
     /// `model:` — `<provider>/<name>` override.
     pub model: Option<Spanned<String>>,
+    /// `access:` — the task's own route, in the shape of `run.access` · it replaces the run's
+    /// whole (spec `01-envelope.md` §A task's own route).
+    pub access: Option<Spanned<RunAccess>>,
+    /// `reasoning:` — the native effort asked of the task's route.
+    pub reasoning: Option<RunReasoning>,
     /// `tools:` — whitelist · gitignore-style globs · **default-deny**
     /// (« if absent the agent gets NO tools · least-privilege »).
     pub tools: Vec<Spanned<String>>,
@@ -538,6 +572,8 @@ impl RawAgentAction {
             prompt,
             system: None,
             model: None,
+            access: None,
+            reasoning: None,
             tools: Vec::new(),
             skills: Vec::new(),
             max_turns: None,

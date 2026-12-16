@@ -133,7 +133,7 @@ pub fn harness_agents(
 ) -> Vec<(String, String)> {
     let declared = (wf.run.as_ref())
         .and_then(|run| run.value.access.as_ref())
-        .and_then(|access| access.via.as_deref())
+        .and_then(|access| access.via.as_ref()?.route())
         .filter(|via| nika_types::access::HarnessRuntime::lookup(via).is_some());
     (wf.tasks.iter())
         .filter_map(|task| {

@@ -462,7 +462,7 @@ def facts(report):
         lines.append("Model: " + listing(seen, ""))
     lines.extend(seat_lines(journey))
 
-    lines.extend(cost_lines(report.get("cost")))
+    lines.extend(cost_lines(report.get("cost"), seat_routes(report, journey)))
 
     if "nika:prompt" in tools:
         gates = [
@@ -484,7 +484,93 @@ def facts(report):
     return lines
 
 
-def cost_lines(value):
+def seat_routes(report, journey):
+    """The steps and the models a seat serves, as the check names them.
+
+    A step the journey routes through a seat (named, or chosen at launch), and a model the
+    access plan admits through a seat (`chosen: harness`). Their spend draws on the seat's
+    subscription: Nika meters no dollar there, and the check's price is the API's.
+    """
+    steps = set()
+    for row in as_list(journey.get("seats")):
+        if isinstance(row, dict):
+            steps.update(t for t in as_list(row.get("tasks")) if isinstance(t, str))
+    steps.update(
+        e["task"]
+        for e in as_list(journey.get("model_endpoints"))
+        if isinstance(e, dict)
+        and isinstance(e.get("seat"), dict)
+        and isinstance(e.get("task"), str)
+    )
+    models = {
+        row.get("model")
+        for row in as_list(report.get("access_plan"))
+        if isinstance(row, dict)
+        and row.get("chosen") == "harness"
+        and row.get("resolved") is True
+        and isinstance(row.get("model"), str)
+    }
+    return steps, models
+
+
+def seated_rows(tasks, routes):
+    """The cost rows of the steps a seat serves, in the check's order."""
+    steps, models = routes
+    return [
+        t
+        for t in tasks
+        if isinstance(t.get("task"), str)
+        and (t["task"] in steps or (isinstance(t.get("model"), str) and t["model"] in models))
+    ]
+
+
+def quota_lines(top, tasks, seated, calls, quota):
+    """A bound whose seated share is the API counterfactual of a subscription quota.
+
+    A seat's spend draws on its subscription, which Nika does not meter: the check prices its
+    steps at API prices, so that share is a comparison, never a dollar maximum. The steps
+    outside a seat keep their bound.
+    """
+    shares = [number(t.get("usd")) for t in seated]
+    if any(share is None or share < 0 for share in shares):
+        # A seated step's share is not a number: the dollars cannot be split, so none is stated.
+        return ["Cost: not stated by the check (run `nika check` to read it)", "  - " + quota]
+    share = min(sum(shares), top)
+    rest = top - share
+    # Below a billionth of the total, the rest is the float sum's own error, never spend.
+    rest = 0.0 if rest <= 1e-9 * max(top, 1.0) else rest
+    others = [t for t in tasks if not any(t is s for s in seated)]
+
+    def thinks(rows):
+        return any(t.get("reasoning_beyond") is True for t in rows)
+
+    if not others and not calls:
+        lines = ["Cost: " + quota]
+        if share > 0:
+            what = "visible output" if thinks(seated) else "model output"
+            more = "; the thinking of a reasoning step counts beyond it" if thinks(seated) else ""
+            lines.append(
+                f"  - API counterfactual: up to {money(share)} of {what} per run at API prices"
+                f"{more} (prompts not counted), never a cap on what the seat's plan bills"
+            )
+        return lines
+    if rest == 0:
+        first = "Cost: $0 of model output per run outside a seat"
+    elif thinks(others):
+        first = (
+            f"Cost: at most {money(rest)} of visible output per run outside a seat; the "
+            "thinking of a reasoning step is billed beyond it (prompts not counted)"
+        )
+    else:
+        first = (
+            f"Cost: at most {money(rest)} of model output per run outside a seat "
+            "(prompts not counted)"
+        )
+    tail = f"; API counterfactual: up to {money(share)} more" if share > 0 else ""
+    return [first, "  - " + quota + tail]
+
+
+def cost_lines(value, routes=(frozenset(), frozenset())):
     """The cost, as the check states it: never a bound it does not give."""
     if not isinstance(value, dict):
         return ["Cost: not stated by the check (run `nika check` to read it)"]
@@ -496,6 +582,12 @@ def cost_lines(value):
     # output's alone.
     beyond = any(t.get("reasoning_beyond") is True for t in tasks)
     side = side_costs(cost)
+    seated = seated_rows(tasks, routes)
+    names = listing([t["task"] for t in seated], "")
+    quota = (
+        f"through a seat ({names}), spend draws on its subscription quota, "
+        "which Nika does not meter in dollars"
+    )
     lines = []
     if not tasks and not calls:
         lines.append("Cost: no text model call" if side else "Cost: no model call")
@@ -503,10 +595,16 @@ def cost_lines(value):
         lines.append("Cost: " + unbounded_reason(cost, tasks))
         if beyond:
             lines.append("  - a reasoning step also bills its thinking beyond what it shows")
+        if seated:
+            lines.append("  - " + quota)
     else:
         top = number(cost.get("bounded_total_usd"))
         if top is None or top < 0:
             lines.append("Cost: not stated by the check (run `nika check` to read it)")
+            if seated:
+                lines.append("  - " + quota)
+        elif seated:
+            lines.extend(quota_lines(top, tasks, seated, calls, quota))
         elif beyond:
             lines.append(
                 f"Cost: at most {money(top)} of visible output per run; the thinking of a "

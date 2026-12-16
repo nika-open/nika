@@ -206,7 +206,12 @@ itself, or called over such a list), or a model with no catalog price, which
 no longer reads as a missing cap. A workflow that only calls other workflows
 gets their bound instead of « no model call », a proven zero reads as $0, a
 bound is rounded up, and where a step of the file itself bills its thinking
-beyond its cap the bound covers only the visible output. A paid media or
+beyond its cap the bound covers only the visible output. A step a seat
+serves (one the journey routes through a seat, or a model the access plan
+admits through one) draws on the seat's subscription quota, which Nika does
+not meter in dollars: the check's API price for it reads as a
+counterfactual, never as a dollar maximum, and the steps outside a seat keep
+their own bound. A paid media or
 tool call is said to add its price only when the check prices it, and one
 with no price is said to have none. « Can reach » names the declared and
 inferred hosts, a model off this machine or named at launch, the provider of

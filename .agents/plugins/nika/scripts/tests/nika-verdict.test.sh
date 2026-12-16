@@ -72,6 +72,24 @@ case "$2" in
   *localdefault*)
     echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"data_journey":{"model_endpoints":[{"task":"ask","model":"ollama/llama3.2","provider":"ollama","locus":"local","priced":false,"seat":{"id":"codex"}}],"seats":[{"seat":{"id":"codex"},"tasks":["ask"],"terms_unknown_for":["ask"]}]}}'
     ;;
+  *subquota*)
+    echo '{"clean":true,"findings":[],"verdicts":{"run_ready":true},"permits":{"needed":{"tools":[]}},"access_plan":[{"access":"antigravity","billing":"unknown","chosen":"harness","model":"gemini/gemini-4-hydrogen","resolved":true}],"cost":{"tasks":[{"task":"direct","model":"gemini/gemini-4-hydrogen","usd":0.75,"unbounded_reason":null},{"task":"render","model":"gemini/gemini-4-hydrogen","usd":6.0,"unbounded_reason":null}],"has_unbounded":false,"bounded_total_usd":6.75},"data_journey":{"model_endpoints":[{"task":"direct","model":"gemini/gemini-4-hydrogen","provider":"gemini","locus":"cloud","priced":true,"seat":{"id":"antigravity"}},{"task":"render","model":"gemini/gemini-4-hydrogen","provider":"gemini","locus":"cloud","priced":true,"seat":{"id":"antigravity"}}],"seats":[{"seat":{"id":"antigravity"},"tasks":["direct","render"],"terms_unknown_for":["direct","render"]}]}}'
+    ;;
+  *lanequota*)
+    echo '{"clean":true,"findings":[],"verdicts":{"run_ready":true},"permits":{"needed":{"tools":[]}},"access_plan":[{"access":"codex","billing":"unknown","chosen":"harness","model":"openai/gpt-5.5","resolved":true}],"cost":{"tasks":[{"task":"ask","model":"openai/gpt-5.5","usd":0.5,"unbounded_reason":null}],"has_unbounded":false,"bounded_total_usd":0.5}}'
+    ;;
+  *splitquota*)
+    echo '{"clean":true,"findings":[],"verdicts":{"run_ready":true},"permits":{"needed":{"tools":[]}},"cost":{"tasks":[{"task":"draft","model":"openai/gpt-5.5","usd":0.5,"unbounded_reason":null},{"task":"polish","model":"anthropic/claude-sonnet-4-6","usd":0.25,"unbounded_reason":null}],"has_unbounded":false,"bounded_total_usd":0.75},"data_journey":{"model_endpoints":[{"task":"draft","model":"openai/gpt-5.5","provider":"openai","locus":"cloud","priced":true,"seat":{"id":"codex"}},{"task":"polish","model":"anthropic/claude-sonnet-4-6","provider":"anthropic","locus":"cloud","priced":true}],"seats":[{"seat":{"id":"codex"},"tasks":["draft"],"terms_unknown_for":["draft"]}]}}'
+    ;;
+  *openquota*)
+    echo '{"clean":true,"findings":[],"verdicts":{"run_ready":true},"permits":{"needed":{"tools":[]}},"cost":{"tasks":[{"task":"ask","model":"openai/gpt-5.5","usd":null,"unbounded_reason":"NoTokenLimit"}],"has_unbounded":true,"bounded_total_usd":0.0},"data_journey":{"model_endpoints":[{"task":"ask","model":"openai/gpt-5.5","provider":"openai","locus":"cloud","priced":true,"seat":{"id":"codex"}}],"seats":[{"seat":{"id":"codex"},"tasks":["ask"],"terms_unknown_for":["ask"]}]}}'
+    ;;
+  *thinkquota*)
+    echo '{"clean":true,"findings":[],"verdicts":{"run_ready":true},"permits":{"needed":{"tools":[]}},"cost":{"tasks":[{"task":"ask","model":"openai/gpt-5.5","usd":0.024,"unbounded_reason":null,"reasoning_beyond":true}],"has_unbounded":false,"bounded_total_usd":0.024},"data_journey":{"model_endpoints":[{"task":"ask","model":"openai/gpt-5.5","provider":"openai","locus":"cloud","priced":true,"seat":{"id":"codex"}}],"seats":[{"seat":{"id":"codex"},"tasks":["ask"],"terms_unknown_for":["ask"]}]}}'
+    ;;
+  *oddquota*)
+    echo '{"clean":true,"findings":[],"permits":{"needed":{"tools":[]}},"access_plan":[null,"x",{"chosen":"harness","resolved":true,"model":["m"]}],"cost":{"tasks":[{"task":"ask","model":"openai/gpt-5.5","usd":"x"},{"task":["ask"],"usd":1}],"has_unbounded":false,"bounded_total_usd":0.5},"data_journey":{"model_endpoints":[{"task":"ask","model":"openai/gpt-5.5","provider":"openai","locus":"cloud","seat":{"id":"codex"}}],"seats":[{"seat":{"id":"codex"},"tasks":["ask"]}]}}'
+    ;;
   *refused*)
     echo '{"clean":true,"findings":[],"verdicts":{"run_ready":false,"blockers":["access: declared access refused · the mock cannot run through a harness seat"]},"permits":{"needed":{"tools":[]}},"data_journey":{"model_endpoints":[{"task":"ask","model":"mock/echo","provider":"mock","locus":"local","priced":false}]}}'
     ;;
@@ -228,7 +246,7 @@ case "$2" in
 esac
 STUB
 chmod +x "$ROOT/bin/nika"
-for name in good bad crash slow seated launch codexseat covered cloud mockdefault localdefault rehearsal refused unpriced uncapped mixedseat oddseats oddjourney startmodel composedopen childonly childpriced zerospend oddcost oddreport mediaopen mediapriced toolopen hugenum digitwall findingsmap fanlist thinkbeyond parsefail infcost tinycost deepnest localtool toolpriced mediadecided surrogate nopermits bigcost partialnet partialfs deepvalue inputmodel agentnet unknownloc anytool plainfile grantprompt constmodel kelvin taskmodel retentiontext askfirst globtool globgrant childgrant nomodel; do printf 'nika: %s\ntasks: {}\n' "$name" >"$ROOT/$name.nika"; done
+for name in good bad crash slow seated launch codexseat covered cloud mockdefault localdefault rehearsal refused unpriced uncapped mixedseat oddseats oddjourney startmodel composedopen childonly childpriced zerospend oddcost oddreport mediaopen mediapriced toolopen hugenum digitwall findingsmap fanlist thinkbeyond parsefail infcost tinycost deepnest localtool toolpriced mediadecided surrogate nopermits bigcost partialnet partialfs deepvalue inputmodel agentnet unknownloc anytool plainfile grantprompt constmodel kelvin taskmodel retentiontext askfirst globtool globgrant childgrant nomodel subquota lanequota splitquota openquota thinkquota oddquota; do printf 'nika: %s\ntasks: {}\n' "$name" >"$ROOT/$name.nika"; done
 verdict() { (cd "$ROOT" && env -u CARGO_TARGET_DIR NIKA_BIN="$ROOT/bin/nika" NIKA_KIT_TIMEOUT_SECONDS=1 python3 "$VERDICT" "$@" 2>&1); }
 
 out="$(verdict good.nika)"
@@ -487,6 +505,35 @@ check "and only this file's steps are said not to ask" "$out" "Asks you first: n
 out="$(verdict nomodel.nika)"
 check "a step with no model is said to name none" "$out" "Cost: no dollar limit, because a step names no model"
 refuse "never guessed to be a local model" "$out" "local"
+
+out="$(verdict subquota.nika)"
+check "a seated route's spend is the seat's subscription quota" "$out" "Cost: through a seat (direct, render), spend draws on its subscription quota, which Nika does not meter in dollars"
+check "and the dollar figure is the API counterfactual, never a cap" "$out" "  - API counterfactual: up to \$6.75 of model output per run at API prices (prompts not counted), never a cap on what the seat's plan bills"
+refuse "never a dollar maximum for a quota" "$out" "at most \$"
+check "and the route is still ready" "$out" "Verdict: ready to run"
+
+out="$(verdict lanequota.nika)"
+check "a model the resolver gives a seat draws its quota too" "$out" "Cost: through a seat (ask), spend draws on its subscription quota, which Nika does not meter in dollars"
+refuse "and is never a dollar maximum" "$out" "at most \$"
+
+out="$(verdict splitquota.nika)"
+check "the steps outside a seat keep their dollar bound" "$out" "Cost: at most \$0.25 of model output per run outside a seat (prompts not counted)"
+check "and the seated step's dollars are its counterfactual, apart" "$out" "  - through a seat (draft), spend draws on its subscription quota, which Nika does not meter in dollars; API counterfactual: up to \$0.5 more"
+refuse "never the whole sum as a maximum" "$out" "at most \$0.75"
+
+out="$(verdict openquota.nika)"
+check "an open seated step keeps its reason" "$out" "Cost: no upper limit, because a step has no token cap"
+check "and says its spend draws on the quota" "$out" "  - through a seat (ask), spend draws on its subscription quota, which Nika does not meter in dollars"
+
+out="$(verdict thinkquota.nika)"
+check "a seated reasoning step's counterfactual is the visible output's alone" "$out" "  - API counterfactual: up to \$0.024 of visible output per run at API prices; the thinking of a reasoning step counts beyond it (prompts not counted), never a cap on what the seat's plan bills"
+refuse "and never a dollar maximum" "$out" "at most \$"
+
+out="$(verdict oddquota.nika)"
+rc_is "odd access and cost rows never crash the quota line" 0 $?
+refuse "and never a traceback" "$out" "Traceback"
+check "a seated share it cannot read leaves the dollars unstated" "$out" "Cost: not stated by the check"
+check "and a seated step with no dollar figure still says its quota" "$out" "  - through a seat (ask), spend draws on its subscription quota"
 
 out="$(verdict bad.nika)"
 rc_is "a refusal is exit 2" 2 $?

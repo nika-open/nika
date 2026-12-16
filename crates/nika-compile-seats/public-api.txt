@@ -708,6 +708,7 @@ impl<T> outref::AsOut<T> for nika_compile_seats::decide::system_one::Usage where
 pub fn nika_compile_seats::decide::system_one::Usage::as_out(&mut self) -> outref::Out<'_, T>
 impl<T> typenum::type_operators::Same for nika_compile_seats::decide::system_one::Usage
 pub type nika_compile_seats::decide::system_one::Usage::Output = T
+pub const nika_compile_seats::decide::system_one::MODELS: [&str; 2]
 pub fn nika_compile_seats::decide::system_one::answer(parsed: &serde_json::value::Value, id: &str) -> core::result::Result<(nika_compile_seats::decide::ChoiceAnswer, core::option::Option<u64>), alloc::string::String>
 pub fn nika_compile_seats::decide::system_one::body(model: &str, questions: &[&nika_compile_seats::decide::ChoiceQuestion], order: nika_compile_seats::decide::system_one::Order) -> alloc::vec::Vec<u8>
 pub fn nika_compile_seats::decide::system_one::criteria(question: &nika_compile_seats::decide::ChoiceQuestion) -> serde_json::map::Map<alloc::string::String, serde_json::value::Value>

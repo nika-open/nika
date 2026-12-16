@@ -2625,6 +2625,7 @@ dependencies = [
  "nika-kernel",
  "nika-types",
  "reqwest",
+ "rustls",
  "tokio",
  "url",
 ]

@@ -1251,6 +1251,9 @@ pub nika_kernel_core::io::http::HttpError::ConnectionKeptHeader
 pub nika_kernel_core::io::http::HttpError::ConnectionKeptHeader::header: alloc::string::String
 pub nika_kernel_core::io::http::HttpError::ConnectionLeftOrigin
 pub nika_kernel_core::io::http::HttpError::ConnectionLeftOrigin::host: alloc::string::String
+pub nika_kernel_core::io::http::HttpError::Dns
+pub nika_kernel_core::io::http::HttpError::Dns::host: alloc::string::String
+pub nika_kernel_core::io::http::HttpError::Dns::reason: alloc::string::String
 pub nika_kernel_core::io::http::HttpError::HostNotAllowed
 pub nika_kernel_core::io::http::HttpError::HostNotAllowed::host: alloc::string::String
 pub nika_kernel_core::io::http::HttpError::Other
@@ -1265,6 +1268,8 @@ pub nika_kernel_core::io::http::HttpError::SsrfBlocked
 pub nika_kernel_core::io::http::HttpError::SsrfBlocked::url: alloc::string::String
 pub nika_kernel_core::io::http::HttpError::Timeout
 pub nika_kernel_core::io::http::HttpError::Timeout::duration_ms: u64
+pub nika_kernel_core::io::http::HttpError::Tls
+pub nika_kernel_core::io::http::HttpError::Tls::reason: alloc::string::String
 pub nika_kernel_core::io::http::HttpError::TooLarge
 pub nika_kernel_core::io::http::HttpError::TooLarge::max: u64
 pub nika_kernel_core::io::http::HttpError::TooLarge::size: u64
@@ -1499,14 +1504,18 @@ pub fn nika_kernel_core::io::http::HttpStreamResponse::as_any(&self) -> &(dyn co
 #[non_exhaustive] pub struct nika_kernel_core::io::http::RedirectHop
 pub nika_kernel_core::io::http::RedirectHop::content_type: core::option::Option<alloc::string::String>
 pub nika_kernel_core::io::http::RedirectHop::elapsed: core::option::Option<core::time::Duration>
+pub nika_kernel_core::io::http::RedirectHop::headers: alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
+pub nika_kernel_core::io::http::RedirectHop::headers_left_out: usize
 pub nika_kernel_core::io::http::RedirectHop::location: core::option::Option<alloc::string::String>
 pub nika_kernel_core::io::http::RedirectHop::status: u16
 pub nika_kernel_core::io::http::RedirectHop::url: alloc::string::String
 impl nika_kernel_core::io::http::RedirectHop
+pub fn nika_kernel_core::io::http::RedirectHop::headers_value(&self) -> serde_json::value::Value
 pub fn nika_kernel_core::io::http::RedirectHop::new(url: impl core::convert::Into<alloc::string::String>, status: u16) -> Self
 pub fn nika_kernel_core::io::http::RedirectHop::to_value(&self) -> serde_json::value::Value
 pub fn nika_kernel_core::io::http::RedirectHop::with_content_type(self, content_type: core::option::Option<alloc::string::String>) -> Self
 pub fn nika_kernel_core::io::http::RedirectHop::with_elapsed(self, elapsed: core::time::Duration) -> Self
+pub fn nika_kernel_core::io::http::RedirectHop::with_headers(self, headers: impl core::iter::traits::collect::IntoIterator<Item = (alloc::string::String, alloc::string::String)>) -> Self
 pub fn nika_kernel_core::io::http::RedirectHop::with_location(self, location: core::option::Option<alloc::string::String>) -> Self
 impl core::clone::Clone for nika_kernel_core::io::http::RedirectHop
 pub fn nika_kernel_core::io::http::RedirectHop::clone(&self) -> nika_kernel_core::io::http::RedirectHop
@@ -1615,8 +1624,10 @@ impl<T> core::convert::From<T> for nika_kernel_core::io::http::RequestSecrets
 pub fn nika_kernel_core::io::http::RequestSecrets::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_kernel_core::io::http::RequestSecrets where T: 'static
 pub fn nika_kernel_core::io::http::RequestSecrets::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub const nika_kernel_core::io::http::MAX_HOP_HEADERS: usize
+pub const nika_kernel_core::io::http::MAX_HOP_HEADER_BYTES: usize
 pub const nika_kernel_core::io::http::MAX_REDIRECTS_CEILING: u8
-pub const nika_kernel_core::io::http::SENSITIVE_HEADERS: [&str; 12]
+pub const nika_kernel_core::io::http::SENSITIVE_HEADERS: [&str; 20]
 pub trait nika_kernel_core::io::http::HttpClient: nika_kernel_core::io::http::HttpGet + nika_kernel_core::io::http::HttpPost
 impl<T: nika_kernel_core::io::http::HttpGet + nika_kernel_core::io::http::HttpPost> nika_kernel_core::io::http::HttpClient for T
 pub trait nika_kernel_core::io::http::HttpGet: core::marker::Send + core::marker::Sync

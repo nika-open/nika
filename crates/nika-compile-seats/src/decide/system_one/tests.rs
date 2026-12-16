@@ -701,6 +701,11 @@ fn the_planned_rate_never_counts_a_measured_body_short() {
     assert!(declared.fits(174_080, 0));
     assert!(!declared.fits(174_096, 0));
     assert_eq!(Declared::of("jev-test"), None);
+    // #2368 · the current published model keeps the same documented limits, and is the first
+    // the published list names; an alias names no capacity of its own.
+    assert_eq!(super::MODELS[0], "jev-1.14.0");
+    assert_eq!(Declared::of("jev-1.14.0"), Some(declared));
+    assert_eq!(Declared::of("jev-latest"), None);
 }
 
 /// `Alphabetical` writes today's bytes exactly; `Question` and `Reversed` write the criteria in

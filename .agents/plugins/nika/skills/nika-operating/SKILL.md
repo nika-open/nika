@@ -66,8 +66,9 @@ once: do not ask twice.
 **Absent is not the unconfined floor — it is ZERO authority.** A body
 carrying any effect with no `permits:` block refuses `NIKA-AUTH-006`
 at check, before a token is spent, and the runtime gates refuse before
-any spawn. A pure-compute body states the zero explicitly:
-`permits: {}`.
+any spawn. Under a declared block, an effect it does not grant refuses
+`NIKA-SEC-004`, naming the axis (`tools`, `fs`, `net`, `exec`). A
+pure-compute body states the zero explicitly: `permits: {}`.
 
 ```
 nika check <file> --infer-permits

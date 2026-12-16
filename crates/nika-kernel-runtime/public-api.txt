@@ -256,6 +256,53 @@ pub const nika_kernel_runtime::errors::NIKA_231: nika_error::codes::NikaCode
 pub const nika_kernel_runtime::errors::NIKA_232: nika_error::codes::NikaCode
 pub const nika_kernel_runtime::errors::NIKA_233: nika_error::codes::NikaCode
 pub mod nika_kernel_runtime::tool_executor
+#[non_exhaustive] pub enum nika_kernel_runtime::tool_executor::RequestFailure
+pub nika_kernel_runtime::tool_executor::RequestFailure::Connect
+pub nika_kernel_runtime::tool_executor::RequestFailure::Dns
+pub nika_kernel_runtime::tool_executor::RequestFailure::Extract
+pub nika_kernel_runtime::tool_executor::RequestFailure::Limit
+pub nika_kernel_runtime::tool_executor::RequestFailure::Loop
+pub nika_kernel_runtime::tool_executor::RequestFailure::Other
+pub nika_kernel_runtime::tool_executor::RequestFailure::Status
+pub nika_kernel_runtime::tool_executor::RequestFailure::Timeout
+pub nika_kernel_runtime::tool_executor::RequestFailure::Tls
+pub nika_kernel_runtime::tool_executor::RequestFailure::TooLarge
+impl nika_kernel_runtime::tool_executor::RequestFailure
+pub const fn nika_kernel_runtime::tool_executor::RequestFailure::as_str(self) -> &'static str
+impl core::clone::Clone for nika_kernel_runtime::tool_executor::RequestFailure
+pub fn nika_kernel_runtime::tool_executor::RequestFailure::clone(&self) -> nika_kernel_runtime::tool_executor::RequestFailure
+impl core::cmp::Eq for nika_kernel_runtime::tool_executor::RequestFailure
+impl core::cmp::PartialEq for nika_kernel_runtime::tool_executor::RequestFailure
+pub fn nika_kernel_runtime::tool_executor::RequestFailure::eq(&self, other: &nika_kernel_runtime::tool_executor::RequestFailure) -> bool
+impl core::fmt::Debug for nika_kernel_runtime::tool_executor::RequestFailure
+pub fn nika_kernel_runtime::tool_executor::RequestFailure::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_kernel_runtime::tool_executor::RequestFailure
+impl core::marker::StructuralPartialEq for nika_kernel_runtime::tool_executor::RequestFailure
+impl<D> owo_colors::OwoColorize for nika_kernel_runtime::tool_executor::RequestFailure
+impl<T, U> core::convert::Into<U> for nika_kernel_runtime::tool_executor::RequestFailure where U: core::convert::From<T>
+pub fn nika_kernel_runtime::tool_executor::RequestFailure::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_kernel_runtime::tool_executor::RequestFailure where U: core::convert::Into<T>
+pub type nika_kernel_runtime::tool_executor::RequestFailure::Error = core::convert::Infallible
+pub fn nika_kernel_runtime::tool_executor::RequestFailure::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_kernel_runtime::tool_executor::RequestFailure where U: core::convert::TryFrom<T>
+pub type nika_kernel_runtime::tool_executor::RequestFailure::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_kernel_runtime::tool_executor::RequestFailure::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_kernel_runtime::tool_executor::RequestFailure where T: core::clone::Clone
+pub type nika_kernel_runtime::tool_executor::RequestFailure::Owned = T
+pub fn nika_kernel_runtime::tool_executor::RequestFailure::clone_into(&self, target: &mut T)
+pub fn nika_kernel_runtime::tool_executor::RequestFailure::to_owned(&self) -> T
+impl<T> core::any::Any for nika_kernel_runtime::tool_executor::RequestFailure where T: 'static + ?core::marker::Sized
+pub fn nika_kernel_runtime::tool_executor::RequestFailure::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_kernel_runtime::tool_executor::RequestFailure where T: ?core::marker::Sized
+pub fn nika_kernel_runtime::tool_executor::RequestFailure::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_kernel_runtime::tool_executor::RequestFailure where T: ?core::marker::Sized
+pub fn nika_kernel_runtime::tool_executor::RequestFailure::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_kernel_runtime::tool_executor::RequestFailure where T: core::clone::Clone
+pub unsafe fn nika_kernel_runtime::tool_executor::RequestFailure::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_kernel_runtime::tool_executor::RequestFailure
+pub fn nika_kernel_runtime::tool_executor::RequestFailure::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_kernel_runtime::tool_executor::RequestFailure where T: 'static
+pub fn nika_kernel_runtime::tool_executor::RequestFailure::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub enum nika_kernel_runtime::tool_executor::StopOutcome
 pub nika_kernel_runtime::tool_executor::StopOutcome::NotSent
 pub nika_kernel_runtime::tool_executor::StopOutcome::Unknown
@@ -555,6 +602,7 @@ pub fn nika_kernel_runtime::tool_executor::ToolCallId::as_any(&self) -> &(dyn co
 impl<T> serde_core::de::DeserializeOwned for nika_kernel_runtime::tool_executor::ToolCallId where T: for<'de> serde_core::de::Deserialize<'de>
 #[non_exhaustive] pub struct nika_kernel_runtime::tool_executor::ToolErrorDetails
 pub nika_kernel_runtime::tool_executor::ToolErrorDetails::accepted: core::option::Option<alloc::vec::Vec<u16>>
+pub nika_kernel_runtime::tool_executor::ToolErrorDetails::failure: core::option::Option<nika_kernel_runtime::tool_executor::RequestFailure>
 pub nika_kernel_runtime::tool_executor::ToolErrorDetails::redirect: core::option::Option<alloc::boxed::Box<nika_kernel_runtime::tool_executor::StoppedRedirect>>
 pub nika_kernel_runtime::tool_executor::ToolErrorDetails::spent: core::option::Option<nika_kernel_runtime::tool_executor::SpentBeforeFailure>
 pub nika_kernel_runtime::tool_executor::ToolErrorDetails::status_code: core::option::Option<u16>
@@ -564,6 +612,7 @@ pub fn nika_kernel_runtime::tool_executor::ToolErrorDetails::is_empty(&self) -> 
 pub fn nika_kernel_runtime::tool_executor::ToolErrorDetails::new() -> Self
 pub fn nika_kernel_runtime::tool_executor::ToolErrorDetails::to_value(&self) -> serde_json::value::Value
 pub fn nika_kernel_runtime::tool_executor::ToolErrorDetails::with_accepted(self, accepted: alloc::vec::Vec<u16>) -> Self
+pub fn nika_kernel_runtime::tool_executor::ToolErrorDetails::with_failure(self, failure: nika_kernel_runtime::tool_executor::RequestFailure) -> Self
 pub fn nika_kernel_runtime::tool_executor::ToolErrorDetails::with_redirect(self, stopped: nika_kernel_runtime::tool_executor::StoppedRedirect) -> Self
 pub fn nika_kernel_runtime::tool_executor::ToolErrorDetails::with_spent(self, spent: nika_kernel_runtime::tool_executor::SpentBeforeFailure) -> Self
 pub fn nika_kernel_runtime::tool_executor::ToolErrorDetails::with_status_code(self, status: u16) -> Self

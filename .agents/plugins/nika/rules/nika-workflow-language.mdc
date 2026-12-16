@@ -18,6 +18,15 @@ Envelope: nine keys — `nika` · `model` · `inputs` · `const` · `secrets` ·
 - `invoke:` builtin/MCP tool (`tool`, `args`) — HTTP fetch = `tool: nika:fetch` (a tool, not a verb)
 - `agent:` multi-turn loop (`prompt`, `tools`, `max_turns`, `max_tokens_total`)
 
+## Task shapes (each checked clean on 0.128.0; examples in the authoring skill's `references/language.md`)
+- `for_each:` is a block: `items:` (required) · `max_parallel:` (absent = UNBOUNDED, cap it for a fan that reaches a host · 1 = sequential) · `max_items: 50` (a longer list fails, never truncated: `NIKA-PARSE-019` for a literal list, `NIKA-VAR-006` at run for a computed one) · `min_interval: "1s"` (least time between two starts) · `deadline: "2m"` (the whole fan, `NIKA-TIMEOUT-001`, never retried; the task's `timeout:` bounds each item) · `fail_fast:`.
+- A fan over an earlier task's output binds it first: `with: { rows: "${{ tasks.listed.output }}" }`, then `items: ${{ with.rows }}`. A direct `tasks.` reference in `items:` is `NIKA-VAR-021`; `nika check --fix` hoists it.
+- `group: sources` on each member; one consumer reads `with: { all: "${{ group.sources }}" }`, an array of `{ id, status, output, error, duration_ms }`.
+- `exec:` `ok_exit: [0, 1]` settles those exit codes as success in every capture mode; any other exit fails `NIKA-EXEC-001`.
+- `retry:` `backoff_strategy:` is `fixed`, `linear` or `exponential` (the default).
+- `nika:fetch` `redirects: { max: 3 }` (or `follow: false`) adds `hops` to the output, one `{ url, status_code, location, content_type, elapsed_ms }` per answer; every hop's host must be in `permits.net.http`.
+- A rule table: `nika test <file> --case <name> --var key=value --update` pins one case (`<file>.<name>.case.json` holds its inputs, and may hold `expect`); `nika test <file>` runs every case.
+
 ## The 3 value authorities (the family is closed)
 - `inputs:` typed parameters a caller supplies (`--var key=value` at run time — a DEPLOYMENT-supplied value is one of these too: `required: false` with a `default:`) · `const:` fixed values baked into the file · `secrets:` governed store references. The value authorities are exactly three.
 - Any other namespace refuses `NIKA-VALUES-003`. `config:` is NOT among them — since the 9-key envelope it is not a field at all, so it refuses `NIKA-PARSE-005` (measured), with no dedicated migration teaching. `vars:` and `env:` are dead envelope fields (`NIKA-VALUES-001` · `NIKA-VALUES-002`) — classify each entry by the role it plays; `nika check --fix` migrates the `vars:` half, `env:` is a human classification.
@@ -25,7 +34,7 @@ Envelope: nine keys — `nika` · `model` · `inputs` · `const` · `secrets` ·
 ## Authoring Discipline
 - Interpolation uses `${{ inputs.x }}` · `${{ const.x }}` · `${{ secrets.X }}` · `${{ tasks.id.output }}` · `${{ with.alias }}`.
 - Bindings use `with: { alias: "${{ tasks.id.output }}" }` then `${{ with.alias }}` — inside a FLOW mapping the value is quoted, or YAML reads `{{` as a nested map (`NIKA-PARSE-001`); in block style, `alias: ${{ tasks.id.output }}` on its own line under `with:`, a bare reference is fine.
-- `permits:` IS the boundary, and ABSENT MEANS ZERO AUTHORITY: any effect without a grant refuses `NIKA-AUTH-006` at check, before a token is spent. A pure-compute body states the zero explicitly as `permits: {}`. `nika check --infer-permits` prints the tightest block. Every permit bound is a literal, never an interpolation (`NIKA-AUTH-007`), and `*.example.com` is refused — name exact hosts (`NIKA-AUTH-010`).
+- `permits:` IS the boundary, and ABSENT MEANS ZERO AUTHORITY: with no `permits:` block at all, any effect refuses `NIKA-AUTH-006` at check, before a token is spent. Once a block is declared, an effect it does not grant refuses `NIKA-SEC-004`, and the finding names the axis (`tools`, `fs`, `net` or `exec`) and the thing to grant. A pure-compute body states the zero explicitly as `permits: {}`. `nika check --infer-permits` prints the tightest block. Every permit bound is a literal, never an interpolation (`NIKA-AUTH-007`), and `*.example.com` is refused — name exact hosts (`NIKA-AUTH-010`).
 - A spawned child inherits NOTHING from the engine: its environment is composed from a cleared slate — the runner floor ∪ the names in `permits: { env: [NAME] }` ∪ the task's own `env:` map. A variable the child needs must be named.
 - Models use the combined form `provider/name` (for example `mock/echo`, `ollama/qwen3.5:4b`, `mistral/mistral-small`).
 - Edges are declared, never restated: a `with:` binding reading `${{ tasks.id.output }}` IS the data edge · `after: { task_id: success }` is the control edge (predicates: `success` · `failure` · `skipped` · `terminal` · `unwind`, the last being best-effort cleanup for a producer that started; it does not run for an unstarted producer and process death can prevent it, replacing the dead `on_finally:`). `depends_on` is dead — `nika check --fix` migrates it.
@@ -33,3 +42,14 @@ Envelope: nine keys — `nika` · `model` · `inputs` · `const` · `secrets` ·
 - After every edit, run `nika check <file>` — `--fix` heals the mechanical
   renames, the diagnostics teach the rest.
 - Unknown code? Run `nika explain NIKA-XXXX`.
+
+## Common mistakes (each met on 0.128.0 · code → fix)
+- `NIKA-SEC-006` (into a task's arguments) or `NIKA-SEC-007` (into `outputs:`) on reading a secret-bearing task's record (`tasks.send.output`, `.status`) → keep that record out of every value: test it in a `when:` only, or order the next task with `after: { send: success }`; never widen the secret's `egress:` to read a status.
+- `NIKA-SEC-014` on a task that binds a confirm gate's answer without testing it → every task that binds the answer tests it: `when: ${{ with.go == true }}`.
+- `NIKA-BUILTIN-FETCH-001` « documentation host … is not dialed » on `example.com`, `example.org` or `*.invalid` (RFC 2606/6761; check warns with a `documentation-host` hint) → a real host in any file that runs; keep those names for files that are never run.
+- `NIKA-SEC-004 · … reached by a redirect from …` at run, after a clean check → add the redirect's host to `permits.net.http`; check's `NIKA-DRIFT-001` hint calls that entry unused, keep it.
+- `NIKA-VAR-021` on a `tasks.` reference inside a task body (`args:`, `for_each.items:`) → bind it in `with:` and read `${{ with.alias }}`; `nika check --fix` hoists it.
+- `NIKA-AUTH-006` → the file has no `permits:` block: add one (`nika check --infer-permits` prints it). `NIKA-SEC-004 · tools|fs|net|exec` → the block exists and misses that grant: add the one thing the finding names.
+- `NIKA-PARSE-*` → the check stopped at the parse and shows nothing else yet: fix it and check again, the other findings appear only once the file parses.
+- `NIKA-PARSE-005` on `net.http:` or `fs.read:` under `permits:` → the keys nest: `net: { http: ["host"] }`, `fs: { read: ["./path"] }`.
+- `NIKA-SEC-001` « … was denied » at run, after a clean check, on an `exec:` whose program opens a file → grant that file in `permits.fs.read` (measured on macOS).

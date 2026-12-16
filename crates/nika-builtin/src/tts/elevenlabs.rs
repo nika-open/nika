@@ -100,7 +100,9 @@ fn map_transport(error: HttpError) -> BuiltinFailure {
             format!("elevenlabs timed out after {duration_ms}ms — raise `timeout_ms:`"),
         )
         .with_transient(true),
-        HttpError::Connection { reason } => {
+        HttpError::Connection { reason }
+        | HttpError::Dns { reason, .. }
+        | HttpError::Tls { reason } => {
             BuiltinFailure::new(C_REQUEST, format!("elevenlabs connection failed: {reason}"))
                 .with_transient(true)
         }

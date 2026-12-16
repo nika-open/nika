@@ -193,8 +193,10 @@ pub struct HarnessInferRequest {
     pub schema: Option<Value>,
     /// Task deadline.
     pub timeout: Option<Duration>,
-    /// An explicit native reasoning effort: forwarded exactly by an ACP completion, refused
-    /// by a direct one-shot seat (its argv carries no effort selection) — never dropped.
+    /// An explicit native reasoning effort: forwarded exactly by an ACP completion and by a
+    /// direct one-shot whose CLI takes an effort flag
+    /// ([`nika_types::access::HarnessRuntime::one_shot_effort`]), refused by one whose CLI takes
+    /// none — never dropped.
     pub effort: Option<String>,
 }
 
@@ -258,7 +260,64 @@ pub struct HarnessInferOutcome {
     /// The responding model the CLI itself named (`modelUsage` · `assistant.message.model`),
     /// when it named exactly one; absent stays absent (never copied from the request).
     pub observed_model: Option<String>,
+    /// The flag the one-shot carried the requested effort with (`model_reasoning_effort`,
+    /// `--effort`, `--reasoning-effort`), when it carried one: what the adapter sent, never a
+    /// read-back (a one-shot reports no effort in effect).
+    pub effort_option: Option<String>,
+    /// The effort value sent beside [`Self::effort_option`], exactly as requested.
+    pub transmitted_effort: Option<String>,
 }
+
+/// The one-shot effort `seat` carries `level` with, or the refusal before the seat is spawned:
+/// a seat whose one-shot takes no effort, or a level outside the closed list its CLI documents
+/// (#2372).
+pub(crate) fn one_shot_effort(
+    seat: &str,
+    level: &str,
+) -> Result<nika_types::access::OneShotEffort, InferGradeError> {
+    let Some(effort) =
+        nika_types::access::HarnessRuntime::lookup(seat).and_then(|row| row.one_shot_effort)
+    else {
+        return Err(refused(format!(
+            "reasoning effort `{}` cannot ride this direct one-shot: its command carries no \
+             effort flag; nothing was sent",
+            crate::quote::quoted(level)
+        )));
+    };
+    if !effort.takes(level) {
+        return Err(refused(format!(
+            "reasoning effort `{}` is not a level the `{seat}` one-shot takes ({}, as {} \
+             documents it); nothing was sent",
+            crate::quote::quoted(level),
+            effort.levels_line(),
+            effort.measured
+        )));
+    }
+    Ok(effort)
+}
+
+/// The refusal of an effort on a CLI older than the first version measured to take its flag:
+/// its spawn-time `--version` answered `version`, before any prompt (#2372).
+pub(crate) fn effort_version(
+    effort: &nika_types::access::OneShotEffort,
+    seat: &str,
+    version: (u32, u32, u32),
+) -> Result<(), InferGradeError> {
+    if effort.carried_on(version) {
+        return Ok(());
+    }
+    let (major, minor, patch) = version;
+    let (since_major, since_minor, since_patch) = effort.since;
+    Err(refused(format!(
+        "the `{seat}` one-shot answered {major}.{minor}.{patch}, older than \
+         {since_major}.{since_minor}.{since_patch}, the first version measured to take `{}` \
+         ({}): update it, or drop the effort; nothing was sent",
+        effort.flag, effort.measured
+    )))
+}
+
+/// The codex config key a one-shot sets the effort through (`codex exec -c <key>=<level>`).
+const CODEX_EFFORT_KEY: &str = "model_reasoning_effort";
 
 /// The only admitted P4 adapter.
 #[derive(Debug, Clone)]
@@ -436,6 +495,12 @@ impl CodexExec {
         if let Some(model) = model {
             command.arg("--model").arg(model);
         }
+        let effort = attested.effort(request.effort.as_deref())?;
+        if let Some(effort) = effort {
+            command
+                .arg("-c")
+                .arg(format!("{CODEX_EFFORT_KEY}=\"{effort}\""));
+        }
         if let Some(path) = schema_path.as_deref() {
             command.arg("--output-schema").arg(path);
         }
@@ -451,19 +516,7 @@ impl CodexExec {
         let mut child = command
             .spawn()
             .map_err(|e| execution(format!("cannot spawn `{}`: {e}", self.command.display())))?;
-        let mut stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| execution("spawned without stdin".to_owned()))?;
-        stdin
-            .write_all(render_prompt(&request).as_bytes())
-            .await
-            .map_err(|e| execution(format!("stdin: {e}")))?;
-        stdin
-            .shutdown()
-            .await
-            .map_err(|e| execution(format!("stdin close: {e}")))?;
-        drop(stdin);
+        hand_prompt(&mut child, &render_prompt(&request)).await?;
 
         let timeout = request.timeout.unwrap_or(DEFAULT_TIMEOUT);
         let output = tokio::time::timeout(timeout, child.wait_with_output())
@@ -474,30 +527,54 @@ impl CodexExec {
             return Err(execution("event stream exceeded 8 MiB".to_owned()));
         }
         if !output.status.success() {
-            // The seat's OWN refusal is the witness: in `--json` mode codex
-            // writes it as an `error` event on stdout and leaves stderr
-            // empty (measured on 0.118.7: « The 'gpt-4o-mini' model is not
-            // supported when using Codex with a ChatGPT account » rode a
-            // 400 the run rendered as `exited 1 · `).
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let witness = crate::quote::quoted(&match stderr.trim() {
-                "" => refusal_from_events(&output.stdout).unwrap_or_default(),
-                said => said.to_owned(),
-            });
-            return Err(execution(format!(
-                "codex exec exited {} · {witness}",
-                output.status
-            )));
+            return Err(failed_exit(&output));
         }
         let observed = parse_events(&output.stdout, attested.profile)?;
+        let transmitted_effort = effort.map(str::to_owned);
         Ok(HarnessInferOutcome {
             output: observed.final_text,
             requested_model: request.requested_model,
             usage_observed: true,
             attested_version: attested.version,
             observed_model: None,
+            effort_option: transmitted_effort
+                .as_ref()
+                .map(|_| CODEX_EFFORT_KEY.to_owned()),
+            transmitted_effort,
         })
     }
+}
+
+/// Write `prompt` to the child's stdin and close it, so the seat reads one whole prompt.
+async fn hand_prompt(
+    child: &mut tokio::process::Child,
+    prompt: &str,
+) -> Result<(), InferGradeError> {
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| execution("spawned without stdin".to_owned()))?;
+    stdin
+        .write_all(prompt.as_bytes())
+        .await
+        .map_err(|e| execution(format!("stdin: {e}")))?;
+    stdin
+        .shutdown()
+        .await
+        .map_err(|e| execution(format!("stdin close: {e}")))
+}
+
+/// The failure of a `codex exec` that exited non-zero. The seat's OWN refusal is the witness:
+/// in `--json` mode codex writes it as an `error` event on stdout and leaves stderr empty
+/// (measured on 0.118.7: « The 'gpt-4o-mini' model is not supported when using Codex with a
+/// `ChatGPT` account » rode a 400 the run rendered as `exited 1 · `).
+fn failed_exit(output: &std::process::Output) -> InferGradeError {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let witness = crate::quote::quoted(&match stderr.trim() {
+        "" => refusal_from_events(&output.stdout).unwrap_or_default(),
+        said => said.to_owned(),
+    });
+    execution(format!("codex exec exited {} · {witness}", output.status))
 }
 
 /// What the spawn-time attestation established: the version, the form of
@@ -510,6 +587,17 @@ struct Attested {
 }
 
 impl Attested {
+    /// The level the one-shot carries (#2372): a documented level, on a minor measured to take
+    /// the effort key, set through `-c` as a TOML string; `None` when none was asked.
+    fn effort<'a>(&self, level: Option<&'a str>) -> Result<Option<&'a str>, InferGradeError> {
+        let Some(level) = level else {
+            return Ok(None);
+        };
+        let carried = one_shot_effort("codex", level)?;
+        effort_version(&carried, "codex", (self.version.0, self.version.1, 0))?;
+        Ok(Some(level))
+    }
+
     /// A model the catalog handed to the seat does not list would run on
     /// an entry nobody read back: it is refused before the prompt. A
     /// profile with no catalog, or a request that names no Codex model,
@@ -589,11 +677,14 @@ impl InferGradeSeat {
         &self,
         request: HarnessInferRequest,
     ) -> Result<HarnessInferOutcome, InferGradeError> {
+        // #2372 · an effort rides the one-shot whose CLI takes an effort flag, refused here
+        // for one whose CLI takes none: never dropped.
         if let Some(effort) = &request.effort {
-            return Err(refused(format!(
-                "reasoning effort `{effort}` cannot ride this direct one-shot: its command \
-                 carries no effort selection; nothing was sent"
-            )));
+            let seat = match &self.adapter {
+                Adapter::Codex(_) => "codex",
+                Adapter::OneShot(one_shot) => one_shot.cli().seat(),
+            };
+            one_shot_effort(seat, effort)?;
         }
         match &self.adapter {
             Adapter::Codex(codex) => codex.run(request).await,

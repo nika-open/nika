@@ -497,17 +497,39 @@ pub fn readiness(
             ));
         }
     };
+    let models: Vec<&str> = routes.iter().map(|(model, _)| model.as_str()).collect();
+    let why = no_admission_tariff(&models);
     Some(if bound.multiplied() {
         format!(
-            "USD cost is unknown: Run requires a fresh finite-call choice for at most {} requests, at most {} at once, including schema re-asks and authored retries; Check has not admitted spend or effects",
+            "USD cost is unknown: {why}; Run requires a fresh finite-call choice for at most {} requests, at most {} at once, including schema re-asks and authored retries: {ASKED_ONCE}; Check has not admitted spend or effects",
             bound.requests, bound.max_in_flight
         )
     } else {
         format!(
-            "USD cost is unknown: Run requires a fresh finite-call choice for at most {} requests, including schema re-asks; Check has not admitted spend or effects",
+            "USD cost is unknown: {why}; Run requires a fresh finite-call choice for at most {} requests, including schema re-asks: {ASKED_ONCE}; Check has not admitted spend or effects",
             bound.requests
         )
     })
+}
+
+/// Where `nika run` makes the fresh choice an unknown-cost route needs, and where it cannot
+/// (#2365). Other hosts answer it their own way (`nika serve` asks its client; a standing rule
+/// admits a scheduled run), so the words claim only `nika run`'s.
+const ASKED_ONCE: &str = "`nika run` asks it once on a terminal, and `nika run` without a \
+     terminal (`--json`, CI, an agent's shell) refuses it whatever `--max-cost-usd` says";
+
+/// Why the routes of `models` are of unknown cost to the Run's admission, in the words Check
+/// and the Run's refusal share (#2365): the admission takes only an exact sourced tariff, never
+/// the list price Check's cost line estimates with, so a ceiling cannot bound them.
+#[must_use]
+pub fn no_admission_tariff(models: &[&str]) -> String {
+    let named: Vec<String> = models.iter().map(|model| format!("`{model}`")).collect();
+    let has = if named.len() == 1 { "has" } else { "have" };
+    format!(
+        "{} {has} no exact admission tariff in this binary (admission never takes the list \
+         price the cost line estimates with)",
+        named.join(", ")
+    )
 }
 
 /// Whether a Run binds the per-Run [`observer`]: an exact declared-free lane

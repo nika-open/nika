@@ -183,3 +183,44 @@ fn only_the_documented_code_marks_a_context_overflow() {
             .is_invalid_request()
     );
 }
+
+/// #2367 · a key past its spending limit reads as a spent key with the provider's words, final:
+/// never « authentication failed », never a rate limit waiting heals. A 403 that says nothing of
+/// a limit stays an authentication failure, and a rate limit stays transient.
+#[test]
+fn a_spent_key_reads_as_its_spending_limit_never_as_authentication() {
+    const SPENT: &str = "Key limit exceeded (total limit). Manage it using \
+                         https://openrouter.ai/settings/keys. This limit does not reset.";
+    for status in [402, 403, 429] {
+        let details = said(status, SPENT, &[]);
+        let text = details.to_string();
+        assert!(
+            text.starts_with(&format!(
+                "the key's spending limit is reached: raise the key's limit with the provider \
+                 or use another key; automatic retry disabled (HTTP {status})"
+            )),
+            "{text}"
+        );
+        assert!(
+            text.contains("the provider said: \"Key limit exceeded (total limit)."),
+            "{text}"
+        );
+        assert!(!text.contains("authentication failed"), "{text}");
+        assert!(
+            details.is_quota_exhausted() && !details.is_transient(),
+            "{text}"
+        );
+        assert_eq!(details.code(), Some("key_limit_reached"));
+    }
+    let refused = said(403, "Invalid API key provided.", &[]);
+    assert!(
+        refused
+            .to_string()
+            .starts_with("authentication failed (HTTP 403)")
+    );
+    let rate = said(429, "Rate limit exceeded: free-models-per-min.", &[]);
+    assert!(rate.is_transient() && !rate.is_quota_exhausted());
+    // The words of a 400 or a 401 are not read: their status already says what they are.
+    let other = said(401, "Your key limit is reached.", &[]);
+    assert!(!other.is_quota_exhausted());
+}

@@ -382,7 +382,9 @@ impl NikaErrorCode for HttpError {
     fn nika_code(&self) -> NikaCode {
         match self {
             Self::Timeout { .. } => NIKA_140,
-            Self::Connection { .. } => NIKA_141,
+            // A failed lookup or handshake is a failed connection: the class `Connection` gave
+            // both before they were told apart (#2361), so no new code.
+            Self::Connection { .. } | Self::Dns { .. } | Self::Tls { .. } => NIKA_141,
             Self::SsrfBlocked { .. } => NIKA_142,
             Self::TooLarge { .. } => NIKA_143,
             Self::Unsupported { .. } => NIKA_144,
@@ -519,6 +521,15 @@ mod tests {
     fn all_http_variants_have_codes() {
         let _ = HttpError::Timeout { duration_ms: 0 }.nika_code();
         let _ = HttpError::Connection { reason: "".into() }.nika_code();
+        assert_eq!(
+            HttpError::Dns {
+                host: "h".into(),
+                reason: "".into()
+            }
+            .nika_code(),
+            NIKA_141
+        );
+        assert_eq!(HttpError::Tls { reason: "".into() }.nika_code(), NIKA_141);
         let _ = HttpError::SsrfBlocked { url: "".into() }.nika_code();
         let _ = HttpError::TooLarge { size: 0, max: 0 }.nika_code();
         let _ = HttpError::Unsupported { reason: "".into() }.nika_code();

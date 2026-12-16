@@ -104,7 +104,8 @@ impl Echo {
         response
     }
 
-    /// Mask the credential in each answer of a redirect chain: its URL, `Location` and type.
+    /// Mask the credential in each answer of a redirect chain: its URL, `Location`, type and
+    /// every response header it kept (#2331).
     fn mask_hops(&self, hops: &mut [RedirectHop]) {
         for hop in hops {
             self.mask_text(&mut hop.url);
@@ -113,6 +114,9 @@ impl Echo {
                 .flatten()
             {
                 self.mask_text(header);
+            }
+            for (_, value) in &mut hop.headers {
+                self.mask_text(value);
             }
         }
     }
@@ -458,7 +462,8 @@ mod tests {
                 RedirectHop::new("https://api.test/v1/a", 302)
                     .with_location(Some(format!("/v1/b?k={RAW}"))),
                 RedirectHop::new(format!("https://api.test/v1/b?k={RAW}"), 200)
-                    .with_content_type(Some(format!("text/plain; t={RAW}"))),
+                    .with_content_type(Some(format!("text/plain; t={RAW}")))
+                    .with_headers([("x-echo".to_owned(), format!("seen {RAW}"))]),
             ]
         };
         let scan = echo(RAW, false);
@@ -475,6 +480,10 @@ mod tests {
         assert!(!seen.contains(RAW), "{seen}");
         assert_eq!(response.hops[0].location.as_deref(), Some("/v1/b?k=***"));
         assert_eq!(response.hops[1].url, "https://api.test/v1/b?k=***");
+        assert_eq!(
+            response.hops[1].headers[0].1, "seen ***",
+            "#2331 · a kept header too"
+        );
         assert_eq!(response.final_url, "https://api.test/v1/b?k=***");
 
         let failure = BuiltinFailure::new("NIKA-BUILTIN-FETCH-001", "too many redirects (max 1)")

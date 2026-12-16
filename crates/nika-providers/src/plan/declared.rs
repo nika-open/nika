@@ -378,12 +378,30 @@ fn role_refusal(
                 ));
             }
         } else if let Some(effort) = req.effort.as_deref() {
-            return Some(format!(
-                "`run.reasoning.effort: {effort}` cannot ride the direct `{seat}` one-shot an \
-                 `infer:` task uses here (it carries no effort selection) — declare \
-                 `run.access.protocol: acp` and run the task as `agent:`, or drop the effort \
-                 (nothing ran)"
-            ));
+            // The one-shots of codex, claude-code and copilot carry an effort flag, each with
+            // the closed list of levels its CLI documents (#2372).
+            match nika_types::access::HarnessRuntime::lookup(seat)
+                .and_then(|row| row.one_shot_effort)
+            {
+                None => {
+                    return Some(format!(
+                        "`run.reasoning.effort: {effort}` cannot ride the direct `{seat}` \
+                         one-shot an `infer:` task uses here (its command carries no effort \
+                         flag) — declare `run.access.protocol: acp` and run the task as \
+                         `agent:`, or drop the effort (nothing ran)"
+                    ));
+                }
+                Some(flag) if !flag.takes(effort) => {
+                    return Some(format!(
+                        "`run.reasoning.effort: {effort}` is not a level the direct `{seat}` \
+                         one-shot an `infer:` task uses here takes ({}, as {} documents it) — \
+                         name one of them, or drop the effort (nothing ran)",
+                        flag.levels_line(),
+                        flag.measured
+                    ));
+                }
+                Some(_) => {}
+            }
         }
     }
     if let Some(tier) = req.service_tier {

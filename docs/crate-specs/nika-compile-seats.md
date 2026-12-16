@@ -54,7 +54,7 @@ as an external consumer.
   above a refused size (`Partition::learned`), which only lowers and seeds its later batches
   (`Partition::seeded`); a batch that never met the capacity teaches nothing. It also keeps the
   smallest body of several items refused for capacity, and `Capacity::of_model` adds what the
-  service documents for the model (`jev-1.13.0`: 64k tokens per request, planned at 85% and 3.2
+  service documents for the model (`jev-1.14.0` and `jev-1.13.0`: 64k tokens per request, planned at 85% and 3.2
   bytes per token, the rate measured on real Foundry-qualification bodies, plus 48 tokens per
   answer): a waiting request whose exact body is past either is split in halves before it leaves
   (`split_bytes` in its record), so a batch never starts with a request known to fail. A seat

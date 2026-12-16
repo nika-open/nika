@@ -114,6 +114,7 @@ A small edit to an existing workflow keeps its scope and skips the design.
 | A seat route (`run.access`, ACP), images an agent application draws (`agent.images`), seat images versus `nika:image_generate`, what mock can rehearse, an image from Antigravity (read from its session's folder, `images.save` with a `.jpg` path) | [Seats and images](references/seats-and-images.md) |
 | Find a local owner or example for a new graph | [Workspace and examples](references/workspace-and-examples.md) |
 | Envelope, values, modifiers, verbs, permits or CEL syntax | [Language](references/language.md) |
+| A finding met before, or a file that checks clean and fails at run: the common mistakes, one line each, code → fix (the language rule carries the same card) | [Common mistakes](references/language.md#common-mistakes) |
 | Check findings, execution, rehearsal, traces or cost reporting | [Validation and execution](references/validation-and-execution.md) |
 | Choose native tools, retain an exec, build JSON or prove deterministic rules | [Native tools and artifacts](references/native-and-artifacts.md) |
 | Paid inference, extraction schemas or paid-readiness blockers | [Paid inference](references/paid-inference.md) |
@@ -132,11 +133,15 @@ tool and read grants, or explicitly supply the required files as context.
   `invoke`, `agent` per task. Use `nika spec --schema` and `nika catalog --tools`.
 - Values belong in `inputs:`, `const:`, `secrets:`. Bind task data with `with:`;
   `after:` orders without data. Secrets use declared stores and `egress:` sinks.
-- `permits:` bounds intended effects. Missing grants mean zero authority
-  (`NIKA-AUTH-006`); pure compute declares `permits: {}`. Review
+- `permits:` bounds intended effects. An absent block is zero authority
+  (`NIKA-AUTH-006` on any effect); under a declared block, an effect it does
+  not grant is `NIKA-SEC-004`, naming `tools`, `fs`, `net` or `exec`. Pure
+  compute declares `permits: {}`. Review
   `nika check <file> --infer-permits` proposals against the requested scope.
   Do not widen grants merely to silence findings. For `lift:` (`law: taint` or
   `law: data-as-code`), read the language reference; a lift grants no permit.
+- Read the [common mistakes](references/language.md#common-mistakes) card
+  before the first check: one line per code and its fix, each met on 0.128.0.
 - `nika check <file> --json --native-strict` validates the final candidate.
   Inspect the exit status, `clean`, `native_strict_clean`, composition coverage
   and, before paid inference, `paid_ready`. `--fix` applies mechanical repairs;

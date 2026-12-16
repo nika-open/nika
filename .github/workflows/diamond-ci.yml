@@ -250,6 +250,14 @@ jobs:
           NIKA_BIN: ${{ github.workspace }}/target/debug/nika
           NIKA_KEYCHAIN: 'off'
         run: bash .agents/plugins/nika/scripts/tests/check-on-edit.test.sh
+      # The hooks around a run (the hint after a failed `nika run`, the notes kept through a
+      # compaction) ship into users' editors too: every PR runs their test, on a stub binary.
+      - name: Kit run hooks test
+        if: matrix.job == 'tests'
+        timeout-minutes: 3
+        env:
+          NIKA_KEYCHAIN: 'off'
+        run: bash .agents/plugins/nika/scripts/tests/run-hooks.test.sh
       - name: Preserve authoring evidence
         if: always() && matrix.job == 'tests'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

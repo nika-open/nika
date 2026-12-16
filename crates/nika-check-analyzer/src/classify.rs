@@ -71,6 +71,10 @@ impl ClassifyFinding {
 const DECISION_FIX: &str = "give the infer: a classify: with the options the decision model \
                             chooses among, or name a generative model";
 
+/// Where a decision model answers, said by each refusal of one named where it cannot (#2368).
+const DECISION_ANSWERS: &str = "an infer: with classify:, `nika compile --decision-model` and \
+                                the Session ask one";
+
 /// Every classification refusal the check can judge, in task order.
 #[must_use]
 pub fn classify_findings(wf: &RawWorkflow) -> Vec<ClassifyFinding> {
@@ -86,7 +90,7 @@ pub fn classify_findings(wf: &RawWorkflow) -> Vec<ClassifyFinding> {
                         REFUSED,
                         format!(
                             "agent.model `{model}` is a decision model: it answers a bounded \
-                             choice, never an agent loop"
+                             choice, never an agent loop ({DECISION_ANSWERS})"
                         ),
                         "ask it from an infer: with classify:, or name a generative model for \
                          the agent",
@@ -101,7 +105,7 @@ pub fn classify_findings(wf: &RawWorkflow) -> Vec<ClassifyFinding> {
                             REFUSED,
                             format!(
                                 "infer.model `{model}` is a decision model: it answers only a \
-                                 bounded question"
+                                 bounded question ({DECISION_ANSWERS})"
                             ),
                             DECISION_FIX,
                         ));
@@ -330,6 +334,19 @@ mod tests {
         let agent =
             "nika: a\ntasks:\n  l:\n    agent:\n      model: mock/decision\n      prompt: \"x\"\n";
         assert_eq!(codes(agent), [("l".to_owned(), REFUSED)]);
+        // #2368 · each refusal says where a decision model answers.
+        for yaml in [own, inherited, agent] {
+            let found = classify_findings(&wf(yaml));
+            assert_eq!(found.len(), 1, "{yaml}");
+            assert!(
+                found[0].detail.ends_with(
+                    "(an infer: with classify:, `nika compile --decision-model` and the \
+                     Session ask one)"
+                ),
+                "{}",
+                found[0].detail
+            );
+        }
         let generative =
             "nika: a\ntasks:\n  t:\n    infer:\n      model: mock/echo\n      prompt: \"x\"\n";
         assert!(codes(generative).is_empty());

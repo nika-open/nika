@@ -466,11 +466,15 @@ async fn observed(answers: Vec<Answer>) -> (CompileOutcome, Vec<Meta>, Canned) {
 // ── Product parity with the reference ───────────────────────────────────────────────────────
 
 /// Reviewed prompt identities for [`three_calls`] under the unchanged legacy framing.
-/// Captured 2026-12-15 at nika-spec 3202c03e, whose vendored pack changes text the System
-/// message quotes (nika-spec #501 · #502 · #503): the `nika:fetch` contract gains `headers:`,
-/// the links a response announces and why a request failed, and `infer:` gains `classify:`.
-/// Before it, at nika-spec c795ee66, whose vendored pack lets a fetch follow and report its
-/// redirects: the `nika:fetch` contract the System message quotes gains `redirects:`, the
+/// Unchanged at nika-spec 3202c03e (nika-spec #503): `infer:` gains `classify:`, a text the
+/// System message does not quote. Captured on 2026-12-15 at nika-spec aa5e24b7, whose vendored pack
+/// says why a fetch failed: the `nika:fetch` contract the System message quotes gains
+/// `error.details.failure`, its ten classes and their laws. Before it, at nika-spec 7b7cc694,
+/// whose vendored pack lets a fetch read its response headers: the `nika:fetch` contract the
+/// System message quotes gains `response.headers`, the `headers` and `links` of an answer and
+/// their bounds. Before it, at nika-spec c795ee66, whose vendored pack lets a fetch follow and
+/// report its redirects: the `nika:fetch` contract the System message quotes gains
+/// `redirects:`, the
 /// `hops` of its result and the two refusals of a stopped chain. Before it, at nika-spec
 /// 5c30616d, whose vendored pack adds project connections: the `nika:fetch`
 /// contract the System message quotes gains its `connection:` and `path:` arguments. Before it,

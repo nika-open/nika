@@ -116,7 +116,7 @@ pub struct CompileArgs {
     /// words win); refused beside `--knowledge` or `--knowledge-pack`.
     #[arg(long, requires = "authoring_model")]
     pub no_knowledge: bool,
-    /// Explicitly seat one bounded-decision capability (`typesafe/jev-1.13.0` or `provider/name`) for finite ambiguities.
+    /// Explicitly seat one bounded-decision capability (`typesafe/jev-1.14.0` or `provider/name`) for finite ambiguities.
     /// Its requests ride its own client, outside `--authoring-max-calls`: a `typesafe/<jev>` question is sent once
     /// (no protocol retry); a `provider/name` seat's provider client sends each request once.
     #[arg(long, conflicts_with = "list")]

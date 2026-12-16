@@ -2365,6 +2365,7 @@ pub fn nika_providers::profile::resolve_refusal(model: &str) -> core::option::Op
 pub fn nika_providers::profile::resolve_refusal_at(model: &str, effective_endpoint: core::option::Option<&str>) -> core::option::Option<nika_providers::profile::ResolveRefusal>
 pub fn nika_providers::profile::resolve_refusal_for_plan(model: &str, probes: &[nika_providers_access::probe::ProviderProbe], plan: core::option::Option<&nika_providers::plan::ExecutionAccessPlan>) -> core::option::Option<nika_providers::profile::ResolveRefusal>
 pub fn nika_providers::profile::resolve_refusal_over(model: &str, probes: &[nika_providers_access::probe::ProviderProbe]) -> core::option::Option<nika_providers::profile::ResolveRefusal>
+pub fn nika_providers::profile::seat_namespace(model: &str) -> bool
 pub fn nika_providers::profile::seed() -> alloc::vec::Vec<nika_providers::profile::Profile>
 pub fn nika_providers::profile::server_backed_local(provider: &str) -> bool
 pub fn nika_providers::profile::wired_facet(wired: usize, local: usize) -> alloc::string::String
@@ -3957,6 +3958,7 @@ pub fn nika_providers::resolve_refusal(model: &str) -> core::option::Option<nika
 pub fn nika_providers::resolve_refusal_at(model: &str, effective_endpoint: core::option::Option<&str>) -> core::option::Option<nika_providers::profile::ResolveRefusal>
 pub fn nika_providers::resolve_refusal_for_plan(model: &str, probes: &[nika_providers_access::probe::ProviderProbe], plan: core::option::Option<&nika_providers::plan::ExecutionAccessPlan>) -> core::option::Option<nika_providers::profile::ResolveRefusal>
 pub fn nika_providers::resolve_refusal_over(model: &str, probes: &[nika_providers_access::probe::ProviderProbe]) -> core::option::Option<nika_providers::profile::ResolveRefusal>
+pub fn nika_providers::seat_namespace(model: &str) -> bool
 pub fn nika_providers::seed() -> alloc::vec::Vec<nika_providers::profile::Profile>
 pub fn nika_providers::server_backed_local(provider: &str) -> bool
 pub fn nika_providers::transient_rejection(err: &nika_kernel_ai::provider::ProviderError) -> core::option::Option<nika_providers::retry::TransientRejection>

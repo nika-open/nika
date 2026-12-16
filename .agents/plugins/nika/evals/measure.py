@@ -48,6 +48,7 @@ import sys
 import tempfile
 
 NIKA = os.environ.get("NIKA_BIN", "nika")
+WORKSPACE = ("sealed", "home", "cwd")  # where the runner keeps the agent's folder
 CHECK_WORDS = re.compile(r"(?<![\w.-])nika\s+check\b|nika-verdict|nika-card")
 # The quality cases' asks-nothing-needless grader: a request to confirm or
 # choose where none of the listed risks applies. Counted in the final reply.
@@ -68,14 +69,20 @@ def sh(args, cwd, timeout=60):
 
 
 def open_kept(trace_path):
-    """The kept run's directory: chmod the sealed folder so it can be read."""
-    kept = os.path.dirname(os.path.dirname(trace_path))
+    """The run folder the runner kept, and the agent's workspace inside it.
+
+    Opens the sealed folder so it can be read. The agent wrote what is under
+    it: a link is never opened, since chmod follows one.
+    """
+    kept = os.path.realpath(os.path.dirname(os.path.dirname(trace_path)))
     for path in (kept, os.path.join(kept, "sealed")):
+        if os.path.islink(path):
+            break
         try:
             os.chmod(path, 0o700)
         except OSError:
             pass
-    return os.path.join(kept, "sealed", "home", "cwd")
+    return kept, os.path.join(kept, *WORKSPACE)
 
 
 def read_trace(trace_path):
@@ -280,10 +287,16 @@ def no_links(folder, names):
     return {name for name in names if os.path.islink(os.path.join(folder, name))}
 
 
-def copy_workspace(source, dest):
+def copy_workspace(kept, source, dest):
     """Copy the kept workspace with its links dropped: a link written by an
     agent or a fixture would otherwise bring a file from anywhere on the
-    machine into what is measured and shown to the judge."""
+    machine into what is measured and shown to the judge. The ignore callback
+    never sees the root, so a root that is a link, or that a linked parent
+    leads to, is refused first."""
+    if os.path.islink(source):
+        raise OSError("refused: the workspace is a link: " + source)
+    if os.path.realpath(source) != os.path.join(os.path.realpath(kept), *WORKSPACE):
+        raise OSError("refused: a link leads to the workspace: " + source)
     shutil.copytree(source, dest, dirs_exist_ok=True, symlinks=True, ignore=no_links)
 
 
@@ -300,14 +313,14 @@ def measure_run(run, prompt, scratch):
     trace = run.get("tracePath")
     if not trace:
         return {"error": "no trace kept (run the eval with --keep-temp)"}
-    work_src = open_kept(trace)
+    kept, work_src = open_kept(trace)
     events = read_trace(trace)
     metrics = {"score": run.get("score"), "cost_usd": run.get("costUsd"), "seconds": run.get("durationSeconds")}
     metrics.update(path_metrics(events))
     work = tempfile.mkdtemp(dir=scratch)
     try:
         if os.path.isdir(work_src):
-            copy_workspace(work_src, work)
+            copy_workspace(kept, work_src, work)
     except (OSError, shutil.Error) as err:
         metrics["copy_error"] = str(err)
     target = named_workflow(prompt)

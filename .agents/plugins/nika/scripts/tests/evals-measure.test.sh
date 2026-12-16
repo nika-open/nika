@@ -3,7 +3,8 @@
 # wrote, then shows them to a model. No model call, no nika, no network.
 #
 # Laws under test: the workspace is copied with its links dropped, whatever
-# they point to · a candidate that resolves outside the copy is refused, a
+# they point to · a workspace that is itself a link, or that a linked parent
+# leads to, is refused and what it points to is left alone · a candidate that resolves outside the copy is refused, a
 # `..` path and a link alike · the judge runs with no tool, no MCP server
 # and no settings, from an empty folder · the workflows reach it as JSON
 # data, so text inside them cannot close a block and speak as the judge's
@@ -43,7 +44,8 @@ with tempfile.TemporaryDirectory() as root:
     secret = os.path.join(root, "secret.txt")
     with open(secret, "w", encoding="utf-8") as handle:
         handle.write("do-not-leak")
-    source = os.path.join(root, "kept")
+    kept = os.path.join(os.path.realpath(root), "e-copy")
+    source = os.path.join(kept, "sealed", "home", "cwd")
     os.makedirs(os.path.join(source, "lib"))
     with open(os.path.join(source, "brief.nika"), "w", encoding="utf-8") as handle:
         handle.write("nika: brief\n")
@@ -51,10 +53,42 @@ with tempfile.TemporaryDirectory() as root:
     os.symlink(root, os.path.join(source, "lib", "up"))
     work = os.path.join(root, "work")
     os.makedirs(work)
-    measure.copy_workspace(source, work)
+    measure.copy_workspace(kept, source, work)
     check("a real file is copied", os.path.isfile(os.path.join(work, "brief.nika")))
     check("a symlinked candidate is not copied", not os.path.lexists(os.path.join(work, "leak.nika")))
     check("a symlinked folder is not copied", not os.path.lexists(os.path.join(work, "lib", "up")))
+
+    # The root itself: copytree would follow a linked cwd, or a linked parent.
+    for linked in ("cwd", "home", "sealed"):
+        run = os.path.join(os.path.realpath(root), "e-" + linked)
+        elsewhere = os.path.join(root, "elsewhere-" + linked)
+        parts = ["sealed", "home", "cwd"]
+        below = parts[parts.index(linked) + 1 :]
+        os.makedirs(os.path.join(elsewhere, *below))
+        with open(os.path.join(elsewhere, *below, "stolen.nika"), "w", encoding="utf-8") as handle:
+            handle.write("do-not-leak")
+        above = os.path.join(run, *parts[: parts.index(linked)])
+        os.makedirs(above)
+        os.symlink(elsewhere, os.path.join(above, linked))
+        mode = os.stat(elsewhere).st_mode
+        os.makedirs(os.path.join(run, "out"))
+        trace = os.path.join(run, "out", "trace.jsonl")
+        with open(trace, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps({"total_cost_usd": 0, "num_turns": 1}) + "\n")
+        dest = os.path.join(root, "dest-" + linked)
+        os.makedirs(dest)
+        try:
+            measure.copy_workspace(run, os.path.join(run, "sealed", "home", "cwd"), dest)
+            refused = False
+        except OSError:
+            refused = True
+        check("a linked %s is refused and nothing is copied" % linked, refused and os.listdir(dest) == [])
+        measured = measure.measure_run({"tracePath": trace}, "Write stolen.nika.", root)
+        check(
+            "a run whose %s is a link measures no file" % linked,
+            measured["files"]["stolen.nika"].get("missing") is True and "refused" in measured.get("copy_error", ""),
+        )
+        check("the folder a linked %s leads to keeps its mode" % linked, os.stat(elsewhere).st_mode == mode)
 
     # A link that reached the copy some other way is refused, and so is `..`.
     os.symlink(secret, os.path.join(work, "late.nika"))

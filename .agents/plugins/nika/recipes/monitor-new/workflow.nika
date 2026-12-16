@@ -1,14 +1,15 @@
 # Recipe · a monitor that reports only what is new since its last run, with no question asked:
 # its memory lives in its own state folder, `.nika/state/monitor-new/`.
 #
-#   feed ──┐                      ┌─ summary (only when something is new) ── report
-#   seen ──┼─ fresh ── admit_feed ┤
-#   stamp ─┘                      └─ save_state (only when the feed answered)
+#   feed ──┐         ┌─ admit_feed
+#   seen ──┼─ fresh ─┤
+#   stamp ─┘         └─ summary (only when something is new) ── report ── save_state
 #
 # Wave 1 reads the feed, the last run's memory and the clock at once. On the first run the
 # memory file does not exist yet: the read fails `NIKA-BUILTIN-READ-001` and recovers to `[]`,
-# so everything in the feed is new once. A quiet run (nothing new) calls no model and writes no
-# report. The memory is rewritten only when the feed answered, so a dead feed never erases it.
+# so everything in the feed is new once. A quiet run (nothing new) calls no model and writes
+# nothing. The memory is written last, after the report: when the summary or the report fails,
+# the next run finds the same entries still new, and a dead feed never erases anything.
 #
 # Why no confirmation gate: a fetch, a private read and a way out make the lethal trifecta, and
 # check then demands a gate at every run. A *closed* workflow's read of its own state folder is
@@ -89,7 +90,7 @@ tasks:
           | [.entries[] | select(.link as $l | $seen | index($l) | not)] as $new
           | {new: $new, count: ($new | length), degraded: .degraded, at: .stamp,
              report: "\(.out)/new-\(.stamp | gsub("[^0-9]"; "") | .[0:14]).json",
-             memory: (($seen + [.entries[].link]) | unique | .[-$keep:])}
+             memory: (($seen + [$new[].link]) | .[-$keep:])}
 
   # A feed that answered but holds nothing readable is a fault, not a quiet day.
   admit_feed:
@@ -102,7 +103,6 @@ tasks:
         message: "the feed answered with no entry: check the url and its format"
 
   summary:
-    after: { admit_feed: success }
     with:
       f: ${{ tasks.fresh.output }}
     when: ${{ with.f.count > 0 }}
@@ -121,6 +121,7 @@ tasks:
       prompt: "New entries: ${{ with.f.new }}"
 
   report:
+    after: { admit_feed: success }
     with:
       f: ${{ tasks.fresh.output }}
       s: ${{ tasks.summary.output }}
@@ -133,11 +134,11 @@ tasks:
         create_dirs: true
         overwrite: true
 
+  # An order with a reason: memory that moved before the report would lose the entries it names.
   save_state:
-    after: { admit_feed: success }
+    after: { report: success }
     with:
       f: ${{ tasks.fresh.output }}
-    when: ${{ with.f.degraded == false }}
     invoke:
       tool: "nika:write"
       args: { path: "${{ const.state }}", content: "${{ with.f.memory }}", create_dirs: true, overwrite: true }

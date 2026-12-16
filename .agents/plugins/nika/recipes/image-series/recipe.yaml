@@ -2,18 +2,18 @@
 # (scripts/tests/recipes.test.sh) checks waves, builtins and children against the binary.
 recipe: image-series
 family: seat-images
-intent: Draw N variants of one prompt on agent seats over ACP, in one parallel wave, with a classified fallback seat.
+intent: Draw a series of images on an agent seat, one prompt per image, all in one parallel wave, with an optional fallback seat.
 signals: [images, draw, generate pictures, variants of an image, Antigravity, Codex, ACP, seat, dessine, génère des images]
-skeleton: clean + stamp → admit + plan → start → draw ×N (child per variant: Antigravity, else Codex) → ranked → some_delivered + gallery → save_gallery + save_manifest
-tasks: 11
-waves: 7
+skeleton: draw ×N (child per image: Antigravity, else Codex when allowed) → images → some_delivered
+tasks: 3
+waves: 3
 slow_waves: 1
-builtins: [nika:assert, nika:date, nika:jq, nika:write]
+builtins: [nika:assert, nika:jq]
 children: [lib/draw-variant.nika, lib/draw-antigravity.nika, lib/draw-codex.nika]
-knobs: [inputs.count, inputs.aspect, inputs.fallback, const.directions, the seats' models, the art profile]
+knobs: [inputs.prompts, inputs.aspect, inputs.fallback, for_each.max_parallel, the seats' models, the draw profile]
 pack_examples: [og-images, image-compose-sheet, comfyui-image-chain]
 template: media-asset-pack
 checked: nika 0.128.0, nika check --json --native-strict, clean
-rehearsal: none: a seat draws nothing under the mock; `nika run workflow.nika --dry-run --var prompt=...` shows 7 waves
-measured: live on nika 0.128.0, 2026-12-16, on the workflow this recipe was ported from (the port itself has had a dry run only): Antigravity drew one image in 15.3 s; asked for two, it delivered one in 19.4 s; through the Codex fallback, two images took 63.1 s and four took 58.9 s; three other runs, with both seats failing, delivered none in 10 to 31 s and failed naming the reasons
+rehearsal: none: a seat draws nothing under the mock; `nika run workflow.nika --dry-run` shows the plan
+measured: no live run of this version. Its children come from a workflow measured on 2026-12-16 on nika 0.128.0: through the Codex fallback two images took 63.1 s and four took 58.9 s; three runs with both seats failing delivered none
 provenance: written for the plugin on 2026-12-16, ported from a measured private project

@@ -1,9 +1,12 @@
 # Nika: intent → recipe (copy the nearest, adapt its knobs, `nika check --json --native-strict`)
 
-Independent steps share a wave: no `with:`/`after:` edge = run together. Fewest slow waves (model, fetch, child) wins.
+**Watching something over time?** Keep its memory in `.nika/state/<name>/` (`<name>` = the `nika:` name), with no `inputs:` key: no confirmation gate, no question at any run. Memory in `out/` or elsewhere makes check demand a gate. Copy `monitor-new`.
+
+**Fewest waves.** A step waits only for data it reads (`with:`). Add `after:` only when an effect must wait for another (memory after the report). Before handing over, run `nika inspect <file>`: a wave that reads nothing from the wave before it is one too many. Add no step the request did not ask for.
 
 | Intent | Recipe in recipes/ |
 |---|---|
+| only what is new, scheduled | monitor-new |
 | fields from one text | typed-call |
 | same step for every item | fan-out-map |
 | best of N versions | ensemble-judge |
@@ -11,7 +14,6 @@ Independent steps share a wave: no `with:`/`after:` edge = run together. Fewest 
 | survive a model outage | fallback-route |
 | every file of a folder | map-reduce-files |
 | improve until good enough | refine-loop |
-| only what is new, scheduled | monitor-new (.nika/state/<name>/, no gate) |
 | images on agent seats | image-series |
 
 Knobs: `for_each {items, max_parallel (absent = unbounded), max_items, fail_fast: false, deadline}`, `on_error {recover | skip, on_codes}`, `retry {max_attempts, on_codes}`, `group:` fold, `when:`, `after: terminal`, `returns:` + `max_tokens`. Output default: `out/<name>/`. Detail: skills/nika-authoring/references/patterns.md.

@@ -1,4 +1,4 @@
-# One variant of the image series: Antigravity first, Codex when Antigravity draws nothing.
+# One image of the series: Antigravity first, then Codex when the caller allowed it.
 #
 # Antigravity is asked first (its image quota is the cheapest seat measured). When it delivers
 # nothing (its image quota spent, no capacity, a session that could not start), Codex draws the
@@ -10,13 +10,11 @@
 nika: draw-variant
 
 inputs:
-  request: { type: string, required: true }
-  direction: { type: string, required: true }
-  style: { type: string, required: false, default: "" }
+  prompt: { type: string, required: true }
   aspect: { type: string, required: false, default: "1:1" }
   save: { type: string, required: true, description: "The path without its extension." }
   # The seat asked when Antigravity delivers nothing: codex, or none to stay on Antigravity.
-  fallback: { type: string, required: false, default: "codex" }
+  fallback: { type: string, required: false, default: "none" }
 
 permits:
   tools: ["nika:jq", "nika:assert"]
@@ -30,9 +28,7 @@ tasks:
     invoke:
       workflow: "./draw-antigravity.nika"
       args:
-        request: "${{ inputs.request }}"
-        direction: "${{ inputs.direction }}"
-        style: "${{ inputs.style }}"
+        prompt: "${{ inputs.prompt }}"
         aspect: "${{ inputs.aspect }}"
         save: "${{ inputs.save }}"
 
@@ -65,9 +61,7 @@ tasks:
     invoke:
       workflow: "./draw-codex.nika"
       args:
-        request: "${{ inputs.request }}"
-        direction: "${{ inputs.direction }}"
-        style: "${{ inputs.style }}"
+        prompt: "${{ inputs.prompt }}"
         aspect: "${{ inputs.aspect }}"
         save: "${{ inputs.save }}"
 

@@ -28,6 +28,11 @@ Count slow waves on the critical path: a design with more waves than its data ne
 defect (*measured* on a seat: two images drawn in one wave took 63 s, four took 59 s: the wave
 costs its slowest item, not their sum). Each recipe states its waves and slow waves.
 
+Before handing over, run `nika inspect <file>` and read its waves. A step waits for the data it
+binds in `with:`; an `after:` that carries no data is a wave you added, kept only when an effect
+must wait for another (memory written after the report, a cleanup). Add no step the request did
+not ask for: no extra rewrite, judge, chart or gallery.
+
 | Knob | What it does |
 |---|---|
 | no edge between two tasks | same wave, run together |
@@ -133,7 +138,7 @@ enough, keeps the best-scored version, never the last by default. Unknown step c
 `agent:` loop with `max_turns`, `max_tokens_total` and `nika:done` (pack `06-code-review`).
 
 **8 · A monitor that reports only what is new** · `recipes/monitor-new` · 8 tasks, 5 waves, 2 slow
-`feed + seen + stamp (one wave) → fresh → admit_feed → summary (when new) + save_state → report`.
+`feed + seen + stamp (one wave) → fresh → admit_feed + summary (when new) → report → save_state`.
 Memory lives in the workflow's own state folder, `.nika/state/<name>/` (`<name>` is its
 `nika:` name), granted by literal `permits.fs` entries under it. A **closed** workflow's read of
 that folder is not a private read, so fetch, memory and a write check clean without a gate. Closed: no
@@ -147,9 +152,10 @@ or `mcp:` tool, no group fold, no error read beyond `.error.code`, no loopback h
 no model call, no report. State kept anywhere else (`out/seen.json`) is a private read: check
 then wants a gate at every run (`NIKA-SEC-009`). Pack: `release-radar`, `price-watch`.
 
-**9 · A series of images on agent seats** · `recipes/image-series` · 11 tasks, 7 waves, 1 slow
-`plan → draw ×N (child per variant: seat A, else seat B) → ranked → gallery + manifest`.
-Wins on: one wave for every variant, a classified fallback, no metered API. *Measured* on
+**9 · A series of images on agent seats** · `recipes/image-series` · 3 tasks, 3 waves, 1 slow
+`draw ×N (child per image: seat A, else seat B when allowed) → images → some_delivered`.
+One finished prompt per image, written with the workflow and drawn word for word; no rewrite,
+judge or gallery unless asked. Wins on: one wave for every image, no metered API. *Measured* on
 the workflow it was ported from: through the Codex fallback, two images in 63 s and four in
 59 s; one on Antigravity in 15 s, and one delivered of two asked in 19 s. It depends on the
 seats' quota: with both seats failing, three runs delivered none, and said why.

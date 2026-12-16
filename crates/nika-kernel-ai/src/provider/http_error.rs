@@ -55,7 +55,7 @@ impl ProviderHttpError {
     /// Empty text attaches nothing. Transience and quota come from the status and
     /// the closed vocabulary, but for one reading of the words (#2367): a 402, 403
     /// or 429 whose words name a key, spending, credit or budget limit
-    /// ([`names_a_spending_limit`]) takes the code `key_limit_reached`, a spent
+    /// (`names_a_spending_limit`) takes the code `key_limit_reached`, a spent
     /// quota: NIKA-330, final, labelled « the key's spending limit is reached »,
     /// never an authentication failure. The reading can only end retries: a 429
     /// whose words mention a credit limit becomes final (it fails closed).

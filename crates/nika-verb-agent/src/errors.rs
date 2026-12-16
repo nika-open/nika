@@ -378,8 +378,8 @@ pub enum VerbAgentError {
     )]
     #[diagnostic(code(nika::verb::agent_no_image))]
     NoImage {
-        /// Why the seat's image tool drew nothing, read from the turn's own text
-        /// ([`crate::harness_images::image_tool_refusal`]): its quota spent (HTTP 429, with the
+        /// Why the seat's image tool drew nothing, read from the turn's own text by the harness
+        /// image delivery (`image_tool_refusal`): its quota spent (HTTP 429, with the
         /// reset time the seat stated, as the seat's estimate) or no capacity (HTTP 503). `None`
         /// when the text names no such refusal.
         refusal: Option<String>,

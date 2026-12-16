@@ -1085,7 +1085,7 @@ pub enum HarnessError {
     },
     /// The session died mid-run (process exit · wire breakdown). When the agent application
     /// could not even start because the host's sandbox denied it a local port, the message says
-    /// so in plain words, with what was spent and what to do ([`host_denied_local_bind`]).
+    /// so in plain words, with what was spent and what to do.
     #[error("harness session failed: {reason}{}", host_sandbox_words(.reason))]
     Session {
         /// The transport-level cause.
@@ -1213,7 +1213,7 @@ impl HarnessError {
 /// before any prompt. The words are the operating system's, so any application that listens on
 /// a local port is read the same way, whatever its name.
 #[must_use]
-pub fn host_denied_local_bind(reason: &str) -> bool {
+fn host_denied_local_bind(reason: &str) -> bool {
     let lower = reason.to_ascii_lowercase();
     lower.contains("bind: operation not permitted") || lower.contains("bind: permission denied")
 }

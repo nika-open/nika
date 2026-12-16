@@ -579,9 +579,10 @@ struct RunArgs {
     /// `NIKA_NO_TRACE_FILE` (any non-empty value) opts out globally.
     #[arg(long)]
     no_trace_file: bool,
-    /// Hide the per-task output summaries (`→ {…} · 312B`) on the live
-    /// storyboard. Interactive TTY only — pipes · CI · the machine modes
-    /// never carry them anyway.
+    /// Hide the output previews: the per-task summaries (`→ {…} · 312B`)
+    /// on the live storyboard, and the workflow `outputs:` values the human
+    /// close ends with (the card then names their keys only). The machine
+    /// modes never carry them anyway.
     #[arg(long)]
     no_outputs: bool,
     /// Operator run budget over METERED spend (USD). Refuses to start

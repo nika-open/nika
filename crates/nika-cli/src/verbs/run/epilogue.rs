@@ -232,6 +232,22 @@ pub(super) fn emit_check_refusal(text: &str) {
     }
 }
 
+/// Said when a run's gate refused a file whose rendered check passed: the run cannot start,
+/// and an exit 0 would read as a run that happened (#2371).
+pub(super) const GATE_WITHOUT_FINDING: &str = "refused: the run's gate found a finding the check \
+     above does not show, so nothing ran; please report it with `nika check <file> --json`";
+
+/// The exit code of a refusal the clean gate rendered as a check report. A refusal never exits
+/// 0: when the rendered check passed, the run says once why it did not start and exits with the
+/// file-findings class.
+pub(super) fn refusal_code(rendered: u8, machine: bool) -> u8 {
+    if rendered != exit::OK {
+        return rendered;
+    }
+    say_typed_refusal("run_gate_divergence", GATE_WITHOUT_FINDING, machine);
+    exit::FILE
+}
+
 /// Print the machine failure envelope when in `--output json` mode (the
 /// ENV-class exits inside `run` share this one seam).
 pub(super) fn emit_error_envelope(message: &str, output_json: bool) {

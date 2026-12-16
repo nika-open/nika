@@ -396,10 +396,14 @@ impl<H> InferVerb<H> {
             .with_system(input.system)
             .with_schema(input.schema.clone())
             .with_timeout(input.timeout)
-            .with_effort(effort);
+            .with_effort(effort.clone());
         let outcome = seat.run(request).await.map_err(direct_failure)?;
         debug_assert_eq!(outcome.requested_model, requested_model);
         debug_assert!(outcome.usage_observed);
+        let evidence = input
+            .requirement
+            .as_ref()
+            .map(|_| selection::direct_evidence(&requested_model, effort.as_deref(), &outcome));
         let output = match (input.schema.as_ref(), validator.as_ref()) {
             (Some(schema), Some(validator)) => {
                 match structured::extract_and_validate(&outcome.output, validator, schema) {
@@ -415,10 +419,6 @@ impl<H> InferVerb<H> {
             }
             _ => serde_json::Value::String(outcome.output),
         };
-        let evidence = input
-            .requirement
-            .as_ref()
-            .map(|_| selection::direct_evidence(&requested_model, outcome.observed_model.clone()));
         Ok(HarnessInferOutput::new(output, requested_model)
             .with_observed_model(outcome.observed_model)
             .with_selection(evidence))

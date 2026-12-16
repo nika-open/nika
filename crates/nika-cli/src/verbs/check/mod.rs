@@ -193,7 +193,7 @@ pub(crate) mod models_rung;
 mod project;
 #[cfg(test)]
 use models_rung::unresolvable_models;
-use models_rung::{VerdictLayers, capacity_findings, thinking_findings, unresolvable_models_over};
+use models_rung::{VerdictLayers, capacity_findings, thinking_findings};
 
 use nika_display::check_render::{RepairTarget, render};
 #[cfg(test)]
@@ -447,13 +447,9 @@ fn run_source_with_profile_and_slots(
     let slot_only = allow_slot_only
         && !report.slot_findings.is_empty()
         && report.findings.iter().all(|finding| finding.kind == "slot")
-        && unresolvable_models_over(
-            &report,
-            &wf,
-            &nika_service_execution::access::provider_probes_env(),
-        )
-        .findings
-        .is_empty()
+        && nika_cli_host::oracle::models_audit(&wf, &report, access_pin)
+            .findings
+            .is_empty()
         && thinking_findings(&wf).is_empty()
         && capacity_findings(&wf).is_empty()
         && skills.findings.is_empty();
@@ -495,16 +491,18 @@ fn run_source_with_profile_and_slots(
 }
 
 /// Render a check verdict from bytes and semantic products already admitted by
-/// the execution service. This path never reopens `path` or resolves skills
-/// from the filesystem.
-#[allow(clippy::too_many_arguments)]
+/// the execution service, judged under the run's `--access` pin. This path never reopens
+/// `path` or resolves skills from the filesystem.
 pub(crate) fn run_admitted_pair(
     source: &str,
     path: &str,
     repair_target: RepairTarget,
-    wf: &nika_schema::raw::RawWorkflow,
-    report: &nika_check::CheckReport,
-    skills: &nika_schema::ResolvedSkills,
+    (wf, report, skills): (
+        &nika_schema::raw::RawWorkflow,
+        &nika_check::CheckReport,
+        &nika_schema::ResolvedSkills,
+    ),
+    access_pin: Option<&str>,
     json: bool,
     theme: Theme,
 ) -> VerbOutput {
@@ -518,7 +516,7 @@ pub(crate) fn run_admitted_pair(
         json,
         false,
         Profile::Advisory,
-        None,
+        access_pin,
         (None, None),
         theme,
     ) {
@@ -579,9 +577,8 @@ pub fn run_snapshot_export(path: &str, theme: Theme) -> VerbOutput {
         source,
         path,
         target.repair_target,
-        admitted.workflow(),
-        admitted.check(),
-        admitted.skills(),
+        (admitted.workflow(), admitted.check(), admitted.skills()),
+        None,
         true,
         theme,
     );

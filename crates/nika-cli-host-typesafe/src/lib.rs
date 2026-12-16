@@ -111,7 +111,7 @@ pub fn seat(model: &str) -> Result<nika_onboard::remote_door::decision::Opened, 
 }
 
 impl TypesafeSeat {
-    /// `model` is the wire id (`jev-1.13.0`); the key must already be in hand. The endpoint is
+    /// `model` is the wire id (`jev-1.14.0`); the key must already be in hand. The endpoint is
     /// `TYPESAFE_BASE_URL` when the operator names one, else the public service.
     ///
     /// # Errors
@@ -170,7 +170,7 @@ impl TypesafeSeat {
         &self.key
     }
 
-    /// The wire model id (`jev-1.13.0`).
+    /// The wire model id (`jev-1.14.0`).
     #[must_use]
     pub fn model(&self) -> &str {
         &self.model

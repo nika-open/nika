@@ -239,7 +239,77 @@ pub struct HarnessRuntime {
     /// (`resolve_access::default_rank`), and `nika doctor` prints these words beside its
     /// sign-in file instead of calling it ready.
     pub sign_in_unjudged: Option<&'static str>,
+    /// How the seat's direct one-shot (`infer:` outside `acp`) carries a reasoning effort: its
+    /// flag, the closed list of levels its CLI documents and the first version measured to take
+    /// it ([`OneShotEffort`]). `None`: its one-shot carries no effort (`grok-build`), or the seat
+    /// has no one-shot, so an effort on an `infer:` there is refused before the run (#2372).
+    pub one_shot_effort: Option<OneShotEffort>,
 }
+
+/// How a seat's direct one-shot carries a reasoning effort (#2372). The plan refuses a level
+/// outside [`Self::levels`] before the run; the one-shot refuses a CLI older than
+/// [`Self::since`] at its spawn-time `--version` attestation, before any prompt (the plan's
+/// probes see whether a seat is installed, not its version).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct OneShotEffort {
+    /// The flag the level rides (`--effort`), or for `codex` the config key `codex exec -c`
+    /// sets (`model_reasoning_effort`).
+    pub flag: &'static str,
+    /// The levels the CLI documents for it, the only words that reach its command line.
+    pub levels: &'static [&'static str],
+    /// The first `MAJOR.MINOR.PATCH` measured to take the flag with these levels.
+    pub since: (u32, u32, u32),
+    /// Where the flag and its levels were read.
+    pub measured: &'static str,
+}
+
+impl OneShotEffort {
+    /// Whether `level` is one of the CLI's documented levels.
+    #[must_use]
+    pub fn takes(&self, level: &str) -> bool {
+        self.levels.contains(&level)
+    }
+
+    /// Whether a CLI that answered `version` was measured to take the flag.
+    #[must_use]
+    pub fn carried_on(&self, version: (u32, u32, u32)) -> bool {
+        version >= self.since
+    }
+
+    /// The levels, as a refusal lists them (`low · medium · high`).
+    #[must_use]
+    pub fn levels_line(&self) -> alloc::string::String {
+        self.levels.join(" · ")
+    }
+}
+
+/// `codex exec -c model_reasoning_effort="<level>"`: `-c` sets any config key, its value read as
+/// TOML. The levels are the variant names the codex-cli 0.174.0 binary carries for the key,
+/// `ultra` left out (it turns on the multi-agent work a tool-free one-shot does not allow).
+const CODEX_ONE_SHOT_EFFORT: OneShotEffort = OneShotEffort {
+    flag: "model_reasoning_effort",
+    levels: &["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+    since: (0, 174, 0),
+    measured: "codex-cli 0.174.0 (its binary's variant names for `model_reasoning_effort`)",
+};
+
+/// `claude -p --effort <level>`, as `claude --help` of Claude Code 2.1.347 lists it.
+const CLAUDE_ONE_SHOT_EFFORT: OneShotEffort = OneShotEffort {
+    flag: "--effort",
+    levels: &["low", "medium", "high", "xhigh", "max"],
+    since: (2, 1, 347),
+    measured: "Claude Code 2.1.347 (`claude --help`: `--effort <level>` low, medium, high, xhigh, max)",
+};
+
+/// `copilot -p --reasoning-effort <level>`, as `copilot --help` of GitHub Copilot CLI 1.0.100
+/// lists it.
+const COPILOT_ONE_SHOT_EFFORT: OneShotEffort = OneShotEffort {
+    flag: "--reasoning-effort",
+    levels: &["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+    since: (1, 0, 100),
+    measured: "GitHub Copilot CLI 1.0.100 (`copilot --help`: `--reasoning-effort <level>` none, minimal, low, medium, high, xhigh, max)",
+};
 
 /// What still serves Gemini CLI since Google stopped serving personal accounts on it, on
 /// 2026-06-18 (developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals,
@@ -262,6 +332,7 @@ impl HarnessRuntime {
         free_model_terms: None,
         served_id_is_model_namespace: true,
         sign_in_unjudged: Some(GEMINI_CLI_SERVED),
+        one_shot_effort: None,
     };
     /// Qwen Code (native ACP).
     pub const QWEN_CODE: Self = Self {
@@ -276,6 +347,7 @@ impl HarnessRuntime {
         free_model_terms: None,
         served_id_is_model_namespace: true,
         sign_in_unjudged: None,
+        one_shot_effort: None,
     };
     /// Kimi Code (native ACP).
     pub const KIMI_CODE: Self = Self {
@@ -290,6 +362,7 @@ impl HarnessRuntime {
         free_model_terms: None,
         served_id_is_model_namespace: true,
         sign_in_unjudged: None,
+        one_shot_effort: None,
     };
     /// `OpenCode` (native ACP · `opencode acp`).
     pub const OPENCODE: Self = Self {
@@ -304,6 +377,7 @@ impl HarnessRuntime {
         free_model_terms: Some(OPENCODE_FREE_MODEL_TERMS),
         served_id_is_model_namespace: true,
         sign_in_unjudged: None,
+        one_shot_effort: None,
     };
     /// Codex (ACP speaker is `codex-acp`).
     pub const CODEX: Self = Self {
@@ -318,6 +392,7 @@ impl HarnessRuntime {
         free_model_terms: None,
         served_id_is_model_namespace: true,
         sign_in_unjudged: None,
+        one_shot_effort: Some(CODEX_ONE_SHOT_EFFORT),
     };
     /// GitHub Copilot CLI (native ACP · `copilot --acp`).
     pub const COPILOT: Self = Self {
@@ -332,6 +407,7 @@ impl HarnessRuntime {
         free_model_terms: None,
         served_id_is_model_namespace: true,
         sign_in_unjudged: None,
+        one_shot_effort: Some(COPILOT_ONE_SHOT_EFFORT),
     };
     /// Grok Build (native ACP · `grok agent stdio`).
     pub const GROK_BUILD: Self = Self {
@@ -346,6 +422,7 @@ impl HarnessRuntime {
         free_model_terms: None,
         served_id_is_model_namespace: true,
         sign_in_unjudged: None,
+        one_shot_effort: None,
     };
     /// Google Antigravity (native ACP · `agy acp`).
     pub const ANTIGRAVITY: Self = Self {
@@ -360,6 +437,7 @@ impl HarnessRuntime {
         free_model_terms: None,
         served_id_is_model_namespace: false,
         sign_in_unjudged: None,
+        one_shot_effort: None,
     };
     /// Claude Code (ACP speaker is `claude-agent-acp`).
     pub const CLAUDE_CODE: Self = Self {
@@ -374,6 +452,7 @@ impl HarnessRuntime {
         free_model_terms: None,
         served_id_is_model_namespace: true,
         sign_in_unjudged: None,
+        one_shot_effort: Some(CLAUDE_ONE_SHOT_EFFORT),
     };
 
     /// Shipped runtimes in G-3 probe order (gemini first · Anthropic last of the seats a model

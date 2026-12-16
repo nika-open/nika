@@ -857,9 +857,11 @@ pub(crate) fn failure_capabilities() -> Value {
 /// the adapter's may carry account details). Every other one is a failed turn
 /// ([`HarnessError::TurnFailed`]) under the adapter's category, never a refusal of the access:
 /// the prompt was sent and the adapter reports what became of it. One that offers `retry` may
-/// heal on a retry (codex-acp offers it on a 429 rate limit, a lost connection, an overloaded
-/// service and any provider error it cannot name, which is how a 400 `model_not_found`
-/// arrives); any other (an exhausted quota or budget, a bad request, a policy denial) does not.
+/// heal on a retry (codex-acp offers it on a 429 rate limit, a lost connection and an overloaded
+/// service), unless its title states a client error status no retry heals ([`final_status`]:
+/// codex-acp offers a retry on any provider error it cannot name, which is how a 400
+/// `model_not_found` arrives); any other (an exhausted quota or budget, a bad request, a policy
+/// denial) does not.
 ///
 /// A `limit` failure does not say which limit was reached: a turn limit, a quota, a full
 /// context and a retry limit share the category, and the title is the adapter's prose, never
@@ -876,7 +878,8 @@ pub(crate) fn turn_failure(result: &Value) -> Option<HarnessError> {
             .is_some_and(|actions| actions.iter().any(|a| a.as_str() == Some(action)))
     };
     if offers("login") {
-        return Some(crate::client::signed_out());
+        let said = failure.get("title").and_then(Value::as_str).unwrap_or("");
+        return Some(crate::client::signed_out(said));
     }
     let word = |key: &str, absent: &str| {
         failure
@@ -893,10 +896,19 @@ pub(crate) fn turn_failure(result: &Value) -> Option<HarnessError> {
         Some("access") => TurnFailureCategory::Access,
         _ => TurnFailureCategory::Unknown,
     };
+    let rejected = final_status(failure);
     let reason = if category == TurnFailureCategory::Limit {
         format!(
             "the harness reported a limit it reached and does not say which (turns, budget, \
              context or retries); its report: \"{}\"",
+            word("title", "no message")
+        )
+    } else if let Some(status) = rejected {
+        format!(
+            "the harness reported a failed turn ({} · {} · HTTP {status}, which no retry \
+             heals): {}",
+            word("severity", "severity unstated"),
+            word("category", "category unstated"),
             word("title", "no message")
         )
     } else {
@@ -909,10 +921,24 @@ pub(crate) fn turn_failure(result: &Value) -> Option<HarnessError> {
     };
     Some(HarnessError::TurnFailed {
         category,
-        retry_offered: offers("retry"),
+        retry_offered: offers("retry") && rejected.is_none(),
         reason,
         quota: None,
     })
+}
+
+/// The HTTP status a failure's title states in its structured form, when it is a client error
+/// no retry heals: every 4xx but 408 (a timeout) and 429 (a rate limit). codex-acp offers a
+/// retry on any provider error it cannot name, and a 400 `model_not_found` arrives that way,
+/// its title the provider's JSON error (`{"type":"error","status":400,"error":{…}}`). The status
+/// is read from that JSON as a number, never from prose; a title that is not such an object
+/// states none.
+fn final_status(failure: &Value) -> Option<u16> {
+    let title = failure.get("title").and_then(Value::as_str)?;
+    let stated: Value = serde_json::from_str(title.trim()).ok()?;
+    let status = stated.get("status").and_then(Value::as_u64)?;
+    let status = u16::try_from(status).ok()?;
+    ((400..500).contains(&status) && !matches!(status, 408 | 429)).then_some(status)
 }
 
 // ─── Session notices ────────────────────────────────────────────────
@@ -1505,12 +1531,74 @@ mod tests {
         assert!(caps.get("fs").is_none() && caps.get("terminal").is_none());
     }
 
+    /// #2374 · only a client error the title states as a JSON number ends the adapter's retry
+    /// offer: a timeout, a rate limit and a 5xx it states keep the offer, and a status written in
+    /// prose is never read.
+    #[test]
+    fn only_a_stated_client_error_ends_the_retry_offer() {
+        let offered = |title: &str| {
+            let result = serde_json::json!({"stopReason": "end_turn", "_meta": {"jetbrains": {
+                "air": {"version": 1, "sessionFailure": {"id": "turn-1:error", "revision": 1,
+                "category": "service", "severity": "error", "title": title,
+                "actions": ["retry"]}}}}});
+            match turn_failure(&result) {
+                Some(HarnessError::TurnFailed { retry_offered, .. }) => retry_offered,
+                other => panic!("a failed turn, got {other:?}"),
+            }
+        };
+        for status in [408, 429, 500, 503] {
+            let title = format!("{{\"type\":\"error\",\"status\":{status}}}");
+            assert!(
+                offered(&title),
+                "HTTP {status} keeps the adapter's retry offer"
+            );
+        }
+        for status in [400, 401, 403, 404, 422] {
+            let title = format!("{{\"type\":\"error\",\"status\":{status}}}");
+            assert!(!offered(&title), "HTTP {status} is final");
+        }
+        assert!(offered("upstream answered 400 Bad Request"));
+        // The rejected model a live Codex seat showed: category `service`, retry offered, its
+        // title the provider's JSON error with `"status":400`. Final, its words keep the status.
+        let rejected_model = "{\"type\":\"error\",\"status\":400,\"error\":{\"type\":\
+                              \"invalid_request_error\",\"message\":\"The 'gpt-6.1-sol' model \
+                              is not supported when using Codex with a ChatGPT account.\",\
+                              \"code\":\"model_not_found\"}}";
+        let result = serde_json::json!({"stopReason": "end_turn", "_meta": {"jetbrains": {
+            "air": {"version": 1, "sessionFailure": {"id": "turn-1:error", "revision": 1,
+            "category": "service", "severity": "error", "title": rejected_model,
+            "actions": ["retry"]}}}}});
+        let Some(HarnessError::TurnFailed {
+            category,
+            retry_offered,
+            reason,
+            ..
+        }) = turn_failure(&result)
+        else {
+            panic!("a failed turn");
+        };
+        let shown = rejected_model.replace("invalid_request_error", "…");
+        assert_eq!(
+            (category, retry_offered, reason),
+            (
+                TurnFailureCategory::Service,
+                false,
+                format!(
+                    "the harness reported a failed turn (error · service · HTTP 400, which no \
+                     retry heals): {shown}"
+                )
+            )
+        );
+    }
+
     /// The two failures a live Codex seat showed, as codex-acp 1.13.1 reports them once the
     /// capability is advertised: a retry limit exhausted on 429 (codex error
     /// `responseTooManyFailedAttempts` with HTTP 429, so `rate_limited`: category `limit`,
     /// retry offered) and a rejected model (a 400 `model_not_found` that arrives as codex error
     /// `other`, so `provider_error`: category `service`, retry offered, measured with real
-    /// Codex). Both are failed turns a retry may heal, as the adapter's actions say; a failure
+    /// Codex). The first is a failed turn a retry may heal, as the adapter's actions say; the
+    /// second states its 400 in its title, which no retry heals (#2374, read in
+    /// `only_a_stated_client_error_ends_the_retry_offer`); a failure
     /// that offers no retry (an exhausted quota, a bad request) is a failed turn no retry
     /// heals. None is a refusal of the access. A result without the failure, or with a null
     /// one, is no failure.
@@ -1546,20 +1634,6 @@ mod tests {
                  context or retries); its report: \"exceeded retry limit, last status: 429 Too \
                  Many Requests\""
                     .to_owned()
-            )
-        );
-        let rejected_model = "{\"type\":\"error\",\"status\":400,\"error\":{\"type\":\
-                              \"invalid_request_error\",\"message\":\"The 'gpt-6.1-sol' model \
-                              is not supported when using Codex with a ChatGPT account.\",\
-                              \"code\":\"model_not_found\"}}";
-        let model = failed("service", rejected_model, serde_json::json!(["retry"]));
-        let shown = rejected_model.replace("invalid_request_error", "…");
-        assert_eq!(
-            read(&model),
-            (
-                TurnFailureCategory::Service,
-                true,
-                format!("the harness reported a failed turn (error · service): {shown}")
             )
         );
         let refused = failed(
@@ -1678,8 +1752,15 @@ mod tests {
         let Some(HarnessError::Unavailable { reason }) = turn_failure(&expired) else {
             panic!("a login failure is the signed-out harness");
         };
-        assert_eq!(reason, crate::client::SIGN_IN_EXPIRED);
-        assert!(!reason.contains("refresh token"));
+        // #2375 · our sentence, then the app's own words, so the cause reads apart.
+        assert_eq!(
+            reason,
+            format!(
+                "{}; the app said: \"unexpected status 401 Unauthorized: Your refresh token \
+                 was already used; sign in again.\"",
+                crate::client::SIGN_IN_EXPIRED
+            )
+        );
     }
 
     /// NIK-275 review · claude-agent-acp 0.81.1 implements the same Air extension: once the

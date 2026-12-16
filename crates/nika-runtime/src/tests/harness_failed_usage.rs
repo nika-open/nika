@@ -490,7 +490,12 @@ async fn a_task_refused_before_its_prompt_counts_no_call() {
 async fn signed_out(answer: Answer) {
     let ran = run_seat("      max_tokens_total: 500\n", false, vec![answer]).await;
     assert_eq!(ran.code(), "NIKA-INFER-001");
-    assert_eq!(ran.message(), Some(SIGNED_OUT));
+    assert!(
+        ran.message()
+            .is_some_and(|said| said.starts_with(SIGNED_OUT) && said.len() > SIGNED_OUT.len()),
+        "{:?}",
+        ran.message()
+    );
     assert_eq!(ran.prompts, 1, "the prompt went out");
     assert_eq!(ran.counts(), [None; 5]);
     assert_eq!(ran.words(), [None, None, None, None, None, None]);
@@ -506,10 +511,11 @@ async fn signed_out(answer: Answer) {
     );
 }
 
-/// The failure's message for a refused account (a lost sign-in among them).
+/// The failure's message for a refused account (a lost sign-in among them), before the app's
+/// own words (#2375).
 const SIGNED_OUT: &str = "agent inference failed: provider error: harness unavailable: the app \
                           refused this account: its sign-in has expired or was revoked, or its \
-                          plan or client is not served";
+                          plan or client is not served; the app said: \"";
 
 /// A prompt result whose session failure offers `login` (the app's sign-in is gone), with
 /// `usage` when it sends one.
@@ -532,7 +538,12 @@ async fn a_login_failure_with_counts_keeps_them_and_counts_one_call() {
     let answer = Answer::Result(vec![text("working"), usage_update()], result);
     let ran = run_seat("", false, vec![answer]).await;
     assert_eq!(ran.code(), "NIKA-INFER-001");
-    assert_eq!(ran.message(), Some(SIGNED_OUT));
+    assert!(
+        ran.message()
+            .is_some_and(|said| said.starts_with(SIGNED_OUT) && said.len() > SIGNED_OUT.len()),
+        "{:?}",
+        ran.message()
+    );
     assert_eq!(ran.prompts, 1);
     assert_eq!(
         ran.counts(),

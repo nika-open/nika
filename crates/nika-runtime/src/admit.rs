@@ -824,6 +824,13 @@ fn unmeterable_seat_on_resolved_ids(
     let mut unresolvable: Vec<(String, String)> = Vec::new();
     let mut unpriced: Vec<String> = Vec::new();
     for model in resolved_infer_models(wf, model_override, overrides) {
+        // Seated on a harness, a model named under a seat's own namespace
+        // (`opencode/big-pickle`) is the seat's to accept or refuse, and its
+        // spend the subscription's to bound: the plan-bound gate judged it on
+        // the route it chose (#2371).
+        if seated_on_harness && nika_providers::seat_namespace(&model) {
+            continue;
+        }
         // The resolver's refusal is the stronger claim, judged first: a
         // cataloged vendor this binary cannot drive (the azure class) is
         // unresolvable HERE, not merely unpriced.

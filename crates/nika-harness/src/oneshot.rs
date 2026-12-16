@@ -30,6 +30,10 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_PROBE_BYTES: usize = 64 * 1024;
 
+/// The flags the one-shot puts a level after, as the seat table names them (#2372).
+const CLAUDE_EFFORT: &str = "--effort";
+const COPILOT_EFFORT: &str = "--reasoning-effort";
+
 /// Which one-shot CLI a seat runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Cli {
@@ -184,7 +188,7 @@ impl OneShotExec {
 
     /// Re-attest the binary at spawn: `<command> --version` under the composed env, a null
     /// stdin, a bounded answer and a deadline, judged by version pin AND product token.
-    async fn probe_identity(&self) -> Result<(u32, u32), InferGradeError> {
+    async fn probe_identity(&self) -> Result<(u32, u32, u32), InferGradeError> {
         self.admit(&format!("{} --version", self.command.display()))?;
         let child = tokio::process::Command::new(&self.command)
             .arg("--version")
@@ -223,7 +227,8 @@ impl OneShotExec {
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
-        judge_identity(self.cli, &self.command, &answer)
+        let seen = judge_identity(self.cli, &self.command, &answer)?;
+        Ok(full_version(&answer, seen))
     }
 
     /// The argv of one call, and what rides stdin (Claude reads its prompt from stdin, the
@@ -257,18 +262,10 @@ impl OneShotExec {
                 ] {
                     args.push(a.into());
                 }
-                if let Some(system) = &request.system {
-                    args.push("--system-prompt".into());
-                    args.push(system.into());
-                }
-                if let Some(model) = model {
-                    args.push("--model".into());
-                    args.push(model.into());
-                }
-                if let Some(schema) = schema {
-                    args.push("--json-schema".into());
-                    args.push(schema.into());
-                }
+                push_option(&mut args, "--system-prompt", request.system.as_deref());
+                push_option(&mut args, "--model", model);
+                push_option(&mut args, CLAUDE_EFFORT, request.effort.as_deref());
+                push_option(&mut args, "--json-schema", schema);
                 (args, Some(format!("{}\n", request.prompt)))
             }
             Cli::Grok => {
@@ -284,18 +281,13 @@ impl OneShotExec {
                 ] {
                     args.push(a.into());
                 }
-                if let Some(system) = &request.system {
-                    args.push("--system-prompt-override".into());
-                    args.push(system.into());
-                }
-                if let Some(model) = model {
-                    args.push("-m".into());
-                    args.push(model.into());
-                }
-                if let Some(schema) = schema {
-                    args.push("--json-schema".into());
-                    args.push(schema.into());
-                }
+                push_option(
+                    &mut args,
+                    "--system-prompt-override",
+                    request.system.as_deref(),
+                );
+                push_option(&mut args, "-m", model);
+                push_option(&mut args, "--json-schema", schema);
                 (args, None)
             }
             Cli::Copilot => {
@@ -317,10 +309,8 @@ impl OneShotExec {
                 ] {
                     args.push(a.into());
                 }
-                if let Some(model) = model {
-                    args.push("--model".into());
-                    args.push(model.into());
-                }
+                push_option(&mut args, "--model", model);
+                push_option(&mut args, COPILOT_EFFORT, request.effort.as_deref());
                 (args, None)
             }
         }
@@ -332,7 +322,18 @@ impl OneShotExec {
         &self,
         request: HarnessInferRequest,
     ) -> Result<HarnessInferOutcome, InferGradeError> {
-        let attested_version = self.probe_identity().await?;
+        let version = self.probe_identity().await?;
+        let attested_version = (version.0, version.1);
+        // #2372 · an effort rides only a CLI measured to take its flag, refused before any
+        // prompt (the level itself was judged before the seat was spawned).
+        let flag = match request.effort.as_deref() {
+            Some(level) => {
+                let effort = crate::infer::one_shot_effort(self.cli.seat(), level)?;
+                crate::infer::effort_version(&effort, self.cli.seat(), version)?;
+                Some(effort.flag)
+            }
+            None => None,
+        };
         // No project instructions or relative files are ambient authoring context.
         let scratch = crate::scratch::private("nika-oneshot-", None)
             .map_err(|e| self.execution(format!("scratch dir: {e}")))?;
@@ -399,12 +400,19 @@ impl OneShotExec {
             )));
         }
         let read = read?;
+        // What the command carried: the CLI's effort flag and the requested level, as sent.
+        let (effort_option, transmitted_effort) = match (flag, request.effort) {
+            (Some(flag), Some(effort)) => (Some(flag.to_owned()), Some(effort)),
+            _ => (None, None),
+        };
         Ok(HarnessInferOutcome {
             output: read.text,
             requested_model: request.requested_model,
             usage_observed: read.usage_observed,
             attested_version,
             observed_model: read.observed_model,
+            effort_option,
+            transmitted_effort,
         })
     }
 
@@ -420,11 +428,38 @@ fn refused(witness: String) -> InferGradeError {
     InferGradeError::Refused { witness }
 }
 
+/// Append `flag` and its value, when there is one.
+fn push_option(args: &mut Vec<OsString>, flag: &str, value: Option<impl Into<OsString>>) {
+    if let Some(value) = value {
+        args.push(flag.into());
+        args.push(value.into());
+    }
+}
+
 /// The model name forwarded to the CLI, when the request names this seat's provider.
 fn model_arg(cli: Cli, requested: &str) -> Option<&str> {
     let (provider, model) = requested.split_once('/')?;
     (cli.model_prefixes().contains(&provider) && !model.is_empty() && model != "default")
         .then_some(model)
+}
+
+/// The `MAJOR.MINOR.PATCH` a `--version` answer names for the judged `MAJOR.MINOR`: its patch is
+/// read after `MAJOR.MINOR.` (`2.1.347 (Claude Code)`, `GitHub Copilot CLI 1.0.100.`), and an
+/// answer that names none reads 0, which fails a gate on a measured patch closed.
+fn full_version(answer: &str, (major, minor): (u32, u32)) -> (u32, u32, u32) {
+    let prefix = format!("{major}.{minor}.");
+    let patch = answer
+        .split(|c: char| c.is_whitespace() || c == 'v' || c == '(')
+        .find_map(|word| {
+            let digits: String = word
+                .strip_prefix(&prefix)?
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            digits.parse().ok()
+        })
+        .unwrap_or(0);
+    (major, minor, patch)
 }
 
 /// The two-sided spawn-time judgement: a version inside the pin AND the product token.
@@ -991,6 +1026,87 @@ mod tests {
             .collect();
         assert!(joined.iter().any(|a| a == "--available-tools"));
         assert!(joined.iter().any(|a| a == "--no-ask-user"));
+    }
+
+    /// #2372 · a Claude Code older than the first version measured to take `--effort` refuses
+    /// the effort before its call; the measured version carries it, the level as asked.
+    #[tokio::test]
+    async fn the_effort_rides_only_a_claude_code_measured_to_take_it() {
+        let room = tempfile::tempdir().expect("room");
+        let args = room.path().join("args");
+        let body = format!("printf '%s\\n' \"$@\" > '{}'\n{CLAUDE_OK}", args.display());
+        let request = || schema_request("claude-code/default").with_effort(Some("low".to_owned()));
+        let (_old, old) = scripted("claude", "2.1.280 (Claude Code)", &body);
+        let err = OneShotExec::with_command(Cli::Claude, &old)
+            .run(request())
+            .await
+            .expect_err("2.1.280 was not measured to take --effort");
+        assert!(
+            err.to_string()
+                .contains("answered 2.1.280, older than 2.1.347"),
+            "{err}"
+        );
+        assert!(!args.exists(), "the call never started");
+        let (_new, new) = scripted("claude", "2.1.347 (Claude Code)", &body);
+        let out = OneShotExec::with_command(Cli::Claude, &new)
+            .run(request())
+            .await
+            .expect("the measured version carries the effort");
+        let sent = std::fs::read_to_string(&args).expect("the call's argv");
+        let sent: Vec<&str> = sent.lines().collect();
+        assert!(
+            sent.windows(2).any(|w| w[0] == "--effort" && w[1] == "low"),
+            "{sent:?}"
+        );
+        assert_eq!(
+            (
+                out.effort_option.as_deref(),
+                out.transmitted_effort.as_deref()
+            ),
+            (Some("--effort"), Some("low"))
+        );
+    }
+
+    /// A `--version` answer's patch is read after the judged `MAJOR.MINOR.`; none reads 0.
+    #[test]
+    fn the_full_version_reads_the_patch_or_zero() {
+        assert_eq!(full_version("2.1.347 (Claude Code)", (2, 1)), (2, 1, 347));
+        assert_eq!(
+            full_version("GitHub Copilot CLI 1.0.100.\nRun 'copilot update'", (1, 0)),
+            (1, 0, 100)
+        );
+        assert_eq!(full_version("grok 1.0 [stable]", (1, 0)), (1, 0, 0));
+    }
+
+    /// #2372 · Claude Code takes `--effort`, Copilot CLI `--reasoning-effort`, each with the
+    /// level exactly as asked; no effort asked, no flag.
+    #[test]
+    fn each_cli_carries_an_effort_with_its_own_flag() {
+        let joined = |cli: Cli, effort: Option<&str>| {
+            let request = HarnessInferRequest::new("q", "claude-code/default")
+                .with_effort(effort.map(str::to_owned));
+            let (args, _) = OneShotExec::new(cli).argv(&request);
+            args.iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect::<Vec<String>>()
+        };
+        for (cli, flag) in [
+            (Cli::Claude, "--effort"),
+            (Cli::Copilot, "--reasoning-effort"),
+        ] {
+            let args = joined(cli, Some("low"));
+            assert!(
+                args.windows(2).any(|w| w[0] == flag && w[1] == "low"),
+                "{args:?}"
+            );
+            assert!(!joined(cli, None).iter().any(|a| a == flag));
+            assert_eq!(
+                nika_types::access::HarnessRuntime::lookup(cli.seat())
+                    .and_then(|row| row.one_shot_effort)
+                    .map(|effort| effort.flag),
+                Some(flag)
+            );
+        }
     }
 
     /// Each one-shot CLI is a host program: with hosts off, a stub under its name that would

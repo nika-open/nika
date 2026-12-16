@@ -350,11 +350,9 @@ impl Failure {
         // The kernel's own closed word: a class added there is named here, never `unknown`.
         let class = error.class();
         // The one cause a typed constructor names: the sign-in sentinel `signed_out` builds from
-        // the adapter's typed kind, compared exactly. No text or elapsed time is read for it.
+        // the adapter's typed kind, read by the sentence it opens with. No elapsed time is read.
         let cause = match error {
-            HarnessError::Unavailable { reason } if reason == crate::client::SIGN_IN_EXPIRED => {
-                "sign_in_expired"
-            }
+            error if crate::client::is_signed_out(error) => "sign_in_expired",
             _ => "unknown",
         };
         Self {

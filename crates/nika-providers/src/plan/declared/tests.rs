@@ -448,19 +448,43 @@ mod seats {
         assert_eq!(plan.seat_for("openai/gpt-5.5"), None);
     }
 
-    /// A direct one-shot cannot carry a declared effort: an `infer:` on
-    /// codex without `protocol: acp` refuses the effort before task 1.
+    /// A direct one-shot carries a declared effort when its CLI takes an effort flag (#2372:
+    /// codex, claude-code, copilot); on one whose CLI takes none (grok-build) an `infer:`
+    /// without `protocol: acp` refuses the effort before task 1.
     #[test]
-    fn a_declared_effort_cannot_ride_the_direct_one_shot() {
+    fn a_declared_effort_rides_the_direct_one_shot_only_where_its_cli_takes_one() {
         let probes =
             vec![harness_probe("codex", &["openai"], true, true).with_product_present(true)];
         let req = AccessRequirement::new()
             .with_via(Some("codex".into()))
             .with_effort(Some("high".into()));
-        let (code, message) = refusal(&plan(&[infer("openai/gpt-5.5")], &probes, None, &req));
+        let codex = plan(&[infer("openai/gpt-5.5")], &probes, None, &req);
+        assert!(codex.is_admitted(), "{:?}", codex.pin_refusal);
+        // The level reaching the command is one of the CLI's documented levels: anything else
+        // is refused at plan time, before a seat starts.
+        for level in ["High", "true", "inf", "nan", "ultra", "high; rm -rf", ""] {
+            let req = AccessRequirement::new()
+                .with_via(Some("codex".into()))
+                .with_effort(Some(level.into()));
+            let (code, message) = refusal(&plan(&[infer("openai/gpt-5.5")], &probes, None, &req));
+            assert_eq!(code, "1800", "{level:?}");
+            assert!(
+                message.contains(&format!("`run.reasoning.effort: {level}` is not a level"))
+                    && message.contains("none · minimal · low · medium · high · xhigh · max"),
+                "{message}"
+            );
+        }
+        let probes =
+            vec![harness_probe("grok-build", &["xai"], true, true).with_product_present(true)];
+        let req = AccessRequirement::new()
+            .with_via(Some("grok-build".into()))
+            .with_effort(Some("high".into()));
+        let (code, message) = refusal(&plan(&[infer("xai/grok-4.7")], &probes, None, &req));
         assert_eq!(code, "1800");
         assert!(
-            message.contains("run.reasoning.effort: high") && message.contains("direct"),
+            message.contains("run.reasoning.effort: high")
+                && message.contains("direct `grok-build` one-shot")
+                && message.contains("no effort flag"),
             "{message}"
         );
     }

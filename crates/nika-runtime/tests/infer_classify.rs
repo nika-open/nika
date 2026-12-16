@@ -218,3 +218,45 @@ async fn a_key_the_model_did_not_write_exactly_leaves_no_record() {
         "a refused answer writes no frame"
     );
 }
+
+/// One System One answer to `classify` at the service's own endpoint, 212 input tokens billed.
+fn typesafe() -> ProviderRegistry<MockHttp> {
+    let body = json!({
+        "model": "jev-1.14.0",
+        "answers": { "classify": { "type": "choice", "choice": "invoice", "confidence": 0.86,
+            "probabilities": { "invoice": 0.86, "receipt": 0.09, "none": 0.05 } } },
+        "usage": { "input_tokens": 212, "output_tokens": 0, "billing_units": 1 }
+    })
+    .to_string();
+    let http =
+        MockHttp::new().enqueue_ok_final_url(200, body, "https://api.typesafe.ai/v1/systemone");
+    let config = ProvidersConfig::default().with_key("typesafe", Secret::new("ts-test"));
+    ProviderRegistry::new(Arc::new(http), config)
+}
+
+/// A `TypeSafe` call is priced at run from its catalog rate (212 input tokens at $0.042 per
+/// million), whether its answer clears the floor or falls short of it: a billed call is billed.
+#[tokio::test]
+async fn a_typesafe_call_carries_its_price_cleared_or_not() {
+    for (floor, terminal) in [
+        ("0.7", EventKind::TaskCompleted),
+        ("0.9", EventKind::TaskFailed),
+    ] {
+        let yaml = format!(
+            "nika: classify-priced\ntasks:\n  kind:\n    infer:\n      model: typesafe/jev-1.14.0\n      prompt: \"Pay 40 EUR by Friday.\"\n      classify:\n{OPTIONS}        min_confidence: {floor}\n"
+        );
+        let (_, events) = run_over(&yaml, typesafe()).await;
+        let settled = events
+            .iter()
+            .find(|e| e.kind == terminal)
+            .unwrap_or_else(|| panic!("{floor}: a {terminal} frame"));
+        let Some(FieldValue::Float(cost)) = field(settled, "cost_usd") else {
+            panic!("{floor}: the frame carries its price: {:?}", settled.fields);
+        };
+        assert!((cost - 0.000_008_904).abs() < 1e-12, "{floor}: {cost}");
+        let frames = classified(&events);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].2["cleared"], json!(floor == "0.7"));
+        assert_eq!(frames[0].2["confidence"], json!(0.86));
+    }
+}

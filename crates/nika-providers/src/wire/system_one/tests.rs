@@ -9,8 +9,10 @@ use std::sync::Arc;
 
 use nika_kernel::ai::provider::{
     ChoiceFormat, ContentBlock, InferRequest, Message, ProviderError, ResponseFormat, Role,
+    UsageCompleteness,
 };
 use nika_kernel::secret::Secret;
+use nika_types::cost::Cost;
 use serde_json::{Value, json};
 
 use crate::registry::{ProviderRegistry, ProvidersConfig};
@@ -114,6 +116,57 @@ async fn the_answer_keeps_the_reported_numbers_and_the_billed_input() {
     assert_eq!(report.inference_calls.len(), 1, "one billed call");
 }
 
+/// A call to the service's own endpoint is priced from the catalog's rate: 212 input tokens at
+/// $0.042 per million are $0.000008904, 8,904 nano-dollars, and the output is free. The same
+/// answer behind another base is no official route, so its price stays unknown, never zero.
+#[tokio::test]
+async fn a_call_to_the_services_own_endpoint_is_priced_from_its_input() {
+    let http = FakeHttp::with_json(200, ANSWERED);
+    let config = ProvidersConfig::default().with_key("typesafe", Secret::new("ts-test-key"));
+    let provider = ProviderRegistry::new(Arc::clone(&http), config)
+        .resolve("typesafe/jev-1.14.0")
+        .expect("resolves");
+    let (response, report) = provider
+        .infer_reported(classify(None))
+        .await
+        .expect("answered");
+    assert_eq!(
+        http.captured()[0].url,
+        "https://api.typesafe.ai/v1/systemone"
+    );
+    assert_eq!(response.usage_completeness, UsageCompleteness::Complete);
+    let call = &report.inference_calls[0];
+    assert!(call.usage_complete);
+    assert_eq!(call.estimated_usd, Some(Cost::new(8_904)));
+
+    let http = FakeHttp::with_json(200, ANSWERED);
+    let gateway = registry(&http)
+        .resolve("typesafe/jev-1.14.0")
+        .expect("resolves");
+    let (_, report) = gateway
+        .infer_reported(classify(None))
+        .await
+        .expect("answered");
+    assert_eq!(report.inference_calls[0].estimated_usd, None);
+}
+
+/// A redirect is never followed: the 3xx is the answer, and the prompt, the criteria and the
+/// key go nowhere else.
+#[tokio::test]
+async fn a_redirect_is_refused_never_followed() {
+    let http = FakeHttp::with_json(307, "");
+    let provider = registry(&http)
+        .resolve("typesafe/jev-1.14.0")
+        .expect("resolves");
+    let Err((err, _)) = provider.infer_reported(classify(None)).await else {
+        panic!("a redirect answers nothing");
+    };
+    let sent = http.captured();
+    assert_eq!(sent.len(), 1, "{err}");
+    assert!(!sent[0].follow_redirects);
+    assert!(err.to_string().contains("307"), "{err}");
+}
+
 #[tokio::test]
 async fn an_unreported_probability_map_reads_null() {
     let http = FakeHttp::with_json(
@@ -135,7 +188,7 @@ async fn an_unreported_probability_map_reads_null() {
         json!({"choice": "none", "probabilities": null, "confidence": null})
     );
     assert!(
-        !response.usage_reported,
+        !response.usage_reported && response.usage_completeness == UsageCompleteness::Unknown,
         "no input count: the spend is unknown, never zero"
     );
 }

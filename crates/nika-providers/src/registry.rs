@@ -547,17 +547,8 @@ where
         request: InferRequest,
     ) -> Result<(InferResponse, TransportReport), (ProviderError, Box<TransportReport>)> {
         let mut report = TransportReport::new();
-        // A bounded choice is answered by a decision wire alone: a generative wire would read it
-        // as free text, so it is refused before any byte leaves (spec 02 §Classification).
-        if matches!(request.response_format, ResponseFormat::Choice(_))
-            && !self.profile.wire.answers_choice()
-        {
-            let reason = format!(
-                "`{}/{}` answers with text, never a bounded choice: a generative model is asked \
-                 a classification through its closed JSON Schema",
-                self.profile.id, self.wire_model
-            );
-            return Err((ProviderError::Other { reason }, Box::new(report)));
+        if let Err(refused) = self.refuse_choice_of_a_generative_model(&request) {
+            return Err((refused, Box::new(report)));
         }
         // Taken before the cost reservation: a call that waits its turn
         // holds no money. Given back when this round-trip returns, so the
@@ -641,6 +632,27 @@ where
         }
     }
 
+    /// A bounded choice is a decision model's question (spec 02 §Decision models): a generative
+    /// model would read it as free text, so it is refused before any byte leaves. The model's
+    /// interface decides, never its wire: the mock's serves both kinds.
+    fn refuse_choice_of_a_generative_model(
+        &self,
+        request: &InferRequest,
+    ) -> Result<(), ProviderError> {
+        let model = format!("{}/{}", self.profile.id, self.wire_model);
+        if !matches!(request.response_format, ResponseFormat::Choice(_))
+            || nika_catalog::model_interface(&model) == nika_catalog::ModelInterface::Decision
+        {
+            return Ok(());
+        }
+        Err(ProviderError::Other {
+            reason: format!(
+                "`{model}` answers with text, never a bounded choice: a generative model is asked \
+                 a classification through its closed JSON Schema"
+            ),
+        })
+    }
+
     /// One round-trip on the profile's wire.
     async fn infer_once(
         &self,
@@ -705,6 +717,7 @@ where
     /// One streaming open, never re-sent: an open refused with a 429 · 503 · 529 ends the call
     /// with its typed transient rejection ([`crate::retry::transient_rejection`]).
     async fn infer_stream(&self, request: InferRequest) -> Result<InferEventStream, ProviderError> {
+        self.refuse_choice_of_a_generative_model(&request)?;
         if let Some(a) = &self.admission {
             return Err(a.refuse("streaming has no qualified aggregate admission settlement"));
         }
@@ -1035,6 +1048,64 @@ mod tests {
         assert!(!dbg.contains("super-secret-value"), "redacted: {dbg}");
     }
 
+    /// The request of one bounded choice.
+    fn a_choice(model: &str) -> InferRequest {
+        let mut request = InferRequest::new(model, Vec::new());
+        request.response_format =
+            ResponseFormat::Choice(nika_kernel::ai::provider::ChoiceFormat::new(
+                [("a".to_owned(), "x".to_owned())].into_iter().collect(),
+                true,
+            ));
+        request
+    }
+
+    /// The model's interface admits a choice, never its wire: the mock's serves both kinds, so
+    /// `mock/echo` is refused at both doors and `mock/decision` answers.
+    #[tokio::test]
+    async fn a_choice_is_admitted_by_the_models_interface_at_both_doors() {
+        let reg = ProviderRegistry::without_http(hermetic());
+        let echo = reg.resolve("mock/echo").expect("resolves");
+        let Err((err, report)) = echo.infer_reported(a_choice("echo")).await else {
+            panic!("a generative model must refuse a choice");
+        };
+        assert!(
+            err.to_string().contains("`mock/echo` answers with text"),
+            "{err}"
+        );
+        assert_eq!(report.attempts, 0);
+        let Err(err) = ProviderStreamDyn::infer_stream(&echo, a_choice("echo")).await else {
+            panic!("the streaming door refuses it too");
+        };
+        assert!(err.to_string().contains("never a bounded choice"), "{err}");
+
+        let decision = reg.resolve("mock/decision").expect("resolves");
+        let (response, _) = decision
+            .infer_reported(a_choice("decision"))
+            .await
+            .expect("a decision model answers");
+        assert!(!response.content.is_empty());
+    }
+
+    /// Every decision model the catalog lists sits on a wire that answers a choice: the gate
+    /// reads the interface alone, so a row on a generative wire would be asked in free text.
+    #[test]
+    fn every_listed_decision_model_sits_on_a_wire_that_answers_a_choice() {
+        let mut listed = 0;
+        for profile in seed() {
+            let rows = profile.catalog.map_or(&[][..], |row| row.models);
+            for model in rows.iter().filter(|m| !m.interface.is_generative()) {
+                listed += 1;
+                assert!(
+                    matches!(profile.wire, WireFormat::SystemOne | WireFormat::Mock),
+                    "{}/{} is a decision model on a generative wire",
+                    profile.id,
+                    model.id
+                );
+            }
+        }
+        assert_eq!(listed, 3, "jev-1.14.0 · jev-1.13.0 · mock/decision");
+    }
+
     /// Spec 02 §Classification: a generative wire never receives a bounded choice — the registry
     /// refuses it before any byte leaves, so no request reaches the transport.
     #[tokio::test]
@@ -1045,13 +1116,7 @@ mod tests {
             hermetic().with_key("openai", Secret::new("sk-test")),
         );
         let provider = reg.resolve("openai/gpt-4o-mini").expect("resolves");
-        let mut request = InferRequest::new("gpt-4o-mini", Vec::new());
-        request.response_format =
-            ResponseFormat::Choice(nika_kernel::ai::provider::ChoiceFormat::new(
-                [("a".to_owned(), "x".to_owned())].into_iter().collect(),
-                true,
-            ));
-        let Err((err, report)) = provider.infer_reported(request).await else {
+        let Err((err, report)) = provider.infer_reported(a_choice("gpt-4o-mini")).await else {
             panic!("a generative wire must refuse a choice");
         };
         assert!(err.to_string().contains("never a bounded choice"), "{err}");

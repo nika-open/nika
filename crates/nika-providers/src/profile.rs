@@ -37,15 +37,6 @@ pub enum WireFormat {
 }
 
 impl WireFormat {
-    /// Whether this wire family answers a bounded choice natively
-    /// ([`nika_kernel::ai::provider::ResponseFormat::Choice`] · spec 02 §Classification): the
-    /// decision wires. A generative wire is asked the same question through a closed JSON
-    /// Schema, never through a choice, so the registry refuses one before any byte leaves.
-    #[must_use]
-    pub fn answers_choice(self) -> bool {
-        matches!(self, Self::Mock | Self::SystemOne)
-    }
-
     /// Whether this wire family supports native `response_format:
     /// json_schema` (structured output).
     ///

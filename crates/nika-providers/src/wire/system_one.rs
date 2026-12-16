@@ -11,14 +11,14 @@
 //! « none of the other options fits » (the service has no « none » of its own). The reply becomes
 //! one JSON text `{ choice, probabilities, confidence }`, each number as the service reported it
 //! or `null`. A refusal is read by the closed reason its body names, never by its words. The key
-//! rides only in the `Authorization` header.
+//! rides only in the `Authorization` header, and no redirect is followed.
 
 use std::collections::BTreeMap;
 
 use bytes::Bytes;
 use nika_kernel::ai::provider::{
     ChoiceFormat, ContentBlock, InferRequest, InferResponse, ProviderError, ResponseFormat, Role,
-    StopReason, TokenUsage,
+    StopReason, TokenUsage, UsageCompleteness,
 };
 use nika_kernel::http::{HttpPostDyn, HttpRequest};
 use nika_types::classify::{NONE_CRITERION, NONE_KEY};
@@ -73,6 +73,9 @@ where
         }
     })?));
     http_req.timeout = super::transport_deadline(&request, false);
+    // A redirect would send the prompt, the criteria and the key to another place: the 3xx is
+    // the answer, read as a refusal, as on the compiler's seat.
+    http_req.follow_redirects = false;
     let http = rp.http.as_ref().ok_or_else(|| ProviderError::Other {
         reason: "system-one wire reached without an http effect (registry bug)".to_owned(),
     })?;
@@ -187,8 +190,12 @@ fn answer(body: &[u8]) -> Result<InferResponse, ProviderError> {
         usage,
         StopReason::EndTurn,
     );
-    // The input is billed per token: a response that reports none leaves the spend unknown.
+    // The input is the one priced meter (the output is free): its count is the whole bill, and a
+    // response that reports none leaves the spend unknown.
     response.usage_reported = reply.usage.input_tokens.is_some();
+    if response.usage_reported {
+        response.usage_completeness = UsageCompleteness::Complete;
+    }
     response.finish_reason_raw = Some("choice".to_owned());
     response.gen_ai.response_model = Some(reply.model);
     Ok(response)

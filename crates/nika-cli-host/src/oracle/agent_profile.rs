@@ -62,8 +62,9 @@ pub fn agent_profile_hint(
     if defined.names.contains(name) {
         return None;
     }
+    let field = requirement.access_field("profile");
     Some(nika_check::Hint::agent_profile(advice(
-        name,
+        (&field, name),
         &defined,
         binding.measured_on,
     )))
@@ -183,7 +184,7 @@ pub(super) fn parse_header_name(text: &str) -> Option<String> {
 }
 
 /// What the hint says: the name, what was looked at and what was not, and the two repairs.
-fn advice(name: &str, defined: &Defined, measured_on: &str) -> String {
+fn advice((field, name): (&str, &str), defined: &Defined, measured_on: &str) -> String {
     let seen = match defined.folder {
         Folder::Missing => "names no agent definition in this project: it has no \
                             `.agents/agents/` folder, where Antigravity reads `<file>.md` and \
@@ -223,7 +224,7 @@ fn advice(name: &str, defined: &Defined, measured_on: &str) -> String {
         String::new()
     };
     format!(
-        "`run.access.profile: {name}` {seen}. Antigravity does not refuse a name it does not \
+        "`{field}: {name}` {seen}. Antigravity does not refuse a name it does not \
          define: the session runs its default agent with no error, and only the input-token \
          count shows it (about 23,000 a turn against about 600 under a lean custom agent, \
          measured on {measured_on}). A definition in the Antigravity home folder was not looked \

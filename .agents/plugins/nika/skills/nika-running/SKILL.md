@@ -39,8 +39,9 @@ and exit 4 is how you learn that a run is waiting for an answer.
 Asking for a run is their yes to that run: « Run it? » is never put on top
 of it. Their answer is needed for:
 
-- a cost above the ceiling, a paid model when nobody set a ceiling, or a seat
-  whose own tools could act outside the file's permits;
+- a cost above the ceiling, a paid model when nobody set a ceiling, a seat
+  whose own tools could act outside the file's permits, or a route that cannot
+  be read before the run;
 - something they did not ask for that leaves the machine or is written
   outside the project, when no gate of the file asks about it;
 - a gate;
@@ -86,12 +87,15 @@ asked: do not offer to lift one.
 3. **You choose the model, and say it.**
    `"${CLAUDE_PLUGIN_ROOT}/scripts/nika-pick-model.sh" <file>` prints the
    flags to add (an empty line when the file's own route is ready: add
-   nothing), then the route in plain words. Its order: the route the file
-   names (`file`), an agent subscription signed in here on which the file's
-   permits hold (`seat`: Claude Code, Codex, Antigravity…), a `local` model,
-   a `paid` API key; last, `ask`, a seat whose own tools could act outside the
-   file's permits. Say it in one line and go on: it is a default, not a
-   question. Only `ask`, and `paid` when nobody set a ceiling, call for one.
+   nothing), then the route in plain words, judged on the file and every
+   child workflow under it. Its order: the route the file names (`file`, or
+   `paid` when a model is billed per call), an agent subscription signed in
+   here on which the permits hold (`seat`: Claude Code, Codex, Antigravity…),
+   a `local` model, a `paid` API key. Say it in one line and go on: it is a
+   default, not a question. Two kinds call for one question: `paid` when
+   nobody set a ceiling, and `ask` always, with what its line states (a
+   seat's own tools could act outside the permits, or a route cannot be read
+   before the run).
    If nothing is ready, offer the two or three ways out it prints as a short
    choice, plus a rehearsal on `mock/echo`. A person must never meet a
    provider error on their first run.

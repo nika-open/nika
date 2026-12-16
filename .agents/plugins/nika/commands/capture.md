@@ -83,7 +83,8 @@ its `model:`. An `--access <seat>` stays out of the file: a seat is the route
 of a run on this machine, not a property of the job, and `/nika:run` takes it
 at each run. Ask only when the route is `paid` and nobody set a ceiling (the
 person, the project's `ceiling:` in `nika.yaml`, or this plugin's cap): one
-question that names the model and a ceiling. With nothing ready (exit 1),
+question that names the model and a ceiling. An `ask` line is said here and
+asked by `/nika:run`, since nothing runs yet. With nothing ready (exit 1),
 leave `model:` out and say so. Without the kit's scripts, take a model whose
 `access_plan[].resolved` is true in
 `nika check <file> --json --model <provider/model>`, a local one before a

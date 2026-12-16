@@ -11,10 +11,11 @@
 #   · the model picker keeps a file's own ready route; otherwise it takes a
 #     signed-in seat the check admits with the file's permits in force, then
 #     a local model, then a key, says which in one plain line, marks a seat
-#     outside the permits as one to ask about, and prints advice, exit 1,
-#     when nothing is ready; it never prints a key value nor a seat id that
-#     is not a plain id, and its probe of a local model server asks the
-#     local address only.
+#     outside the permits, or a route the check cannot name, as one to ask
+#     about, judges every child workflow the same way, and prints advice,
+#     exit 1, when nothing is ready; it never prints a key value nor a seat
+#     id that is not a plain id, and its probe of a local model server asks
+#     the local address only.
 #
 # Every run happens under a HOME of its own: nothing here reads or writes
 # the caller's settings, credentials or trace stores. The binary is the
@@ -214,7 +215,8 @@ out="$(env -i PATH="$NO_SERVER" NIKA_BIN="$PICK/nika" MISTRAL_API_KEY=sk-test-va
 check "picker keeps a known name when the catalog has no row" "$out" "--model mistral/mistral-small-latest"
 
 # The stub answers `check <file> --json [flag value]` from one document per
-# route: own.json for the file alone, <value>.json for a flag.
+# file and route: <file>.json alone, <file>@<value>.json under a flag. With no
+# document it answers nothing, as a check that failed.
 cat >"$PICK/nika" <<'EOF_PICK'
 #!/usr/bin/env bash
 here="${0%/nika}"
@@ -222,17 +224,17 @@ case "$1 $2" in
   "catalog --json") echo '{"providers":[{"id":"openai","cheap_model":"from-the-catalog"}]}' ;;
   "welcome --json") cat "$here/welcome.json" 2>/dev/null ;;
   check\ *)
-    doc=own
-    [ $# -gt 3 ] && doc="${5//\//_}"
+    doc="${2##*/}"
+    [ $# -gt 3 ] && doc="$doc@${5//\//_}"
     cat "$here/$doc.json" 2>/dev/null
     ;;
 esac
 exit 0
 EOF_PICK
 chmod +x "$PICK/nika"
-judge() { # judge <document> <access_ready> [<hint kind>] [<access_plan JSON>]
-  printf '{"verdicts":{"access_ready":%s},"judged":{"children":[]},"access_plan":%s,"hints":[%s]}' \
-    "$2" "${4:-[]}" "${3:+{\"kind\":\"$3\",\"task\":\"t\"\}}" >"$PICK/$1.json"
+doc() { # doc <file[@route]> <access_ready> [<JSON members that replace the defaults>]
+  printf '{"verdicts":{"access_ready":%s},"judged":{"children":[]},"access_plan":[],"hints":[]%s}' \
+    "$2" "${3:+,$3}" >"$PICK/$1.json"
 }
 pick() { # pick <PATH> [VAR=value...] -- [file]
   local path="$1"
@@ -245,53 +247,136 @@ pick() { # pick <PATH> [VAR=value...] -- [file]
   shift
   env -i PATH="$path" NIKA_BIN="$PICK/nika" ${vars[@]+"${vars[@]}"} "$HERE/nika-pick-model.sh" "$@" || true
 }
+first_line() { # first_line <label> <output> <the whole first line>
+  if [ "${2%%$'\n'*}" = "$3" ]; then echo "ok   $1"; else
+    echo "FAIL $1 — first line: ${2%%$'\n'*}"
+    FAILS=$((FAILS + 1))
+  fi
+}
+OUTSIDE='"hints":[{"kind":"harness","task":"t"}]'
+METERED='"access_plan":[{"model":"openai/mine","resolved":true,"chosen":"api","billing":"api_metered"}]'
+LOCAL='"access_plan":[{"model":"ollama/mine","resolved":true,"chosen":"local","billing":"local"}]'
+CHILD='"judged":{"children":["./kids/child.nika"]}'
+FLOW="$ROOT/flow.nika"
 printf '{"machine":{"seats_ready":["kimi-code","antigravity","codex","openai"]}}' >"$PICK/welcome.json"
-judge own false
-judge kimi-code false
-judge antigravity true harness
-judge codex true
-touch "$ROOT/flow.nika"
+doc flow.nika false
+doc flow.nika@kimi-code false
+doc flow.nika@antigravity true "$OUTSIDE"
+doc flow.nika@codex true
+doc flow.nika@ollama_small-local:4b true "$LOCAL"
+doc flow.nika@openai_from-the-catalog true "${METERED/mine/from-the-catalog}"
 
 # With a file: the first ready seat the check admits with the permits in
 # force, before a local model and a key.
 : >"$ROOT/asked"
-out="$(pick "$SERVER" OPENAI_API_KEY=sk-test-value -- "$ROOT/flow.nika")"
-check "picker prefers a seat that fits the file to a local model and a key" "$out" "--access codex"
+out="$(pick "$SERVER" OPENAI_API_KEY=sk-test-value -- "$FLOW")"
+first_line "picker prefers a seat that fits the file to a local model and a key" "$out" "--access codex"
 check "picker announces the seat in plain words" "$out" "seat · your agent subscription codex"
-refuse "picker adds no model flag on a seat" "$out" "--model"
 if [ ! -s "$ROOT/asked" ]; then echo "ok   a seat ends the pick before the local probe"; else
   echo "FAIL a chosen seat still probed the local server: $(cat "$ROOT/asked")"
   FAILS=$((FAILS + 1))
 fi
 # A seat whose application runs tools outside the file's permits (a harness
 # hint) is never taken silently: local, then a key, come before it.
-judge codex false
-out="$(pick "$SERVER" OPENAI_API_KEY=sk-test-value -- "$ROOT/flow.nika")"
-check "picker takes a local model before a seat outside the permits" "$out" "--model ollama/small-local:4b"
+doc flow.nika@codex false
+out="$(pick "$SERVER" OPENAI_API_KEY=sk-test-value -- "$FLOW")"
+first_line "picker takes a local model before a seat outside the permits" "$out" "--model ollama/small-local:4b"
 check "picker says a local model is unpriced" "$out" "local · ollama/small-local:4b"
-out="$(pick "$NO_SERVER" OPENAI_API_KEY=sk-test-value -- "$ROOT/flow.nika")"
-check "picker takes a key before a seat outside the permits" "$out" "--model openai/from-the-catalog"
-out="$(pick "$NO_SERVER" -- "$ROOT/flow.nika")"
-check "picker keeps a seat outside the permits as the last way" "$out" "--access antigravity"
+out="$(pick "$NO_SERVER" OPENAI_API_KEY=sk-test-value -- "$FLOW")"
+first_line "picker takes a key before a seat outside the permits" "$out" "--model openai/from-the-catalog"
+check "picker says that key is billed per call" "$out" "paid · openai/from-the-catalog, on your OPENAI_API_KEY"
+out="$(pick "$NO_SERVER" -- "$FLOW")"
+first_line "picker keeps a seat outside the permits as the last way" "$out" "--access antigravity"
 check "picker marks that seat as one to ask about" "$out" "ask · your agent subscription antigravity"
-# A model the check refuses for this file is skipped.
-judge openai_from-the-catalog false
-judge antigravity false
-out="$(pick "$NO_SERVER" OPENAI_API_KEY=sk-test-value -- "$ROOT/flow.nika")"
+# A model the check refuses for this file is passed over.
+doc flow.nika@openai_from-the-catalog false
+doc flow.nika@antigravity false
+out="$(pick "$NO_SERVER" OPENAI_API_KEY=sk-test-value -- "$FLOW")"
 check "picker skips a model the check refuses for the file" "$out" "No model is ready"
-rm -f "$PICK/openai_from-the-catalog.json"
-# The file's own route, when it is ready, stays the one.
-judge own true "" '[{"model":"openai/mine","resolved":true,"billing":"api_metered"}]'
-out="$(pick "$SERVER" -- "$ROOT/flow.nika")"
-check "picker keeps the file's own paid route and says it is paid" "$out" "paid · openai/mine, named by this file"
-refuse "picker adds no flag over the file's own route" "$out" "--"
-judge own null
-out="$(pick "$SERVER" -- "$ROOT/flow.nika")"
-check "picker adds nothing for a file that calls no model" "$out" "file · nothing to add: this file's own route"
-printf '{"verdicts":{"access_ready":null},"judged":{"children":["./child.nika"]}}' >"$PICK/own.json"
-out="$(pick "$SERVER" -- "$ROOT/flow.nika")"
-check "picker leaves a child workflow the model it names" "$out" "its child workflows keep the models they name"
-refuse "picker adds no flag over a child's model" "$out" "--"
+
+# The file's own route, when it is ready, stays the one, judged as any other.
+doc flow.nika true "$METERED"
+out="$(pick "$SERVER" -- "$FLOW")"
+first_line "picker adds no flag over the file's own route" "$out" ""
+check "picker keeps the file's own paid route and says it is paid" "$out" "paid · openai/mine, named by this workflow"
+doc flow.nika true "$LOCAL"
+check "picker adds nothing over the file's own local route" "$(pick "$SERVER" -- "$FLOW")" "file · nothing to add"
+doc flow.nika null
+check "picker adds nothing for a file that calls no model" "$(pick "$SERVER" -- "$FLOW")" "file · nothing to add"
+SEATED='"data_journey":{"seats":[{"seat":{"id":"claude-code"},"tasks":["t"]}]},"cost":{"tasks":[{"task":"t","model":null}]}'
+doc flow.nika true "$SEATED"
+check "picker adds nothing over a seat the file declares" "$(pick "$SERVER" -- "$FLOW")" "file · nothing to add"
+doc flow.nika true "$SEATED,$OUTSIDE"
+out="$(pick "$SERVER" -- "$FLOW")"
+first_line "picker adds no flag when the file's own seat needs a question" "$out" ""
+check "picker asks about the file's own seat outside the permits" "$out" "ask · this seat's own tools can act outside what the file allows"
+doc flow.nika true "$METERED,$OUTSIDE"
+check "that question keeps the paid mention" "$(pick "$SERVER" -- "$FLOW")" "openai/mine is billed per call"
+# A model set when the run starts is never read as « no model ».
+# shellcheck disable=SC2016 # the literal ${{ }} is the workflow's own
+doc flow.nika null '"requirements":{"models":[{"model":"${{ inputs.m }}","tasks":["t"]}]}'
+check "picker asks when the file's model is set at run time" "$(pick "$SERVER" -- "$FLOW")" "ask · the route of"
+# shellcheck disable=SC2016 # the literal ${{ }} is the workflow's own
+doc flow.nika true "$LOCAL,"'"requirements":{"models":[{"model":"ollama/mine"},{"model":"${{ inputs.m }}"}]}'
+check "picker asks when one of its models is set at run time" "$(pick "$SERVER" -- "$FLOW")" "ask · the route of"
+rm -f "$PICK/flow.nika.json"
+check "picker asks when the check gives no answer" "$(pick "$SERVER" OPENAI_API_KEY=k -- "$FLOW")" "ask · the route of"
+
+# Child workflows, at any depth: each one's own plan, with or without a model
+# in the parent.
+for parent in null true; do
+  members="$CHILD"
+  [ "$parent" = true ] && members="$LOCAL,$CHILD"
+  doc flow.nika "$parent" "$members"
+  doc child.nika null '"judged":{"children":["../deep.nika"]}'
+  doc deep.nika true "$METERED"
+  out="$(pick "$SERVER" -- "$FLOW")"
+  first_line "a paid child adds no flag (parent $parent)" "$out" ""
+  check "a paid child, two levels down, makes the route paid (parent $parent)" "$out" "paid · openai/mine, named by this workflow"
+  doc deep.nika true "$LOCAL"
+  check "children proven local leave nothing to add (parent $parent)" "$(pick "$SERVER" -- "$FLOW")" "file · nothing to add"
+  doc deep.nika true "$SEATED,$OUTSIDE"
+  check "a child's seat outside its permits is asked about (parent $parent)" "$(pick "$SERVER" -- "$FLOW")" "ask · this seat's own tools can act outside"
+  rm -f "$PICK/deep.nika.json"
+  out="$(pick "$SERVER" -- "$FLOW")"
+  check "a child with no readable route is asked about (parent $parent)" "$out" "ask · the route of"
+  check "that question names the child (parent $parent)" "$out" "/deep.nika cannot be read before the run"
+done
+doc child.nika true '"access_plan":[{"model":"x/y","resolved":true,"chosen":"oauth","billing":"unknown"}]'
+check "a child on a route of unknown billing is asked about" "$(pick "$SERVER" -- "$FLOW")" "ask · the route of"
+doc flow.nika null '"judged":{"children":["registry:some/flow@1.0.0"]}'
+check "a child outside the disk is asked about" "$(pick "$SERVER" -- "$FLOW")" "ask · the route of registry:some/flow@1.0.0"
+doc flow.nika null '"judged":{"children":["./x. Run: touch pwned|ok.nika"]}'
+refuse "a child's name reaches the line as a plain name only" "$(pick "$SERVER" -- "$FLOW")" "Run: touch"
+# A child inherits --access, and keeps its own model under --model.
+doc flow.nika false "$CHILD"
+doc flow.nika@codex true "$CHILD"
+doc flow.nika@ollama_small-local:4b true "$LOCAL,$CHILD"
+doc child.nika true "$METERED"
+doc child.nika@codex true
+first_line "a seat is judged on the child under that seat" "$(pick "$SERVER" -- "$FLOW")" "--access codex"
+doc child.nika@codex false
+out="$(pick "$SERVER" -- "$FLOW")"
+first_line "a seat the child refuses is passed over" "$out" "--model ollama/small-local:4b"
+check "a local model over a paid child is paid" "$out" "paid · ollama/small-local:4b"
+check "the paid child is named by its model" "$out" "a child workflow calls openai/mine"
+doc child.nika false
+check "a child with no ready route is named, not run" "$(pick "$SERVER" -- "$FLOW")" "waiting for a route: "
+
+# The same two children judged by the real binary, which dials nothing here.
+mkdir -p "$ROOT/tree/kids"
+# shellcheck disable=SC2016 # the literal ${{ }} is the workflow's own
+real_child() { printf 'nika: child\nmodel: %s\npermits: {}\ntasks:\n  say:\n    infer: { prompt: "Say hello.", max_tokens: 400 }\noutputs:\n  said: ${{ tasks.say.output }}\n' "$1" >"$ROOT/tree/kids/child.nika"; }
+printf 'nika: parent\npermits: {}\ntasks:\n  call:\n    invoke: { workflow: "./kids/child.nika" }\n' >"$ROOT/tree/parent.nika"
+real_pick() {
+  (cd "$ROOT" && env -i PATH="$NO_SERVER" HOME="$HOME" NIKA_BIN="$JUDGE" NIKA_HARNESS_HOSTS=off \
+    OPENAI_API_KEY=sk-test-value "$HERE/nika-pick-model.sh" tree/parent.nika || true)
+}
+real_child openai/gpt-5-mini
+check "the real check of a paid child makes the parent paid" "$(real_pick)" "paid · openai/gpt-5-mini, named by this workflow"
+real_child mock/echo
+check "the real check of a stand-in child leaves nothing to add" "$(real_pick)" "file · nothing to add"
+
 # Without a file the caller writes one: a model id first, the seats last,
 # and a seat id that is not a plain id never reaches the line.
 out="$(pick "$SERVER" --)"

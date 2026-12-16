@@ -9,26 +9,30 @@
 #       author already chose, nothing is added;
 #   2 · a signed-in agent seat (Claude Code, Codex, Antigravity and the
 #       others), in the order the binary ranks them (`nika welcome --json`),
-#       the first one the check admits for this file AND on which the file's
-#       permits hold. Check marks a seat whose application runs tools of its
-#       own outside the permits (an `agent:` task, a `harness` hint): such a
-#       seat is never taken silently, see `ask` below;
+#       the first one the check admits for this file;
 #   3 · a local model that answers (Ollama, with a model pulled);
 #   4 · an API key already exported, on the provider's cheaper tier;
-#   5 · last, a seat kept aside in 2, as `ask`.
+#   5 · last, a route of 2 to 4 that was kept aside as `ask`.
 # Without a file there is nothing to judge, and the caller usually needs a
 # model id to write into one: a local model, then a key, then a seat
 # (`--access harness`, where the engine takes the seat that fits each run).
+#
+# A route is judged on the file and on every child workflow under it, each
+# from its own `nika check --json`: a child inherits `--access` and keeps its
+# own model under `--model`. Nothing is guessed. A model billed per call
+# anywhere makes the route `paid`. A seat whose application runs tools of its
+# own outside the permits (an `agent:` task, a `harness` hint), or a route the
+# check cannot name before the run, makes it `ask`.
 #
 # Exit 0 prints two lines. The first holds the flags to add to `nika run` and
 # `nika check`; it is empty when the file's own route is ready. The second
 # says the route in plain words for a one-line announcement and starts with
 # its kind:
-#   file   the file's own route, nothing billed per call
+#   file   the file's own route: no model, a seat or a local model throughout
 #   seat   an agent subscription signed in here
 #   local  a model on this computer
-#   paid   an API key, billed per call: a question only when no ceiling is set
-#   ask    a seat whose own tools run outside the file's permits: ask once
+#   paid   billed per call: a question only when no ceiling is set
+#   ask    one question, the one the line states
 # Exit 1 prints the shortest ways to get a route.
 #
 # It installs nothing, starts no agent session and prints no key value: a key
@@ -121,7 +125,7 @@ pick() { # pick <flags, or nothing> <the route in plain words>
 }
 
 # One fact out of a nika JSON document on stdin; nothing when it cannot be read.
-read_json() { # read_json <fact> [<argument>]
+read_json() { # read_json <cheap <provider> | providers | seats <keyed ids>>
   python3 -I -c 'import json, re, sys
 fact = sys.argv[1]
 arg = sys.argv[2] if len(sys.argv) > 2 else ""
@@ -129,7 +133,6 @@ try:
     doc = json.load(sys.stdin)
 except Exception:
     sys.exit(0)
-ready = (doc.get("verdicts") or {}).get("access_ready")
 if fact == "cheap":
     for row in doc.get("providers", []):
         if row.get("id") == arg:
@@ -142,27 +145,14 @@ elif fact == "seats":
     keyed = set(arg.split())
     for seat in (doc.get("machine") or {}).get("seats_ready") or []:
         if isinstance(seat, str) and seat not in keyed and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", seat):
-            print(seat)
-elif fact == "own" and isinstance(doc.get("verdicts"), dict):
-    if ready is True:
-        metered = sorted({str(p.get("model")) for p in doc.get("access_plan") or []
-                          if p.get("resolved") and "metered" in str(p.get("billing"))})
-        print("paid " + ", ".join(metered) if metered else "file")
-    elif ready is False:
-        print("none")
-    else:
-        # No model step in this file. A child workflow keeps the model it
-        # names: a flag here does not reach it, and this check does not judge it.
-        print("children" if (doc.get("judged") or {}).get("children") else "file")
-elif fact == "fits":
-    outside = any(h.get("kind") == "harness" for h in doc.get("hints") or [])
-    print("no" if ready is not True else "open" if outside else "yes")' "$@" 2>/dev/null
+            print(seat)' "$@" 2>/dev/null
 }
 
 # The binary the kit uses, when there is one and python3 can read what it says.
 here="$(cd "$(dirname "$0")" && pwd)"
 nika=""
 catalog=""
+seats=""
 if command -v python3 >/dev/null 2>&1; then
   if [ -x "$here/../bin/nika-kit" ]; then
     nika="$(bash -p "$here/../bin/nika-kit" --path "$PWD" 2>/dev/null || true)"
@@ -174,43 +164,142 @@ if command -v python3 >/dev/null 2>&1; then
   fi
   [ -n "$nika" ] && catalog="$("$nika" catalog --json 2>/dev/null || true)"
 fi
-
-# What the check says of this file on a route: `yes` admitted with the permits
-# in force, `open` admitted while the application runs tools of its own outside
-# them, `no` refused, nothing when the file was not judged.
 file="${1:-}"
 case "$file" in
   -*) file="./$file" ;;
 esac
-fits() { # fits <flag> <value>
-  [ -n "$file" ] && [ -n "$nika" ] || return 0
-  "$nika" check "$file" --json "$1" "$2" 2>/dev/null | read_json fits
+
+# What the checks say of this file and of every child workflow under it on one
+# route, as `<verdict>|<models billed per call>|<files the verdict is about>`:
+#   no       a file has no ready route this way
+#   outside  a seat runs tools of its own outside a file's permits
+#   unread   a route that the check cannot name (a model set at run time, a
+#            child it cannot open, an answer it cannot give)
+#   ok       every route is known, and is a seat, a local model or, when
+#            models are listed, an API billed per call
+# File and model names come from the workflows: any character outside a plain
+# name is printed as `?`.
+judge() { # judge [--access <seat> | --model <provider/model>]
+  python3 -I -c 'import json, os, re, subprocess, sys
+nika, root, route = sys.argv[1], sys.argv[2], sys.argv[3:]
+pin = route[:1] == ["--access"]
+
+def read(path, flags):
+    try:
+        out = subprocess.run([nika, "check", path, "--json", *flags],
+                             stdin=subprocess.DEVNULL, capture_output=True, timeout=30).stdout
+        doc = json.loads(out)
+        return doc if isinstance(doc.get("verdicts"), dict) else None
+    except Exception:
+        return None
+
+def own(doc):
+    """(no | unread | ok, models billed per call) for one file."""
+    ready = doc["verdicts"].get("access_ready")
+    if ready is False:
+        return "no", set()
+    plan = doc.get("access_plan") or []
+    models = {str(m.get("model")) for m in (doc.get("requirements") or {}).get("models") or []}
+    steps = (doc.get("cost") or {}).get("tasks") or []
+    if ready is not True:
+        return ("unread" if models or steps else "ok"), set()
+    metered = {str(p.get("model")) for p in plan if "metered" in str(p.get("billing"))}
+    known = all(p.get("resolved") is True and
+                ("metered" in str(p.get("billing")) or p.get("chosen") in ("local", "mock", "harness"))
+                for p in plan)
+    if not (pin or (doc.get("data_journey") or {}).get("seats")):
+        planned = {str(p.get("model")) for p in plan}
+        known = known and models <= planned and bool(plan or not steps)
+    return ("ok" if known else "unread"), metered
+
+found = {"no": [], "outside": [], "unread": []}
+billed = set()
+seen, todo = set(), [(root, route)]
+while todo:
+    path, flags = todo.pop(0)
+    real = os.path.realpath(path)
+    if real in seen:
+        continue
+    seen.add(real)
+    doc = read(path, flags) if len(seen) <= 64 else None
+    if doc is None:
+        found["unread"].append(path)
+        continue
+    verdict, metered = own(doc)
+    billed |= metered
+    if verdict != "ok":
+        found[verdict].append(path)
+    if any(h.get("kind") == "harness" for h in doc.get("hints") or []):
+        found["outside"].append(path)
+    judged = doc.get("judged")
+    children = judged.get("children") if isinstance(judged, dict) else None
+    if not isinstance(children, list):
+        found["unread"].append(path)
+        continue
+    for child in children:
+        if isinstance(child, str) and not re.match(r"[a-z][a-z0-9+-]*:", child):
+            todo.append((os.path.join(os.path.dirname(path), child), route if pin else []))
+        else:
+            found["unread"].append(str(child))
+
+def plain(names):
+    names = sorted({re.sub(r"[^A-Za-z0-9._:/@+-]", "?", os.path.normpath(n) if n.startswith(("./", "../")) else n)[:120]
+                    for n in names})
+    return ", ".join(names[:3]) + (" and %d more" % (len(names) - 3) if len(names) > 3 else "")
+
+verdict = next((v for v in ("no", "outside", "unread") if found[v]), "ok")
+print("|".join((verdict, plain(billed), plain(found.get(verdict, [])))))' \
+    "$nika" "$file" "$@" 2>/dev/null
 }
 
-# 1 · the file's own route
-own=""
-if [ -n "$file" ] && [ -n "$nika" ]; then
-  own="$("$nika" check "$file" --json 2>/dev/null | read_json own)"
-  case "$own" in
-    file) pick "" "file · nothing to add: this file's own route is ready here" ;;
-    children) pick "" "file · nothing to add here: its child workflows keep the models they name" ;;
-    paid\ *) pick "" "paid · ${own#paid }, named by this file, on your API key · billed per call" ;;
+# Judge a route, then take it, keep it aside as a question, or pass over it.
+kept_flags=""
+kept=""
+blocked=""
+offer() { # offer <kind> <the route in plain words> [<flag> <value>]
+  local kind="$1" words="$2" verdict="ok" billed="" files="" flags="" why=""
+  shift 2
+  [ $# -gt 0 ] && flags="$1 $2"
+  if [ -n "$file" ]; then # no binary or no answer reads as `unread`
+    IFS='|' read -r verdict billed files <<EOF_JUDGE
+$(judge "$@")
+EOF_JUDGE
+  fi
+  case "$verdict" in
+    ok)
+      case "$kind:$billed" in
+        *: | "paid:${2:-}") pick "$flags" "$kind · $words" ;;
+        paid:*) pick "$flags" "paid · $words · every model billed: $billed" ;;
+        file:*) pick "" "paid · $billed, named by this workflow, on your API key · billed per call" ;;
+        *) pick "$flags" "paid · $words · but a child workflow calls $billed on your API key, billed per call" ;;
+      esac
+      ;;
+    no)
+      blocked="${blocked:-$files}"
+      return 0
+      ;;
+    outside) why="this seat's own tools can act outside what the file allows ($files)" ;;
+    *) why="the route of ${files:-this file} cannot be read before the run, and may be billed per call" ;;
   esac
+  [ -n "$kept" ] && return 0
+  kept_flags="$flags"
+  kept="ask · ${flags:+$words · }$why${billed:+ · $billed is billed per call}"
+}
+
+# 1 · the file's own route, children included. A question about it is asked at
+# once: another route would not remove it, or would replace what the file names.
+if [ -n "$file" ]; then
+  offer file "nothing to add: this file's own route is ready here"
+  [ -n "$kept" ] && pick "" "$kept"
 fi
 
-# 2 · a signed-in seat that keeps this file's permits (a judged file only)
-kept=""
-seats=""
+# 2 · a signed-in seat that fits this file
 if [ -n "$nika" ]; then
-  providers="$(printf '%s' "$catalog" | read_json providers)"
-  seats="$("$nika" welcome --json 2>/dev/null | read_json seats "$providers")"
+  seats="$("$nika" welcome --json 2>/dev/null | read_json seats "$(printf '%s' "$catalog" | read_json providers)")"
 fi
-if [ "$own" = none ]; then
+if [ -n "$file" ]; then
   for seat in $seats; do
-    case "$(fits --access "$seat")" in
-      yes) pick "--access $seat" "seat · your agent subscription $seat, signed in on this machine · no API key, on the plan you already pay for" ;;
-      open) kept="${kept:-$seat}" ;;
-    esac
+    offer seat "your agent subscription $seat, signed in on this machine · no API key, on the plan you already pay for" --access "$seat"
   done
 fi
 
@@ -220,10 +309,7 @@ if command -v curl >/dev/null 2>&1; then
   first="$(printf '%s' "$tags" | grep -o '"name"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/')"
   case "$first" in
     '' | *[!A-Za-z0-9._:/-]*) ;;
-    *)
-      [ "$(fits --model "ollama/$first")" = no ] \
-        || pick "--model ollama/$first" "local · ollama/$first, on this computer · no API key, unpriced"
-      ;;
+    *) offer local "ollama/$first, on this computer · no API key, unpriced" --model "ollama/$first" ;;
   esac
 fi
 
@@ -231,31 +317,28 @@ fi
 # The model name comes from the binary's own catalog (the provider's cheaper
 # tier), so a release that renames a model does not leave a dead name here;
 # the second argument is used only when the catalog does not answer.
-route() { # route <provider id> <known model name> <key variable>
+key() { # key <provider id> <known model name> <key variable>
   local model
   model="$(printf '%s' "$catalog" | read_json cheap "$1")"
   model="$1/${model:-$2}"
-  [ "$(fits --model "$model")" = no ] && return 0
-  pick "--model $model" "paid · $model, on your $3 · billed per call"
+  offer paid "$model, on your $3 · billed per call" --model "$model"
 }
-[ -n "${ANTHROPIC_API_KEY:-}" ] && route anthropic claude-haiku-5-5 ANTHROPIC_API_KEY
-[ -n "${OPENAI_API_KEY:-}" ] && route openai gpt-5-mini OPENAI_API_KEY
-[ -n "${GEMINI_API_KEY:-}" ] && route gemini gemini-2.5-flash GEMINI_API_KEY
-[ -n "${MISTRAL_API_KEY:-}" ] && route mistral mistral-small-latest MISTRAL_API_KEY
-[ -n "${GROQ_API_KEY:-}" ] && route groq llama-3.1-8b-instant GROQ_API_KEY
-[ -n "${DEEPSEEK_API_KEY:-}" ] && route deepseek deepseek-flash DEEPSEEK_API_KEY
+[ -n "${ANTHROPIC_API_KEY:-}" ] && key anthropic claude-haiku-5-5 ANTHROPIC_API_KEY
+[ -n "${OPENAI_API_KEY:-}" ] && key openai gpt-5-mini OPENAI_API_KEY
+[ -n "${GEMINI_API_KEY:-}" ] && key gemini gemini-2.5-flash GEMINI_API_KEY
+[ -n "${MISTRAL_API_KEY:-}" ] && key mistral mistral-small-latest MISTRAL_API_KEY
+[ -n "${GROQ_API_KEY:-}" ] && key groq llama-3.1-8b-instant GROQ_API_KEY
+[ -n "${DEEPSEEK_API_KEY:-}" ] && key deepseek deepseek-flash DEEPSEEK_API_KEY
 
-# 5 · a seat is the last way: for this file its own tools run outside the
-# permits; without a judged file the engine takes the one that fits each run
-if [ -n "$kept" ]; then
-  pick "--access $kept" "ask · your agent subscription $kept, signed in on this machine · its own tools can read, run and fetch outside this file's permits"
-fi
-if [ -z "$own" ] && [ -n "$seats" ]; then
+# 5 · the route kept aside; without a file, the engine takes the seat
+[ -n "$kept" ] && pick "$kept_flags" "$kept"
+if [ -z "$file" ] && [ -n "$seats" ]; then
   pick "--access harness" "seat · an agent subscription signed in on this machine ($(printf '%s' "$seats" | tr '\n' ' ' | sed 's/ $//; s/ /, /g')) · no API key, on the plan you already pay for"
 fi
 
 # nothing ready: say the shortest ways out, in plain words
 echo "No model is ready on this machine. Pick one:"
+[ -n "$blocked" ] && echo "  (waiting for a route: $blocked; a child workflow keeps the model it names, so a missing one is named in that file)"
 echo "  - use an agent subscription you already have (Claude Code, Codex, Antigravity...): sign in to it; \`nika doctor\` prints the exact line for each"
 echo "  - use a local model: install Ollama, then: ollama pull qwen3.5:4b"
 echo "  - use an API key, billed per call: export ANTHROPIC_API_KEY=... (or OPENAI_API_KEY, GEMINI_API_KEY)"

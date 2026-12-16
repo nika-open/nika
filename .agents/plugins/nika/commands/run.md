@@ -12,8 +12,9 @@ runs, several ask which).
 their yes: never put « Run it? » on top of it. Their answer is needed only
 where a real risk needs them:
 
-- a cost line above the ceiling, a paid model when nobody set a ceiling, or
-  a seat whose own tools could act outside the file's permits (step 4);
+- a cost line above the ceiling, a paid model when nobody set a ceiling, a
+  seat whose own tools could act outside the file's permits, or a route that
+  cannot be read before the run (step 4);
 - something the run would send out of the machine, or write outside the
   project, that they did not ask for and that no gate of the file asks about
   (step 4);
@@ -42,14 +43,17 @@ file and check again. Do not run a file the check refuses.
 lines: the flags to add (an empty line when the file's own route is ready:
 add nothing), then the route in plain words, which starts with its kind:
 
-- `file`: the route the file names is ready; the author already chose;
+- `file`: nothing to choose; the file and its child workflows call no model,
+  or run on a seat or a local model they name;
 - `seat`: an agent subscription signed in here (Claude Code, Codex,
-  Antigravity…, in the binary's own order), the first one on which this file's
+  Antigravity…, in the binary's own order), the first one on which the
   permits hold;
 - `local`: a model on this computer;
-- `paid`: an API key, billed per call;
-- `ask`: a seat whose own tools can act outside this file's permits, when
-  nothing else is ready.
+- `paid`: an API key, or a model the file or a child workflow names, billed
+  per call;
+- `ask`: one question, the one its line states: a seat whose own tools can act
+  outside what the file allows, or a route that cannot be read before the run
+  and may be paid.
 
 Say the route in one line with the verdict (« Model: your Claude Code
 subscription, signed in here ») and go on; the person names another one if
@@ -70,9 +74,10 @@ the number or the effect:
 - the cost line is above the ceiling: they raise it, or the run does not
   start;
 - the route is `paid` and nobody set a ceiling: name the model and propose a
-  ceiling at or above the cost line;
-- the route is `ask`: say what that line says, since the seat's own tools
-  could do more than the file allows;
+  ceiling at or above the cost line (under a ceiling already set, `paid` is
+  said, not asked; child workflows spend under the same one);
+- the route is `ask`, whichever its reason and whatever the ceiling: say what
+  that line says;
 - the file sends something out of the machine (a message, a post, an upload,
   a deploy, a call to a connected tool) or writes outside the project, their
   request did not ask for it, and no gate of the file stands before it: say

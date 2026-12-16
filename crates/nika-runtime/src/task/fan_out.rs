@@ -507,10 +507,12 @@ fn item_label(index: usize, identity: &str) -> String {
 /// message once the item prefix the iteration added is taken off, cut at [`REASON_MAX`].
 fn recovered_reason(error: &TaskErrorRecord, index: usize, identity: &str) -> RecoveredReason {
     let prefix = format!("{ITEM_ERROR_PREFIX}{index}] {identity}: ");
-    let message = error
-        .message
-        .strip_prefix(&prefix)
-        .unwrap_or(&error.message);
+    let message = innermost_cause(
+        error
+            .message
+            .strip_prefix(&prefix)
+            .unwrap_or(&error.message),
+    );
     let sentence = message.split_once(". ").map_or(message, |(first, _)| first);
     let cause = if sentence.chars().count() <= REASON_MAX {
         sentence.to_owned()
@@ -528,6 +530,36 @@ fn recovered_reason(error: &TaskErrorRecord, index: usize, identity: &str) -> Re
 
 /// The most item labels one group names before it says how many more.
 const LABELS_SHOWN: usize = 4;
+
+/// The cause under the wrappers a failure gathers on its way up, so the note spends its room on
+/// what happened: `child workflow `<path>` failed: `, `task `<id>`: `, `tool `<id>` reported an
+/// error: ` and a leading `NIKA-… · ` code are taken off the front, as often as they repeat.
+fn innermost_cause(message: &str) -> &str {
+    let mut rest = message.trim_start();
+    loop {
+        let before = rest;
+        for (open, close) in [
+            ("child workflow `", "` failed: "),
+            ("task `", "`: "),
+            ("tool `", "` reported an error: "),
+        ] {
+            if let Some(tail) = rest.strip_prefix(open)
+                && let Some(end) = tail.find(close)
+            {
+                rest = &tail[end + close.len()..];
+            }
+        }
+        if rest.starts_with("NIKA-")
+            && let Some((code, tail)) = rest.split_once(" · ")
+            && !code.contains(' ')
+        {
+            rest = tail;
+        }
+        if rest == before {
+            return rest;
+        }
+    }
+}
 
 /// The reasons, grouped by code and cause in the order they first came, each with its count and
 /// the items it holds (`NIKA-AGENT-007 ×4: <cause> (#0, #1, #2, #3)`).
@@ -977,6 +1009,27 @@ mod tests {
             cause: cause.to_owned(),
             label: label.to_owned(),
         }
+    }
+
+    /// A child workflow's failure reaches the note without its wrappers: the room goes to the
+    /// cause (16 December 2026: the wrappers alone filled the note before « quota »).
+    #[test]
+    fn a_child_failure_reaches_the_note_without_its_wrappers() {
+        let wrapped = "child workflow `./lib/quick-draw.nika` failed: task `both_failed`: tool \
+                       `nika:assert` reported an error: NIKA-BUILTIN-ASSERT-001 · no seat drew this \
+                       variant: antigravity quota";
+        assert_eq!(
+            innermost_cause(wrapped),
+            "no seat drew this variant: antigravity quota"
+        );
+        assert_eq!(
+            innermost_cause("command exited with status 1"),
+            "command exited with status 1"
+        );
+        assert_eq!(
+            innermost_cause("task `draw`: its image tool refused to draw"),
+            "its image tool refused to draw"
+        );
     }
 
     #[test]

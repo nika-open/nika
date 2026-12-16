@@ -1,7 +1,7 @@
 ---
 description: Turn the work just done in this conversation into a checked workflow that can run again, showing which step became which task. The workflow is checked, never run
 argument-hint: "[which part of the work to keep, in the user's words]"
-allowed-tools: Bash(nika check:*), Bash(nika catalog:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/nika-pick-model.sh *), Read, Write, Edit, Glob, Grep
+allowed-tools: Bash(nika check:*), Bash(nika catalog:*), Bash(nika doctor:*), Read, Write, Edit, Glob, Grep
 ---
 
 Keep what was just done as a workflow the user can run again. Scope:
@@ -76,25 +76,31 @@ explains: say so.
 
 **4 · Write, choose the model, check, never run.** Write
 `workflows/<kebab-name>.nika`, or the path the user names, with no `model:`
-yet. The model is a default, not a question: run
-`"${CLAUDE_PLUGIN_ROOT}/scripts/nika-pick-model.sh" <file>` and say its
-second line in one line. A `--model <provider/model>` goes into the file as
-its `model:`. An `--access <seat>` stays out of the file: a seat is the route
-of a run on this machine, not a property of the job, and `/nika:run` takes it
-at each run. Ask only when the route is `paid` and nobody set a ceiling (the
-person, the project's `ceiling:` in `nika.yaml`, or this plugin's cap): one
-question that names the model and a ceiling. An `ask` line is said here and
-asked by `/nika:run`, since nothing runs yet. With nothing ready (exit 1),
-leave `model:` out and say so. Without the kit's scripts, take a model whose
-`access_plan[].resolved` is true in
-`nika check <file> --json --model <provider/model>`, a local one before a
-paid key, or leave `model:` out.
+yet. The model is a default, not a question. Take the first that holds, and
+say it in one line:
 
-Then run `nika check <file> --json --native-strict`, with the flags the
-picker printed, and repair every finding until it is clean
-(`nika explain <code>` teaches one). Do not run the workflow and do not pass
-`--answer`: running is the next, separate step (`/nika:run` where the plugin
-provides it), when the person asks for it.
+1. the route the file already names, or no model step at all: add nothing;
+2. an agent subscription signed in here (`nika doctor --seats` lists them):
+   `nika check <file> --json --access harness` answers
+   `verdicts.access_ready: true` and no hint of kind `harness`, which would
+   mean that the seat's own tools act outside the file's permits. Leave
+   `model:` out of the file: a seat is the route of a run on this machine, not
+   a property of the job, and the run takes it with `--access harness`;
+3. a local model that answers (`nika doctor --ping`), written as `model:`;
+4. an API key that is set, on its provider's `cheap_model` (`nika catalog`),
+   written as `model:` and said to be billed per call, under the ceiling.
+
+For 3 and 4, `nika check <file> --json --model <provider/model>` must answer
+`verdicts.access_ready: true`. Ask only when 4 is the one left and nobody set
+a ceiling (the person, or the project's `ceiling:` in `nika.yaml`): one
+question that names the model and a ceiling. With none, leave `model:` out
+and say so.
+
+Then run `nika check <file> --json --native-strict`, with the same `--access`
+or `--model`, and repair every finding until it is clean
+(`nika explain <code>` teaches one). Do not run the workflow and
+do not pass `--answer`: running is the next, separate step (`/nika:run` where
+the plugin provides it), when the person asks for it.
 
 **5 · Show the mapping.** One line per conversation step: what happened,
 then the task it became. Then the craft additions, the upgrades only

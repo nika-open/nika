@@ -580,8 +580,9 @@ fn unbound_writes(spec: &SandboxSpec) -> Option<String> {
     (!absent.is_empty()).then(|| {
         format!(
             "nika sandbox: the Linux jail binds only paths that exist, so a jailed command cannot \
-             create {}: {} · grant the directory instead, and make sure it exists before an \
-             exec writes into it",
+             create {}: {} · grant the folder instead, written `dir/` or `dir/**`, which is made \
+             before the command starts under the run root, or make sure the path exists before \
+             an exec writes into it",
             if absent.len() == 1 {
                 "this write grant"
             } else {
@@ -1202,8 +1203,9 @@ mod tests {
             line,
             format!(
                 "nika sandbox: the Linux jail binds only paths that exist, so a jailed command \
-                 cannot create these write grants: {}, {} · grant the directory instead, and \
-                 make sure it exists before an exec writes into it",
+                 cannot create these write grants: {}, {} · grant the folder instead, written \
+                 `dir/` or `dir/**`, which is made before the command starts under the run \
+                 root, or make sure the path exists before an exec writes into it",
                 file.display(),
                 missing.display()
             ),

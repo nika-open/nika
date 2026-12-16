@@ -362,6 +362,14 @@ impl UsedNames {
                 if let Some(save) = a.images.as_ref().and_then(|i| i.value.save.as_ref()) {
                     self.eat(&save.value);
                 }
+                // So it renders each `vision:` entry: the path of the image it reads.
+                for vision in &a.vision {
+                    match &vision.value {
+                        VisionInput::File { path } => self.eat(&path.value),
+                        VisionInput::Url { url } => self.eat(&url.value),
+                        _ => {}
+                    }
+                }
             }
             _ => {}
         }
@@ -1009,6 +1017,27 @@ mod tests {
                 assert!(advice[0].contains("`inputs.spare`"), "{advice:?}");
             }
         }
+    }
+
+    /// An input read only in the path of an agent's `vision:` entry is used: without it the
+    /// path has nothing to resolve.
+    #[test]
+    fn an_input_read_in_an_agents_vision_path_is_used() {
+        let advice = drifted(
+            "nika: look\nmodel: openai/gpt-6-sol\nrun:\n  access: { via: codex, protocol: acp }\n\
+             inputs:\n  name: { type: string, required: true }\n  spare: { type: string, \
+             default: x }\npermits:\n  fs:\n    read: [\"pictures/*.png\"]\ntasks:\n  look:\n    \
+             agent:\n      vision:\n        - { source: file, path: \"pictures/${{ inputs.name \
+             }}\" }\n      prompt: say what it shows\n",
+        );
+        assert!(
+            !advice.iter().any(|row| row.contains("`inputs.name`")),
+            "{advice:?}"
+        );
+        assert!(
+            advice.iter().any(|row| row.contains("`inputs.spare`")),
+            "the scan still names an input nothing reads: {advice:?}"
+        );
     }
 
     #[test]

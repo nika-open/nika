@@ -31,6 +31,9 @@ pub(super) struct AdmittedWorld {
     /// The standing consent records a fresh run may pass its gates on: the first leg only,
     /// never one that continues a run (spec 10, standing consent (k)).
     pub(super) held: Option<super::standing_door::Held>,
+    /// What the seats of the children the run may reach say (#2424), judged once on the first
+    /// leg; a continuation repeats nothing.
+    pub(super) children: nika_cli_host::oracle::ChildAccess,
 }
 
 impl AdmittedWorld {
@@ -78,6 +81,7 @@ impl AdmittedWorld {
             door: nika_cli_host::lane::RunDoor::Embedded,
             standing: None,
             held: None,
+            children: nika_cli_host::oracle::ChildAccess::default(),
         })
     }
 
@@ -132,6 +136,15 @@ impl AdmittedWorld {
             self.standing =
                 self.standing_witness(request.file, !request.no_trace_file, wf, inputs, plan);
         }
+        // #2424 · the seats of the children the run may reach, under the run's pin, over the
+        // rows the root's own plan was resolved on.
+        let driver = &self.driver;
+        let children = nika_cli_host::oracle::child_access(
+            &driver.reached_children(),
+            plan.pin.as_deref(),
+            || driver.access_probes().to_vec(),
+        );
+        self.children = children;
         self
     }
 
@@ -322,6 +335,16 @@ impl CliExecutionRequest<'_> {
             return None;
         }
         example::try_reach_line(wf, self.model_override)
+    }
+
+    /// The access announce and what the seats of the children say (#2424), on the human
+    /// surfaces before the first frame.
+    fn announce_access(
+        &self,
+        plan: &nika_providers::ExecutionAccessPlan,
+        children: &nika_cli_host::oracle::ChildAccess,
+    ) {
+        announce_access(plan, children, (self.json, self.output_json), self.mode);
     }
 
     fn announce_rehearsal_reach(&self, wf: &nika_schema::raw::RawWorkflow) {
@@ -680,7 +703,7 @@ fn run_admitted_context_over(
         Ok(runtime) => runtime.with_cancel(cancel.clone()),
         Err(code) => return RunVerdict::bare(code),
     };
-    announce_access(&plan, (request.json, request.output_json), request.mode);
+    request.announce_access(&plan, &world.children);
     request.announce_rehearsal_reach(&wf);
     let verdict = execute_request(&runtime, request, &cancel, &world);
     finish_cost(cost.as_ref(), verdict, machine)

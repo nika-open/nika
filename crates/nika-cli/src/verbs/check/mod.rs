@@ -723,7 +723,13 @@ fn render_checked_with_profile(
 ) -> Result<VerbOutput, nika_vocab::project::ProjectError> {
     let ambient = budget::for_workflow(path)?;
     let lanes = nika_cli_host::oracle::Lanes::new(native_strict, profile == Profile::Operational);
-    let verdict = fold_verdicts(wf, report, skills, access_pin, folders);
+    let mut verdict = fold_verdicts(wf, report, skills, access_pin, folders);
+    // #2424 · the seats of the children this file calls, judged on this machine: the door that
+    // names the file reads them as the composition lane read them; admitted bytes reopen nothing.
+    if folders.1.is_some() {
+        let read = &mut |p: &str| std::fs::read_to_string(p).map_err(|e| e.to_string());
+        nika_cli_host::oracle::fold_reached_children(&mut verdict, wf, path, read, access_pin);
+    }
     // The risk grade (P0-6): a pure projection — advisory by default;
     // `--profile operational` gates on it and on ACCESS READY (ADR-123).
     // The lane rows are typed ONCE: the footers below and the machine

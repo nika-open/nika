@@ -295,6 +295,7 @@ pub nika_event::kind::EventKind::ConsentReused
 pub nika_event::kind::EventKind::CostIncurred
 pub nika_event::kind::EventKind::Declassify
 pub nika_event::kind::EventKind::InferChunk
+pub nika_event::kind::EventKind::InferClassified
 pub nika_event::kind::EventKind::MemoryEntryRejected
 pub nika_event::kind::EventKind::MemoryRejectionsSummary
 pub nika_event::kind::EventKind::NotifyDelivered
@@ -535,6 +536,7 @@ pub nika_event::prelude::EventKind::ConsentReused
 pub nika_event::prelude::EventKind::CostIncurred
 pub nika_event::prelude::EventKind::Declassify
 pub nika_event::prelude::EventKind::InferChunk
+pub nika_event::prelude::EventKind::InferClassified
 pub nika_event::prelude::EventKind::MemoryEntryRejected
 pub nika_event::prelude::EventKind::MemoryRejectionsSummary
 pub nika_event::prelude::EventKind::NotifyDelivered
@@ -1779,6 +1781,7 @@ pub nika_event::EventKind::ConsentReused
 pub nika_event::EventKind::CostIncurred
 pub nika_event::EventKind::Declassify
 pub nika_event::EventKind::InferChunk
+pub nika_event::EventKind::InferClassified
 pub nika_event::EventKind::MemoryEntryRejected
 pub nika_event::EventKind::MemoryRejectionsSummary
 pub nika_event::EventKind::NotifyDelivered

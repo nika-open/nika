@@ -48,6 +48,62 @@ pub fn nika_check_analyzer::authored_schema::SchemaLintFinding::__clone_box(&sel
 impl<T> nika_error::traits::AsAny for nika_check_analyzer::authored_schema::SchemaLintFinding where T: 'static
 pub fn nika_check_analyzer::authored_schema::SchemaLintFinding::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub fn nika_check_analyzer::authored_schema::scan_schemas(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<nika_check_analyzer::authored_schema::SchemaLintFinding>
+pub mod nika_check_analyzer::classify
+#[non_exhaustive] pub struct nika_check_analyzer::classify::ClassifyFinding
+pub nika_check_analyzer::classify::ClassifyFinding::code: &'static str
+pub nika_check_analyzer::classify::ClassifyFinding::detail: alloc::string::String
+pub nika_check_analyzer::classify::ClassifyFinding::fix: alloc::string::String
+pub nika_check_analyzer::classify::ClassifyFinding::task: alloc::string::String
+impl nika_check_analyzer::classify::ClassifyFinding
+pub fn nika_check_analyzer::classify::ClassifyFinding::spec_code(&self) -> nika_schema::error::spec_code::SpecCode
+impl core::clone::Clone for nika_check_analyzer::classify::ClassifyFinding
+pub fn nika_check_analyzer::classify::ClassifyFinding::clone(&self) -> nika_check_analyzer::classify::ClassifyFinding
+impl core::cmp::Eq for nika_check_analyzer::classify::ClassifyFinding
+impl core::cmp::PartialEq for nika_check_analyzer::classify::ClassifyFinding
+pub fn nika_check_analyzer::classify::ClassifyFinding::eq(&self, other: &nika_check_analyzer::classify::ClassifyFinding) -> bool
+impl core::fmt::Debug for nika_check_analyzer::classify::ClassifyFinding
+pub fn nika_check_analyzer::classify::ClassifyFinding::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_check_analyzer::classify::ClassifyFinding
+impl serde_core::ser::Serialize for nika_check_analyzer::classify::ClassifyFinding
+pub fn nika_check_analyzer::classify::ClassifyFinding::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<D> owo_colors::OwoColorize for nika_check_analyzer::classify::ClassifyFinding
+impl<Q, K> equivalent::Equivalent<K> for nika_check_analyzer::classify::ClassifyFinding where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check_analyzer::classify::ClassifyFinding::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_check_analyzer::classify::ClassifyFinding where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check_analyzer::classify::ClassifyFinding::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_check_analyzer::classify::ClassifyFinding where U: core::convert::From<T>
+pub fn nika_check_analyzer::classify::ClassifyFinding::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_check_analyzer::classify::ClassifyFinding where U: core::convert::Into<T>
+pub type nika_check_analyzer::classify::ClassifyFinding::Error = core::convert::Infallible
+pub fn nika_check_analyzer::classify::ClassifyFinding::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_check_analyzer::classify::ClassifyFinding where U: core::convert::TryFrom<T>
+pub type nika_check_analyzer::classify::ClassifyFinding::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_check_analyzer::classify::ClassifyFinding::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_check_analyzer::classify::ClassifyFinding where T: core::clone::Clone
+pub type nika_check_analyzer::classify::ClassifyFinding::Owned = T
+pub fn nika_check_analyzer::classify::ClassifyFinding::clone_into(&self, target: &mut T)
+pub fn nika_check_analyzer::classify::ClassifyFinding::to_owned(&self) -> T
+impl<T> core::any::Any for nika_check_analyzer::classify::ClassifyFinding where T: 'static + ?core::marker::Sized
+pub fn nika_check_analyzer::classify::ClassifyFinding::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_check_analyzer::classify::ClassifyFinding where T: ?core::marker::Sized
+pub fn nika_check_analyzer::classify::ClassifyFinding::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_check_analyzer::classify::ClassifyFinding where T: ?core::marker::Sized
+pub fn nika_check_analyzer::classify::ClassifyFinding::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_check_analyzer::classify::ClassifyFinding where T: core::clone::Clone
+pub unsafe fn nika_check_analyzer::classify::ClassifyFinding::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_check_analyzer::classify::ClassifyFinding
+pub fn nika_check_analyzer::classify::ClassifyFinding::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_check_analyzer::classify::ClassifyFinding where T: core::clone::Clone
+pub fn nika_check_analyzer::classify::ClassifyFinding::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_check_analyzer::classify::ClassifyFinding where T: 'static
+pub fn nika_check_analyzer::classify::ClassifyFinding::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub const nika_check_analyzer::classify::REFUSED: &str
+pub const nika_check_analyzer::classify::TWO_CONTRACTS: &str
+pub fn nika_check_analyzer::classify::classify_findings(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<nika_check_analyzer::classify::ClassifyFinding>
+pub fn nika_check_analyzer::classify::classify_outputs(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
+pub fn nika_check_analyzer::classify::floor_hints(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
+pub fn nika_check_analyzer::classify::free_output_call_usd(model: &str) -> core::option::Option<f64>
+pub fn nika_check_analyzer::classify::output_schema(classify: &nika_schema::raw::action::Classify) -> serde_json::value::Value
 pub mod nika_check_analyzer::edges
 #[non_exhaustive] pub enum nika_check_analyzer::edges::EdgeKind
 pub nika_check_analyzer::edges::EdgeKind::Control(nika_vocab::after::AfterPredicate)
@@ -966,6 +1022,7 @@ pub mod nika_check_analyzer::types_contract
 pub fn nika_check_analyzer::types_contract::images_outputs(wf: &nika_schema::raw::workflow::RawWorkflow, lowered: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
 pub fn nika_check_analyzer::types_contract::lowered_returns(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
 pub fn nika_check_analyzer::types_contract::returns_type(task: &nika_schema::raw::task::RawTask, wf: &nika_schema::raw::workflow::RawWorkflow) -> core::option::Option<nika_types::types::NikaType>
+pub fn nika_check_analyzer::types_contract::verb_outputs(wf: &nika_schema::raw::workflow::RawWorkflow, lowered: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
 #[non_exhaustive] pub enum nika_check_analyzer::EdgeKind
 pub nika_check_analyzer::EdgeKind::Control(nika_vocab::after::AfterPredicate)
 pub nika_check_analyzer::EdgeKind::FailureObservation
@@ -1399,6 +1456,54 @@ impl<T> dyn_clone::DynClone for nika_check_analyzer::CapacityFinding where T: co
 pub fn nika_check_analyzer::CapacityFinding::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
 impl<T> nika_error::traits::AsAny for nika_check_analyzer::CapacityFinding where T: 'static
 pub fn nika_check_analyzer::CapacityFinding::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_check_analyzer::ClassifyFinding
+pub nika_check_analyzer::ClassifyFinding::code: &'static str
+pub nika_check_analyzer::ClassifyFinding::detail: alloc::string::String
+pub nika_check_analyzer::ClassifyFinding::fix: alloc::string::String
+pub nika_check_analyzer::ClassifyFinding::task: alloc::string::String
+impl nika_check_analyzer::classify::ClassifyFinding
+pub fn nika_check_analyzer::classify::ClassifyFinding::spec_code(&self) -> nika_schema::error::spec_code::SpecCode
+impl core::clone::Clone for nika_check_analyzer::classify::ClassifyFinding
+pub fn nika_check_analyzer::classify::ClassifyFinding::clone(&self) -> nika_check_analyzer::classify::ClassifyFinding
+impl core::cmp::Eq for nika_check_analyzer::classify::ClassifyFinding
+impl core::cmp::PartialEq for nika_check_analyzer::classify::ClassifyFinding
+pub fn nika_check_analyzer::classify::ClassifyFinding::eq(&self, other: &nika_check_analyzer::classify::ClassifyFinding) -> bool
+impl core::fmt::Debug for nika_check_analyzer::classify::ClassifyFinding
+pub fn nika_check_analyzer::classify::ClassifyFinding::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_check_analyzer::classify::ClassifyFinding
+impl serde_core::ser::Serialize for nika_check_analyzer::classify::ClassifyFinding
+pub fn nika_check_analyzer::classify::ClassifyFinding::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<D> owo_colors::OwoColorize for nika_check_analyzer::classify::ClassifyFinding
+impl<Q, K> equivalent::Equivalent<K> for nika_check_analyzer::classify::ClassifyFinding where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check_analyzer::classify::ClassifyFinding::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_check_analyzer::classify::ClassifyFinding where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check_analyzer::classify::ClassifyFinding::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_check_analyzer::classify::ClassifyFinding where U: core::convert::From<T>
+pub fn nika_check_analyzer::classify::ClassifyFinding::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_check_analyzer::classify::ClassifyFinding where U: core::convert::Into<T>
+pub type nika_check_analyzer::classify::ClassifyFinding::Error = core::convert::Infallible
+pub fn nika_check_analyzer::classify::ClassifyFinding::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_check_analyzer::classify::ClassifyFinding where U: core::convert::TryFrom<T>
+pub type nika_check_analyzer::classify::ClassifyFinding::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_check_analyzer::classify::ClassifyFinding::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_check_analyzer::classify::ClassifyFinding where T: core::clone::Clone
+pub type nika_check_analyzer::classify::ClassifyFinding::Owned = T
+pub fn nika_check_analyzer::classify::ClassifyFinding::clone_into(&self, target: &mut T)
+pub fn nika_check_analyzer::classify::ClassifyFinding::to_owned(&self) -> T
+impl<T> core::any::Any for nika_check_analyzer::classify::ClassifyFinding where T: 'static + ?core::marker::Sized
+pub fn nika_check_analyzer::classify::ClassifyFinding::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_check_analyzer::classify::ClassifyFinding where T: ?core::marker::Sized
+pub fn nika_check_analyzer::classify::ClassifyFinding::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_check_analyzer::classify::ClassifyFinding where T: ?core::marker::Sized
+pub fn nika_check_analyzer::classify::ClassifyFinding::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_check_analyzer::classify::ClassifyFinding where T: core::clone::Clone
+pub unsafe fn nika_check_analyzer::classify::ClassifyFinding::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_check_analyzer::classify::ClassifyFinding
+pub fn nika_check_analyzer::classify::ClassifyFinding::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_check_analyzer::classify::ClassifyFinding where T: core::clone::Clone
+pub fn nika_check_analyzer::classify::ClassifyFinding::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_check_analyzer::classify::ClassifyFinding where T: 'static
+pub fn nika_check_analyzer::classify::ClassifyFinding::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_check_analyzer::Edge
 pub nika_check_analyzer::Edge::binding: core::option::Option<alloc::string::String>
 pub nika_check_analyzer::Edge::from: usize
@@ -1726,8 +1831,12 @@ pub fn nika_check_analyzer::analyze(wf: &nika_schema::raw::workflow::RawWorkflow
 pub fn nika_check_analyzer::bare_static_ref(expr: &str) -> core::option::Option<(&'static str, &str)>
 pub fn nika_check_analyzer::capacity_findings(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<nika_check_analyzer::CapacityFinding>
 pub fn nika_check_analyzer::catalog_knows(provider: &str, name: &str, judged: &str) -> bool
+pub fn nika_check_analyzer::classify_findings(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<nika_check_analyzer::classify::ClassifyFinding>
+pub fn nika_check_analyzer::classify_outputs(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
 pub fn nika_check_analyzer::effective_workflow(wf: &nika_schema::raw::workflow::RawWorkflow, model_override: core::option::Option<&str>, overrides: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::option::Option<nika_schema::raw::workflow::RawWorkflow>
 pub fn nika_check_analyzer::floor_calls(task: &nika_schema::raw::task::RawTask) -> u64
+pub fn nika_check_analyzer::floor_hints(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
+pub fn nika_check_analyzer::free_output_call_usd(model: &str) -> core::option::Option<f64>
 pub fn nika_check_analyzer::images_outputs(wf: &nika_schema::raw::workflow::RawWorkflow, lowered: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
 pub fn nika_check_analyzer::iteration_count(wf: &nika_schema::raw::workflow::RawWorkflow, task: &nika_schema::raw::task::RawTask) -> core::option::Option<u64>
 pub fn nika_check_analyzer::lowered_returns(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
@@ -1751,6 +1860,7 @@ pub fn nika_check_analyzer::scope_to_task(wf: nika_schema::raw::workflow::RawWor
 pub fn nika_check_analyzer::static_literal_of<'w>(wf: &'w nika_schema::raw::workflow::RawWorkflow, expr: &str) -> core::option::Option<&'w serde_json::value::Value>
 pub fn nika_check_analyzer::thinking_findings(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<nika_check_analyzer::ThinkingFinding>
 pub fn nika_check_analyzer::unpriced_cloud_seat(model: &str) -> bool
+pub fn nika_check_analyzer::verb_outputs(wf: &nika_schema::raw::workflow::RawWorkflow, lowered: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
 pub fn nika_check_analyzer::with_model_override(wf: &nika_schema::raw::workflow::RawWorkflow, model: &str) -> nika_schema::raw::workflow::RawWorkflow
 pub fn nika_check_analyzer::witness_routes(edges: &[nika_check_analyzer::edges::Edge], nodes: usize, source: usize) -> alloc::vec::Vec<nika_check_analyzer::edges::Route>
 pub type nika_check_analyzer::McpCatalogLookup = fn(&str) -> core::option::Option<&'static nika_catalog::types::mcp_server::McpServer>

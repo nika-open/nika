@@ -2886,6 +2886,7 @@ pub fn nika_kernel_ai::provider::ReasoningEffort::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_kernel_ai::provider::ReasoningEffort where T: 'static
 pub fn nika_kernel_ai::provider::ReasoningEffort::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub enum nika_kernel_ai::provider::ResponseFormat
+pub nika_kernel_ai::provider::ResponseFormat::Choice(nika_kernel_ai::provider::ChoiceFormat)
 pub nika_kernel_ai::provider::ResponseFormat::Json
 pub nika_kernel_ai::provider::ResponseFormat::JsonSchema(serde_json::value::Value)
 pub nika_kernel_ai::provider::ResponseFormat::Text
@@ -3061,6 +3062,52 @@ impl<T> core::convert::From<T> for nika_kernel_ai::provider::UsageCompleteness
 pub fn nika_kernel_ai::provider::UsageCompleteness::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_kernel_ai::provider::UsageCompleteness where T: 'static
 pub fn nika_kernel_ai::provider::UsageCompleteness::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_kernel_ai::provider::ChoiceFormat
+pub nika_kernel_ai::provider::ChoiceFormat::none: bool
+pub nika_kernel_ai::provider::ChoiceFormat::options: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+impl nika_kernel_ai::provider::ChoiceFormat
+pub fn nika_kernel_ai::provider::ChoiceFormat::new(options: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>, none: bool) -> Self
+pub fn nika_kernel_ai::provider::ChoiceFormat::offered(&self) -> alloc::vec::Vec<alloc::string::String>
+impl core::clone::Clone for nika_kernel_ai::provider::ChoiceFormat
+pub fn nika_kernel_ai::provider::ChoiceFormat::clone(&self) -> nika_kernel_ai::provider::ChoiceFormat
+impl core::cmp::Eq for nika_kernel_ai::provider::ChoiceFormat
+impl core::cmp::PartialEq for nika_kernel_ai::provider::ChoiceFormat
+pub fn nika_kernel_ai::provider::ChoiceFormat::eq(&self, other: &nika_kernel_ai::provider::ChoiceFormat) -> bool
+impl core::default::Default for nika_kernel_ai::provider::ChoiceFormat
+pub fn nika_kernel_ai::provider::ChoiceFormat::default() -> nika_kernel_ai::provider::ChoiceFormat
+impl core::fmt::Debug for nika_kernel_ai::provider::ChoiceFormat
+pub fn nika_kernel_ai::provider::ChoiceFormat::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_kernel_ai::provider::ChoiceFormat
+impl serde_core::ser::Serialize for nika_kernel_ai::provider::ChoiceFormat
+pub fn nika_kernel_ai::provider::ChoiceFormat::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for nika_kernel_ai::provider::ChoiceFormat
+pub fn nika_kernel_ai::provider::ChoiceFormat::deserialize<__D>(__deserializer: __D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl<D> owo_colors::OwoColorize for nika_kernel_ai::provider::ChoiceFormat
+impl<T, U> core::convert::Into<U> for nika_kernel_ai::provider::ChoiceFormat where U: core::convert::From<T>
+pub fn nika_kernel_ai::provider::ChoiceFormat::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_kernel_ai::provider::ChoiceFormat where U: core::convert::Into<T>
+pub type nika_kernel_ai::provider::ChoiceFormat::Error = core::convert::Infallible
+pub fn nika_kernel_ai::provider::ChoiceFormat::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_kernel_ai::provider::ChoiceFormat where U: core::convert::TryFrom<T>
+pub type nika_kernel_ai::provider::ChoiceFormat::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_kernel_ai::provider::ChoiceFormat::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_kernel_ai::provider::ChoiceFormat where T: core::clone::Clone
+pub type nika_kernel_ai::provider::ChoiceFormat::Owned = T
+pub fn nika_kernel_ai::provider::ChoiceFormat::clone_into(&self, target: &mut T)
+pub fn nika_kernel_ai::provider::ChoiceFormat::to_owned(&self) -> T
+impl<T> core::any::Any for nika_kernel_ai::provider::ChoiceFormat where T: 'static + ?core::marker::Sized
+pub fn nika_kernel_ai::provider::ChoiceFormat::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_kernel_ai::provider::ChoiceFormat where T: ?core::marker::Sized
+pub fn nika_kernel_ai::provider::ChoiceFormat::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_kernel_ai::provider::ChoiceFormat where T: ?core::marker::Sized
+pub fn nika_kernel_ai::provider::ChoiceFormat::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_kernel_ai::provider::ChoiceFormat where T: core::clone::Clone
+pub unsafe fn nika_kernel_ai::provider::ChoiceFormat::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_kernel_ai::provider::ChoiceFormat
+pub fn nika_kernel_ai::provider::ChoiceFormat::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_kernel_ai::provider::ChoiceFormat where T: 'static
+pub fn nika_kernel_ai::provider::ChoiceFormat::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> serde_core::de::DeserializeOwned for nika_kernel_ai::provider::ChoiceFormat where T: for<'de> serde_core::de::Deserialize<'de>
 #[non_exhaustive] pub struct nika_kernel_ai::provider::InferRequest
 pub nika_kernel_ai::provider::InferRequest::baggage: core::option::Option<nika_types::baggage::Baggage>
 pub nika_kernel_ai::provider::InferRequest::budget: core::option::Option<nika_types::budget::BudgetDirective>

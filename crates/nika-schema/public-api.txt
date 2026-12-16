@@ -1267,6 +1267,44 @@ pub fn nika_schema::project_file::path_law(raw: &str) -> core::option::Option<&'
 pub fn nika_schema::project_file::project_file_refs(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<(&str, &'static str, &nika_schema::raw::action::ProjectFileRef)>
 pub mod nika_schema::raw
 pub mod nika_schema::raw::action
+#[non_exhaustive] pub enum nika_schema::raw::action::ClassifyOptions
+pub nika_schema::raw::action::ClassifyOptions::Expression(nika_source::span::Spanned<alloc::string::String>)
+pub nika_schema::raw::action::ClassifyOptions::Literal(alloc::vec::Vec<(nika_source::span::Spanned<alloc::string::String>, nika_source::span::Spanned<alloc::string::String>)>)
+impl core::clone::Clone for nika_schema::raw::action::ClassifyOptions
+pub fn nika_schema::raw::action::ClassifyOptions::clone(&self) -> nika_schema::raw::action::ClassifyOptions
+impl core::cmp::Eq for nika_schema::raw::action::ClassifyOptions
+impl core::cmp::PartialEq for nika_schema::raw::action::ClassifyOptions
+pub fn nika_schema::raw::action::ClassifyOptions::eq(&self, other: &nika_schema::raw::action::ClassifyOptions) -> bool
+impl core::fmt::Debug for nika_schema::raw::action::ClassifyOptions
+pub fn nika_schema::raw::action::ClassifyOptions::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_schema::raw::action::ClassifyOptions
+impl<D> owo_colors::OwoColorize for nika_schema::raw::action::ClassifyOptions
+impl<Q, K> hashbrown::Equivalent<K> for nika_schema::raw::action::ClassifyOptions where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_schema::raw::action::ClassifyOptions::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_schema::raw::action::ClassifyOptions where U: core::convert::From<T>
+pub fn nika_schema::raw::action::ClassifyOptions::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_schema::raw::action::ClassifyOptions where U: core::convert::Into<T>
+pub type nika_schema::raw::action::ClassifyOptions::Error = core::convert::Infallible
+pub fn nika_schema::raw::action::ClassifyOptions::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_schema::raw::action::ClassifyOptions where U: core::convert::TryFrom<T>
+pub type nika_schema::raw::action::ClassifyOptions::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_schema::raw::action::ClassifyOptions::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_schema::raw::action::ClassifyOptions where T: core::clone::Clone
+pub type nika_schema::raw::action::ClassifyOptions::Owned = T
+pub fn nika_schema::raw::action::ClassifyOptions::clone_into(&self, target: &mut T)
+pub fn nika_schema::raw::action::ClassifyOptions::to_owned(&self) -> T
+impl<T> core::any::Any for nika_schema::raw::action::ClassifyOptions where T: 'static + ?core::marker::Sized
+pub fn nika_schema::raw::action::ClassifyOptions::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_schema::raw::action::ClassifyOptions where T: ?core::marker::Sized
+pub fn nika_schema::raw::action::ClassifyOptions::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_schema::raw::action::ClassifyOptions where T: ?core::marker::Sized
+pub fn nika_schema::raw::action::ClassifyOptions::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_schema::raw::action::ClassifyOptions where T: core::clone::Clone
+pub unsafe fn nika_schema::raw::action::ClassifyOptions::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_schema::raw::action::ClassifyOptions
+pub fn nika_schema::raw::action::ClassifyOptions::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_schema::raw::action::ClassifyOptions where T: 'static
+pub fn nika_schema::raw::action::ClassifyOptions::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub enum nika_schema::raw::action::RawAction
 pub nika_schema::raw::action::RawAction::Agent(alloc::boxed::Box<nika_schema::raw::action::RawAgentAction>)
 pub nika_schema::raw::action::RawAction::Exec(nika_schema::raw::action::RawExecAction)
@@ -1412,6 +1450,46 @@ impl<T> core::convert::From<T> for nika_schema::raw::action::VisionInput
 pub fn nika_schema::raw::action::VisionInput::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_schema::raw::action::VisionInput where T: 'static
 pub fn nika_schema::raw::action::VisionInput::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_schema::raw::action::Classify
+pub nika_schema::raw::action::Classify::min_confidence: core::option::Option<nika_source::span::Spanned<f64>>
+pub nika_schema::raw::action::Classify::none: bool
+pub nika_schema::raw::action::Classify::options: nika_schema::raw::action::ClassifyOptions
+impl nika_schema::raw::action::Classify
+pub fn nika_schema::raw::action::Classify::new(options: nika_schema::raw::action::ClassifyOptions) -> Self
+pub fn nika_schema::raw::action::Classify::offered_keys(&self) -> core::option::Option<alloc::vec::Vec<alloc::string::String>>
+pub fn nika_schema::raw::action::Classify::texts(&self) -> alloc::vec::Vec<&nika_source::span::Spanned<alloc::string::String>>
+impl core::clone::Clone for nika_schema::raw::action::Classify
+pub fn nika_schema::raw::action::Classify::clone(&self) -> nika_schema::raw::action::Classify
+impl core::cmp::PartialEq for nika_schema::raw::action::Classify
+pub fn nika_schema::raw::action::Classify::eq(&self, other: &nika_schema::raw::action::Classify) -> bool
+impl core::fmt::Debug for nika_schema::raw::action::Classify
+pub fn nika_schema::raw::action::Classify::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_schema::raw::action::Classify
+impl<D> owo_colors::OwoColorize for nika_schema::raw::action::Classify
+impl<T, U> core::convert::Into<U> for nika_schema::raw::action::Classify where U: core::convert::From<T>
+pub fn nika_schema::raw::action::Classify::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_schema::raw::action::Classify where U: core::convert::Into<T>
+pub type nika_schema::raw::action::Classify::Error = core::convert::Infallible
+pub fn nika_schema::raw::action::Classify::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_schema::raw::action::Classify where U: core::convert::TryFrom<T>
+pub type nika_schema::raw::action::Classify::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_schema::raw::action::Classify::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_schema::raw::action::Classify where T: core::clone::Clone
+pub type nika_schema::raw::action::Classify::Owned = T
+pub fn nika_schema::raw::action::Classify::clone_into(&self, target: &mut T)
+pub fn nika_schema::raw::action::Classify::to_owned(&self) -> T
+impl<T> core::any::Any for nika_schema::raw::action::Classify where T: 'static + ?core::marker::Sized
+pub fn nika_schema::raw::action::Classify::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_schema::raw::action::Classify where T: ?core::marker::Sized
+pub fn nika_schema::raw::action::Classify::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_schema::raw::action::Classify where T: ?core::marker::Sized
+pub fn nika_schema::raw::action::Classify::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_schema::raw::action::Classify where T: core::clone::Clone
+pub unsafe fn nika_schema::raw::action::Classify::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_schema::raw::action::Classify
+pub fn nika_schema::raw::action::Classify::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_schema::raw::action::Classify where T: 'static
+pub fn nika_schema::raw::action::Classify::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_schema::raw::action::ProjectFileRef
 pub nika_schema::raw::action::ProjectFileRef::composed: bool
 pub nika_schema::raw::action::ProjectFileRef::path: nika_source::span::Spanned<alloc::string::String>
@@ -1609,6 +1687,7 @@ pub fn nika_schema::raw::action::RawExecAction::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_schema::raw::action::RawExecAction where T: 'static
 pub fn nika_schema::raw::action::RawExecAction::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_schema::raw::action::RawInferAction
+pub nika_schema::raw::action::RawInferAction::classify: core::option::Option<nika_source::span::Spanned<nika_schema::raw::action::Classify>>
 pub nika_schema::raw::action::RawInferAction::max_tokens: core::option::Option<nika_source::span::Spanned<u32>>
 pub nika_schema::raw::action::RawInferAction::model: core::option::Option<nika_source::span::Spanned<alloc::string::String>>
 pub nika_schema::raw::action::RawInferAction::prompt: nika_source::span::Spanned<alloc::string::String>
@@ -1940,6 +2019,44 @@ impl<T> core::convert::From<T> for nika_schema::raw::workflow::RawWorkflow
 pub fn nika_schema::raw::workflow::RawWorkflow::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_schema::raw::workflow::RawWorkflow where T: 'static
 pub fn nika_schema::raw::workflow::RawWorkflow::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub enum nika_schema::raw::ClassifyOptions
+pub nika_schema::raw::ClassifyOptions::Expression(nika_source::span::Spanned<alloc::string::String>)
+pub nika_schema::raw::ClassifyOptions::Literal(alloc::vec::Vec<(nika_source::span::Spanned<alloc::string::String>, nika_source::span::Spanned<alloc::string::String>)>)
+impl core::clone::Clone for nika_schema::raw::action::ClassifyOptions
+pub fn nika_schema::raw::action::ClassifyOptions::clone(&self) -> nika_schema::raw::action::ClassifyOptions
+impl core::cmp::Eq for nika_schema::raw::action::ClassifyOptions
+impl core::cmp::PartialEq for nika_schema::raw::action::ClassifyOptions
+pub fn nika_schema::raw::action::ClassifyOptions::eq(&self, other: &nika_schema::raw::action::ClassifyOptions) -> bool
+impl core::fmt::Debug for nika_schema::raw::action::ClassifyOptions
+pub fn nika_schema::raw::action::ClassifyOptions::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_schema::raw::action::ClassifyOptions
+impl<D> owo_colors::OwoColorize for nika_schema::raw::action::ClassifyOptions
+impl<Q, K> hashbrown::Equivalent<K> for nika_schema::raw::action::ClassifyOptions where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_schema::raw::action::ClassifyOptions::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_schema::raw::action::ClassifyOptions where U: core::convert::From<T>
+pub fn nika_schema::raw::action::ClassifyOptions::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_schema::raw::action::ClassifyOptions where U: core::convert::Into<T>
+pub type nika_schema::raw::action::ClassifyOptions::Error = core::convert::Infallible
+pub fn nika_schema::raw::action::ClassifyOptions::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_schema::raw::action::ClassifyOptions where U: core::convert::TryFrom<T>
+pub type nika_schema::raw::action::ClassifyOptions::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_schema::raw::action::ClassifyOptions::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_schema::raw::action::ClassifyOptions where T: core::clone::Clone
+pub type nika_schema::raw::action::ClassifyOptions::Owned = T
+pub fn nika_schema::raw::action::ClassifyOptions::clone_into(&self, target: &mut T)
+pub fn nika_schema::raw::action::ClassifyOptions::to_owned(&self) -> T
+impl<T> core::any::Any for nika_schema::raw::action::ClassifyOptions where T: 'static + ?core::marker::Sized
+pub fn nika_schema::raw::action::ClassifyOptions::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_schema::raw::action::ClassifyOptions where T: ?core::marker::Sized
+pub fn nika_schema::raw::action::ClassifyOptions::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_schema::raw::action::ClassifyOptions where T: ?core::marker::Sized
+pub fn nika_schema::raw::action::ClassifyOptions::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_schema::raw::action::ClassifyOptions where T: core::clone::Clone
+pub unsafe fn nika_schema::raw::action::ClassifyOptions::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_schema::raw::action::ClassifyOptions
+pub fn nika_schema::raw::action::ClassifyOptions::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_schema::raw::action::ClassifyOptions where T: 'static
+pub fn nika_schema::raw::action::ClassifyOptions::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub enum nika_schema::raw::ForEachValue
 pub nika_schema::raw::ForEachValue::Expression(alloc::string::String)
 pub nika_schema::raw::ForEachValue::List(serde_json::value::Value)
@@ -2159,6 +2276,46 @@ impl<T> core::convert::From<T> for nika_schema::raw::action::VisionInput
 pub fn nika_schema::raw::action::VisionInput::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_schema::raw::action::VisionInput where T: 'static
 pub fn nika_schema::raw::action::VisionInput::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_schema::raw::Classify
+pub nika_schema::raw::Classify::min_confidence: core::option::Option<nika_source::span::Spanned<f64>>
+pub nika_schema::raw::Classify::none: bool
+pub nika_schema::raw::Classify::options: nika_schema::raw::action::ClassifyOptions
+impl nika_schema::raw::action::Classify
+pub fn nika_schema::raw::action::Classify::new(options: nika_schema::raw::action::ClassifyOptions) -> Self
+pub fn nika_schema::raw::action::Classify::offered_keys(&self) -> core::option::Option<alloc::vec::Vec<alloc::string::String>>
+pub fn nika_schema::raw::action::Classify::texts(&self) -> alloc::vec::Vec<&nika_source::span::Spanned<alloc::string::String>>
+impl core::clone::Clone for nika_schema::raw::action::Classify
+pub fn nika_schema::raw::action::Classify::clone(&self) -> nika_schema::raw::action::Classify
+impl core::cmp::PartialEq for nika_schema::raw::action::Classify
+pub fn nika_schema::raw::action::Classify::eq(&self, other: &nika_schema::raw::action::Classify) -> bool
+impl core::fmt::Debug for nika_schema::raw::action::Classify
+pub fn nika_schema::raw::action::Classify::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_schema::raw::action::Classify
+impl<D> owo_colors::OwoColorize for nika_schema::raw::action::Classify
+impl<T, U> core::convert::Into<U> for nika_schema::raw::action::Classify where U: core::convert::From<T>
+pub fn nika_schema::raw::action::Classify::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_schema::raw::action::Classify where U: core::convert::Into<T>
+pub type nika_schema::raw::action::Classify::Error = core::convert::Infallible
+pub fn nika_schema::raw::action::Classify::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_schema::raw::action::Classify where U: core::convert::TryFrom<T>
+pub type nika_schema::raw::action::Classify::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_schema::raw::action::Classify::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_schema::raw::action::Classify where T: core::clone::Clone
+pub type nika_schema::raw::action::Classify::Owned = T
+pub fn nika_schema::raw::action::Classify::clone_into(&self, target: &mut T)
+pub fn nika_schema::raw::action::Classify::to_owned(&self) -> T
+impl<T> core::any::Any for nika_schema::raw::action::Classify where T: 'static + ?core::marker::Sized
+pub fn nika_schema::raw::action::Classify::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_schema::raw::action::Classify where T: ?core::marker::Sized
+pub fn nika_schema::raw::action::Classify::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_schema::raw::action::Classify where T: ?core::marker::Sized
+pub fn nika_schema::raw::action::Classify::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_schema::raw::action::Classify where T: core::clone::Clone
+pub unsafe fn nika_schema::raw::action::Classify::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_schema::raw::action::Classify
+pub fn nika_schema::raw::action::Classify::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_schema::raw::action::Classify where T: 'static
+pub fn nika_schema::raw::action::Classify::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_schema::raw::LiftEntry
 pub nika_schema::raw::LiftEntry::because: nika_source::span::Spanned<alloc::string::String>
 pub nika_schema::raw::LiftEntry::from: core::option::Option<nika_source::span::Spanned<alloc::string::String>>
@@ -2395,6 +2552,7 @@ pub fn nika_schema::raw::action::RawExecAction::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_schema::raw::action::RawExecAction where T: 'static
 pub fn nika_schema::raw::action::RawExecAction::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_schema::raw::RawInferAction
+pub nika_schema::raw::RawInferAction::classify: core::option::Option<nika_source::span::Spanned<nika_schema::raw::action::Classify>>
 pub nika_schema::raw::RawInferAction::max_tokens: core::option::Option<nika_source::span::Spanned<u32>>
 pub nika_schema::raw::RawInferAction::model: core::option::Option<nika_source::span::Spanned<alloc::string::String>>
 pub nika_schema::raw::RawInferAction::prompt: nika_source::span::Spanned<alloc::string::String>

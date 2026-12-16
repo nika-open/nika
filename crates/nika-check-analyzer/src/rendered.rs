@@ -140,11 +140,25 @@ pub fn rendered_collections(
 /// Every infer/agent seat as known before any effect: a task's own
 /// `model:`, else the operator's `--model`, else the envelope's; a seat
 /// only the run can decide is left out.
+#[must_use]
 pub fn resolved_infer_models(
     wf: &RawWorkflow,
     model_override: Option<&str>,
     overrides: &BTreeMap<String, Value>,
 ) -> Vec<String> {
+    (resolved_task_models(wf, model_override, overrides).into_iter())
+        .map(|(_, model)| model)
+        .collect()
+}
+
+/// [`resolved_infer_models`] with the task each model is the call of, in file order: two tasks
+/// on one model may ride two routes, so a route is asked of the task.
+#[must_use]
+pub fn resolved_task_models(
+    wf: &RawWorkflow,
+    model_override: Option<&str>,
+    overrides: &BTreeMap<String, Value>,
+) -> Vec<(String, String)> {
     let envelope = wf.model.as_ref().map(|m| m.value.as_str());
     let default = model_override
         .map(str::to_owned)
@@ -157,10 +171,11 @@ pub fn resolved_infer_models(
                 RawAction::Agent(action) => action.model.as_ref().map(|m| m.value.as_str()),
                 _ => return None,
             };
-            match declared {
+            let model = match declared {
                 Some(expr) => resolve_model_expr(expr, wf, overrides, Some(&task.value)),
                 None => default.clone(),
-            }
+            }?;
+            Some((task.value.id.value.clone(), model))
         })
         .collect()
 }

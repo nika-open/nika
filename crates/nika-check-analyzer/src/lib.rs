@@ -99,7 +99,7 @@ pub use media_quote::{
 };
 pub use rendered::{
     effective_workflow, rendered_collections, rendered_models, resolve_model_expr,
-    resolved_infer_models, with_model_override,
+    resolved_infer_models, resolved_task_models, with_model_override,
 };
 pub use static_ref::{bare_static_ref, static_literal_of};
 pub use task_scope::scope_to_task;

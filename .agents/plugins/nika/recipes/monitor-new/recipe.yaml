@@ -1,0 +1,19 @@
+# Metadata of this recipe: what it is for, its shape and its evidence. The plugin's test
+# (scripts/tests/recipes.test.sh) checks waves, builtins and children against the binary.
+recipe: monitor-new
+family: monitor
+intent: Watch a feed on a schedule and report only what is new since the last run, with no question asked.
+signals: [every day, watch, monitor, what is new, only new, since last time, alert me when, surveiller, chaque jour, nouveautés]
+skeleton: feed + seen + stamp (one wave) → fresh → admit_feed → summary (when new) + save_state (when the feed answered) → report
+tasks: 8
+waves: 5
+slow_waves: 2
+builtins: [nika:assert, nika:date, nika:fetch, nika:jq, nika:read, nika:write]
+children: []
+knobs: [const.feed, permits.net.http, const.keep, the nika: name and the state paths together]
+pack_examples: [release-radar, price-watch, 20-snapshot-diff]
+template: etl-state
+checked: nika 0.128.0, nika check --json --native-strict, clean
+rehearsal: the fetch is real (github.com, 0.7 to 1.2 s). First run: seen recovered to [], 10 new, state and report written. Second run: 0 new, no model call, no report, state rewritten
+measured: no live run yet: only the rehearsal above
+provenance: written for the plugin on 2026-12-16

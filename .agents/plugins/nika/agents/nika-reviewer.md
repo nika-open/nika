@@ -4,7 +4,7 @@ description: Judge a .nika workflow against the sentence that asked for it and r
 model: inherit
 effort: medium
 maxTurns: 40
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob, Bash, LSP, mcp__plugin_nika_nika__*
 ---
 
 # nika-reviewer

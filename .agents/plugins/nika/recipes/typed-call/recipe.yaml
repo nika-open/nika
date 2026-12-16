@@ -1,0 +1,19 @@
+# Metadata of this recipe: what it is for, its shape and its evidence. The plugin's test
+# (scripts/tests/recipes.test.sh) checks waves, builtins and children against the binary.
+recipe: typed-call
+family: typed-call
+intent: Read one text into typed fields a program can trust, with evidence checked against the source.
+signals: [extract, classify, label, fields from, structured output, JSON from, triage one, extraire, classer]
+skeleton: admit → extract (typed) → grounded → admit_quotes → save
+tasks: 5
+waves: 5
+slow_waves: 1
+builtins: [nika:assert, nika:jq, nika:write]
+children: []
+knobs: [returns, infer.max_tokens, infer.temperature, retry.on_codes, infer.system]
+pack_examples: [04-schema-retry, 09-returns-typed-door, 13-extract-then-law]
+template: document-to-fields
+checked: nika 0.128.0, nika check --json --native-strict, clean
+rehearsal: stops at admit_quotes by design: the mock's quote is not in the text, and the law refuses it
+measured: no live run yet: only the rehearsal above
+provenance: written for the plugin on 2026-12-16

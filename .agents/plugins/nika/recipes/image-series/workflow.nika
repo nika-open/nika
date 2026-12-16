@@ -1,0 +1,268 @@
+# Recipe · a series of images on agent seats: one prompt in, N variants drawn in one parallel
+# wave over ACP, Antigravity first and Codex only when Antigravity cannot draw.
+#
+#   clean ─┬─ admit ─┐
+#   stamp ─┴─ plan ──┴─ start ── draw ×N (one wave: Antigravity, else Codex) ── ranked
+#                                                               ├─ some_delivered ── save_gallery
+#                                                               └─ gallery ─────────┘ · save_manifest
+#
+# Why it is fast: nothing runs in series with the drawing. Each variant is one seat session that
+# rewrites the request for its own art direction and draws it in the same turn (no separate
+# "improve the prompt" step), and every variant starts at once. Measured on 16 December 2026 on
+# nika 0.128.0, Antigravity: 15.3 s for one image, 19.4 s for two at once; a serial
+# rewrite → draw → judge pipeline took 90 s for four. Both variants fell back to Codex when
+# Antigravity's image quota was spent: four images in 63 s.
+#
+# Why it keeps working: each variant runs lib/draw-variant.nika, which asks Antigravity
+# (lib/draw-antigravity.nika, JPEG) and, only when Antigravity delivers nothing, Codex
+# (lib/draw-codex.nika, PNG). One seat per child, because `run.access` is one per workflow.
+# The gallery and run.json say which seat drew each image and why Antigravity did not (quota,
+# capacity, a sandbox that stops it starting, sign-in). `--var fallback=none` stays on
+# Antigravity. No metered API is ever called: seats are unpriced, their budget is the quota.
+#
+# Run it from this folder, where .agents/agents/art.md (the lean `art` profile) is:
+#   nika run workflow.nika --var prompt="a red paper fox in the snow"
+#   nika run workflow.nika --var prompt="..." --var count=2 --var aspect=16:9 \
+#     --var style="analog film photo" --var fallback=none
+# Adapt: `directions` (distinct art directions, one per variant); the seats' models; `count`.
+# Rehearse with `--dry-run`: a seat draws nothing under the mock model.
+nika: image-series
+
+inputs:
+  prompt: { type: string, required: true, description: "What you want to see, in any language." }
+  count: { type: integer, required: false, default: 4, description: "How many variants, 1 to 4." }
+  aspect: { type: string, required: false, default: "1:1", description: "1:1, 16:9, 9:16, 4:3 or 3:4." }
+  style: { type: string, required: false, default: "", description: "Optional style hint, such as 'analog film photo'." }
+  fallback: { type: string, required: false, default: "codex", description: "codex, or none to stay on Antigravity." }
+  out: { type: string, required: false, default: "./out/image-series", description: "The folder each run's subfolder goes to; keep it under ./out/ or widen permits.fs.write." }
+
+const:
+  max_count: 4
+  aspects: ["1:1", "16:9", "9:16", "4:3", "3:4"]
+  fallbacks: ["codex", "none"]
+  directions:
+    - { name: "faithful", text: "the most direct reading of the request, the subject centred, at eye level, in natural light" }
+    - { name: "wide", text: "a wide shot, the subject small inside a large and detailed scene, in a cool palette" }
+    - { name: "close", text: "a close-up on the subject's most telling detail, shallow depth of field, warm light" }
+    - { name: "graphic", text: "seen from directly above as a flat graphic composition in bold contrasting colours" }
+
+permits:
+  tools:
+    - "nika:assert"
+    - "nika:date"
+    - "nika:jq"
+    - "nika:write"
+  fs:
+    write: ["./out/**"]
+
+tasks:
+  clean:
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: { prompt: "${{ inputs.prompt }}", style: "${{ inputs.style }}" }
+        expression: >-
+          (.prompt | gsub("^\\s+|\\s+$"; "")) as $p
+          | ($p
+              | gsub("[àáâäãÀÁÂÄÃ]"; "a") | gsub("[éèêëÉÈÊË]"; "e") | gsub("[îïíìÎÏÍÌ]"; "i")
+              | gsub("[ôöóòõÔÖÓÒÕ]"; "o") | gsub("[ùûüúÙÛÜÚ]"; "u") | gsub("[çÇ]"; "c")
+              | ascii_downcase | gsub("[^a-z0-9]+"; "-") | ltrimstr("-") | .[0:40]
+              | rtrimstr("-")) as $slug
+          | {prompt: $p,
+             style: (.style | gsub("^\\s+|\\s+$"; "")),
+             slug: (if $slug == "" then "image" else $slug end)}
+    returns: { object: { prompt: string, style: string, slug: string } }
+
+  admit:
+    with: { c: "${{ tasks.clean.output }}" }
+    invoke:
+      tool: "nika:assert"
+      args:
+        condition: ${{ size(with.c.prompt) > 0 && inputs.count >= 1 && inputs.count <= const.max_count && inputs.aspect in const.aspects && inputs.fallback in const.fallbacks }}
+        message: "the prompt must not be blank, count must be 1 to 4, aspect one of 1:1, 16:9, 9:16, 4:3, 3:4, and fallback codex or none"
+
+  stamp:
+    invoke:
+      tool: "nika:date"
+      args: { op: now }
+
+  # The run's folder and one item per variant: its direction and where its image lands (the seat
+  # that draws adds the extension: .jpg for Antigravity, .png for Codex).
+  plan:
+    with:
+      c: ${{ tasks.clean.output }}
+      stamp: ${{ tasks.stamp.output }}
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: { slug: "${{ with.c.slug }}", stamp: "${{ with.stamp }}", count: "${{ inputs.count }}", directions: "${{ const.directions }}", out: "${{ inputs.out }}" }
+        expression: >-
+          . as $in
+          | "\($in.out)/\($in.slug)-\($in.stamp | gsub("[^0-9]"; "") | .[0:14])" as $dir
+          | {dir: $dir, gallery: "\($dir)/index.html", manifest: "\($dir)/run.json",
+             request: "\($dir)/request.json",
+             items: [range(0; $in.count) as $k | $in.directions[$k]
+                     | {i: ($k + 1), name: .name, direction: .text,
+                        save: "\($dir)/0\($k + 1)-\(.name)"}]}
+
+  # Creates the run's folder before the draws save into it (a few milliseconds).
+  start:
+    after: { admit: success }
+    with:
+      p: ${{ tasks.plan.output }}
+      c: ${{ tasks.clean.output }}
+      stamp: ${{ tasks.stamp.output }}
+    invoke:
+      tool: "nika:write"
+      args:
+        path: "${{ with.p.request }}"
+        content:
+          request: "${{ with.c.prompt }}"
+          style: "${{ with.c.style }}"
+          aspect: "${{ inputs.aspect }}"
+          count: "${{ inputs.count }}"
+          fallback: "${{ inputs.fallback }}"
+          started: "${{ with.stamp }}"
+        create_dirs: true
+        overwrite: false
+
+  # ── The one slow wave: every variant at once, Antigravity first, Codex when it cannot ──
+  draw:
+    after: { start: success }
+    with:
+      p: ${{ tasks.plan.output }}
+      c: ${{ tasks.clean.output }}
+    for_each:
+      items: ${{ with.p.items }}
+      max_parallel: 4
+      max_items: 4
+      fail_fast: false
+      deadline: "12m"
+    on_error:
+      recover: null
+    invoke:
+      workflow: "./lib/draw-variant.nika"
+      args:
+        request: "${{ with.c.prompt }}"
+        direction: "${{ item.direction }}"
+        style: "${{ with.c.style }}"
+        aspect: "${{ inputs.aspect }}"
+        save: "${{ item.save }}"
+        fallback: "${{ inputs.fallback }}"
+
+  # The variants that came back, in order: the image, the seat that drew it, the prompt it was
+  # drawn from, and why Antigravity did not draw it when Codex did.
+  ranked:
+    with:
+      p: ${{ tasks.plan.output }}
+      results: ${{ tasks.draw.output }}
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: { items: "${{ with.p.items }}", results: "${{ with.results }}" }
+        expression: >-
+          (.results // []) as $r
+          | [.items | to_entries[]
+             | ($r[.key] // null) as $v
+             | (if $v == null then null
+                elif ($v.agy // null) != null then {seat: "antigravity", out: $v.agy}
+                elif ($v.codex // null) != null then {seat: "codex", out: $v.codex}
+                else null end) as $got
+             | select($got != null and ($got.out.image // null) != null)
+             | .value + {seat: $got.seat, image: $got.out.image,
+                         prompt_sent: ($got.out.prompt_sent | tostring),
+                         draw_ms: $got.out.draw_ms,
+                         antigravity_failed: ($v.agy_failure // null)}]
+
+  some_delivered:
+    with: { r: "${{ tasks.ranked.output }}" }
+    invoke:
+      tool: "nika:assert"
+      args:
+        condition: ${{ size(with.r) > 0 }}
+        message: "no seat drew any variant: see run.json in the run's folder (each variant's reasons) and the trace"
+
+  gallery:
+    with:
+      r: ${{ tasks.ranked.output }}
+      c: ${{ tasks.clean.output }}
+      stamp: ${{ tasks.stamp.output }}
+      wall: ${{ tasks.draw.duration_ms }}
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: { r: "${{ with.r }}", c: "${{ with.c }}", stamp: "${{ with.stamp }}", asked: "${{ inputs.count }}", aspect: "${{ inputs.aspect }}", wall: "${{ with.wall }}" }
+        expression: >-
+          def esc: tostring | @html;
+          def card:
+            (.image.path | split("/") | last) as $file
+            | "<figure class=\"card\"><a href=\"\($file | esc)\"><img src=\"\($file | esc)\" alt=\"\(.direction | esc)\" loading=\"lazy\"></a>"
+              + "<figcaption><b>#\(.i) \(.name | esc)</b> <span class=\"seat \(.seat)\">\(.seat)</span>"
+              + "<p class=\"dir\">\(.direction | esc)</p>"
+              + (if .antigravity_failed != null then
+                   "<p class=\"why\">Antigravity did not draw it: \(.antigravity_failed.kind | esc)"
+                   + (if .antigravity_failed.reset_after != null then ", back after \(.antigravity_failed.reset_after | esc) (its estimate)" else "" end)
+                   + "</p>"
+                 else "" end)
+              + "<details><summary>prompt sent</summary><p>\(.prompt_sent | esc)</p></details>"
+              + "<p class=\"meta\">\(.image.width)×\(.image.height) · \((.image.size_bytes / 1024) | floor) KiB · \(((.draw_ms // 0) / 100 | round) / 10) s</p></figcaption></figure>";
+          "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+          + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+          + "<title>\(.c.prompt | esc)</title><style>"
+          + "body{margin:0;padding:32px;background:#0b1020;color:#e6e9f2;font:15px/1.5 -apple-system,system-ui,sans-serif}"
+          + "h1{margin:0 0 4px;font-size:22px}.sub{color:#9aa3b8;margin:0 0 24px}"
+          + ".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:20px}"
+          + ".card{margin:0;background:#141b33;border-radius:14px;overflow:hidden;border:1px solid #222b4d}"
+          + ".card img{display:block;width:100%;height:auto}figcaption{padding:12px 16px}"
+          + ".seat{font-size:12px;border-radius:999px;padding:1px 8px;margin-left:6px;background:#2a3355}"
+          + ".seat.antigravity{background:#1f4d3a}.seat.codex{background:#4d3a1f}"
+          + ".dir{color:#b9c2da;margin:6px 0}.why{color:#ffb38a;font-size:13px;margin:4px 0}"
+          + ".meta{color:#7f8bb0;font-size:13px;margin:4px 0}details{color:#9aa3b8;font-size:13px}"
+          + "</style></head><body>"
+          + "<h1>\(.c.prompt | esc)</h1>"
+          + "<p class=\"sub\">\(.r | length) of \(.asked) images · \(.aspect) · drawn in \((.wall / 100 | round) / 10) s · \(.stamp | esc) · agents over ACP, orchestrated by Nika</p>"
+          + "<section class=\"grid\">" + ([.r[] | card] | join("")) + "</section></body></html>"
+
+  save_gallery:
+    after: { some_delivered: success }
+    with:
+      html: ${{ tasks.gallery.output }}
+      p: ${{ tasks.plan.output }}
+    invoke:
+      tool: "nika:write"
+      args: { path: "${{ with.p.gallery }}", content: "${{ with.html }}", create_dirs: true, overwrite: false }
+
+  save_manifest:
+    after: { some_delivered: terminal }
+    with:
+      p: ${{ tasks.plan.output }}
+      c: ${{ tasks.clean.output }}
+      r: ${{ tasks.ranked.output }}
+      raw: ${{ tasks.draw.output }}
+      stamp: ${{ tasks.stamp.output }}
+      wall: ${{ tasks.draw.duration_ms }}
+    invoke:
+      tool: "nika:write"
+      args:
+        path: "${{ with.p.manifest }}"
+        content:
+          request: "${{ with.c.prompt }}"
+          style: "${{ with.c.style }}"
+          aspect: "${{ inputs.aspect }}"
+          fallback: "${{ inputs.fallback }}"
+          started: "${{ with.stamp }}"
+          asked: "${{ inputs.count }}"
+          delivered: "${{ size(with.r) }}"
+          draw_wall_ms: "${{ with.wall }}"
+          images: "${{ with.r }}"
+          # Every variant as it came back, null for one no seat drew.
+          variants: "${{ with.raw }}"
+          route: "antigravity over acp (gemini/gemini-4-hydrogen, profile art), then codex over acp (openai/gpt-6-luna)"
+        create_dirs: true
+        overwrite: false
+
+outputs:
+  gallery: ${{ tasks.plan.output.gallery }}
+  delivered: ${{ size(tasks.ranked.output) }}
+  draw_wall_ms: ${{ tasks.draw.duration_ms }}
+  images: ${{ tasks.ranked.output }}

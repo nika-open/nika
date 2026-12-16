@@ -1,0 +1,19 @@
+# Metadata of this recipe: what it is for, its shape and its evidence. The plugin's test
+# (scripts/tests/recipes.test.sh) checks waves, builtins and children against the binary.
+recipe: image-series
+family: seat-images
+intent: Draw N variants of one prompt on agent seats over ACP, in one parallel wave, with a classified fallback seat.
+signals: [images, draw, generate pictures, variants of an image, Antigravity, Codex, ACP, seat, dessine, génère des images]
+skeleton: clean + stamp → admit + plan → start → draw ×N (child per variant: Antigravity, else Codex) → ranked → some_delivered + gallery → save_gallery + save_manifest
+tasks: 11
+waves: 7
+slow_waves: 1
+builtins: [nika:assert, nika:date, nika:jq, nika:write]
+children: [lib/draw-variant.nika, lib/draw-antigravity.nika, lib/draw-codex.nika]
+knobs: [inputs.count, inputs.aspect, inputs.fallback, const.directions, the seats' models, the art profile]
+pack_examples: [og-images, image-compose-sheet, comfyui-image-chain]
+template: media-asset-pack
+checked: nika 0.128.0, nika check --json --native-strict, clean
+rehearsal: none: a seat draws nothing under the mock; `nika run workflow.nika --dry-run --var prompt=...` shows 7 waves
+measured: live on nika 0.128.0, 2026-12-16: Antigravity 15.3 s for one image, 19.4 s for two at once; a serial rewrite → draw → judge pipeline took 90 s for four; with Antigravity's quota spent, both variants fell back to Codex, four images in 63 s
+provenance: written for the plugin on 2026-12-16, ported from a measured private project

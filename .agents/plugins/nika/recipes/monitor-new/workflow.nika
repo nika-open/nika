@@ -1,0 +1,148 @@
+# Recipe · a monitor that reports only what is new since its last run, with no question asked:
+# its memory lives in its own state folder, `.nika/state/monitor-new/`.
+#
+#   feed ──┐                      ┌─ summary (only when something is new) ── report
+#   seen ──┼─ fresh ── admit_feed ┤
+#   stamp ─┘                      └─ save_state (only when the feed answered)
+#
+# Wave 1 reads the feed, the last run's memory and the clock at once. On the first run the
+# memory file does not exist yet: the read fails `NIKA-BUILTIN-READ-001` and recovers to `[]`,
+# so everything in the feed is new once. A quiet run (nothing new) calls no model and writes no
+# report. The memory is rewritten only when the feed answered, so a dead feed never erases it.
+#
+# Why no confirmation gate: a fetch, a private read and a way out make the lethal trifecta, and
+# check then demands a gate at every run. A *closed* workflow's read of its own state folder is
+# not a private read: closed means no `inputs:` (the feed is a `const:`), every `fs.read` in
+# `.nika/state/<name>/`, only the builtins spec 10 lists (fetch, read, write, jq, json_diff,
+# json_merge_patch, date, uuid, assert, wait, notify, log, emit) or `infer:` through an API, no
+# child, agent, exec or MCP tool, no group fold, and no error read beyond `.error.code`. Break
+# one and check refuses the file `NIKA-AUTH-013`; a write outside the state folder must say
+# `overwrite: true`. The engine serves a state read only bytes a closed run wrote there.
+#
+# Adapt: `feed` and `permits.net.http` (its exact host); the `nika:` name and the state paths
+# together (`<name>` is the folder); `keep`; the summary prompt; `model:`. Schedule it with a
+# beat in nika.yaml (`nika arm` reads it, `nika serve` fires it).
+# Rehearse: nika run workflow.nika --model mock/echo --max-cost-usd 0.10 (the fetch is real).
+nika: monitor-new
+
+model: ollama/qwen3.5:4b # zero key; put the person's own route here (`nika catalog` lists them)
+
+run:
+  clock: system
+
+const:
+  feed: "https://github.com/tokio-rs/tokio/releases.atom"
+  state: ".nika/state/monitor-new/seen.json"
+  keep: 500
+  # The report folder: a const, because a closed workflow takes no input.
+  out: "./out/monitor-new"
+
+permits:
+  tools: ["nika:assert", "nika:date", "nika:fetch", "nika:jq", "nika:read", "nika:write"]
+  net:
+    http: ["github.com"]
+  fs:
+    read: [".nika/state/monitor-new/seen.json"]
+    write: [".nika/state/monitor-new/seen.json", "./out/**"]
+
+tasks:
+  feed:
+    timeout: "30s"
+    retry: { max_attempts: 3, backoff_strategy: exponential, jitter: true }
+    invoke:
+      tool: "nika:fetch"
+      args: { url: "${{ const.feed }}", mode: feed }
+    extract:
+      entries: "[.items[] | {title, link}]"
+      degraded: ".degraded // false"
+    on_error:
+      on_codes: [NIKA-BUILTIN-FETCH-001]
+      recover: { items: [], degraded: true }
+
+  # First run: no memory yet, so the read fails NIKA-BUILTIN-READ-001 and becomes [].
+  seen:
+    invoke:
+      tool: "nika:read"
+      args: { path: "${{ const.state }}" }
+    on_error:
+      on_codes: [NIKA-BUILTIN-READ-001]
+      recover: "[]"
+
+  stamp:
+    invoke:
+      tool: "nika:date"
+      args: { op: now }
+
+  fresh:
+    with:
+      entries: ${{ tasks.feed.entries }}
+      degraded: ${{ tasks.feed.degraded }}
+      seen: ${{ tasks.seen.output }}
+      stamp: ${{ tasks.stamp.output }}
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: { entries: "${{ with.entries }}", degraded: "${{ with.degraded }}", seen: "${{ with.seen }}", keep: "${{ const.keep }}", stamp: "${{ with.stamp }}", out: "${{ const.out }}" }
+        expression: >-
+          .keep as $keep
+          | (.seen | if type == "string" then fromjson else . end) as $seen
+          | [.entries[] | select(.link as $l | $seen | index($l) | not)] as $new
+          | {new: $new, count: ($new | length), degraded: .degraded, at: .stamp,
+             report: "\(.out)/new-\(.stamp | gsub("[^0-9]"; "") | .[0:14]).json",
+             memory: (($seen + [.entries[].link]) | unique | .[-$keep:])}
+
+  # A feed that answered but holds nothing readable is a fault, not a quiet day.
+  admit_feed:
+    with:
+      f: ${{ tasks.fresh.output }}
+    invoke:
+      tool: "nika:assert"
+      args:
+        condition: ${{ with.f.degraded == true || size(with.f.memory) > 0 }}
+        message: "the feed answered with no entry: check the url and its format"
+
+  summary:
+    after: { admit_feed: success }
+    with:
+      f: ${{ tasks.fresh.output }}
+    when: ${{ with.f.count > 0 }}
+    timeout: "120s"
+    retry: { max_attempts: 2, backoff_ms: 2000, on_codes: [NIKA-INFER-001, NIKA-INFER-002] }
+    returns:
+      object:
+        headline: { string: { min_len: 1, max_len: 160 } }
+        bullets: { array: { string: { max_len: 240 } } }
+    infer:
+      temperature: 0
+      max_tokens: 2048
+      system: |
+        You summarise what is new in a feed for someone who follows it. One headline, then one
+        bullet per entry: what it is and why it may matter, from its title only. Invent nothing.
+      prompt: "New entries: ${{ with.f.new }}"
+
+  report:
+    with:
+      f: ${{ tasks.fresh.output }}
+      s: ${{ tasks.summary.output }}
+    when: ${{ with.s != null }}
+    invoke:
+      tool: "nika:write"
+      args:
+        path: "${{ with.f.report }}"
+        content: { at: "${{ with.f.at }}", feed: "${{ const.feed }}", summary: "${{ with.s }}", entries: "${{ with.f.new }}" }
+        create_dirs: true
+        overwrite: true
+
+  save_state:
+    after: { admit_feed: success }
+    with:
+      f: ${{ tasks.fresh.output }}
+    when: ${{ with.f.degraded == false }}
+    invoke:
+      tool: "nika:write"
+      args: { path: "${{ const.state }}", content: "${{ with.f.memory }}", create_dirs: true, overwrite: true }
+
+outputs:
+  new: ${{ tasks.fresh.output.count }}
+  degraded: ${{ tasks.fresh.output.degraded }}
+  summary: ${{ tasks.summary.output }}

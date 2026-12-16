@@ -215,3 +215,48 @@ fn two_tasks_on_one_model_ride_their_own_seats() {
     );
     assert_eq!(plan.own_tasks().collect::<Vec<_>>(), ["paint"]);
 }
+
+/// A model is judged on the route of each task that reads it: on the seat whose own namespace
+/// names it, it runs; on the other task's direct route the same model is refused, and that task
+/// alone is named. Judged by the model, one answer would cover both.
+#[test]
+fn a_model_is_refused_only_on_the_route_of_the_task_that_cannot_run_it() {
+    const NAMED: &str = "opencode/big-pickle";
+    let lanes = BTreeMap::from([(
+        NAMED.to_owned(),
+        lane(NAMED, "opencode", AccessClass::Harness),
+    )]);
+    let plan = ExecutionAccessPlan {
+        pin: None,
+        run: Routes::of(RoutePlan::new(
+            lanes,
+            None,
+            Some("opencode".to_owned()),
+            None,
+        )),
+        own: vec![(
+            "paint".to_owned(),
+            Routes::of(RoutePlan::new(BTreeMap::new(), None, None, None)),
+        )],
+    };
+    let probe = crate::probe::harness_access_probe(
+        "opencode",
+        vec!["opencode".to_owned()],
+        true,
+        true,
+        true,
+    );
+    let tasks = ["write".to_owned(), "paint".to_owned()];
+    let refused = crate::resolve_refusals_per_task(NAMED, &tasks, &[probe], Some(&plan));
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert_eq!(
+        refused[0].1,
+        ["paint"],
+        "only the task whose route cannot run it"
+    );
+    assert!(
+        refused[0].0.why.contains("lists this one nowhere"),
+        "{}",
+        refused[0].0.why
+    );
+}

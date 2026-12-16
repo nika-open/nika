@@ -258,4 +258,23 @@ mod tests {
             checked("nika: t\ntasks:\n  shout:\n    exec: { command: [\"true\"] }\n");
         assert!(offer_targets(&wf, &report).is_empty());
     }
+
+    /// The sessions asked are the run's route's: a task that selects its own route opens its
+    /// sessions there, so it is no target here though it reads the same model.
+    #[test]
+    fn a_task_on_its_own_route_is_no_target_of_the_runs_offer() {
+        let (wf, report) = checked(
+            "nika: t\nmodel: openai/gpt-6-luna\nrun:\n  access: { via: codex, protocol: acp }\n\
+             tasks:\n  brief:\n    infer: { prompt: hi }\n  render:\n    agent: { prompt: go, \
+             tools: [], access: { via: claude-code, protocol: acp } }\n",
+        );
+        let targets = offer_targets(&wf, &report);
+        let rows: Vec<(&str, Vec<&str>)> = (targets.iter())
+            .map(|target| {
+                let tasks = target.tasks.iter().map(String::as_str).collect();
+                (target.profile.as_str(), tasks)
+            })
+            .collect();
+        assert_eq!(rows, [("completion", vec!["brief"])]);
+    }
 }

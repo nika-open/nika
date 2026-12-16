@@ -80,7 +80,8 @@ pub(crate) fn gates_with_transport(
             if let Some(err) = plan_refusal(plan) {
                 return Err(err);
             }
-            if let Some(detail) = seated_file_credential(wf, report, plan) {
+            let effective = (model_override, overrides);
+            if let Some(detail) = seated_file_credential(wf, report, effective, plan) {
                 return Err(RuntimeError::CredentialStoreReached { detail });
             }
             // Judge the same effective envelope that produced the plan.
@@ -200,11 +201,20 @@ pub fn task_seats(
 /// ride two seats, and a task an input routes is listed once per seat it can pick. A task
 /// with a `tools:` whitelist is native-only — a harness refuses it (its `schema:` is
 /// validated by Nika on the seat's final message).
+///
+/// A task's model is the one the run dispatches ([`resolved_task_models`]: its own `model:`,
+/// the operator's `--model`, the envelope's, with the bindings and declared defaults applied),
+/// never the file's literal: under `--model`, or with a `model:` an input defaults, the seat the
+/// run gives the task is the one its effective model rides. A model only the run decides may
+/// ride any seat its routes spawn, so each of them is listed.
 pub fn harness_agents(
     wf: &RawWorkflow,
-    report: &CheckReport,
+    (model_override, overrides): (Option<&str>, &BTreeMap<String, Value>),
     plan: &ExecutionAccessPlan,
 ) -> Vec<(String, String)> {
+    let models: BTreeMap<String, String> = resolved_task_models(wf, model_override, overrides)
+        .into_iter()
+        .collect();
     (wf.tasks.iter())
         .filter(|task| {
             matches!(&task.value.action,
@@ -212,13 +222,22 @@ pub fn harness_agents(
         })
         .flat_map(|task| {
             let id = &task.value.id.value;
-            let model = (report.requirements.models.iter())
-                .find(|req| req.tasks.contains(id))
-                .map_or("", |req| req.model.as_str());
-            (task_seats(wf, &task.value, model, plan)
-                .into_iter()
-                .flatten())
-            .map(|seat| (id.clone(), seat.seat))
+            let model = models.get(id).map_or("", String::as_str);
+            let mut seats: Vec<String> = (task_seats(wf, &task.value, model, plan).into_iter())
+                .flatten()
+                .map(|seat| seat.seat)
+                .collect();
+            if !models.contains_key(id) {
+                for seat in plan
+                    .task_routes(id)
+                    .filter_map(nika_providers::RoutePlan::seat)
+                {
+                    if !seats.iter().any(|known| known == seat) {
+                        seats.push(seat.to_owned());
+                    }
+                }
+            }
+            seats.into_iter().map(|seat| (id.clone(), seat))
         })
         .collect()
 }
@@ -226,11 +245,13 @@ pub fn harness_agents(
 /// ADR-157 · a harness seat reads files on its own, and Nika confines nothing there: a run that
 /// binds a connection whose credential is a FILE and seats an `agent:` on a harness is refused
 /// (`NIKA-AUTH-012`). An env credential is not affected: every seat spawn clears its environment.
-/// `None` when the run seats no agent or binds no file credential.
+/// `None` when the run seats no agent or binds no file credential. `effective` is the run's
+/// `--model` and bindings: the seat is the one each agent's effective model rides.
 #[must_use]
 pub fn seated_file_credential(
     wf: &RawWorkflow,
     report: &CheckReport,
+    effective: (Option<&str>, &BTreeMap<String, Value>),
     plan: &ExecutionAccessPlan,
 ) -> Option<String> {
     let binding = (report.connections.connection_bindings.iter()).find(|binding| {
@@ -239,7 +260,7 @@ pub fn seated_file_credential(
             nika_vocab::project::ConnectionCredential::File { .. }
         )
     })?;
-    let (task, seat) = harness_agents(wf, report, plan).into_iter().next()?;
+    let (task, seat) = harness_agents(wf, effective, plan).into_iter().next()?;
     Some(format!(
         "the agent task `{task}` runs on the harness seat `{seat}`, which reads files on its \
          own, and the connection `{}` reads its credential from a file ({}) · give the \

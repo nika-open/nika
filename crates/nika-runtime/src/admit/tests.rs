@@ -1457,9 +1457,8 @@ fn a_task_on_a_key_unseats_the_run_beside_a_seated_task_on_the_same_model() {
 fn only_the_task_a_seat_serves_is_a_harness_agent() {
     let wf = one_model_two_routes(&format!("model: \"{CANARY}\"\n"), "");
     let plan = routed(&wf, &[seat_probe("codex"), key_probe("gemini")]);
-    let report = nika_check::check(&wf);
     assert_eq!(
-        harness_agents(&wf, &report, &plan),
+        harness_agents(&wf, (None, &BTreeMap::new()), &plan),
         [("write".to_owned(), "codex".to_owned())]
     );
 }
@@ -1502,5 +1501,87 @@ fn a_plan_resolved_for_other_inputs_is_refused() {
         message
             .contains("task `write` is routed to `codex` and this run's inputs pick `antigravity`"),
         "{message}"
+    );
+}
+
+/// The project whose `api` connection reads its credential from a file, its map, and `wf`'s
+/// composed report over it.
+fn file_credential_report(wf: &RawWorkflow) -> (CheckReport, nika_check::ConnectionMap) {
+    let map = nika_check::ConnectionMap::from_project(
+        "./nika.yaml",
+        &nika_vocab::project::parse(
+            "nika: p\nconnections:\n  api:\n    base_url: \"https://api.example.com\"\n    \
+             credential: { source: file, path: \"keys/api\" }\n    http: { header: \
+             \"X-Api-Token\" }\n",
+        )
+        .expect("project"),
+    );
+    let report =
+        nika_check::check_composed_connected(wf, "w.nika", &mut |_| Err("absent".to_owned()), &map);
+    (report, map)
+}
+
+/// ADR-157 under `--model`: the seat a task rides is the one its EFFECTIVE model rides. The file
+/// names `openai/gpt-4.1`, the operator's `--model` names the seated canary, and the plan the run
+/// door resolves under that flag seats it: the agent runs on the seat, so a file credential
+/// beside it is refused (`NIKA-AUTH-012`).
+#[test]
+fn the_seat_of_the_effective_model_meets_the_file_credential_rule() {
+    let wf = parse(
+        "nika: w\nmodel: openai/gpt-4.1\npermits:\n  net: { http: [\"api.example.com\"] }\n  tools: \
+         [\"nika:fetch\"]\ntasks:\n  issues:\n    invoke:\n      tool: \"nika:fetch\"\n      args: \
+         { connection: api, path: \"/issues\", mode: raw }\n  think:\n    agent:\n      prompt: \
+         \"plan the week\"\n",
+    );
+    let (report, map) = file_credential_report(&wf);
+    let plan = plan_of(&[SEATED]); // the run door's plan under --model CANARY, gemini-cli signed in
+    assert_eq!(plan.task("think").seat_for(CANARY), Some("gemini-cli"));
+    assert!(seated_on_harness(
+        &wf,
+        (Some(CANARY), &BTreeMap::new()),
+        &plan
+    ));
+    let got = gates_with_transport(
+        &wf,
+        (&report, &map),
+        &BTreeMap::new(),
+        (None, &BTreeSet::new()),
+        Some(CANARY),
+        (None, &[], Some(&plan)),
+        false,
+    );
+    assert!(
+        matches!(got, Err(RuntimeError::CredentialStoreReached { .. })),
+        "{got:?}"
+    );
+}
+
+/// With no flag: an `agent:` whose `model:` is an input defaulting to the model an `infer:` task
+/// rides on the seat. The agent's effective model is the seat's, so the file credential is
+/// refused.
+#[test]
+fn an_agent_model_an_input_defaults_meets_the_file_credential_rule() {
+    let wf = parse(&format!(
+        "nika: w\ninputs:\n  m: {{ type: string, default: \"{CANARY}\" }}\npermits:\n  net: {{ http: \
+         [\"api.example.com\"] }}\n  tools: [\"nika:fetch\"]\ntasks:\n  issues:\n    invoke:\n      \
+         tool: \"nika:fetch\"\n      args: {{ connection: api, path: \"/issues\", mode: raw }}\n  \
+         ask:\n    infer: {{ prompt: \"hi\", model: \"{CANARY}\" }}\n  think:\n    agent:\n      \
+         prompt: \"plan the week\"\n      model: \"${{{{ inputs.m }}}}\"\n"
+    ));
+    let (report, map) = file_credential_report(&wf);
+    let plan = plan_of(&[SEATED]);
+    assert!(seated_on_harness(&wf, (None, &BTreeMap::new()), &plan));
+    let got = gates_with_transport(
+        &wf,
+        (&report, &map),
+        &BTreeMap::new(),
+        (None, &BTreeSet::new()),
+        None,
+        (None, &[], Some(&plan)),
+        false,
+    );
+    assert!(
+        matches!(got, Err(RuntimeError::CredentialStoreReached { .. })),
+        "{got:?}"
     );
 }

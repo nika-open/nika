@@ -510,9 +510,12 @@ pub fn judge(
     let grade = nika_check::risk_grade(report);
     // A harness seat's permission bridge judges its asks against permits.exec and
     // permits.fs: on a run that seats one, those grants are never drift (NIK-266).
-    let seated = nika_runtime::harness_agents(wf, report, &plan);
+    // The check door's effective run: no `--model`, the declared defaults.
+    let no_bindings = std::collections::BTreeMap::new();
+    let effective = (None, &no_bindings);
+    let seated = nika_runtime::harness_agents(wf, effective, &plan);
     // A seat reads files on its own: a file credential beside it is refused (ADR-157 · A4).
-    if let Some(detail) = nika_runtime::seated_file_credential(wf, report, &plan) {
+    if let Some(detail) = nika_runtime::seated_file_credential(wf, report, effective, &plan) {
         layers.blockers.push(format!("NIKA-AUTH-012 · {detail}"));
     }
     let bridged = nika_dap::drift::declares_harness_access(wf) || !seated.is_empty();

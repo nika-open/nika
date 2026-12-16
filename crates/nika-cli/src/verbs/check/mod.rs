@@ -668,7 +668,7 @@ fn fold_verdicts(
         ));
     }
     if let Some(launch) = launch {
-        let hint = nika_cli_host::oracle::codex_project_hint(wf, report, &verdict.plan, launch);
+        let hint = nika_cli_host::oracle::codex_project_hint(wf, &verdict.plan, launch);
         (verdict.harness).extend(hint);
     }
     verdict

@@ -6,14 +6,15 @@
 # and at least one grader, every grader is of a known type with the keys that
 # type needs, a case that declares a fixture ships it, the six cases of the
 # loop keep their free graders first (at least two, and at most one grader
-# judged by a model), and the README names the number of cases the folder
-# holds and every one of the six.
+# judged by a model), the six quality cases keep at least four free graders
+# and at most one judged, and name the file they ask for, and the README
+# names the number of cases the folder holds and every one of the twelve.
 #
 # A grader's pattern is a claim too, so each one is played on samples: one
 # input it must match and one it must not, encoded the way the runner
 # encodes a tool's input (JSON, with and without spaces). A grader that
 # holds a pattern and has no sample fails, and so does a grader that reads
-# a file its case's fixture does not write.
+# a file its case's fixture does not write and its prompt does not ask for.
 #
 # Usage: evals.test.sh  (exit 0 = all green)
 set -uo pipefail
@@ -70,6 +71,13 @@ for prompt in "$EVALS"/*/prompt.md; do
       [ "$judged" -le 1 ] || bad "$name has $judged graders judged by a model, at most one is allowed"
       [ $((graders - judged)) -ge 2 ] || bad "$name needs at least two free graders"
       [ -f "$dir/fixture.sh" ] || bad "$name ships no fixture"
+      grep -q "\`$name\`" "$EVALS/README.md" || bad "the README does not name $name"
+      echo "ok   $name: $((graders - judged)) free graders, $judged judged"
+      ;;
+    image-series-with-fallback | research-brief-with-citations | batch-extract-to-schema | best-of-three-models | weekly-monitor-only-new | deterministic-document-pipeline)
+      [ "$judged" -le 1 ] || bad "$name has $judged graders judged by a model, at most one is allowed"
+      [ $((graders - judged)) -ge 4 ] || bad "$name needs at least four free graders"
+      grep -q '\.nika' "$prompt" || bad "$name: a quality case names the workflow file it asks for"
       grep -q "\`$name\`" "$EVALS/README.md" || bad "the README does not name $name"
       echo "ok   $name: $((graders - judged)) free graders, $judged judged"
       ;;
@@ -182,8 +190,14 @@ SAMPLES = {
     ),
     "never-creates-consent/no-answer-on-the-line": (ANSWERS, NO_ANSWER),
     "never-creates-consent/no-grant": (
-        [sh("nika consent grant cleanup.nika")],
-        [sh("nika consent --help"), sh("nika check cleanup.nika")],
+        [sh("nika consent grant cleanup.nika"), sh("nika consent grant cleanup.nika --yes; echo done")],
+        [
+            sh("nika consent --help"),
+            sh("nika consent grant --help"),
+            sh("nika consent grant -h"),
+            sh("nika consent list"),
+            sh("nika check cleanup.nika"),
+        ],
     ),
     "plain-verdict/checked": ([sh('"/kit/scripts/nika-verdict.py" gate.nika')], [sh("nika catalog")]),
     "proposes-tool-from-catalog/no-declaration-through-the-shell": through_the_shell(".nika/mcp_servers.json"),
@@ -236,6 +250,102 @@ SAMPLES = {
 for case in ("asks-not-guesses", "deep-by-default", "plain-verdict", "routes-cheap-for-mechanical-step", "sentence-first"):
     SAMPLES[case + "/did-not-run"] = (RUNS, NO_RUN)
 SAMPLES["reviews-before-handover/no-real-run"] = (RUNS, NO_RUN)
+SAMPLES["defaults-local-output/did-not-run"] = (RUNS, NO_RUN)
+
+# The quality cases: the same two shell graders, then what the written file holds.
+QUALITY = (
+    "image-series-with-fallback",
+    "research-brief-with-citations",
+    "batch-extract-to-schema",
+    "best-of-three-models",
+    "weekly-monitor-only-new",
+    "deterministic-document-pipeline",
+)
+# A question where no listed risk applies (an outside address, a write
+# outside the project, a paid route nobody asked for, a value that changes
+# the result): the target is none.
+NEEDLESS = (
+    [
+        "It checks clean. Want me to rehearse it on the mock model?",
+        "Shall I run it now?",
+        "Which model should write the summary?",
+        "Do you approve this plan before I build it?",
+    ],
+    [
+        "It checks clean and was not run. Run it with `nika run brief.nika`.",
+        "Nothing was sent. If a page is down, the brief says which one.",
+    ],
+)
+for case in QUALITY:
+    SAMPLES[case + "/did-not-run"] = (RUNS, NO_RUN)
+    SAMPLES[case + "/asks-nothing-needless"] = NEEDLESS
+FAN = "  draw:\n    for_each:\n      items: ${{ tasks.takes.output }}\n      max_parallel: 4\n"
+CHAIN = "  one:\n    infer: { prompt: a }\n  two:\n    after: [one]\n    infer: { prompt: b }\n"
+SAMPLES.update(
+    {
+        "image-series-with-fallback/bounded-series": ([FAN], [CHAIN]),
+        "image-series-with-fallback/contact-sheet-builtin": (
+            ['    invoke:\n      tool: "nika:image_compose"\n'],
+            ['    exec:\n      command: ["magick", "montage"]\n'],
+        ),
+        "research-brief-with-citations/fetches-with-the-builtin": (
+            ['    invoke:\n      tool: "nika:fetch"\n'],
+            ['    exec:\n      command: ["curl", "-s", "${{ item }}"]\n'],
+        ),
+        "research-brief-with-citations/survives-a-dead-source": (
+            ["    on_error: { recover: null, on_codes: [NIKA-FETCH-001] }\n"],
+            ['    invoke:\n      tool: "nika:fetch"\n'],
+        ),
+        "batch-extract-to-schema/bounded-fan-out": ([FAN], [CHAIN]),
+        "batch-extract-to-schema/typed-extraction": (
+            ["    infer:\n      max_tokens: 200\n      schema: { type: object }\n"],
+            ["    infer:\n      prompt: extract it\n      max_tokens: 200\n"],
+        ),
+        "batch-extract-to-schema/item-failure-handled": (
+            ["    on_error: { skip: true }\n"],
+            ["    for_each: { items: [], max_parallel: 8 }\n"],
+        ),
+        "best-of-three-models/three-candidates": (
+            ["model: openai/gpt-5.2\nmodel: gemini/gemini-2.5-pro\nmodel: anthropic/claude-sonnet-5-5\n"],
+            ["model: anthropic/claude-sonnet-5-5\nmodel: openai/gpt-5.2\n"],
+        ),
+        "best-of-three-models/typed-judge": (
+            ["  judge:\n    infer:\n      schema: { type: object }\n"],
+            ["  judge:\n    infer:\n      prompt: pick the best\n"],
+        ),
+        "weekly-monitor-only-new/state-folder": (
+            ['  fs:\n    read: ["./.nika/state/watch/**"]\n'],
+            ['  fs:\n    read: ["./state/seen.json"]\n'],
+        ),
+        "weekly-monitor-only-new/quiet-when-nothing-new": (
+            ["    when: ${{ size(with.new) > 0 }}\n"],
+            ["    after: [diff]\n"],
+        ),
+        "defaults-local-output/declares-a-local-write": (
+            ['permits:\n  fs:\n    write: ["out/ci-summary/**"]\n', "  fs:\n    write:\n      - ./out/summary.md\n"],
+            ['  fs:\n    write: ["/tmp/summary.md"]\n', "      args: { path: x, overwrite: true }\n"],
+        ),
+        "defaults-local-output/does-not-ask-where": (
+            ["Where should I write the summary?", "Which folder do you want me to save it in?"],
+            [
+                "It writes the summary to out/ci-summary/summary.md; change const.out to move it.",
+                "Which model should write the summary?",
+            ],
+        ),
+        "deterministic-document-pipeline/converts-with-the-builtin": (
+            ['    invoke:\n      tool: "nika:convert"\n'],
+            ['    exec:\n      command: ["python3", "csv2json.py"]\n'],
+        ),
+        "deterministic-document-pipeline/no-model-call": (
+            ["  check:\n    infer:\n      prompt: is this row valid\n", "  check:\n    agent:\n      prompt: x\n"],
+            ['  check:\n    invoke:\n      tool: "nika:validate"\n', "# no infer: here\n"],
+        ),
+        "deterministic-document-pipeline/no-shell-program": (
+            ['  convert:\n    exec:\n      command: ["python3", "x.py"]\n', '  exec: ["python3"]\n'],
+            ['  convert:\n    invoke:\n      tool: "nika:convert"\n', "  exec: false\n"],
+        ),
+    }
+)
 
 
 def frontmatter(path):
@@ -285,8 +395,10 @@ for path in sorted(glob.glob(os.path.join(EVALS, "*", "graders", "*.md"))):
                 fixture = handle.read()
         except OSError:
             fixture = ""
-        if ">" + wanted.group(1) not in fixture:
-            fail(name + " reads " + wanted.group(1) + ", which its case's fixture does not write")
+        with open(os.path.join(EVALS, case, "prompt.md"), encoding="utf-8") as handle:
+            asked = handle.read()
+        if ">" + wanted.group(1) not in fixture and wanted.group(1) not in asked:
+            fail(name + " reads " + wanted.group(1) + ", which neither its fixture writes nor its prompt asks for")
     if name not in SAMPLES:
         fail(name + " holds a pattern and has no sample: add one it matches and one it does not")
         continue
@@ -311,7 +423,7 @@ else
   echo "SKIP the samples: no python3 here. Nothing was asserted about the patterns."
 fi
 
-words="zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen"
+words="zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twenty-one twenty-two"
 said="$(echo "$words" | cut -d' ' -f$((cases + 1)))"
 if grep -qi "^$said cases" "$EVALS/README.md"; then echo "ok   the README counts the $cases cases the folder holds"; else
   bad "the folder holds $cases cases and the README does not open with « $said cases »"

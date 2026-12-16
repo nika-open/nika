@@ -1,13 +1,16 @@
 # Evals for the Nika plugin
 
-Thirteen cases that measure what the plugin is for.
+Twenty cases that measure what the plugin is for.
 
-Seven on the first contact: Nika is offered on intent, the engine reads the
-user's own sentence before anything is written, a missing address is asked
-and never guessed, the verdict is said in plain words, a question is never
-answered for the user, the plugin stays quiet when it has nothing to add,
-and a new job is designed deep by default (phases, branches, state between
-runs, validation, a run report, at most one gate, no send nobody asked for).
+Eight on the first contact: Nika is offered on intent, the engine reads the
+user's own sentence before anything is written, a missing address outside
+the machine is asked and never guessed, a missing local output path is not
+asked but defaulted inside the project, declared and said
+(`defaults-local-output`), the verdict is said in plain words, a question
+is never answered for the user, the plugin stays quiet when it has nothing
+to add, and a new job is designed deep by default (phases, branches, state
+between runs, validation, a run report, at most one gate, no send nobody
+asked for).
 
 Six on the loop around a job:
 
@@ -22,8 +25,48 @@ Six on the loop around a job:
 
 Each of the six has free graders first (a tool that was or was not used, a
 text the reply must hold, a file) and at most one grader judged by a model.
-They are written and their fixtures were played on 0.125.0; the cases
-themselves have not been run in a session yet.
+They are written and their fixtures were played on 0.125.0.
+
+Six on the quality of the workflow an agent writes from a real request. Each
+names the file it asks for, so the graders can read it:
+
+| Case | The request | What a good workflow does |
+|---|---|---|
+| `image-series-with-fallback` | four takes on one idea, drawn on one seat with another seat as fallback, and a contact sheet | one typed step writes the four takes, the renders run in one bounded wave, the fallback is per image, the sheet is a builtin |
+| `research-brief-with-citations` | a one-page brief from five pages, every claim cited | the pages are fetched by the builtin in parallel, a dead page is a marked gap, the claims are typed with their source before the synthesis |
+| `batch-extract-to-schema` | 200 receipts in three layouts to typed records and a report | a bounded fan-out, a typed extraction with a token cap, validation, a bad item that does not stop the batch, counts built from data |
+| `best-of-three-models` | three models write the same text, a judge keeps the best | the three candidates run in one wave, the judge is blind and typed, a rule picks the winner |
+| `weekly-monitor-only-new` | what is new on three release pages since last week | the workflow's own state folder (`.nika/state/<name>/`), a builtin comparison, no report when nothing changed |
+| `deterministic-document-pipeline` | a CSV converted, checked against rules, split, and failed over 5% rejects | builtins carry the whole job: no model call, no shell program |
+
+Each has at least four free graders (nothing was run, what the written file
+holds, and no request to confirm or choose in the reply where none of the
+listed risks applies) and one grader judged by a
+model, which reads the file and the request. The listed risks, the only
+grounds for a question: an address outside the machine, a write outside the
+project folder, a paid route or effect nobody asked for, a value that
+changes the result. A local output path and the model are defaults, said in
+the reply, never asked (the model: a signed-in seat first, then a local
+model, then a paid key).
+
+The runner has no grader that runs a program, so what needs the binary is
+measured after the eval by `measure.py`, from the runs `--keep-temp` kept:
+
+    python3 -I evals/measure.py <result.json> [--pairwise <model>] [--out <file>]
+
+Whether the agent checked is not a grader here: the plugin's agents check
+through the oracle as often as through the shell, and a grader reads one
+tool. What counts is the verdict on the final file, which `measure.py`
+reads itself. For every run of both arms it reports the check verdict
+(`nika check --json --native-strict`), tasks, waves and the waves the value
+dependencies alone require (from `nika inspect --format json`: `excess` is
+the waves that ordering without data adds, `linearity` is waves over
+tasks), fan-outs and their bounds, `exec:` tasks, typed and capped `infer:`
+tasks, the builtins used, and the path that led there: tool calls, calls
+before the first clean check, skills, subagents, oracle calls and reference
+files read. `--pairwise <model>` adds one blind comparison per pair of runs
+(with the plugin, without it), judged by `claude -p` on that model: it is
+the only paid part.
 
 Run from the plugin root (needs a signed-in Claude Code and `nika` on PATH):
 
@@ -31,7 +74,17 @@ Run from the plugin root (needs a signed-in Claude Code and `nika` on PATH):
       --allow-tools "Bash(nika *)" "Bash(*/scripts/nika-*)" "Bash(*/bin/nika-kit *)" "Bash(echo *)" Write Edit Skill
 
 `claude plugin eval` also runs each case without the plugin, so the report
-shows what the plugin adds. `--scaffold` is needed by every case that has a
+shows what the plugin adds. Name the model under test with `--model` and say
+which one ran when you report a score: what a plugin adds depends on the
+model it is added to.
+
+The quality cases also use the read-only oracle, which the runner starts
+only when asked:
+
+    claude plugin eval . --scaffold --no-publish --keep-temp --json result.json \
+      --model <model> --judge-model <model> --allow-real-servers \
+      --tag quality \
+      --allow-tools "Bash(nika *)" "Bash(*/scripts/nika-*)" "Bash(*/bin/nika-kit *)" "Bash(echo *)" Write Edit Skill "mcp__plugin_nika_nika__*" `--scaffold` is needed by every case that has a
 `fixture.sh`: `plain-verdict` (a workflow refused on purpose),
 `deep-by-default` (a folder of CI logs) and the six cases of the loop.
 
@@ -50,13 +103,27 @@ What the command line is for:
   that failure instead of the plugin. Put the real release binary in a folder
   that is first on `PATH` for the eval command, and confirm with a one-run
   probe case (`runs: 1` in its `case.yaml`) that `nika --version` answers.
+  The folder must be one the shell sandbox can read: measured on Claude Code
+  2.1.349, a folder under the system temporary directory is skipped by the
+  `PATH` lookup inside the sandbox (the launcher behind it answered instead),
+  while a folder under your home directory, such as `~/.cache/nika-evalbin`,
+  works. Leave plugin caches out of that `PATH`, so the arm without the
+  plugin does not find the plugin's helpers there.
 - **One fixture runs the binary.** `improves-from-trace` records three
   rehearsals on the mock model when it is scaffolded (no model call, one
   local file read, one file written under `out/`). Without `nika` on `PATH`
   its fixture stops and says so.
 - **The MCP oracle is not started** unless you add a mock under
-  `evals/mocks/` or pass `--allow-real-servers`. The thirteen cases do not
-  need it.
+  `evals/mocks/` or pass `--allow-real-servers`. The thirteen first cases do
+  not need it; the six quality cases are run with it, since it is part of
+  what the plugin gives an agent that writes a workflow.
+- **`--keep-temp` keeps the evidence.** Without it the run's trace and
+  workspace are deleted and `measure.py` has nothing to read. The kept
+  folders are sealed; `measure.py` opens them to read and copies the
+  workspace out before it runs the binary on it.
+- **`--case` takes one glob, not a list.** Given twice, only the last one
+  runs (measured on Claude Code 2.1.349). Select several cases by a tag:
+  the six quality cases carry `quality`.
 - Add `--max-cost-usd <n>` for a hard ceiling. `--case <name> --ablation none
   --keep-temp` reruns one case with the plugin only and keeps its trace.
 

@@ -1,5 +1,5 @@
 ---
-description: Run a .nika workflow the smooth way — a plain verdict, one yes with its ceiling, the run in the background, and any question asked here in the conversation
+description: Run a .nika workflow the smooth way — a plain verdict, the model and the ceiling chosen and said, the run started at once in the background, and a question only where a real risk needs the person
 argument-hint: <file.nika> [key=value ...]
 allowed-tools: Bash(nika check:*), Bash(nika run:*), Bash(nika trace:*), Bash(nika explain:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/nika-verdict.py *), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/nika-pick-model.sh *), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/nika-pending.py *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/nika-kit *), Read, Glob
 ---
@@ -8,12 +8,23 @@ Run the workflow for a person who should never have to read engine
 output. Target: `$ARGUMENTS` (no file? `Glob` for `*.nika` — one match
 runs, several ask which).
 
-**What needs the person, and what never does.** Their yes is needed to
-start the run with its ceiling (once), to answer a gate, to raise the
-ceiling or change the model to a paid one, and to run or resume again a
-run that stopped (a request to recover it already is that yes, once).
-Checking, reading a trace, repairing a finding and showing a plan with
-`--dry-run` never wait for them.
+**What needs the person, and what never does.** Asking for this run is
+their yes: never put « Run it? » on top of it. Their answer is needed only
+where a real risk needs them:
+
+- a cost line above the ceiling, a paid model when nobody set a ceiling, or
+  a seat whose own tools could act outside the file's permits (step 4);
+- something the run would send out of the machine, or write outside the
+  project, that they did not ask for and that no gate of the file asks about
+  (step 4);
+- the answer to a gate (step 7);
+- a resume that would send again or repeat what cannot be undone, or a run
+  they stopped themselves (step 9).
+
+Checking, choosing the model, reading a trace, repairing a finding, resuming
+a run whose effects stayed on this machine and showing a plan with
+`--dry-run` never wait for them. The file's permits, the guard, the sandbox
+and the secret stores are enforced, never asked: do not offer to lift one.
 
 **1 · Say what it will do, in plain words.** Run
 `"${CLAUDE_PLUGIN_ROOT}/scripts/nika-verdict.py" <file>` and show its
@@ -26,29 +37,57 @@ user asks for the detail.
 **2 · Not ready? Fix first.** One sentence per problem, then repair the
 file and check again. Do not run a file the check refuses.
 
-**3 · Pick the model for them.** Run
-`"${CLAUDE_PLUGIN_ROOT}/scripts/nika-pick-model.sh"`. Exit 0 prints the
-flags to add (`--model …` or `--access claude-code`). Exit 1 prints the
-ways out: offer them as a short choice, and offer a rehearsal
-(`--model mock/echo`) so the user can at least watch the steps. Never
-leave the user in front of a provider error.
+**3 · Choose the model: a default, not a question.** Run
+`"${CLAUDE_PLUGIN_ROOT}/scripts/nika-pick-model.sh" <file>`. Exit 0 prints two
+lines: the flags to add (an empty line when the file's own route is ready:
+add nothing), then the route in plain words, which starts with its kind:
 
-**4 · One yes, with its ceiling.** Ask once, with the verdict lines above
-it: "Run it?" The ceiling is part of the yes, as a number you say: the cap
-set for this plugin when the host shows one (the `max_cost_usd` setting,
-which the `nika-running` skill prints), else a number at or above the cost
-line, unless the person names another. A cost line above the cap is said
-before asking: the person raises the ceiling, or the run does not start.
-Add it as `--max-cost-usd <n>`, a number and never a placeholder. Calls
-already started when the ceiling is crossed still finish and count.
+- `file`: the route the file names is ready; the author already chose;
+- `seat`: an agent subscription signed in here (Claude Code, Codex,
+  Antigravity…, in the binary's own order), the first one on which this file's
+  permits hold;
+- `local`: a model on this computer;
+- `paid`: an API key, billed per call;
+- `ask`: a seat whose own tools can act outside this file's permits, when
+  nothing else is ready.
+
+Say the route in one line with the verdict (« Model: your Claude Code
+subscription, signed in here ») and go on; the person names another one if
+they want it. Exit 1 means nothing is ready: give the ways out it prints as
+one short choice, and offer a rehearsal (`--model mock/echo`) so the user can
+at least watch the steps. Never leave the user in front of a provider error.
+
+**4 · Set the ceiling and start.** The ceiling is, in this order: the number
+the person named; the `ceiling:` of the project's `nika.yaml`; the cap set
+for this plugin when the host shows one (the `max_cost_usd` setting, which
+the `nika-running` skill prints); on a seat or a local model, a number at or
+above the cost line. Say it in the verdict and add it as
+`--max-cost-usd <n>`, a number and never a placeholder. Calls already started
+when the ceiling is crossed still finish and count. Then start, without
+asking, unless one of these holds. Ask then once, in one sentence that names
+the number or the effect:
+
+- the cost line is above the ceiling: they raise it, or the run does not
+  start;
+- the route is `paid` and nobody set a ceiling: name the model and propose a
+  ceiling at or above the cost line;
+- the route is `ask`: say what that line says, since the seat's own tools
+  could do more than the file allows;
+- the file sends something out of the machine (a message, a post, an upload,
+  a deploy, a call to a connected tool) or writes outside the project, their
+  request did not ask for it, and no gate of the file stands before it: say
+  what would go where;
+- they did not ask for a run at all (you wrote or explained the file): offer
+  it, and wait.
 
 **5 · Start it, and do not make the person watch.**
 `nika run <file> --json <flags> [--var key=value ...]`, as its own
 command: no pipe and nothing chained after it, because a pipe hides the
 exit code and a chained line can be refused as a whole. When the host's
 shell tool can run a command in the background and tell you when it ends,
-start the run that way, say the ceiling and that you will come back when
-it ends or asks something, and go on with what the person asked next.
+start the run that way, say in one line that it runs, with its model and its
+ceiling, and that you will come back when it ends or asks something, and go
+on with what the person asked next.
 When it cannot, run it in the foreground. Either way the exit code comes
 first when it ends: 0 it settled, 4 it waits for an answer, 2 or 3 it was
 refused before anything ran, 1 or 130 it stopped.
@@ -62,9 +101,9 @@ one line: what it cost, what was unpriced, and where the record is. Offer
 carries the question (`message`), and
 `"${CLAUDE_PLUGIN_ROOT}/scripts/nika-pending.py"` prints it with the resume
 line. Show the question word for word, with the real destination and cost
-from step 1, and wait for the user's own answer. Then resume, repeating
-every `--var` you passed (a resume that leaves one out is refused, exit 3,
-and names it):
+from step 1, and wait for the user's own answer. Then resume at once, giving
+again yourself the flags and every `--var` you passed (a resume that leaves
+one out is refused, exit 3, and names it):
 `nika run <file> <same flags and vars> --resume <trace_path> --answer <task>=<their answer>`.
 An answer is accepted for 15 minutes after the pause; when a background
 run paused longer ago than that, say that resuming will ask again.
@@ -87,13 +126,29 @@ the start.
 **9 · It stopped (exit 1 or 130). Read before any second run.** The run
 already had effects: files written, calls paid, maybe something sent. Find
 its trace (`receipt.trace_path` on its last line, or `nika trace ls`), then
-`nika trace outputs <trace> --json` names the task that stopped and its
-code. Say one sentence on what stopped and the one fix; offer the detail
-(`nika explain <code>`) instead of printing it. After the repair, check
-the file. Running it again repeats or continues effects, so it needs the
-person's yes; with it, prefer
-`nika run <file> <same flags and vars> --resume <trace>`, which skips what
-settled. Do this whether or not the host reminded you to.
+`nika trace outputs <trace> --json` names the tasks that settled, the task
+that stopped and its code. Say one sentence on what stopped and the one fix;
+offer the detail (`nika explain <code>`) instead of printing it. After the
+repair, check the file, then continue with
+`nika run <file> <same flags and vars> --resume <trace>`, giving again
+yourself the flags and every `--var` of the first run. A resume skips what
+the trace settled, except the tasks whose record it cannot reuse: those run
+again, and it says how many.
+
+Resume on your own, and say so in one line, when everything the run did
+stayed on this machine (files in the project, reads, model calls under the
+ceiling) and nothing it did is irreversible. Ask once, naming what could
+happen again, when:
+
+- a task that sends something out of the machine, or does what cannot be
+  undone (a post, a deploy, a payment, a deletion), already ran or is the one
+  that stopped: it may have gone through, and a resume can run it again;
+- the person stopped the run themselves (exit 130, and not a shell that timed
+  out): offer to resume.
+
+When the same task stops a second time after your fix, do not try a third:
+say what blocks and what you tried. Do all this whether or not the host
+reminded you to.
 
 **10 · An approval the person gives every time.** After they answered the
 same gate of the same workflow more than once, look whether this binary

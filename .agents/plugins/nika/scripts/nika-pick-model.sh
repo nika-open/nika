@@ -1,19 +1,38 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# nika-pick-model — choose a model route that works on THIS machine, so
-# a person never meets "no server listening" on their first run.
+# nika-pick-model — choose the model route for a run, so that the model is a
+# default the person hears about, never a question they have to answer, and
+# never a provider error on their first run.
 #
-# It prints ONE line: the flags to add to `nika run` / `nika check`
-# (`--model <provider/model>` or `--access claude-code`), or, when nothing
-# is ready, the shortest way to get a route. It reads the environment and
-# probes the local Ollama port; it installs nothing and prints no key. The
-# model of a keyed route is the provider's cheaper tier in `nika catalog`.
+# With a file (`nika-pick-model.sh <file.nika>`), in this order:
+#   1 · the file's own route, when `nika check` finds it ready here: the
+#       author already chose, nothing is added;
+#   2 · a signed-in agent seat (Claude Code, Codex, Antigravity and the
+#       others), in the order the binary ranks them (`nika welcome --json`),
+#       the first one the check admits for this file AND on which the file's
+#       permits hold. Check marks a seat whose application runs tools of its
+#       own outside the permits (an `agent:` task, a `harness` hint): such a
+#       seat is never taken silently, see `ask` below;
+#   3 · a local model that answers (Ollama, with a model pulled);
+#   4 · an API key already exported, on the provider's cheaper tier;
+#   5 · last, a seat kept aside in 2, as `ask`.
+# Without a file there is nothing to judge, and the caller usually needs a
+# model id to write into one: a local model, then a key, then a seat
+# (`--access harness`, where the engine takes the seat that fits each run).
 #
-# Order: a provider key already exported · a running Ollama · the Claude
-# Code seat (needs its ACP adapter) · nothing.
+# Exit 0 prints two lines. The first holds the flags to add to `nika run` and
+# `nika check`; it is empty when the file's own route is ready. The second
+# says the route in plain words for a one-line announcement and starts with
+# its kind:
+#   file   the file's own route, nothing billed per call
+#   seat   an agent subscription signed in here
+#   local  a model on this computer
+#   paid   an API key, billed per call: a question only when no ceiling is set
+#   ask    a seat whose own tools run outside the file's permits: ask once
+# Exit 1 prints the shortest ways to get a route.
 #
-# Usage: nika-pick-model.sh            # exit 0 = a route was printed
-#                                       # exit 1 = no route, advice printed
+# It installs nothing, starts no agent session and prints no key value: a key
+# is named by its variable only.
 
 # >>> nika-clean-path: every kit hook and helper opens with this same block,
 # before it starts any other program (a test keeps the copies identical).
@@ -94,18 +113,55 @@ nika_on_path() {
   esac
 }
 # <<< nika-clean-path
-
 set -u
 
-pick() {
-  printf '%s\n' "$1"
+pick() { # pick <flags, or nothing> <the route in plain words>
+  printf '%s\n%s\n' "$1" "$2"
   exit 0
 }
 
-# The model name comes from the binary's own catalog (the provider's cheaper
-# tier), so a release that renames a model does not leave a dead name here.
-# The second argument is used only when no binary or no python3 answers.
+# One fact out of a nika JSON document on stdin; nothing when it cannot be read.
+read_json() { # read_json <fact> [<argument>]
+  python3 -I -c 'import json, re, sys
+fact = sys.argv[1]
+arg = sys.argv[2] if len(sys.argv) > 2 else ""
+try:
+    doc = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+ready = (doc.get("verdicts") or {}).get("access_ready")
+if fact == "cheap":
+    for row in doc.get("providers", []):
+        if row.get("id") == arg:
+            print(row.get("cheap_model") or row.get("default_model") or "")
+elif fact == "providers":
+    print(" ".join(str(row.get("id", "")) for row in doc.get("providers", [])))
+elif fact == "seats":
+    # The census lists the ready seats before the keyed providers; a seat id
+    # goes into a flag, so only a plain kebab-case id is kept.
+    keyed = set(arg.split())
+    for seat in (doc.get("machine") or {}).get("seats_ready") or []:
+        if isinstance(seat, str) and seat not in keyed and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", seat):
+            print(seat)
+elif fact == "own" and isinstance(doc.get("verdicts"), dict):
+    if ready is True:
+        metered = sorted({str(p.get("model")) for p in doc.get("access_plan") or []
+                          if p.get("resolved") and "metered" in str(p.get("billing"))})
+        print("paid " + ", ".join(metered) if metered else "file")
+    elif ready is False:
+        print("none")
+    else:
+        # No model step in this file. A child workflow keeps the model it
+        # names: a flag here does not reach it, and this check does not judge it.
+        print("children" if (doc.get("judged") or {}).get("children") else "file")
+elif fact == "fits":
+    outside = any(h.get("kind") == "harness" for h in doc.get("hints") or [])
+    print("no" if ready is not True else "open" if outside else "yes")' "$@" 2>/dev/null
+}
+
+# The binary the kit uses, when there is one and python3 can read what it says.
 here="$(cd "$(dirname "$0")" && pwd)"
+nika=""
 catalog=""
 if command -v python3 >/dev/null 2>&1; then
   if [ -x "$here/../bin/nika-kit" ]; then
@@ -116,49 +172,92 @@ if command -v python3 >/dev/null 2>&1; then
       *) nika="$(nika_on_path 2>/dev/null || true)" ;;
     esac
   fi
-  [ -n "${nika:-}" ] && catalog="$("$nika" catalog --json 2>/dev/null || true)"
+  [ -n "$nika" ] && catalog="$("$nika" catalog --json 2>/dev/null || true)"
 fi
-route() { # route <provider id> <name when the catalog does not answer>
-  local found=""
-  if [ -n "$catalog" ]; then
-    found="$(printf '%s' "$catalog" | python3 -I -c 'import json, sys
-try:
-    rows = json.load(sys.stdin).get("providers", [])
-except Exception:
-    rows = []
-for row in rows:
-    if row.get("id") == sys.argv[1]:
-        print(row.get("cheap_model") or row.get("default_model") or "")' "$1" 2>/dev/null)"
-  fi
-  pick "--model $1/${found:-$2}"
+
+# What the check says of this file on a route: `yes` admitted with the permits
+# in force, `open` admitted while the application runs tools of its own outside
+# them, `no` refused, nothing when the file was not judged.
+file="${1:-}"
+case "$file" in
+  -*) file="./$file" ;;
+esac
+fits() { # fits <flag> <value>
+  [ -n "$file" ] && [ -n "$nika" ] || return 0
+  "$nika" check "$file" --json "$1" "$2" 2>/dev/null | read_json fits
 }
 
-# 1 · a key that is already in the environment (names only, never values)
-[ -n "${ANTHROPIC_API_KEY:-}" ] && route anthropic claude-haiku-5-5
-[ -n "${OPENAI_API_KEY:-}" ] && route openai gpt-5-mini
-[ -n "${GEMINI_API_KEY:-}" ] && route gemini gemini-2.5-flash
-[ -n "${MISTRAL_API_KEY:-}" ] && route mistral mistral-small-latest
-[ -n "${GROQ_API_KEY:-}" ] && route groq llama-3.1-8b-instant
-[ -n "${DEEPSEEK_API_KEY:-}" ] && route deepseek deepseek-flash
+# 1 · the file's own route
+own=""
+if [ -n "$file" ] && [ -n "$nika" ]; then
+  own="$("$nika" check "$file" --json 2>/dev/null | read_json own)"
+  case "$own" in
+    file) pick "" "file · nothing to add: this file's own route is ready here" ;;
+    children) pick "" "file · nothing to add here: its child workflows keep the models they name" ;;
+    paid\ *) pick "" "paid · ${own#paid }, named by this file, on your API key · billed per call" ;;
+  esac
+fi
 
-# 2 · a local Ollama that answers, with at least one model pulled
+# 2 · a signed-in seat that keeps this file's permits (a judged file only)
+kept=""
+seats=""
+if [ -n "$nika" ]; then
+  providers="$(printf '%s' "$catalog" | read_json providers)"
+  seats="$("$nika" welcome --json 2>/dev/null | read_json seats "$providers")"
+fi
+if [ "$own" = none ]; then
+  for seat in $seats; do
+    case "$(fits --access "$seat")" in
+      yes) pick "--access $seat" "seat · your agent subscription $seat, signed in on this machine · no API key, on the plan you already pay for" ;;
+      open) kept="${kept:-$seat}" ;;
+    esac
+  done
+fi
+
+# 3 · a local Ollama that answers, with at least one model pulled
 if command -v curl >/dev/null 2>&1; then
   tags="$(curl -fsS --max-time 1 http://127.0.0.1:11434/api/tags 2>/dev/null || true)"
   first="$(printf '%s' "$tags" | grep -o '"name"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/')"
-  [ -n "$first" ] && pick "--model ollama/$first"
+  case "$first" in
+    '' | *[!A-Za-z0-9._:/-]*) ;;
+    *)
+      [ "$(fits --model "ollama/$first")" = no ] \
+        || pick "--model ollama/$first" "local · ollama/$first, on this computer · no API key, unpriced"
+      ;;
+  esac
 fi
 
-# 3 · the Claude Code seat, only when its ACP adapter is installed
-if command -v claude >/dev/null 2>&1 && command -v claude-agent-acp >/dev/null 2>&1; then
-  pick "--access claude-code"
+# 4 · a key that is already in the environment (names only, never values).
+# The model name comes from the binary's own catalog (the provider's cheaper
+# tier), so a release that renames a model does not leave a dead name here;
+# the second argument is used only when the catalog does not answer.
+route() { # route <provider id> <known model name> <key variable>
+  local model
+  model="$(printf '%s' "$catalog" | read_json cheap "$1")"
+  model="$1/${model:-$2}"
+  [ "$(fits --model "$model")" = no ] && return 0
+  pick "--model $model" "paid · $model, on your $3 · billed per call"
+}
+[ -n "${ANTHROPIC_API_KEY:-}" ] && route anthropic claude-haiku-5-5 ANTHROPIC_API_KEY
+[ -n "${OPENAI_API_KEY:-}" ] && route openai gpt-5-mini OPENAI_API_KEY
+[ -n "${GEMINI_API_KEY:-}" ] && route gemini gemini-2.5-flash GEMINI_API_KEY
+[ -n "${MISTRAL_API_KEY:-}" ] && route mistral mistral-small-latest MISTRAL_API_KEY
+[ -n "${GROQ_API_KEY:-}" ] && route groq llama-3.1-8b-instant GROQ_API_KEY
+[ -n "${DEEPSEEK_API_KEY:-}" ] && route deepseek deepseek-flash DEEPSEEK_API_KEY
+
+# 5 · a seat is the last way: for this file its own tools run outside the
+# permits; without a judged file the engine takes the one that fits each run
+if [ -n "$kept" ]; then
+  pick "--access $kept" "ask · your agent subscription $kept, signed in on this machine · its own tools can read, run and fetch outside this file's permits"
+fi
+if [ -z "$own" ] && [ -n "$seats" ]; then
+  pick "--access harness" "seat · an agent subscription signed in on this machine ($(printf '%s' "$seats" | tr '\n' ' ' | sed 's/ $//; s/ /, /g')) · no API key, on the plan you already pay for"
 fi
 
-# 4 · nothing ready: say the shortest ways out, in plain words
+# nothing ready: say the shortest ways out, in plain words
 echo "No model is ready on this machine. Pick one:"
-if command -v claude >/dev/null 2>&1; then
-  echo "  - use your Claude Code subscription: npm i -g @agentclientprotocol/claude-agent-acp"
-fi
-echo "  - use an API key: export ANTHROPIC_API_KEY=... (or OPENAI_API_KEY, GEMINI_API_KEY)"
+echo "  - use an agent subscription you already have (Claude Code, Codex, Antigravity...): sign in to it; \`nika doctor\` prints the exact line for each"
 echo "  - use a local model: install Ollama, then: ollama pull qwen3.5:4b"
+echo "  - use an API key, billed per call: export ANTHROPIC_API_KEY=... (or OPENAI_API_KEY, GEMINI_API_KEY)"
 echo "  - just rehearse the steps, with no real answer: --model mock/echo"
 exit 1

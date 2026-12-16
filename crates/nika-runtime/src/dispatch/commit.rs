@@ -1083,6 +1083,14 @@ mod e2e {
     /// Run one check-clean workflow on the mock plane; the mocks come
     /// back for the side-effect counts (zero = the refusal is pre-fire).
     async fn run(yaml: &str) -> (RunOutcome, VecSink, MockShell, Arc<MockToolExecutor>) {
+        run_with(yaml, RuntimeConfig::default()).await
+    }
+
+    /// [`run`] under `config` (a run root, for the folders a write grant names).
+    async fn run_with(
+        yaml: &str,
+        config: RuntimeConfig,
+    ) -> (RunOutcome, VecSink, MockShell, Arc<MockToolExecutor>) {
         let wf = nika_schema::parse(
             yaml,
             nika_schema::FileId::new(0),
@@ -1112,7 +1120,7 @@ mod e2e {
                 "mock/echo",
             ),
             MockClock::new(),
-            RuntimeConfig::default(),
+            config,
         );
         let mut stamper = DeterministicStamper::new();
         let mut sink = VecSink::new();
@@ -1181,6 +1189,32 @@ mod e2e {
             .expect("the frame");
         assert!(str_field(frame, "preview_digest").is_none());
         assert!(str_field(frame, "commit_digest").is_none());
+    }
+
+    /// A request the commit gate refuses never starts its command, and the
+    /// folders its write grants name are not made for it either.
+    #[tokio::test]
+    async fn a_refused_commit_makes_no_write_grant_folder() {
+        let base = std::env::temp_dir().join(format!("nika-fp6-folders-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).expect("run root");
+        let root = std::fs::canonicalize(&base).expect("canonical run root");
+        let yaml = format!(
+            "nika: fp6\npermits:\n  exec: [\"{EXEC_MARKER}\"]\n  fs: {{ write: [\"out/\"] }}\ntasks:\n  fire:\n    exec: {{ command: [\"{EXEC_MARKER}\", \"safe-token\"] }}\n"
+        );
+        let config = RuntimeConfig::default().with_sandbox_root(root.clone());
+        let (outcome, _, shell, _) = run_with(&yaml, config).await;
+        let err = outcome.records["fire"].error.as_ref().expect("the refusal");
+        assert_eq!(err.code, DIVERGENCE_CODE);
+        assert!(
+            shell.executed_commands().is_empty(),
+            "nothing reached the runner"
+        );
+        assert!(
+            std::fs::symlink_metadata(root.join("out")).is_err(),
+            "no folder is made for a refused request"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Design §4 (c) — the zero-arg tool whose ctx alone mutates

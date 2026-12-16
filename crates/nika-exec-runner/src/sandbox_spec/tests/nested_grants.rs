@@ -2,13 +2,15 @@
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
 //! A write grant beside a wider one. The path a write grant written without
-//! `*` and without a trailing `/` names, held inside a wider write mount,
-//! takes a regular file and nothing else (`SandboxSpec::fs_write_file_only`):
+//! `*`, without a trailing `/` and holding no other grant names, held inside
+//! a wider write mount, takes a regular file and nothing else
+//! (`SandboxSpec::fs_write_file_only`):
 //! a file granted beside its folder is created, written in place and appended
 //! to, and it is never removed or replaced, nor made a folder, a link or a
 //! pipe, whatever stands on disk when the jail is derived. Everything else
 //! stays held in `SandboxSpec::fs_write_denied`: the project paths of every
-//! mount, the folder a grant written with `*` or a trailing `/` names, the
+//! mount, the folder a grant written with `*` or a trailing `/` or holding
+//! another grant names, the
 //! folders between a grant and the wider mount, the run root and the folders
 //! above it.
 //!
@@ -55,9 +57,8 @@ fn a_file_granted_beside_its_folder_takes_a_regular_file_only() -> FixtureResult
 }
 
 /// A grant written with a trailing `/` names a folder: held inside a wider
-/// mount, its folder stays denied and takes no file. Written without it, the
-/// same grant takes a regular file only, a folder that a deeper grant passes
-/// through included.
+/// mount, its folder stays denied and takes no file. Written without it, a
+/// grant that another grant passes through names a folder all the same.
 #[test]
 fn a_grant_with_a_trailing_slash_names_a_folder_that_stays_held() -> FixtureResult {
     let root = Path::new("/repo/app");
@@ -73,22 +74,16 @@ fn a_grant_with_a_trailing_slash_names_a_folder_that_stays_held() -> FixtureResu
         );
     }
 
-    let mut denied = project_files("/repo/app");
+    let mut as_folder = project_files("/repo/app");
     for folder in ["out", "out/a", "out/a/b/x.png", "out/a/b"] {
-        denied.extend(project_files(&format!("/repo/app/{folder}")));
+        as_folder.extend(project_files(&format!("/repo/app/{folder}")));
     }
-    let mut as_folder = denied.clone();
-    denied.push("/repo/app/out/a/b".to_owned());
-    let file_only = vec![
-        "/repo/app/out/a".to_owned(),
-        "/repo/app/out/a/b/x.png".to_owned(),
-    ];
-    let held = holds_for(&["out", "out/a", "out/a/b/x.png"], root)?;
-    assert_eq!(held, (denied, file_only), "out/a without a trailing slash");
     as_folder.extend(["/repo/app/out/a".to_owned(), "/repo/app/out/a/b".to_owned()]);
     let file_only = vec!["/repo/app/out/a/b/x.png".to_owned()];
-    let held = holds_for(&["out", "out/a/", "out/a/b/x.png"], root)?;
-    assert_eq!(held, (as_folder, file_only), "out/a/ with a trailing slash");
+    for grant in ["out/a", "out/a/"] {
+        let held = holds_for(&["out", grant, "out/a/b/x.png"], root)?;
+        assert_eq!(held, (as_folder.clone(), file_only.clone()), "{grant}");
+    }
     Ok(())
 }
 
@@ -688,5 +683,39 @@ async fn a_pattern_mount_and_the_folders_above_a_deep_grant_are_not_created() ->
         assert_eq!(written, b"ok\n", "{file}");
     }
     fixture("remove fixture tree", std::fs::remove_dir_all(&root))?;
+    Ok(())
+}
+
+/// `out/a`, written bare, holds the grant `out/a/b/x.png`: it names a folder,
+/// made before the command starts, and it gets what every write grant's
+/// folder gets inside a wider one: its project paths and its own entry are
+/// denied, and it takes no regular file.
+#[test]
+fn a_bare_grant_holding_a_deeper_grant_is_held_as_a_write_grant_folder() -> FixtureResult {
+    let root = Path::new("/repo/app");
+    let writes = ["out", "out/a", "out/a/b/x.png"];
+    let spec = fixture(
+        "derive the jail",
+        spec_of(&permits(&[], &writes, &[]), root),
+    )?;
+    assert_eq!(
+        spec.fs_write,
+        [
+            "/repo/app/out",
+            "/repo/app/out/a",
+            "/repo/app/out/a/b/x.png"
+        ]
+    );
+    let mut denied = project_files("/repo/app");
+    for folder in ["out", "out/a", "out/a/b/x.png", "out/a/b"] {
+        denied.extend(project_files(&format!("/repo/app/{folder}")));
+    }
+    denied.extend(["/repo/app/out/a".to_owned(), "/repo/app/out/a/b".to_owned()]);
+    assert_eq!(spec.fs_write_denied, denied);
+    assert_eq!(spec.fs_write_file_only, ["/repo/app/out/a/b/x.png"]);
+    assert_eq!(
+        super::super::write_folders::named_folders(root, &spec),
+        ["/repo/app/out", "/repo/app/out/a"]
+    );
     Ok(())
 }

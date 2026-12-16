@@ -51,3 +51,34 @@ pub(super) fn scan(wf: &RawWorkflow) -> Vec<Hint> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use nika_schema::parser::{ParseMode, parse};
+    use nika_schema::source::FileId;
+
+    #[test]
+    fn a_mkdir_on_a_bare_write_grant_prints_its_rule() {
+        let yaml = "nika: t\npermits:\n  exec: [\"mkdir\"]\n  fs: { write: [\"out\"] }\n\
+                    tasks:\n  t:\n    exec: { command: [\"mkdir\", \"-p\", \"out\"] }\n";
+        let wf = parse(yaml, FileId::new(0), ParseMode::Strict).expect("parse");
+        let hints: Vec<_> = (crate::check(&wf).hints.into_iter())
+            .filter(|hint| hint.kind == "folder-grant")
+            .collect();
+        assert_eq!(hints.len(), 1, "{hints:?}");
+        assert_eq!(hints[0].code, Some(nika_check_analyzer::folder_grant::RULE));
+        assert!(
+            hints[0]
+                .advice
+                .starts_with("folder-grant/001 · `mkdir` makes the folder `out`")
+                && hints[0]
+                    .advice
+                    .contains("write `out/` in `permits.fs.write`")
+                && hints[0]
+                    .advice
+                    .contains("grant the folder that holds it (`./`)"),
+            "{}",
+            hints[0].advice
+        );
+    }
+}

@@ -63,6 +63,10 @@ use nika_kernel::process::{EgressAllowlist, NetPolicy, SandboxSpec};
 use nika_schema::types::Permits;
 use nika_schema::types::project::{FILE_NAMES, MCP_STATE_FILES};
 
+mod write_folders;
+
+pub use write_folders::{FolderRefusal, MadeFolders, make_write_folders};
+
 /// One grant whose effective identity escaped the declared set (NEP-0009
 /// law 2): the judged prefix, the resolved target, and the access class —
 /// the caller refuses the dispatch and attests both paths.
@@ -1331,4 +1335,6 @@ mod tests {
     }
 
     mod grant_folder;
+    mod held_walk;
+    mod made_folders;
 }

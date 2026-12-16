@@ -16,8 +16,10 @@
 //! Before any provider call the lane refuses what cannot be asked (`NIKA-INFER-008`): a decision
 //! model without `classify:` or beside `temperature:`, `thinking:` or `vision:`, and options
 //! whose rendered value breaks the options law. After it, an answer that does not fit the
-//! options fails `NIKA-INFER-002`, and one below the floor `NIKA-INFER-007`. The engine never
-//! makes up a number: a probability or a confidence is one the model reported.
+//! options fails `NIKA-INFER-002`, judged as the model wrote it (the `schema:` lane's rescue
+//! pass, which snaps `"Invoice"` to `invoice`, never runs on a classification), and one below
+//! the floor `NIKA-INFER-007`. The engine never makes up a number: a probability or a
+//! confidence is one the model reported.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -313,10 +315,11 @@ impl Asked {
 }
 
 /// The input a generative model is asked with: the closed schema through the `schema:` lane and
-/// the criteria after the prompt.
+/// the criteria after the prompt, its reply judged as written.
 pub(crate) fn as_schema_input(mut input: InferInput, asked: &Asked) -> InferInput {
     input.prompt = format!("{}\n\n{}", input.prompt, asked.criteria());
     input.schema = Some(asked.schema());
+    input.exact = true;
     input.classify = None;
     input
 }

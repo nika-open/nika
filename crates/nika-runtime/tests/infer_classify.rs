@@ -11,8 +11,10 @@
 use std::sync::Arc;
 
 use nika_event::{Event, EventKind};
+use nika_kernel::http::HttpPostDyn;
+use nika_kernel::secret::Secret;
 use nika_kernel_mock::{
-    MockClock, MockProvider, MockShell, MockToolDefinitionProvider, MockToolExecutor,
+    MockClock, MockHttp, MockProvider, MockShell, MockToolDefinitionProvider, MockToolExecutor,
 };
 use nika_providers::{ProviderRegistry, ProvidersConfig};
 use nika_runtime::{DeterministicStamper, RunOutcome, Runtime, RuntimeConfig, TaskStatus, VecSink};
@@ -24,6 +26,14 @@ use nika_verb_invoke::InvokeVerb;
 use serde_json::{Value, json};
 
 async fn run(yaml: &str) -> (RunOutcome, Vec<Event>) {
+    let registry = ProviderRegistry::without_http(ProvidersConfig::default());
+    run_over(yaml, registry).await
+}
+
+async fn run_over<H>(yaml: &str, registry: ProviderRegistry<H>) -> (RunOutcome, Vec<Event>)
+where
+    H: HttpPostDyn + Send + Sync + 'static,
+{
     let wf = nika_schema::parse(
         yaml,
         nika_schema::FileId::new(0),
@@ -36,12 +46,11 @@ async fn run(yaml: &str) -> (RunOutcome, Vec<Event>) {
         "the fixture passes the check: {:?}",
         report.findings
     );
-    let registry = Arc::new(ProviderRegistry::without_http(ProvidersConfig::default()));
     let invoke = Arc::new(InvokeVerb::new(Arc::new(MockToolExecutor::new())));
     let runtime = Runtime::new(
         ExecVerb::new(Arc::new(MockShell::new())),
         Arc::clone(&invoke),
-        InferVerb::new(registry, "mock/echo"),
+        InferVerb::new(Arc::new(registry), "mock/echo"),
         AgentVerb::new(
             Arc::new(MockProvider::new("mock")),
             invoke,
@@ -183,4 +192,29 @@ async fn a_rendered_decision_model_on_an_agent_is_refused() {
     let (outcome, _) = run(yaml).await;
     let error = outcome.records["loop"].error.as_ref().expect("an error");
     assert_eq!(error.code, "NIKA-INFER-008");
+}
+
+/// A generative model that writes `Invoice` chose no offered key (spec 02 §Classification · never
+/// mapped to the nearest one): the task fails `NIKA-INFER-002` and no answer is recorded.
+#[tokio::test]
+async fn a_key_the_model_did_not_write_exactly_leaves_no_record() {
+    let body = json!({
+        "choices": [{ "message": { "content": "{\"choice\": \"Invoice\"}" }, "finish_reason": "stop" }],
+        "usage": { "prompt_tokens": 9, "completion_tokens": 4 }
+    })
+    .to_string();
+    let http = (0..3).fold(MockHttp::new(), |http, _| {
+        http.enqueue_ok(200, body.clone())
+    });
+    let config = ProvidersConfig::default().with_key("openai", Secret::new("sk-test"));
+    let yaml = format!(
+        "nika: classify-exact\ntasks:\n  kind:\n    infer:\n      model: openai/gpt-4o-mini\n      prompt: \"Pay 40 EUR by Friday.\"\n      classify:\n{OPTIONS}"
+    );
+    let (outcome, events) = run_over(&yaml, ProviderRegistry::new(Arc::new(http), config)).await;
+    let error = outcome.records["kind"].error.as_ref().expect("an error");
+    assert_eq!(error.code, "NIKA-INFER-002", "{}", error.message);
+    assert!(
+        classified(&events).is_empty(),
+        "a refused answer writes no frame"
+    );
 }

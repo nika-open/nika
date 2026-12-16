@@ -117,7 +117,7 @@ impl UserIntelligencePreference {
         nika_fs::replace_file(
             &path,
             text.as_bytes(),
-            nika_fs::ReplaceMode::New(0o666),
+            nika_fs::ReplaceMode::KeepOr(0o666),
             nika_fs::Durability::Unsynced,
         )
     }

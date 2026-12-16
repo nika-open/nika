@@ -1105,5 +1105,6 @@ mod tests;
 #[cfg(test)]
 mod observation_tests;
 
+// `pub(crate)`: the dispatcher's own tests drive a fetch on its fake clock (`Ticking`).
 #[cfg(test)]
-mod failure_tests;
+pub(crate) mod failure_tests;

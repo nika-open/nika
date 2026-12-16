@@ -710,8 +710,8 @@ const CREDENTIAL_WORDS: [&str; 13] = [
 /// [`SENSITIVE_HEADERS`] entry, or a credential-shaped name, one that
 /// contains `token`, `secret`, `session`, `api-key` (`api_key`, `apikey`),
 /// `cookie`, `jwt`, `password`, `credential`, `access-key` (`access_key`,
-/// `accesskey`) outside the CORS `access-control-*` family, or `auth`
-/// outside the `content-*` family. The shape catches a
+/// `accesskey`), the CORS header `access-control-allow-credentials`
+/// excepted, or `auth` outside the `content-*` family. The shape catches a
 /// vendor's header the list has never heard of (`x-amz-security-token`,
 /// `x-session-id`) at the price of hiding a harmless one; the list stays
 /// the gate's source of truth for what this engine sends.
@@ -723,24 +723,28 @@ pub fn is_credential_header(name: &str) -> bool {
         || credential_shaped(name)
 }
 
-/// A name that contains one of [`CREDENTIAL_WORDS`] outside `access-control-*`, or `auth`
-/// outside `content-*`.
+/// A name that contains one of [`CREDENTIAL_WORDS`] (the CORS header
+/// [`CORS_ALLOW_CREDENTIALS`] excepted), or `auth` outside `content-*`.
 fn credential_shaped(name: &str) -> bool {
     let contains = |word: &str| {
         name.as_bytes()
             .windows(word.len())
             .any(|window| window.eq_ignore_ascii_case(word.as_bytes()))
     };
-    let family = |prefix: &str| {
-        name.get(..prefix.len())
-            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
-    };
-    // A CORS header names what a request may carry (`access-control-allow-credentials`), never a
-    // credential; a `content-*` header describes the body.
-    let cors = family("access-control-");
-    (!cors && CREDENTIAL_WORDS.iter().any(|word| contains(word)))
-        || (contains("auth") && !family("content-"))
+    // One exact name, never the whole `access-control-*` family: a non-standard
+    // `access-control-session-token` still carries a credential.
+    let cors_flag = name.eq_ignore_ascii_case(CORS_ALLOW_CREDENTIALS);
+    // A `content-*` header describes the body.
+    let content_family = name
+        .get(..8)
+        .is_some_and(|head| head.eq_ignore_ascii_case("content-"));
+    (!cors_flag && CREDENTIAL_WORDS.iter().any(|word| contains(word)))
+        || (contains("auth") && !content_family)
 }
+
+/// The CORS response header that says whether a request may carry credentials: its name holds
+/// the word `credential`, its value (`true`) holds none.
+const CORS_ALLOW_CREDENTIALS: &str = "access-control-allow-credentials";
 
 fn redacted_headers(headers: &BTreeMap<String, String>) -> BTreeMap<&str, &str> {
     headers
@@ -1067,6 +1071,7 @@ mod tests {
             "x-access-key",
             "x_access_key",
             "x-accesskey-id",
+            "access-control-session-token",
         ];
         let kept = [
             "content-type",

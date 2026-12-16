@@ -1659,6 +1659,51 @@ mod tests {
         );
     }
 
+    /// #2361 · the dispatcher reads a fetch's task timeout on its own injected clock, the one
+    /// the runtime times the task's budget on. When that clock says the request outlasted the
+    /// task's 200 ms, a transport timeout settles `NIKA-TIMEOUT-001` (never retryable, no
+    /// details); when it says it did not, FETCH-001 with `failure: timeout`. A dispatcher that
+    /// read any other clock (a fresh frozen one) would settle the first as FETCH-001.
+    #[tokio::test]
+    async fn the_dispatcher_times_a_fetch_on_its_own_clock() {
+        use crate::net::failure_tests::Ticking;
+        use nika_kernel::io::http::HttpError;
+        use std::time::Duration;
+        let fetched = |step_ms: u64| async move {
+            BuiltinDispatcher::new(
+                Arc::new(MockFs::new()),
+                Arc::new(MockHttp::new().enqueue_err(HttpError::Timeout { duration_ms: 200 })),
+                Arc::new(Ticking::by(Duration::from_millis(step_ms))),
+                Arc::new(NullEmitter),
+                Arc::new(NonInteractive),
+                Arc::new(NoWorkflow),
+            )
+            .execute(
+                call(
+                    "nika:fetch",
+                    serde_json::json!({"url": "https://service.test/slow", "mode": "raw"}),
+                )
+                .with_deadline(Duration::from_millis(200)),
+            )
+            .await
+            .expect("dispatches")
+        };
+        let over = fetched(250).await.error_meta.expect("coded");
+        assert_eq!(
+            (over.spec_code.as_deref(), over.transient, over.details),
+            (Some("NIKA-TIMEOUT-001"), false, None)
+        );
+        let within = fetched(50).await.error_meta.expect("coded");
+        assert_eq!(
+            (within.spec_code.as_deref(), within.transient),
+            (Some("NIKA-BUILTIN-FETCH-001"), true)
+        );
+        assert_eq!(
+            within.details,
+            Some(ToolErrorDetails::new().with_failure(RequestFailure::Timeout))
+        );
+    }
+
     /// A chain that loops, asked for with `redirects:`, crosses the wire with
     /// its hops under `details.redirects`; the same chain without it carries
     /// none. Both say `failure: loop` (#2361).

@@ -200,8 +200,9 @@ pub(crate) enum CommitEvidence {
 }
 
 impl super::Dispatched {
-    /// Attach the F-P6 attestation to whichever outcome fired — success
-    /// AND post-gate verb failure alike (the refusal never passes here).
+    /// Attach the F-P6 attestation to whichever outcome fired — success,
+    /// post-gate verb failure and a refusal at the write grants' folders
+    /// alike (the commit refusal never passes here).
     pub(super) fn with_commit(mut self, attestation: CommitAttestation) -> Self {
         match &mut self.result {
             Ok(ok) => ok.commit = Some(Box::new(attestation)),
@@ -442,12 +443,21 @@ where
         #[cfg(test)]
         test_tamper::exec(&mut input);
         match exec_request(&input).and_then(|r| gate(&preview, &r)) {
-            Some(CommitGate::Fire(attestation)) => match self.shell.run(input).await {
-                Ok(out) => {
-                    super::settle_exec_out(&note, out, decode, contract).with_commit(attestation)
+            Some(CommitGate::Fire(attestation)) => {
+                // The folders the write grants name: made once the request is committed, just
+                // before the spawn, so a refused request leaves none behind.
+                if let Some(spec) = input.sandbox.as_ref()
+                    && let Err(refusal) =
+                        super::made_write_folders(&self.exec_root(), spec, &note, witness)
+                {
+                    return (*refusal).with_commit(attestation);
                 }
-                Err(err) => super::Dispatched::verb_err(note, &err).with_commit(attestation),
-            },
+                match self.shell.run(input).await {
+                    Ok(out) => super::settle_exec_out(&note, out, decode, contract)
+                        .with_commit(attestation),
+                    Err(err) => super::Dispatched::verb_err(note, &err).with_commit(attestation),
+                }
+            }
             Some(CommitGate::Divergence(divergence)) => {
                 super::Dispatched::divergence_refusal(&note, divergence)
             }

@@ -56,7 +56,11 @@ pub(super) struct FanOutAccum {
     pub(super) unpriced: Option<nika_types::cost::UnpricedReason>,
     pub(super) recovered: usize,
     pub(super) failed_items: Vec<String>,
-    pub(super) recovered_items: Vec<String>,
+    /// Why each recovered item failed, in input order: its code, the cause its message gives
+    /// without the item prefix, and the item's label (its name when short, else `#<index>`). The
+    /// fan-out's note groups them, so a batch refused on one cause says that cause once, with
+    /// its count and its items (#1042: the note still names which item recovered).
+    pub(super) recovered_reasons: Vec<RecoveredReason>,
     pub(super) first_recovered_from: Option<TaskErrorRecord>,
     /// One pair per recovered item, in input order: its index and the
     /// identity of the value its recovery gave (`None` for an
@@ -120,7 +124,7 @@ where
         unpriced: None,
         recovered: 0,
         failed_items: Vec::new(),
-        recovered_items: Vec::new(),
+        recovered_reasons: Vec::new(),
         first_recovered_from: None,
         recovered_rows: Vec::new(),
         items: Vec::new(),
@@ -221,7 +225,8 @@ fn consume_iteration(acc: &mut FanOutAccum, index: usize, iter_ran: RanTask) {
             let row = item_row(index, &identity, status, recovered_from.as_ref());
             if let Some(original) = recovered_from {
                 acc.recovered += 1;
-                acc.recovered_items.push(identity);
+                acc.recovered_reasons
+                    .push(recovered_reason(&original, index, &identity));
                 acc.recovered_rows
                     .push((index, recover_identity.map(String::from)));
                 if acc.first_recovered_from.is_none() {
@@ -235,7 +240,8 @@ fn consume_iteration(acc: &mut FanOutAccum, index: usize, iter_ran: RanTask) {
         RunResult::SkippedWithError { error, .. } => {
             let row = item_row(index, &identity, "recovered", Some(&error));
             acc.recovered += 1;
-            acc.recovered_items.push(identity);
+            acc.recovered_reasons
+                .push(recovered_reason(&error, index, &identity));
             acc.recovered_rows.push((index, None));
             acc.outputs.push(Value::Null);
             if acc.first_recovered_from.is_none() {
@@ -440,11 +446,15 @@ pub(super) fn fan_out_result(
     }
 }
 
+/// The fan-out's one-line note. A recovered item is told by WHY it was recovered, never by a
+/// preview of its input: the reasons are grouped in input order, each with its count, so four
+/// items refused on one spent quota read `NIKA-AGENT-007 ×4: <cause>` once. The items
+/// themselves stay on the fan-out's rows (#1276).
 pub(super) fn fan_note(
     total: usize,
     recovered: usize,
     failed_items: &[String],
-    recovered_items: &[String],
+    recovered_reasons: &[RecoveredReason],
 ) -> String {
     if !failed_items.is_empty() {
         return format!(
@@ -455,17 +465,105 @@ pub(super) fn fan_note(
     }
     if recovered > 0 {
         let ok = total.saturating_sub(recovered);
-        if recovered_items.is_empty() {
+        if recovered_reasons.is_empty() {
             format!("for_each · {ok}/{total} ok · {recovered} recovered")
         } else {
             format!(
-                "for_each · {ok}/{total} ok · {recovered} recovered: {}",
-                recovered_items.join(", "),
+                "for_each · {ok}/{total} ok · {recovered} recovered · {}",
+                grouped_reasons(recovered_reasons),
             )
         }
     } else {
         format!("for_each · {total} items")
     }
+}
+
+/// The longest cause a recovered item's reason keeps on the note, in characters.
+const REASON_MAX: usize = 160;
+
+/// The longest item name the note shows as is; a longer or structured item reads `#<index>`.
+const LABEL_MAX: usize = 24;
+
+/// One recovered item on the note: its code, its cause and its label.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct RecoveredReason {
+    pub(super) code: String,
+    pub(super) cause: String,
+    pub(super) label: String,
+}
+
+/// How the note names an item: a short plain name as is (`gamma`), anything longer or
+/// structured (a JSON object, a list, a quoted string) by its position (`#2`), never a preview.
+fn item_label(index: usize, identity: &str) -> String {
+    let plain = !identity.starts_with(['{', '[', '"']) && !identity.contains('\n');
+    if plain && !identity.is_empty() && identity.chars().count() <= LABEL_MAX {
+        identity.to_owned()
+    } else {
+        format!("#{index}")
+    }
+}
+
+/// Why one recovered item failed, as the note tells it: its code, and the first sentence of its
+/// message once the item prefix the iteration added is taken off, cut at [`REASON_MAX`].
+fn recovered_reason(error: &TaskErrorRecord, index: usize, identity: &str) -> RecoveredReason {
+    let prefix = format!("{ITEM_ERROR_PREFIX}{index}] {identity}: ");
+    let message = error
+        .message
+        .strip_prefix(&prefix)
+        .unwrap_or(&error.message);
+    let sentence = message.split_once(". ").map_or(message, |(first, _)| first);
+    let cause = if sentence.chars().count() <= REASON_MAX {
+        sentence.to_owned()
+    } else {
+        let mut cut: String = sentence.chars().take(REASON_MAX - 1).collect();
+        cut.push('…');
+        cut
+    };
+    RecoveredReason {
+        code: error.code.clone(),
+        cause,
+        label: item_label(index, identity),
+    }
+}
+
+/// The most item labels one group names before it says how many more.
+const LABELS_SHOWN: usize = 4;
+
+/// The reasons, grouped by code and cause in the order they first came, each with its count and
+/// the items it holds (`NIKA-AGENT-007 ×4: <cause> (#0, #1, #2, #3)`).
+fn grouped_reasons(reasons: &[RecoveredReason]) -> String {
+    let mut groups: Vec<(&str, &str, Vec<&str>)> = Vec::new();
+    for reason in reasons {
+        match groups
+            .iter_mut()
+            .find(|(code, cause, _)| *code == reason.code && *cause == reason.cause)
+        {
+            Some((_, _, labels)) => labels.push(&reason.label),
+            None => groups.push((&reason.code, &reason.cause, vec![&reason.label])),
+        }
+    }
+    groups
+        .iter()
+        .map(|(code, cause, labels)| {
+            let shown = labels
+                .iter()
+                .take(LABELS_SHOWN)
+                .copied()
+                .collect::<Vec<_>>()
+                .join(", ");
+            let more = labels.len().saturating_sub(LABELS_SHOWN);
+            let items = if more > 0 {
+                format!("{shown} and {more} more")
+            } else {
+                shown
+            };
+            match labels.len() {
+                1 => format!("{code}: {cause} ({items})"),
+                n => format!("{code} ×{n}: {cause} ({items})"),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 const ITEM_IDENTITY_MAX: usize = 80;
@@ -873,12 +971,87 @@ mod tests {
         );
     }
 
+    fn reason(code: &str, cause: &str, label: &str) -> RecoveredReason {
+        RecoveredReason {
+            code: code.to_owned(),
+            cause: cause.to_owned(),
+            label: label.to_owned(),
+        }
+    }
+
     #[test]
-    fn fan_note_names_recovered_items() {
-        let recovered = ["gamma".to_owned()];
+    fn fan_note_says_why_an_item_was_recovered_and_which() {
+        let recovered = [reason(
+            "NIKA-EXEC-001",
+            "command exited with status 1",
+            "gamma",
+        )];
         assert_eq!(
             fan_note(3, 1, &[], &recovered),
-            "for_each · 2/3 ok · 1 recovered: gamma"
+            "for_each · 2/3 ok · 1 recovered · NIKA-EXEC-001: command exited with status 1 (gamma)"
+        );
+    }
+
+    /// Four items refused on one cause say it once, with the count and their positions, and no
+    /// preview of their input: the end of a run whose seat had no image quota left
+    /// (16 December 2026).
+    #[test]
+    fn fan_note_groups_one_cause_and_never_previews_the_items() {
+        let quota = "its image tool refused to draw: the seat's image quota is spent (HTTP 429)";
+        let busy = "its image tool had no capacity to draw (HTTP 503): the seat is busy, and a \
+                    later attempt may draw";
+        let reasons = [
+            reason("NIKA-AGENT-007", quota, "#0"),
+            reason("NIKA-AGENT-007", quota, "#1"),
+            reason("NIKA-AGENT-007", busy, "#2"),
+            reason("NIKA-AGENT-007", quota, "#3"),
+        ];
+        assert_eq!(
+            fan_note(4, 4, &[], &reasons),
+            "for_each · 0/4 ok · 4 recovered · NIKA-AGENT-007 ×3: its image tool refused to draw: \
+             the seat's image quota is spent (HTTP 429) (#0, #1, #3); NIKA-AGENT-007: its image \
+             tool had no capacity to draw (HTTP 503): the seat is busy, and a later attempt may \
+             draw (#2)"
+        );
+        let many: Vec<_> = (0..6)
+            .map(|i| reason("NIKA-EXEC-001", "boom", &format!("i{i}")))
+            .collect();
+        assert_eq!(
+            fan_note(6, 6, &[], &many),
+            "for_each · 0/6 ok · 6 recovered · NIKA-EXEC-001 ×6: boom (i0, i1, i2, i3 and 2 more)"
+        );
+    }
+
+    /// The item prefix an iteration puts on its error is taken off, only the first sentence of the
+    /// cause is kept, and a structured item is named by its position, never previewed.
+    #[test]
+    fn a_recovered_reason_drops_the_item_prefix_and_keeps_the_first_sentence() {
+        let identity = r#"{"direction":"the most direct reading of the request"}"#;
+        let error = TaskErrorRecord::new(
+            "NIKA-AGENT-007",
+            format!(
+                "for_each item [2] {identity}: its image tool refused to draw: the seat's image \
+                 quota is spent (HTTP 429). Nothing was saved: the task declares a save"
+            ),
+            false,
+        );
+        assert_eq!(
+            recovered_reason(&error, 2, identity),
+            reason(
+                "NIKA-AGENT-007",
+                "its image tool refused to draw: the seat's image quota is spent (HTTP 429)",
+                "#2"
+            )
+        );
+        let long = TaskErrorRecord::new("NIKA-EXEC-001", "x".repeat(400), false);
+        let cut = recovered_reason(&long, 0, "a");
+        assert_eq!(cut.cause.chars().count(), REASON_MAX);
+        assert!(cut.cause.ends_with('…'));
+        assert_eq!(cut.label, "a", "a short plain item keeps its name");
+        assert_eq!(
+            item_label(5, &"y".repeat(30)),
+            "#5",
+            "a long one reads by position"
         );
     }
 
@@ -928,7 +1101,7 @@ mod tests {
             first.message
         );
         assert_eq!(
-            fan_note(3, acc.recovered, &acc.failed_items, &acc.recovered_items),
+            fan_note(3, acc.recovered, &acc.failed_items, &acc.recovered_reasons),
             "3 of 3 items failed: alpha, beta, gamma"
         );
         // #1276 · every failure reaches the table, with its code.
@@ -1212,7 +1385,11 @@ mod tests {
             .await
             .0;
         assert!(acc.first_error.is_none(), "skip does not fail the parent");
-        assert_eq!(acc.recovered_items, vec!["beta"]);
+        assert_eq!(
+            acc.recovered_reasons,
+            vec![reason("NIKA-EXEC-001", "boom", "beta")],
+            "the skipped item's reason, its item prefix taken off, and its name"
+        );
         let kept = acc
             .first_recovered_from
             .expect("skip preserves the original error");
@@ -1222,8 +1399,8 @@ mod tests {
             kept.message
         );
         assert_eq!(
-            fan_note(2, acc.recovered, &acc.failed_items, &acc.recovered_items),
-            "for_each · 1/2 ok · 1 recovered: beta"
+            fan_note(2, acc.recovered, &acc.failed_items, &acc.recovered_reasons),
+            "for_each · 1/2 ok · 1 recovered · NIKA-EXEC-001: boom (beta)"
         );
     }
 

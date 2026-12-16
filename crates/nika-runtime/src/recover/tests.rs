@@ -627,7 +627,9 @@ tasks:
         "the trace records the skipped item, not only a positional null:\n{journal}"
     );
     assert!(
-        journal.contains("1 recovered: gamma"),
+        journal.contains(
+            "1 recovered · NIKA-EXEC-001: command exited with status 1: exploded (gamma)"
+        ),
         "the parent note names which item recovered:\n{journal}"
     );
 }
@@ -678,9 +680,14 @@ tasks:
         "two ITEMS were repaired — the row count is 1 and would be the lie"
     );
     let journal = journal_text(&events);
+    // NIK-726 · the task line says WHY the two items were recovered, grouped with their count,
+    // and never previews the items' input.
     assert!(
-        journal.contains("2 recovered: i01, i02"),
-        "the task line names the same two repairs the tally counted:\n{journal}"
+        journal.contains(
+            "10/12 ok · 2 recovered · NIKA-EXEC-001 ×2: command exited with status 1: exploded \
+             (i01, i02)"
+        ),
+        "the task line names the same two repairs the tally counted, by their cause:\n{journal}"
     );
 }
 

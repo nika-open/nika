@@ -184,19 +184,23 @@ fn held_by_calls(wf: &RawWorkflow, calls: &[nika_check::ComposedCall]) -> Permit
     held
 }
 
-/// Whether the run declares an ACP access: `protocol: acp`, a `profile:`
-/// (which selects `acp`), or a `via:` that names a shipped harness seat
-/// (`codex` · `claude-code` · …).
+/// Whether the file declares an ACP access, under `run:` or in a task's own
+/// `access:`: `protocol: acp`, a `profile:` (which selects `acp`), or a
+/// `via:` that names a shipped harness seat (`codex` · `claude-code` · …).
 #[must_use]
 pub fn declares_harness_access(wf: &RawWorkflow) -> bool {
-    let Some(access) = wf.run.as_ref().and_then(|run| run.value.access.as_ref()) else {
-        return false;
+    let acp = |access: &nika_schema::types::RunAccess| {
+        access.protocol == Some(nika_types::access::AccessProtocol::Acp)
+            || (access.protocol.is_none() && access.profile.is_some())
+            || (access.via.as_ref())
+                .and_then(nika_schema::types::AccessVia::route)
+                .is_some_and(|via| nika_types::access::HarnessRuntime::lookup(via).is_some())
     };
-    access.protocol == Some(nika_types::access::AccessProtocol::Acp)
-        || (access.protocol.is_none() && access.profile.is_some())
-        || (access.via.as_ref())
-            .and_then(nika_schema::types::AccessVia::route)
-            .is_some_and(|via| nika_types::access::HarnessRuntime::lookup(via).is_some())
+    let run = (wf.run.as_ref()).and_then(|run| run.value.access.as_ref());
+    run.is_some_and(acp)
+        || (wf.tasks.iter())
+            .filter_map(|task| task.value.action.own_access())
+            .any(|access| acp(&access.value))
 }
 
 /// Every `inputs./const./secrets.` name the body references (module-doc parity set).
@@ -236,7 +240,18 @@ impl UsedNames {
         if let Some(model) = &wf.model {
             used.eat(&model.value); // the one templated envelope field
         }
+        // The one expression a selection admits: the input its `via:` reads picks the route
+        // (spec 01 §run), under `run:` and beside a task's `model:` alike.
+        let via = (wf.run.as_ref()).and_then(|run| run.value.access.as_ref());
+        used.eat_via(via);
         used
+    }
+
+    /// The input an `access.via` reads, when it reads one.
+    fn eat_via(&mut self, access: Option<&nika_schema::types::RunAccess>) {
+        if let Some(name) = access.and_then(|access| access.via.as_ref()?.input()) {
+            self.inputs.insert(name.to_owned());
+        }
     }
 
     fn eat_gate(&mut self, gate: Option<&nika_schema::source::Spanned<WhenGate>>) {
@@ -306,6 +321,7 @@ impl UsedNames {
                 for s in [&a.system, &a.model].into_iter().flatten() {
                     self.eat(&s.value);
                 }
+                self.eat_via(a.access.as_ref().map(|access| &access.value));
                 for vision in &a.vision {
                     match &vision.value {
                         VisionInput::File { path } => self.eat(&path.value),
@@ -340,6 +356,7 @@ impl UsedNames {
                 for s in [&a.system, &a.model].into_iter().flatten() {
                     self.eat(&s.value);
                 }
+                self.eat_via(a.access.as_ref().map(|access| &access.value));
                 // The run renders `images.save` with the same scope as the prompt, so a
                 // name read only there is used.
                 if let Some(save) = a.images.as_ref().and_then(|i| i.value.save.as_ref()) {
@@ -968,6 +985,32 @@ mod tests {
         assert!(advice.is_empty(), "used everything stays silent");
     }
 
+    /// An input a `via:` reads picks the route: it is used, under `run:` and in a task, and an
+    /// input nothing reads beside it is still named.
+    #[test]
+    fn an_input_a_via_reads_is_used() {
+        let seat = "seat: { type: { enum: [codex, antigravity] }, default: codex }";
+        for (run, own) in [
+            (
+                "run:\n  access: { via: \"${{ inputs.seat }}\", protocol: acp }\n",
+                "",
+            ),
+            (
+                "",
+                ", access: { via: \"${{ inputs.seat }}\", protocol: acp }",
+            ),
+        ] {
+            for verb in ["infer", "agent"] {
+                let advice = drifted(&format!(
+                    "nika: w\ninputs:\n  {seat}\n  spare: {{ type: string, default: x }}\n{run}\
+                     tasks:\n  a:\n    {verb}: {{ prompt: hi{own} }}\n"
+                ));
+                assert_eq!(advice.len(), 1, "{verb} {run}{own}: {advice:?}");
+                assert!(advice[0].contains("`inputs.spare`"), "{advice:?}");
+            }
+        }
+    }
+
     #[test]
     fn hints_are_sorted_and_deterministic() {
         let first = drifted(
@@ -1217,6 +1260,14 @@ mod tests {
             declares_harness_access(&profiled),
             "a profile alone selects acp"
         );
+        // So is a task that selects its own ACP route.
+        let own = BRIDGED.replace("RUN", "").replace(
+            "      max_turns: 6\n",
+            "      max_turns: 6\n      access: { via: codex, protocol: acp }\n",
+        );
+        let own = parse(&own, FileId::new(0), ParseMode::Strict).expect("fixture parses");
+        assert!(declares_harness_access(&own), "a task's own route");
+        assert!(scan(&own) == advice, "the same grants are kept and judged");
         // An undeclared route a machine plan seats is bridged by the caller.
         let plain = bridged("");
         assert!(!declares_harness_access(&plain));

@@ -1140,6 +1140,7 @@ mod tests {
                 "language.md",
                 "native-and-artifacts.md",
                 "paid-inference.md",
+                "patterns.md",
                 "project.md",
                 "routing.md",
                 "seats-and-images.md",
@@ -1148,7 +1149,7 @@ mod tests {
             ]
             .map(str::to_owned),
         );
-        assert_eq!(shipped, guides, "the thirteen guides the briefs write");
+        assert_eq!(shipped, guides, "the fourteen guides the briefs write");
         assert_eq!(
             linked, guides,
             "all conditional guides reachable from the entry"
@@ -1183,7 +1184,7 @@ mod tests {
     #[test]
     fn plan_creates_both_when_nothing_exists() {
         let p = plan(".", &|_| false, false);
-        assert_eq!(p.len(), 35);
+        assert_eq!(p.len(), 36);
         assert!(p.iter().all(|a| matches!(a, Action::Create { .. })));
         // Schema wiring + agent guide + per-client briefs are the targets.
         let paths: Vec<&str> = p

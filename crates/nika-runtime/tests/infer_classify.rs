@@ -17,7 +17,9 @@ use nika_kernel_mock::{
     MockClock, MockHttp, MockProvider, MockShell, MockToolDefinitionProvider, MockToolExecutor,
 };
 use nika_providers::{ProviderRegistry, ProvidersConfig};
-use nika_runtime::{DeterministicStamper, RunOutcome, Runtime, RuntimeConfig, TaskStatus, VecSink};
+use nika_runtime::{
+    DeterministicStamper, RunOutcome, Runtime, RuntimeConfig, RuntimeError, TaskStatus, VecSink,
+};
 use nika_types::resource::Value as FieldValue;
 use nika_verb_agent::AgentVerb;
 use nika_verb_exec::ExecVerb;
@@ -31,6 +33,19 @@ async fn run(yaml: &str) -> (RunOutcome, Vec<Event>) {
 }
 
 async fn run_over<H>(yaml: &str, registry: ProviderRegistry<H>) -> (RunOutcome, Vec<Event>)
+where
+    H: HttpPostDyn + Send + Sync + 'static,
+{
+    let (outcome, events) = try_run(yaml, registry, MockShell::new()).await;
+    (outcome.expect("the run settles"), events)
+}
+
+/// The run of `yaml` over `registry` and `shell`, settled or refused, with the events it wrote.
+async fn try_run<H>(
+    yaml: &str,
+    registry: ProviderRegistry<H>,
+    shell: MockShell,
+) -> (Result<RunOutcome, RuntimeError>, Vec<Event>)
 where
     H: HttpPostDyn + Send + Sync + 'static,
 {
@@ -48,7 +63,7 @@ where
     );
     let invoke = Arc::new(InvokeVerb::new(Arc::new(MockToolExecutor::new())));
     let runtime = Runtime::new(
-        ExecVerb::new(Arc::new(MockShell::new())),
+        ExecVerb::new(Arc::new(shell)),
         Arc::clone(&invoke),
         InferVerb::new(Arc::new(registry), "mock/echo"),
         AgentVerb::new(
@@ -62,10 +77,7 @@ where
     );
     let mut stamper = DeterministicStamper::new();
     let mut sink = VecSink::new();
-    let outcome = runtime
-        .run(&wf, &report, &mut stamper, &mut sink)
-        .await
-        .expect("the run settles");
+    let outcome = runtime.run(&wf, &report, &mut stamper, &mut sink).await;
     (outcome, sink.into_events())
 }
 
@@ -185,13 +197,34 @@ async fn rendered_options_that_break_the_law_fail_before_any_call() {
     assert!(classified(&events).is_empty());
 }
 
-/// A decision model that renders at run on an `agent:` is refused before anything is sent.
+/// A decision model a declared default seats on an `agent:` is refused at launch: the run reads
+/// the seat before any effect (spec 02 §Decision models), so not one event is written.
 #[tokio::test]
-async fn a_rendered_decision_model_on_an_agent_is_refused() {
+async fn a_seated_decision_model_on_an_agent_is_refused_at_launch() {
     let yaml = "nika: classify-agent\ninputs:\n  m: { type: string, default: \"mock/decision\" }\ntasks:\n  loop:\n    agent:\n      model: \"${{ inputs.m }}\"\n      prompt: \"Sort the inbox.\"\n      max_tokens_total: 100\n";
-    let (outcome, _) = run(yaml).await;
+    let registry = ProviderRegistry::without_http(ProvidersConfig::default());
+    let (outcome, events) = try_run(yaml, registry, MockShell::new()).await;
+    let err = outcome.expect_err("refused at launch");
+    assert_eq!(err.spec_code(), "NIKA-1707");
+    let detail = err.to_string();
+    assert!(
+        detail.contains("`loop` · NIKA-INFER-008: agent.model `mock/decision` is a decision model"),
+        "{detail}"
+    );
+    assert!(events.is_empty(), "{events:?}");
+}
+
+/// A decision model only a task output decides, on an `agent:`, is refused before anything is
+/// sent to it: the launch cannot read that seat, the dispatch does.
+#[tokio::test]
+async fn a_decision_model_a_task_output_decides_is_refused_on_an_agent() {
+    let yaml = "nika: classify-agent\npermits: { exec: [\"true\"] }\ntasks:\n  pick:\n    exec: { command: [\"true\"] }\n  loop:\n    with: { m: \"${{ tasks.pick.output }}\" }\n    agent:\n      model: \"${{ with.m }}\"\n      prompt: \"Sort the inbox.\"\n      max_tokens_total: 100\n";
+    let registry = ProviderRegistry::without_http(ProvidersConfig::default());
+    let shell = MockShell::new().enqueue_ok("mock/decision");
+    let (outcome, _) = try_run(yaml, registry, shell).await;
+    let outcome = outcome.expect("the run settles");
     let error = outcome.records["loop"].error.as_ref().expect("an error");
-    assert_eq!(error.code, "NIKA-INFER-008");
+    assert_eq!(error.code, "NIKA-INFER-008", "{}", error.message);
 }
 
 /// A generative model that writes `Invoice` chose no offered key (spec 02 §Classification · never

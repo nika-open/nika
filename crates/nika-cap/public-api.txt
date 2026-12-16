@@ -1287,6 +1287,8 @@ pub unsafe fn nika_cap::WithheldNative::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_cap::WithheldNative
 pub fn nika_cap::WithheldNative::from(t: T) -> T
 pub const nika_cap::DANGEROUS_ENV_VARS: &[&str]
+pub const nika_cap::FETCH_REDIRECTS_FIELDS: &[&str]
+pub const nika_cap::FETCH_RESPONSE_FIELDS: &[&str]
 pub const nika_cap::FILE_PLUMBING_PROGRAMS: &[&str]
 pub const nika_cap::HTTP_CLIENT_PROGRAMS: &[&str]
 pub const nika_cap::HUMAN_GATE_TOOL: &str

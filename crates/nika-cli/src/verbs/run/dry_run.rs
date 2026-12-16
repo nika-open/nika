@@ -175,7 +175,7 @@ fn verdict(
     let refusal =
         nika_runtime::plan_refusal(plan).or_else(|| nika_runtime::modelless_refusal(wf, plan));
     if let Some(pin) = &plan.pin {
-        if plan.pin_refusal.is_some()
+        if plan.pin_refusal().is_some()
             && let Some(err) = &refusal
         {
             println!("access: pinned `{pin}` · REFUSED · {err} → the run refuses before task 1");
@@ -183,12 +183,14 @@ fn verdict(
             println!("access: pinned `{pin}` · admitted · seat present · sign-in judged at run");
         }
     }
-    if plan.pin_refusal.is_none()
+    if plan.pin_refusal().is_none()
         && let Some(err) = &refusal
     {
         println!("access: REFUSED · {err} → the run refuses before task 1");
     }
-    for (model, lane) in plan.admitted() {
+    // One line per lane: two tasks on one model and two routes give two lines.
+    for (row, lane) in plan.admitted() {
+        let model = row.label();
         let seat = if lane.plan.chosen == AccessClass::Harness {
             " · subscription seat · usage billed to the seat"
         } else {
@@ -225,12 +227,17 @@ fn project_access(mut payload: serde_json::Value, plan: &ExecutionAccessPlan) ->
     let seated = plan
         .admitted()
         .any(|(_, lane)| lane.plan.chosen == AccessClass::Harness);
+    // One seat keeps its one key; a run whose tasks ride several lists them all.
+    let seats = plan.seats();
     payload["access"] = serde_json::json!({
         "requested": plan.pin,
         "resolved": plan.is_admitted(),
-        "seat": plan.seat,
+        "seat": (seats.len() == 1).then(|| seats[0]),
         "plans": rows,
     });
+    if seats.len() > 1 {
+        payload["access"]["seats"] = serde_json::json!(seats);
+    }
     if seated {
         let tasks = payload["cost"]["tasks"]
             .as_array()

@@ -91,7 +91,7 @@ async fn tried(source: &str) -> TestResult<RunOutcome> {
 /// run, yet the render meets that error on an example of the stories: the trial fails there.
 #[tokio::test]
 async fn a_step_after_a_model_step_that_fails_on_its_shape_fails_the_trial() -> TestResult<()> {
-    let outcome = tried(&digest(".day.date")).await?;
+    let outcome = Box::pin(tried(&digest(".day.date"))).await?;
     assert!(!outcome.ok, "{outcome:?}");
     let render = &outcome.records["render"];
     assert_eq!(render.status, TaskStatus::Failure);
@@ -111,9 +111,9 @@ async fn a_step_after_a_model_step_that_fails_on_its_shape_fails_the_trial() -> 
 /// A render that reads the stories as their shape says passes: nothing is claimed.
 #[tokio::test]
 async fn a_step_that_reads_the_shape_right_passes() -> TestResult<()> {
-    let outcome = tried(&digest(
+    let outcome = Box::pin(tried(&digest(
         "[.items[] | .title + \" \" + (.url // \"\")] | join(\"\\n\")",
-    ))
+    )))
     .await?;
     assert!(outcome.ok, "{:?}", outcome.records.get("render"));
     Ok(())
@@ -123,7 +123,7 @@ async fn a_step_that_reads_the_shape_right_passes() -> TestResult<()> {
 /// program's: nothing is claimed.
 #[tokio::test]
 async fn a_failure_of_the_examples_content_is_never_claimed() -> TestResult<()> {
-    let outcome = tried(&digest(".items[0].title | tonumber")).await?;
+    let outcome = Box::pin(tried(&digest(".items[0].title | tonumber"))).await?;
     assert!(outcome.ok, "{:?}", outcome.records.get("render"));
     Ok(())
 }

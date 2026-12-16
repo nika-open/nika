@@ -612,9 +612,11 @@ fn run_admitted_context_over(
     // One Door · wave 1: the access plan is resolved ONCE per attempt —
     // the dry-run preview, the composer, the announce, the resume
     // judgment and the admission belt all PROJECT this value.
-    let plan = world
-        .driver
-        .resolve_access_plan(request.model_override, request.access_pin);
+    let plan = world.driver.resolve_access_plan(
+        request.model_override,
+        request.access_pin,
+        &inputs.values,
+    );
     if request.dry_run {
         return request.dry_run_lane(&world, (source, &wf, &report), &plan);
     }

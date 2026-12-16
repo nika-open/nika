@@ -32,6 +32,7 @@ mod unit {
             child_closures: BTreeMap::new(),
             access_pin: None,
             lane_access: BTreeMap::new(),
+            routes: BTreeMap::new(),
             groups: BTreeMap::new(),
             secret_routes: crate::task::SecretRoutes::default(),
         }

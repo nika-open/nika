@@ -459,8 +459,7 @@ fn run_source_with_profile_and_slots(
         && skills.findings.is_empty();
     // This door names the file, so it may read the project the run roots its seat in, for the
     // `agent-profile` hint (#2031); only a declared profile needs it, and stdin names no file.
-    let declares_profile = nika_service_execution::access::declared_requirement(&wf)
-        .is_some_and(|requirement| requirement.profile.is_some());
+    let declares_profile = nika_service_execution::access::declared_profile(&wf).is_some();
     let project = (declares_profile && path != "-")
         .then(|| nika_cli_host::source::execution_project(path).ok())
         .flatten()

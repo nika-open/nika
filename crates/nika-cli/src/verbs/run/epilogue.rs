@@ -326,12 +326,19 @@ pub(super) fn failure_witnesses<'v>(
     view: &'v crate::RunView,
     wf: &nika_schema::raw::RawWorkflow,
 ) -> Vec<&'v str> {
-    let names_its_seat = (wf.run.as_ref())
-        .and_then(|run| run.value.access_requirement())
-        .is_some_and(|requirement| requirement.via.is_some());
+    // The selection that serves the row's task names its seat: its own `access.via`, else the
+    // run's. Another seat is refused by that declaration, the same one changes nothing.
+    let names_its_seat = |id: &str| {
+        (wf.tasks.iter().map(|task| &task.value))
+            .find(|task| task.id.value == id)
+            .is_some_and(|task| {
+                (nika_schema::selection::task_candidates(wf, task).iter())
+                    .any(|asked| asked.via.is_some())
+            })
+    };
     let pin_cannot_change = |row: &crate::TaskRow| {
         row.seat_failure.as_deref() == Some("turn_failed")
-            || (names_its_seat && row.access.as_deref() == Some("harness"))
+            || (names_its_seat(&row.id) && row.access.as_deref() == Some("harness"))
     };
     view.workflow_detail
         .iter()

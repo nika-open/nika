@@ -292,6 +292,7 @@ where
             &value_taint,
             &cleanup_buffer,
             crate::dispatch::DispatchCtx {
+                task: cleanup.id.value.as_str(),
                 deadline: Some(limit),
                 // law 6 · a cleanup child inherits the run's remaining budget.
                 child_budget: ledger.remaining_usd(),

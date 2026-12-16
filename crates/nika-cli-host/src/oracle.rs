@@ -452,15 +452,13 @@ pub fn native_hints(report: &CheckReport) -> usize {
         .count()
 }
 
-/// Whether the plan is judged over this machine's access rows: a task dials a model, the
-/// operator pins a route, or the file declares one (`run.access` naming a `via:` or a
-/// `protocol:`). The run door probes on the same facts (`lazy_plan`): a declared route judged
-/// over no rows reads as a binary built without agentic CLI adapters (measured on 0.123.2).
+/// Whether the plan is judged over this machine's access rows: a task dials a model (the only
+/// task a selection serves) or the operator pins a route. The run door probes on the same facts
+/// (`lazy_plan`): a declared route judged over no rows reads as a binary built without agentic
+/// CLI adapters (measured on 0.123.2). A `run.access` no task uses selects nothing: only its
+/// shape is judged, and neither door reads this machine's rows for it.
 fn needs_access_rows(wf: &RawWorkflow, access_pin: Option<&str>) -> bool {
-    dials_a_model(wf)
-        || access_pin.is_some()
-        || nika_service_execution::access::declared_requirement(wf)
-            .is_some_and(|requirement| requirement.selects_path())
+    dials_a_model(wf) || access_pin.is_some()
 }
 
 /// Judge an already-checked workflow — the fold every door shares: the
@@ -488,7 +486,9 @@ pub fn judge(
     models.findings.extend(capacity.iter().cloned());
     // The effective workflow already carries any audit_source override.
     // An unrelated static lane does not supply a missing task model.
-    let modelless = nika_service_execution::access::first_modelless_task(wf);
+    // The model-less task the run would refuse: the first one its own route seats nothing for.
+    let modelless = nika_runtime::first_unseated_modelless_task(wf, &plan)
+        .or_else(|| nika_service_execution::access::first_modelless_task(wf));
     // The ACCESS question's premise: a file with no `infer:`/`agent:`
     // task is not waiting on a seat, it will never ask for one.
     let mut layers = verdict_layers_for(&plan, valid, &capacity, modelless)
@@ -1094,12 +1094,16 @@ mod tests {
         );
     }
 
-    /// Measured on 0.123.2 · a file that declares its route and dials no model. `nika run`
-    /// resolves the declared route over this machine's rows and exits 0; check judged it over
-    /// NO rows, so the route read as a binary built without agentic CLI adapters.
+    /// A file that declares its route and dials no model: the route serves no task, so neither
+    /// door judges it over this machine's rows (measured on 0.123.2, check judged it over NO
+    /// rows and the route read as a binary built without agentic CLI adapters).
     const DECLARED_ROUTE_BUILTIN_ONLY: &str = "nika: declared\nrun:\n  access: { via: codex, protocol: acp, fallback: none }\npermits:\n  tools: [\"nika:jq\"]\ntasks:\n  shape:\n    invoke: { tool: nika:jq, args: { input: [1, 2], expression: length } }\n";
 
-    /// The run door's probe law (`lazy_plan`): a flag, a dial or a declared route.
+    /// The same route serving a model-less `agent:` task.
+    const DECLARED_ROUTE_AGENT: &str = "nika: declared\nrun:\n  access: { via: codex, protocol: acp, fallback: none }\npermits: {}\ntasks:\n  shape:\n    agent: { prompt: \"count to two\" }\n";
+
+    /// The run door's probe law (`lazy_plan`): a flag or a dial; a declared route is judged where
+    /// it serves a task, never where it serves none.
     #[test]
     fn a_declared_route_needs_this_machines_access_rows() {
         let parse = |source: &str| {
@@ -1107,7 +1111,11 @@ mod tests {
                 .expect("the fixture parses")
         };
         let declared = parse(DECLARED_ROUTE_BUILTIN_ONLY);
-        assert!(needs_access_rows(&declared, None), "a declared route");
+        assert!(!needs_access_rows(&declared, None), "a route no task uses");
+        assert!(
+            needs_access_rows(&parse(DECLARED_ROUTE_AGENT), None),
+            "a route a task uses"
+        );
         let undeclared = parse(&DECLARED_ROUTE_BUILTIN_ONLY.replace(
             "run:\n  access: { via: codex, protocol: acp, fallback: none }\n",
             "",
@@ -1124,9 +1132,9 @@ mod tests {
     #[test]
     fn a_declared_route_never_reads_as_a_binary_without_adapters() {
         const NOT_COMPILED: &str = "built without agentic CLI adapters";
-        let audit = audit(DECLARED_ROUTE_BUILTIN_ONLY);
+        let audit = audit(DECLARED_ROUTE_AGENT);
         assert!(
-            audit.verdict.plan.requirement.is_some(),
+            audit.verdict.plan.task("shape").requirement().is_some(),
             "the plan carries the declared route"
         );
         assert!(
@@ -1139,7 +1147,7 @@ mod tests {
             "{:?}",
             audit.verdict.layers.blockers
         );
-        let refusal = format!("{:?}", audit.verdict.plan.pin_refusal);
+        let refusal = format!("{:?}", audit.verdict.plan.pin_refusal());
         assert!(!refusal.contains(NOT_COMPILED), "{refusal}");
     }
 
@@ -1179,7 +1187,14 @@ mod tests {
                 audit.verdict.clean,
                 "model-less is legal, access is separate"
             );
-            assert!(audit.verdict.plan.lane("mock/echo").is_some());
+            assert!(
+                audit
+                    .verdict
+                    .plan
+                    .task("explicit")
+                    .lane("mock/echo")
+                    .is_some()
+            );
             assert!(audit.verdict.plan.is_admitted());
             assert_eq!(audit.verdict.layers.access_ready, Some(false));
             assert_eq!(audit.verdict.layers.run_ready(), Some(false));
@@ -1640,7 +1655,7 @@ mod tests {
                 AuditOptions::new(model_override, Some("not-a-real-access-pin")),
             )
             .expect("parses");
-            assert!(audit.verdict.plan.pin_refusal.is_some());
+            assert!(audit.verdict.plan.pin_refusal().is_some());
             assert_eq!(audit.verdict.layers.access_ready, Some(false));
             assert_eq!(audit.verdict.layers.run_ready(), Some(false));
             assert!(
@@ -1667,13 +1682,14 @@ mod tests {
                     AuditOptions::new(model_override, access_pin),
                 )
                 .expect("parses");
-                assert!(audit.verdict.plan.lane("mock/echo").is_some());
+                let plan = &audit.verdict.plan;
+                assert!(plan.task("explicit").lane("mock/echo").is_some());
                 assert!(matches!(
-                    audit.verdict.plan.lanes.get("unavailable-provider/model"),
+                    plan.task("refused").verdict("unavailable-provider/model"),
                     Some(nika_providers::LaneVerdict::Refused(_))
                 ));
                 assert_eq!(
-                    audit.verdict.plan.pin_refusal.is_some(),
+                    audit.verdict.plan.pin_refusal().is_some(),
                     access_pin.is_some()
                 );
                 assert_eq!(audit.verdict.layers.access_ready, Some(false));

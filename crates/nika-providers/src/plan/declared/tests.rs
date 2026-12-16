@@ -80,11 +80,11 @@ fn plan(
     probes: &[ProviderProbe],
     pin: Option<&str>,
     req: &AccessRequirement,
-) -> ExecutionAccessPlan {
-    resolve_execution_plan_declared(needs, probes, pin, verbs(needs), Some(req))
+) -> RoutePlan {
+    resolve(needs, probes, pin, verbs(needs), req)
 }
 
-fn refusal(plan: &ExecutionAccessPlan) -> (&'static str, String) {
+fn refusal(plan: &RoutePlan) -> (&'static str, String) {
     let (code, message) = match plan.pin_refusal.as_ref().expect("refused") {
         PinRefusal::UnknownToken { message } => ("1802", message),
         PinRefusal::PinUnsatisfied { message } => ("1801", message),
@@ -105,8 +105,8 @@ fn without_a_requirement_the_plan_is_the_existing_one() {
         infer("openai/gpt-5-mini"),
         agent("mistral/mistral-small-latest"),
     ];
-    let old = resolve_execution_plan_for(&needs, &probes, None, verbs(&needs));
-    let new = resolve_execution_plan_declared(&needs, &probes, None, verbs(&needs), None);
+    let old = RoutePlan::resolve_undeclared(&needs, &probes, None, verbs(&needs));
+    let new = RoutePlan::resolve(&needs, &probes, None, verbs(&needs), None);
     assert_eq!(old, new);
     assert_eq!(new.requirement, None);
     assert_eq!(new.resume_pin(), None);
@@ -264,28 +264,34 @@ fn a_flag_that_contradicts_the_file_refuses() {
     assert!(message.contains("run.access.protocol: api"), "{message}");
 }
 
+/// A route with no lane, under `pin` and `requirement`.
+fn held(pin: Option<&str>, requirement: Option<AccessRequirement>) -> RoutePlan {
+    let mut route = RoutePlan::new(BTreeMap::new(), pin.map(str::to_owned), None, None);
+    route.requirement = requirement;
+    route
+}
+
 /// The plan helpers: the effective route, the resume identity.
 #[test]
 fn the_route_and_the_resume_pin_follow_the_requirement() {
     let req = codex_route().with_effort(Some("high".into()));
-    let plan = ExecutionAccessPlan::new(BTreeMap::new(), None, None, None)
-        .with_requirement(Some(req.clone()));
+    let plan = held(None, Some(req.clone()));
     assert_eq!(plan.route_pin(), Some("codex"));
     assert_eq!(
         plan.resume_pin().as_deref(),
         Some("run.access[via=codex;protocol=acp;effort=high]")
     );
-    let flagged = ExecutionAccessPlan::new(BTreeMap::new(), Some("codex".into()), None, None)
-        .with_requirement(Some(req));
+    let flagged = held(Some("codex"), Some(req));
     assert_eq!(
         flagged.resume_pin().as_deref(),
         Some("codex · run.access[via=codex;protocol=acp;effort=high]")
     );
-    let acp = ExecutionAccessPlan::new(BTreeMap::new(), None, None, None).with_requirement(Some(
-        AccessRequirement::new().with_protocol(Some(AccessProtocol::Acp)),
-    ));
+    let acp = held(
+        None,
+        Some(AccessRequirement::new().with_protocol(Some(AccessProtocol::Acp))),
+    );
     assert_eq!(acp.route_pin(), Some("harness"));
-    let old = ExecutionAccessPlan::new(BTreeMap::new(), Some("api".into()), None, None);
+    let old = held(Some("api"), None);
     assert_eq!(
         old.resume_pin().as_deref(),
         Some("api"),
@@ -652,7 +658,7 @@ mod seats {
         );
     }
 
-    fn plan_for_api(req: &AccessRequirement) -> ExecutionAccessPlan {
+    fn plan_for_api(req: &AccessRequirement) -> RoutePlan {
         plan(
             &[agent("openai/gpt-5.5")],
             &[api_probe("openai", true)],
@@ -790,7 +796,7 @@ fn a_rendered_model_rides_the_declared_seat_with_its_lane() {
 #[test]
 fn an_undeclared_or_effort_only_plan_never_refuses_a_rendered_model() {
     let probes = [api_probe("deepseek", true), api_probe("mistral", true)];
-    let bare = resolve_execution_plan_for(&[], &probes, None, VerbNeeds::new(true, false));
+    let bare = RoutePlan::resolve_undeclared(&[], &probes, None, VerbNeeds::new(true, false));
     assert_eq!(
         bare.task_lane("mistral/mistral-small-latest", VerbNeeds::new(true, false)),
         Ok(None)
@@ -842,7 +848,7 @@ fn a_tier_only_plan_refuses_a_rendered_model_on_its_provider_path() {
 fn a_rendered_model_is_bound_by_an_operator_pin() {
     let probes = [api_probe("deepseek", true), api_probe("mistral", true)];
     let pinned =
-        resolve_execution_plan_for(&[], &probes, Some("deepseek"), VerbNeeds::new(true, true));
+        RoutePlan::resolve_undeclared(&[], &probes, Some("deepseek"), VerbNeeds::new(true, true));
     assert!(pinned.is_admitted(), "{:?}", pinned.pin_refusal);
     match pinned.task_lane("mistral/mistral-small-latest", VerbNeeds::new(true, false)) {
         Err(PinRefusal::PinUnsatisfied { message }) => {
@@ -895,4 +901,43 @@ fn a_claude_5_lane_carries_a_documented_effort() {
             && message.contains("no effort level"),
         "{message}"
     );
+}
+
+/// A task's own selection is refused in its own words: the same laws, the field of the block the
+/// task wrote, and never `run.access`.
+#[test]
+fn a_refusal_names_the_block_that_wrote_the_selection() {
+    let probes = [api_probe("openai", true), api_probe("deepseek", true)];
+    let own = |req: AccessRequirement| req.written_in(SelectionSite::Agent, SelectionSite::Agent);
+    let via = |id: &str| AccessRequirement::new().with_via(Some(id.to_owned()));
+    let needs = [agent("openai/gpt-5-mini")];
+    let api = || via("openai").with_protocol(Some(AccessProtocol::Api));
+    for (req, pin, field) in [
+        (via("harness"), None, "`agent.access.via: harness`"),
+        (
+            via("openai").with_protocol(Some(AccessProtocol::Acp)),
+            None,
+            "`agent.access.protocol: acp`",
+        ),
+        (api(), Some("deepseek"), "`agent.access.via: openai`"),
+        (
+            via("openai").with_profile(Some("draw".into())),
+            None,
+            "`agent.access.profile: draw`",
+        ),
+        (
+            api().with_service_tier(Some(ServiceTier::Fast)),
+            None,
+            "`agent.access.service_tier: fast`",
+        ),
+        (
+            api().with_effort(Some("no-such-effort".into())),
+            None,
+            "`agent.reasoning.effort: no-such-effort`",
+        ),
+    ] {
+        let (_, message) = refusal(&plan(&needs, &probes, pin, &own(req)));
+        assert!(message.contains(field), "{field}: {message}");
+        assert!(!message.contains("run.access"), "{message}");
+    }
 }

@@ -87,10 +87,22 @@ pub fn declared_acp_seat(requirement: Option<&AccessRequirement>) -> Result<&str
     Ok(seat)
 }
 
-/// The sessions `wf` opens on its route, from its checked model requirements
-/// (task `model:` ?? envelope) joined with the verb of every task that
-/// resolves to each model: completion targets first, then agent targets,
-/// each in the report's model order.
+/// Why no session can be asked of a run whose `run.access.via` reads an input: the run picks its
+/// route when it starts, so `None` when the file names its route itself.
+#[must_use]
+pub fn route_picked_at_start(wf: &RawWorkflow) -> Option<&'static str> {
+    nika_schema::selection::Selection::of_run(wf).input().map(|_| {
+        "the workflow's `run.access.via` reads an input: the run picks its route when it starts, \
+         so there is no one route to ask"
+    })
+}
+
+/// The sessions `wf` opens on the run's route, from its checked model
+/// requirements (task `model:` ?? envelope) joined with the verb of every task
+/// that resolves to each model and that the run's selection serves: a task
+/// that selects its own route opens its sessions there, never on this one.
+/// Completion targets first, then agent targets, each in the report's model
+/// order.
 #[must_use]
 pub fn offer_targets(wf: &RawWorkflow, report: &CheckReport) -> Vec<OfferTarget> {
     let mut completion = Vec::new();
@@ -102,6 +114,10 @@ pub fn offer_targets(wf: &RawWorkflow, report: &CheckReport) -> Vec<OfferTarget>
                 .tasks
                 .iter()
                 .find(|task| task.value.id.value == *id)
+                .filter(|task| {
+                    nika_schema::selection::Selection::of_task(wf, &task.value)
+                        .is_none_or(|selection| !selection.is_own())
+                })
                 .map(|task| &task.value.action);
             match action {
                 Some(RawAction::Infer(_)) => infer_tasks.push(id.clone()),

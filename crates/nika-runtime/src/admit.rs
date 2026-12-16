@@ -23,7 +23,7 @@ pub(crate) use mcp_cost::{mcp_dispatch_refusal, unpriced_mcp_cap_refusal};
 // The pre-effect model resolver lives beside the static analysis it builds on.
 pub use nika_check::analyzer::effective_workflow;
 pub use nika_check::analyzer::resolve_model_expr;
-use nika_check::analyzer::resolved_infer_models;
+use nika_check::analyzer::{resolved_infer_models, resolved_task_models};
 // The `--task` cone cut is a pure graph walk beside the edges it reads.
 pub use nika_check::analyzer::scope_to_task;
 // The static builtin floor and the unpriced-cloud class read the catalog beside it.
@@ -74,6 +74,9 @@ pub(crate) fn gates_with_transport(
     // only when `--access` was typed. A bare embedder keeps the pin gate.
     match plan {
         Some(plan) => {
+            if let Some(err) = foreign_plan_refusal(wf, plan, overrides) {
+                return Err(err);
+            }
             if let Some(err) = plan_refusal(plan) {
                 return Err(err);
             }
@@ -96,15 +99,16 @@ pub(crate) fn gates_with_transport(
     Ok(())
 }
 
-/// Whether a harness seat serves every model this run names, so the seat's subscription
+/// Whether a harness seat serves every model call this run makes, so the seat's subscription
 /// bounds its model spend and a cost cap meters the priced builtins only. The answer is the
-/// router's own: dispatch sends a call to a seat exactly when the frozen plan names one for
-/// the call's model ([`ExecutionAccessPlan::seat_for`]: a pinned seat serves every model, a
-/// resolved seat the lanes that chose it). It is asked for each model the launch can resolve
-/// ([`nika_check::analyzer::resolved_infer_models`]: a task's own `model:`, the operator's
-/// `--model`, the envelope's, with the bindings and declared defaults applied). A model no
-/// seat serves rides the provider path and unseats the run, and a run that names no model is
-/// not seated. A model only the run decides is judged before its own request.
+/// router's own: dispatch sends a task's call to a seat exactly when the frozen plan's route of
+/// THAT task names one for its model ([`nika_providers::RoutePlan::seat_for`]: a pinned seat
+/// serves every model, a resolved seat the lanes that chose it). It is asked for each task
+/// whose model the launch can resolve ([`nika_check::analyzer::resolved_task_models`]: its own
+/// `model:`, the operator's `--model`, the envelope's, with the bindings and declared defaults
+/// applied), on every route the task can take. A call no seat serves rides the provider path
+/// and unseats the run, and a run that names no model is not seated. A model only the run
+/// decides is judged before its own request.
 ///
 /// The host's preflight and the run's launch gate both ask here. They used to answer apart:
 /// the preflight read the plan's lanes, the launch said no, and a run the preflight had just
@@ -115,15 +119,85 @@ pub fn seated_on_harness(
     (model_override, overrides): (Option<&str>, &BTreeMap<String, Value>),
     plan: &ExecutionAccessPlan,
 ) -> bool {
-    let models = resolved_infer_models(wf, model_override, overrides);
-    !models.is_empty() && models.iter().all(|model| plan.seat_for(model).is_some())
+    let calls = resolved_task_models(wf, model_override, overrides);
+    !calls.is_empty()
+        && (calls.iter()).all(|(task, model)| {
+            plan.task_routes(task)
+                .all(|route| route.seat_for(model).is_some())
+        })
+}
+
+/// One seat a task may ride, as a static law judges it: the seat's id, and whether the
+/// selection holds the task to an ACP session (declared, or selected by a profile).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct TaskSeat {
+    /// The seat (`codex` · `claude-code` · …).
+    pub seat: String,
+    /// The task's selection holds it to `acp`.
+    pub over_acp: bool,
+}
+
+/// What `task` of `wf` rides for its call of `model`, once per route `plan` gives it (one in a
+/// run, one per member where a check found a choice an input picks from): the seat the route
+/// serves the model with, else the one its selection names, or `None` for the provider path. A
+/// route a plan built with no selection at all reads the one the file writes for the task. The
+/// one answer the static seat laws, the harness hints and the run's admission read.
+#[must_use]
+pub fn task_seats(
+    wf: &RawWorkflow,
+    task: &RawTask,
+    model: &str,
+    plan: &ExecutionAccessPlan,
+) -> Vec<Option<TaskSeat>> {
+    fn named(asked: &nika_types::access::AccessRequirement) -> Option<&str> {
+        (asked.via.as_deref())
+            .filter(|via| nika_types::access::HarnessRuntime::lookup(via).is_some())
+    }
+    let acp = |asked: Option<&nika_types::access::AccessRequirement>| {
+        asked.and_then(nika_types::access::AccessRequirement::effective_protocol)
+            == Some(nika_types::access::AccessProtocol::Acp)
+    };
+    let written = nika_schema::selection::task_candidates(wf, task);
+    let mut seats: Vec<Option<TaskSeat>> = Vec::new();
+    let mut push = |seat: Option<TaskSeat>| {
+        if !seats.contains(&seat) {
+            seats.push(seat);
+        }
+    };
+    for route in plan.task_routes(&task.id.value) {
+        match route.requirement() {
+            Some(asked) => push(
+                (route.seat_for(model).or_else(|| named(asked))).map(|seat| TaskSeat {
+                    seat: seat.to_owned(),
+                    over_acp: acp(Some(asked)),
+                }),
+            ),
+            None if written.is_empty() => push(route.seat_for(model).map(|seat| TaskSeat {
+                seat: seat.to_owned(),
+                over_acp: false,
+            })),
+            None => {
+                for asked in &written {
+                    push(
+                        (route.seat_for(model).or_else(|| named(asked))).map(|seat| TaskSeat {
+                            seat: seat.to_owned(),
+                            over_acp: acp(Some(asked)),
+                        }),
+                    );
+                }
+            }
+        }
+    }
+    seats
 }
 
 #[must_use]
 /// The `agent:` tasks a harness seat serves, each with that seat, in file order: the check door
 /// and the run's admission read this one list.
 ///
-/// the plan's seat for the task's model, else the seat `run.access.via` declares. A task
+/// Each task's seats are those of its own routes ([`task_seats`]): two tasks on one model may
+/// ride two seats, and a task an input routes is listed once per seat it can pick. A task
 /// with a `tools:` whitelist is native-only — a harness refuses it (its `schema:` is
 /// validated by Nika on the seat's final message).
 pub fn harness_agents(
@@ -131,24 +205,20 @@ pub fn harness_agents(
     report: &CheckReport,
     plan: &ExecutionAccessPlan,
 ) -> Vec<(String, String)> {
-    let declared = (wf.run.as_ref())
-        .and_then(|run| run.value.access.as_ref())
-        .and_then(|access| access.via.as_ref()?.route())
-        .filter(|via| nika_types::access::HarnessRuntime::lookup(via).is_some());
     (wf.tasks.iter())
-        .filter_map(|task| {
-            let nika_schema::raw::RawAction::Agent(agent) = &task.value.action else {
-                return None;
-            };
-            if !agent.tools.is_empty() {
-                return None;
-            }
+        .filter(|task| {
+            matches!(&task.value.action,
+                nika_schema::raw::RawAction::Agent(agent) if agent.tools.is_empty())
+        })
+        .flat_map(|task| {
             let id = &task.value.id.value;
             let model = (report.requirements.models.iter())
                 .find(|req| req.tasks.contains(id))
                 .map_or("", |req| req.model.as_str());
-            let seat = plan.seat_for(model).or(declared)?;
-            Some((id.clone(), seat.to_owned()))
+            (task_seats(wf, &task.value, model, plan)
+                .into_iter()
+                .flatten())
+            .map(|seat| (id.clone(), seat.seat))
         })
         .collect()
 }
@@ -228,10 +298,10 @@ pub(crate) fn gates(
 /// a missing task model.
 #[must_use]
 pub fn modelless_refusal(wf: &RawWorkflow, plan: &ExecutionAccessPlan) -> Option<RuntimeError> {
-    if plan.seat.is_some() || plan.pin_refusal.is_some() {
+    if plan.pin_refusal().is_some() {
         return None;
     }
-    let task = first_modelless_task(wf)?;
+    let task = first_unseated_modelless_task(wf, plan)?;
     Some(RuntimeError::AccessNoPath {
         message: format!(
             "task `{task}` names no model and no seat is pinned — set `model: \
@@ -246,17 +316,84 @@ pub fn modelless_refusal(wf: &RawWorkflow, plan: &ExecutionAccessPlan) -> Option
 /// [`nika_check::with_model_override`]; unrelated model lanes do not supply it.
 #[must_use]
 pub fn first_modelless_task(wf: &RawWorkflow) -> Option<&str> {
-    if wf.model.is_some() {
-        return None;
+    modelless_tasks(wf).next()
+}
+
+/// The first model-less task whose route under `plan` spawns no seat: it rides a seat or
+/// nothing, so it has no path ([`modelless_refusal`]). Each task asks its own route: a seat
+/// another task's route spawns does not serve it.
+#[must_use]
+pub fn first_unseated_modelless_task<'w>(
+    wf: &'w RawWorkflow,
+    plan: &ExecutionAccessPlan,
+) -> Option<&'w str> {
+    modelless_tasks(wf).find(|task| plan.task(task).seat().is_none())
+}
+
+/// The `infer:`/`agent:` tasks without a task or envelope model, in file order.
+fn modelless_tasks(wf: &RawWorkflow) -> impl Iterator<Item = &str> {
+    (wf.tasks.iter())
+        .filter(|_| wf.model.is_none())
+        .filter_map(|task| match &task.value.action {
+            nika_schema::raw::RawAction::Infer(a) if a.model.is_none() => {
+                Some(task.value.id.value.as_str())
+            }
+            nika_schema::raw::RawAction::Agent(a) if a.model.is_none() => {
+                Some(task.value.id.value.as_str())
+            }
+            _ => None,
+        })
+}
+
+/// A plan the run may not execute as it stands, refused before the prologue: one a check
+/// resolved over a choice no caller picked from, one whose tasks with a route of their own are
+/// not this file's, or one that routes a task another way than the selection this run's inputs
+/// pick for it. Each would seat a task on a route its file and its caller did not choose.
+#[must_use]
+pub fn foreign_plan_refusal(
+    wf: &RawWorkflow,
+    plan: &ExecutionAccessPlan,
+    overrides: &BTreeMap<String, Value>,
+) -> Option<RuntimeError> {
+    let refused = |message: String| Some(RuntimeError::AccessNoPath { message });
+    if !plan.is_settled() {
+        return refused(
+            "the access plan lists several routes for a task an input routes: a run executes \
+             the one its inputs pick, resolved for those inputs (nothing ran)"
+                .to_owned(),
+        );
     }
-    wf.tasks.iter().find_map(|task| match &task.value.action {
-        nika_schema::raw::RawAction::Infer(a) if a.model.is_none() => {
-            Some(task.value.id.value.as_str())
-        }
-        nika_schema::raw::RawAction::Agent(a) if a.model.is_none() => {
-            Some(task.value.id.value.as_str())
-        }
-        _ => None,
+    let own: Vec<&str> = (wf.tasks.iter().map(|task| &task.value))
+        .filter(|task| {
+            nika_schema::selection::Selection::of_task(wf, task).is_some_and(|s| s.is_own())
+        })
+        .map(|task| task.id.value.as_str())
+        .collect();
+    if plan.own_tasks().ne(own.iter().copied()) {
+        return refused(
+            "the access plan was resolved for another file: the tasks that select their own \
+             route are not this workflow's (nothing ran)"
+                .to_owned(),
+        );
+    }
+    // A route an input picks is the one these inputs pick. A route the file names itself is the
+    // plan's to resolve: an embedder may carry its own resolution of it.
+    (wf.tasks.iter().map(|task| &task.value)).find_map(|task| {
+        nika_schema::selection::Selection::of_task(wf, task)?.input()?;
+        let picked = nika_schema::selection::task_requirement(wf, task, overrides).ok()?;
+        let routed = plan.task(&task.id.value).requirement();
+        let via = |asked: Option<&nika_types::access::AccessRequirement>| {
+            asked.and_then(|asked| asked.via.clone())
+        };
+        (via(picked.as_ref()) != via(routed)).then(|| RuntimeError::AccessNoPath {
+            message: format!(
+                "task `{}` is routed to `{}` and this run's inputs pick `{}`: the access plan was \
+                 resolved for other inputs (nothing ran)",
+                task.id.value,
+                via(routed).unwrap_or_default(),
+                via(picked.as_ref()).unwrap_or_default()
+            ),
+        })
     })
 }
 
@@ -266,10 +403,21 @@ pub fn first_modelless_task(wf: &RawWorkflow) -> Option<&str> {
 /// ONE constructor the composer's preflight and the runtime gate speak.
 #[must_use]
 pub fn plan_refusal(plan: &ExecutionAccessPlan) -> Option<RuntimeError> {
-    if let Some(refusal) = plan.pin_refusal.clone() {
-        return Some(map_pin_refusal(refusal));
-    }
-    let (model, refusal) = plan.first_refused()?;
+    let (task, model, refusal) = match plan.refusal()? {
+        nika_providers::PlanRefusal::Pin(refusal) => return Some(map_pin_refusal(refusal.clone())),
+        nika_providers::PlanRefusal::Lane {
+            task,
+            model,
+            refusal,
+        } => (task, model, refusal),
+        // `#[non_exhaustive]` · a refusal this build does not know still refuses.
+        _ => {
+            return Some(RuntimeError::AccessNoPath {
+                message: "the access plan refuses this run (nothing ran)".to_owned(),
+            });
+        }
+    };
+    let model = nika_providers::lane_label(model, task);
     let witnesses: Vec<String> = refusal
         .rejected
         .iter()
@@ -576,8 +724,11 @@ fn models_refusal(
                 None if m.model.contains("${{") => return None,
                 None => m.model.as_str(),
             };
-            let refusal = nika_providers::resolve_refusal_for_plan(judged, probes, plan)?;
-            Some(format!("`{judged}` · {}", refusal.why))
+            let refused = nika_providers::resolve_refusals_per_task(judged, &m.tasks, probes, plan);
+            let why: Vec<String> = (refused.into_iter())
+                .map(|(refusal, _)| format!("`{judged}` · {}", refusal.why))
+                .collect();
+            (!why.is_empty()).then(|| why.join(" · "))
         })
         .collect();
     why.extend(nika_check::thinking_findings(wf).into_iter().map(|f| f.why));

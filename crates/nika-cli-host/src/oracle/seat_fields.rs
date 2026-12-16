@@ -35,8 +35,9 @@ use std::collections::BTreeSet;
 
 use nika_check::CheckReport;
 use nika_providers::ExecutionAccessPlan;
+use nika_runtime::TaskSeat;
 use nika_schema::raw::{RawAction, RawAgentAction, RawInferAction, RawWorkflow, VisionInput};
-use nika_types::access::{AccessProtocol, HarnessRuntime};
+use nika_types::access::HarnessRuntime;
 
 /// The seat judgement of one verdict.
 #[derive(Debug, Default)]
@@ -60,78 +61,80 @@ pub fn seat_blockers(
     judge(wf, report, plan).blockers
 }
 
-/// Judge every task of `wf` against the seat the plan (or `run.access.via`) gives it.
+/// Judge every task of `wf` against the seat its own route gives it: the plan's, else the one
+/// the selection that serves the task names. A choice an input picks from is judged on every
+/// member a check lists.
 pub(super) fn judge(
     wf: &RawWorkflow,
     report: &CheckReport,
     plan: &ExecutionAccessPlan,
 ) -> SeatFields {
-    let access = (wf.run.as_ref()).and_then(|run| run.value.access.as_ref());
-    let declared = access
-        .and_then(|access| access.via.as_ref()?.route())
-        .filter(|via| HarnessRuntime::lookup(via).is_some());
-    // A profile declared with no protocol selects `acp` (spec 01 §run).
-    let acp = access.is_some_and(|access| {
-        access.protocol == Some(AccessProtocol::Acp)
-            || (access.protocol.is_none() && access.profile.is_some())
-    });
     let mut out = SeatFields::default();
     for task in &wf.tasks {
         let id = task.value.id.value.as_str();
         let model = (report.requirements.models.iter())
             .find(|req| req.tasks.iter().any(|t| t == id))
             .map_or("", |req| req.model.as_str());
-        let seat = plan.seat_for(model).or(declared);
-        match (&task.value.action, seat) {
-            (RawAction::Infer(infer), Some(seat)) => {
-                out.seated.insert(id.to_owned());
-                if !acp {
-                    out.blockers.extend(direct_vision(id, seat, infer));
-                    continue;
-                }
-                let Some(reads_images) = one_shot(seat) else {
-                    continue;
-                };
-                let named = acp_uncarried(infer, reads_images);
-                if !named.is_empty() {
-                    out.blockers.push(format!(
-                        "seat · `{id}` is an infer: on `{seat}` over ACP, which carries the \
+        for seat in nika_runtime::task_seats(wf, &task.value, model, plan) {
+            judge_task(&mut out, id, &task.value.action, seat.as_ref());
+        }
+    }
+    out
+}
+
+/// One task of `action` on one of its routes: `seat` the seat it rides, if any.
+fn judge_task(out: &mut SeatFields, id: &str, action: &RawAction, seat: Option<&TaskSeat>) {
+    // A profile declared with no protocol selects `acp` (spec 01 §run).
+    let acp = seat.is_some_and(|seat| seat.over_acp);
+    let seat = seat.map(|seat| seat.seat.as_str());
+    match (action, seat) {
+        (RawAction::Infer(infer), Some(seat)) => {
+            out.seated.insert(id.to_owned());
+            if !acp {
+                out.blockers.extend(direct_vision(id, seat, infer));
+                return;
+            }
+            let Some(reads_images) = one_shot(seat) else {
+                return;
+            };
+            let named = acp_uncarried(infer, reads_images);
+            if !named.is_empty() {
+                out.blockers.push(format!(
+                    "seat · `{id}` is an infer: on `{seat}` over ACP, which carries the \
                          prompt, system, model, effort, a `schema:` Nika validates and \
                          `vision:` files, not {} — the run refuses it before anything is sent \
                          (NIKA-432): drop it or declare an API route",
-                        named.join(" · ")
-                    ));
-                }
+                    named.join(" · ")
+                ));
             }
-            (RawAction::Agent(agent), Some(seat)) => {
-                out.seated.insert(id.to_owned());
-                out.blockers.extend(agent_unapplied(id, seat, agent));
-                out.blockers.extend(vision_url_on_seat(id, seat, agent));
-                out.blockers.extend(draw_refused_on(id, seat, agent));
-            }
-            (RawAction::Agent(agent), None) => {
-                if agent.images.is_some() {
-                    out.blockers.push(format!(
-                        "seat · `{id}` declares `images:`, which collects what an agent \
+        }
+        (RawAction::Agent(agent), Some(seat)) => {
+            out.seated.insert(id.to_owned());
+            out.blockers.extend(agent_unapplied(id, seat, agent));
+            out.blockers.extend(vision_url_on_seat(id, seat, agent));
+            out.blockers.extend(draw_refused_on(id, seat, agent));
+        }
+        (RawAction::Agent(agent), None) => {
+            if agent.images.is_some() {
+                out.blockers.push(format!(
+                    "seat · `{id}` declares `images:`, which collects what an agent \
                          application delivers on its own session, and no seat serves it here \
                          (the run refuses it, NIKA-465) — declare `run.access: {{ via: codex, \
                          protocol: acp }}` or drop `images:`"
-                    ));
-                }
-                if !agent.vision.is_empty() {
-                    out.blockers.push(format!(
-                        "seat · `{id}` declares `vision:`, whose images an agent application \
+                ));
+            }
+            if !agent.vision.is_empty() {
+                out.blockers.push(format!(
+                    "seat · `{id}` declares `vision:`, whose images an agent application \
                          receives with its session's first prompt, and no seat serves it here: \
                          the engine's own loop has no session to send them to (the run refuses \
                          it before the first request, NIKA-INFER-006) — declare `run.access: \
                          {{ via: codex, protocol: acp }}` or drop `vision:`"
-                    ));
-                }
+                ));
             }
-            _ => {}
         }
+        _ => {}
     }
-    out
 }
 
 /// The blocker of an `agent:` on `seat` whose `vision:` holds a `source: url` entry: Nika never

@@ -269,9 +269,9 @@ async fn run(
     let report = nika_check::check(&wf);
     assert!(report.is_clean(), "{report:?}");
     let plan = plan(&wf, false);
-    assert!(plan.is_admitted(), "{:?}", plan.pin_refusal);
+    assert!(plan.is_admitted(), "{:?}", plan.pin_refusal());
     assert_eq!(
-        plan.seat.as_deref(),
+        plan.seats().first().copied(),
         Some("codex"),
         "the file alone seats codex"
     );
@@ -404,8 +404,8 @@ async fn an_effort_the_selected_model_does_not_offer_refuses_with_zero_prompts()
 fn an_infer_task_over_the_codex_acp_route_is_admitted_at_the_gate() {
     let wf = workflow("high", "infer");
     let plan = plan(&wf, true);
-    assert!(plan.is_admitted(), "{:?}", plan.pin_refusal);
-    assert_eq!(plan.seat.as_deref(), Some("codex"));
+    assert!(plan.is_admitted(), "{:?}", plan.pin_refusal());
+    assert_eq!(plan.seats().first().copied(), Some("codex"));
 }
 
 #[test]
@@ -541,7 +541,10 @@ async fn a_rendered_model_on_the_declared_seat_keeps_its_receipt() {
         VerbNeeds::new(false, true),
         requirement.as_ref(),
     );
-    assert!(plan.is_admitted() && plan.lanes.is_empty(), "{plan:?}");
+    assert!(
+        plan.is_admitted() && plan.lanes().next().is_none(),
+        "{plan:?}"
+    );
     let api = Arc::new(MockProvider::new("mock").enqueue_text("never asked"));
     let seen = Arc::new(Mutex::new(Vec::new()));
     let backend = Arc::new(ScriptedCodex {
@@ -641,7 +644,7 @@ async fn a_seat_unavailable_when_a_rendered_model_runs_names_the_canonical_code(
             VerbNeeds::new(false, false),
             requirement.as_ref(),
         );
-        assert!(plan.is_admitted(), "{:?}", plan.pin_refusal);
+        assert!(plan.is_admitted(), "{:?}", plan.pin_refusal());
         let api = Arc::new(MockProvider::new("mock").enqueue_text("never asked"));
         let seen = Arc::new(Mutex::new(Vec::new()));
         let backend = Arc::new(ScriptedCodex {

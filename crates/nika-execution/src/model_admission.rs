@@ -30,8 +30,9 @@ pub fn model_admission_findings_over(
     model_admission_findings_for_plan(workflow, model_override, probes, None)
 }
 
-/// The model law under the selected transport. Endpoint configuration cannot
-/// grant catalog ownership to a model on a different, selected harness path.
+/// The model law under the transport the plan selects for each task. Endpoint
+/// configuration cannot grant catalog ownership to a model on a different,
+/// selected harness path, and two tasks may run one model on two routes.
 #[must_use]
 pub fn model_admission_findings_for_plan(
     workflow: &RawWorkflow,
@@ -54,9 +55,11 @@ pub fn model_admission_findings_for_plan(
         } else {
             requirement.model.as_str()
         };
-        if let Some(refusal) = nika_providers::resolve_refusal_for_plan(model, probes, plan) {
-            findings.push(format!("model `{model}`: {}", refusal.why));
-        }
+        findings.extend(
+            nika_providers::resolve_refusals_per_task(model, &requirement.tasks, probes, plan)
+                .into_iter()
+                .map(|(refusal, _)| format!("model `{model}`: {}", refusal.why)),
+        );
     }
     findings.extend(
         nika_check::thinking_findings(workflow)

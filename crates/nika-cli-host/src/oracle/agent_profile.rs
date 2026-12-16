@@ -38,16 +38,17 @@ const DEFINITION_FILES: usize = 256;
 const HEADER_BYTES: u64 = 8 * 1024;
 
 /// The `agent-profile` hint for `wf`, checked in the project folder `project` under the
-/// operator's access pin `access_pin` (`--access`): `Some` when the file declares
-/// `run.access.profile`, the route is Antigravity (pinned, named, or left to the plan: no other
-/// route runs a profile), and no definition in the project carries that name.
+/// operator's access pin `access_pin` (`--access`): `Some` when a selection that serves a task
+/// declares a `profile:` (`run.access.profile`, or a task's own), the route is Antigravity
+/// (pinned, named, or left to the plan: no other route runs a profile), and no definition in the
+/// project carries that name.
 #[must_use]
 pub fn agent_profile_hint(
     wf: &RawWorkflow,
     project: &Path,
     access_pin: Option<&str>,
 ) -> Option<nika_check::Hint> {
-    let requirement = nika_service_execution::access::declared_requirement(wf)?;
+    let requirement = nika_service_execution::access::declared_profile(wf)?;
     let name = requirement.profile.as_deref()?;
     let binding = ProfileBinding::ANTIGRAVITY;
     // Another route refuses a declared profile before inference, and a name that is not a

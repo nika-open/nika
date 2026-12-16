@@ -1358,3 +1358,149 @@ fn a_seated_agent_beside_a_file_credential_is_refused() {
         "{env:?}"
     );
 }
+
+/// The plan the run door resolves for `wf`, whose model tasks are all `agent:`: one route for the
+/// tasks the run's selection serves, one for each task that selects its own.
+fn routed(
+    wf: &RawWorkflow,
+    probes: &[nika_providers::probe::ProviderProbe],
+) -> ExecutionAccessPlan {
+    use nika_providers::{ModelNeed, RouteAsk, VerbNeeds};
+    let report = nika_check::check(wf);
+    let none = BTreeMap::new();
+    let ask = |tasks: &[&nika_schema::raw::RawTask]| {
+        let needs = (report.requirements.models.iter())
+            .filter(|m| (m.tasks.iter()).any(|id| tasks.iter().any(|t| t.id.value == *id)))
+            .map(|m| ModelNeed::new(m.model.clone(), false, true))
+            .collect();
+        let asked = nika_schema::selection::task_requirement(wf, tasks[0], &none).expect("picked");
+        RouteAsk::new(needs, VerbNeeds::new(false, true)).asking(asked)
+    };
+    let own = |task: &nika_schema::raw::RawTask| {
+        nika_schema::selection::Selection::of_task(wf, task).is_some_and(|s| s.is_own())
+    };
+    let tasks: Vec<&nika_schema::raw::RawTask> = wf.tasks.iter().map(|task| &task.value).collect();
+    let shared: Vec<&nika_schema::raw::RawTask> =
+        tasks.iter().copied().filter(|task| !own(task)).collect();
+    let mine: Vec<(String, nika_providers::RouteAsk)> = (tasks.iter().copied())
+        .filter(|task| own(task))
+        .map(|task| (task.id.value.clone(), ask(&[task])))
+        .collect();
+    let run = (!shared.is_empty()).then(|| ask(&shared));
+    ExecutionAccessPlan::resolve(run.as_ref(), &mine, probes, None)
+}
+
+fn seat_probe(id: &str) -> nika_providers::probe::ProviderProbe {
+    let ready = nika_providers::probe::ProviderReadiness::new(
+        true,
+        true,
+        None,
+        None,
+        false,
+        nika_providers::probe::ExecutionLocus::Loopback,
+        AccessClass::Harness,
+    );
+    nika_providers::probe::ProviderProbe::new(id, false, true, "", false, ready, "")
+        .with_serves(vec!["gemini".to_owned()])
+}
+
+fn key_probe(id: &str) -> nika_providers::probe::ProviderProbe {
+    let ready = nika_providers::probe::ProviderReadiness::new(
+        true,
+        true,
+        None,
+        None,
+        true,
+        nika_providers::probe::ExecutionLocus::Cloud,
+        AccessClass::Api,
+    );
+    nika_providers::probe::ProviderProbe::new(
+        id,
+        true,
+        true,
+        "GEMINI_API_KEY",
+        false,
+        ready,
+        "https://api.example.com",
+    )
+}
+
+/// Two `agent:` tasks on ONE model: `write` on the run's codex seat, `paint` on a route of its
+/// own, the `gemini` API, under `paint_model` (empty: the envelope's).
+fn one_model_two_routes(envelope: &str, model: &str) -> RawWorkflow {
+    parse(&format!(
+        "nika: routes\n{envelope}permits: {{}}\nrun:\n  access: {{ via: codex, protocol: acp }}\n\
+         tasks:\n  write:\n    agent: {{ prompt: \"write\"{model} }}\n  paint:\n    agent: {{ \
+         prompt: \"paint\"{model}, access: {{ via: gemini, protocol: api }} }}\n"
+    ))
+}
+
+/// A run with one call on a key is not seated, though the other task rides a seat with the same
+/// model: asked by the model, the seat would answer for both, and the cap would let the unpriced
+/// call through. Each task is asked of its own route.
+#[cfg(feature = "access-harness")]
+#[test]
+fn a_task_on_a_key_unseats_the_run_beside_a_seated_task_on_the_same_model() {
+    let wf = one_model_two_routes(&format!("model: \"{CANARY}\"\n"), "");
+    let plan = routed(&wf, &[seat_probe("codex"), key_probe("gemini")]);
+    assert!(plan.is_admitted(), "{:?}", plan.refusal());
+    assert_eq!(plan.task("write").seat_for(CANARY), Some("codex"));
+    assert_eq!(plan.task("paint").seat_for(CANARY), None);
+    assert!(!seated_on_harness(&wf, (None, &BTreeMap::new()), &plan));
+    assert_unpriced_refusal(launch_under_a_cap(&wf, Some(&plan)), CANARY);
+}
+
+/// The harness agents are the tasks a seat serves on their own route: `paint`, on the API with
+/// the same model, is not one, so no harness hint and no file-credential refusal names it.
+#[cfg(feature = "access-harness")]
+#[test]
+fn only_the_task_a_seat_serves_is_a_harness_agent() {
+    let wf = one_model_two_routes(&format!("model: \"{CANARY}\"\n"), "");
+    let plan = routed(&wf, &[seat_probe("codex"), key_probe("gemini")]);
+    let report = nika_check::check(&wf);
+    assert_eq!(
+        harness_agents(&wf, &report, &plan),
+        [("write".to_owned(), "codex".to_owned())]
+    );
+}
+
+/// A model-less task rides a seat or nothing, and the seat is its own route's: `paint`, on an
+/// API route of its own, has no path although the run spawns a codex seat for `write`.
+#[cfg(feature = "access-harness")]
+#[test]
+fn a_modelless_task_needs_a_seat_on_its_own_route() {
+    let wf = one_model_two_routes("", "");
+    let plan = routed(&wf, &[seat_probe("codex"), key_probe("gemini")]);
+    assert_eq!(plan.task("write").seat(), Some("codex"));
+    assert_eq!(first_unseated_modelless_task(&wf, &plan), Some("paint"));
+    let Some(RuntimeError::AccessNoPath { message }) = modelless_refusal(&wf, &plan) else {
+        panic!("a model-less task without a seat has no path");
+    };
+    assert!(message.contains("task `paint` names no model"), "{message}");
+}
+
+/// A plan the run did not resolve for this file and these inputs is refused before the
+/// prologue: one a check resolved over a choice, and one that routes a task elsewhere than the
+/// route its inputs pick.
+#[cfg(feature = "access-harness")]
+#[test]
+fn a_plan_resolved_for_other_inputs_is_refused() {
+    let wf = parse(&format!(
+        "nika: pick\nmodel: \"{CANARY}\"\ninputs:\n  seat: {{ type: {{ enum: [codex, antigravity] \
+         }}, default: codex }}\npermits: {{}}\ntasks:\n  write:\n    agent: {{ prompt: \"w\", \
+         access: {{ via: \"${{{{ inputs.seat }}}}\", protocol: acp }} }}\n"
+    ));
+    let plan = routed(&wf, &[seat_probe("codex"), seat_probe("antigravity")]);
+    assert_eq!(plan.task("write").seat_for(CANARY), Some("codex"));
+    assert!(foreign_plan_refusal(&wf, &plan, &BTreeMap::new()).is_none());
+    let picked = BTreeMap::from([("seat".to_owned(), json!("antigravity"))]);
+    let Some(RuntimeError::AccessNoPath { message }) = foreign_plan_refusal(&wf, &plan, &picked)
+    else {
+        panic!("a plan for other inputs");
+    };
+    assert!(
+        message
+            .contains("task `write` is routed to `codex` and this run's inputs pick `antigravity`"),
+        "{message}"
+    );
+}

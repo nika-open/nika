@@ -179,7 +179,7 @@ fn a_model_free_candidate_gets_the_empty_plan_without_any_probe() -> TestResult<
         "{plan:?}"
     );
     let empty = plan.as_ref().is_ok_and(|resolved| {
-        resolved.lanes.is_empty() && resolved.pin.is_none() && resolved.seat.is_none()
+        resolved.lanes().next().is_none() && resolved.pin.is_none() && resolved.seats().is_empty()
     });
     assert!(empty, "{plan:?}");
     assert_eq!(
@@ -235,7 +235,7 @@ fn an_envelope_model_no_task_uses_still_gets_the_empty_plan_without_any_probe() 
     );
     assert!(
         plan.as_ref()
-            .is_ok_and(|resolved| resolved.lanes.is_empty()),
+            .is_ok_and(|resolved| resolved.lanes().next().is_none()),
         "{plan:?}"
     );
     assert_eq!(
@@ -256,8 +256,8 @@ fn an_envelope_model_no_task_uses_still_gets_the_empty_plan_without_any_probe() 
 fn the_run_door_reads_this_machine_for_a_model_lane() -> TestResult<()> {
     let mut driver = admitted(MODELED)?;
     driver.probe_source = door_lane_probe;
-    let plan = driver.resolve_access_plan(None, None);
-    assert!(!plan.lanes.is_empty(), "{plan:?}");
+    let plan = driver.resolve_access_plan(None, None, &BTreeMap::new());
+    assert!(plan.lanes().next().is_some(), "{plan:?}");
     assert_eq!(
         DOOR_LANE_PROBES.load(Ordering::SeqCst),
         1,
@@ -276,8 +276,11 @@ fn the_run_door_gives_a_model_less_infer_the_empty_plan() -> TestResult<()> {
     // refuses the verb itself.
     let mut driver = admitted(MODEL_LESS_INFER)?;
     driver.probe_source = door_verb_probe;
-    let plan = driver.resolve_access_plan(None, None);
-    assert!(plan.lanes.is_empty() && plan.pin.is_none(), "{plan:?}");
+    let plan = driver.resolve_access_plan(None, None, &BTreeMap::new());
+    assert!(
+        plan.lanes().next().is_none() && plan.pin.is_none(),
+        "{plan:?}"
+    );
     assert_eq!(DOOR_VERB_PROBES.load(Ordering::SeqCst), 0);
     Ok(())
 }

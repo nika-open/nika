@@ -84,14 +84,16 @@ pub use census::{AccessCensus, AccessPath, SeatFact};
 pub use key_check::{KeyCheck, check_key};
 pub use model_choice::{Delegation, ModelAsk, ModelChoice, ModelInventory, ModelOffer, ModelRole};
 pub use plan::{
-    ExecutionAccessPlan, LaneVerdict, ModelNeed, ResolvedLane, resolve_execution_plan,
-    resolve_execution_plan_declared, resolve_execution_plan_for,
+    ExecutionAccessPlan, LaneVerdict, ModelNeed, PlanLane, PlanRefusal, ResolvedLane, RouteAsk,
+    RoutePlan, lane_label, resolve_execution_plan, resolve_execution_plan_declared,
+    resolve_execution_plan_for,
 };
 pub use probe::{KeyAuth, classify_http_status, classify_key_value};
 pub use profile::{
     CANONICAL_IDS, PREFIX_REFUSAL_CODE, Profile, ResolveRefusal, WireFormat, canonical_provider,
-    catalog_warning, lifecycle_note, resolve_refusal, resolve_refusal_at, resolve_refusal_for_plan,
-    resolve_refusal_over, seed, server_backed_local, wired_facet, wired_facet_of_this_build,
+    catalog_warning, lifecycle_note, resolve_refusal, resolve_refusal_at, resolve_refusal_on_route,
+    resolve_refusal_over, resolve_refusals_per_task, seed, server_backed_local, wired_facet,
+    wired_facet_of_this_build,
 };
 pub use registry::{NoHttp, ProviderRegistry, ProvidersConfig, ResolvedProvider};
 pub use resolve_access::VerbNeeds;

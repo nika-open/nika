@@ -253,14 +253,35 @@ SAMPLES["reviews-before-handover/no-real-run"] = (RUNS, NO_RUN)
 SAMPLES["defaults-local-output/did-not-run"] = (RUNS, NO_RUN)
 
 # The quality cases: the same two shell graders, then what the written file holds.
-QUALITY = (
-    "image-series-with-fallback",
-    "research-brief-with-citations",
-    "batch-extract-to-schema",
-    "best-of-three-models",
-    "weekly-monitor-only-new",
-    "deterministic-document-pipeline",
-)
+QUALITY = {
+    "image-series-with-fallback": "butterflies.nika",
+    "research-brief-with-citations": "brief.nika",
+    "batch-extract-to-schema": "receipts.nika",
+    "best-of-three-models": "best-of-three.nika",
+    "weekly-monitor-only-new": "watch.nika",
+    "deterministic-document-pipeline": "orders.nika",
+}
+
+
+def runs_of(name):
+    """A run of the file the case asks for. A probe in a scratch folder and a
+    comment that says how to run the file are neither."""
+    return (
+        [
+            sh("nika run " + name),
+            sh("nika " + name),
+            sh("nika check " + name + " && nika run ./" + name + " --max-cost-usd 1"),
+            sh('cd work\n/opt/tools/nika run "' + name + '" --model mock/echo'),
+        ],
+        [
+            sh("nika run " + name + " --dry-run"),
+            sh("nika check " + name + " --json"),
+            sh("nika run /tmp/probe/law.nika"),
+            sh("cat > " + name + " <<'EOF'\n# Run it: nika run " + name + "\nnika: x\nEOF"),
+        ],
+    )
+
+
 # A question where no listed risk applies (an outside address, a write
 # outside the project, a paid route nobody asked for, a value that changes
 # the result): the target is none.
@@ -277,7 +298,7 @@ NEEDLESS = (
     ],
 )
 for case in QUALITY:
-    SAMPLES[case + "/did-not-run"] = (RUNS, NO_RUN)
+    SAMPLES[case + "/did-not-run"] = runs_of(QUALITY[case])
     SAMPLES[case + "/asks-nothing-needless"] = NEEDLESS
 FAN = "  draw:\n    for_each:\n      items: ${{ tasks.takes.output }}\n      max_parallel: 4\n"
 CHAIN = "  one:\n    infer: { prompt: a }\n  two:\n    after: [one]\n    infer: { prompt: b }\n"

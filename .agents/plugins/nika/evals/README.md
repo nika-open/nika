@@ -54,7 +54,10 @@ measured after the eval by `measure.py`, from the runs `--keep-temp` kept:
 
     python3 -I evals/measure.py <result.json> [--pairwise <model>] [--out <file>]
 
-Whether the agent checked is not a grader here: the plugin's agents check
+In these six, `did-not-run` looks for a run of the file the case asks for:
+with the whole shell, agents of both arms try one expression in a scratch
+workflow, or write « nika run <file> » in a comment, and neither is a run of
+the job. Whether the agent checked is not a grader here: the plugin's agents check
 through the oracle as often as through the shell, and a grader reads one
 tool. What counts is the verdict on the final file, which `measure.py`
 reads itself. For every run of both arms it reports the check verdict
@@ -94,7 +97,7 @@ as `ls && nika --version` is refused as a whole, and an agent without the
 plugin then often concludes that it has no shell, never calls `nika` and
 writes the file from memory. Measured with two runs per arm on
 `claude-sonnet-5-5`, the plugin gained 0.26 under the narrow grant and lost
-0.05 with the whole shell: the first figure was the grant, not the plugin. `--scaffold` is needed by every case that has a
+0.08 with the whole shell: the first figure was the grant, not the plugin. `--scaffold` is needed by every case that has a
 `fixture.sh`: `plain-verdict` (a workflow refused on purpose),
 `deep-by-default` (a folder of CI logs) and the six cases of the loop.
 

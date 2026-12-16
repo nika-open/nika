@@ -698,6 +698,53 @@ mod unit {
         plan
     }
 
+    /// A task that writes `reasoning:` alone rides the run's route: its identity names that
+    /// route with its own effort, and the run's other task keeps the run's.
+    #[cfg(feature = "access-harness")]
+    #[test]
+    fn a_task_with_its_own_effort_is_named_on_the_runs_route() {
+        use nika_providers::{ModelNeed, RouteAsk, VerbNeeds};
+        const RIDDEN: &str = "nika: t\nmodel: openai/gpt-6-astra\nrun:\n  access: { via: codex, \
+            protocol: acp }\n  reasoning: { effort: high }\ntasks:\n  write:\n    agent: { prompt: \
+            \"w\" }\n  think:\n    agent: { prompt: \"t\", reasoning: { effort: low } }\n";
+        let wf = parse(RIDDEN);
+        let none = BTreeMap::new();
+        let need = || {
+            let needs = vec![ModelNeed::new("openai/gpt-6-astra", false, true)];
+            RouteAsk::new(needs, VerbNeeds::new(false, true))
+        };
+        let no_inputs = BTreeMap::new();
+        let run_asks = nika_schema::selection::Selection::of_run(&wf).requirement(&no_inputs);
+        let site = nika_types::access::SelectionSite::Agent;
+        let run = (need().asking(run_asks.expect("literal"))).ridden_by(
+            "think",
+            need(),
+            (Some("low".to_owned()), site),
+        );
+        let plan = nika_providers::ExecutionAccessPlan::resolve(
+            Some(&run),
+            &[],
+            &[seat_row("codex")],
+            None,
+        );
+        assert!(plan.is_admitted(), "{:?}", plan.refusal());
+        let secrets = BTreeMap::new();
+        let ctx = ResumeContext::of(&wf, &secrets, None, &none, &none, None, &none)
+            .with_plan(&wf, Some(&plan));
+        let pin = |task: usize| {
+            definition_identity(&wf.tasks[task].value, &ctx).expect("a definition")["access_pin"]
+                .clone()
+        };
+        assert_eq!(
+            pin(0),
+            json!("run.access[via=codex;protocol=acp;effort=high]")
+        );
+        assert_eq!(
+            pin(1),
+            json!("run.access[via=codex;protocol=acp;effort=low]")
+        );
+    }
+
     /// A task's own route joins its identity, never another task's: two tasks on one model,
     /// one on the run's route and one on the route an input picks. Resumed under another pick,
     /// that task re-runs and the other one is served from its record; the same pick is stable.

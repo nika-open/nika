@@ -689,3 +689,40 @@ async fn a_seat_unavailable_when_a_rendered_model_runs_names_the_canonical_code(
         }
     }
 }
+
+/// The resume hashes of [`a_run_route_tasks_resume_identity_keeps_its_bytes`], as the engine
+/// computed them before a task could select its own route (measured on the base, 2026-12-16).
+const GOLDEN_AGENT_DEF: &str = "7b55faae987dc32e3a7839b5d9a16f0ecddb9fb3bd4bbdf70120a30cbebdea97";
+const GOLDEN_AGENT_INPUT: &str = "7ba4734e97fe2822210ace20ce7f0f38461e6127c4e1fad96eccdfb85fe68020";
+const GOLDEN_INFER_DEF: &str = "4636bb76f3587f5d1e752e20637729f06b36792cb599116e22bbbea98653924b";
+const GOLDEN_INFER_INPUT: &str = "e74891602b15939aaa4049d2874eb145212b64c30c3935691cc87327e973f3e5";
+
+/// The resume identity of a task the run's route serves keeps its bytes: pinned to the hashes
+/// the engine computed before a task could select its own route, so no later change moves a
+/// resumed run's reuse silently.
+#[test]
+fn a_run_route_tasks_resume_identity_keeps_its_bytes() {
+    let stamp_of = |verb: &str| {
+        let wf = workflow("high", verb);
+        let runtime = runtime(Arc::new(MockProvider::new("mock")))
+            .with_access_plan(plan(&wf, verb == "infer"));
+        let ctx = runtime.resume_context(&wf, &BTreeMap::new());
+        let task = &wf.tasks[0].value;
+        let stamp = resume::stamp(
+            task,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &ctx,
+        )
+        .expect("eligible");
+        (stamp.def_hash, stamp.input_hash)
+    };
+    assert_eq!(
+        [stamp_of("agent"), stamp_of("infer")],
+        [
+            (GOLDEN_AGENT_DEF.to_owned(), GOLDEN_AGENT_INPUT.to_owned()),
+            (GOLDEN_INFER_DEF.to_owned(), GOLDEN_INFER_INPUT.to_owned()),
+        ]
+    );
+}

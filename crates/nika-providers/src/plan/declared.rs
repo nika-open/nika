@@ -49,11 +49,14 @@ const CLASS_WORDS: [&str; 4] = ["api", "local", "harness", "oauth"];
 
 /// [`RoutePlan::resolve_undeclared`] under the authored requirement `req`;
 /// `pin` is the operator's `--access` alone.
+///
+/// `scope` holds the needs and verbs of the tasks that ask `req`'s effort: every task of the route
+/// but those that ride it with an effort of their own ([`rider_refusal`] judges theirs).
 pub(super) fn resolve(
-    needs: &[ModelNeed],
+    (needs, verbs): (&[ModelNeed], VerbNeeds),
+    scope: (&[ModelNeed], VerbNeeds),
     probes: &[ProviderProbe],
     pin: Option<&str>,
-    verbs: VerbNeeds,
     req: &AccessRequirement,
 ) -> RoutePlan {
     let route = profile_beside_infer(req, needs, verbs).map_or_else(
@@ -74,7 +77,8 @@ pub(super) fn resolve(
     plan.requirement = Some(req.clone());
     if let Some(refusal) = plan.pin_refusal.take() {
         plan.pin_refusal = Some(attribute(req, pin, refusal));
-    } else if let Some(message) = role_refusal(&plan, req, route.as_deref(), needs, verbs) {
+    } else if let Some(message) = role_refusal(&plan, req, route.as_deref(), (needs, verbs), scope)
+    {
         plan.pin_refusal = Some(PinRefusal::NoPath { message });
         plan.seat = None;
     }
@@ -149,7 +153,8 @@ impl RoutePlan {
                 lane
             }));
         }
-        let plan = resolve(&need, &self.rows, self.pin.as_deref(), verbs, req);
+        let asked = (&need[..], verbs);
+        let plan = resolve(asked, asked, &self.rows, self.pin.as_deref(), req);
         lane_or_refusal(plan, model)
     }
 }
@@ -332,8 +337,8 @@ fn role_refusal(
     plan: &RoutePlan,
     req: &AccessRequirement,
     route: Option<&str>,
-    needs: &[ModelNeed],
-    verbs: VerbNeeds,
+    (needs, verbs): (&[ModelNeed], VerbNeeds),
+    scope: (&[ModelNeed], VerbNeeds),
 ) -> Option<String> {
     if let Some(protocol) = req.effective_protocol() {
         for (model, lane) in plan.admitted() {
@@ -367,26 +372,20 @@ fn role_refusal(
         return Some(witness);
     }
     let infer = verbs.infer || needs.iter().any(|n| n.infer);
-    if infer && let Some(seat) = plan.seat.as_deref() {
-        if req.effective_protocol() == Some(AccessProtocol::Acp) {
-            if let Err(witness) = acp_one_shot(seat) {
-                return Some(format!(
-                    "`infer:` tasks cannot ride `{seat}` under {}: {witness} — a direct CLI \
-                     never satisfies `acp`; run these tasks as `agent:` on this route, or \
-                     declare an API route (nothing ran)",
-                    protocol_words(req, AccessProtocol::Acp)
-                ));
-            }
-        } else if let Some(effort) = req.effort.as_deref() {
-            return Some(format!(
-                "`{}: {effort}` cannot ride the direct `{seat}` one-shot an \
-                 `infer:` task uses here (it carries no effort selection) — declare \
-                 `{}: acp` and run the task as `agent:`, or drop the effort \
-                 (nothing ran)",
-                req.effort_field(),
-                req.access_field("protocol")
-            ));
-        }
+    if infer
+        && let Some(seat) = plan.seat.as_deref()
+        && req.effective_protocol() == Some(AccessProtocol::Acp)
+        && let Err(witness) = acp_one_shot(seat)
+    {
+        return Some(format!(
+            "`infer:` tasks cannot ride `{seat}` under {}: {witness} — a direct CLI \
+             never satisfies `acp`; run these tasks as `agent:` on this route, or \
+             declare an API route (nothing ran)",
+            protocol_words(req, AccessProtocol::Acp)
+        ));
+    }
+    if let Some(witness) = direct_effort_refusal(plan, req, scope) {
+        return Some(witness);
     }
     if let Some(tier) = req.service_tier {
         let direct_infer = infer && req.effective_protocol() != Some(AccessProtocol::Acp);
@@ -394,9 +393,52 @@ fn role_refusal(
             return Some(witness);
         }
     }
+    catalog_refusal(plan, req, scope.0)
+}
+
+/// The effort laws of `req` over `plan`, for the tasks that ask it (`needs` · `verbs`): what a
+/// task riding a route with an effort of its own is judged by, the route's own laws being the
+/// run's.
+pub(super) fn rider_refusal(
+    plan: &RoutePlan,
+    req: &AccessRequirement,
+    scope: (&[ModelNeed], VerbNeeds),
+) -> Option<String> {
+    direct_effort_refusal(plan, req, scope).or_else(|| catalog_refusal(plan, req, scope.0))
+}
+
+/// A direct CLI one-shot carries no effort: an `infer:` that asks one there refuses.
+fn direct_effort_refusal(
+    plan: &RoutePlan,
+    req: &AccessRequirement,
+    (needs, verbs): (&[ModelNeed], VerbNeeds),
+) -> Option<String> {
+    let infer = verbs.infer || needs.iter().any(|n| n.infer);
+    let seat = plan.seat.as_deref().filter(|_| infer)?;
+    if req.effective_protocol() == Some(AccessProtocol::Acp) {
+        return None;
+    }
+    let effort = req.effort.as_deref()?;
+    Some(format!(
+        "`{}: {effort}` cannot ride the direct `{seat}` one-shot an \
+         `infer:` task uses here (it carries no effort selection) — declare \
+         `{}: acp` and run the task as `agent:`, or drop the effort \
+         (nothing ran)",
+        req.effort_field(),
+        req.access_field("protocol")
+    ))
+}
+
+/// The catalog's effort law over the provider lanes of the models `needs` reads.
+fn catalog_refusal(
+    plan: &RoutePlan,
+    req: &AccessRequirement,
+    needs: &[ModelNeed],
+) -> Option<String> {
     let effort = req.effort.as_deref()?;
     plan.admitted()
         .filter(|(_, lane)| !matches!(lane.plan.chosen, AccessClass::Harness))
+        .filter(|(model, _)| needs.iter().any(|need| need.model == *model))
         .find_map(|(model, _)| catalog_effort_refusal(req, model, effort))
 }
 

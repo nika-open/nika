@@ -30,6 +30,7 @@ use crate::types::{AccessVia, RunAccess, RunReasoning, VarDecl};
 
 /// The selection that serves one task, or the run's own ([`Selection::of_run`]).
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct Selection<'w> {
     access: Option<&'w RunAccess>,
     effort: Option<&'w str>,
@@ -39,8 +40,9 @@ pub struct Selection<'w> {
 }
 
 /// A `via:` whose input gives no route: the run has no value for it, or one the file's choice
-/// does not offer. A run refuses it before any task; it never falls back to another route.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+/// does not offer. A run refuses it before any task; it never falls back to another route
+/// (`NIKA-1800`, no access path).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, miette::Diagnostic)]
 #[non_exhaustive]
 pub enum UnpickedRoute {
     /// Neither the caller nor a default gives the input a value.
@@ -65,6 +67,12 @@ pub enum UnpickedRoute {
         /// The members of the choice, joined.
         offered: String,
     },
+}
+
+impl nika_error::traits::NikaErrorCode for UnpickedRoute {
+    fn nika_code(&self) -> nika_error::codes::NikaCode {
+        nika_error::codes::NIKA_1800
+    }
 }
 
 impl<'w> Selection<'w> {
@@ -119,14 +127,31 @@ impl<'w> Selection<'w> {
         self.access.is_some() || self.effort.is_some()
     }
 
-    /// Whether the task writes any part of it: such a task is judged on its own, apart from the
-    /// tasks the run's selection serves.
+    /// Whether the task selects its own ROUTE (`access:` beside its model): such a task is
+    /// judged on its own, apart from the tasks the run's selection serves. A task that writes
+    /// `reasoning:` alone keeps the run's route ([`Self::own_effort`]).
     #[must_use]
     pub const fn is_own(&self) -> bool {
-        !matches!(
-            (self.access_site, self.effort_site),
-            (SelectionSite::Run, SelectionSite::Run)
-        )
+        !matches!(self.access_site, SelectionSite::Run)
+    }
+
+    /// The effort a task asks of the RUN's route, with the block that wrote it, when it writes
+    /// `reasoning:` and no `access:`: it rides the route the run's tasks ride and asks it for
+    /// its own effort (`None` inside: no effort at all). `None` for every other selection.
+    #[must_use]
+    pub const fn own_effort(&self) -> Option<(Option<&'w str>, SelectionSite)> {
+        match (self.access_site, self.effort_site) {
+            (SelectionSite::Run, SelectionSite::Run) => None,
+            (SelectionSite::Run, site) => Some((self.effort, site)),
+            _ => None,
+        }
+    }
+
+    /// Whether the task writes any part of its selection: its own route, or its own effort on
+    /// the run's.
+    #[must_use]
+    pub const fn asks_its_own(&self) -> bool {
+        self.is_own() || self.own_effort().is_some()
     }
 
     /// The input whose value picks the route, when `via:` reads one.

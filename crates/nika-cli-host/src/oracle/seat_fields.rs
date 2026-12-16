@@ -75,15 +75,28 @@ pub(super) fn judge(
         let model = (report.requirements.models.iter())
             .find(|req| req.tasks.iter().any(|t| t == id))
             .map_or("", |req| req.model.as_str());
+        // The block a remedy names: the task's own `access:`, else the run's.
+        let block = nika_schema::selection::Selection::of_task(wf, &task.value)
+            .filter(nika_schema::selection::Selection::is_own)
+            .map_or("run.access", |_| match &task.value.action {
+                RawAction::Infer(_) => "infer.access",
+                _ => "agent.access",
+            });
         for seat in nika_runtime::task_seats(wf, &task.value, model, plan) {
-            judge_task(&mut out, id, &task.value.action, seat.as_ref());
+            judge_task(&mut out, (id, block), &task.value.action, seat.as_ref());
         }
     }
     out
 }
 
-/// One task of `action` on one of its routes: `seat` the seat it rides, if any.
-fn judge_task(out: &mut SeatFields, id: &str, action: &RawAction, seat: Option<&TaskSeat>) {
+/// One task of `action` on one of its routes: `seat` the seat it rides, if any, and `block` the
+/// selection block a remedy names.
+fn judge_task(
+    out: &mut SeatFields,
+    (id, block): (&str, &str),
+    action: &RawAction,
+    seat: Option<&TaskSeat>,
+) {
     // A profile declared with no protocol selects `acp` (spec 01 §run).
     let acp = seat.is_some_and(|seat| seat.over_acp);
     let seat = seat.map(|seat| seat.seat.as_str());
@@ -119,7 +132,7 @@ fn judge_task(out: &mut SeatFields, id: &str, action: &RawAction, seat: Option<&
                 out.blockers.push(format!(
                     "seat · `{id}` declares `images:`, which collects what an agent \
                          application delivers on its own session, and no seat serves it here \
-                         (the run refuses it, NIKA-465) — declare `run.access: {{ via: codex, \
+                         (the run refuses it, NIKA-465) — declare `{block}: {{ via: codex, \
                          protocol: acp }}` or drop `images:`"
                 ));
             }
@@ -128,7 +141,7 @@ fn judge_task(out: &mut SeatFields, id: &str, action: &RawAction, seat: Option<&
                     "seat · `{id}` declares `vision:`, whose images an agent application \
                          receives with its session's first prompt, and no seat serves it here: \
                          the engine's own loop has no session to send them to (the run refuses \
-                         it before the first request, NIKA-INFER-006) — declare `run.access: \
+                         it before the first request, NIKA-INFER-006) — declare `{block}: \
                          {{ via: codex, protocol: acp }}` or drop `vision:`"
                 ));
             }

@@ -86,10 +86,19 @@ fn an_own_reasoning_is_asked_of_the_route_that_serves_the_task() {
     assert_eq!(think.effort_field(), "infer.reasoning.effort");
     let paint = asked(&wf, "paint").expect("declared");
     assert_eq!(paint.identity(), "via=antigravity;effort=low");
-    for id in 0..2 {
-        let selection = Selection::of_task(&wf, &wf.tasks[id].value).expect("a model task");
-        assert!(selection.is_own(), "judged apart from the run's tasks");
-    }
+    let selection = |id: usize| Selection::of_task(&wf, &wf.tasks[id].value).expect("a task");
+    assert!(
+        !selection(0).is_own(),
+        "`reasoning:` alone keeps the run's route"
+    );
+    assert_eq!(
+        selection(0).own_effort(),
+        Some((Some("max"), SelectionSite::Infer))
+    );
+    assert!(selection(0).asks_its_own());
+    assert!(selection(1).is_own(), "an own `access:` is an own route");
+    assert_eq!(selection(1).own_effort(), None, "asked of its own route");
+    assert!(selection(1).asks_its_own());
 }
 
 #[test]
@@ -171,4 +180,15 @@ fn every_member_of_a_choice_is_a_candidate() {
             ("antigravity".to_owned(), Some(AccessProtocol::Acp)),
         ]
     );
+}
+
+/// An input that gives no route speaks the access family's no-path code.
+#[test]
+fn an_unpicked_route_is_a_refused_access_path() {
+    use nika_error::traits::NikaErrorCode as _;
+    let unpicked = UnpickedRoute::Unbound {
+        field: "run.access.via".to_owned(),
+        input: "seat".to_owned(),
+    };
+    assert_eq!(unpicked.spec_code(), "NIKA-1800");
 }

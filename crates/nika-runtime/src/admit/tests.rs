@@ -1585,3 +1585,26 @@ fn an_agent_model_an_input_defaults_meets_the_file_credential_rule() {
         "{got:?}"
     );
 }
+
+/// An input that picks no route the file offers refuses the plan with its own words, never the
+/// route a plan resolved for another value.
+#[cfg(feature = "access-harness")]
+#[test]
+fn an_input_that_picks_no_offered_route_refuses_with_its_own_words() {
+    let wf = parse(&format!(
+        "nika: pick\nmodel: \"{CANARY}\"\ninputs:\n  seat: {{ type: {{ enum: [codex, antigravity] \
+         }}, default: codex }}\npermits: {{}}\ntasks:\n  write:\n    agent: {{ prompt: \"w\", \
+         access: {{ via: \"${{{{ inputs.seat }}}}\", protocol: acp }} }}\n"
+    ));
+    let plan = routed(&wf, &[seat_probe("codex"), seat_probe("antigravity")]);
+    let picked = BTreeMap::from([("seat".to_owned(), json!("claude-code"))]);
+    let Some(RuntimeError::AccessNoPath { message }) = foreign_plan_refusal(&wf, &plan, &picked)
+    else {
+        panic!("an input that picks no route the file offers");
+    };
+    assert_eq!(
+        message,
+        "task `write` · `agent.access.via` reads `inputs.seat`, and \"claude-code\" is not a route \
+         the file offers (codex · antigravity) (nothing ran)"
+    );
+}

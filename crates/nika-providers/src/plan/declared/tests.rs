@@ -81,7 +81,8 @@ fn plan(
     pin: Option<&str>,
     req: &AccessRequirement,
 ) -> RoutePlan {
-    resolve(needs, probes, pin, verbs(needs), req)
+    let asked = (needs, verbs(needs));
+    resolve(asked, asked, probes, pin, req)
 }
 
 fn refusal(plan: &RoutePlan) -> (&'static str, String) {
@@ -106,7 +107,8 @@ fn without_a_requirement_the_plan_is_the_existing_one() {
         agent("mistral/mistral-small-latest"),
     ];
     let old = RoutePlan::resolve_undeclared(&needs, &probes, None, verbs(&needs));
-    let new = RoutePlan::resolve(&needs, &probes, None, verbs(&needs), None);
+    let asked = (needs.as_slice(), verbs(&needs));
+    let new = RoutePlan::resolve(asked, asked, &probes, None, None);
     assert_eq!(old, new);
     assert_eq!(new.requirement, None);
     assert_eq!(new.resume_pin(), None);

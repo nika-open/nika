@@ -43,6 +43,17 @@ pub struct RouteAsk {
     needs: Vec<ModelNeed>,
     verbs: VerbNeeds,
     asked: Asked,
+    riders: Vec<Rider>,
+}
+
+/// A task that rides a route with an effort of its own ([`RouteAsk::ridden_by`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Rider {
+    task: String,
+    needs: Vec<ModelNeed>,
+    verbs: VerbNeeds,
+    effort: Option<String>,
+    site: nika_types::access::SelectionSite,
 }
 
 /// The selection a [`RouteAsk`] carries.
@@ -71,7 +82,51 @@ impl RouteAsk {
             needs,
             verbs,
             asked: Asked::Nothing,
+            riders: Vec::new(),
         }
+    }
+
+    /// The same route also serves `task`, which writes `reasoning:` and no `access:` (spec 01
+    /// §run): its models and verb (`tasks` · its [`RouteAsk::new`]) join the route's choice, so
+    /// it rides the route the others ride, and it asks the route for `effort`, written in the
+    /// block `site`, judged for its own models. `effort: None` asks for none.
+    #[must_use]
+    pub fn ridden_by(
+        mut self,
+        task: impl Into<String>,
+        tasks: Self,
+        (effort, site): (Option<String>, nika_types::access::SelectionSite),
+    ) -> Self {
+        self.riders.push(Rider {
+            task: task.into(),
+            needs: tasks.needs,
+            verbs: tasks.verbs,
+            effort,
+            site,
+        });
+        self
+    }
+
+    /// Every model and verb the route serves: its own tasks' and its riders'.
+    fn route_needs(&self) -> (Vec<ModelNeed>, VerbNeeds) {
+        let mut needs = self.needs.clone();
+        let mut verbs = self.verbs;
+        for rider in &self.riders {
+            for need in &rider.needs {
+                match needs.iter_mut().find(|known| known.model == need.model) {
+                    Some(known) => {
+                        known.infer |= need.infer;
+                        known.agent |= need.agent;
+                    }
+                    None => needs.push(need.clone()),
+                }
+            }
+            verbs = VerbNeeds::new(
+                verbs.infer || rider.verbs.infer,
+                verbs.agent || rider.verbs.agent,
+            );
+        }
+        (needs, verbs)
     }
 
     /// The same tasks under one declared selection (`None`: the file selects nothing).
@@ -114,8 +169,10 @@ struct Routes {
 
 impl Routes {
     fn resolve(ask: &RouteAsk, probes: &[ProviderProbe], pin: Option<&str>) -> Self {
+        let (needs, verbs) = ask.route_needs();
         let route = |asked: Option<&AccessRequirement>| {
-            RoutePlan::resolve(&ask.needs, probes, pin, ask.verbs, asked)
+            let scope = (ask.needs.as_slice(), ask.verbs);
+            RoutePlan::resolve((&needs, verbs), scope, probes, pin, asked)
         };
         match &ask.asked {
             Asked::Nothing => Self::of(route(None)),
@@ -142,6 +199,19 @@ impl Routes {
         Self {
             taken,
             ..Self::default()
+        }
+    }
+
+    /// These routes as `rider` takes them, member for member.
+    fn ridden(&self, rider: &Rider) -> Self {
+        let ride = |route: &RoutePlan| {
+            let scope = (rider.needs.as_slice(), rider.verbs);
+            route.ridden(&rider.task, scope, (rider.effort.as_deref(), rider.site))
+        };
+        Self {
+            taken: ride(&self.taken),
+            others: self.others.iter().map(ride).collect(),
+            open: self.open,
         }
     }
 
@@ -282,19 +352,25 @@ impl ExecutionAccessPlan {
         pin: Option<&str>,
     ) -> Self {
         let idle = RouteAsk::new(Vec::new(), VerbNeeds::new(false, false));
-        let run = match run {
+        let run_routes = match run {
             Some(ask) => Routes::resolve(ask, probes, pin),
             // No model task at all: an explicit pin keeps its own judgment.
             None if own.is_empty() => Routes::resolve(&idle, probes, pin),
             None => Routes::default(),
         };
-        let own = (own.iter())
+        // A task that asks the run's route for an effort of its own rides it: its entry is that
+        // route as it takes it.
+        let riders = (run.into_iter().flat_map(|ask| &ask.riders))
+            .map(|rider| (rider.task.clone(), run_routes.ridden(rider)));
+        let own: Vec<(String, Routes)> = (own.iter())
             .map(|(task, ask)| {
                 let mut routes = Routes::resolve(ask, probes, pin);
                 (routes.all_mut()).for_each(|route| route.name_task(task));
                 (task.clone(), routes)
             })
+            .chain(riders)
             .collect();
+        let run = run_routes;
         Self {
             pin: pin.map(str::to_owned),
             run,
@@ -488,7 +564,8 @@ pub fn resolve_execution_plan_declared(
     verbs: VerbNeeds,
     requirement: Option<&AccessRequirement>,
 ) -> ExecutionAccessPlan {
-    ExecutionAccessPlan::of_run(RoutePlan::resolve(needs, probes, pin, verbs, requirement))
+    let asked = (needs, verbs);
+    ExecutionAccessPlan::of_run(RoutePlan::resolve(asked, asked, probes, pin, requirement))
 }
 
 #[cfg(test)]

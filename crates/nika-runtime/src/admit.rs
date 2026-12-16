@@ -384,13 +384,15 @@ pub fn foreign_plan_refusal(
                 .to_owned(),
         );
     }
-    let own: Vec<&str> = (wf.tasks.iter().map(|task| &task.value))
+    // The tasks the plan answers apart from the run's: their own route, or the run's route with
+    // their own effort.
+    let own: BTreeSet<&str> = (wf.tasks.iter().map(|task| &task.value))
         .filter(|task| {
-            nika_schema::selection::Selection::of_task(wf, task).is_some_and(|s| s.is_own())
+            nika_schema::selection::Selection::of_task(wf, task).is_some_and(|s| s.asks_its_own())
         })
         .map(|task| task.id.value.as_str())
         .collect();
-    if plan.own_tasks().ne(own.iter().copied()) {
+    if plan.own_tasks().collect::<BTreeSet<_>>() != own {
         return refused(
             "the access plan was resolved for another file: the tasks that select their own \
              route are not this workflow's (nothing ran)"
@@ -401,7 +403,15 @@ pub fn foreign_plan_refusal(
     // plan's to resolve: an embedder may carry its own resolution of it.
     (wf.tasks.iter().map(|task| &task.value)).find_map(|task| {
         nika_schema::selection::Selection::of_task(wf, task)?.input()?;
-        let picked = nika_schema::selection::task_requirement(wf, task, overrides).ok()?;
+        // An input that picks no route the file offers refuses with its own words.
+        let picked = match nika_schema::selection::task_requirement(wf, task, overrides) {
+            Ok(picked) => picked,
+            Err(unpicked) => {
+                return Some(RuntimeError::AccessNoPath {
+                    message: format!("task `{}` · {unpicked} (nothing ran)", task.id.value),
+                });
+            }
+        };
         let routed = plan.task(&task.id.value).requirement();
         let via = |asked: Option<&nika_types::access::AccessRequirement>| {
             asked.and_then(|asked| asked.via.clone())

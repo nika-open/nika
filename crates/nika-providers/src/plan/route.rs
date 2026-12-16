@@ -116,17 +116,55 @@ impl RoutePlan {
 
     /// Resolve one route over `probes`: the file's selection when it declares one, else the
     /// engine's own resolution under the operator's `pin`.
+    ///
+    /// `scope` is the needs and verbs of the tasks that ask the requirement's effort ([`declared`]).
     pub(super) fn resolve(
-        needs: &[ModelNeed],
+        (needs, verbs): (&[ModelNeed], VerbNeeds),
+        scope: (&[ModelNeed], VerbNeeds),
         probes: &[ProviderProbe],
         pin: Option<&str>,
-        verbs: VerbNeeds,
         requirement: Option<&AccessRequirement>,
     ) -> Self {
         match requirement {
-            Some(asked) => declared::resolve(needs, probes, pin, verbs, asked),
+            Some(asked) => declared::resolve((needs, verbs), scope, probes, pin, asked),
             None => Self::resolve_undeclared(needs, probes, pin, verbs),
         }
+    }
+
+    /// This route as a task that rides it with an effort of its own takes it (spec 01 §run:
+    /// `reasoning:` alone keeps the run's route): the same seat and lanes for its models, its
+    /// requirement the route's with `effort` asked in the block `site`, and that effort judged
+    /// for its own models (`needs` · `verbs`). The route's own refusal stays the route's.
+    pub(super) fn ridden(
+        &self,
+        task: &str,
+        (needs, verbs): (&[ModelNeed], VerbNeeds),
+        (effort, site): (Option<&str>, nika_types::access::SelectionSite),
+    ) -> Self {
+        let mut route = self.clone();
+        route
+            .lanes
+            .retain(|model, _| needs.iter().any(|need| need.model == *model));
+        let access_site = (self.requirement.as_ref())
+            .map_or(nika_types::access::SelectionSite::Run, |asked| {
+                asked.access_site
+            });
+        let asked = (self.requirement.clone().unwrap_or_default())
+            .with_effort(effort.map(str::to_owned))
+            .written_in(access_site, site);
+        for verdict in route.lanes.values_mut() {
+            if let LaneVerdict::Admitted(lane) = verdict {
+                lane.plan.requirement = Some(Box::new(asked.clone()));
+            }
+        }
+        if route.pin_refusal.is_none()
+            && let Some(message) = declared::rider_refusal(&route, &asked, (needs, verbs))
+        {
+            route.pin_refusal = Some(PinRefusal::NoPath { message });
+            route.name_task(task);
+        }
+        route.requirement = Some(asked);
+        route
     }
 
     /// A route nothing picked, refused with `witness` at launch and at dispatch alike.

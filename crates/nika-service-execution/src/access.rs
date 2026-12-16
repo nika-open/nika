@@ -89,7 +89,7 @@ const fn with_verb(mut verbs: VerbNeeds, action: &RawAction) -> VerbNeeds {
 
 /// Who picks a route the file leaves to an input (`via: ${{ inputs.<name> }}`).
 #[derive(Debug, Clone, Copy)]
-pub enum RouteInputs<'a> {
+pub(crate) enum RouteInputs<'a> {
     /// A run: the values its caller gives, over the declared defaults. One route per task.
     Given(&'a BTreeMap<String, Value>),
     /// A check: no caller yet. Every member of a choice is judged as if it were written there,
@@ -196,8 +196,9 @@ pub fn resolve_run_plan_over(
 }
 
 /// The one assembly: each task's selection ([`Selection`]) with the models and the verb it
-/// reads. The tasks the run's selection serves share one route; a task that selects its own is
-/// judged on its own.
+/// reads. The tasks the run's selection serves share one route, and so does a task that writes
+/// `reasoning:` alone: it rides that route and asks it for its own effort. A task that selects
+/// its own route is judged on its own.
 fn resolve(
     (wf, report): (&RawWorkflow, &CheckReport),
     model_override: Option<&str>,
@@ -213,19 +214,36 @@ fn resolve(
         .as_ref()
         .map_or((wf, report), |(wf, report)| (wf, report));
     let own = |task: &RawTask| Selection::of_task(wf, task).is_some_and(|s| s.is_own());
-    let ask = |selection: Selection<'_>, serves: &dyn Fn(&RawTask) -> bool| {
+    // The models and the verbs of the tasks `serves` keeps, and whether any calls a model.
+    let tasks = |serves: &dyn Fn(&RawTask) -> bool| {
         let verbs = (wf.tasks.iter())
             .filter(|task| serves(&task.value))
             .fold(VerbNeeds::new(false, false), |verbs, task| {
                 with_verb(verbs, &task.value.action)
             });
-        let served = verbs.infer || verbs.agent;
-        served.then(|| {
-            let needs = needs_of(wf, report, serves);
-            asking(RouteAsk::new(needs, verbs), selection, inputs)
-        })
+        (
+            RouteAsk::new(needs_of(wf, report, serves), verbs),
+            verbs.infer || verbs.agent,
+        )
     };
-    let run = ask(Selection::of_run(wf), &|task| !own(task));
+    let ask = |selection: Selection<'_>, serves: &dyn Fn(&RawTask) -> bool| {
+        let (asked, served) = tasks(serves);
+        served.then(|| asking(asked, selection, inputs))
+    };
+    let riders: Vec<(&RawTask, (Option<&str>, nika_types::access::SelectionSite))> =
+        (wf.tasks.iter().map(|task| &task.value))
+            .filter_map(|task| Some((task, own_effort(wf, task)?)))
+            .collect();
+    let (shared, served) = tasks(&|task| !own(task) && own_effort(wf, task).is_none());
+    let run = (served || !riders.is_empty()).then(|| {
+        let mut run = asking(shared, Selection::of_run(wf), inputs);
+        for (task, (effort, site)) in &riders {
+            let id = task.id.value.as_str();
+            let (alone, _) = tasks(&|other| other.id.value == id);
+            run = run.ridden_by(id, alone, (effort.map(str::to_owned), *site));
+        }
+        run
+    });
     let own: Vec<(String, RouteAsk)> = (wf.tasks.iter().map(|task| &task.value))
         .filter(|task| own(task))
         .filter_map(|task| {
@@ -242,6 +260,15 @@ fn resolve(
         Some(_) => plan,
         None => plan.with_requirement(declared_requirement(wf)),
     }
+}
+
+/// The effort `task` asks of the run's route when it writes `reasoning:` and no `access:`
+/// ([`Selection::own_effort`]).
+fn own_effort<'w>(
+    wf: &'w RawWorkflow,
+    task: &'w RawTask,
+) -> Option<(Option<&'w str>, nika_types::access::SelectionSite)> {
+    Selection::of_task(wf, task)?.own_effort()
 }
 
 /// `ask` under what `selection` asks of its route, its input read as `inputs` says.
@@ -850,6 +877,50 @@ mod tests {
             panic!("no task dials a model: nothing is probed")
         });
         assert!(plan.is_admitted(), "{:?}", plan.refusal());
+    }
+
+    /// A signed-in seat named `id` that serves `gemini` models, with no ACP one-shot unless it is
+    /// `codex` or `claude-code`.
+    fn gemini_seat(id: &str) -> ProviderProbe {
+        let mut probe = codex_probe();
+        probe.id = id.to_owned();
+        probe.with_serves(vec!["gemini".to_owned()])
+    }
+
+    /// `reasoning:` alone keeps the run's route (spec 01 §run): the task rides the seat the run's
+    /// other tasks ride, asks it for its own effort, and its verb joins the route's choice, so it
+    /// never moves the others. Two seats serve the model; only one can take an `infer:`.
+    #[test]
+    fn a_task_that_writes_reasoning_alone_rides_the_runs_route() {
+        let wf = parse(
+            "nika: t\nmodel: gemini/gemini-4-neon\nrun:\n  access: { protocol: acp }\n  \
+             reasoning: { effort: high }\ntasks:\n  write:\n    agent: { prompt: go }\n  think:\n    \
+             infer: { prompt: go, reasoning: { effort: low } }\n",
+        );
+        let report = nika_check::check(&wf);
+        let probes = [gemini_seat("gemini-cli"), gemini_seat("codex")];
+        let plan = resolve_plan_over(&wf, &report, None, None, &probes);
+        let model = "gemini/gemini-4-neon";
+        let (write, think) = (plan.task("write"), plan.task("think"));
+        assert_eq!(
+            write.seat_for(model),
+            think.seat_for(model),
+            "one route for both: {:?}",
+            plan.refusal()
+        );
+        assert_eq!(plan.seats().len(), 1, "{:?}", plan.seats());
+        let effort = |route: &nika_providers::RoutePlan| {
+            (route.requirement()).and_then(|asked| asked.effort.clone())
+        };
+        assert_eq!(effort(write).as_deref(), Some("high"), "the run's");
+        assert_eq!(effort(think).as_deref(), Some("low"), "its own");
+        let asked = think.requirement().expect("asked");
+        assert_eq!(asked.access_block(), "run.access", "the run's route");
+        assert_eq!(
+            asked.effort_field(),
+            "infer.reasoning.effort",
+            "its own effort"
+        );
     }
 
     static RUN_DOOR_PROBES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

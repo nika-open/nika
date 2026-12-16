@@ -26,7 +26,7 @@ fn resolve_execution_plan_for(
     pin: Option<&str>,
     verbs: VerbNeeds,
 ) -> RoutePlan {
-    RoutePlan::resolve(needs, probes, pin, verbs, None)
+    RoutePlan::resolve((needs, verbs), (needs, verbs), probes, pin, None)
 }
 
 fn api_probe(id: &str, key_present: bool) -> ProviderProbe {

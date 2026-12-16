@@ -532,8 +532,8 @@ fn recovered_reason(error: &TaskErrorRecord, index: usize, identity: &str) -> Re
 const LABELS_SHOWN: usize = 4;
 
 /// The cause under the wrappers a failure gathers on its way up, so the note spends its room on
-/// what happened: `child workflow `<path>` failed: `, `task `<id>`: `, `tool `<id>` reported an
-/// error: ` and a leading `NIKA-… · ` code are taken off the front, as often as they repeat.
+/// what happened. The openings of a child workflow, a task and a tool, and a leading code, are
+/// taken off the front as often as they repeat.
 fn innermost_cause(message: &str) -> &str {
     let mut rest = message.trim_start();
     loop {

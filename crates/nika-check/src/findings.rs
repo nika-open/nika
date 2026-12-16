@@ -33,7 +33,7 @@ pub struct UnifiedFinding {
     /// `literal_credential` ·
     /// `capability_escape` · `exec_floor` · `permit_taint` · `data_sink` · `connection` ·
     /// `consent` · `trifecta` · `state_folder` · `schema_type` · `gate` ·
-    /// `run_decl` · `retry_safety` · `write_conflict` · `composition` · `project_file` ·
+    /// `run_decl` · `classify` · `retry_safety` · `write_conflict` · `composition` · `project_file` ·
     /// `unknown_tool` ·
     /// `unknown_arg` · `missing_arg` · `schema_lint`).
     pub kind: &'static str,
@@ -778,7 +778,7 @@ fn fold_run_decl(report: &CheckReport, out: &mut Vec<UnifiedFinding>) {
 fn fold_classify(report: &CheckReport, out: &mut Vec<UnifiedFinding>) {
     for c in &report.classify_findings {
         let text = format!("{} (task `{}`) — fix: {}", c.detail, c.task, c.fix);
-        let mut f = UnifiedFinding::new("classify", "INFER", text);
+        let mut f = UnifiedFinding::new("classify", "CLASSIFY", text);
         f.code = Some(c.code.to_owned());
         f.docs_url = Some(format!("{}/{}", super::ERROR_DOCS_BASE, c.code));
         f.task = Some(c.task.clone());

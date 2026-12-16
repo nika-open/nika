@@ -132,6 +132,7 @@ pub fn render(
     energy(&mut out, report, t);
 
     narrowed_rungs(&mut out, report, t);
+    crate::check_laws::classify_rung(&mut out, report, wf, t);
     composition_rung(&mut out, report, wf, t);
     section_list(
         &mut out,

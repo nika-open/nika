@@ -20,7 +20,7 @@ use nika_catalog::ModelInterface;
 use nika_schema::Spanned;
 use nika_schema::error::spec_code::{SpecCategory, SpecCode};
 use nika_schema::raw::{Classify, ClassifyOptions, RawAction, RawTask, RawWorkflow};
-use nika_types::classify::options_findings;
+use nika_types::classify::{DECISION_ANSWERS, options_findings};
 use serde_json::{Value, json};
 
 /// The code of a classification that cannot be asked as written.
@@ -71,10 +71,6 @@ impl ClassifyFinding {
 const DECISION_FIX: &str = "give the infer: a classify: with the options the decision model \
                             chooses among, or name a generative model";
 
-/// Where a decision model answers, said by each refusal of one named where it cannot (#2368).
-const DECISION_ANSWERS: &str = "an infer: with classify:, `nika compile --decision-model` and \
-                                the Session ask one";
-
 /// Every classification refusal the check can judge, in task order.
 #[must_use]
 pub fn classify_findings(wf: &RawWorkflow) -> Vec<ClassifyFinding> {
@@ -89,8 +85,9 @@ pub fn classify_findings(wf: &RawWorkflow) -> Vec<ClassifyFinding> {
                         id,
                         REFUSED,
                         format!(
-                            "agent.model `{model}` is a decision model: it answers a bounded \
-                             choice, never an agent loop ({DECISION_ANSWERS})"
+                            "{} is a decision model: it answers a bounded choice, never an \
+                             agent loop ({DECISION_ANSWERS})",
+                            named("agent", agent.model.as_ref(), model)
                         ),
                         "ask it from an infer: with classify:, or name a generative model for \
                          the agent",
@@ -104,8 +101,9 @@ pub fn classify_findings(wf: &RawWorkflow) -> Vec<ClassifyFinding> {
                             id,
                             REFUSED,
                             format!(
-                                "infer.model `{model}` is a decision model: it answers only a \
-                                 bounded question ({DECISION_ANSWERS})"
+                                "{} is a decision model: it answers only a bounded question \
+                                 ({DECISION_ANSWERS})",
+                                named("infer", infer.model.as_ref(), model)
                             ),
                             DECISION_FIX,
                         ));
@@ -194,6 +192,19 @@ fn judge_classify(
 fn decision_model<'w>(wf: &'w RawWorkflow, model: Option<&'w Spanned<String>>) -> Option<&'w str> {
     literal_model(wf, model)
         .filter(|m| nika_catalog::model_interface(m) == ModelInterface::Decision)
+}
+
+/// How a refusal names the model a `verb` task asks: its own `model:`, or the one it inherits
+/// from the workflow's `model:` (the operator's `--model` replaces that one).
+fn named(verb: &str, own: Option<&Spanned<String>>, model: &str) -> String {
+    if own.is_some() {
+        format!("{verb}.model `{model}`")
+    } else {
+        format!(
+            "the model `{model}` this {verb} inherits (the workflow's `model:`, or \
+             `--model`)"
+        )
+    }
 }
 
 /// The model a task asks when check can read it: a literal, its own or the one it inherits.
@@ -334,10 +345,20 @@ mod tests {
         let agent =
             "nika: a\ntasks:\n  l:\n    agent:\n      model: mock/decision\n      prompt: \"x\"\n";
         assert_eq!(codes(agent), [("l".to_owned(), REFUSED)]);
-        // #2368 · each refusal says where a decision model answers.
-        for yaml in [own, inherited, agent] {
+        // #2368 · each refusal names the model as the task asks it, and says where a decision
+        // model answers.
+        for (yaml, refusal) in [
+            (own, "infer.model `mock/decision` is a decision model"),
+            (
+                inherited,
+                "the model `typesafe/jev-1.15.0` this infer inherits (the workflow's `model:`, \
+                 or `--model`) is a decision model",
+            ),
+            (agent, "agent.model `mock/decision` is a decision model"),
+        ] {
             let found = classify_findings(&wf(yaml));
             assert_eq!(found.len(), 1, "{yaml}");
+            assert!(found[0].detail.starts_with(refusal), "{}", found[0].detail);
             assert!(
                 found[0].detail.ends_with(
                     "(an infer: with classify:, `nika compile --decision-model` and the \

@@ -47,9 +47,10 @@ where
     let ResponseFormat::Choice(choice) = &request.response_format else {
         return Err(ProviderError::Other {
             reason: format!(
-                "`{}/{}` is a decision model: it answers only an infer: with classify:",
+                "`{}/{}` is a decision model: it answers only a bounded question ({})",
                 rp.profile.id,
-                rp.wire_model()
+                rp.wire_model(),
+                nika_types::classify::DECISION_ANSWERS
             ),
         });
     };

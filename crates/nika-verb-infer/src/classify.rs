@@ -29,7 +29,9 @@ use nika_kernel::ai::provider::{
     ChoiceFormat, InferRequest, Message, ResponseFormat, Role, TokenUsage,
 };
 use nika_providers::TransportReport;
-use nika_types::classify::{NONE_CRITERION, NONE_KEY, RECORD_SCHEMA, options_findings};
+use nika_types::classify::{
+    DECISION_ANSWERS, NONE_CRITERION, NONE_KEY, RECORD_SCHEMA, options_findings,
+};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -173,11 +175,11 @@ pub(crate) fn lane(input: &InferInput, model: &str) -> Result<Lane, VerbInferErr
     };
     if interface == ModelInterface::Decision {
         if input.classify.is_none() {
-            return Err(refuse(
-                "a decision model answers only a bounded question — give the infer: a \
-                 classify: with the options it chooses among, or name a generative model"
-                    .to_owned(),
-            ));
+            return Err(refuse(format!(
+                "a decision model answers only a bounded question ({DECISION_ANSWERS}) — give \
+                 the infer: a classify: with the options it chooses among, or name a \
+                 generative model"
+            )));
         }
         let refused: Vec<&str> = [
             ("temperature:", input.temperature.is_some()),
@@ -522,6 +524,7 @@ mod tests {
             panic!("a decision model without classify is refused");
         };
         assert!(detail.contains("bounded question"), "{detail}");
+        assert!(detail.contains(DECISION_ANSWERS), "#2368 · {detail}");
 
         let mut warm = input(two(), true);
         warm.temperature = Some(0.2);

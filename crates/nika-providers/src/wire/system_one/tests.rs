@@ -234,5 +234,10 @@ async fn a_free_text_request_is_refused_before_any_byte_leaves() {
         panic!("refused");
     };
     assert!(err.to_string().contains("decision model"), "{err}");
+    assert!(
+        err.to_string()
+            .contains(nika_types::classify::DECISION_ANSWERS),
+        "#2368 · {err}"
+    );
     assert!(http.captured().is_empty());
 }

@@ -66,9 +66,34 @@ pub(super) fn agent_refusal(model: &str) -> Option<VerbInferError> {
     (nika_catalog::model_interface(model) == nika_catalog::ModelInterface::Decision).then(|| {
         VerbInferError::ClassifyRefused {
             model: model.to_owned(),
-            detail: "a decision model answers a bounded choice, never an agent loop — ask it \
-                     from an infer: with classify:, or name a generative model for the agent"
-                .to_owned(),
+            detail: format!(
+                "a decision model answers a bounded choice, never an agent loop ({}) — ask \
+                 it from an infer: with classify:, or name a generative model for the agent",
+                nika_types::classify::DECISION_ANSWERS
+            ),
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #2368 · a decision model on an `agent:` is refused with where decision models answer; a
+    /// generative one is the agent's.
+    #[test]
+    fn a_decision_model_on_an_agent_says_where_one_answers() {
+        let refusal = agent_refusal("mock/decision");
+        assert!(
+            matches!(
+                &refusal,
+                Some(VerbInferError::ClassifyRefused { model, detail })
+                    if model == "mock/decision"
+                        && detail.contains("never an agent loop")
+                        && detail.contains(nika_types::classify::DECISION_ANSWERS)
+            ),
+            "{refusal:?}"
+        );
+        assert!(agent_refusal("mock/echo").is_none());
+    }
 }

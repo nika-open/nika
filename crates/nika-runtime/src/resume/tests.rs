@@ -658,6 +658,98 @@ mod unit {
         let t2 = stamp_with(TOOL, &d1).expect("eligible");
         assert_eq!(t1, t2, "tool invokes never consult the closure map");
     }
+
+    /// A seat signed in on this machine that serves `openai` models.
+    #[cfg(feature = "access-harness")]
+    fn seat_row(id: &str) -> nika_providers::probe::ProviderProbe {
+        use nika_providers::probe::{ExecutionLocus, ProviderProbe, ProviderReadiness};
+        let ready = ProviderReadiness::new(
+            true,
+            true,
+            None,
+            None,
+            false,
+            ExecutionLocus::Loopback,
+            nika_types::access::AccessClass::Harness,
+        );
+        ProviderProbe::new(id, false, true, "", false, ready, "")
+            .with_serves(vec!["openai".to_owned()])
+    }
+
+    /// The plan a run resolves for `wf` under `inputs`: the run's route for `write`, the one
+    /// the inputs pick for `paint`.
+    #[cfg(feature = "access-harness")]
+    fn routed_plan(
+        wf: &RawWorkflow,
+        inputs: &BTreeMap<String, Value>,
+    ) -> nika_providers::ExecutionAccessPlan {
+        use nika_providers::{ModelNeed, RouteAsk, VerbNeeds};
+        let ask = |task: &RawTask| {
+            let asked = nika_schema::selection::task_requirement(wf, task, inputs).expect("picked");
+            let needs = vec![ModelNeed::new("openai/gpt-6-astra", false, true)];
+            RouteAsk::new(needs, VerbNeeds::new(false, true)).asking(asked)
+        };
+        let (write, paint) = (&wf.tasks[0].value, &wf.tasks[1].value);
+        let own = [(paint.id.value.clone(), ask(paint))];
+        let rows = [seat_row("codex"), seat_row("claude-code")];
+        let plan =
+            nika_providers::ExecutionAccessPlan::resolve(Some(&ask(write)), &own, &rows, None);
+        assert!(plan.is_admitted(), "{:?}", plan.refusal());
+        plan
+    }
+
+    /// A task's own route joins its identity, never another task's: two tasks on one model,
+    /// one on the run's route and one on the route an input picks. Resumed under another pick,
+    /// that task re-runs and the other one is served from its record; the same pick is stable.
+    #[cfg(feature = "access-harness")]
+    #[test]
+    fn a_tasks_own_route_rekeys_that_task_alone() {
+        const ROUTED: &str = "nika: t\nmodel: openai/gpt-6-astra\ninputs:\n  seat: { type: { \
+            enum: [codex, claude-code] }, default: codex }\nrun:\n  access: { via: codex, \
+            protocol: acp }\ntasks:\n  write:\n    agent: { prompt: \"w\" }\n  paint:\n    \
+            agent: { prompt: \"p\", access: { via: \"${{ inputs.seat }}\", protocol: acp } }\n";
+        let wf = parse(ROUTED);
+        let records = BTreeMap::new();
+        let hashes = |seat: &str| {
+            let inputs = BTreeMap::from([("seat".to_owned(), json!(seat))]);
+            let plan = routed_plan(&wf, &inputs);
+            assert_eq!(
+                plan.task("paint").seat_for("openai/gpt-6-astra"),
+                Some(seat)
+            );
+            // The resolved values a context takes are the SECRETS': no secret here, so no
+            // rendered word can be mistaken for one and refuse the stamp.
+            let (secrets, consts) = (BTreeMap::new(), BTreeMap::new());
+            let none = BTreeMap::new();
+            let ctx = ResumeContext::of(&wf, &secrets, None, &none, &none, None, &none)
+                .with_plan(&wf, Some(&plan));
+            let of = |task: &RawTask| {
+                stamp(task, &records, &inputs, &consts, &ctx)
+                    .unwrap_or_else(|| panic!("`{}` is never stamped", task.id.value))
+                    .def_hash
+            };
+            // The route the identity compares is the rendered word, never the expression.
+            let paint = &wf.tasks[1].value;
+            let pin = definition_identity(paint, &ctx).expect("a definition")["access_pin"].clone();
+            assert_eq!(
+                pin,
+                json!(format!("agent.access[via={seat};protocol=acp]")),
+                "the picked route, rendered, named by the block that wrote it"
+            );
+            (of(&wf.tasks[0].value), of(paint))
+        };
+        let (write_on_codex, paint_on_codex) = hashes("codex");
+        let (write_beside_claude, paint_on_claude) = hashes("claude-code");
+        assert_eq!(
+            write_on_codex, write_beside_claude,
+            "the run's route did not move: its task keeps its identity"
+        );
+        assert_ne!(
+            paint_on_codex, paint_on_claude,
+            "the route an input picks joins the identity of its task"
+        );
+        assert_eq!(paint_on_codex, hashes("codex").1, "the same pick is stable");
+    }
 }
 
 /// The trace-carry proof: a REAL run through the runtime (mock seams)

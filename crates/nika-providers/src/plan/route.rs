@@ -195,19 +195,18 @@ impl RoutePlan {
     /// one (a task resumed under another route, protocol, service tier or
     /// effort runs again instead of reusing its output). A route
     /// without a requirement answers the flag alone, exactly as before. The
-    /// identity is the rendered selection's, whether the run or the task wrote
-    /// it.
+    /// identity is the rendered selection's, named by the block that wrote it
+    /// (`run.access[…]`, `agent.access[…]`).
     #[must_use]
     pub fn resume_pin(&self) -> Option<String> {
-        let identity = self
-            .requirement
-            .as_ref()
-            .map(AccessRequirement::identity)
-            .filter(|id| !id.is_empty());
+        // Named by the block that wrote it: `run.access` for the run's, unchanged.
+        let identity = (self.requirement.as_ref())
+            .map(|asked| (asked.access_block(), asked.identity()))
+            .filter(|(_, id)| !id.is_empty());
         match (self.pin.as_deref(), identity) {
             (pin, None) => pin.map(str::to_owned),
-            (None, Some(id)) => Some(format!("run.access[{id}]")),
-            (Some(pin), Some(id)) => Some(format!("{pin} · run.access[{id}]")),
+            (None, Some((block, id))) => Some(format!("{block}[{id}]")),
+            (Some(pin), Some((block, id))) => Some(format!("{pin} · {block}[{id}]")),
         }
     }
 

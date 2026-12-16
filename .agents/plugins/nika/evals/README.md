@@ -65,8 +65,10 @@ tasks), fan-outs and their bounds, `exec:` tasks, typed and capped `infer:`
 tasks, the builtins used, and the path that led there: tool calls, calls
 before the first clean check, skills, subagents, oracle calls and reference
 files read. `--pairwise <model>` adds one blind comparison per pair of runs
-(with the plugin, without it), judged by `claude -p` on that model: it is
-the only paid part.
+(with the plugin, without it), judged by `claude -p` on that model with no
+tools, no MCP server and no settings, the workflows passed as JSON data: it
+is the only paid part. The kept workspaces are copied with their links
+dropped, and a workflow that resolves outside the copy is refused.
 
 Run from the plugin root (needs a signed-in Claude Code and `nika` on PATH):
 

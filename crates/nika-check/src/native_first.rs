@@ -43,6 +43,11 @@ pub(super) fn scan(wf: &RawWorkflow) -> Vec<Hint> {
                 .into_iter()
                 .map(|site| ("exec-read-path", site)),
         )
+        .chain(
+            nika_check_analyzer::folder_grant::scan(wf)
+                .into_iter()
+                .map(|site| ("folder-grant", site)),
+        )
         .map(|(kind, (task, rule, advice))| Hint {
             kind,
             code: Some(rule),

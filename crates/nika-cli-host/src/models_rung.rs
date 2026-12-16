@@ -92,6 +92,25 @@ const SEAT_SIGNED_IN: &str = "seat signed in (by its login command or its sign-i
 const SEAT_NEEDS_NO_ACCOUNT: &str = "seat installed · needs no account · the model is proven only \
     by the run";
 
+/// One line per route a refusal stops (the run's, a task's own, each member of a choice): the
+/// route a run takes blocks; another member of a choice is listed, never a blocker.
+fn refused_route_lines(
+    plan: &ExecutionAccessPlan,
+    lines: &mut Vec<String>,
+    blockers: &mut Vec<String>,
+) {
+    for refused in plan.refused_routes() {
+        let line = match &plan.pin {
+            Some(pin) => format!("pin `{pin}` refused · {}", pin_message(refused.refusal)),
+            None => format!("declared access refused · {}", pin_message(refused.refusal)),
+        };
+        if refused.taken {
+            blockers.push(format!("access: {line}"));
+        }
+        lines.push(line);
+    }
+}
+
 /// The access line's words for the seat `seat`: [`SEAT_NEEDS_NO_ACCOUNT`] on a seat that needs
 /// no account, [`SEAT_SIGNED_IN`] on every other.
 fn seat_note(seat: &str) -> &'static str {
@@ -122,14 +141,7 @@ pub fn verdict_layers_for(
     // the file's own `run.access`/`run.reasoning` refusal with no `--access`
     // pin (an effort the model does not document), which once left ACCESS
     // READY red with no blocker named.
-    if let Some(refusal) = plan.pin_refusal() {
-        let line = match &plan.pin {
-            Some(pin) => format!("pin `{pin}` refused · {}", pin_message(refusal)),
-            None => format!("declared access refused · {}", pin_message(refusal)),
-        };
-        blockers.push(format!("access: {line}"));
-        lines.push(line);
-    }
+    refused_route_lines(plan, &mut lines, &mut blockers);
     // One line per lane: two tasks on one model and two routes give two lines.
     for (row, lane) in plan.admitted() {
         let model = row.label();
@@ -686,6 +698,36 @@ mod tests {
                 .blockers
                 .iter()
                 .any(|line| line.contains("task `answer` names no model"))
+        );
+    }
+
+    /// Each route a refusal stops has its own ACCESS line: a task's own route refused on this
+    /// machine is named beside the run's admitted lane, and blocks the run.
+    #[test]
+    fn a_tasks_own_refused_route_has_its_line() {
+        let wf = nika_schema::parse(
+            "nika: t\nmodel: mock/echo\ntasks:\n  write:\n    agent: { prompt: w }\n  paint:\n    \
+             agent: { prompt: p, access: { via: antigravity, protocol: acp } }\n",
+            nika_schema::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("the fixture parses");
+        let report = nika_check::check(&wf);
+        let plan = nika_service_execution::access::resolve_plan_over(&wf, &report, None, None, &[]);
+        let layers = verdict_layers_for(&plan, true, &[], None);
+        let lines = &layers.access_lines;
+        assert!(
+            lines.iter().any(|line| line.starts_with("mock/echo →")),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("task `paint`")),
+            "the refused route has its line: {lines:?}"
+        );
+        assert!(
+            (layers.blockers.iter()).any(|line| line.contains("task `paint`")),
+            "{:?}",
+            layers.blockers
         );
     }
 

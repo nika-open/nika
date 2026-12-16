@@ -260,3 +260,62 @@ fn a_model_is_refused_only_on_the_route_of_the_task_that_cannot_run_it() {
         refused[0].0.why
     );
 }
+
+/// Every route a refusal stops is listed once: the route a task's own selection takes blocks,
+/// another member of its choice is listed and never blocks. A model only a choice offers never
+/// refuses the route a run takes.
+#[test]
+fn every_refused_route_is_listed_and_only_a_taken_one_refuses() {
+    const OTHER: &str = "gemini/gemini-4-neon";
+    let refused = |message: &str| {
+        RoutePlan::new(
+            BTreeMap::new(),
+            None,
+            None,
+            Some(PinRefusal::NoPath {
+                message: message.to_owned(),
+            }),
+        )
+    };
+    let lanes = BTreeMap::from([(MODEL.to_owned(), lane(MODEL, "codex", AccessClass::Harness))]);
+    let plan = ExecutionAccessPlan {
+        pin: None,
+        run: Routes::of(RoutePlan::new(lanes, None, Some("codex".to_owned()), None)),
+        own: vec![(
+            "paint".to_owned(),
+            Routes {
+                taken: refused("antigravity is not signed in"),
+                others: vec![refused("claude-code is not installed")],
+                open: false,
+            },
+        )],
+    };
+    let listed: Vec<(Option<&str>, bool)> = (plan.refused_routes().iter())
+        .map(|route| (route.task, route.taken))
+        .collect();
+    assert_eq!(listed, [(Some("paint"), true), (Some("paint"), false)]);
+    let mut offered = RoutePlan::new(
+        BTreeMap::from([
+            (MODEL.to_owned(), lane(MODEL, "codex", AccessClass::Harness)),
+            (
+                OTHER.to_owned(),
+                LaneVerdict::Refused(AccessRefusal::new(OTHER, "gemini", Vec::new())),
+            ),
+        ]),
+        None,
+        Some("codex".to_owned()),
+        None,
+    );
+    offered.offered.insert(OTHER.to_owned());
+    assert!(
+        offered.is_admitted(),
+        "a model only a choice offers refuses nothing"
+    );
+    let plan = ExecutionAccessPlan {
+        pin: None,
+        run: Routes::of(offered),
+        own: Vec::new(),
+    };
+    let taken: Vec<(&str, bool)> = plan.lanes().map(|row| (row.model, row.taken)).collect();
+    assert_eq!(taken, [(OTHER, false), (MODEL, true)]);
+}

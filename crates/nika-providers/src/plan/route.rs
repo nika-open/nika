@@ -90,6 +90,9 @@ pub struct RoutePlan {
     /// Why the selection names no route at all: the input its `via:` reads gave none the file
     /// offers. It outlives a dropped launch judgment, so no call is ever made on another route.
     unpicked: Option<PinRefusal>,
+    /// The models only a closed choice offers (a check with no caller): their lanes are listed,
+    /// and a run takes the one its inputs pick, so none refuses the route.
+    pub(super) offered: std::collections::BTreeSet<String>,
     /// The probe rows a pinned or declared plan was resolved over, kept so
     /// a model rendered at dispatch is judged by the same resolver on the
     /// same rows ([`Self::task_lane`]); empty for an unpinned, undeclared
@@ -277,8 +280,8 @@ impl RoutePlan {
     /// The first refused lane, in model order.
     #[must_use]
     pub fn first_refused(&self) -> Option<(&str, &AccessRefusal)> {
-        self.lanes
-            .iter()
+        (self.lanes.iter())
+            .filter(|(model, _)| !self.offered.contains(*model))
             .find_map(|(model, verdict)| match verdict {
                 LaneVerdict::Refused(refusal) => Some((model.as_str(), refusal)),
                 LaneVerdict::Admitted(_) => None,

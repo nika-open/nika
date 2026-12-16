@@ -44,6 +44,7 @@ pub struct RouteAsk {
     verbs: VerbNeeds,
     asked: Asked,
     riders: Vec<Rider>,
+    offered: std::collections::BTreeSet<String>,
 }
 
 /// A task that rides a route with an effort of its own ([`RouteAsk::ridden_by`]).
@@ -83,7 +84,16 @@ impl RouteAsk {
             verbs,
             asked: Asked::Nothing,
             riders: Vec::new(),
+            offered: std::collections::BTreeSet::new(),
         }
+    }
+
+    /// Of these needs, `models` only a closed `model:` choice offers, which no run takes unless
+    /// its inputs pick them: a check lists their lanes and refuses no route for them.
+    #[must_use]
+    pub fn offering(mut self, models: impl IntoIterator<Item = String>) -> Self {
+        self.offered.extend(models);
+        self
     }
 
     /// The same route also serves `task`, which writes `reasoning:` and no `access:` (spec 01
@@ -172,7 +182,9 @@ impl Routes {
         let (needs, verbs) = ask.route_needs();
         let route = |asked: Option<&AccessRequirement>| {
             let scope = (ask.needs.as_slice(), ask.verbs);
-            RoutePlan::resolve((&needs, verbs), scope, probes, pin, asked)
+            let mut route = RoutePlan::resolve((&needs, verbs), scope, probes, pin, asked);
+            route.offered.clone_from(&ask.offered);
+            route
         };
         match &ask.asked {
             Asked::Nothing => Self::of(route(None)),
@@ -280,6 +292,19 @@ impl<'p> PlanLane<'p> {
     pub fn label(&self) -> String {
         lane_label(self.model, self.task)
     }
+}
+
+/// A route the plan holds and refuses whole (its pin or its selection), for a surface that lists
+/// every route: the run's, a task's own, each member of a choice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RefusedRoute<'p> {
+    /// The task that selects the route for itself; `None` for the run's.
+    pub task: Option<&'p str>,
+    /// Why the route is refused, its message naming the task when the route is its own.
+    pub refusal: &'p PinRefusal,
+    /// Whether a run takes this route ([`PlanLane::taken`]).
+    pub taken: bool,
 }
 
 /// How one lane is named where a model alone is not enough ([`PlanLane::label`]): a reader of a
@@ -426,10 +451,34 @@ impl ExecutionAccessPlan {
                     task,
                     model,
                     verdict,
-                    taken,
+                    taken: taken && !route.offered.contains(model),
                 })
             })
         })
+    }
+
+    /// Every route a refusal stops, each refusal once: the run's, then each task's own, every
+    /// member of a choice included. A task that rides the run's route shares its refusal.
+    #[must_use]
+    pub fn refused_routes(&self) -> Vec<RefusedRoute<'_>> {
+        let mut listed: Vec<RefusedRoute<'_>> = Vec::new();
+        for (task, routes) in self.every_routes() {
+            for (at, route) in routes.all().enumerate() {
+                let Some(refusal) = route.pin_refusal.as_ref() else {
+                    continue;
+                };
+                let taken = at == 0 && !routes.open;
+                match listed.iter_mut().find(|known| known.refusal == refusal) {
+                    Some(known) => known.taken |= taken,
+                    None => listed.push(RefusedRoute {
+                        task,
+                        refusal,
+                        taken,
+                    }),
+                }
+            }
+        }
+        listed
     }
 
     /// The lanes a path was admitted for ([`Self::lanes`]).

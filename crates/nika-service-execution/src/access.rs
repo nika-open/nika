@@ -14,7 +14,7 @@
 //! Before wave 1 the same question was answered five times on one run
 //! path, and the answers could disagree.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use nika_check::CheckReport;
 use nika_providers::probe::ProviderProbe;
@@ -58,7 +58,19 @@ fn needs_of(
     report: &CheckReport,
     serves: impl Fn(&RawTask) -> bool,
 ) -> Vec<ModelNeed> {
-    report
+    needs_over(wf, report, serves, false)
+}
+
+/// [`needs_of`], a closed model choice read as every member it offers when `choices` (a check,
+/// with no caller to pick): each pair of a member model and a member route is then judged, and a
+/// run takes the one its inputs pick.
+fn needs_over(
+    wf: &RawWorkflow,
+    report: &CheckReport,
+    serves: impl Fn(&RawTask) -> bool,
+    choices: bool,
+) -> Vec<ModelNeed> {
+    let needs: Vec<ModelNeed> = report
         .requirements
         .models
         .iter()
@@ -75,6 +87,45 @@ fn needs_of(
             });
             read.then(|| ModelNeed::new(req.model.clone(), verbs.infer, verbs.agent))
         })
+        .collect();
+    if !choices {
+        return needs;
+    }
+    let mut out: Vec<ModelNeed> = Vec::new();
+    for need in needs {
+        let members = nika_check::analyzer::model_choice(&need.model, wf)
+            .unwrap_or_else(|| vec![need.model.clone()]);
+        for model in members {
+            match out.iter_mut().find(|known| known.model == model) {
+                Some(known) => {
+                    known.infer |= need.infer;
+                    known.agent |= need.agent;
+                }
+                None => out.push(ModelNeed::new(model, need.infer, need.agent)),
+            }
+        }
+    }
+    out
+}
+
+/// Of `needs`, the models only a closed `model:` choice offers: none of the tasks `serves` keeps
+/// reads it when its caller says nothing.
+fn offered_only(
+    wf: &RawWorkflow,
+    needs: &[ModelNeed],
+    serves: &dyn Fn(&RawTask) -> bool,
+) -> Vec<String> {
+    let none = BTreeMap::new();
+    let taken: BTreeSet<String> = (nika_check::analyzer::resolved_task_models(wf, None, &none))
+        .into_iter()
+        .filter(|(id, _)| {
+            (wf.tasks.iter()).any(|task| task.value.id.value == *id && serves(&task.value))
+        })
+        .map(|(_, model)| model)
+        .collect();
+    (needs.iter())
+        .filter(|need| !need.model.contains("${{") && !taken.contains(&need.model))
+        .map(|need| need.model.clone())
         .collect()
 }
 
@@ -221,8 +272,17 @@ fn resolve(
             .fold(VerbNeeds::new(false, false), |verbs, task| {
                 with_verb(verbs, &task.value.action)
             });
+        // A check reads a closed model choice as every member it offers; a run, as the one its
+        // inputs pick at dispatch.
+        let choices = matches!(inputs, RouteInputs::NotGiven);
+        let needs = needs_over(wf, report, serves, choices);
+        let offered = if choices {
+            offered_only(wf, &needs, serves)
+        } else {
+            Vec::new()
+        };
         (
-            RouteAsk::new(needs_of(wf, report, serves), verbs),
+            RouteAsk::new(needs, verbs).offering(offered),
             verbs.infer || verbs.agent,
         )
     };
@@ -921,6 +981,41 @@ mod tests {
             "infer.reasoning.effort",
             "its own effort"
         );
+    }
+
+    /// A model and a route both picked from closed inputs: a check judges every pair the two
+    /// choices make, lists each, refuses none a run takes only when its caller picks it, and
+    /// prices the ceiling at the member that costs the most.
+    #[test]
+    fn a_check_judges_every_pair_of_a_model_choice_and_a_route_choice() {
+        let wf = parse(
+            "nika: t\ninputs:\n  seat: { type: { enum: [codex, antigravity] }, default: codex }\n  \
+             model: { type: { enum: [openai/gpt-6-sol, gemini/gemini-4-neon] }, default: \
+             openai/gpt-6-sol }\ntasks:\n  paint:\n    agent:\n      model: \"${{ inputs.model }}\"\n      \
+             access: { via: \"${{ inputs.seat }}\", protocol: acp }\n      prompt: go\n      \
+             max_tokens_total: 20000\n",
+        );
+        let report = nika_check::check(&wf);
+        let codex = codex_probe();
+        let mut antigravity = codex_probe().with_serves(vec!["gemini".to_owned()]);
+        antigravity.id = "antigravity".to_owned();
+        let plan = resolve_plan_over(&wf, &report, None, None, &[codex, antigravity]);
+        let pairs: Vec<(String, bool, bool)> = (plan.lanes())
+            .map(|row| (row.label(), row.admitted().is_some(), row.taken))
+            .collect();
+        assert_eq!(pairs.len(), 4, "two models on two routes: {pairs:?}");
+        assert!(
+            pairs.iter().filter(|(_, _, taken)| *taken).count() == 1,
+            "a run takes the default pair alone: {pairs:?}"
+        );
+        assert!(plan.is_admitted(), "{:?}", plan.refusal());
+        let ceiling = &report.cost.tasks[0];
+        assert_eq!(
+            ceiling.model.as_deref(),
+            Some("gemini/gemini-4-neon"),
+            "{ceiling:?}"
+        );
+        assert!(ceiling.usd.is_some(), "{ceiling:?}");
     }
 
     static RUN_DOOR_PROBES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

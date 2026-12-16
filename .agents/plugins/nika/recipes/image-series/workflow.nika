@@ -9,9 +9,10 @@
 # Why it is fast: nothing runs in series with the drawing. Each variant is one seat session that
 # rewrites the request for its own art direction and draws it in the same turn (no separate
 # "improve the prompt" step), and every variant starts at once. Measured on 16 December 2026 on
-# nika 0.128.0, Antigravity: 15.3 s for one image, 19.4 s for two at once; a serial
-# rewrite → draw → judge pipeline took 90 s for four. Both variants fell back to Codex when
-# Antigravity's image quota was spent: four images in 63 s.
+# nika 0.128.0, on the workflow this one was ported from: through the Codex fallback, two images
+# took 63.1 s and four took 58.9 s, so the wave costs its slowest image. Antigravity drew one in
+# 15.3 s; asked for two, it delivered one in 19.4 s. With both seats failing, three runs
+# delivered none in 10 to 31 s and said why.
 #
 # Why it keeps working: each variant runs lib/draw-variant.nika, which asks Antigravity
 # (lib/draw-antigravity.nika, JPEG) and, only when Antigravity delivers nothing, Codex

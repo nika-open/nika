@@ -15,5 +15,5 @@ pack_examples: [og-images, image-compose-sheet, comfyui-image-chain]
 template: media-asset-pack
 checked: nika 0.128.0, nika check --json --native-strict, clean
 rehearsal: none: a seat draws nothing under the mock; `nika run workflow.nika --dry-run --var prompt=...` shows 7 waves
-measured: live on nika 0.128.0, 2026-12-16: Antigravity 15.3 s for one image, 19.4 s for two at once; a serial rewrite → draw → judge pipeline took 90 s for four; with Antigravity's quota spent, both variants fell back to Codex, four images in 63 s
+measured: live on nika 0.128.0, 2026-12-16, on the workflow this recipe was ported from (the port itself has had a dry run only): Antigravity drew one image in 15.3 s; asked for two, it delivered one in 19.4 s; through the Codex fallback, two images took 63.1 s and four took 58.9 s; three other runs, with both seats failing, delivered none in 10 to 31 s and failed naming the reasons
 provenance: written for the plugin on 2026-12-16, ported from a measured private project

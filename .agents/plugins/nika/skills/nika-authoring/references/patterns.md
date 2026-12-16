@@ -25,9 +25,8 @@ them run in the same wave; a `for_each` runs its items together. `nika check` pr
 (`PLAN 5 waves · 8 tasks · max parallelism 3`); read them before any knob. A wave of `nika:jq`
 or `nika:assert` costs milliseconds; a *slow* wave holds a model call, a fetch or a child run.
 Count slow waves on the critical path: a design with more waves than its data needs is a
-defect (*measured* on a seat: two images drawn in one parallel wave took 19 s; a serial
-rewrite → draw → judge pipeline took 90 s for four). Each recipe states its waves and slow
-waves.
+defect (*measured* on a seat: two images drawn in one wave took 63 s, four took 59 s: the wave
+costs its slowest item, not their sum). Each recipe states its waves and slow waves.
 
 | Knob | What it does |
 |---|---|
@@ -151,8 +150,10 @@ then wants a gate at every run (`NIKA-SEC-009`). Pack: `release-radar`, `price-w
 **9 · A series of images on agent seats** · `recipes/image-series` · 11 tasks, 7 waves, 1 slow
 `plan → draw ×N (child per variant: seat A, else seat B) → ranked → gallery + manifest`.
 Wins on: one wave for every variant, a classified fallback, no metered API. *Measured* on
-Antigravity: 15.3 s for one image, 19.4 s for two at once, 63 s for four through the Codex
-fallback. An image from an API instead: `nika:image_generate` (pack `og-images`).
+the workflow it was ported from: through the Codex fallback, two images in 63 s and four in
+59 s; one on Antigravity in 15 s, and one delivered of two asked in 19 s. It depends on the
+seats' quota: with both seats failing, three runs delivered none, and said why.
+An image from an API instead: `nika:image_generate` (pack `og-images`).
 
 ## Time, services, programs
 

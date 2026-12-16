@@ -86,7 +86,15 @@ only when asked:
     claude plugin eval . --scaffold --no-publish --keep-temp --json result.json \
       --model <model> --judge-model <model> --allow-real-servers \
       --tag quality \
-      --allow-tools "Bash(nika *)" "Bash(*/scripts/nika-*)" "Bash(*/bin/nika-kit *)" "Bash(echo *)" Write Edit Skill "mcp__plugin_nika_nika__*" `--scaffold` is needed by every case that has a
+      --allow-tools Bash Write Edit Skill "mcp__plugin_nika_nika__*"
+
+They are granted the whole shell, which the runner keeps in its sandbox. The
+narrow grant of the first command measures something else: a first line such
+as `ls && nika --version` is refused as a whole, and an agent without the
+plugin then often concludes that it has no shell, never calls `nika` and
+writes the file from memory. Measured with two runs per arm on
+`claude-sonnet-5-5`, the plugin gained 0.26 under the narrow grant and lost
+0.05 with the whole shell: the first figure was the grant, not the plugin. `--scaffold` is needed by every case that has a
 `fixture.sh`: `plain-verdict` (a workflow refused on purpose),
 `deep-by-default` (a folder of CI logs) and the six cases of the loop.
 

@@ -216,7 +216,7 @@ pub(crate) fn run_verdict(
         &source,
         json,
         theme,
-        (output_json, model_override),
+        (output_json, model_override, access_pin),
     ) {
         Ok(triple) => triple,
         Err(code) => return RunVerdict::bare(code),

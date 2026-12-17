@@ -124,7 +124,8 @@ impl DecisionSetup {
             }
             Some(_) => Err("the typesafe decision model is empty or malformed".to_owned()),
             None => Err(format!(
-                "`{word}` is not a session decision seat — only typesafe/<jev> is wired here (e.g. typesafe/jev-1.13.0)"
+                "`{word}` is not a session decision seat — only typesafe/<jev> is wired here (e.g. typesafe/{})",
+                nika_onboard::compile::decide::system_one::MODELS[0]
             )),
         };
         Self {
@@ -135,7 +136,7 @@ impl DecisionSetup {
         }
     }
 
-    /// The selected seat (`typesafe/jev-1.13.0`).
+    /// The selected seat (`typesafe/jev-1.14.0`).
     #[must_use]
     pub fn model(&self) -> &str {
         &self.word

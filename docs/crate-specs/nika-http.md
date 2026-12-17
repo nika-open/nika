@@ -118,8 +118,14 @@ body reads share one classifier. Typed socket reset/abort/EOF and Hyper's
 incomplete-message/closed conditions become `HttpError::Connection`; a generic
 reqwest request or decode error alone is insufficient. Malformed HTTP and
 compression remain `Other`, while timeout, SSRF, authority and size refusals keep
-their own variants. Diagnostics identify the final endpoint's origin and the
-known connection cause, without reproducing URL credentials, path or query.
+their own variants. A host name that leads to no address (the guarded
+resolver's failed lookup, empty answer, or reserved documentation name) is
+`HttpError::Dns`; a failed TLS handshake is `HttpError::Tls`, told by
+`rustls::Error` in the chain of an error raised while connecting, never by its
+text (#2361). A rustls error after the handshake (a fatal alert, a bad record
+mid-body) is no `Tls` and keeps the mapping above. Diagnostics identify the
+final endpoint's origin and the known connection cause, without reproducing URL
+credentials, path or query.
 This classifies transport only; consumers still own effect-safe retry policy.
 
 **Timeout scope (documented)**: `timeout` is PER-HOP, so a redirect
@@ -164,6 +170,7 @@ posture is what lets `nika:fetch` be safe-by-construction at the 1.0 launch.
 | `nika-kernel` (path) | trait + type + error contracts | L0.5 ← L1 ✓ |
 | `reqwest` (workspace pin 0.12 · rustls-tls · NO default features) | the HTTP backend · promoted to `[workspace.dependencies]` this admission (was a local pin in catalog-verify — RUST_ENFORCEMENT §2 pin-once) | L1+ ✓ |
 | `url` (workspace pin 2) | SSRF parse + redirect Location join (transitive via reqwest · pinned aligned) | ✓ |
+| `rustls` (workspace pin 0.23 · NO default features · `std`) | names `rustls::Error` to tell a failed handshake (`HttpError::Tls`, #2361) · already in the tree through reqwest's rustls-tls · no new crate, no new feature | ✓ |
 | `tokio` (`net` feature) | `lookup_host` DNS-resolve check | L1+ ✓ |
 | `bytes` · `futures-core` | kernel surface types (body · stream) | ✓ |
 | dev: `proptest` · `tokio` rt | Gate 6 + local-socket fixtures | dev-only |

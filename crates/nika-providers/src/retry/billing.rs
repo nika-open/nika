@@ -139,18 +139,16 @@ pub(crate) fn cache_writes(usage: &TokenUsage) -> Option<u64> {
 }
 
 /// Whether `endpoint` is `provider`'s own seeded endpoint for `model`, never a
-/// configured override or gateway.
+/// configured override or gateway. Two wires seed a stem and append the path they call.
 pub(crate) fn official(provider: &str, model: &str, endpoint: &str) -> bool {
+    use crate::profile::WireFormat;
     crate::profile::seed().iter().any(|p| {
+        let stem = p.base_url.trim_end_matches('/');
         p.id == provider
-            && if matches!(p.wire, crate::profile::WireFormat::Gemini) {
-                endpoint
-                    == format!(
-                        "{}/models/{model}:generateContent",
-                        p.base_url.trim_end_matches('/')
-                    )
-            } else {
-                p.base_url == endpoint
+            && match p.wire {
+                WireFormat::Gemini => endpoint == format!("{stem}/models/{model}:generateContent"),
+                WireFormat::SystemOne => endpoint == format!("{stem}{}", crate::system_one::PATH),
+                _ => p.base_url == endpoint,
             }
     })
 }

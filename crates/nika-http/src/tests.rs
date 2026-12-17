@@ -383,8 +383,21 @@ async fn guarded_resolver_does_not_dial_documentation_hosts() {
         .downcast_ref::<HttpError>()
         .expect("the resolver emits the kernel error type");
     assert!(
-        matches!(http, HttpError::Connection { reason } if reason.contains("RFC 2606")),
-        "{http}"
+        matches!(http, HttpError::Dns { host, reason }
+            if host == "api.example.com" && reason.contains("RFC 2606")),
+        "#2361 · a name that is not looked up is a DNS failure, typed: {http}"
+    );
+    // The typed identity survives the resolver seam reqwest wraps it in.
+    let through_the_seam = find_http_error(&Wrap {
+        msg: "client error (Connect)",
+        source: Box::new(HttpError::Dns {
+            host: "h.invalid".to_owned(),
+            reason: "r".to_owned(),
+        }),
+    });
+    assert!(
+        matches!(&through_the_seam, Some(HttpError::Dns { host, .. }) if host == "h.invalid"),
+        "{through_the_seam:?}"
     );
 }
 
@@ -500,8 +513,9 @@ mod e2e {
 
     /// Serve `responses` in order on a fresh loopback listener; each
     /// connection gets the REQUEST HEAD echoed nowhere — the canned
-    /// response verbatim. Returns the bound address.
-    async fn serve(responses: Vec<String>) -> std::net::SocketAddr {
+    /// response verbatim (bytes, so a head may carry a non-UTF-8 value).
+    /// Returns the bound address.
+    async fn serve<R: AsRef<[u8]> + Send + 'static>(responses: Vec<R>) -> std::net::SocketAddr {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind loopback");
@@ -513,7 +527,7 @@ mod e2e {
                 };
                 let mut buf = [0u8; 8192];
                 let _ = socket.read(&mut buf).await;
-                let _ = socket.write_all(response.as_bytes()).await;
+                let _ = socket.write_all(response.as_ref()).await;
                 let _ = socket.shutdown().await;
             }
         });
@@ -677,6 +691,78 @@ mod e2e {
         );
         assert_eq!(resp.hops[0].content_type.as_deref(), Some("text/html"));
         assert_eq!(resp.final_url, format!("http://{addr}/final?gtin=1"));
+    }
+
+    /// #2331 · every answer of a chain records its response headers as the
+    /// wire carried them: names lowercase, two `Link` and two `Set-Cookie`
+    /// kept apart (each name's values together, where it first appears, in
+    /// the order received), a credential redacted, and a value that is not
+    /// UTF-8 read lossily rather than dropped.
+    #[tokio::test]
+    async fn every_answer_records_its_headers_as_received() {
+        let mut redirect = b"HTTP/1.1 302 Found\r\nLocation: /final\r\n\
+            Link: </a>; rel=\"next\"\r\nSet-Cookie: sid=one\r\n\
+            Link: </b>; rel=linkset; type=application/linkset+json\r\n\
+            Set-Cookie: sid=two\r\nX-Latin: caf"
+            .to_vec();
+        redirect.push(0xE9);
+        redirect.extend_from_slice(b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        let landed = ok_response("page").into_bytes();
+        let addr = serve(vec![redirect, landed]).await;
+        let resp = client(1 << 20)
+            .get(HttpRequest::get(format!("http://{addr}/start")))
+            .await
+            .expect("the chain lands");
+        let pair = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        assert_eq!(
+            resp.hops[0].headers,
+            [
+                pair("location", "/final"),
+                pair("link", "</a>; rel=\"next\""),
+                pair("link", "</b>; rel=linkset; type=application/linkset+json"),
+                pair("set-cookie", "[redacted]"),
+                pair("set-cookie", "[redacted]"),
+                pair("x-latin", "caf\u{FFFD}"),
+                pair("content-length", "0"),
+                pair("connection", "close"),
+            ]
+        );
+        assert_eq!(resp.hops[0].headers_left_out, 0);
+        assert_eq!(
+            resp.hops[1].headers,
+            [pair("content-length", "4"), pair("connection", "close")]
+        );
+    }
+
+    /// #2361 · a server that does not speak TLS, spoken TLS to: the handshake
+    /// fails, and the transport says so by the TLS library's own error type.
+    #[tokio::test]
+    async fn a_failed_handshake_is_a_tls_failure() {
+        let addr = serve(vec![ok_response("plain")]).await;
+        let err = client(1 << 20)
+            .get(HttpRequest::get(format!("https://{addr}/")))
+            .await
+            .expect_err("no TLS on the other side");
+        assert!(
+            matches!(&err, HttpError::Tls { reason } if reason.starts_with("https://127.0.0.1:")),
+            "{err:?}"
+        );
+    }
+
+    /// #2361 · a port nothing listens on stays a connection failure, never TLS.
+    #[tokio::test]
+    async fn a_refused_tls_connection_is_not_a_tls_failure() {
+        let closed = {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind loopback");
+            listener.local_addr().expect("addr")
+        };
+        let err = client(1 << 20)
+            .get(HttpRequest::get(format!("https://{closed}/")))
+            .await
+            .expect_err("nothing listens");
+        assert!(matches!(err, HttpError::Connection { .. }), "{err:?}");
     }
 
     #[tokio::test]

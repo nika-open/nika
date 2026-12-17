@@ -12,14 +12,18 @@
 
 mod notify;
 mod response;
+mod web_link;
 
 use bytes::Bytes;
 use nika_cap::JqClock;
 use nika_extract::{ExtractMode, ExtractOptions};
+use nika_kernel::io::clock::ClockDyn;
 use nika_kernel::io::fs::{FsMetaDyn, FsReadDyn};
 use nika_kernel::io::http::{
     HttpError, HttpGetDyn, HttpMethod, HttpPostDyn, HttpRequest, RequestSecrets,
 };
+
+use nika_kernel::runtime::tool_executor::RequestFailure;
 
 use crate::permits::FsBoundary;
 use crate::{Args, BuiltinFailure, BuiltinOutcome, opt_str, req_str};
@@ -237,7 +241,11 @@ fn effect_safe_retry(method: &str, request: &HttpRequest) -> bool {
 
 /// [`fetch_with_echo`] without the echo warning: the tests' entry.
 #[cfg(test)]
-pub(crate) async fn fetch_with_clock<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn>(
+pub(crate) async fn fetch_with_clock<
+    H: HttpGetDyn + HttpPostDyn,
+    F: FsReadDyn + FsMetaDyn,
+    K: ClockDyn + Sync,
+>(
     http: &H,
     fs: &F,
     boundary: &FsBoundary,
@@ -247,6 +255,7 @@ pub(crate) async fn fetch_with_clock<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn +
         Option<std::time::Duration>,
         &RequestSecrets,
         Option<&nika_kernel::http::CallConnection>,
+        &K,
     ),
 ) -> BuiltinOutcome {
     fetch_with_echo(http, fs, boundary, args, jq_clock, call)
@@ -282,7 +291,14 @@ pub(crate) async fn fetch_with_clock<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn +
 /// The echo scan's warning rides beside the outcome (ADR-157): a connection fetch's response and
 /// extracted value are scanned for its credential before release ([`crate::net_echo`]); the
 /// warning names the connection, the count and the forms.
-pub(crate) async fn fetch_with_echo<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn>(
+///
+/// `call` carries the task's deadline and the clock the run times the task's budget on: whether
+/// the task's own `timeout:` ran out while the request was out is read on that clock (#2361).
+pub(crate) async fn fetch_with_echo<
+    H: HttpGetDyn + HttpPostDyn,
+    F: FsReadDyn + FsMetaDyn,
+    K: ClockDyn + Sync,
+>(
     http: &H,
     fs: &F,
     boundary: &FsBoundary,
@@ -292,9 +308,10 @@ pub(crate) async fn fetch_with_echo<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + 
         Option<std::time::Duration>,
         &RequestSecrets,
         Option<&nika_kernel::http::CallConnection>,
+        &K,
     ),
 ) -> (BuiltinOutcome, Option<String>) {
-    let (deadline, secrets, connection) = call;
+    let (deadline, secrets, connection, clock) = call;
     // A connection fetch calls the URL its path resolves to; the echo scan then reads the raw
     // response first (a status kept as data stays masked), and the extracted value last.
     let bound = match connection_url(args, connection) {
@@ -316,6 +333,7 @@ pub(crate) async fn fetch_with_echo<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + 
         secrets,
         connection,
         echo: echo.as_ref(),
+        clock,
     };
     match fetch_value(http, fs, boundary, args, jq_clock, call).await {
         Ok(value) => match &echo {
@@ -331,22 +349,24 @@ pub(crate) async fn fetch_with_echo<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + 
 }
 
 /// One fetch as [`fetch_with_echo`] prepared it: its URL (the connection's resolved one, or
-/// `url:`), the task's deadline, the run's secrets, the connection it is bound to, and its scan.
-struct FetchCall<'a> {
+/// `url:`), the task's deadline, the run's secrets, the connection it is bound to, its scan, and
+/// the clock the run times the task's budget on.
+struct FetchCall<'a, K> {
     url: &'a str,
     deadline: Option<std::time::Duration>,
     secrets: &'a RequestSecrets,
     connection: Option<&'a nika_kernel::http::CallConnection>,
     echo: Option<&'a crate::net_echo::Echo>,
+    clock: &'a K,
 }
 
-async fn fetch_value<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn>(
+async fn fetch_value<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn, K: ClockDyn + Sync>(
     http: &H,
     fs: &F,
     boundary: &FsBoundary,
     args: &Args,
     jq_clock: JqClock,
-    call: FetchCall<'_>,
+    call: FetchCall<'_, K>,
 ) -> BuiltinOutcome {
     const C: &str = "NIKA-BUILTIN-FETCH-001";
     let FetchCall {
@@ -355,6 +375,7 @@ async fn fetch_value<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn>(
         secrets,
         connection,
         echo,
+        clock,
     } = call;
     // The bounded-crawl family owns its arg surface and output shape.
     if args.contains_key("traverse") {
@@ -380,6 +401,9 @@ async fn fetch_value<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn>(
     }
     response_policy.steer(&mut request);
     let retry_safe = effect_safe_retry(&method, &request);
+    // Read on the injected clock the runtime times the task's budget on, which started before
+    // this point: a request still out when the task's `timeout:` has run is the task timing out.
+    let started = clock.now();
     // MUTATION (equivalent under the mock): GET/HEAD route to .get(), all
     // else to .post() — but a test double serves both identically and the
     // recorded request carries its own method, so deleting this arm is
@@ -390,7 +414,9 @@ async fn fetch_value<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn>(
         _ => http.post(request).await,
     }
     .map_err(|e| {
-        response_policy.stopped(request_failure(C, &e, url, (retry_safe, deadline)), &e)
+        let elapsed = clock.now().saturating_duration_since(started);
+        let failure = request_failure(C, &e, url, (retry_safe, deadline, elapsed));
+        response_policy.stopped(failure, &e)
     })?;
     let response = response_policy.released(response, echo);
 
@@ -427,16 +453,35 @@ async fn fetch_value<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn>(
         },
         jq_clock,
     };
-    // Dropping this future cancels a `mode: jq` extraction: the helper process evaluating it
-    // (a registered `nika_dataflow::jq` isolation) is closed.
-    let cancel = nika_dataflow::jq::JqCancel::new();
-    let _cancelled_on_drop = cancel.on_drop();
-    let body = tokio::task::spawn_blocking(move || cancel.scope(|| plan.run(C)))
+    let body = extracted(plan, C)
         .await
-        .map_err(|e| BuiltinFailure::new(C, format!("extraction task failed: {e}")))
-        .and_then(|result| result)
         .map_err(|failure| response_policy.annotate(failure, response.status))?;
     Ok(response_policy.finish(&response, url, body))
+}
+
+/// The body of an accepted answer, extracted on the blocking pool (split out of `fetch_value`
+/// at the 100-line ratchet). Dropping this future cancels a `mode: jq` extraction: the helper
+/// process evaluating it (a registered `nika_dataflow::jq` isolation) is closed. A body that
+/// cannot be read in its mode is `extract`; a task that did not finish never judged the body,
+/// so it is `other` (#2361).
+async fn extracted(plan: ExtractPlan, code: &'static str) -> BuiltinOutcome {
+    let cancel = nika_dataflow::jq::JqCancel::new();
+    let _cancelled_on_drop = cancel.on_drop();
+    tokio::task::spawn_blocking(move || cancel.scope(|| plan.run(code)))
+        .await
+        .map_err(|e| {
+            BuiltinFailure::new(code, format!("extraction task failed: {e}"))
+                .with_failure(RequestFailure::Other)
+        })
+        .and_then(|result| {
+            result.map_err(|failure| {
+                if failure.code == code {
+                    failure.with_failure(RequestFailure::Extract)
+                } else {
+                    failure
+                }
+            })
+        })
 }
 
 /// The refusal (`code`) of a status the response policy does not admit. `details.status_code`
@@ -459,7 +504,8 @@ fn status_refusal(
             ),
         )
         .with_transient(retry_safe && is_transient_status(status))
-        .with_details(serde_json::json!({ "status_code": status })),
+        .with_details(serde_json::json!({ "status_code": status }))
+        .with_failure(RequestFailure::Status),
         status,
     )
 }
@@ -484,6 +530,11 @@ fn extraction_mode(
             code,
             "`jq:` is «a jq expression · only with mode: jq» (builtins-v0.1.md §nika:fetch)",
         ));
+    }
+    // `mode: jq` reads its program from `jq:`: a templated mode that resolves to `jq` without
+    // one is refused here, before the request is spent (#2361 review).
+    if mode == ExtractMode::Jq {
+        req_str(args, "jq", code)?;
     }
 
     Ok((mode, selector))
@@ -608,7 +659,12 @@ pub(crate) async fn fetch<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn>
         boundary,
         args,
         JqClock::at(nika_types::timestamp::Timestamp::EPOCH),
-        (None, &RequestSecrets::default(), None),
+        (
+            None,
+            &RequestSecrets::default(),
+            None,
+            &nika_kernel_mock::MockClock::new(),
+        ),
     )
     .await
 }
@@ -807,38 +863,78 @@ fn charset_label(content_type: &str) -> Option<&str> {
 }
 
 /// The failure a fetch request that did not come back becomes (split out of `fetch_with_clock`
-/// at the 100-line ratchet).
+/// at the 100-line ratchet): `deadline` is the task's `timeout:`, `elapsed` how long the request
+/// was out, on the run's clock.
 fn request_failure(
     code: &'static str,
     e: &HttpError,
     url: &str,
-    (retry_safe, deadline): (bool, Option<std::time::Duration>),
+    (retry_safe, deadline, elapsed): (bool, Option<std::time::Duration>, std::time::Duration),
 ) -> BuiltinFailure {
     // A security-boundary error (permits.net.http → SEC-004 · SSRF floor
-    // → SEC-005) takes its spec-plane code; otherwise it's a transport
-    // failure whose retryability follows the spec status table.
-    net_security_failure_for(e, url).unwrap_or_else(|| {
-        // #1371: a keyless effect-capable call never earns the
-        // transport-transient classification (the ambiguous commit).
-        let transient =
-            retry_safe && matches!(e, HttpError::Timeout { .. } | HttpError::Connection { .. });
-        BuiltinFailure::new(
-            code,
-            format!("request failed: {e}{}", timeout_hint(e, deadline)),
-        )
-        .with_transient(transient)
-    })
+    // → SEC-005) takes its spec-plane code, and says no `failure`.
+    if let Some(security) = net_security_failure_for(e, url) {
+        return security;
+    }
+    // The request ran out the task's own `timeout:`: the task times out (`NIKA-TIMEOUT-001`,
+    // never retryable, no `failure`), whichever of the two timers fired first (#2361).
+    if let (HttpError::Timeout { .. }, Some(deadline)) = (e, deadline)
+        && elapsed >= deadline
+    {
+        return BuiltinFailure::new(
+            nika_dataflow::record::TIMEOUT_CODE,
+            format!(
+                "task exceeded its timeout of {} ms while its request was out",
+                deadline.as_millis()
+            ),
+        );
+    }
+    // #1371: a keyless effect-capable call never earns the
+    // transport-transient classification (the ambiguous commit).
+    let transient = retry_safe && transport_transient(e);
+    BuiltinFailure::new(
+        code,
+        format!("request failed: {e}{}", timeout_hint(e, deadline)),
+    )
+    .with_transient(transient)
+    .with_failure(failure_of(e))
 }
 
-/// What a fetch that met its deadline says next: the task's
-/// `timeout:` governs the request, so the fix is named where it is written.
+/// A transport failure the same request may get past: a timeout, a refused or cut connection,
+/// a failed lookup or handshake (each a `Connection` before #2361 told them apart).
+pub(crate) const fn transport_transient(error: &HttpError) -> bool {
+    matches!(
+        error,
+        HttpError::Timeout { .. }
+            | HttpError::Connection { .. }
+            | HttpError::Dns { .. }
+            | HttpError::Tls { .. }
+    )
+}
+
+/// Why a request that did not come back failed, by the transport error's type (stdlib
+/// §`nika:fetch` · « Why a request failed »). An error the transport does not tell apart is
+/// `other`, the broader class.
+pub(crate) const fn failure_of(error: &HttpError) -> RequestFailure {
+    match error {
+        HttpError::Timeout { .. } => RequestFailure::Timeout,
+        HttpError::Dns { .. } => RequestFailure::Dns,
+        HttpError::Tls { .. } => RequestFailure::Tls,
+        HttpError::Connection { .. } => RequestFailure::Connect,
+        HttpError::TooLarge { .. } => RequestFailure::TooLarge,
+        HttpError::RedirectLoop { .. } => RequestFailure::Loop,
+        HttpError::TooManyRedirects { .. } => RequestFailure::Limit,
+        _ => RequestFailure::Other,
+    }
+}
+
+/// What a fetch that met a bound of the transport says next. Without a task `timeout:` the
+/// transport's default bounded it, so the fix is named where it is written; with one, a bound
+/// shorter than the task's fired first (the name lookup's), and the task's is not the fix.
 fn timeout_hint(error: &HttpError, deadline: Option<std::time::Duration>) -> &'static str {
     match (error, deadline) {
         (HttpError::Timeout { .. }, None) => {
             " — set `timeout:` on the task, next to `invoke:`, to give the request longer"
-        }
-        (HttpError::Timeout { .. }, Some(_)) => {
-            " — the task's `timeout:` bounds the request: raise it to give the request longer"
         }
         _ => "",
     }
@@ -1008,3 +1104,7 @@ mod tests;
 
 #[cfg(test)]
 mod observation_tests;
+
+// `pub(crate)`: the dispatcher's own tests drive a fetch on its fake clock (`Ticking`).
+#[cfg(test)]
+pub(crate) mod failure_tests;

@@ -726,9 +726,10 @@ fn unsettled<'w>(wf: &'w RawWorkflow, settled: &BTreeSet<String>) -> Cow<'w, Raw
 /// The MODELS rung `nika check` applies to a literal seat, over every seat
 /// this run uses before any effect, literal or rendered: the ONE resolver's
 /// refusal (through a declared default, as the check's rung reads it), then
-/// the thinking and capacity laws. A report judged over a template never saw
-/// the value a binding gave it, so the run re-derives the rung here and
-/// refuses NIKA-1707 with the rung's own words.
+/// the thinking, capacity and classification laws (a decision model asked
+/// where it cannot answer · `NIKA-INFER-008`). A report judged over a
+/// template never saw the value a binding gave it, so the run re-derives the
+/// rung here and refuses NIKA-1707 with the rung's own words.
 fn models_refusal(
     wf: &RawWorkflow,
     report: &CheckReport,
@@ -764,6 +765,16 @@ fn models_refusal(
         .collect();
     why.extend(nika_check::thinking_findings(wf).into_iter().map(|f| f.why));
     why.extend(nika_check::capacity_findings(wf).into_iter().map(|f| f.why));
+    // Spec 02 §Decision models: a decision model the run seats (a `model:` that renders, the
+    // operator's `--model`) is judged before any provider call, by the check's own
+    // classification laws over the literal the run will ask. The file's own literal findings
+    // already left its report dirty, refused by the trust gate.
+    why.extend(
+        report
+            .classify_findings
+            .iter()
+            .map(|f| format!("`{}` · {}: {}", f.task, f.code, f.detail)),
+    );
     let why = (!why.is_empty()).then(|| why.join(" · "))?;
     let detail = format!("the MODELS rung refuses a seat this run uses: {why}");
     Some(RuntimeError::ReportMismatch { detail })
@@ -1006,6 +1017,13 @@ fn unmeterable_seat_on_resolved_ids(
     let mut unresolvable: Vec<(String, String)> = Vec::new();
     let mut unpriced: Vec<String> = Vec::new();
     for model in resolved_infer_models(wf, model_override, overrides) {
+        // Seated on a harness, a model named under a seat's own namespace
+        // (`opencode/big-pickle`) is the seat's to accept or refuse, and its
+        // spend the subscription's to bound: the plan-bound gate judged it on
+        // the route it chose (#2371).
+        if seated_on_harness && nika_providers::seat_namespace(&model) {
+            continue;
+        }
         // The resolver's refusal is the stronger claim, judged first: a
         // cataloged vendor this binary cannot drive (the azure class) is
         // unresolvable HERE, not merely unpriced.

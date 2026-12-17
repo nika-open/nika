@@ -11,11 +11,15 @@
 use std::sync::Arc;
 
 use nika_event::{Event, EventKind};
+use nika_kernel::http::HttpPostDyn;
+use nika_kernel::secret::Secret;
 use nika_kernel_mock::{
-    MockClock, MockProvider, MockShell, MockToolDefinitionProvider, MockToolExecutor,
+    MockClock, MockHttp, MockProvider, MockShell, MockToolDefinitionProvider, MockToolExecutor,
 };
 use nika_providers::{ProviderRegistry, ProvidersConfig};
-use nika_runtime::{DeterministicStamper, RunOutcome, Runtime, RuntimeConfig, TaskStatus, VecSink};
+use nika_runtime::{
+    DeterministicStamper, RunOutcome, Runtime, RuntimeConfig, RuntimeError, TaskStatus, VecSink,
+};
 use nika_types::resource::Value as FieldValue;
 use nika_verb_agent::AgentVerb;
 use nika_verb_exec::ExecVerb;
@@ -24,6 +28,27 @@ use nika_verb_invoke::InvokeVerb;
 use serde_json::{Value, json};
 
 async fn run(yaml: &str) -> (RunOutcome, Vec<Event>) {
+    let registry = ProviderRegistry::without_http(ProvidersConfig::default());
+    run_over(yaml, registry).await
+}
+
+async fn run_over<H>(yaml: &str, registry: ProviderRegistry<H>) -> (RunOutcome, Vec<Event>)
+where
+    H: HttpPostDyn + Send + Sync + 'static,
+{
+    let (outcome, events) = try_run(yaml, registry, MockShell::new()).await;
+    (outcome.expect("the run settles"), events)
+}
+
+/// The run of `yaml` over `registry` and `shell`, settled or refused, with the events it wrote.
+async fn try_run<H>(
+    yaml: &str,
+    registry: ProviderRegistry<H>,
+    shell: MockShell,
+) -> (Result<RunOutcome, RuntimeError>, Vec<Event>)
+where
+    H: HttpPostDyn + Send + Sync + 'static,
+{
     let wf = nika_schema::parse(
         yaml,
         nika_schema::FileId::new(0),
@@ -36,12 +61,11 @@ async fn run(yaml: &str) -> (RunOutcome, Vec<Event>) {
         "the fixture passes the check: {:?}",
         report.findings
     );
-    let registry = Arc::new(ProviderRegistry::without_http(ProvidersConfig::default()));
     let invoke = Arc::new(InvokeVerb::new(Arc::new(MockToolExecutor::new())));
     let runtime = Runtime::new(
-        ExecVerb::new(Arc::new(MockShell::new())),
+        ExecVerb::new(Arc::new(shell)),
         Arc::clone(&invoke),
-        InferVerb::new(registry, "mock/echo"),
+        InferVerb::new(Arc::new(registry), "mock/echo"),
         AgentVerb::new(
             Arc::new(MockProvider::new("mock")),
             invoke,
@@ -53,10 +77,7 @@ async fn run(yaml: &str) -> (RunOutcome, Vec<Event>) {
     );
     let mut stamper = DeterministicStamper::new();
     let mut sink = VecSink::new();
-    let outcome = runtime
-        .run(&wf, &report, &mut stamper, &mut sink)
-        .await
-        .expect("the run settles");
+    let outcome = runtime.run(&wf, &report, &mut stamper, &mut sink).await;
     (outcome, sink.into_events())
 }
 
@@ -176,11 +197,99 @@ async fn rendered_options_that_break_the_law_fail_before_any_call() {
     assert!(classified(&events).is_empty());
 }
 
-/// A decision model that renders at run on an `agent:` is refused before anything is sent.
+/// A decision model a declared default seats on an `agent:` is refused at launch: the run reads
+/// the seat before any effect (spec 02 §Decision models), so not one event is written.
 #[tokio::test]
-async fn a_rendered_decision_model_on_an_agent_is_refused() {
+async fn a_seated_decision_model_on_an_agent_is_refused_at_launch() {
     let yaml = "nika: classify-agent\ninputs:\n  m: { type: string, default: \"mock/decision\" }\ntasks:\n  loop:\n    agent:\n      model: \"${{ inputs.m }}\"\n      prompt: \"Sort the inbox.\"\n      max_tokens_total: 100\n";
-    let (outcome, _) = run(yaml).await;
+    let registry = ProviderRegistry::without_http(ProvidersConfig::default());
+    let (outcome, events) = try_run(yaml, registry, MockShell::new()).await;
+    let err = outcome.expect_err("refused at launch");
+    assert_eq!(err.spec_code(), "NIKA-1707");
+    let detail = err.to_string();
+    assert!(
+        detail.contains("`loop` · NIKA-INFER-008: agent.model `mock/decision` is a decision model"),
+        "{detail}"
+    );
+    assert!(events.is_empty(), "{events:?}");
+}
+
+/// A decision model only a task output decides, on an `agent:`, is refused before anything is
+/// sent to it: the launch cannot read that seat, the dispatch does.
+#[tokio::test]
+async fn a_decision_model_a_task_output_decides_is_refused_on_an_agent() {
+    let yaml = "nika: classify-agent\npermits: { exec: [\"true\"] }\ntasks:\n  pick:\n    exec: { command: [\"true\"] }\n  loop:\n    with: { m: \"${{ tasks.pick.output }}\" }\n    agent:\n      model: \"${{ with.m }}\"\n      prompt: \"Sort the inbox.\"\n      max_tokens_total: 100\n";
+    let registry = ProviderRegistry::without_http(ProvidersConfig::default());
+    let shell = MockShell::new().enqueue_ok("mock/decision");
+    let (outcome, _) = try_run(yaml, registry, shell).await;
+    let outcome = outcome.expect("the run settles");
     let error = outcome.records["loop"].error.as_ref().expect("an error");
-    assert_eq!(error.code, "NIKA-INFER-008");
+    assert_eq!(error.code, "NIKA-INFER-008", "{}", error.message);
+}
+
+/// A generative model that writes `Invoice` chose no offered key (spec 02 §Classification · never
+/// mapped to the nearest one): the task fails `NIKA-INFER-002` and no answer is recorded.
+#[tokio::test]
+async fn a_key_the_model_did_not_write_exactly_leaves_no_record() {
+    let body = json!({
+        "choices": [{ "message": { "content": "{\"choice\": \"Invoice\"}" }, "finish_reason": "stop" }],
+        "usage": { "prompt_tokens": 9, "completion_tokens": 4 }
+    })
+    .to_string();
+    let http = (0..3).fold(MockHttp::new(), |http, _| {
+        http.enqueue_ok(200, body.clone())
+    });
+    let config = ProvidersConfig::default().with_key("openai", Secret::new("sk-test"));
+    let yaml = format!(
+        "nika: classify-exact\ntasks:\n  kind:\n    infer:\n      model: openai/gpt-4o-mini\n      prompt: \"Pay 40 EUR by Friday.\"\n      classify:\n{OPTIONS}"
+    );
+    let (outcome, events) = run_over(&yaml, ProviderRegistry::new(Arc::new(http), config)).await;
+    let error = outcome.records["kind"].error.as_ref().expect("an error");
+    assert_eq!(error.code, "NIKA-INFER-002", "{}", error.message);
+    assert!(
+        classified(&events).is_empty(),
+        "a refused answer writes no frame"
+    );
+}
+
+/// One System One answer to `classify` at the service's own endpoint, 212 input tokens billed.
+fn typesafe() -> ProviderRegistry<MockHttp> {
+    let body = json!({
+        "model": "jev-1.14.0",
+        "answers": { "classify": { "type": "choice", "choice": "invoice", "confidence": 0.86,
+            "probabilities": { "invoice": 0.86, "receipt": 0.09, "none": 0.05 } } },
+        "usage": { "input_tokens": 212, "output_tokens": 0, "billing_units": 1 }
+    })
+    .to_string();
+    let http =
+        MockHttp::new().enqueue_ok_final_url(200, body, "https://api.typesafe.ai/v1/systemone");
+    let config = ProvidersConfig::default().with_key("typesafe", Secret::new("ts-test"));
+    ProviderRegistry::new(Arc::new(http), config)
+}
+
+/// A `TypeSafe` call is priced at run from its catalog rate (212 input tokens at $0.042 per
+/// million), whether its answer clears the floor or falls short of it: a billed call is billed.
+#[tokio::test]
+async fn a_typesafe_call_carries_its_price_cleared_or_not() {
+    for (floor, terminal) in [
+        ("0.7", EventKind::TaskCompleted),
+        ("0.9", EventKind::TaskFailed),
+    ] {
+        let yaml = format!(
+            "nika: classify-priced\ntasks:\n  kind:\n    infer:\n      model: typesafe/jev-1.14.0\n      prompt: \"Pay 40 EUR by Friday.\"\n      classify:\n{OPTIONS}        min_confidence: {floor}\n"
+        );
+        let (_, events) = run_over(&yaml, typesafe()).await;
+        let settled = events
+            .iter()
+            .find(|e| e.kind == terminal)
+            .unwrap_or_else(|| panic!("{floor}: a {terminal} frame"));
+        let Some(FieldValue::Float(cost)) = field(settled, "cost_usd") else {
+            panic!("{floor}: the frame carries its price: {:?}", settled.fields);
+        };
+        assert!((cost - 0.000_008_904).abs() < 1e-12, "{floor}: {cost}");
+        let frames = classified(&events);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].2["cleared"], json!(floor == "0.7"));
+        assert_eq!(frames[0].2["confidence"], json!(0.86));
+    }
 }

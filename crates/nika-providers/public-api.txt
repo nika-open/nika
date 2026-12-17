@@ -2233,6 +2233,7 @@ pub nika_providers::profile::WireFormat::Anthropic
 pub nika_providers::profile::WireFormat::Gemini
 pub nika_providers::profile::WireFormat::Mock
 pub nika_providers::profile::WireFormat::OpenAiCompat
+pub nika_providers::profile::WireFormat::SystemOne
 impl nika_providers::profile::WireFormat
 pub fn nika_providers::profile::WireFormat::strict_rejects_underspecified(self) -> bool
 pub fn nika_providers::profile::WireFormat::supports_response_format(self) -> bool
@@ -2356,7 +2357,7 @@ impl<T> nika_error::traits::AsAny for nika_providers::profile::ResolveRefusal wh
 pub fn nika_providers::profile::ResolveRefusal::as_any(&self) -> &(dyn core::any::Any + 'static)
 impl<T> typenum::type_operators::Same for nika_providers::profile::ResolveRefusal
 pub type nika_providers::profile::ResolveRefusal::Output = T
-pub const nika_providers::profile::CANONICAL_IDS: [&str; 18]
+pub const nika_providers::profile::CANONICAL_IDS: [&str; 19]
 pub const nika_providers::profile::PREFIX_REFUSAL_CODE: &str
 pub fn nika_providers::profile::access_class_for(provider: &str) -> nika_types::access::AccessClass
 pub fn nika_providers::profile::catalog_warning(model: &str) -> core::option::Option<alloc::string::String>
@@ -2365,6 +2366,7 @@ pub fn nika_providers::profile::resolve_refusal(model: &str) -> core::option::Op
 pub fn nika_providers::profile::resolve_refusal_at(model: &str, effective_endpoint: core::option::Option<&str>) -> core::option::Option<nika_providers::profile::ResolveRefusal>
 pub fn nika_providers::profile::resolve_refusal_for_plan(model: &str, probes: &[nika_providers_access::probe::ProviderProbe], plan: core::option::Option<&nika_providers::plan::ExecutionAccessPlan>) -> core::option::Option<nika_providers::profile::ResolveRefusal>
 pub fn nika_providers::profile::resolve_refusal_over(model: &str, probes: &[nika_providers_access::probe::ProviderProbe]) -> core::option::Option<nika_providers::profile::ResolveRefusal>
+pub fn nika_providers::profile::seat_namespace(model: &str) -> bool
 pub fn nika_providers::profile::seed() -> alloc::vec::Vec<nika_providers::profile::Profile>
 pub fn nika_providers::profile::server_backed_local(provider: &str) -> bool
 pub fn nika_providers::profile::wired_facet(wired: usize, local: usize) -> alloc::string::String
@@ -2678,6 +2680,150 @@ pub fn nika_providers::spend::spend_for_model(model: &str, usage: &nika_types::t
 pub mod nika_providers::stamp
 pub fn nika_providers::stamp::push_access_fields(fields: &mut alloc::vec::Vec<(&'static str, nika_types::resource::Value)>, model: core::option::Option<&str>, access: core::option::Option<&nika_types::access::AccessPlan>, cost_unpriced: core::option::Option<nika_types::cost::UnpricedReason>)
 pub fn nika_providers::stamp::push_access_refused_field(fields: &mut alloc::vec::Vec<(&'static str, nika_types::resource::Value)>, refused: core::option::Option<&nika_types::access::AccessRefused>)
+pub mod nika_providers::system_one
+#[non_exhaustive] pub enum nika_providers::system_one::Refusal
+pub nika_providers::system_one::Refusal::Capacity
+pub nika_providers::system_one::Refusal::Capacity::status: u16
+pub nika_providers::system_one::Refusal::Invalid
+pub nika_providers::system_one::Refusal::Invalid::status: u16
+pub nika_providers::system_one::Refusal::Status(u16)
+impl nika_providers::system_one::Refusal
+pub fn nika_providers::system_one::Refusal::of(status: u16, parsed: core::option::Option<&serde_json::value::Value>) -> core::option::Option<Self>
+pub const fn nika_providers::system_one::Refusal::status(&self) -> u16
+pub const fn nika_providers::system_one::Refusal::word(&self) -> &'static str
+impl core::clone::Clone for nika_providers::system_one::Refusal
+pub fn nika_providers::system_one::Refusal::clone(&self) -> nika_providers::system_one::Refusal
+impl core::cmp::Eq for nika_providers::system_one::Refusal
+impl core::cmp::PartialEq for nika_providers::system_one::Refusal
+pub fn nika_providers::system_one::Refusal::eq(&self, other: &nika_providers::system_one::Refusal) -> bool
+impl core::fmt::Debug for nika_providers::system_one::Refusal
+pub fn nika_providers::system_one::Refusal::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for nika_providers::system_one::Refusal
+pub fn nika_providers::system_one::Refusal::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_providers::system_one::Refusal
+impl core::marker::StructuralPartialEq for nika_providers::system_one::Refusal
+impl<D> owo_colors::OwoColorize for nika_providers::system_one::Refusal
+impl<T, U> core::convert::Into<U> for nika_providers::system_one::Refusal where U: core::convert::From<T>
+pub fn nika_providers::system_one::Refusal::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_providers::system_one::Refusal where U: core::convert::Into<T>
+pub type nika_providers::system_one::Refusal::Error = core::convert::Infallible
+pub fn nika_providers::system_one::Refusal::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_providers::system_one::Refusal where U: core::convert::TryFrom<T>
+pub type nika_providers::system_one::Refusal::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_providers::system_one::Refusal::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_providers::system_one::Refusal where T: core::clone::Clone
+pub type nika_providers::system_one::Refusal::Owned = T
+pub fn nika_providers::system_one::Refusal::clone_into(&self, target: &mut T)
+pub fn nika_providers::system_one::Refusal::to_owned(&self) -> T
+impl<T> alloc::string::ToString for nika_providers::system_one::Refusal where T: core::fmt::Display + ?core::marker::Sized
+pub fn nika_providers::system_one::Refusal::to_string(&self) -> alloc::string::String
+impl<T> core::any::Any for nika_providers::system_one::Refusal where T: 'static + ?core::marker::Sized
+pub fn nika_providers::system_one::Refusal::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_providers::system_one::Refusal where T: ?core::marker::Sized
+pub fn nika_providers::system_one::Refusal::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_providers::system_one::Refusal where T: ?core::marker::Sized
+pub fn nika_providers::system_one::Refusal::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_providers::system_one::Refusal where T: core::clone::Clone
+pub unsafe fn nika_providers::system_one::Refusal::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_providers::system_one::Refusal
+pub fn nika_providers::system_one::Refusal::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_providers::system_one::Refusal where T: 'static
+pub fn nika_providers::system_one::Refusal::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> typenum::type_operators::Same for nika_providers::system_one::Refusal
+pub type nika_providers::system_one::Refusal::Output = T
+#[non_exhaustive] pub struct nika_providers::system_one::ChoiceReply
+pub nika_providers::system_one::ChoiceReply::choice: alloc::string::String
+pub nika_providers::system_one::ChoiceReply::confidence: core::option::Option<f64>
+pub nika_providers::system_one::ChoiceReply::model: alloc::string::String
+pub nika_providers::system_one::ChoiceReply::probabilities: alloc::collections::btree::map::BTreeMap<alloc::string::String, f64>
+pub nika_providers::system_one::ChoiceReply::probabilities_reported: bool
+pub nika_providers::system_one::ChoiceReply::usage: nika_providers::system_one::Usage
+impl core::clone::Clone for nika_providers::system_one::ChoiceReply
+pub fn nika_providers::system_one::ChoiceReply::clone(&self) -> nika_providers::system_one::ChoiceReply
+impl core::cmp::PartialEq for nika_providers::system_one::ChoiceReply
+pub fn nika_providers::system_one::ChoiceReply::eq(&self, other: &nika_providers::system_one::ChoiceReply) -> bool
+impl core::fmt::Debug for nika_providers::system_one::ChoiceReply
+pub fn nika_providers::system_one::ChoiceReply::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_providers::system_one::ChoiceReply
+impl<D> owo_colors::OwoColorize for nika_providers::system_one::ChoiceReply
+impl<T, U> core::convert::Into<U> for nika_providers::system_one::ChoiceReply where U: core::convert::From<T>
+pub fn nika_providers::system_one::ChoiceReply::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_providers::system_one::ChoiceReply where U: core::convert::Into<T>
+pub type nika_providers::system_one::ChoiceReply::Error = core::convert::Infallible
+pub fn nika_providers::system_one::ChoiceReply::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_providers::system_one::ChoiceReply where U: core::convert::TryFrom<T>
+pub type nika_providers::system_one::ChoiceReply::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_providers::system_one::ChoiceReply::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_providers::system_one::ChoiceReply where T: core::clone::Clone
+pub type nika_providers::system_one::ChoiceReply::Owned = T
+pub fn nika_providers::system_one::ChoiceReply::clone_into(&self, target: &mut T)
+pub fn nika_providers::system_one::ChoiceReply::to_owned(&self) -> T
+impl<T> core::any::Any for nika_providers::system_one::ChoiceReply where T: 'static + ?core::marker::Sized
+pub fn nika_providers::system_one::ChoiceReply::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_providers::system_one::ChoiceReply where T: ?core::marker::Sized
+pub fn nika_providers::system_one::ChoiceReply::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_providers::system_one::ChoiceReply where T: ?core::marker::Sized
+pub fn nika_providers::system_one::ChoiceReply::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_providers::system_one::ChoiceReply where T: core::clone::Clone
+pub unsafe fn nika_providers::system_one::ChoiceReply::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_providers::system_one::ChoiceReply
+pub fn nika_providers::system_one::ChoiceReply::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_providers::system_one::ChoiceReply where T: 'static
+pub fn nika_providers::system_one::ChoiceReply::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> typenum::type_operators::Same for nika_providers::system_one::ChoiceReply
+pub type nika_providers::system_one::ChoiceReply::Output = T
+#[non_exhaustive] pub struct nika_providers::system_one::Usage
+pub nika_providers::system_one::Usage::billing_units: core::option::Option<u64>
+pub nika_providers::system_one::Usage::input_tokens: core::option::Option<u64>
+pub nika_providers::system_one::Usage::output_tokens: core::option::Option<u64>
+impl nika_providers::system_one::Usage
+pub const fn nika_providers::system_one::Usage::new(input_tokens: core::option::Option<u64>, output_tokens: core::option::Option<u64>, billing_units: core::option::Option<u64>) -> Self
+pub fn nika_providers::system_one::Usage::of(parsed: &serde_json::value::Value) -> Self
+pub fn nika_providers::system_one::Usage::record(&self) -> serde_json::value::Value
+pub fn nika_providers::system_one::Usage::reported(&self) -> bool
+impl core::clone::Clone for nika_providers::system_one::Usage
+pub fn nika_providers::system_one::Usage::clone(&self) -> nika_providers::system_one::Usage
+impl core::cmp::Eq for nika_providers::system_one::Usage
+impl core::cmp::PartialEq for nika_providers::system_one::Usage
+pub fn nika_providers::system_one::Usage::eq(&self, other: &nika_providers::system_one::Usage) -> bool
+impl core::default::Default for nika_providers::system_one::Usage
+pub fn nika_providers::system_one::Usage::default() -> nika_providers::system_one::Usage
+impl core::fmt::Debug for nika_providers::system_one::Usage
+pub fn nika_providers::system_one::Usage::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_providers::system_one::Usage
+impl core::marker::StructuralPartialEq for nika_providers::system_one::Usage
+impl<D> owo_colors::OwoColorize for nika_providers::system_one::Usage
+impl<T, U> core::convert::Into<U> for nika_providers::system_one::Usage where U: core::convert::From<T>
+pub fn nika_providers::system_one::Usage::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_providers::system_one::Usage where U: core::convert::Into<T>
+pub type nika_providers::system_one::Usage::Error = core::convert::Infallible
+pub fn nika_providers::system_one::Usage::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_providers::system_one::Usage where U: core::convert::TryFrom<T>
+pub type nika_providers::system_one::Usage::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_providers::system_one::Usage::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_providers::system_one::Usage where T: core::clone::Clone
+pub type nika_providers::system_one::Usage::Owned = T
+pub fn nika_providers::system_one::Usage::clone_into(&self, target: &mut T)
+pub fn nika_providers::system_one::Usage::to_owned(&self) -> T
+impl<T> core::any::Any for nika_providers::system_one::Usage where T: 'static + ?core::marker::Sized
+pub fn nika_providers::system_one::Usage::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_providers::system_one::Usage where T: ?core::marker::Sized
+pub fn nika_providers::system_one::Usage::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_providers::system_one::Usage where T: ?core::marker::Sized
+pub fn nika_providers::system_one::Usage::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_providers::system_one::Usage where T: core::clone::Clone
+pub unsafe fn nika_providers::system_one::Usage::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_providers::system_one::Usage
+pub fn nika_providers::system_one::Usage::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_providers::system_one::Usage where T: 'static
+pub fn nika_providers::system_one::Usage::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> typenum::type_operators::Same for nika_providers::system_one::Usage
+pub type nika_providers::system_one::Usage::Output = T
+pub const nika_providers::system_one::PATH: &str
+pub fn nika_providers::system_one::choice_reply(parsed: &serde_json::value::Value, id: &str) -> core::result::Result<nika_providers::system_one::ChoiceReply, alloc::string::String>
+pub fn nika_providers::system_one::choice_request(model: &str, id: &str, instructions: &str, state: &serde_json::value::Value, criteria: &serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> serde_json::value::Value
+pub fn nika_providers::system_one::refusal(status: u16, body: &[u8]) -> core::option::Option<nika_providers::system_one::Refusal>
+pub fn nika_providers::system_one::unit(value: core::option::Option<&serde_json::value::Value>) -> core::option::Option<f64>
 pub mod nika_providers::wire
 #[non_exhaustive] pub enum nika_providers::AdmissionState
 pub nika_providers::AdmissionState::Closed
@@ -2936,6 +3082,7 @@ pub nika_providers::WireFormat::Anthropic
 pub nika_providers::WireFormat::Gemini
 pub nika_providers::WireFormat::Mock
 pub nika_providers::WireFormat::OpenAiCompat
+pub nika_providers::WireFormat::SystemOne
 impl nika_providers::profile::WireFormat
 pub fn nika_providers::profile::WireFormat::strict_rejects_underspecified(self) -> bool
 pub fn nika_providers::profile::WireFormat::supports_response_format(self) -> bool
@@ -3942,7 +4089,7 @@ impl<T> nika_error::traits::AsAny for nika_providers::retry::TransportReport whe
 pub fn nika_providers::retry::TransportReport::as_any(&self) -> &(dyn core::any::Any + 'static)
 impl<T> typenum::type_operators::Same for nika_providers::retry::TransportReport
 pub type nika_providers::retry::TransportReport::Output = T
-pub const nika_providers::CANONICAL_IDS: [&str; 18]
+pub const nika_providers::CANONICAL_IDS: [&str; 19]
 pub const nika_providers::PREFIX_REFUSAL_CODE: &str
 pub const nika_providers::STAND_IN_MODEL: &str
 pub trait nika_providers::ProviderCallGate: core::marker::Send + core::marker::Sync + core::fmt::Debug
@@ -3957,6 +4104,7 @@ pub fn nika_providers::resolve_refusal(model: &str) -> core::option::Option<nika
 pub fn nika_providers::resolve_refusal_at(model: &str, effective_endpoint: core::option::Option<&str>) -> core::option::Option<nika_providers::profile::ResolveRefusal>
 pub fn nika_providers::resolve_refusal_for_plan(model: &str, probes: &[nika_providers_access::probe::ProviderProbe], plan: core::option::Option<&nika_providers::plan::ExecutionAccessPlan>) -> core::option::Option<nika_providers::profile::ResolveRefusal>
 pub fn nika_providers::resolve_refusal_over(model: &str, probes: &[nika_providers_access::probe::ProviderProbe]) -> core::option::Option<nika_providers::profile::ResolveRefusal>
+pub fn nika_providers::seat_namespace(model: &str) -> bool
 pub fn nika_providers::seed() -> alloc::vec::Vec<nika_providers::profile::Profile>
 pub fn nika_providers::server_backed_local(provider: &str) -> bool
 pub fn nika_providers::transient_rejection(err: &nika_kernel_ai::provider::ProviderError) -> core::option::Option<nika_providers::retry::TransientRejection>

@@ -357,8 +357,15 @@ mod standing {
             assert!(!ledger.exists(), "nothing was counted");
             refused
         };
-        assert_eq!(judge(Some(&job)), UNNAMED);
-        assert_eq!(judge(None), UNREVIEWED);
+        // The policy's own words come first; the route's missing admission tariff follows
+        // (#2365), so the refusal also says why the ceiling alone cannot admit it.
+        for (refused, words) in [(judge(Some(&job)), UNNAMED), (judge(None), UNREVIEWED)] {
+            assert!(refused.starts_with(words), "{refused}");
+            assert!(
+                refused.contains("has no exact admission tariff in this binary"),
+                "{refused}"
+            );
+        }
         assert_eq!(
             UNREVIEWED,
             "price unknown: this Run's exact route needs a fresh one-time cost review, which a job without one never obtains (a server started with --cost-review admits POST /v1/cost-reviews, then one job carrying that review); scheduled occurrences stay refused"

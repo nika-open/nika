@@ -593,8 +593,8 @@ async fn a_failed_codex_turn_fails_the_agent_task() {
 /// 7 · the gauntlet's rejected model (NIK-275, an `agent:` turn whose 400 `model_not_found`
 /// settled succeeded), in the shape real codex-acp 1.13.1 reported it once the capability was
 /// advertised: codex error `other`, so a `service` failure offering retry, its title the
-/// provider's JSON error. The task fails with those words; following the adapter's actions,
-/// it is a transient session failure.
+/// provider's JSON error. The task fails with those words. A 4xx the seat reports is final
+/// whatever the adapter offers (#2374): no retry heals a model the account does not serve.
 #[tokio::test]
 async fn a_rejected_codex_model_fails_the_agent_task() {
     let (verb, _world) = seated("failed-model");
@@ -607,14 +607,17 @@ async fn a_rejected_codex_model_fails_the_agent_task() {
     let message = err.to_string();
     assert!(
         message.contains(
-            "the harness reported a failed turn (error · service): {\"type\":\"error\",\
-             \"status\":400,\"error\":{\"type\":\"…\",\"message\":\"The \
+            "the harness reported a failed turn (error · service · HTTP 400, which no retry \
+             heals): {\"type\":\"error\",\"status\":400,\"error\":{\"type\":\"…\",\"message\":\"The \
              'gpt-6.1-sol' model is not supported when using Codex with a ChatGPT account.\",\
              \"code\":\"model_not_found\"}}"
         ),
         "{message}"
     );
-    assert!(err.is_transient(), "codex-acp offers retry on it: {err}");
+    assert!(
+        !err.is_transient(),
+        "a 400 is final even when codex-acp offers retry: {err}"
+    );
 }
 
 /// 7 · an adapter that knows no typed failure still answers with the error text and

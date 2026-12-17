@@ -919,14 +919,28 @@ fn every_product_and_sum_is_checked() {
 fn readiness_names_the_same_typed_bound_and_zero_needs_no_choice() {
     let config = nika_providers::ProvidersConfig::new();
     let fan = readiness(&parsed(FAN), &plan(), &config).unwrap();
+    // #2365 · the blocker names the route without an exact tariff and where the choice is made.
+    let why = no_admission_tariff(&[MODEL]);
     assert_eq!(
         fan,
-        "USD cost is unknown: Run requires a fresh finite-call choice for at most 6 requests, at most 2 at once, including schema re-asks and authored retries; Check has not admitted spend or effects"
+        format!(
+            "USD cost is unknown: {why}; Run requires a fresh finite-call choice for at most 6 requests, at most 2 at once, including schema re-asks and authored retries: {ASKED_ONCE}; Check has not admitted spend or effects"
+        )
     );
     let one = readiness(&parsed(ONE), &plan(), &config).unwrap();
     assert_eq!(
         one,
-        "USD cost is unknown: Run requires a fresh finite-call choice for at most 1 requests, including schema re-asks; Check has not admitted spend or effects"
+        format!(
+            "USD cost is unknown: {why}; Run requires a fresh finite-call choice for at most 1 requests, including schema re-asks: {ASKED_ONCE}; Check has not admitted spend or effects"
+        )
+    );
+    assert!(
+        one.contains(&format!("`{MODEL}` has no exact admission tariff")),
+        "{one}"
+    );
+    assert!(
+        one.contains("`nika run` without a terminal (`--json`, CI, an agent's shell) refuses it"),
+        "{one}"
     );
     let empty = FAN.replace("[a, b, c]", "[]");
     assert_eq!(dispatch(&empty, &[]).unwrap().requests, 0);

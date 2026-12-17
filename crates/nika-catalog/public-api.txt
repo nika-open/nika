@@ -1672,6 +1672,7 @@ pub fn nika_catalog::lookup::media_pricing_record() -> serde_json::value::Value
 pub fn nika_catalog::lookup::media_rates() -> &'static [nika_catalog::MediaRate]
 pub fn nika_catalog::lookup::model_capabilities(provider: &str, model: &str) -> nika_catalog::model::ModelCapabilities
 pub fn nika_catalog::lookup::model_facts(provider: &str, model: &str) -> core::option::Option<&'static nika_catalog::provider::ModelFacts>
+pub fn nika_catalog::lookup::model_interface(model: &str) -> nika_catalog::provider::ModelInterface
 pub fn nika_catalog::lookup::resolve_mcp_name(name: &str) -> core::option::Option<alloc::string::String>
 pub fn nika_catalog::lookup::validate_key_format(provider: &nika_catalog::provider::Provider, key: &str) -> bool
 pub mod nika_catalog::mcp_export
@@ -2722,6 +2723,52 @@ pub fn nika_catalog::param_flag::ParseParamFlagError::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_catalog::param_flag::ParseParamFlagError where T: 'static
 pub fn nika_catalog::param_flag::ParseParamFlagError::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub mod nika_catalog::provider
+#[non_exhaustive] pub enum nika_catalog::provider::ModelInterface
+pub nika_catalog::provider::ModelInterface::Decision
+pub nika_catalog::provider::ModelInterface::Generative
+impl nika_catalog::provider::ModelInterface
+pub const fn nika_catalog::provider::ModelInterface::as_str(self) -> &'static str
+pub const fn nika_catalog::provider::ModelInterface::is_generative(&self) -> bool
+impl core::clone::Clone for nika_catalog::provider::ModelInterface
+pub fn nika_catalog::provider::ModelInterface::clone(&self) -> nika_catalog::provider::ModelInterface
+impl core::cmp::Eq for nika_catalog::provider::ModelInterface
+impl core::cmp::PartialEq for nika_catalog::provider::ModelInterface
+pub fn nika_catalog::provider::ModelInterface::eq(&self, other: &nika_catalog::provider::ModelInterface) -> bool
+impl core::default::Default for nika_catalog::provider::ModelInterface
+pub fn nika_catalog::provider::ModelInterface::default() -> nika_catalog::provider::ModelInterface
+impl core::fmt::Debug for nika_catalog::provider::ModelInterface
+pub fn nika_catalog::provider::ModelInterface::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for nika_catalog::provider::ModelInterface
+pub fn nika_catalog::provider::ModelInterface::hash<__H: core::hash::Hasher>(&self, state: &mut __H)
+impl core::marker::Copy for nika_catalog::provider::ModelInterface
+impl core::marker::StructuralPartialEq for nika_catalog::provider::ModelInterface
+impl serde_core::ser::Serialize for nika_catalog::provider::ModelInterface
+pub fn nika_catalog::provider::ModelInterface::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<D> owo_colors::OwoColorize for nika_catalog::provider::ModelInterface
+impl<T, U> core::convert::Into<U> for nika_catalog::provider::ModelInterface where U: core::convert::From<T>
+pub fn nika_catalog::provider::ModelInterface::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_catalog::provider::ModelInterface where U: core::convert::Into<T>
+pub type nika_catalog::provider::ModelInterface::Error = core::convert::Infallible
+pub fn nika_catalog::provider::ModelInterface::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_catalog::provider::ModelInterface where U: core::convert::TryFrom<T>
+pub type nika_catalog::provider::ModelInterface::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_catalog::provider::ModelInterface::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_catalog::provider::ModelInterface where T: core::clone::Clone
+pub type nika_catalog::provider::ModelInterface::Owned = T
+pub fn nika_catalog::provider::ModelInterface::clone_into(&self, target: &mut T)
+pub fn nika_catalog::provider::ModelInterface::to_owned(&self) -> T
+impl<T> core::any::Any for nika_catalog::provider::ModelInterface where T: 'static + ?core::marker::Sized
+pub fn nika_catalog::provider::ModelInterface::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_catalog::provider::ModelInterface where T: ?core::marker::Sized
+pub fn nika_catalog::provider::ModelInterface::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_catalog::provider::ModelInterface where T: ?core::marker::Sized
+pub fn nika_catalog::provider::ModelInterface::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_catalog::provider::ModelInterface where T: core::clone::Clone
+pub unsafe fn nika_catalog::provider::ModelInterface::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_catalog::provider::ModelInterface
+pub fn nika_catalog::provider::ModelInterface::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_catalog::provider::ModelInterface where T: 'static
+pub fn nika_catalog::provider::ModelInterface::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_catalog::provider::DataPolicy
 pub nika_catalog::provider::DataPolicy::retention: &'static str
 pub nika_catalog::provider::DataPolicy::source: &'static str
@@ -2907,10 +2954,12 @@ pub fn nika_catalog::provider::Provider::as_any(&self) -> &(dyn core::any::Any +
 #[non_exhaustive] pub struct nika_catalog::provider::ProviderModel
 pub nika_catalog::provider::ProviderModel::context_window_tokens: u32
 pub nika_catalog::provider::ProviderModel::id: &'static str
+pub nika_catalog::provider::ProviderModel::interface: nika_catalog::provider::ModelInterface
 pub nika_catalog::provider::ProviderModel::max_output_tokens: u32
 pub nika_catalog::provider::ProviderModel::model: &'static str
 impl nika_catalog::provider::ProviderModel
 pub const fn nika_catalog::provider::ProviderModel::new(id: &'static str, model: &'static str, context_window_tokens: u32, max_output_tokens: u32) -> Self
+pub const fn nika_catalog::provider::ProviderModel::with_interface(self, interface: nika_catalog::provider::ModelInterface) -> Self
 impl core::clone::Clone for nika_catalog::provider::ProviderModel
 pub fn nika_catalog::provider::ProviderModel::clone(&self) -> nika_catalog::provider::ProviderModel
 impl core::cmp::Eq for nika_catalog::provider::ProviderModel
@@ -5497,6 +5546,52 @@ pub fn nika_catalog::param_flag::ParseParamFlagError::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_catalog::param_flag::ParseParamFlagError where T: 'static
 pub fn nika_catalog::param_flag::ParseParamFlagError::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub mod nika_catalog::types::provider
+#[non_exhaustive] pub enum nika_catalog::types::provider::ModelInterface
+pub nika_catalog::types::provider::ModelInterface::Decision
+pub nika_catalog::types::provider::ModelInterface::Generative
+impl nika_catalog::provider::ModelInterface
+pub const fn nika_catalog::provider::ModelInterface::as_str(self) -> &'static str
+pub const fn nika_catalog::provider::ModelInterface::is_generative(&self) -> bool
+impl core::clone::Clone for nika_catalog::provider::ModelInterface
+pub fn nika_catalog::provider::ModelInterface::clone(&self) -> nika_catalog::provider::ModelInterface
+impl core::cmp::Eq for nika_catalog::provider::ModelInterface
+impl core::cmp::PartialEq for nika_catalog::provider::ModelInterface
+pub fn nika_catalog::provider::ModelInterface::eq(&self, other: &nika_catalog::provider::ModelInterface) -> bool
+impl core::default::Default for nika_catalog::provider::ModelInterface
+pub fn nika_catalog::provider::ModelInterface::default() -> nika_catalog::provider::ModelInterface
+impl core::fmt::Debug for nika_catalog::provider::ModelInterface
+pub fn nika_catalog::provider::ModelInterface::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for nika_catalog::provider::ModelInterface
+pub fn nika_catalog::provider::ModelInterface::hash<__H: core::hash::Hasher>(&self, state: &mut __H)
+impl core::marker::Copy for nika_catalog::provider::ModelInterface
+impl core::marker::StructuralPartialEq for nika_catalog::provider::ModelInterface
+impl serde_core::ser::Serialize for nika_catalog::provider::ModelInterface
+pub fn nika_catalog::provider::ModelInterface::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<D> owo_colors::OwoColorize for nika_catalog::provider::ModelInterface
+impl<T, U> core::convert::Into<U> for nika_catalog::provider::ModelInterface where U: core::convert::From<T>
+pub fn nika_catalog::provider::ModelInterface::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_catalog::provider::ModelInterface where U: core::convert::Into<T>
+pub type nika_catalog::provider::ModelInterface::Error = core::convert::Infallible
+pub fn nika_catalog::provider::ModelInterface::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_catalog::provider::ModelInterface where U: core::convert::TryFrom<T>
+pub type nika_catalog::provider::ModelInterface::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_catalog::provider::ModelInterface::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_catalog::provider::ModelInterface where T: core::clone::Clone
+pub type nika_catalog::provider::ModelInterface::Owned = T
+pub fn nika_catalog::provider::ModelInterface::clone_into(&self, target: &mut T)
+pub fn nika_catalog::provider::ModelInterface::to_owned(&self) -> T
+impl<T> core::any::Any for nika_catalog::provider::ModelInterface where T: 'static + ?core::marker::Sized
+pub fn nika_catalog::provider::ModelInterface::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_catalog::provider::ModelInterface where T: ?core::marker::Sized
+pub fn nika_catalog::provider::ModelInterface::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_catalog::provider::ModelInterface where T: ?core::marker::Sized
+pub fn nika_catalog::provider::ModelInterface::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_catalog::provider::ModelInterface where T: core::clone::Clone
+pub unsafe fn nika_catalog::provider::ModelInterface::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_catalog::provider::ModelInterface
+pub fn nika_catalog::provider::ModelInterface::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_catalog::provider::ModelInterface where T: 'static
+pub fn nika_catalog::provider::ModelInterface::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_catalog::types::provider::DataPolicy
 pub nika_catalog::types::provider::DataPolicy::retention: &'static str
 pub nika_catalog::types::provider::DataPolicy::source: &'static str
@@ -5682,10 +5777,12 @@ pub fn nika_catalog::provider::Provider::as_any(&self) -> &(dyn core::any::Any +
 #[non_exhaustive] pub struct nika_catalog::types::provider::ProviderModel
 pub nika_catalog::types::provider::ProviderModel::context_window_tokens: u32
 pub nika_catalog::types::provider::ProviderModel::id: &'static str
+pub nika_catalog::types::provider::ProviderModel::interface: nika_catalog::provider::ModelInterface
 pub nika_catalog::types::provider::ProviderModel::max_output_tokens: u32
 pub nika_catalog::types::provider::ProviderModel::model: &'static str
 impl nika_catalog::provider::ProviderModel
 pub const fn nika_catalog::provider::ProviderModel::new(id: &'static str, model: &'static str, context_window_tokens: u32, max_output_tokens: u32) -> Self
+pub const fn nika_catalog::provider::ProviderModel::with_interface(self, interface: nika_catalog::provider::ModelInterface) -> Self
 impl core::clone::Clone for nika_catalog::provider::ProviderModel
 pub fn nika_catalog::provider::ProviderModel::clone(&self) -> nika_catalog::provider::ProviderModel
 impl core::cmp::Eq for nika_catalog::provider::ProviderModel
@@ -6638,6 +6735,52 @@ pub fn nika_catalog::modality::Modality::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_catalog::modality::Modality where T: 'static
 pub fn nika_catalog::modality::Modality::as_any(&self) -> &(dyn core::any::Any + 'static)
 impl<T> serde_core::de::DeserializeOwned for nika_catalog::modality::Modality where T: for<'de> serde_core::de::Deserialize<'de>
+#[non_exhaustive] pub enum nika_catalog::types::ModelInterface
+pub nika_catalog::types::ModelInterface::Decision
+pub nika_catalog::types::ModelInterface::Generative
+impl nika_catalog::provider::ModelInterface
+pub const fn nika_catalog::provider::ModelInterface::as_str(self) -> &'static str
+pub const fn nika_catalog::provider::ModelInterface::is_generative(&self) -> bool
+impl core::clone::Clone for nika_catalog::provider::ModelInterface
+pub fn nika_catalog::provider::ModelInterface::clone(&self) -> nika_catalog::provider::ModelInterface
+impl core::cmp::Eq for nika_catalog::provider::ModelInterface
+impl core::cmp::PartialEq for nika_catalog::provider::ModelInterface
+pub fn nika_catalog::provider::ModelInterface::eq(&self, other: &nika_catalog::provider::ModelInterface) -> bool
+impl core::default::Default for nika_catalog::provider::ModelInterface
+pub fn nika_catalog::provider::ModelInterface::default() -> nika_catalog::provider::ModelInterface
+impl core::fmt::Debug for nika_catalog::provider::ModelInterface
+pub fn nika_catalog::provider::ModelInterface::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for nika_catalog::provider::ModelInterface
+pub fn nika_catalog::provider::ModelInterface::hash<__H: core::hash::Hasher>(&self, state: &mut __H)
+impl core::marker::Copy for nika_catalog::provider::ModelInterface
+impl core::marker::StructuralPartialEq for nika_catalog::provider::ModelInterface
+impl serde_core::ser::Serialize for nika_catalog::provider::ModelInterface
+pub fn nika_catalog::provider::ModelInterface::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<D> owo_colors::OwoColorize for nika_catalog::provider::ModelInterface
+impl<T, U> core::convert::Into<U> for nika_catalog::provider::ModelInterface where U: core::convert::From<T>
+pub fn nika_catalog::provider::ModelInterface::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_catalog::provider::ModelInterface where U: core::convert::Into<T>
+pub type nika_catalog::provider::ModelInterface::Error = core::convert::Infallible
+pub fn nika_catalog::provider::ModelInterface::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_catalog::provider::ModelInterface where U: core::convert::TryFrom<T>
+pub type nika_catalog::provider::ModelInterface::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_catalog::provider::ModelInterface::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_catalog::provider::ModelInterface where T: core::clone::Clone
+pub type nika_catalog::provider::ModelInterface::Owned = T
+pub fn nika_catalog::provider::ModelInterface::clone_into(&self, target: &mut T)
+pub fn nika_catalog::provider::ModelInterface::to_owned(&self) -> T
+impl<T> core::any::Any for nika_catalog::provider::ModelInterface where T: 'static + ?core::marker::Sized
+pub fn nika_catalog::provider::ModelInterface::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_catalog::provider::ModelInterface where T: ?core::marker::Sized
+pub fn nika_catalog::provider::ModelInterface::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_catalog::provider::ModelInterface where T: ?core::marker::Sized
+pub fn nika_catalog::provider::ModelInterface::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_catalog::provider::ModelInterface where T: core::clone::Clone
+pub unsafe fn nika_catalog::provider::ModelInterface::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_catalog::provider::ModelInterface
+pub fn nika_catalog::provider::ModelInterface::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_catalog::provider::ModelInterface where T: 'static
+pub fn nika_catalog::provider::ModelInterface::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub enum nika_catalog::types::NullBehavior
 pub nika_catalog::types::NullBehavior::Fail
 pub nika_catalog::types::NullBehavior::Propagate
@@ -8401,10 +8544,12 @@ pub fn nika_catalog::provider::Provider::as_any(&self) -> &(dyn core::any::Any +
 #[non_exhaustive] pub struct nika_catalog::types::ProviderModel
 pub nika_catalog::types::ProviderModel::context_window_tokens: u32
 pub nika_catalog::types::ProviderModel::id: &'static str
+pub nika_catalog::types::ProviderModel::interface: nika_catalog::provider::ModelInterface
 pub nika_catalog::types::ProviderModel::max_output_tokens: u32
 pub nika_catalog::types::ProviderModel::model: &'static str
 impl nika_catalog::provider::ProviderModel
 pub const fn nika_catalog::provider::ProviderModel::new(id: &'static str, model: &'static str, context_window_tokens: u32, max_output_tokens: u32) -> Self
+pub const fn nika_catalog::provider::ProviderModel::with_interface(self, interface: nika_catalog::provider::ModelInterface) -> Self
 impl core::clone::Clone for nika_catalog::provider::ProviderModel
 pub fn nika_catalog::provider::ProviderModel::clone(&self) -> nika_catalog::provider::ProviderModel
 impl core::cmp::Eq for nika_catalog::provider::ProviderModel
@@ -9070,6 +9215,52 @@ pub fn nika_catalog::modality::Modality::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_catalog::modality::Modality where T: 'static
 pub fn nika_catalog::modality::Modality::as_any(&self) -> &(dyn core::any::Any + 'static)
 impl<T> serde_core::de::DeserializeOwned for nika_catalog::modality::Modality where T: for<'de> serde_core::de::Deserialize<'de>
+#[non_exhaustive] pub enum nika_catalog::ModelInterface
+pub nika_catalog::ModelInterface::Decision
+pub nika_catalog::ModelInterface::Generative
+impl nika_catalog::provider::ModelInterface
+pub const fn nika_catalog::provider::ModelInterface::as_str(self) -> &'static str
+pub const fn nika_catalog::provider::ModelInterface::is_generative(&self) -> bool
+impl core::clone::Clone for nika_catalog::provider::ModelInterface
+pub fn nika_catalog::provider::ModelInterface::clone(&self) -> nika_catalog::provider::ModelInterface
+impl core::cmp::Eq for nika_catalog::provider::ModelInterface
+impl core::cmp::PartialEq for nika_catalog::provider::ModelInterface
+pub fn nika_catalog::provider::ModelInterface::eq(&self, other: &nika_catalog::provider::ModelInterface) -> bool
+impl core::default::Default for nika_catalog::provider::ModelInterface
+pub fn nika_catalog::provider::ModelInterface::default() -> nika_catalog::provider::ModelInterface
+impl core::fmt::Debug for nika_catalog::provider::ModelInterface
+pub fn nika_catalog::provider::ModelInterface::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for nika_catalog::provider::ModelInterface
+pub fn nika_catalog::provider::ModelInterface::hash<__H: core::hash::Hasher>(&self, state: &mut __H)
+impl core::marker::Copy for nika_catalog::provider::ModelInterface
+impl core::marker::StructuralPartialEq for nika_catalog::provider::ModelInterface
+impl serde_core::ser::Serialize for nika_catalog::provider::ModelInterface
+pub fn nika_catalog::provider::ModelInterface::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<D> owo_colors::OwoColorize for nika_catalog::provider::ModelInterface
+impl<T, U> core::convert::Into<U> for nika_catalog::provider::ModelInterface where U: core::convert::From<T>
+pub fn nika_catalog::provider::ModelInterface::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_catalog::provider::ModelInterface where U: core::convert::Into<T>
+pub type nika_catalog::provider::ModelInterface::Error = core::convert::Infallible
+pub fn nika_catalog::provider::ModelInterface::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_catalog::provider::ModelInterface where U: core::convert::TryFrom<T>
+pub type nika_catalog::provider::ModelInterface::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_catalog::provider::ModelInterface::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_catalog::provider::ModelInterface where T: core::clone::Clone
+pub type nika_catalog::provider::ModelInterface::Owned = T
+pub fn nika_catalog::provider::ModelInterface::clone_into(&self, target: &mut T)
+pub fn nika_catalog::provider::ModelInterface::to_owned(&self) -> T
+impl<T> core::any::Any for nika_catalog::provider::ModelInterface where T: 'static + ?core::marker::Sized
+pub fn nika_catalog::provider::ModelInterface::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_catalog::provider::ModelInterface where T: ?core::marker::Sized
+pub fn nika_catalog::provider::ModelInterface::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_catalog::provider::ModelInterface where T: ?core::marker::Sized
+pub fn nika_catalog::provider::ModelInterface::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_catalog::provider::ModelInterface where T: core::clone::Clone
+pub unsafe fn nika_catalog::provider::ModelInterface::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_catalog::provider::ModelInterface
+pub fn nika_catalog::provider::ModelInterface::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_catalog::provider::ModelInterface where T: 'static
+pub fn nika_catalog::provider::ModelInterface::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub enum nika_catalog::Namespace
 pub nika_catalog::Namespace::Builtin
 pub nika_catalog::Namespace::Embedding
@@ -11150,10 +11341,12 @@ pub fn nika_catalog::provider::Provider::as_any(&self) -> &(dyn core::any::Any +
 #[non_exhaustive] pub struct nika_catalog::ProviderModel
 pub nika_catalog::ProviderModel::context_window_tokens: u32
 pub nika_catalog::ProviderModel::id: &'static str
+pub nika_catalog::ProviderModel::interface: nika_catalog::provider::ModelInterface
 pub nika_catalog::ProviderModel::max_output_tokens: u32
 pub nika_catalog::ProviderModel::model: &'static str
 impl nika_catalog::provider::ProviderModel
 pub const fn nika_catalog::provider::ProviderModel::new(id: &'static str, model: &'static str, context_window_tokens: u32, max_output_tokens: u32) -> Self
+pub const fn nika_catalog::provider::ProviderModel::with_interface(self, interface: nika_catalog::provider::ModelInterface) -> Self
 impl core::clone::Clone for nika_catalog::provider::ProviderModel
 pub fn nika_catalog::provider::ProviderModel::clone(&self) -> nika_catalog::provider::ProviderModel
 impl core::cmp::Eq for nika_catalog::provider::ProviderModel
@@ -11349,6 +11542,7 @@ pub fn nika_catalog::media_pricing_record() -> serde_json::value::Value
 pub fn nika_catalog::media_rates() -> &'static [nika_catalog::MediaRate]
 pub fn nika_catalog::model_capabilities(provider: &str, model: &str) -> nika_catalog::model::ModelCapabilities
 pub fn nika_catalog::model_facts(provider: &str, model: &str) -> core::option::Option<&'static nika_catalog::provider::ModelFacts>
+pub fn nika_catalog::model_interface(model: &str) -> nika_catalog::provider::ModelInterface
 pub fn nika_catalog::model_output_limit(provider: &str, name: &str) -> core::option::Option<(u32, alloc::string::String)>
 pub fn nika_catalog::nickname_wire(provider: &str, name: &str) -> core::option::Option<&'static str>
 pub fn nika_catalog::output_caps(provider: &str, name: &str, room: u32) -> serde_json::value::Value

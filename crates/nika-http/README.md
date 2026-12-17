@@ -46,7 +46,9 @@ gating (allow-lists, sandbox) is `nika-policy` (L1.5).
 `HttpConfig` knobs: `timeout` (30s) · `max_redirects` (5) ·
 `max_response_bytes` (64 MiB) · `ssrf` (`Enforce`). Errors speak the
 kernel `HttpError` (`SsrfBlocked` · `TooLarge` · `Timeout` ·
-`Connection` · `Unsupported` · `Other`).
+`Connection` · `Dns` · `Tls` · `Unsupported` · `Other`, among others):
+a name that leads to no address is `Dns`, a failed handshake `Tls`, told
+apart by type (the guarded resolver's own error, rustls's error).
 
 ---
 

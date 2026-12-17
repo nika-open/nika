@@ -2625,6 +2625,7 @@ dependencies = [
  "nika-kernel",
  "nika-types",
  "reqwest",
+ "rustls",
  "tokio",
  "url",
 ]
@@ -2962,6 +2963,7 @@ dependencies = [
  "nika-providers",
  "nika-types",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror",
 ]
 

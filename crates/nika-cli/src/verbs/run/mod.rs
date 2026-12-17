@@ -918,38 +918,41 @@ fn scoped_clean_gate(
     source: &crate::verbs::RunSource,
     json: bool,
     theme: Theme,
-    (output_json, model_override): (bool, Option<&str>),
+    (output_json, model_override, access_pin): (bool, Option<&str>, Option<&str>),
 ) -> Result<(RawWorkflow, CheckReport, BTreeMap<String, String>), u8> {
     let refuse = |wf, report, skills| {
         let out = crate::verbs::check::run_admitted_pair(
             source.source(),
             source.logical_path(),
             source.repair_target(),
-            wf,
-            report,
-            skills,
+            (wf, report, skills),
+            access_pin,
             json,
             theme,
         );
+        // A machine reader never gets a passing check object before the refusal: only the
+        // refusal's own envelope, when the rendered check disagrees with the gate.
+        if out.code == exit::OK && (output_json || json) {
+            return epilogue::refusal_code(out.code, true);
+        }
         if json {
             epilogue::emit_check_refusal(&out.text);
         } else {
             epilogue::emit_diagnostic(&out.text, output_json);
         }
-        out.code
+        epilogue::refusal_code(out.code, output_json || json)
     };
     // Judge the effective model with the same file context as check; an
     // override must neither erase an MCP/child refusal nor return Ok early.
     let (wf, report) =
         crate::verbs::check::overridden(wf, report, model_override, source.logical_path());
+    // The MODELS rung as the check judges it: over the access rows and the plan the `--access`
+    // pin freezes, so a seat's own model (`opencode/big-pickle`) resolves here as it does in
+    // the report a refusal would print (#2371).
     if !report.is_clean()
-        || !crate::verbs::check::models_rung::unresolvable_models_over(
-            &report,
-            &wf,
-            &nika_service_execution::access::provider_probes_env(),
-        )
-        .findings
-        .is_empty()
+        || !nika_cli_host::oracle::models_audit(&wf, &report, access_pin)
+            .findings
+            .is_empty()
         || !nika_check::thinking_findings(&wf).is_empty()
         || !nika_check::capacity_findings(&wf).is_empty()
     {

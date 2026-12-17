@@ -157,9 +157,11 @@ pub const TIMEOUT_CODE: &str = "NIKA-TIMEOUT-001";
 
 /// The failure-cause triage (spec 13 · the three failure rows):
 /// the task's ONE `timeout:` budget elapsed → `Timeout` (the
-/// `NIKA-TIMEOUT-001` wire code has exactly one producer — the budget
-/// race — and wins even when retries had been scheduled before the
-/// budget struck: the elapsed budget IS the settling fact) · more than
+/// `NIKA-TIMEOUT-001` wire code has two producers: the budget race, and
+/// `nika:fetch` when its request is still out as the task's `timeout:`
+/// runs out, whichever timer fires first (#2361); it wins even when
+/// retries had been scheduled before the budget struck: the elapsed
+/// budget IS the settling fact) · more than
 /// one attempt was made → `RetryExhausted` · else `VerbError`
 /// (attempts = 1 · no retry was scheduled, whether no `retry:` was
 /// declared or the policy refused the error).

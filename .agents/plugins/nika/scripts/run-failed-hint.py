@@ -18,6 +18,15 @@ the next step is the same resume line, never a run from the start. On
 exit 3 the binary names what the resume left out (an input, a model or an
 access the first run was given); on exit 2 the file is fixed first.
 
+The exit code in the payload is the whole line's. It is read as the
+run's only when `nika run` is the last command of the line: after it come
+only its own arguments and redirections. A pipe after the run gives the
+line the code of the pipe's last program (the shell sets no `pipefail`),
+so a piped run is read like any other line where the code may belong to
+another command (a command chained after the run, a second run): the hint
+says so, states no exit meaning, and names the newest trace written within
+the last few minutes, if any.
+
 It reads the hook payload on stdin and the trace folder; it never calls
 the binary. Any other failed command draws no output. It cannot block and
 always exits 0; a payload it cannot read is said in one `systemMessage`.
@@ -95,6 +104,51 @@ FOLDER = re.compile(r"^/[A-Za-z0-9_./:-]*$")
 UNREAD = frozenset("$`*?[]{}~\\")
 # Words that move the shell's folder, or run text this hook does not read.
 MOVERS = frozenset(("pushd", "popd", "eval", "source", ".", "exec", "builtin", "command"))
+# What may follow the run's own words without taking its exit code: a
+# redirection (its target is the next word). A pipe never: without
+# `pipefail` the line's code is the pipe's last program's, so `| tail`
+# turns a refusal or a pause into 0 and a sink's own failure into the code.
+REDIRECTIONS = frozenset((">", ">>", "<", ">&", "<&", "&>", "&>>", ">|", "<>", "<<<"))
+OPERATORS = frozenset(";&|()<>")
+
+
+def run_is_last(command):
+    """Whether the line's exit code is the code of its one `nika run`.
+
+    True when the line holds one `nika run` and nothing after it but its
+    own arguments, redirections and a final `;`. A second run, a `;`,
+    `&&`, `||` or `&` followed by another command, any pipe, a
+    here-document, a group or a quote this hook cannot close all make it
+    False: the code may then belong to another command.
+    """
+    runs = list(RUN.finditer(command))
+    if len(runs) != 1:
+        return False
+    tail = command[runs[0].end() :]
+    if "<<" in tail.replace("<<<", ""):
+        return False
+    lexer = shlex.shlex(tail.replace("\n", " ; "), posix=True, punctuation_chars=OPERATORS)
+    lexer.whitespace_split = True
+    # A `#` inside a word is not a comment for the shell; read every word.
+    lexer.commenters = ""
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        return False
+    index, ended = 0, False
+    while index < len(tokens):
+        token = tokens[index]
+        if not set(token) <= OPERATORS:
+            if ended:
+                return False
+            index += 1
+        elif token in REDIRECTIONS:
+            index += 2
+        elif token == ";":
+            ended, index = True, index + 1
+        else:
+            return False
+    return True
 
 
 def run_folder(command, cwd):
@@ -214,6 +268,34 @@ def trace_to_read(command, cwd):
     return "the newest trace of the folder the run started in (`nika trace ls` there names it)"
 
 
+def recent_trace(command, cwd):
+    """What the hint says about the trace when the exit code may be another command's."""
+    minutes = FRESH_SECONDS // 60
+    folder = run_folder(command, cwd)
+    if folder is None:
+        return (
+            "the command line changed folder in a way this hint does not read, so run "
+            "`nika trace ls` in the folder the run started in: it lists each trace with its age"
+        )
+    trace, fresh = newest_trace(folder)
+    if trace is None or not fresh:
+        return (
+            f"no trace of the folder the run started in was written in the last {minutes} "
+            "minutes, and a run refused before it started writes none: `nika check <file>` "
+            "names what refused it"
+        )
+    if os.path.normpath(folder) == os.path.normpath(cwd):
+        named = f"`{trace}`"
+    elif FOLDER.match(folder):
+        named = f"`{trace}` in `{folder}`"
+    else:
+        named = "in the folder the run started in"
+    return (
+        f"the newest trace written in the last {minutes} minutes is {named}; `nika trace ls` "
+        "shows its age, to be sure it is this line's run"
+    )
+
+
 def main():
     try:
         payload = json.load(sys.stdin)
@@ -226,6 +308,20 @@ def main():
     found = re.match(r"\s*Exit code (\d+)", str(payload.get("error") or ""))
     code = int(found.group(1)) if found else None
     cwd = payload.get("cwd") if os.path.isdir(str(payload.get("cwd") or "")) else os.getcwd()
+    if not run_is_last(command):
+        said = f"exit {code}" if code is not None else "its red exit"
+        text = (
+            "On this line `nika run` is not the last command, or this hint cannot tell, so "
+            f"{said} is the whole line's and may belong to another command: it says nothing "
+            f"sure about the run. Read what the run did first: {recent_trace(command, cwd)}. "
+            "`nika trace outputs <trace> --json` names the task that failed and its code, and a "
+            "trace that ends paused waits for the person's answer: show them its question word "
+            "for word and never answer it yourself. Running again needs the person's yes, since "
+            "a run from the start repeats every effect the first one already had. Next time, "
+            "give `nika run` a line of its own."
+        )
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUseFailure", "additionalContext": text}}))
+        return 0
     where = trace_to_read(command, cwd)
     if code == 4:
         text = (

@@ -90,7 +90,9 @@ fn map_transport(error: HttpError) -> BuiltinFailure {
             ),
         )
         .with_transient(true),
-        HttpError::Connection { reason } => BuiltinFailure::new(
+        HttpError::Connection { reason }
+        | HttpError::Dns { reason, .. }
+        | HttpError::Tls { reason } => BuiltinFailure::new(
             C_REQUEST,
             format!(
                 "no local TTS server answered ({reason}) — start one (LocalAI :8080 · \

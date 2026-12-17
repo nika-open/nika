@@ -431,6 +431,12 @@ const ALL_REPEATED: &str = "every id of this batch is asked more than once; noth
 /// Why an item has no answer while its request has not settled.
 const WAITING: &str = "not answered: its request has not settled";
 
+/// The decision models the service publishes and documents a capacity for, the current one
+/// first: an exact pin each, never an alias (`jev-latest`, `jev-preview`), whose model changes
+/// under the seat. `jev-1.14.0` (published 2026-10-14, adds the `box` answer type) keeps
+/// `jev-1.13.0`'s limits: 64k tokens per request (#2368).
+pub const MODELS: [&str; 2] = ["jev-1.14.0", "jev-1.13.0"];
+
 /// The capacity the service documents for a model, read in body bytes: a request is planned
 /// inside a share of it at a rate measured on the service, so a batch never starts with a
 /// request the documentation already says the service refuses.
@@ -441,11 +447,11 @@ struct Declared {
 }
 
 impl Declared {
-    /// What the service documents for `model`: `jev-1.13.0` takes 64k tokens per request (and
-    /// 32k for the state of its longest question, which no single reference of a release
+    /// What the service documents for `model`: each of [`MODELS`] takes 64k tokens per request
+    /// (and 32k for the state of its longest question, which no single reference of a release
     /// nears); its refusal names no number. Any other model has none.
     fn of(model: &str) -> Option<Self> {
-        (model == "jev-1.13.0").then_some(Self { tokens: 64_000 })
+        MODELS.contains(&model).then_some(Self { tokens: 64_000 })
     }
 
     /// The tokens planned for a body of `bytes` asking `items` questions: five per sixteen bytes
@@ -989,7 +995,7 @@ impl Default for Capacity {
 
 impl Capacity {
     /// The capacity of a seat of `model`: nothing learned yet, and what the service documents
-    /// for that model, if anything (`jev-1.13.0`: 64k tokens per request), so its first batch
+    /// for that model, if anything (each of [`MODELS`]: 64k tokens per request), so its first batch
     /// already starts in requests the documentation admits.
     #[must_use]
     pub fn of_model(model: &str) -> Self {

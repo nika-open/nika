@@ -1,6 +1,7 @@
 pub mod nika_check
 pub use nika_check::AnalyzedWorkflow
 pub use nika_check::CapacityFinding
+pub use nika_check::ClassifyFinding
 pub use nika_check::ConnectionBinding
 pub use nika_check::ConnectionFinding
 pub use nika_check::ConnectionMap
@@ -863,6 +864,7 @@ pub fn nika_check::CertTerm::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub nika_check::CheckReport::analysis: core::option::Option<nika_check::DagAnalysis>
 pub nika_check::CheckReport::capability_escapes: alloc::vec::Vec<nika_check::permits_fit::CapabilityEscape>
 pub nika_check::CheckReport::certificate: nika_check::RunCertificate
+pub nika_check::CheckReport::classify_findings: alloc::vec::Vec<nika_check_analyzer::classify::ClassifyFinding>
 pub nika_check::CheckReport::composed_calls: alloc::vec::Vec<nika_check::ComposedCall>
 pub nika_check::CheckReport::composition: alloc::vec::Vec<nika_check::CompositionFinding>
 pub nika_check::CheckReport::conformance: alloc::vec::Vec<nika_check::ConformanceViolation>

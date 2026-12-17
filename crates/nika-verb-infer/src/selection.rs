@@ -145,13 +145,30 @@ pub(crate) fn direct_one_shot(
 }
 
 /// The direct one-shot's receipt: no protocol, the requested model, and
-/// the responder its CLI named (a report, not a proof). What its adapter
-/// put on the command line is the adapter's own fact, not restated here.
+/// the responder its CLI named (a report, not a proof). A requested effort
+/// is recorded like the ACP path's (#2372): the value asked, and the flag and
+/// value the command carried; a one-shot reads nothing back, so nothing is
+/// configured.
 #[cfg(feature = "access-harness")]
-pub(crate) fn direct_evidence(requested: &str, observed: Option<String>) -> SelectionEvidence {
-    SelectionEvidence::new(None)
+pub(crate) fn direct_evidence(
+    requested: &str,
+    effort: Option<&str>,
+    outcome: &nika_harness::HarnessInferOutcome,
+) -> SelectionEvidence {
+    let evidence = SelectionEvidence::new(None)
         .with_model(SelectedValue::new().requested(Some(requested.to_owned())))
-        .with_responder(observed, "cli_reported")
+        .with_responder(outcome.observed_model.clone(), "cli_reported");
+    match effort {
+        Some(effort) => evidence.with_effort(
+            SelectedValue::new()
+                .requested(Some(effort.to_owned()))
+                .transmitted(
+                    outcome.effort_option.clone(),
+                    outcome.transmitted_effort.clone(),
+                ),
+        ),
+        None => evidence,
+    }
 }
 
 /// Whether the workflow declares the ACP protocol, or a named profile, which selects it: its

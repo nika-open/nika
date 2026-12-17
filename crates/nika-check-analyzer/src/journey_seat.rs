@@ -97,10 +97,10 @@ pub struct RoutedCall {
 }
 
 /// The seat one selection puts a call on.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 enum Sits {
     /// The seat its `via` names.
-    On(HarnessRuntime),
+    On(Box<HarnessRuntime>),
     /// No `via`, and held to `acp`, which admits only a seat: a launch chooses it.
     ChosenAtLaunch,
 }
@@ -113,14 +113,14 @@ impl Sits {
             return None;
         }
         match asked.via.as_deref() {
-            Some(via) => HarnessRuntime::lookup(via).map(Self::On),
+            Some(via) => HarnessRuntime::lookup(via).map(|row| Self::On(Box::new(row))),
             None => (protocol == Some(AccessProtocol::Acp)).then_some(Self::ChosenAtLaunch),
         }
     }
 
-    const fn row(self) -> Option<HarnessRuntime> {
+    fn row(self) -> Option<HarnessRuntime> {
         match self {
-            Self::On(row) => Some(row),
+            Self::On(row) => Some(*row),
             Self::ChosenAtLaunch => None,
         }
     }

@@ -37,15 +37,6 @@ pub enum WireFormat {
 }
 
 impl WireFormat {
-    /// Whether this wire family answers a bounded choice natively
-    /// ([`nika_kernel::ai::provider::ResponseFormat::Choice`] · spec 02 §Classification): the
-    /// decision wires. A generative wire is asked the same question through a closed JSON
-    /// Schema, never through a choice, so the registry refuses one before any byte leaves.
-    #[must_use]
-    pub fn answers_choice(self) -> bool {
-        matches!(self, Self::Mock | Self::SystemOne)
-    }
-
     /// Whether this wire family supports native `response_format:
     /// json_schema` (structured output).
     ///
@@ -323,7 +314,11 @@ pub fn resolve_refusal_at(model: &str, effective_endpoint: Option<&str>) -> Opti
                 // Persona 12 · a unique catalog id on the WRONG seat
                 // (`groq/grok-3`) is not a snapshot miss. The repair is
                 // the pasteable id (`xai/grok-3`). Unknown names stay
-                // catalog_warning (providers ship models weekly).
+                // catalog_warning (providers ship models weekly). The decision
+                // provider (`typesafe`) is one of them: an `infer:` with `classify:`
+                // asks its models (nika-spec 3202c03e), and the check refuses one
+                // named anywhere else with where decision models answer (#2368 ·
+                // `NIKA-INFER-008`).
                 return wrong_seat_refusal(canonical, name);
             }
             // The shared did-you-mean metric (nika-types::suggest — the
@@ -482,6 +477,37 @@ fn seat_names(
     HarnessRuntime::lookup(seat).is_some_and(|row| row.served_id_is_model_namespace)
         && (probes.iter())
             .any(|probe| probe.id == seat && probe.serves.iter().any(|id| id == prefix))
+}
+
+/// Whether `model` is named under a namespace of models only a seat this binary ships serves,
+/// as its own (`opencode/big-pickle`, `github/gpt-5`): no API provider of this binary owns the
+/// prefix, and the seat's session accepts or refuses the name. Before a frozen plan chooses a
+/// route, such a model is the plan's to admit or refuse, never refused for its prefix alone
+/// (#2371: an admission that judged it on API rows refused a run the check called ready). A
+/// binary without harness seats ships none.
+#[must_use]
+pub fn seat_namespace(model: &str) -> bool {
+    #[cfg(feature = "access-harness")]
+    {
+        let Some((prefix, _)) = model.split_once('/') else {
+            return false;
+        };
+        if CANONICAL_IDS.contains(&canonical_provider(prefix)) {
+            return false;
+        }
+        nika_harness::registry().is_ok_and(|rows| {
+            rows.iter().any(|row| {
+                nika_types::access::HarnessRuntime::lookup(&row.adapter.id)
+                    .is_some_and(|runtime| runtime.served_id_is_model_namespace)
+                    && row.serves.contains(&prefix)
+            })
+        })
+    }
+    #[cfg(not(feature = "access-harness"))]
+    {
+        let _ = model;
+        false
+    }
 }
 
 fn custom_compat_endpoint(provider: &str, effective: Option<&str>) -> bool {
@@ -857,6 +883,34 @@ mod tests {
         let serves = serves.iter().map(|id| (*id).to_owned()).collect();
         let probe = crate::probe::harness_access_probe(seat, serves, true, true, true);
         (plan, probe)
+    }
+
+    /// #2368 · a decision model named in a workflow resolves on its own seat: an `infer:` with
+    /// `classify:` asks it (nika-spec 3202c03e). Named where it cannot be asked, the check
+    /// refuses it with where decision models answer (`NIKA-INFER-008`, nika-check-analyzer).
+    #[test]
+    fn a_decision_model_in_a_workflow_resolves_on_its_own_seat() {
+        for model in ["typesafe/jev-1.14.0", "typesafe/jev-1.13.0"] {
+            assert_eq!(resolve_refusal(model), None, "{model}");
+        }
+    }
+
+    /// #2371 · a prefix only a seat serves waits for the plan; a prefix an API provider owns,
+    /// an unknown one and a bare name do not.
+    #[test]
+    fn a_seat_only_namespace_waits_for_the_plan() {
+        for model in [
+            "openai/gpt-5",
+            "xai/grok-5",
+            "not-a-seat/model",
+            "big-pickle",
+        ] {
+            assert!(!seat_namespace(model), "{model}");
+        }
+        #[cfg(feature = "access-harness")]
+        for model in ["opencode/big-pickle", "github/gpt-5"] {
+            assert!(seat_namespace(model), "{model}");
+        }
     }
 
     /// A seat whose served id is a namespace of models of its own takes a model named under

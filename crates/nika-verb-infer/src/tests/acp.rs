@@ -709,3 +709,107 @@ fn turns_that_ask_together_share_the_kept_adapter() {
     let shared = got.iter().filter(|seat| Arc::ptr_eq(seat, &kept)).count();
     assert_eq!(shared, TURNS, "every turn got the kept adapter");
 }
+
+/// A classification asked of a seat, under `floor`.
+fn classify_on_a_seat(floor: Option<f64>) -> InferInput {
+    let mut input = ask("claude-code", "max");
+    input.classify = Some(
+        Classification::new(json!({
+            "invoice": "the document asks for payment",
+            "receipt": "the document confirms a payment",
+        }))
+        .with_min_confidence(floor),
+    );
+    input
+}
+
+/// Spec 02 §Classification: any model answers it, one on a seat included. The seat is asked the
+/// criteria and the closed schema; the output is the classification, its numbers `null`.
+#[tokio::test]
+async fn a_seat_answers_a_classification_through_the_generative_lane() {
+    let transport = scripted_answering("claude-code", &[r#"{"choice": "receipt"}"#], false);
+    let out = verb(transport.clone())
+        .run_on_harness("claude-code", classify_on_a_seat(None))
+        .await
+        .expect("classified");
+    assert_eq!(
+        out.output,
+        json!({ "choice": "receipt", "probabilities": null, "confidence": null })
+    );
+    let record = out.classified.expect("a record").record();
+    assert_eq!(record["interface"], "generative");
+    assert_eq!(record["model"], "anthropic/opus");
+    assert_eq!(record["offered"], json!(["invoice", "receipt", "none"]));
+    assert_eq!(record["reported_by"], "none");
+    let asked = prompts(&transport);
+    assert_eq!(asked.len(), 1);
+    let text = asked[0]["params"]["prompt"].to_string();
+    assert!(
+        text.contains("- invoice: the document asks for payment")
+            && text.contains("- none: none of the other options fits"),
+        "the criteria reach the seat: {text}"
+    );
+}
+
+/// A seat reports no confidence, so a floor fails its answer (`NIKA-INFER-007`), kept on the
+/// error with its record, after the one session that answered.
+#[tokio::test]
+async fn a_floor_fails_a_seat_answer_and_keeps_it() {
+    let transport = scripted_answering("claude-code", &[r#"{"choice": "receipt"}"#], false);
+    let err = verb(transport.clone())
+        .run_on_harness("claude-code", classify_on_a_seat(Some(0.7)))
+        .await
+        .expect_err("no confidence clears no floor");
+    assert_eq!(err.spec_code(), "NIKA-INFER-007");
+    assert_eq!(
+        VerbInferError::details_of(&err),
+        Some(json!({
+            "classification": { "choice": "receipt", "probabilities": null, "confidence": null },
+            "min_confidence": 0.7
+        }))
+    );
+    let record = err.classified().expect("the record is kept").record();
+    assert_eq!(record["cleared"], json!(false));
+    assert_eq!(transport.opened.load(Ordering::SeqCst), 1);
+}
+
+/// A seat's `choice` is judged as written too: `Receipt` is no offered key (`NIKA-INFER-002`).
+#[tokio::test]
+async fn a_seat_choice_is_never_coerced_to_an_offered_key() {
+    let transport = scripted_answering("claude-code", &[r#"{"choice": "Receipt"}"#], false);
+    let err = verb(transport.clone())
+        .run_on_harness("claude-code", classify_on_a_seat(None))
+        .await
+        .expect_err("not an offered key");
+    assert_eq!(err.spec_code(), "NIKA-INFER-002", "{err}");
+    assert!(err.classified().is_none());
+    assert_eq!(
+        transport.opened.load(Ordering::SeqCst),
+        3,
+        "asked again in new sessions, never repaired"
+    );
+}
+
+/// A decision model answers through its own provider, never a seat: refused before any session.
+#[tokio::test]
+async fn a_decision_model_on_a_seat_is_refused_before_any_session() {
+    for model in ["typesafe/jev-1.14.0", "mock/decision"] {
+        let transport = scripted();
+        let mut input = classify_on_a_seat(None);
+        input.model = Some(model.to_owned());
+        let err = verb(transport.clone())
+            .run_on_harness("claude-code", input)
+            .await
+            .expect_err(model);
+        assert_eq!(err.spec_code(), "NIKA-INFER-008", "{model}: {err}");
+        assert!(
+            err.to_string().contains("never the seat `claude-code`"),
+            "{err}"
+        );
+        assert_eq!(
+            transport.opened.load(Ordering::SeqCst),
+            0,
+            "{model}: nothing sent"
+        );
+    }
+}

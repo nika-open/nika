@@ -320,7 +320,9 @@ fn map_transport(error: HttpError) -> BuiltinFailure {
             ),
         )
         .with_transient(true),
-        HttpError::Connection { reason } => {
+        HttpError::Connection { reason }
+        | HttpError::Dns { reason, .. }
+        | HttpError::Tls { reason } => {
             BuiltinFailure::new(C_REQUEST, format!("openai connection failed: {reason}"))
                 .with_transient(true)
         }

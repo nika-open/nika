@@ -11,7 +11,9 @@ use crate::text::one_line;
 /// Unknown provider identifiers are omitted: an identifier-shaped string can
 /// still be a credential. Only the closed vocabulary below crosses this seam
 /// for decisions. The provider's own message may ride beside it for the person
-/// to read ([`ProviderHttpError::with_message`]); nothing classifies it.
+/// to read ([`ProviderHttpError::with_message`]); one reading only is made of it:
+/// a spent key's spending limit becomes a spent quota, NIKA-330 and final, in
+/// place of the authentication failure or rate limit its status alone reads.
 /// This is an in-process diagnostic, not a serialized response contract.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -47,14 +49,24 @@ impl ProviderHttpError {
 
     /// Attach the provider's own words about the failure, for the person to read.
     ///
-    /// They are relayed, never classified: transience and quota still come from
-    /// the status and the closed vocabulary. Every `withheld` value (the
-    /// credential the call sent) and every credential-shaped word reads
-    /// `[withheld]`, control and invisible formatting characters are removed,
-    /// and one line of at most 400 characters remains. Empty text attaches nothing.
+    /// Every `withheld` value (the credential the call sent) and every
+    /// credential-shaped word reads `[withheld]`, control and invisible formatting
+    /// characters are removed, and one line of at most 400 characters remains.
+    /// Empty text attaches nothing. Transience and quota come from the status and
+    /// the closed vocabulary, but for one reading of the words (#2367): a 402, 403
+    /// or 429 whose words name a key, spending, credit or budget limit
+    /// (`names_a_spending_limit`) takes the code `key_limit_reached`, a spent
+    /// quota: NIKA-330, final, labelled « the key's spending limit is reached »,
+    /// never an authentication failure. The reading can only end retries: a 429
+    /// whose words mention a credit limit becomes final (it fails closed).
     #[must_use]
     pub fn with_message(mut self, message: &str, withheld: &[&str]) -> Self {
         self.message = readable(message, withheld).map(String::into_boxed_str);
+        if matches!(self.status, 402 | 403 | 429)
+            && self.message.as_deref().is_some_and(names_a_spending_limit)
+        {
+            self.code = Some(KEY_LIMIT_REACHED);
+        }
         self
     }
 
@@ -95,13 +107,16 @@ impl ProviderHttpError {
         self.retry_after.as_deref().and_then(delay_ms)
     }
 
-    /// An explicit quota/credit exhaustion signal, never inferred from prose.
+    /// An explicit quota/credit exhaustion signal, never inferred from prose but for the one
+    /// reading [`Self::with_message`] makes: a key whose spending limit is reached.
     #[must_use]
     pub fn is_quota_exhausted(&self) -> bool {
-        [self.code, self.error_type]
-            .into_iter()
-            .flatten()
-            .any(|s| matches!(s, "insufficient_quota" | "credit_balance_exhausted"))
+        [self.code, self.error_type].into_iter().flatten().any(|s| {
+            matches!(
+                s,
+                "insufficient_quota" | "credit_balance_exhausted" | KEY_LIMIT_REACHED
+            )
+        })
     }
 
     /// Whether waiting may help. Exhausted credit is always terminal.
@@ -131,7 +146,9 @@ impl ProviderHttpError {
 
 impl std::fmt::Display for ProviderHttpError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let label = if self.code == Some("credit_balance_exhausted") {
+        let label = if self.code == Some(KEY_LIMIT_REACHED) {
+            "the key's spending limit is reached: raise the key's limit with the provider or use another key; automatic retry disabled"
+        } else if self.code == Some("credit_balance_exhausted") {
             "provider quota exhausted (credit balance): top up the account or seat another model; automatic retry disabled"
         } else if self.is_quota_exhausted() {
             "provider quota exhausted; automatic retry disabled"
@@ -157,11 +174,34 @@ impl std::fmt::Display for ProviderHttpError {
             write!(f, "; the provider said: \"{message}\"")?;
         }
         write!(f, "; usage and billing unknown")?;
-        if matches!(self.status, 401 | 403) {
+        if matches!(self.status, 401 | 403) && self.code != Some(KEY_LIMIT_REACHED) {
             write!(f, " — {}", super::auth_failure_help())?;
         }
         Ok(())
     }
+}
+
+/// The code a key whose spending limit is reached carries ([`names_a_spending_limit`]).
+const KEY_LIMIT_REACHED: &str = "key_limit_reached";
+
+/// What a provider says when the key's own spending limit is reached, lower-cased: `OpenRouter`
+/// answers a key past its limit with a 403 « Key limit exceeded (total limit) … ». A rate limit
+/// (« Rate limit exceeded ») and a usage window that comes back by itself are not among them.
+const SPENDING_LIMIT_WORDS: [&str; 6] = [
+    "key limit",
+    "spend limit",
+    "spending limit",
+    "spending cap",
+    "credit limit",
+    "budget limit",
+];
+
+/// Whether the provider's words say the key's spending limit is reached.
+fn names_a_spending_limit(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    SPENDING_LIMIT_WORDS
+        .iter()
+        .any(|words| lower.contains(words))
 }
 
 /// Longest provider message kept, in characters: a quota notice with its links fits.
@@ -267,6 +307,7 @@ fn safe_identifier(value: &str) -> Option<&'static str> {
     match value {
         "insufficient_quota" => Some("insufficient_quota"),
         "credit_balance_exhausted" => Some("credit_balance_exhausted"),
+        "key_limit_reached" => Some(KEY_LIMIT_REACHED),
         "rate_limit_exceeded" => Some("rate_limit_exceeded"),
         "rate_limit_error" => Some("rate_limit_error"),
         "requests" => Some("requests"),

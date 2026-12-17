@@ -127,6 +127,7 @@ missing decision or gate answer.
 | `NIKA-BUILTIN-READ-001 · file not found` for a file that exists | The run started outside the project root: builtin paths resolve from the launch directory |
 | `NIKA-BUILTIN-WRITE-002` | `overwrite: false` kept an existing file: write elsewhere, or replace it only when asked |
 | `NIKA-AUTH-006` | No `permits:` block: review `nika check <file> --infer-permits` and grant the requested effects |
+| `NIKA-SEC-004 · tools` (or `fs`, `net`, `exec`) | A `permits:` block exists but does not grant this effect: add the one thing the finding names, if the effect was intended |
 | `NIKA-PARSE-005` on a `schedule:` key | A cadence is a beat in `nika.yaml`, never a workflow key |
 | `cadence.tz-missing` | Put the IANA zone inside the cadence: `TZ=Europe/Paris 0 8 * * *` |
 | `[UNREADY]` with a blocker in `nika arm --json` | Repair what the blocker names (a missing workflow, a required input with no value, a policy this firer does not support); `nika arm --emit` refuses it until then |

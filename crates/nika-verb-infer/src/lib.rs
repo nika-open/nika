@@ -106,6 +106,9 @@ pub struct InferInput {
     pub thinking: bool,
     /// `classify:` — a bounded classification, its options rendered (spec 02 §Classification).
     pub classify: Option<Classification>,
+    /// Whether the reply is judged as the model wrote it, with no rescue pass: set by the
+    /// classification lane alone, whose `choice` is never coerced.
+    pub(crate) exact: bool,
     /// An explicit reasoning effort (R4 B16): sent only on a route whose catalog qualifies the
     /// level, refused before any request elsewhere; `None` keeps the route's own default.
     pub reasoning_effort: Option<ReasoningEffort>,
@@ -140,6 +143,7 @@ impl InferInput {
             thinking_budget: None,
             thinking: false,
             classify: None,
+            exact: false,
             reasoning_effort: None,
             timeout: None,
             vision: Vec::new(),
@@ -456,13 +460,17 @@ impl<H> InferVerb<H> {
             .with_system(input.system)
             .with_schema(input.schema.clone())
             .with_timeout(input.timeout)
-            .with_effort(effort);
+            .with_effort(effort.clone());
         let outcome = seat.run(request).await.map_err(direct_failure)?;
         debug_assert_eq!(outcome.requested_model, requested_model);
         debug_assert!(outcome.usage_observed);
+        let evidence = input
+            .requirement
+            .as_ref()
+            .map(|_| selection::direct_evidence(&requested_model, effort.as_deref(), &outcome));
         let output = match (input.schema.as_ref(), validator.as_ref()) {
             (Some(schema), Some(validator)) => {
-                match structured::extract_and_validate(&outcome.output, validator, schema) {
+                match structured::judge_reply(&outcome.output, validator, schema, input.exact) {
                     structured::Validation::Valid(value) => value,
                     structured::Validation::Invalid(errors) => {
                         return Err(VerbInferError::SchemaValidation {
@@ -475,10 +483,6 @@ impl<H> InferVerb<H> {
             }
             _ => serde_json::Value::String(outcome.output),
         };
-        let evidence = input
-            .requirement
-            .as_ref()
-            .map(|_| selection::direct_evidence(&requested_model, outcome.observed_model.clone()));
         Ok(HarnessInferOutput::new(output, requested_model)
             .with_observed_model(outcome.observed_model)
             .with_selection(evidence))
@@ -630,7 +634,7 @@ where
                 return finish_text_lane(text, model, response, usage_total, transport_total);
             };
 
-            match structured::extract_and_validate(&text, validator, schema) {
+            match structured::judge_reply(&text, validator, schema, input.exact) {
                 structured::Validation::Valid(value) => {
                     return Ok(InferOutput::new(
                         InferValue::Structured(value),

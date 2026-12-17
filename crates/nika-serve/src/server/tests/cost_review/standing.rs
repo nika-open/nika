@@ -464,7 +464,12 @@ async fn a_job_outside_the_policy_fails_and_carries_no_admission() {
     };
     let job = failed(&server, "unnamed-1").await;
     assert_eq!(job["error"]["code"], "admission_refused");
-    assert_eq!(job["error"]["message"], super::super::cost_policy::UNNAMED);
+    // The policy's words come first; the route's missing tariff follows (#2365).
+    let message = job["error"]["message"].as_str().expect("message");
+    assert!(
+        message.starts_with(super::super::cost_policy::UNNAMED),
+        "{message}"
+    );
     assert!(job.get("settlement").is_none(), "a refusal settles nothing");
     assert!(rows(&world).is_empty(), "nothing was prepared");
     server.stop().await.expect("stop");

@@ -243,9 +243,9 @@ pub struct ToolErrorMeta {
     /// Whether retrying the call may succeed (HTTP 503/429 · DNS · connection
     /// reset are transient; 4xx-other · refusals are not).
     pub transient: bool,
-    /// The failed call's typed facts (`nika:fetch` · the status it received
-    /// and the set it accepted). `None` when the tool surfaced none: every
-    /// text-only tool, every transport failure.
+    /// The failed call's typed facts (`nika:fetch` · the status it received,
+    /// the set it accepted, why its request failed). `None` when the tool
+    /// surfaced none: every text-only tool.
     pub details: Option<ToolErrorDetails>,
     /// Whether the call certainly never left: the tool refused it before its
     /// tool request was written, so no server received that request (an MCP
@@ -309,6 +309,59 @@ impl StopOutcome {
         match self {
             Self::Unknown => "unknown",
             Self::NotSent => "not_sent",
+        }
+    }
+}
+
+/// Why a request a tool sent failed (stdlib §`nika:fetch` · « Why a request
+/// failed », #2361): one word of a closed set, chosen from what the engine
+/// observed, never from what the server sent. A refusal before any request,
+/// a security refusal and the task's own timeout carry none. It never sets
+/// whether the failure is transient.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RequestFailure {
+    /// An answer was received and its status is not accepted.
+    Status,
+    /// A bound the engine sets for the request itself elapsed before the
+    /// whole answer arrived.
+    Timeout,
+    /// The host name leads to no address.
+    Dns,
+    /// No answer could be received: refused, reset, unreachable, or closed
+    /// before the whole answer arrived.
+    Connect,
+    /// The TLS handshake failed.
+    Tls,
+    /// The body passed the engine's size cap.
+    TooLarge,
+    /// The redirect chain went back to a URL it had requested.
+    Loop,
+    /// The redirect chain went past its limit.
+    Limit,
+    /// The whole answer was received and accepted, but its body could not be
+    /// read in the asked mode.
+    Extract,
+    /// Any other failure of the request.
+    Other,
+}
+
+impl RequestFailure {
+    /// The wire word (`status` · `timeout` · `dns` · `connect` · `tls` ·
+    /// `too_large` · `loop` · `limit` · `extract` · `other`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Status => "status",
+            Self::Timeout => "timeout",
+            Self::Dns => "dns",
+            Self::Connect => "connect",
+            Self::Tls => "tls",
+            Self::TooLarge => "too_large",
+            Self::Loop => "loop",
+            Self::Limit => "limit",
+            Self::Extract => "extract",
+            Self::Other => "other",
         }
     }
 }
@@ -422,6 +475,8 @@ pub struct ToolErrorDetails {
     pub status_code: Option<u16>,
     /// The exact status set the call declared acceptable (`response.accept`).
     pub accepted: Option<Vec<u16>>,
+    /// Why the request failed, when the call sent one (#2361).
+    pub failure: Option<RequestFailure>,
     /// The call the run stopped waiting for, when that is why it failed.
     pub stopped_call: Option<Box<StoppedCall>>,
     /// The redirect chain the call stopped, when that is why it failed and
@@ -536,6 +591,13 @@ impl ToolErrorDetails {
         self
     }
 
+    /// Why the failed call's request failed.
+    #[must_use]
+    pub fn with_failure(mut self, failure: RequestFailure) -> Self {
+        self.failure = Some(failure);
+        self
+    }
+
     /// The call the run stopped waiting for.
     #[must_use]
     pub fn with_stopped_call(mut self, stopped: StoppedCall) -> Self {
@@ -562,14 +624,15 @@ impl ToolErrorDetails {
     pub fn is_empty(&self) -> bool {
         self.status_code.is_none()
             && self.accepted.is_none()
+            && self.failure.is_none()
             && self.stopped_call.is_none()
             && self.redirect.is_none()
             && self.spent.is_none()
     }
 
     /// The `details` object of the error: only the facts present, keyed as
-    /// the spec names them (`status_code`, `accepted`, `stopped_call`,
-    /// `redirects`). The
+    /// the spec names them (`status_code`, `accepted`, `failure`,
+    /// `stopped_call`, `redirects`). The
     /// spend a failed call had already billed is not one of them: it rides
     /// the run's cost channels (`cost_usd`, `cost_unpriced`).
     #[must_use]
@@ -580,6 +643,9 @@ impl ToolErrorDetails {
         }
         if let Some(accepted) = &self.accepted {
             details.insert("accepted".to_owned(), accepted.clone().into());
+        }
+        if let Some(failure) = self.failure {
+            details.insert("failure".to_owned(), failure.as_str().into());
         }
         if let Some(stopped) = &self.stopped_call {
             details.insert("stopped_call".to_owned(), stopped.to_value());
@@ -919,6 +985,52 @@ mod tests {
         );
         assert!(ToolErrorDetails::new().is_empty());
         assert_eq!(ToolErrorDetails::new().to_value(), serde_json::json!({}));
+        // #2361 · why the request failed joins the facts beside them, alone for a transport
+        // failure, and makes the details non-empty.
+        let refused = ToolErrorDetails::new().with_failure(RequestFailure::Connect);
+        assert!(!refused.is_empty());
+        assert_eq!(
+            refused.to_value(),
+            serde_json::json!({"failure": "connect"})
+        );
+        assert_eq!(
+            ToolErrorDetails::new()
+                .with_status_code(404)
+                .with_failure(RequestFailure::Status)
+                .to_value(),
+            serde_json::json!({"status_code": 404, "failure": "status"})
+        );
+        let words: Vec<&str> = [
+            RequestFailure::Status,
+            RequestFailure::Timeout,
+            RequestFailure::Dns,
+            RequestFailure::Connect,
+            RequestFailure::Tls,
+            RequestFailure::TooLarge,
+            RequestFailure::Loop,
+            RequestFailure::Limit,
+            RequestFailure::Extract,
+            RequestFailure::Other,
+        ]
+        .into_iter()
+        .map(RequestFailure::as_str)
+        .collect();
+        assert_eq!(
+            words,
+            [
+                "status",
+                "timeout",
+                "dns",
+                "connect",
+                "tls",
+                "too_large",
+                "loop",
+                "limit",
+                "extract",
+                "other"
+            ],
+            "the closed set of the spec, spelled as it is"
+        );
         let stopped = ToolErrorDetails::new().with_stopped_call(StoppedCall::new(
             "mcp:s/t",
             "c1",

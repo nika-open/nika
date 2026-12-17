@@ -22,6 +22,11 @@ pub const NONE_CRITERION: &str = "none of the other options fits";
 /// The schema id of the `infer_classified` trace record (spec 17 §Classification records).
 pub const RECORD_SCHEMA: &str = "nika/infer-classification@1";
 
+/// Where a decision model answers, said by every refusal of one named where it cannot be asked
+/// (spec 02 §Decision models · #2368): the check's, the launch's and the run's.
+pub const DECISION_ANSWERS: &str =
+    "an infer: with classify:, `nika compile --decision-model` and the Session ask one";
+
 /// Whether `key` is an option key: `^[a-z][a-z0-9_]*$`, the task-id pattern, so the key reads
 /// the same in CEL, in jq and in a path.
 #[must_use]

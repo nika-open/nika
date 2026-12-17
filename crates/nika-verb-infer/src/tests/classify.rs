@@ -130,3 +130,74 @@ async fn rendered_options_that_break_the_law_are_refused() {
     );
     assert!(err.to_string().contains("holds 1 entry"), "{err}");
 }
+
+/// One `chat/completions` reply whose visible answer is `content`.
+fn reply(content: &str) -> String {
+    json!({
+        "choices": [{ "message": { "content": content }, "finish_reason": "stop" }],
+        "usage": { "prompt_tokens": 9, "completion_tokens": 4 }
+    })
+    .to_string()
+}
+
+/// Spec 02 §Classification: a `choice` that is not an offered key is never coerced and never
+/// mapped to the nearest key. Each reply here is one the `schema:` lane's rescue pass repairs
+/// (a case, a space), which the control proves over the same closed schema;
+/// the classification fails `NIKA-INFER-002` after its re-asks, with no answer to record.
+#[tokio::test]
+async fn a_generative_choice_is_never_coerced_to_an_offered_key() {
+    for content in [
+        r#"{"choice": "Billing"}"#,
+        r#"{"choice": " billing "}"#,
+        r#"{"choice": "BILLING"}"#,
+    ] {
+        let body = reply(content);
+        let seam = SeamHttp::with_json(&[&body, &body, &body]);
+        let err = openai_verb(&seam)
+            .run(classify("openai/gpt-4o-mini", None))
+            .await
+            .expect_err(content);
+        assert_eq!(
+            nika_error::traits::NikaErrorCode::spec_code(&err),
+            "NIKA-INFER-002",
+            "{content}: {err}"
+        );
+        assert!(err.classified().is_none(), "{content}: nothing to record");
+        assert_eq!(
+            seam.captured().len(),
+            3,
+            "{content}: asked again, not repaired"
+        );
+
+        let seam = SeamHttp::with_json(&[&body]);
+        let mut schema = InferInput::new("Which?");
+        schema.schema = Some(json!({
+            "type": "object", "additionalProperties": false, "required": ["choice"],
+            "properties": { "choice": { "type": "string", "enum": ["billing", "technical"] } }
+        }));
+        let out = openai_verb(&seam).run(schema).await.expect("rescued");
+        assert_eq!(
+            out.output,
+            InferValue::Structured(json!({ "choice": "billing" })),
+            "{content}: a plain schema: keeps its rescue"
+        );
+    }
+}
+
+/// The same lane with the exact key: one call, the key as written.
+#[tokio::test]
+async fn a_generative_choice_written_exactly_is_the_answer() {
+    let body = reply(r#"{"choice": "none"}"#);
+    let seam = SeamHttp::with_json(&[&body]);
+    let out = openai_verb(&seam)
+        .run(classify("openai/gpt-4o-mini", None))
+        .await
+        .expect("classified");
+    assert_eq!(
+        out.output,
+        InferValue::Structured(
+            json!({ "choice": "none", "probabilities": null, "confidence": null })
+        )
+    );
+    assert_eq!(seam.captured().len(), 1);
+}

@@ -6,5 +6,6 @@
   options fits »; the reported probabilities and confidence become the
   answer's numbers. The key is `TYPESAFE_API_KEY` (or
   `NIKA_TYPESAFE_API_KEY`), sent only in the `Authorization` header; a
-  refusal is read by its closed reason, never by its words. The transport
-  free wire form is shared with the compiler's decision seat.
+  refusal is read by its closed reason, never by its words, and no redirect
+  is followed. A call is priced from the input tokens it reports. The
+  transport-free wire form is shared with the compiler's decision seat.

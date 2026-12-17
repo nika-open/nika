@@ -69,8 +69,8 @@ where
     P: ProviderInferDyn + ProviderMeta,
     D: ToolDefinitionProviderDyn,
 {
-    /// An `agent:` task's refusals before anything is sent, once its lane is admitted: the
-    /// run-decided one first, then its `vision:` (module docs), whose images go on `input`
+    /// An `agent:` task's refusals before anything is sent, once its lane is admitted: a decision
+    /// model, the run-decided one, then its `vision:` (module docs), whose images go on `input`
     /// when every entry may ride. `model` is the lane's model.
     pub(super) async fn pre_send(
         &self,
@@ -80,6 +80,10 @@ where
         model: &str,
         ctx: &DispatchCtx<'_>,
     ) -> Option<Dispatched> {
+        // A decision model answers a bounded choice, never an agent loop (spec 02 §Decision models).
+        if let Some(err) = super::classify::agent_refusal(model) {
+            return Some(Dispatched::verb_err(format!("agent · {model}"), &err));
+        }
         if let Some(refused) = self.pre_send_refusal(model, "agent", ctx) {
             return Some(refused);
         }

@@ -461,6 +461,34 @@ fn needs_access_rows(wf: &RawWorkflow, access_pin: Option<&str>) -> bool {
     dials_a_model(wf) || access_pin.is_some()
 }
 
+/// The MODELS rung exactly as [`judge`] reads it: over this machine's access rows and the plan
+/// frozen under `access_pin`. A door that refuses on the rung before it renders a report (the
+/// run's clean gate) asks here, so it never refuses on a model the report it prints shows
+/// resolving (a seat's own model, `opencode/big-pickle`, judged without its seat, #2371).
+#[must_use]
+pub fn models_audit(
+    wf: &RawWorkflow,
+    report: &CheckReport,
+    access_pin: Option<&str>,
+) -> ModelsAudit {
+    judged_models(wf, report, access_pin).1
+}
+
+fn judged_models(
+    wf: &RawWorkflow,
+    report: &CheckReport,
+    access_pin: Option<&str>,
+) -> (ExecutionAccessPlan, ModelsAudit) {
+    let probes = if needs_access_rows(wf, access_pin) {
+        nika_service_execution::access::access_probes_env()
+    } else {
+        Vec::new()
+    };
+    let plan = crate::access::resolve_plan_over(wf, report, None, access_pin, &probes);
+    let models = crate::models_rung::unresolvable_models_for_plan(report, wf, &probes, Some(&plan));
+    (plan, models)
+}
+
 /// Judge an already-checked workflow — the fold every door shares: the
 /// MODELS rung, the frozen plan under `access_pin`, the layered verdicts,
 /// the grade, the drift rows.
@@ -472,14 +500,7 @@ pub fn judge(
     judged: Judged,
     access_pin: Option<&str>,
 ) -> Verdict {
-    let probes = if needs_access_rows(wf, access_pin) {
-        nika_service_execution::access::access_probes_env()
-    } else {
-        Vec::new()
-    };
-    let plan = crate::access::resolve_plan_over(wf, report, None, access_pin, &probes);
-    let mut models =
-        crate::models_rung::unresolvable_models_for_plan(report, wf, &probes, Some(&plan));
+    let (plan, mut models) = judged_models(wf, report, access_pin);
     let valid = report.is_clean() && models.findings.is_empty() && skills.findings.is_empty();
     let mut capacity = thinking_findings(wf);
     capacity.extend(capacity_findings(wf));
@@ -1645,8 +1666,8 @@ mod tests {
         assert_eq!(project_blockers(inline.as_str()).0, Vec::<String>::new());
     }
 
-    /// A model override never repairs an invalid access pin. Without the
-    /// override, the missing model is also disclosed beside that refusal.
+    /// A model override never repairs an invalid access pin. The refused pin is the one cause
+    /// the access layer names: never also « no seat is pinned » beside it (#2375).
     #[test]
     fn a_mixed_workflows_refused_pin_survives_model_overrides() {
         for model_override in [None, Some("mock/echo")] {
@@ -1664,7 +1685,7 @@ mod tests {
             assert!(
                 audit.verdict.layers.blockers[0].contains("pin `not-a-real-access-pin` refused")
             );
-            assert_eq!(has_modelless_blocker(&audit), model_override.is_none());
+            assert!(!has_modelless_blocker(&audit));
         }
     }
 
@@ -1697,7 +1718,11 @@ mod tests {
                 );
                 assert_eq!(audit.verdict.layers.access_ready, Some(false));
                 assert_eq!(audit.verdict.layers.run_ready(), Some(false));
-                assert_eq!(has_modelless_blocker(&audit), model_override.is_none());
+                // A refused pin is the one access cause: no « no seat is pinned » beside it.
+                assert_eq!(
+                    has_modelless_blocker(&audit),
+                    model_override.is_none() && access_pin.is_none()
+                );
                 assert!(audit.verdict.layers.blockers.iter().any(|line| {
                     line.contains("unavailable-provider/model → no path on this machine")
                 }));

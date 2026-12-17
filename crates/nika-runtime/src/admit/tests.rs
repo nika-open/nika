@@ -1608,3 +1608,36 @@ fn an_input_that_picks_no_offered_route_refuses_with_its_own_words() {
          the file offers (codex · antigravity) (nothing ran)"
     );
 }
+
+/// A decision model a value gives an `agent:` is refused at launch on the task's own seat as on
+/// the run's (spec 02 §Decision models): a route never changes what a model can answer, and no
+/// seat is asked first.
+#[cfg(feature = "access-harness")]
+#[test]
+fn a_decision_model_a_value_gives_is_refused_on_every_route() {
+    for own in ["", ", access: { via: antigravity, protocol: acp }"] {
+        let wf = parse(&format!(
+            "nika: decision\nconst:\n  m: typesafe/jev-1.14.0\npermits: {{}}\nrun:\n  access: {{ \
+             via: codex, protocol: acp }}\ntasks:\n  think:\n    agent: {{ prompt: \"x\", model: \
+             \"${{{{ const.m }}}}\"{own} }}\n"
+        ));
+        let report = nika_check::check(&wf);
+        assert!(report.is_clean(), "{:?}", report.classify_findings);
+        let plan = routed(&wf, &[seat_probe("codex"), seat_probe("antigravity")]);
+        let refused = gates(
+            &wf,
+            &report,
+            &BTreeMap::new(),
+            None,
+            None,
+            (None, &[], Some(&plan)),
+        );
+        let Err(RuntimeError::ReportMismatch { detail }) = refused else {
+            panic!("{own}: {refused:?}");
+        };
+        assert!(
+            detail.contains("`think` · NIKA-INFER-008: agent.model `typesafe/jev-1.14.0`"),
+            "{detail}"
+        );
+    }
+}

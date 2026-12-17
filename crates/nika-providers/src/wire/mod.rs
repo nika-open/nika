@@ -110,7 +110,10 @@ pub(crate) fn transport_deadline(
 /// Transport-layer failure → provider error (no HTTP status yet).
 pub(crate) fn map_http_err(e: &HttpError) -> ProviderError {
     match e {
-        HttpError::Connection { reason } => ProviderError::Connection {
+        // A failed lookup or handshake was a failed connection before #2361 told them apart.
+        HttpError::Connection { reason }
+        | HttpError::Dns { reason, .. }
+        | HttpError::Tls { reason } => ProviderError::Connection {
             reason: format!(
                 "{reason}; check the provider endpoint and service, then use an authored \
                  retry.max_attempts with bounded backoff if appropriate. The provider may \
@@ -171,7 +174,9 @@ pub(crate) async fn stream_status_error(
 /// Non-2xx status + body → sanitized metadata. Do not retain raw bodies,
 /// request identifiers, credentials, or arbitrary identifier-shaped strings:
 /// the provider's own message reaches the person only as the kernel reduces it,
-/// with `key` (the credential the call sent) withheld, and nothing classifies it.
+/// with `key` (the credential the call sent) withheld, and nothing classifies it
+/// but the one reading that can only end retries (a spent key's spending limit,
+/// `ProviderHttpError::with_message`).
 pub(crate) fn status_error(
     status: u16,
     body: &[u8],

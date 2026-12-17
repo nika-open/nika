@@ -19,10 +19,11 @@ pub(crate) use call::{Deadline, Door, Failure, Milestone, Opened, Phase, Progres
 pub(crate) const ACCEPTED_STOP: &str = "end_turn";
 
 fn safe_error(error: &HarnessError) -> String {
-    // Neither adapter stderr nor JSON-RPC error text is a safe user-facing diagnostic. A lost
-    // sign-in is read from the adapter's typed kind, and told in our own words.
+    // Authoring tells every failure in its own words, never the adapter's stderr or JSON-RPC
+    // text: the run path quotes the app's refusal after its sentence (#2375), and a refused
+    // account is recognised here by the sentence that refusal opens with.
     match error {
-        HarnessError::Unavailable { reason } if reason == crate::client::SIGN_IN_EXPIRED => {
+        error if crate::client::is_signed_out(error) => {
             "ACP authoring unavailable: the app refused this account (its sign-in has expired or was revoked, or its plan or client is not served); sign in again or check the plan in that app, then retry; no fallback".into()
         }
         HarnessError::Unavailable { .. } => "ACP authoring unavailable: check the installed adapter, version and account; no fallback".into(),

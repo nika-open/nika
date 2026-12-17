@@ -48,6 +48,15 @@ pub nika_verb_infer::VerbInferError::AnswerInterrupted
 pub nika_verb_infer::VerbInferError::AnswerInterrupted::model: alloc::string::String
 pub nika_verb_infer::VerbInferError::AnswerInterrupted::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
 pub nika_verb_infer::VerbInferError::AnswerInterrupted::stop_reason: alloc::string::String
+pub nika_verb_infer::VerbInferError::BelowFloor
+pub nika_verb_infer::VerbInferError::BelowFloor::classified: alloc::boxed::Box<nika_verb_infer::Classified>
+pub nika_verb_infer::VerbInferError::BelowFloor::confidence: alloc::string::String
+pub nika_verb_infer::VerbInferError::BelowFloor::min_confidence: f64
+pub nika_verb_infer::VerbInferError::BelowFloor::model: alloc::string::String
+pub nika_verb_infer::VerbInferError::BelowFloor::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
+pub nika_verb_infer::VerbInferError::ClassifyRefused
+pub nika_verb_infer::VerbInferError::ClassifyRefused::detail: alloc::string::String
+pub nika_verb_infer::VerbInferError::ClassifyRefused::model: alloc::string::String
 pub nika_verb_infer::VerbInferError::EmptyAnswer
 pub nika_verb_infer::VerbInferError::EmptyAnswer::detail: alloc::string::String
 pub nika_verb_infer::VerbInferError::EmptyAnswer::model: alloc::string::String
@@ -78,6 +87,7 @@ pub nika_verb_infer::VerbInferError::UsageUnmetered
 pub nika_verb_infer::VerbInferError::UsageUnmetered::model: alloc::string::String
 pub nika_verb_infer::VerbInferError::UsageUnmetered::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
 impl nika_verb_infer::VerbInferError
+pub fn nika_verb_infer::VerbInferError::classified(&self) -> core::option::Option<&nika_verb_infer::Classified>
 pub fn nika_verb_infer::VerbInferError::details_of(err: &dyn nika_error::traits::NikaErrorCode) -> core::option::Option<serde_json::value::Value>
 pub fn nika_verb_infer::VerbInferError::spend(&self) -> core::option::Option<&nika_types::cost::SpendOnFailure>
 impl core::error::Error for nika_verb_infer::VerbInferError
@@ -161,7 +171,97 @@ impl<T> nika_error::traits::AsAny for nika_verb_infer::VisionPart where T: 'stat
 pub fn nika_verb_infer::VisionPart::as_any(&self) -> &(dyn core::any::Any + 'static)
 impl<T> typenum::type_operators::Same for nika_verb_infer::VisionPart
 pub type nika_verb_infer::VisionPart::Output = T
+#[non_exhaustive] pub struct nika_verb_infer::Classification
+pub nika_verb_infer::Classification::min_confidence: core::option::Option<f64>
+pub nika_verb_infer::Classification::none: bool
+pub nika_verb_infer::Classification::options: serde_json::value::Value
+impl nika_verb_infer::Classification
+pub fn nika_verb_infer::Classification::new(options: serde_json::value::Value) -> Self
+pub fn nika_verb_infer::Classification::with_min_confidence(self, floor: core::option::Option<f64>) -> Self
+pub fn nika_verb_infer::Classification::with_none(self, none: bool) -> Self
+impl core::clone::Clone for nika_verb_infer::Classification
+pub fn nika_verb_infer::Classification::clone(&self) -> nika_verb_infer::Classification
+impl core::cmp::PartialEq for nika_verb_infer::Classification
+pub fn nika_verb_infer::Classification::eq(&self, other: &nika_verb_infer::Classification) -> bool
+impl core::fmt::Debug for nika_verb_infer::Classification
+pub fn nika_verb_infer::Classification::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_verb_infer::Classification
+impl<D> owo_colors::OwoColorize for nika_verb_infer::Classification
+impl<T, U> core::convert::Into<U> for nika_verb_infer::Classification where U: core::convert::From<T>
+pub fn nika_verb_infer::Classification::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_verb_infer::Classification where U: core::convert::Into<T>
+pub type nika_verb_infer::Classification::Error = core::convert::Infallible
+pub fn nika_verb_infer::Classification::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_verb_infer::Classification where U: core::convert::TryFrom<T>
+pub type nika_verb_infer::Classification::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_verb_infer::Classification::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_verb_infer::Classification where T: core::clone::Clone
+pub type nika_verb_infer::Classification::Owned = T
+pub fn nika_verb_infer::Classification::clone_into(&self, target: &mut T)
+pub fn nika_verb_infer::Classification::to_owned(&self) -> T
+impl<T> core::any::Any for nika_verb_infer::Classification where T: 'static + ?core::marker::Sized
+pub fn nika_verb_infer::Classification::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_verb_infer::Classification where T: ?core::marker::Sized
+pub fn nika_verb_infer::Classification::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_verb_infer::Classification where T: ?core::marker::Sized
+pub fn nika_verb_infer::Classification::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_verb_infer::Classification where T: core::clone::Clone
+pub unsafe fn nika_verb_infer::Classification::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_verb_infer::Classification
+pub fn nika_verb_infer::Classification::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_verb_infer::Classification where T: 'static
+pub fn nika_verb_infer::Classification::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> typenum::type_operators::Same for nika_verb_infer::Classification
+pub type nika_verb_infer::Classification::Output = T
+#[non_exhaustive] pub struct nika_verb_infer::Classified
+pub nika_verb_infer::Classified::choice: alloc::string::String
+pub nika_verb_infer::Classified::confidence: core::option::Option<f64>
+pub nika_verb_infer::Classified::criteria_sha256: alloc::string::String
+pub nika_verb_infer::Classified::interface: &'static str
+pub nika_verb_infer::Classified::min_confidence: core::option::Option<f64>
+pub nika_verb_infer::Classified::model: alloc::string::String
+pub nika_verb_infer::Classified::offered: alloc::vec::Vec<alloc::string::String>
+pub nika_verb_infer::Classified::probabilities: core::option::Option<alloc::collections::btree::map::BTreeMap<alloc::string::String, f64>>
+impl nika_verb_infer::Classified
+pub fn nika_verb_infer::Classified::cleared(&self) -> core::option::Option<bool>
+pub fn nika_verb_infer::Classified::output(&self) -> serde_json::value::Value
+pub fn nika_verb_infer::Classified::record(&self) -> serde_json::value::Value
+impl core::clone::Clone for nika_verb_infer::Classified
+pub fn nika_verb_infer::Classified::clone(&self) -> nika_verb_infer::Classified
+impl core::cmp::PartialEq for nika_verb_infer::Classified
+pub fn nika_verb_infer::Classified::eq(&self, other: &nika_verb_infer::Classified) -> bool
+impl core::fmt::Debug for nika_verb_infer::Classified
+pub fn nika_verb_infer::Classified::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_verb_infer::Classified
+impl<D> owo_colors::OwoColorize for nika_verb_infer::Classified
+impl<T, U> core::convert::Into<U> for nika_verb_infer::Classified where U: core::convert::From<T>
+pub fn nika_verb_infer::Classified::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_verb_infer::Classified where U: core::convert::Into<T>
+pub type nika_verb_infer::Classified::Error = core::convert::Infallible
+pub fn nika_verb_infer::Classified::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_verb_infer::Classified where U: core::convert::TryFrom<T>
+pub type nika_verb_infer::Classified::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_verb_infer::Classified::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_verb_infer::Classified where T: core::clone::Clone
+pub type nika_verb_infer::Classified::Owned = T
+pub fn nika_verb_infer::Classified::clone_into(&self, target: &mut T)
+pub fn nika_verb_infer::Classified::to_owned(&self) -> T
+impl<T> core::any::Any for nika_verb_infer::Classified where T: 'static + ?core::marker::Sized
+pub fn nika_verb_infer::Classified::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_verb_infer::Classified where T: ?core::marker::Sized
+pub fn nika_verb_infer::Classified::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_verb_infer::Classified where T: ?core::marker::Sized
+pub fn nika_verb_infer::Classified::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_verb_infer::Classified where T: core::clone::Clone
+pub unsafe fn nika_verb_infer::Classified::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_verb_infer::Classified
+pub fn nika_verb_infer::Classified::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_verb_infer::Classified where T: 'static
+pub fn nika_verb_infer::Classified::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> typenum::type_operators::Same for nika_verb_infer::Classified
+pub type nika_verb_infer::Classified::Output = T
 #[non_exhaustive] pub struct nika_verb_infer::InferInput
+pub nika_verb_infer::InferInput::classify: core::option::Option<nika_verb_infer::Classification>
 pub nika_verb_infer::InferInput::max_tokens: core::option::Option<u32>
 pub nika_verb_infer::InferInput::model: core::option::Option<alloc::string::String>
 pub nika_verb_infer::InferInput::prompt: alloc::string::String
@@ -170,6 +270,7 @@ pub nika_verb_infer::InferInput::requirement: core::option::Option<nika_types::a
 pub nika_verb_infer::InferInput::schema: core::option::Option<serde_json::value::Value>
 pub nika_verb_infer::InferInput::system: core::option::Option<alloc::string::String>
 pub nika_verb_infer::InferInput::temperature: core::option::Option<f32>
+pub nika_verb_infer::InferInput::thinking: bool
 pub nika_verb_infer::InferInput::thinking_budget: core::option::Option<u32>
 pub nika_verb_infer::InferInput::timeout: core::option::Option<core::time::Duration>
 pub nika_verb_infer::InferInput::vision: alloc::vec::Vec<nika_verb_infer::VisionPart>
@@ -208,6 +309,7 @@ pub fn nika_verb_infer::InferInput::as_any(&self) -> &(dyn core::any::Any + 'sta
 impl<T> typenum::type_operators::Same for nika_verb_infer::InferInput
 pub type nika_verb_infer::InferInput::Output = T
 #[non_exhaustive] pub struct nika_verb_infer::InferOutput
+pub nika_verb_infer::InferOutput::classified: core::option::Option<nika_verb_infer::Classified>
 pub nika_verb_infer::InferOutput::model_resolved: alloc::string::String
 pub nika_verb_infer::InferOutput::output: nika_verb_infer::InferValue
 pub nika_verb_infer::InferOutput::response: nika_kernel_ai::provider::InferResponse

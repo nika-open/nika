@@ -407,7 +407,9 @@ pub(super) fn rider_refusal(
     direct_effort_refusal(plan, req, scope).or_else(|| catalog_refusal(plan, req, scope.0))
 }
 
-/// A direct CLI one-shot carries no effort: an `infer:` that asks one there refuses.
+/// What a direct CLI one-shot refuses of an `infer:` effort: every effort where its command
+/// carries no flag, and a level outside the closed list its CLI documents (#2372: the one-shots of
+/// codex, claude-code and copilot carry one).
 fn direct_effort_refusal(
     plan: &RoutePlan,
     req: &AccessRequirement,
@@ -419,14 +421,25 @@ fn direct_effort_refusal(
         return None;
     }
     let effort = req.effort.as_deref()?;
-    Some(format!(
-        "`{}: {effort}` cannot ride the direct `{seat}` one-shot an \
-         `infer:` task uses here (it carries no effort selection) — declare \
-         `{}: acp` and run the task as `agent:`, or drop the effort \
-         (nothing ran)",
-        req.effort_field(),
-        req.access_field("protocol")
-    ))
+    let flag = HarnessRuntime::lookup(seat).and_then(|row| row.one_shot_effort);
+    match flag {
+        None => Some(format!(
+            "`{}: {effort}` cannot ride the direct `{seat}` one-shot an `infer:` task uses here \
+             (its command carries no effort flag) — declare `{}: acp` and run the task as \
+             `agent:`, or drop the effort (nothing ran)",
+            req.effort_field(),
+            req.access_field("protocol")
+        )),
+        Some(flag) if !flag.takes(effort) => Some(format!(
+            "`{}: {effort}` is not a level the direct `{seat}` one-shot an `infer:` task uses \
+             here takes ({}, as {} documents it) — name one of them, or drop the effort (nothing \
+             ran)",
+            req.effort_field(),
+            flag.levels_line(),
+            flag.measured
+        )),
+        Some(_) => None,
+    }
 }
 
 /// The catalog's effort law over the provider lanes of the models `needs` reads.

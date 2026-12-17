@@ -1161,35 +1161,9 @@ where
         ctx: &DispatchCtx<'_>,
         contract: Option<&crate::contract::TaskContract<'_>>,
     ) -> Dispatched {
-        let prompt = match expr::render(&action.prompt.value, scope) {
-            Ok(p) => p,
-            Err(err) => return Dispatched::template_err("infer · ?", &RuntimeError::from(err)),
-        };
-        let mut input = InferInput::new(prompt);
-        // The task `timeout:` flows to the provider transport deadline —
-        // the outer attempt-loop select still enforces the total budget.
-        input.timeout = ctx.deadline;
-        input.system = match render_opt(action.system.as_ref(), scope) {
-            Ok(v) => v,
-            Err(err) => return Dispatched::template_err("infer · ?", &err),
-        };
-        // `model:` renders through the SAME `${{ }}` seam as
-        // prompt/system (#824 · check⇄run parity).
-        input.model = match render_opt(action.model.as_ref(), scope) {
-            Ok(v) => v,
-            Err(err) => return Dispatched::template_err("infer · ?", &err),
-        };
-        input.temperature = temp_f32(action.temperature.as_ref());
-        input.max_tokens = action.max_tokens.as_ref().map(|t| t.value);
-        input.schema = task_schema(action.schema.as_ref(), contract);
-        if action.thinking.as_ref().is_some_and(|t| t.value.enabled) {
-            input.thinking_budget = action.thinking.as_ref().and_then(|t| t.value.budget_tokens);
-        }
-        input.thinking = action.thinking.is_some();
-        // Spec 02 §Classification: the options render here; the verb judges them again.
-        input.classify = match classify::render(action.classify.as_ref(), scope) {
+        let mut input = match infer_input(action, scope, ctx, contract) {
             Ok(rendered) => rendered,
-            Err(err) => return Dispatched::template_err("infer · ?", &RuntimeError::from(err)),
+            Err(err) => return Dispatched::template_err("infer · ?", &err),
         };
         let vision = match vision::render(&action.vision, scope, "infer · ?") {
             Ok(rendered) => rendered,
@@ -1318,9 +1292,6 @@ where
             Ok(access) => access,
             Err(refused) => return *refused,
         };
-        if let Some(err) = classify::agent_refusal(&lane_model) {
-            return Dispatched::verb_err(format!("agent · {lane_model}"), &err);
-        }
         let refused = self.pre_send(&mut input, action, scope, &lane_model, ctx);
         if let Some(refused) = refused.await {
             return refused;
@@ -1484,6 +1455,34 @@ fn render_agent_fields(
         input.images = Some(request);
     }
     Ok(())
+}
+
+/// An `infer:` body rendered into the verb's input: every field but `vision:`, whose files are
+/// read once the lane runs the task.
+fn infer_input(
+    action: &nika_schema::raw::RawInferAction,
+    scope: &Scope<'_>,
+    ctx: &DispatchCtx<'_>,
+    contract: Option<&crate::contract::TaskContract<'_>>,
+) -> Result<InferInput, RuntimeError> {
+    let mut input = InferInput::new(expr::render(&action.prompt.value, scope)?);
+    // The task `timeout:` flows to the provider transport deadline —
+    // the outer attempt-loop select still enforces the total budget.
+    input.timeout = ctx.deadline;
+    input.system = render_opt(action.system.as_ref(), scope)?;
+    // `model:` renders through the SAME `${{ }}` seam as
+    // prompt/system (#824 · check⇄run parity).
+    input.model = render_opt(action.model.as_ref(), scope)?;
+    input.temperature = temp_f32(action.temperature.as_ref());
+    input.max_tokens = action.max_tokens.as_ref().map(|t| t.value);
+    input.schema = task_schema(action.schema.as_ref(), contract);
+    if action.thinking.as_ref().is_some_and(|t| t.value.enabled) {
+        input.thinking_budget = action.thinking.as_ref().and_then(|t| t.value.budget_tokens);
+    }
+    input.thinking = action.thinking.is_some();
+    // Spec 02 §Classification: the options render here; the verb judges them again.
+    input.classify = classify::render(action.classify.as_ref(), scope)?;
+    Ok(input)
 }
 
 /// Render an optional spanned string field.

@@ -12,7 +12,6 @@
 pub(crate) use nika_cli_host::models_rung::unresolvable_models;
 pub(crate) use nika_cli_host::models_rung::{
     access_decisions, boot_access_fields, capacity_findings, thinking_findings,
-    unresolvable_models_over,
 };
 pub(crate) use nika_display::check_render::VerdictLayers;
 #[cfg(test)]

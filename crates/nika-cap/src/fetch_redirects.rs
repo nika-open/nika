@@ -11,6 +11,10 @@ use serde_json::Value;
 /// The most redirects one fetch may follow, whatever its `redirects.max` says.
 pub const MAX_FETCH_REDIRECTS: u8 = 20;
 
+/// Every field a `nika:fetch redirects:` object takes: the shape is closed
+/// on this list, and the published argument contract is tested against it.
+pub const FETCH_REDIRECTS_FIELDS: &[&str] = &["follow", "max"];
+
 /// A resolved `nika:fetch` `redirects:` policy. It grants no network permission: every hop is
 /// judged by the same permits and SSRF floor as the first request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,7 +67,7 @@ fn policy(value: &Value, static_check: bool) -> Result<FetchRedirects, String> {
         .ok_or("`redirects:` must be an object: `{ follow?: bool, max?: 0..=20 }`")?;
     if let Some(unknown) = object
         .keys()
-        .find(|key| !matches!(key.as_str(), "follow" | "max"))
+        .find(|key| !FETCH_REDIRECTS_FIELDS.contains(&key.as_str()))
     {
         return Err(format!(
             "`redirects.{unknown}:` is not a redirects field — the shape is closed \

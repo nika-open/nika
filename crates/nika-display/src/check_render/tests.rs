@@ -2036,3 +2036,36 @@ tasks:
         assert!(state_row(&out).is_none(), "{out}");
     }
 }
+
+/// `check` says how long the graph is without being asked: the longest
+/// chain, what each link carries, and the link that carries nothing.
+#[test]
+fn the_longest_chain_is_printed_with_what_it_carries() {
+    use nika_schema::parser::{ParseMode, parse};
+    use nika_schema::source::FileId;
+    let rows = |tasks: &str| {
+        let wf = parse(
+            &format!("nika: chain\ntasks:\n{tasks}"),
+            FileId::new(0),
+            ParseMode::Strict,
+        )
+        .expect("fixture");
+        super::chain_rows(&nika_check::check(&wf), &wf)
+    };
+    let jq = "invoke: { tool: nika:jq, args: { input: 1, expression: . } }";
+    let head = format!(
+        "  a:\n    {jq}\n  b:\n    with: {{ x: \"${{{{ tasks.a.output }}}}\" }}\n    {jq}\n"
+    );
+    // Two waves: the plan above already says it.
+    assert!(rows(&head).is_empty());
+    assert_eq!(
+        rows(&format!(
+            "{head}  c:\n    after: {{ b: success }}\n    {jq}\n"
+        )),
+        [
+            "longest chain · 3 waves · a ─output→ b ─nothing→ c",
+            "nothing passes from `b` to `c` (`after: { b: success }`): drop the entry unless that \
+             order has a reason",
+        ]
+    );
+}

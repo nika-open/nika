@@ -999,6 +999,13 @@ pub fn audit_json(
     let strict_clean = verdict.strict_clean(report, lanes);
     obj.insert("clean".to_owned(), Value::Bool(strict_clean));
     obj.insert(
+        "longest_chain".to_owned(),
+        Value::Array(nika_check::analyzer::graph_advice::longest_chain(
+            wf,
+            &report.waves,
+        )),
+    );
+    obj.insert(
         "models_resolve".to_owned(),
         Value::Bool(verdict.models.findings.is_empty()),
     );

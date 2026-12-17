@@ -750,6 +750,9 @@ fn audit_with(yaml: &str, native_strict: bool, verbose: bool) -> Result<CleanAud
             "{verdict}\n{}",
             affirmative_contract(&audit.report, &audit.wf)
         );
+        for row in nika_cli_host::display::check_render::chain_rows(&audit.report, &audit.wf) {
+            let _ = write!(text, "\n  {row}");
+        }
         // W3-F2 · this oracle reads no files: a composed workflow's clean
         // answer SAYS its children went unjudged, on the prose lane too.
         if !audit.verdict.judged.composition && !audit.verdict.children.is_empty() {

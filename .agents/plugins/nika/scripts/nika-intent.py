@@ -334,9 +334,9 @@ def plain(reading, helper_path, compact=False):
         out.append("Verdict: needs %d answer(s) from the user: %s." % (len(keys), ", ".join(keys)))
         out.append("Next: ask the user, then run again with --answer KEY=VALUE for each answer.")
         if "model" in keys:
-            out.append("  `model` is a default, not a question: take the route the person or the project already named, "
-                       "else the first nika-pick-model.sh prints (a signed-in seat, a local model, a paid key under the ceiling), "
-                       "pass it with --answer model=..., and say which on the plan card.")
+            out.append("  `model` is a default, not a question: take the route nika-pick-model.sh prints "
+                       "(the file's own, a signed-in seat left out of the file, a local model, a key billed per call). "
+                       "Pass a model id with --answer model=..., name the route on the plan card, and ask only what an `ask` line states.")
     else:
         out.append("Verdict: the engine cannot read this sentence on its own. %s" % (reading["why_not_read"] or ""))
         if reading["pieces"]:

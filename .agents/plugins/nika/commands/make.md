@@ -46,14 +46,16 @@ was left out. This is the moment the user sees that nothing was dropped
 and no effect was added.
 
 **3 · Ask only what the engine asks (exit 2).** Put the required questions
-in ONE message (use the question tool when there is one). For `model`, run
-`"${CLAUDE_PLUGIN_ROOT}/scripts/nika-pick-model.sh"` and propose its
-answer: the model is a default, never a question. Take the route the person
-or the project already named (the file they gave, `nika.yaml`); else the
-first that works here, in this order: a signed-in seat, a local model that
-answers, a paid key whose cost stays under the ceiling. Put it in the file,
-say which it is on the plan card, and let the person change it by saying
-so. Add no question of your own. Leave the optional
+in ONE message (use the question tool when there is one). The model is a
+default, not a question: run
+`"${CLAUDE_PLUGIN_ROOT}/scripts/nika-pick-model.sh"` (with the file once it
+exists) and take the route it prints, the same rule as `/nika:run` and
+`/nika:capture`: the file's own route; else a signed-in seat on which the
+permits hold, left out of the file (the run takes `--access harness`); else
+a local model, then a key, each written as `model:`, a key said to be billed
+per call. Name the route on the plan card; the person changes it by saying
+so. Ask only what an `ask` line states, or when a key is the one left and
+nobody set a ceiling. Add no question of your own. Leave the optional
 schedule questions alone unless the user wants the schedule switched on.
 Never answer a question yourself: an address outside the machine (a
 recipient, a host, an account), a write outside the project folder, a paid

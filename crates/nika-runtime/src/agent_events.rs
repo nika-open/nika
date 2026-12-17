@@ -415,6 +415,15 @@ fn vision_sent(vision_image: &str) -> (EventKind, Vec<(&'static str, FieldValue)
     )
 }
 
+/// An `infer:` task's validated classification (spec 17 §Classification records): the record
+/// as the verb wrote it.
+fn infer_classified(classification: &str) -> (EventKind, Vec<(&'static str, FieldValue)>) {
+    (
+        EventKind::InferClassified,
+        vec![("classification", s(classification))],
+    )
+}
+
 /// Map ONE agent decision onto its canonical kind + specific fields
 /// (`None` for loop lifecycle — `RunStarted` · `TurnStarted` ·
 /// `Finished` are bracketed by the task frames; `#[non_exhaustive]`: a
@@ -430,6 +439,7 @@ fn fields_of(event: &AgentEvent) -> Option<(EventKind, Vec<(&'static str, FieldV
         | AgentEvent::HarnessSessionOpened { .. }
         | AgentEvent::HarnessImageRequestObserved { .. } => harness_fields(event),
         AgentEvent::VisionSent { vision_image } => Some(vision_sent(vision_image)),
+        AgentEvent::InferClassified { classification } => Some(infer_classified(classification)),
         AgentEvent::ToolsSelected {
             turn,
             offered,

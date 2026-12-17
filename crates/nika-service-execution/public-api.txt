@@ -1072,6 +1072,67 @@ pub fn nika_service_execution::run_cost::request_bound(wf: &nika_schema::raw::wo
 pub fn nika_service_execution::run_cost::run_time_models(wf: &nika_schema::raw::workflow::RawWorkflow, plan: &nika_providers::plan::ExecutionAccessPlan, config: &nika_providers::registry::ProvidersConfig, overrides: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::result::Result<bool, nika_service_execution::run_cost::RunTimeModelRefusal>
 pub fn nika_service_execution::run_cost::scheduled_program(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, config: &nika_providers::registry::ProvidersConfig, bindings: &[alloc::string::String], ceiling_usd: f64) -> nika_service_execution::run_cost::ScheduledProgram
 pub fn nika_service_execution::run_cost::unknown_routes(plan: &nika_providers::plan::ExecutionAccessPlan, config: &nika_providers::registry::ProvidersConfig) -> core::result::Result<alloc::vec::Vec<(alloc::string::String, nika_providers::admission::review::CostRoute)>, alloc::string::String>
+#[non_exhaustive] pub enum nika_service_execution::ChildReach
+pub nika_service_execution::ChildReach::Always
+pub nika_service_execution::ChildReach::Conditional
+pub nika_service_execution::ChildReach::OnFailure
+impl core::clone::Clone for nika_service_execution::ChildReach
+pub fn nika_service_execution::ChildReach::clone(&self) -> nika_service_execution::ChildReach
+impl core::cmp::Eq for nika_service_execution::ChildReach
+impl core::cmp::Ord for nika_service_execution::ChildReach
+pub fn nika_service_execution::ChildReach::cmp(&self, other: &nika_service_execution::ChildReach) -> core::cmp::Ordering
+impl core::cmp::PartialEq for nika_service_execution::ChildReach
+pub fn nika_service_execution::ChildReach::eq(&self, other: &nika_service_execution::ChildReach) -> bool
+impl core::cmp::PartialOrd for nika_service_execution::ChildReach
+pub fn nika_service_execution::ChildReach::partial_cmp(&self, other: &nika_service_execution::ChildReach) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for nika_service_execution::ChildReach
+pub fn nika_service_execution::ChildReach::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for nika_service_execution::ChildReach
+pub fn nika_service_execution::ChildReach::hash<__H: core::hash::Hasher>(&self, state: &mut __H)
+impl core::marker::Copy for nika_service_execution::ChildReach
+impl core::marker::StructuralPartialEq for nika_service_execution::ChildReach
+impl<D> owo_colors::OwoColorize for nika_service_execution::ChildReach
+impl<Q, K> equivalent::Comparable<K> for nika_service_execution::ChildReach where Q: core::cmp::Ord + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_service_execution::ChildReach::compare(&self, key: &K) -> core::cmp::Ordering
+impl<Q, K> equivalent::Equivalent<K> for nika_service_execution::ChildReach where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_service_execution::ChildReach::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_service_execution::ChildReach where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_service_execution::ChildReach::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_service_execution::ChildReach where U: core::convert::From<T>
+pub fn nika_service_execution::ChildReach::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_service_execution::ChildReach where U: core::convert::Into<T>
+pub type nika_service_execution::ChildReach::Error = core::convert::Infallible
+pub fn nika_service_execution::ChildReach::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_service_execution::ChildReach where U: core::convert::TryFrom<T>
+pub type nika_service_execution::ChildReach::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_service_execution::ChildReach::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_service_execution::ChildReach where T: core::clone::Clone
+pub type nika_service_execution::ChildReach::Owned = T
+pub fn nika_service_execution::ChildReach::clone_into(&self, target: &mut T)
+pub fn nika_service_execution::ChildReach::to_owned(&self) -> T
+impl<T> core::any::Any for nika_service_execution::ChildReach where T: 'static + ?core::marker::Sized
+pub fn nika_service_execution::ChildReach::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_service_execution::ChildReach where T: ?core::marker::Sized
+pub fn nika_service_execution::ChildReach::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_service_execution::ChildReach where T: ?core::marker::Sized
+pub fn nika_service_execution::ChildReach::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_service_execution::ChildReach where T: core::clone::Clone
+pub unsafe fn nika_service_execution::ChildReach::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_service_execution::ChildReach
+pub fn nika_service_execution::ChildReach::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_service_execution::ChildReach where T: core::clone::Clone
+pub fn nika_service_execution::ChildReach::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_service_execution::ChildReach where T: 'static
+pub fn nika_service_execution::ChildReach::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> outref::AsOut<T> for nika_service_execution::ChildReach where T: core::marker::Copy
+pub fn nika_service_execution::ChildReach::as_out(&mut self) -> outref::Out<'_, T>
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_service_execution::ChildReach where T: ?core::marker::Sized
+pub fn nika_service_execution::ChildReach::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_service_execution::ChildReach::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_service_execution::ChildReach
+impl<T> tracing::instrument::WithSubscriber for nika_service_execution::ChildReach
+impl<T> typenum::type_operators::Same for nika_service_execution::ChildReach
+pub type nika_service_execution::ChildReach::Output = T
 #[non_exhaustive] pub enum nika_service_execution::RehearsalPlanRefusal
 pub nika_service_execution::RehearsalPlanRefusal::ModelLane
 pub nika_service_execution::RehearsalPlanRefusal::ModelVerb
@@ -1514,6 +1575,49 @@ impl<T> tracing::instrument::Instrument for nika_service_execution::JqHelper
 impl<T> tracing::instrument::WithSubscriber for nika_service_execution::JqHelper
 impl<T> typenum::type_operators::Same for nika_service_execution::JqHelper
 pub type nika_service_execution::JqHelper::Output = T
+#[non_exhaustive] pub struct nika_service_execution::ReachedChild
+pub nika_service_execution::ReachedChild::path: alloc::string::String
+pub nika_service_execution::ReachedChild::reach: nika_service_execution::ChildReach
+pub nika_service_execution::ReachedChild::route: alloc::string::String
+pub nika_service_execution::ReachedChild::workflow: nika_schema::raw::workflow::RawWorkflow
+impl core::clone::Clone for nika_service_execution::ReachedChild
+pub fn nika_service_execution::ReachedChild::clone(&self) -> nika_service_execution::ReachedChild
+impl core::fmt::Debug for nika_service_execution::ReachedChild
+pub fn nika_service_execution::ReachedChild::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_service_execution::ReachedChild
+impl<T, U> core::convert::Into<U> for nika_service_execution::ReachedChild where U: core::convert::From<T>
+pub fn nika_service_execution::ReachedChild::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_service_execution::ReachedChild where U: core::convert::Into<T>
+pub type nika_service_execution::ReachedChild::Error = core::convert::Infallible
+pub fn nika_service_execution::ReachedChild::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_service_execution::ReachedChild where U: core::convert::TryFrom<T>
+pub type nika_service_execution::ReachedChild::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_service_execution::ReachedChild::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_service_execution::ReachedChild where T: core::clone::Clone
+pub type nika_service_execution::ReachedChild::Owned = T
+pub fn nika_service_execution::ReachedChild::clone_into(&self, target: &mut T)
+pub fn nika_service_execution::ReachedChild::to_owned(&self) -> T
+impl<T> core::any::Any for nika_service_execution::ReachedChild where T: 'static + ?core::marker::Sized
+pub fn nika_service_execution::ReachedChild::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_service_execution::ReachedChild where T: ?core::marker::Sized
+pub fn nika_service_execution::ReachedChild::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_service_execution::ReachedChild where T: ?core::marker::Sized
+pub fn nika_service_execution::ReachedChild::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_service_execution::ReachedChild where T: core::clone::Clone
+pub unsafe fn nika_service_execution::ReachedChild::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_service_execution::ReachedChild
+pub fn nika_service_execution::ReachedChild::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_service_execution::ReachedChild where T: core::clone::Clone
+pub fn nika_service_execution::ReachedChild::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_service_execution::ReachedChild where T: 'static
+pub fn nika_service_execution::ReachedChild::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_service_execution::ReachedChild where T: ?core::marker::Sized
+pub fn nika_service_execution::ReachedChild::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_service_execution::ReachedChild::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_service_execution::ReachedChild
+impl<T> tracing::instrument::WithSubscriber for nika_service_execution::ReachedChild
+impl<T> typenum::type_operators::Same for nika_service_execution::ReachedChild
+pub type nika_service_execution::ReachedChild::Output = T
 #[non_exhaustive] pub struct nika_service_execution::ServiceEvent
 impl nika_service_execution::ServiceEvent
 pub const fn nika_service_execution::ServiceEvent::correlation(&self) -> core::option::Option<nika_types::id::CorrelationId>
@@ -1571,8 +1675,7 @@ impl<T> typenum::type_operators::Same for nika_service_execution::ServiceEvent
 pub type nika_service_execution::ServiceEvent::Output = T
 #[non_exhaustive] pub struct nika_service_execution::ServiceExecutionDriver
 impl nika_service_execution::ServiceExecutionDriver
-pub fn nika_service_execution::ServiceExecutionDriver::caller_origins(&self, inputs: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>, origin: nika_types::origins::InputOrigin) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_types::origins::InputOrigin>
-impl nika_service_execution::ServiceExecutionDriver
+pub fn nika_service_execution::ServiceExecutionDriver::access_probes(&self) -> &[nika_providers_access::probe::ProviderProbe]
 pub fn nika_service_execution::ServiceExecutionDriver::compose(&self, default_model: &str) -> core::result::Result<nika_service_execution::AuthorizedRuntime, nika_runtime_laws::sandbox_select::ComposeError>
 pub fn nika_service_execution::ServiceExecutionDriver::compose_with_config(&self, default_model: &str, config: nika_runtime::config::RuntimeConfig) -> core::result::Result<nika_service_execution::AuthorizedRuntime, nika_runtime_laws::sandbox_select::ComposeError>
 pub async fn nika_service_execution::ServiceExecutionDriver::execute(&self, options: nika_service_execution::ServiceExecutionOptions) -> core::result::Result<nika_service_execution::ServiceExecutionResult, nika_runtime_laws::sandbox_select::ComposeError>
@@ -1580,6 +1683,7 @@ pub const fn nika_service_execution::ServiceExecutionDriver::execution_id(&self)
 pub fn nika_service_execution::ServiceExecutionDriver::for_local_interface(context: nika_execution::service::ExecutionContext<'_>, display_root: impl core::convert::Into<std::path::PathBuf>) -> core::option::Option<Self>
 pub const fn nika_service_execution::ServiceExecutionDriver::guard_home(&self) -> core::option::Option<&nika_runtime_guard::guard_ledger::GuardHome>
 pub fn nika_service_execution::ServiceExecutionDriver::new(context: nika_execution::service::ExecutionContext<'_>, display_root: impl core::convert::Into<std::path::PathBuf>) -> core::option::Option<Self>
+pub fn nika_service_execution::ServiceExecutionDriver::reached_children(&self) -> alloc::vec::Vec<nika_service_execution::ReachedChild>
 pub const fn nika_service_execution::ServiceExecutionDriver::report(&self) -> &nika_check::CheckReport
 pub fn nika_service_execution::ServiceExecutionDriver::resolve_access_plan(&self, model_override: core::option::Option<&str>, pin: core::option::Option<&str>) -> nika_providers::plan::ExecutionAccessPlan
 pub fn nika_service_execution::ServiceExecutionDriver::resolve_access_plan_over(&self, model_override: core::option::Option<&str>, pin: core::option::Option<&str>, probes: &[nika_providers_access::probe::ProviderProbe]) -> nika_providers::plan::ExecutionAccessPlan
@@ -1592,6 +1696,8 @@ pub fn nika_service_execution::ServiceExecutionDriver::with_task_scope(self, tar
 pub fn nika_service_execution::ServiceExecutionDriver::withheld(&self) -> &nika_runtime_guard::connections::WithheldStores
 pub fn nika_service_execution::ServiceExecutionDriver::withholding_around(self, roots: &[&std::path::Path]) -> Self
 pub const fn nika_service_execution::ServiceExecutionDriver::workflow(&self) -> &nika_schema::raw::workflow::RawWorkflow
+impl nika_service_execution::ServiceExecutionDriver
+pub fn nika_service_execution::ServiceExecutionDriver::caller_origins(&self, inputs: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>, origin: nika_types::origins::InputOrigin) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_types::origins::InputOrigin>
 impl nika_service_execution::ServiceExecutionDriver
 pub fn nika_service_execution::ServiceExecutionDriver::rehearsal_plan(&self, pin: core::option::Option<&str>) -> core::result::Result<nika_providers::plan::ExecutionAccessPlan, nika_service_execution::RehearsalPlanRefusal>
 pub fn nika_service_execution::ServiceExecutionDriver::replay_plan(&self, pin: core::option::Option<&str>) -> core::result::Result<nika_providers::plan::ExecutionAccessPlan, nika_service_execution::RehearsalPlanRefusal>
@@ -1738,4 +1844,5 @@ pub fn nika_service_execution::ChildTrace::metadata(&self) -> nika_service_execu
 pub fn nika_service_execution::ChildTrace::sink(&mut self) -> &mut dyn nika_event::stamp::EventSink
 pub trait nika_service_execution::ChildTraceFactory: core::marker::Send + core::marker::Sync
 pub fn nika_service_execution::ChildTraceFactory::create(&self) -> alloc::boxed::Box<dyn nika_service_execution::ChildTrace>
+pub fn nika_service_execution::reached_children(wf: &nika_schema::raw::workflow::RawWorkflow, root: &str, read: &mut dyn core::ops::function::FnMut(&str) -> core::result::Result<alloc::string::String, alloc::string::String>) -> alloc::vec::Vec<nika_service_execution::ReachedChild>
 pub type nika_service_execution::MirrorFactory = alloc::sync::Arc<(dyn core::ops::function::Fn() -> alloc::boxed::Box<(dyn nika_event::stamp::EventSink + core::marker::Send)> + core::marker::Send + core::marker::Sync)>

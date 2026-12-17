@@ -55,6 +55,7 @@
 
 #[cfg(feature = "access-harness")]
 mod acp;
+mod classify;
 mod coerce;
 mod errors;
 mod selection;
@@ -71,6 +72,7 @@ use nika_kernel::ai::provider::{
 use nika_kernel::http::HttpPostDyn;
 use nika_providers::{ProviderRegistry, TransportReport};
 
+pub use classify::{Classification, Classified};
 pub use errors::VerbInferError;
 /// The explicit reasoning effort an input may ask (R4 B16), at the path its callers read.
 pub use nika_kernel::ai::provider::ReasoningEffort;
@@ -99,6 +101,14 @@ pub struct InferInput {
     pub schema: Option<serde_json::Value>,
     /// Extended-thinking token budget (spec `thinking.budget_tokens`).
     pub thinking_budget: Option<u32>,
+    /// Whether the task declares `thinking:` at all, enabled or not: a decision model refuses
+    /// it whatever it says (spec 02 §Decision models).
+    pub thinking: bool,
+    /// `classify:` — a bounded classification, its options rendered (spec 02 §Classification).
+    pub classify: Option<Classification>,
+    /// Whether the reply is judged as the model wrote it, with no rescue pass: set by the
+    /// classification lane alone, whose `choice` is never coerced.
+    pub(crate) exact: bool,
     /// An explicit reasoning effort (R4 B16): sent only on a route whose catalog qualifies the
     /// level, refused before any request elsewhere; `None` keeps the route's own default.
     pub reasoning_effort: Option<ReasoningEffort>,
@@ -131,6 +141,9 @@ impl InferInput {
             max_tokens: None,
             schema: None,
             thinking_budget: None,
+            thinking: false,
+            classify: None,
+            exact: false,
             reasoning_effort: None,
             timeout: None,
             vision: Vec::new(),
@@ -185,6 +198,9 @@ pub struct InferOutput {
     /// How the authored selection travelled (`access_selection`) — set
     /// only when the input carried a requirement.
     pub selection: Option<nika_types::access::SelectionEvidence>,
+    /// The validated classification of a `classify:` task, for the trace's `infer_classified`
+    /// record (spec 17 §Classification records); `None` for any other task.
+    pub classified: Option<Classified>,
 }
 
 /// A subscription-seat result. It deliberately has no usage, price, or
@@ -206,6 +222,8 @@ pub struct HarnessInferOutput {
     /// The adapter the seat's session ran on, as it named itself on `initialize`; `None` when
     /// no answer to it was read.
     pub adapter: Option<nika_types::access::AdapterIdentity>,
+    /// The validated classification of a `classify:` task (spec 17 §Classification records).
+    pub classified: Option<Classified>,
 }
 
 #[cfg(feature = "access-harness")]
@@ -219,6 +237,7 @@ impl HarnessInferOutput {
             observed_model: None,
             selection: None,
             adapter: None,
+            classified: None,
         }
     }
 
@@ -265,6 +284,7 @@ impl InferOutput {
             response,
             transport: TransportReport::new(),
             selection: None,
+            classified: None,
         }
     }
 
@@ -359,6 +379,50 @@ impl<H> InferVerb<H> {
         seat_id: &str,
         input: InferInput,
     ) -> Result<HarnessInferOutput, VerbInferError> {
+        let model = input
+            .model
+            .clone()
+            .unwrap_or_else(|| self.default_model.clone());
+        // Spec 02 §Classification: a seat answers with text, so a classification on it is the
+        // generative lane; a decision model is asked through its provider, never a seat.
+        let asked = match classify::lane(&input, &model)? {
+            classify::Lane::Plain => None,
+            classify::Lane::Generative(asked) => Some(asked),
+            classify::Lane::Decision(_) => {
+                return Err(VerbInferError::ClassifyRefused {
+                    model,
+                    detail: format!(
+                        "a decision model answers through its own provider, never the seat \
+                         `{seat_id}` — drop the seat for this model"
+                    ),
+                });
+            }
+        };
+        let input = match &asked {
+            Some(asked) => classify::as_schema_input(input, asked),
+            None => input,
+        };
+        let out = self.run_seat(seat_id, input).await?;
+        let Some(asked) = asked else {
+            return Ok(out);
+        };
+        let classified = classify::from_generative(&out.output, &asked, &model);
+        if classified.cleared() == Some(false) {
+            return Err(classify::below_floor(classified, Box::default()));
+        }
+        let mut out = out;
+        out.output = classified.output();
+        out.classified = Some(classified);
+        Ok(out)
+    }
+
+    /// One `infer:` through a proved subscription seat: the text or `schema:` lane.
+    #[cfg(feature = "access-harness")]
+    async fn run_seat(
+        &self,
+        seat_id: &str,
+        input: InferInput,
+    ) -> Result<HarnessInferOutput, VerbInferError> {
         validate_params(&input)?;
         // A declared `acp` is the protocol, not the program: the route's
         // ACP one-shot, never the direct one below.
@@ -406,7 +470,7 @@ impl<H> InferVerb<H> {
             .map(|_| selection::direct_evidence(&requested_model, effort.as_deref(), &outcome));
         let output = match (input.schema.as_ref(), validator.as_ref()) {
             (Some(schema), Some(validator)) => {
-                match structured::extract_and_validate(&outcome.output, validator, schema) {
+                match structured::judge_reply(&outcome.output, validator, schema, input.exact) {
                     structured::Validation::Valid(value) => value,
                     structured::Validation::Invalid(errors) => {
                         return Err(VerbInferError::SchemaValidation {
@@ -475,6 +539,32 @@ where
     }
 
     async fn run_resolved(&self, input: InferInput) -> Result<InferOutput, VerbInferError> {
+        let model = input
+            .model
+            .clone()
+            .unwrap_or_else(|| self.default_model.clone());
+        // Spec 02 §Classification: the model's interface picks the lane, before any call.
+        match classify::lane(&input, &model)? {
+            classify::Lane::Plain => self.run_plain(input).await,
+            classify::Lane::Generative(asked) => {
+                let out = self
+                    .run_plain(classify::as_schema_input(input, &asked))
+                    .await?;
+                let InferValue::Structured(value) = &out.output else {
+                    return Err(VerbInferError::InvalidParam {
+                        param: "classify",
+                        detail: "internal: the closed schema answered no object".to_owned(),
+                    });
+                };
+                let classified = classify::from_generative(value, &asked, &model);
+                classify::settle(classified, out)
+            }
+            classify::Lane::Decision(asked) => self.run_decision(input, &asked, &model).await,
+        }
+    }
+
+    /// The text or `schema:` lane: one model asked, its answer validated.
+    async fn run_plain(&self, input: InferInput) -> Result<InferOutput, VerbInferError> {
         validate_params(&input)?;
         let validator = compiled_schema(&input)?;
         let model = input.model.as_deref().unwrap_or(&self.default_model);
@@ -544,7 +634,7 @@ where
                 return finish_text_lane(text, model, response, usage_total, transport_total);
             };
 
-            match structured::extract_and_validate(&text, validator, schema) {
+            match structured::judge_reply(&text, validator, schema, input.exact) {
                 structured::Validation::Valid(value) => {
                     return Ok(InferOutput::new(
                         InferValue::Structured(value),

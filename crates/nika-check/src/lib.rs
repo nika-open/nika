@@ -226,8 +226,8 @@ pub use tools::{MissingArg, UnknownArg, UnknownTool};
 // re-exported pre-split (substrate descent 2026-08-25 · ADR-115's direction).
 pub use analyzer::{AnalyzedWorkflow, analyze, lowered_returns, returns_type, static_literal_of};
 pub use analyzer::{
-    CapacityFinding, MIN_REASONING_MAX_TOKENS, REASONING_COMFORT_MAX_TOKENS, ThinkingFinding,
-    capacity_findings, catalog_knows, reasoning_cap_hints, thinking_findings,
+    CapacityFinding, ClassifyFinding, MIN_REASONING_MAX_TOKENS, REASONING_COMFORT_MAX_TOKENS,
+    ThinkingFinding, capacity_findings, catalog_knows, reasoning_cap_hints, thinking_findings,
 };
 
 /// The JSON contract version of [`CheckReport`] — bumped on any
@@ -489,6 +489,11 @@ pub struct CheckReport {
     /// entropy source is used (a `retry:` jitter · the non-hermetic
     /// `nika:uuid` builtin). Additive: `report_version` stays 1.
     pub run_decl_findings: Vec<RunDeclFinding>,
+    /// Every classification refusal (spec 02 §Classification · `NIKA-INFER-008` ·
+    /// `NIKA-TYPE-003` beside `returns:`). Additive: `report_version` stays 1, and an empty list
+    /// is left out of the JSON so every report without a classification keeps its bytes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub classify_findings: Vec<ClassifyFinding>,
     /// Every effect-safe-retry refusal (#1371 · `NIKA-SEC-016`): a
     /// declared `retry:` on a `nika:fetch` whose method replays side
     /// effects (POST · PUT · DELETE · PATCH) with no `idempotency-key`
@@ -635,6 +640,7 @@ impl CheckReport {
             && self.slot_findings.is_empty()
             && self.gate_findings.is_empty()
             && self.run_decl_findings.is_empty()
+            && self.classify_findings.is_empty()
             && self.retry_safety_findings.is_empty()
             && self.write_conflicts.is_empty()
             && self.composition.is_empty()
@@ -881,6 +887,7 @@ fn judge(
         // F-P3 · the run: declaration's body-level law (entropy: none ×
         // a structural entropy source used)
         run_decl_findings: run_decl::scan(wf),
+        classify_findings: analyzer::classify_findings(wf),
         // #1371 · the effect-safe retry law (NIKA-SEC-016 · one predicate ≡ run)
         retry_safety_findings: retry_safety::scan(wf),
         // F-P15 · the write-write law (NEP-0014 law 1 · NIKA-SEC-012):
@@ -915,6 +922,8 @@ fn with_findings(wf: &RawWorkflow, mut report: CheckReport) -> CheckReport {
 fn initial_hints(wf: &RawWorkflow, stated_miss: Option<String>) -> Vec<Hint> {
     let mut hints = hints::scan_hints(wf);
     hints.extend(native_first::scan(wf));
+    let floors = analyzer::floor_hints(wf).into_iter();
+    hints.extend(floors.map(|(task, advice)| hints::hint("classify-floor", &task, advice)));
     // H6 · the width-capped DAG read STATES its miss (the
     // verdict-coverage law: a law that did not judge says so, in the
     // report's own surface — the JSON `hints[]` and the console HINTS

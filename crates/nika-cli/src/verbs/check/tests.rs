@@ -434,6 +434,54 @@ fn idle_door_renders_its_row_in_the_human_lane_and_a_doorless_file_has_no_row() 
     );
 }
 
+/// The classification law (spec 02 §Classification) refused in the wire and said nothing in the
+/// human lane: a decision model on a free-text `infer:`, or `returns:` beside `classify:`, left
+/// every row green over `✖ findings above`. The CLASSIFY row carries each code, its task and its
+/// repair; it is green for a classification the check can clear, and a file with none has no row.
+#[test]
+fn classification_refusals_render_their_row_in_the_human_lane() {
+    const CLASSIFY: &str = "      classify:\n        options:\n          invoice: \"asks for payment\"\n          receipt: \"confirms a payment\"\n";
+    let decision = "nika: decision-free-text\ntasks:\n  kind:\n    infer:\n      model: mock/decision\n      prompt: \"Summarize the document.\"\n      max_tokens: 64\n";
+    let returns = format!(
+        "nika: classify-returns\nmodel: mock/echo\ntasks:\n  kind:\n    infer:\n      prompt: \"Which kind?\"\n      max_tokens: 64\n{CLASSIFY}    returns: {{ object: {{ choice: string }} }}\n"
+    );
+    let _cwd = crate::cwd::hold();
+    let row_of = |text: &str| {
+        text.lines()
+            .find(|l| l.contains("CLASSIFY"))
+            .unwrap_or("<CLASSIFY row absent from the report>")
+            .to_owned()
+    };
+    for (name, yaml, code) in [
+        ("classify-decision.nika", decision, "[NIKA-INFER-008]"),
+        ("classify-returns.nika", returns.as_str(), "[NIKA-TYPE-003]"),
+    ] {
+        let text = assert_every_wire_code_renders(name, yaml);
+        let row = row_of(&text);
+        assert!(
+            row.contains(code) && row.contains("`kind`") && row.contains("fix:"),
+            "{name}: the row names the code, the task and the repair: `{row}` in: {text}"
+        );
+        assert!(!row.contains("✔"), "{name}: never a green row: {row}");
+    }
+
+    let cleared = format!(
+        "nika: classify-clean\nmodel: mock/decision\ntasks:\n  kind:\n    infer:\n      prompt: \"Which kind?\"\n{CLASSIFY}"
+    );
+    let text = checked_text("classify-clean.nika", &cleared, true);
+    let row = row_of(&text);
+    assert!(
+        row.contains("each classification can be asked as written"),
+        "a declared classification reads its green row: `{row}` in: {text}"
+    );
+    let plain = "nika: plain\nmodel: mock/echo\ntasks:\n  say:\n    infer: { prompt: \"hello\", max_tokens: 64 }\n";
+    let text = checked_text("classify-none.nika", plain, true);
+    assert!(
+        !text.contains("CLASSIFY"),
+        "a file with no classification renders no row: {text}"
+    );
+}
+
 /// Same fixture plumbing, full `VerbOutput` (exit-code assertions) —
 /// the `--native-strict` posture tests read `.code`.
 pub(crate) fn checked_output(name: &str, yaml: &str, native_strict: bool) -> VerbOutput {

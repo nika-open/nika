@@ -392,8 +392,10 @@ async fn a_granted_file_is_renamed_into_place_once_then_kept() -> FixtureResult 
             format!("echo three > out/t && {rename}"),
             "rename: Operation not permitted",
         ),
+        // By its path: a wrapper of `rm` first on the caller's PATH (a coding
+        // agent's shell adds one) is what the jail would refuse to start instead.
         (
-            "rm out/x.png".to_owned(),
+            "/bin/rm out/x.png".to_owned(),
             "out/x.png: Operation not permitted",
         ),
     ] {

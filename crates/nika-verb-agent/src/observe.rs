@@ -108,6 +108,14 @@ pub enum NudgeReason {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum AgentEvent {
+    /// An `infer:` task's validated classification (spec 17 §Classification records): the
+    /// `nika/infer-classification@1` record, compact JSON. It rides the task's per-attempt
+    /// buffer like an agent decision, so its `infer_classified` frame carries the attempt and,
+    /// under `for_each`, the item; an answer refused before or after the call writes none.
+    InferClassified {
+        /// The record, compact JSON.
+        classification: String,
+    },
     /// One `vision:` image a seat's session was sent with its first prompt (spec 02
     /// §Reference images), published once the seat advertised image prompts and before any
     /// beat of the turn: the `vision_image` record, never the bytes.

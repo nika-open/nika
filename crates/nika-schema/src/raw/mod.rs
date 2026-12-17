@@ -12,9 +12,9 @@ pub mod task;
 pub mod workflow;
 
 pub use action::{
-    DRAW_MAX_IMAGES, ProjectFileRef, RawAction, RawAgentAction, RawAgentDraw, RawAgentImages,
-    RawCommand, RawExecAction, RawInferAction, RawInvokeAction, RawInvokeTarget, Thinking,
-    VisionInput,
+    Classify, ClassifyOptions, DRAW_MAX_IMAGES, ProjectFileRef, RawAction, RawAgentAction,
+    RawAgentDraw, RawAgentImages, RawCommand, RawExecAction, RawInferAction, RawInvokeAction,
+    RawInvokeTarget, Thinking, VisionInput,
 };
 pub use task::{ForEachValue, LiftEntry, LiftLaw, RawTask};
 pub use workflow::RawWorkflow;

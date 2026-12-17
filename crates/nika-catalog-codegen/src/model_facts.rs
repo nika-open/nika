@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
-//! Sourced model facts (`nika/llm-providers@1.2`): where a model row's
+//! Sourced model facts (`nika/llm-providers@1.2` and later): where a model row's
 //! token limits were read, and the retirement floor its provider publishes.
 //!
 //! The facts ride on the `[[providers.models]]` rows that carry them and

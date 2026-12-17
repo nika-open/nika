@@ -30,6 +30,7 @@ use crate::Runtime;
 use crate::errors::RuntimeError;
 
 mod agent_vision;
+mod classify;
 pub(crate) mod commit;
 mod exec_io;
 mod masked;
@@ -777,7 +778,10 @@ where
                 self.dispatch_shell(inner, scope, taint, &ctx, contract)
                     .await
             }
-            RawAction::Infer(inner) => self.dispatch_infer(inner, scope, &ctx, contract).await,
+            RawAction::Infer(inner) => {
+                self.dispatch_infer(inner, scope, agent_buffer, &ctx, contract)
+                    .await
+            }
             RawAction::Agent(inner) => {
                 self.dispatch_agent(inner, scope, agent_buffer, &ctx, contract)
                     .await
@@ -1147,33 +1151,14 @@ where
         &self,
         action: &nika_schema::raw::RawInferAction,
         scope: &Scope<'_>,
+        agent_buffer: &crate::agent_events::BufferingObserver,
         ctx: &DispatchCtx<'_>,
         contract: Option<&crate::contract::TaskContract<'_>>,
     ) -> Dispatched {
-        let prompt = match expr::render(&action.prompt.value, scope) {
-            Ok(p) => p,
-            Err(err) => return Dispatched::template_err("infer · ?", &RuntimeError::from(err)),
-        };
-        let mut input = InferInput::new(prompt);
-        // The task `timeout:` flows to the provider transport deadline —
-        // the outer attempt-loop select still enforces the total budget.
-        input.timeout = ctx.deadline;
-        input.system = match render_opt(action.system.as_ref(), scope) {
-            Ok(v) => v,
+        let mut input = match infer_input(action, scope, ctx, contract) {
+            Ok(rendered) => rendered,
             Err(err) => return Dispatched::template_err("infer · ?", &err),
         };
-        // `model:` renders through the SAME `${{ }}` seam as
-        // prompt/system (#824 · check⇄run parity).
-        input.model = match render_opt(action.model.as_ref(), scope) {
-            Ok(v) => v,
-            Err(err) => return Dispatched::template_err("infer · ?", &err),
-        };
-        input.temperature = temp_f32(action.temperature.as_ref());
-        input.max_tokens = action.max_tokens.as_ref().map(|t| t.value);
-        input.schema = task_schema(action.schema.as_ref(), contract);
-        if action.thinking.as_ref().is_some_and(|t| t.value.enabled) {
-            input.thinking_budget = action.thinking.as_ref().and_then(|t| t.value.budget_tokens);
-        }
         let vision = match vision::render(&action.vision, scope, "infer · ?") {
             Ok(rendered) => rendered,
             Err(refused) => return *refused,
@@ -1209,7 +1194,13 @@ where
             if let Some(refused) = state_folder_seat_refusal(ctx, seat_id, &note) {
                 return refused;
             }
-            return match self.infer.run_on_harness(seat_id, input).await {
+            let answered = self.infer.run_on_harness(seat_id, input).await;
+            let classified = match &answered {
+                Ok(out) => out.classified.as_ref(),
+                Err(err) => err.classified(),
+            };
+            classify::record(agent_buffer, classified);
+            return match answered {
                 Ok(out) => {
                     self.model_answered(verb_outcome::harness_infer_success(seat_id, out, access))
                 }
@@ -1229,7 +1220,13 @@ where
                 }
             };
         }
-        match self.infer.run(input).await {
+        let answered = self.infer.run(input).await;
+        let classified = match &answered {
+            Ok(out) => out.classified.as_ref(),
+            Err(err) => err.classified(),
+        };
+        classify::record(agent_buffer, classified);
+        match answered {
             Ok(out) => self.model_answered(verb_outcome::infer_success(out, access)),
             Err(err) => {
                 let split = failed_usage_split(err.spend());
@@ -1449,6 +1446,34 @@ fn render_agent_fields(
         input.images = Some(request);
     }
     Ok(())
+}
+
+/// An `infer:` body rendered into the verb's input: every field but `vision:`, whose files are
+/// read once the lane runs the task.
+fn infer_input(
+    action: &nika_schema::raw::RawInferAction,
+    scope: &Scope<'_>,
+    ctx: &DispatchCtx<'_>,
+    contract: Option<&crate::contract::TaskContract<'_>>,
+) -> Result<InferInput, RuntimeError> {
+    let mut input = InferInput::new(expr::render(&action.prompt.value, scope)?);
+    // The task `timeout:` flows to the provider transport deadline —
+    // the outer attempt-loop select still enforces the total budget.
+    input.timeout = ctx.deadline;
+    input.system = render_opt(action.system.as_ref(), scope)?;
+    // `model:` renders through the SAME `${{ }}` seam as
+    // prompt/system (#824 · check⇄run parity).
+    input.model = render_opt(action.model.as_ref(), scope)?;
+    input.temperature = temp_f32(action.temperature.as_ref());
+    input.max_tokens = action.max_tokens.as_ref().map(|t| t.value);
+    input.schema = task_schema(action.schema.as_ref(), contract);
+    if action.thinking.as_ref().is_some_and(|t| t.value.enabled) {
+        input.thinking_budget = action.thinking.as_ref().and_then(|t| t.value.budget_tokens);
+    }
+    input.thinking = action.thinking.is_some();
+    // Spec 02 §Classification: the options render here; the verb judges them again.
+    input.classify = classify::render(action.classify.as_ref(), scope)?;
+    Ok(input)
 }
 
 /// Render an optional spanned string field.

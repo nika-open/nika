@@ -39,7 +39,7 @@ The `.output` shape depends on the verb (know this before you bind downstream) �
 
 | Verb | `.output` is | Structured when |
 |---|---|---|
-| `infer:` | the model's reply · **string** | `schema:` set → **object** matching it |
+| `infer:` | the model's reply · **string** | `schema:` set → **object** matching it · `classify:` set → **`{ choice, probabilities, confidence }`** ([§Classification](#classification--classify-normative)) |
 | `exec:` | **stdout string** (default) | `capture: structured` → `{ stdout, stderr, exit_code }` |
 | `invoke:` | the **tool's response** (tool-defined · string · object · or bytes) | per builtin / MCP tool schema · bytes are tool-determined (MCP image content · binary read) · flow opaquely · see 04 §value rendering |
 | `agent:` | the loop's **final message** · string | `schema:` set → **object** matching it · `images:` set → `{ message, images }` ([§Harness images](#harness-images--images-normative)) |
@@ -93,6 +93,7 @@ research:
 | `max_tokens` | no | integer | Max output tokens · provider-dependent default · an answer the provider cuts at this cap fails (`NIKA-INFER-005`) · a model that reasons before it answers draws its reasoning from this budget: give it room (16,384), or a low `run.reasoning.effort` its route documents; too little returns an empty answer (`NIKA-INFER-004`) |
 | `schema` | no | object, or `{ file: <path> }` | raw JSON Schema, inline or kept in a project file ([§Project files](#project-files---file--normative)) · structured output validation — the **out-of-core hatch**; the typed door is task-level `returns:` ([09](./09-types.md) · both on one task = `NIKA-TYPE-003`). Numeric facts (`0\|1\|3`, counts, coded levels) are `type: integer` with a numeric `enum` — never `enum: ["0","1","3"]`. Models emit JSON numbers; a string-digit enum can reject the call before coerce (reference engine hint `digit-string-enum`). The model extracts facts; `nika:jq` or `nika:decide` is the law ([11](./11-decision.md) · `examples/13-extract-then-law.nika`) |
 | `thinking` | no | object | Extended thinking · `{ enabled, budget_tokens }` |
+| `classify` | no | object | A bounded classification · `{ options, none?, min_confidence? }` · the answer is `{ choice, probabilities, confidence }` over the offered options, answered by any model, a decision model natively ([§Classification](#classification--classify-normative)) · exclusive with `schema:` |
 | `vision` | no | array | Image inputs · each `{ source: file, path: <path> }`, a read inside `permits.fs.read`, or `{ source: url, url: <url> }`, fetched by the provider and never by Nika ([§Vision inputs](#vision-inputs--vision-normative)) |
 
 ### Project files · `{ file: }` (normative)
@@ -267,6 +268,219 @@ surface: untrusted content that picks a path or a URL picks what the model
 sees, so the task's answer carries it (`NIKA-SEC-009`), as a `nika:read`
 whose path it picks does.
 
+### Classification · `classify:` (normative)
+
+`classify:` makes the answer a bounded classification: the model picks one of
+the options the task offers, and the answer says how sure it is. The answer
+is a fact that carries its uncertainty, never a decision
+([11](./11-decision.md#one-obvious-way-normative-for-linters)): what the
+workflow does with it stays a `when:`, a `nika:jq` or a `nika:decide` that
+reads it.
+
+```yaml
+inputs:
+  text: { type: string, required: true }
+permits:
+  tools: ["nika:log"]
+tasks:
+  kind:
+    infer:
+      model: typesafe/jev-1.14.0      # a decision model · it reports its confidence
+      prompt: "${{ inputs.text }}"
+      classify:
+        options:                      # 1 to 32 entries with none · key → criterion
+          invoice: "the document asks for payment for goods or services"
+          receipt: "the document confirms a payment already made"
+          contract: "the document sets terms that two parties agree to"
+        none: true                    # the default · also offers none, « none of these fits »
+        min_confidence: 0.7           # optional · a lower or unreported confidence fails the task
+  pay:
+    with:
+      kind: ${{ tasks.kind.output.choice }}
+    when: ${{ with.kind == "invoice" }}   # the decision over the fact is the kernel's
+    invoke:
+      tool: "nika:log"
+      args: { level: info, message: "an invoice to pay" }
+```
+
+**The shape is closed**, and judged at parse (`NIKA-PARSE`):
+
+| Key | Required | Type | Meaning |
+|---|---|---|---|
+| `options` | yes | mapping, or one whole `${{ }}` expression | 1 to 32 entries when `none` is offered, 2 to 32 under `none: false` · each key names an option, each value is its criterion: what the input must be for the option to fit |
+| `none` | no | boolean · default `true` | `true` also offers the option `none`, « none of the options fits »; `false` offers the task's own keys alone |
+| `min_confidence` | no | number, `0 < x ≤ 1` | the least `confidence` the task accepts (the confidence floor, below) |
+
+- An option key matches `^[a-z][a-z0-9_]*$`, the task-id pattern: the key is
+  the value `choice` carries and a member of `probabilities`, so it reads the
+  same in CEL (`with.kind == "invoice"`), in jq and in a path
+  (`probabilities.invoice`). `none` is the key of the option `none:` adds, so
+  the task's own options never use it, whatever `none:` says. A YAML mapping
+  holds no key twice (`NIKA-PARSE-017`).
+- One option is a question when `none` is offered: « is this about X? » is
+  `options: { about_x: "…" }`, answered `about_x` or `none`. Under
+  `none: false` a single option leaves the model nothing to choose, so the
+  options hold 2 to 32 entries there.
+- A criterion is a non-empty string. It reaches the model with the prompt and
+  may interpolate `${{ }}` as the prompt does
+  ([04](./04-variables.md)); it is provider egress like the prompt
+  ([10](./10-authority.md)).
+- A string `options` is one whole `${{ }}` expression: it begins with `${{`,
+  ends with `}}`, and holds no `}}` before its end, inside a CEL string
+  included, so a schema pattern and a checker draw the same line.
+- `none` and `min_confidence` are literals: a `${{ }}` in either is refused,
+  as in `max_tokens`. Any other key is refused (`NIKA-PARSE-005`), and so is a
+  key present with `null`: an absent key is how a field says nothing.
+- `classify:` is the answer's shape. `schema:` beside it is refused at parse
+  (`NIKA-PARSE`), and a task-level `returns:` beside it is `NIKA-TYPE-003`:
+  one contract, one spelling ([09](./09-types.md)). The other `infer:` fields
+  keep their meaning beside it: `prompt` (the input to classify, and any
+  instruction about it), `system`, `model`, `vision`, `temperature`,
+  `max_tokens` and `thinking` on a generative model, fewer on a decision
+  model (below).
+
+**A templated `options` is judged again at run.** Check judges what it can
+read: a literal mapping, its literal criteria, and a whole bare
+`${{ const.<name> }}` on the constant's value, as
+[10 §The values check can judge](./10-authority.md#the-values-check-can-judge-normative)
+reads a constant. Any other expression, and a criterion that interpolates, is
+judged at run on its rendered value by the same law, before any provider
+call: a value that is not a mapping of as many entries as `none:` admits, a
+key off the pattern or `none`, or a criterion that is not a non-empty string fails the task
+`NIKA-INFER-008`. A constant whose value breaks the law is refused at check
+with that code. Under `for_each:` the options render, and are judged, per
+item.
+
+**The answer.** The task's `.output` is the object
+`{ choice, probabilities, confidence }`:
+
+| Field | Type | Holds |
+|---|---|---|
+| `choice` | string | the key of the option the model chose · one of the offered keys |
+| `probabilities` | object, or `null` | every offered key mapped to the probability the model reported for it, a number in `[0, 1]` · `null` when the model reports none |
+| `confidence` | number in `[0, 1]`, or `null` | the confidence the model reported for its answer · `null` when it reports none |
+
+The **offered keys** are the task's own keys in code-point order, then `none`
+when it is offered; every list of them (the closed schema below, the trace
+record) follows that order. The engine never makes up a number: a probability
+or a confidence is one the model reported, never a default, an estimate, an
+even split, a `1` for the choice, or one field derived from the other. The
+probabilities are kept as reported, never rescaled to sum to 1. The output's
+shape is declared, so the static walk of
+[04 §Static binding validation](./04-variables.md#static-binding-validation-against-a-declared-schema-normative)
+judges a path into it: a member other than the three is `NIKA-VAR-003`, and
+so is a member of `probabilities` that is not an offered key, when the options
+are literal.
+
+The answer is model output: untrusted whenever an untrusted value reaches the
+prompt or a criterion
+([10 §The permit-parameterization taint](./10-authority.md#the-permit-parameterization-taint-normative)).
+The input can steer `choice` among the offered keys. A `when:` reads it as
+data; the floor bounds the model's uncertainty, never an adversary.
+
+The engine validates the answer before it is the output. A `choice` that is
+not an offered key (`none` under `none: false` included), a `probabilities`
+that does not map exactly the offered keys to numbers in `[0, 1]`, or a
+`confidence` that is neither a number in `[0, 1]` nor `null`, fails the task
+`NIKA-INFER-002`, the rule of a structured answer that does not validate
+([§Conformance](#conformance)): never coerced, never mapped to the nearest
+key, never the task output.
+
+**Any model answers it.**
+
+- A **decision model** is asked through its choice interface: the engine sends
+  the prompt (after `system:` when set), the task's keys with their criteria,
+  and `none` when offered, as the interface's own « none of these » answer
+  where it has one, or else as an option whose criterion is « none of the
+  other options fits ». Its answer fills the three fields as it reports them,
+  its « none » mapped to the key `none`, its probability included, or
+  `probabilities` `null` when the interface reports no probability for it.
+- A **generative model** is asked with the prompt and exactly the schema
+  below, its `enum` in offered-key order, through the structured-output lane
+  `schema:` uses; the criteria reach the model with the request, in a form
+  the engine documents. It answers `choice` alone: `probabilities` and
+  `confidence` are `null`.
+
+```json
+{ "type": "object", "additionalProperties": false, "required": ["choice"],
+  "properties": { "choice": { "type": "string",
+    "enum": ["contract", "invoice", "receipt", "none"] } } }
+```
+
+**Decision models.** A model's **interface** is a fact of the implementation's
+model catalog, the data that already carries its rate: `generative`, a model
+that answers with text (the contract every provider of
+[stdlib/providers](../stdlib/providers-v0.1.md) implements), or `decision`, a
+model that answers a bounded choice natively and reports its probabilities. A
+model the catalog does not list takes its provider's interface when every
+model the catalog lists for that provider shares one interface (`typesafe`:
+decision); otherwise it is generative.
+The feature belongs to the language, never to a vendor: a provider whose
+models answer bounded choices joins the provider prefixes under their
+registration policy
+([stdlib/providers §Registration policy](../stdlib/providers-v0.1.md#registration-policy--how-the-registry-grows-the-post-freeze-door)),
+its catalog rows saying `decision`, and is one seat among the models that
+answer `classify:`. `typesafe` is the first registered
+([stdlib/providers §`typesafe`](../stdlib/providers-v0.1.md#typesafe));
+`mock/decision` is the decision model every engine knows
+([stdlib/providers §`mock`](../stdlib/providers-v0.1.md#mock)).
+
+- A decision model answers only a bounded question. Named on an `infer:`
+  without `classify:`, or on an `agent:`, it is refused `NIKA-INFER-008`; the
+  fix is `classify:` with the options it chooses among.
+- It takes the prompt, `system:` and the options. `temperature:`, `thinking:`
+  and `vision:` ask for what its interface cannot do (sampling, a reasoning
+  budget, images), and beside a decision model each is refused
+  `NIKA-INFER-008`, never dropped in silence. `max_tokens:` is admitted and
+  bounds nothing: the answer holds no text to cut. A
+  `run.reasoning.effort` the route does not offer for the model is refused
+  before inference, as for any model
+  ([01 §run.access](./01-envelope.md#runaccess--runreasoning--the-route-and-the-native-effort-normative)).
+- Check judges the model it can read: the task's literal `model:`, or the
+  workflow's `model:` that a task naming none inherits. A model that renders
+  at run is judged before any provider call.
+
+**The confidence floor.** With `min_confidence` set, the validated answer is
+judged once more: a `confidence` below the floor, or `null`, fails the task
+`NIKA-INFER-007` (`validation_error`, not transient: asking the same model
+the same question is no cure). The answer rides `error.details.classification`,
+its three fields as validated, beside `error.details.min_confidence`, and is
+never the task output. The floor reads `confidence` alone, never
+`probabilities`; a confidence equal to the floor clears it; `none` is an
+answer like any other and clears the floor on its own confidence. A task that
+falls short is taken over through the doors every failure has: `on_error:`
+whose `on_codes:` names `NIKA-INFER-007`, or a task on its `failure` edge,
+which may ask a generative model or a person:
+
+```yaml
+  ask:
+    after: { kind: failure }          # the answer fell short of the floor
+    invoke:
+      tool: "nika:prompt"
+      args: { mode: choice, message: "Which kind of document is this?", choices: ["invoice", "receipt", "contract"] }
+```
+
+A generative model reports no confidence, so beside one a floor fails every
+answer; check SHOULD say so when the model is a literal. A floor is for a
+decision model, or for `mock/echo` rehearsing the fallback.
+
+**Cost.** A classification is priced like any call, from the rate the
+catalog sources for its model: by its tokens; on a model whose output is
+free, the ceiling is the request limit in force (the catalog's, or the
+larger one an engine option sets) times the input rate, never `max_tokens`
+times a rate; at a price per call where the catalog
+sources one, that price being the task's ceiling and its spend. A model with
+no sourced rate reads `unpriced`, never zero
+([07 §The spend-honesty law](./07-conformance.md#the-spend-honesty-law--normative--cost-and-energy-alike)),
+and no price is ever derived from another model's rate. A price per call
+needs no token report: `NIKA-INFER-003` judges a call priced by the token
+only.
+
+**Evidence.** Each answer the engine validates writes one `infer_classified`
+frame ([17 §Classification records](./17-trace.md#classification-records-additive)):
+the offered keys, the answer's three fields, where its numbers came from, and
+the floor with its verdict when one is set.
+
 ### Conformance
 
 A v0.1-compliant engine MUST ·
@@ -278,6 +492,7 @@ A v0.1-compliant engine MUST ·
 - **Reject** any unknown field with a clear error (`NIKA-PARSE-005`) — the choice this line used to leave open is closed by [07 §unknown key](./07-conformance.md#an-unknown-key-is-an-error-at-every-level-normative--d-2026-08-11-n20): a key can REMOVE authority, so accept-and-warn fails open
 - Resolve a `{ file: }` prompt, system or schema at compose time under [§Project files](#project-files---file--normative) · the path law (`NIKA-FILE-001`), the read boundary before the read (`NIKA-AUTH-006` · `NIKA-SEC-004`), the read law (`NIKA-FILE-002` · `NIKA-FILE-003`), then the inline templating law over a text or the schema content law over a schema (`NIKA-TYPE-007`) · never start a run with an unread or unjudged project file
 - Judge every `vision:` file against the declared `permits.fs.read` boundary BEFORE opening it ([§Vision inputs](#vision-inputs--vision-normative)) · at check for a path check can judge ([10 §The values check can judge](./10-authority.md#the-values-check-can-judge-normative) · `NIKA-AUTH-006` under an absent block · `NIKA-SEC-004` outside a declared one), and for any form under a boundary that admits no read · at run for any other form (`NIKA-SEC-004`) · fail a granted file that cannot be read with the read's own code (`NIKA-BUILTIN-READ-001` · `-002`) before any provider call · treat every `vision:` entry as a provider-egress sink of the task (`NIKA-SEC-006` · `NIKA-SEC-009`) · never fetch a `source: url` image
+- Under `classify:` ([§Classification](#classification--classify-normative)) · refuse at parse a shape that breaks the law, and `schema:` beside it (`NIKA-PARSE`) · refuse `returns:` beside it (`NIKA-TYPE-003`) · judge the options check cannot read at run on their rendered value, before any provider call (`NIKA-INFER-008`) · ask a decision model through its choice interface and a generative one through the closed schema over the offered keys · validate the answer against the options offered (`NIKA-INFER-002`) and never make up a probability or a confidence · fail an answer whose confidence is below `min_confidence`, or `null` under it (`NIKA-INFER-007`), the answer at `error.details.classification` · refuse a decision model on an `infer:` without `classify:`, on an `agent:`, or beside `temperature:`, `thinking:` or `vision:` (`NIKA-INFER-008`), at check when the model is a literal, before any provider call otherwise · price the call from its model's sourced rate, `unpriced` without one · write one `infer_classified` frame per answer validated
 
 ### Subscription harness access (normative)
 

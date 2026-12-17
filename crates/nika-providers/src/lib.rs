@@ -75,6 +75,7 @@ mod route_identity_tests;
 pub mod spend;
 mod sse;
 pub mod stamp;
+pub mod system_one;
 #[cfg(test)]
 mod test_support;
 pub mod wire;

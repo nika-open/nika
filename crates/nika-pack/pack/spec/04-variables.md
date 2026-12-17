@@ -379,10 +379,15 @@ authoring contract ·
 - A level that declares **no `properties:` at all** (a bare
   `type: object`) is **open**: nothing is declared, so nothing can be
   contradicted — paths beneath it are never statically rejected.
+- An `infer:` with `classify:` declares its output too: the closed
+  object `{ choice, probabilities, confidence }`, whose `probabilities`
+  level lists the offered keys when the options are literal and stays open
+  when they render at run
+  ([02 §Classification](./02-verbs.md#classification--classify-normative)).
 - Tasks with NO declared schema (every `exec:` / `invoke:` task · an
-  `infer:` without `schema:`) are dynamic: paths into their output are
-  never statically rejected (a wrong path surfaces at run time as
-  `NIKA-VAR-001`).
+  `infer:` without `schema:` or `classify:`) are dynamic: paths into their
+  output are never statically rejected (a wrong path surfaces at run time
+  as `NIKA-VAR-001`).
 
 The balance is deliberate (2026-07-30 · supersedes the earlier
 "only `additionalProperties: false` closes" reading): where the author

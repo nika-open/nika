@@ -362,6 +362,7 @@ pub mod nika_vocab::keys
 pub const nika_vocab::keys::AGENT_IMAGES_DRAW_KEYS: &[&str]
 pub const nika_vocab::keys::AGENT_IMAGES_KEYS: &[&str]
 pub const nika_vocab::keys::AGENT_KEYS: &[&str]
+pub const nika_vocab::keys::CLASSIFY_KEYS: &[&str]
 pub const nika_vocab::keys::CONST_TYPED_KEYS: &[&str]
 pub const nika_vocab::keys::EGRESS_KEYS: &[&str]
 pub const nika_vocab::keys::EXEC_KEYS: &[&str]

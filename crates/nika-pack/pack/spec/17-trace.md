@@ -125,7 +125,7 @@ re-meant:
 `agent_compose_checked` · `agent_budget_checkpoint` · `agent_image_observed` ·
 `agent_tool_call_observed` · `agent_vision_sent` · `agent_image_folder_read` ·
 `agent_image_request_observed` · `agent_session_opened` ·
-`approval_decided` · `consent_reused`
+`approval_decided` · `consent_reused` · `infer_classified`
 
 Per-task terminal frames carry the task's witness fields (the observed
 `task_completed`: `task` · `note` · `duration_ms` · `def_hash` ·
@@ -296,6 +296,34 @@ serialized as JSON text, with these keys.
 
 A frame never holds the image's bytes. A reader that does not know the kind
 ignores it and still checks the chain.
+
+### Classification records (additive)
+
+`infer_classified` records the answer of an `infer:` task with `classify:`
+([02 §Classification](./02-verbs.md#classification--classify-normative)):
+one frame per answer the engine validated, per attempt, written once the
+floor is judged, before the task fails on it, so an answer that falls short
+of the floor (`NIKA-INFER-007`) keeps its record. An answer that does not fit the options
+offered (`NIKA-INFER-002`) and a classification refused before any provider
+call (`NIKA-INFER-008`) write none. Each frame carries `task`, `attempt`,
+optional `iteration` (the item's index, inside a `for_each`), and
+`classification`: one compact JSON object, serialized as JSON text, with
+these keys.
+
+| Key | Meaning |
+|---|---|
+| `schema` | `nika/infer-classification@1` |
+| `model` | the model asked, as `<provider>/<name>` |
+| `interface` | `decision` (asked through its choice interface) · `generative` (asked through the closed schema) |
+| `offered` | the offered keys, the task's own in code-point order, then `none` when offered |
+| `criteria_sha256` | the digest of the canonical JSON (sorted keys, no spaces, raw UTF-8) of the options as asked, each key mapped to its rendered criterion, `none` not included; a criterion is never copied into the frame |
+| `choice` · `probabilities` · `confidence` | the answer's three fields, as validated |
+| `reported_by` | `model` (the model reported the numbers) · `none` (both numbers are `null`) |
+| `min_confidence` | the task's floor · absent when the task sets none |
+| `cleared` | whether the answer cleared the floor · absent when the task sets none |
+
+A frame never decides anything: the task's outcome is its terminal frame. A
+reader that does not know the kind ignores it and still checks the chain.
 
 ### Harness image observations (additive)
 

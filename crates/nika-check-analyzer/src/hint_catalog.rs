@@ -441,6 +441,15 @@ const ROWS: &[(&str, &str)] = &[
          producer (`with.x != null` under a gated `x` is still named). Advisory \
          (`is_clean` ignores it)",
     ),
+    (
+        "classify-floor",
+        "an `infer:` whose `classify.min_confidence` sits beside a generative model \
+         (spec 02 §The confidence floor). A generative model answers `choice` alone and \
+         reports no confidence, so every answer fails `NIKA-INFER-007` and the task's \
+         failure path always runs. Ask a decision model (`typesafe/jev-1.14.0`), or drop \
+         `min_confidence`. A floor on `mock/echo` is the offline way to rehearse the \
+         fallback, and stays legal. Advisory (`is_clean` ignores it)",
+    ),
 ];
 
 #[cfg(test)]

@@ -298,6 +298,8 @@ pub nika_verb_agent::observe::AgentEvent::HarnessTurnFailed::model_reported: cor
 pub nika_verb_agent::observe::AgentEvent::HarnessTurnFailed::model_reported_source: core::option::Option<nika_kernel_ai::harness::ModelProvenance>
 pub nika_verb_agent::observe::AgentEvent::HarnessTurnFailed::seat: alloc::boxed::Box<nika_verb_agent::SeatReport>
 pub nika_verb_agent::observe::AgentEvent::HarnessTurnFailed::usage: core::option::Option<nika_types::token_usage::TokenUsage>
+pub nika_verb_agent::observe::AgentEvent::InferClassified
+pub nika_verb_agent::observe::AgentEvent::InferClassified::classification: alloc::string::String
 pub nika_verb_agent::observe::AgentEvent::Nudged
 pub nika_verb_agent::observe::AgentEvent::Nudged::period: u32
 pub nika_verb_agent::observe::AgentEvent::Nudged::reason: nika_verb_agent::observe::NudgeReason
@@ -639,6 +641,8 @@ pub nika_verb_agent::AgentEvent::HarnessTurnFailed::model_reported: core::option
 pub nika_verb_agent::AgentEvent::HarnessTurnFailed::model_reported_source: core::option::Option<nika_kernel_ai::harness::ModelProvenance>
 pub nika_verb_agent::AgentEvent::HarnessTurnFailed::seat: alloc::boxed::Box<nika_verb_agent::SeatReport>
 pub nika_verb_agent::AgentEvent::HarnessTurnFailed::usage: core::option::Option<nika_types::token_usage::TokenUsage>
+pub nika_verb_agent::AgentEvent::InferClassified
+pub nika_verb_agent::AgentEvent::InferClassified::classification: alloc::string::String
 pub nika_verb_agent::AgentEvent::Nudged
 pub nika_verb_agent::AgentEvent::Nudged::period: u32
 pub nika_verb_agent::AgentEvent::Nudged::reason: nika_verb_agent::observe::NudgeReason

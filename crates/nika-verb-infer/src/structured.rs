@@ -48,20 +48,41 @@ pub(crate) fn render_schema(schema: &serde_json::Value) -> String {
     rendered
 }
 
-/// Extract a JSON candidate from model text and validate it.
+/// Judge a reply for its lane. An `exact` one (a classification · spec 02 §Classification) is
+/// its extracted value as the model wrote it: never coerced, never mapped to the nearest key.
+/// Any other meets [`extract_and_validate`] and its rescue.
+pub(crate) fn judge_reply(
+    text: &str,
+    validator: &jsonschema::Validator,
+    schema: &serde_json::Value,
+    exact: bool,
+) -> Validation {
+    if exact {
+        match extract_as_written(text, validator) {
+            Ok(value) => Validation::Valid(value),
+            Err((_, errors)) => Validation::Invalid(errors),
+        }
+    } else {
+        extract_and_validate(text, validator, schema)
+    }
+}
+
+/// Extract a JSON candidate from model text and validate it as written: the value when it
+/// conforms, else the candidate (when the text held one) and its rendered violations.
 ///
 /// Extraction is lenient by design — models wrap JSON in prose and code
 /// fences. Strategy: try the whole trimmed text first, then the first
 /// fenced block, then the first balanced `{…}` or `[…]` span.
-pub(crate) fn extract_and_validate(
+fn extract_as_written(
     text: &str,
     validator: &jsonschema::Validator,
-    schema: &serde_json::Value,
-) -> Validation {
+) -> Result<serde_json::Value, (Option<serde_json::Value>, Vec<String>)> {
     let Some(candidate) = extract_json(text) else {
-        return Validation::Invalid(vec!["no JSON value found in the model output".to_owned()]);
+        return Err((
+            None,
+            vec!["no JSON value found in the model output".to_owned()],
+        ));
     };
-
     let rendered: Vec<String> = violations(validator, &candidate)
         .into_iter()
         .map(|(path, words)| {
@@ -73,8 +94,23 @@ pub(crate) fn extract_and_validate(
         })
         .collect();
     if rendered.is_empty() {
-        return Validation::Valid(candidate);
+        Ok(candidate)
+    } else {
+        Err((Some(candidate), rendered))
     }
+}
+
+/// [`extract_as_written`], then one deterministic coercion pass over a value that misses.
+pub(crate) fn extract_and_validate(
+    text: &str,
+    validator: &jsonschema::Validator,
+    schema: &serde_json::Value,
+) -> Validation {
+    let (candidate, rendered) = match extract_as_written(text, validator) {
+        Ok(value) => return Validation::Valid(value),
+        Err((None, rendered)) => return Validation::Invalid(rendered),
+        Err((Some(candidate), rendered)) => (candidate, rendered),
+    };
     // SAP-lite rescue: one deterministic coercion pass (string-encoded
     // scalars · single-element array wrap · enum case-snap), accepted
     // ONLY when the FULL schema validates afterwards — each landed

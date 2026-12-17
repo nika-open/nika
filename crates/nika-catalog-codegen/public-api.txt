@@ -551,6 +551,7 @@ impl<T> serde_core::de::DeserializeOwned for nika_catalog_codegen::ProviderEntry
 pub nika_catalog_codegen::ProviderModelEntry::as_of: core::option::Option<alloc::string::String>
 pub nika_catalog_codegen::ProviderModelEntry::context_window_tokens: u32
 pub nika_catalog_codegen::ProviderModelEntry::id: alloc::string::String
+pub nika_catalog_codegen::ProviderModelEntry::interface: core::option::Option<alloc::string::String>
 pub nika_catalog_codegen::ProviderModelEntry::lifecycle: core::option::Option<nika_catalog_codegen::providers::LifecycleEntry>
 pub nika_catalog_codegen::ProviderModelEntry::limits_source: core::option::Option<alloc::string::String>
 pub nika_catalog_codegen::ProviderModelEntry::max_output_tokens: u32

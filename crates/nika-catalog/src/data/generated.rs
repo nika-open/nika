@@ -100,8 +100,10 @@ mod tests {
         // 2026-07-05 canonical promotion added huggingface (the Inference
         // Providers router) and renamed nvidia-nim → nvidia: 32 → 33; the
         // 2026-07-06 local-rows fill gave the 5 local servers their catalog
-        // face (ollama/lmstudio/llamacpp/localai/vllm): 33 → 38.
-        assert_eq!(ALL_PROVIDERS.len(), 39);
+        // face (ollama/lmstudio/llamacpp/localai/vllm): 33 → 38. The first
+        // decision provider, typesafe (spec 02 §Classification), joined on
+        // 2026-12-15: 39 → 40.
+        assert_eq!(ALL_PROVIDERS.len(), 40);
     }
 
     #[test]

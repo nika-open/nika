@@ -8,10 +8,11 @@
 //! Split from `check_render.rs` at the 1500-line file wall, the JOURNEY
 //! precedent — same seams, the section helpers stay where they were.
 //! The STATE rung (spec 10 §The state folder · `NIKA-AUTH-013`) joined
-//! them: one more spec-10 law, printed where the wire stamps it.
+//! them: one more spec-10 law, printed where the wire stamps it. So did
+//! CLASSIFY (spec 02 §Classification · `NIKA-INFER-008` · `NIKA-TYPE-003`).
 
 use nika_check::CheckReport;
-use nika_schema::raw::RawWorkflow;
+use nika_schema::raw::{RawAction, RawWorkflow};
 
 use crate::check_render::{section_list, section_or_skip};
 use crate::theme::Theme;
@@ -69,6 +70,36 @@ pub(crate) fn retry_rung(out: &mut String, report: &CheckReport, t: Theme) {
                     f.task,
                     f.detail,
                     f.fix
+                )
+            })
+            .collect(),
+    );
+}
+
+/// CLASSIFY rung (spec 02 §Classification · NIKA-INFER-008, and NIKA-TYPE-003 for `returns:`
+/// beside it) · only when a task declares `classify:` or a decision model is refused where none
+/// is: any other file renders unchanged. The scan reads each task alone, so a plain section,
+/// never a DAG-gated skip. The green line claims what the check can read: a model or options
+/// that render are judged by the run, before any provider call.
+pub(crate) fn classify_rung(out: &mut String, report: &CheckReport, wf: &RawWorkflow, t: Theme) {
+    let declared = wf.tasks.iter().any(
+        |task| matches!(&task.value.action, RawAction::Infer(infer) if infer.classify.is_some()),
+    );
+    if !declared && report.classify_findings.is_empty() {
+        return;
+    }
+    section_list(
+        out,
+        t,
+        "CLASSIFY",
+        "each classification can be asked as written · a rendered model or options is the RUN's verdict",
+        report
+            .classify_findings
+            .iter()
+            .map(|f| {
+                format!(
+                    "[{}] task `{}` · {} · fix: {}",
+                    f.code, f.task, f.detail, f.fix
                 )
             })
             .collect(),

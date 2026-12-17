@@ -142,10 +142,11 @@ impl<H> InferVerb<H> {
             (Some(schema), Some(validator)) => {
                 let mut attempts: u32 = 1;
                 loop {
-                    let errors = match structured::extract_and_validate(
+                    let errors = match structured::judge_reply(
                         &outcome.output,
                         validator,
                         schema,
+                        input.exact,
                     ) {
                         structured::Validation::Valid(value) => break value,
                         structured::Validation::Invalid(errors) => errors,

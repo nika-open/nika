@@ -44,6 +44,30 @@ pub use crate::data::models::{
 pub use crate::data::transforms::{find_transform, is_known_transform};
 pub use crate::types::provider::validate_key_format;
 
+/// How `model` (`<provider>/<name>`) answers (spec 02 §Decision models): the interface of the
+/// catalog row whose nickname or wire is the name; for a model the catalog does not list, its
+/// provider's interface when every model the catalog lists for that provider shares one; else
+/// generative. A provider alias reads as its canonical id (`claude/…` is `anthropic/…`).
+#[cfg(feature = "providers")]
+#[must_use]
+pub fn model_interface(model: &str) -> crate::types::ModelInterface {
+    use crate::types::ModelInterface;
+    let Some((provider, name)) = model.split_once('/') else {
+        return ModelInterface::Generative;
+    };
+    let Some(row) = find_provider(provider) else {
+        return ModelInterface::Generative;
+    };
+    if let Some(listed) = row.models.iter().find(|m| m.id == name || m.model == name) {
+        return listed.interface;
+    }
+    let mut interfaces = row.models.iter().map(|m| m.interface);
+    match interfaces.next() {
+        Some(first) if interfaces.all(|other| other == first) => first,
+        _ => ModelInterface::Generative,
+    }
+}
+
 /// Resolve a name that might be an MCP server alias or a package path.
 ///
 /// If the name is a known MCP server id/alias, returns the npm package
@@ -78,6 +102,24 @@ pub fn is_known_mcp_server(name: &str) -> bool {
 #[cfg(all(test, feature = "mcp", feature = "providers"))]
 mod tests {
     use super::*;
+
+    /// Spec 02 §Decision models: a listed row says its interface; an unlisted model takes its
+    /// provider's when every listed row shares one (`typesafe`), and is generative under a
+    /// provider whose rows differ (`mock` lists `echo` and `decision`).
+    #[test]
+    fn model_interface_reads_the_row_then_the_provider() {
+        use crate::types::ModelInterface::{Decision, Generative};
+        assert_eq!(model_interface("typesafe/jev-1.14.0"), Decision);
+        assert_eq!(model_interface("typesafe/jev-1.13.0"), Decision);
+        assert_eq!(model_interface("typesafe/jev-1.15.0"), Decision);
+        assert_eq!(model_interface("mock/decision"), Decision);
+        assert_eq!(model_interface("mock/echo"), Generative);
+        assert_eq!(model_interface("mock/anything"), Generative);
+        assert_eq!(model_interface("anthropic/sonnet"), Generative);
+        assert_eq!(model_interface("anthropic/claude-unlisted"), Generative);
+        assert_eq!(model_interface("nowhere/model"), Generative);
+        assert_eq!(model_interface("no-slash"), Generative);
+    }
 
     #[test]
     fn resolve_mcp_name_alias() {

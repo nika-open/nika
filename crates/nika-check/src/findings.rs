@@ -33,7 +33,7 @@ pub struct UnifiedFinding {
     /// `literal_credential` ·
     /// `capability_escape` · `exec_floor` · `permit_taint` · `data_sink` · `connection` ·
     /// `consent` · `trifecta` · `state_folder` · `schema_type` · `gate` ·
-    /// `run_decl` · `retry_safety` · `write_conflict` · `composition` · `project_file` ·
+    /// `run_decl` · `classify` · `retry_safety` · `write_conflict` · `composition` · `project_file` ·
     /// `unknown_tool` ·
     /// `unknown_arg` · `missing_arg` · `schema_lint`).
     pub kind: &'static str,
@@ -589,6 +589,7 @@ pub(super) fn collect(report: &CheckReport) -> Vec<UnifiedFinding> {
         out.push(f);
     }
     fold_run_decl(report, &mut out);
+    fold_classify(report, &mut out);
     fold_retry_safety(report, &mut out);
     fold_write_conflicts(report, &mut out);
     fold_composition(report, &mut out);
@@ -769,6 +770,18 @@ fn fold_run_decl(report: &CheckReport, out: &mut Vec<UnifiedFinding>) {
         f.code = Some(code.to_owned());
         f.docs_url = Some(format!("{}/{code}", super::ERROR_DOCS_BASE));
         f.task = Some(r.task.clone());
+        out.push(f);
+    }
+}
+
+/// The classification class (spec 02 §Classification · NIKA-INFER-008 · NIKA-TYPE-003).
+fn fold_classify(report: &CheckReport, out: &mut Vec<UnifiedFinding>) {
+    for c in &report.classify_findings {
+        let text = format!("{} (task `{}`) — fix: {}", c.detail, c.task, c.fix);
+        let mut f = UnifiedFinding::new("classify", "CLASSIFY", text);
+        f.code = Some(c.code.to_owned());
+        f.docs_url = Some(format!("{}/{}", super::ERROR_DOCS_BASE, c.code));
+        f.task = Some(c.task.clone());
         out.push(f);
     }
 }

@@ -98,7 +98,7 @@ pub use lookup::{
     find_pricing_scoped,
 };
 #[cfg(feature = "providers")]
-pub use lookup::{find_provider, model_facts};
+pub use lookup::{find_provider, model_facts, model_interface};
 #[cfg(all(feature = "serde", feature = "providers", feature = "capabilities"))]
 pub use output::output_caps;
 #[cfg(all(feature = "providers", feature = "capabilities"))]
@@ -187,8 +187,9 @@ mod tests {
         // Session 4b added 7 providers (nvidia-nim, deepinfra, replicate,
         // hyperbolic, writer, databricks, cloudflare): 25 → 32; 2026-07-05
         // huggingface joined (+ nvidia-nim → nvidia rename): 32 → 33;
-        // 2026-07-06 the 5 local servers got catalog rows: 33 → 38.
-        assert_eq!(all_providers().len(), 39);
+        // 2026-07-06 the 5 local servers got catalog rows: 33 → 38;
+        // 2026-12-15 the decision provider typesafe joined: 39 → 40.
+        assert_eq!(all_providers().len(), 40);
     }
 
     #[test]

@@ -423,6 +423,41 @@ mod tests {
         );
     }
 
+    /// The hint at a page parsed by hand is advice on files nobody reviewed: no
+    /// shipped example or template draws one, while a raw page its one reader
+    /// decodes does, through the same checker.
+    #[test]
+    fn no_shipped_file_draws_the_fetch_mode_hint() {
+        let drawn_by = |body: &str| {
+            let wf = nika_schema::parse(
+                body,
+                nika_schema::FileId::new(0),
+                nika_schema::ParseMode::Strict,
+            )
+            .unwrap_or_else(|e| panic!("{e}\n{body}"));
+            let hints = nika_check::check(&wf).hints;
+            (hints.into_iter())
+                .filter(|h| h.kind == "fetch-mode")
+                .map(|h| h.task)
+                .collect::<Vec<_>>()
+        };
+        let control = "nika: control\ntasks:\n  page:\n    invoke: { tool: nika:fetch, args: { url: \"https://a.test/x\", mode: raw } }\n  pick:\n    with: { text: \"${{ tasks.page.output }}\" }\n    invoke: { tool: nika:jq, args: { input: \"${{ with.text }}\", expression: fromjson } }\n";
+        assert_eq!(drawn_by(control), ["page"]);
+        let examples = nika_pack::example_slugs()
+            .into_iter()
+            .filter_map(|slug| Some((nika_pack::example(&slug)?, slug)));
+        let templates = nika_pack::template_names()
+            .into_iter()
+            .filter_map(|name| Some((nika_pack::template(&name)?, name)));
+        let mut read = 0;
+        for (body, name) in examples.chain(templates) {
+            let drawn = drawn_by(body);
+            assert!(drawn.is_empty(), "{name}: {drawn:?}");
+            read += 1;
+        }
+        assert!(read >= 80, "{read} files read");
+    }
+
     /// The capability map sends the reader to an example for every row
     /// (« Shown in »), and the job anatomy calibrates on named examples. A
     /// renamed example would leave the map pointing at nothing, so every

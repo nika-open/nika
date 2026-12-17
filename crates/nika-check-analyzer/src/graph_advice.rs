@@ -2,18 +2,25 @@
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
 //! What a reader of a graph wants to know, from what the file says alone.
-//! Nothing here fails a file.
+//! Neither part fails a file.
 //!
 //! - The longest chain ([`longest_chain`]): the links that set how long a
 //!   run takes, each with the value it carries. A link that carries nothing
 //!   only orders, so it is worth a reason.
+//! - `fetch-mode`: a page or an API answer fetched as text, and the one
+//!   task that reads it parses by hand what a `mode:` of `nika:fetch`
+//!   returns. The judgment crate wraps the rows as hints.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use nika_schema::raw::{RawTask, RawWorkflow};
+use nika_schema::raw::{RawAction, RawInvokeAction, RawTask, RawWorkflow};
 use serde_json::{Value, json};
 
 use crate::edges::{derive_edges, group_refs_in_value, task_refs_in_value};
+
+fn argument<'a>(call: &'a RawInvokeAction, name: &str) -> Option<&'a Value> {
+    call.args.as_ref()?.value.get(name)
+}
 
 /// The longest chain of the graph, one link per row: `{from, to, carries,
 /// after}`. `carries` names what the second task reads of the first
@@ -85,10 +92,121 @@ fn link(first: &RawTask, second: &RawTask) -> Value {
     json!({ "from": id, "to": second.id.value, "carries": carries, "after": after })
 }
 
+/// Whether a `with:` binding of `task` reads `producer`, by name or through
+/// its group.
+fn reads(task: &RawTask, producer: &RawTask) -> bool {
+    task.with.iter().any(|(_, value)| {
+        let mut tasks = Vec::new();
+        task_refs_in_value(&value.value, &mut tasks);
+        let mut groups = Vec::new();
+        group_refs_in_value(&value.value, &mut groups);
+        tasks.iter().any(|(id, _)| *id == producer.id.value)
+            || producer
+                .group
+                .as_ref()
+                .is_some_and(|group| groups.contains(&group.value))
+    })
+}
+
+/// What a jq program looks for in fetched text, and the mode that returns
+/// it parsed.
+const HAND_PARSED: &[(&[&str], &str, &str)] = &[
+    (&["<loc>"], "sitemap", "`[{loc, lastmod}]`"),
+    (
+        &["<item>", "<entry>", "<pubDate>"],
+        "feed",
+        "`{title, items: [{id, title, link, published, summary}]}`",
+    ),
+    (
+        &["og:title", "og:description", "og:image", "<title>"],
+        "metadata",
+        "`{title, description, canonical, og}`",
+    ),
+    (
+        &["href="],
+        "links",
+        "every link of the page, resolved, as a list of URLs",
+    ),
+];
+
+/// `(task id, advice)` for each fetch whose text one `nika:jq` parses by
+/// hand where a `mode:` returns the value.
+#[must_use]
+pub fn fetch_mode(wf: &RawWorkflow) -> Vec<(String, String)> {
+    let mut rows = Vec::new();
+    for task in &wf.tasks {
+        let fetched = &task.value;
+        let RawAction::Invoke(call) = &fetched.action else {
+            continue;
+        };
+        let as_text = ["response", "redirects", "traverse"]
+            .iter()
+            .all(|name| argument(call, name).is_none());
+        let mode = argument(call, "mode").map_or(Some("markdown"), Value::as_str);
+        if call.tool().is_none_or(|t| t.value != "nika:fetch") || !as_text || mode != Some("raw") {
+            continue;
+        }
+        let mut readers = wf
+            .tasks
+            .iter()
+            .map(|t| &t.value)
+            .filter(|t| reads(t, fetched));
+        let (Some(reader), None) = (readers.next(), readers.next()) else {
+            continue;
+        };
+        let Some(program) = jq_over(reader, &fetched.id.value) else {
+            continue;
+        };
+        let id = &fetched.id.value;
+        let parsed = &reader.id.value;
+        let advice = if program.trim_start().starts_with("fromjson") {
+            format!(
+                "`{parsed}` decodes the JSON `{id}` fetched as text: `mode: jq` with \
+                 `jq: \"…\"` answers the fields in the fetch itself"
+            )
+        } else if let Some((_, mode, gives)) = HAND_PARSED
+            .iter()
+            .find(|(marks, ..)| marks.iter().any(|mark| program.contains(mark)))
+        {
+            format!(
+                "`{parsed}` picks out of the text of `{id}` what `mode: {mode}` returns parsed: \
+                 {gives}"
+            )
+        } else {
+            continue;
+        };
+        rows.push((id.clone(), advice));
+    }
+    rows
+}
+
+/// The program of a `nika:jq` task whose whole input is the output of
+/// `producer`.
+fn jq_over<'a>(task: &'a RawTask, producer: &str) -> Option<&'a str> {
+    let RawAction::Invoke(call) = &task.action else {
+        return None;
+    };
+    if task.for_each.is_some() || call.tool()?.value != "nika:jq" {
+        return None;
+    }
+    let bare = |text: &str| -> Option<String> {
+        let inner = text.trim().strip_prefix("${{")?.strip_suffix("}}")?;
+        Some(inner.trim().to_owned())
+    };
+    let input = bare(argument(call, "input")?.as_str()?)?;
+    let (_, bound) = task
+        .with
+        .iter()
+        .find(|(name, _)| input == format!("with.{}", name.value))?;
+    (bare(bound.value.as_str()?)? == format!("tasks.{producer}.output"))
+        .then(|| argument(call, "expression")?.as_str())
+        .flatten()
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod tests {
-    use super::longest_chain;
+    use super::{fetch_mode, longest_chain};
     use nika_schema::raw::RawWorkflow;
     use nika_schema::{FileId, ParseMode, parse};
     use serde_json::json;
@@ -100,6 +218,10 @@ mod tests {
             ParseMode::Strict,
         )
         .expect("fixture")
+    }
+
+    fn ids(rows: &[(String, String)]) -> Vec<&str> {
+        rows.iter().map(|(id, _)| id.as_str()).collect()
     }
 
     /// The chain goes from the first wave to the last, and each link says
@@ -131,5 +253,35 @@ mod tests {
         let waves = crate::analyze(&one).expect("a graph").topo_waves;
         assert!(longest_chain(&one, &waves).is_empty());
         assert!(longest_chain(&one, &[]).is_empty());
+    }
+
+    fn parsed_by(mode: &str, program: &str) -> Vec<(String, String)> {
+        fetch_mode(&wf(&format!(
+            "  page:\n    invoke: {{ tool: nika:fetch, args: {{ url: \"https://a.test/x\", mode: {mode} }} }}\n  pick:\n    with: {{ text: \"${{{{ tasks.page.output }}}}\" }}\n    invoke:\n      tool: nika:jq\n      args:\n        input: \"${{{{ with.text }}}}\"\n        expression: '{program}'\n"
+        )))
+    }
+
+    #[test]
+    fn a_mode_parsed_by_hand_is_named() {
+        for (program, said) in [
+            ("fromjson | .items", "`mode: jq`"),
+            ("[scan(\"<loc>([^<]+)</loc>\")]", "`mode: sitemap`"),
+            ("[scan(\"<item>.*?</item>\")]", "`mode: feed`"),
+            ("[scan(\"href=.([^ ]+)\")]", "`mode: links`"),
+            ("capture(\"<title>(?<t>[^<]+)\")", "`mode: metadata`"),
+        ] {
+            let rows = parsed_by("raw", program);
+            assert_eq!(ids(&rows), ["page"], "{program}");
+            assert!(rows[0].1.contains(said), "{program}: {}", rows[0].1);
+        }
+    }
+
+    #[test]
+    fn text_read_as_text_says_nothing() {
+        assert!(parsed_by("raw", "split(\"\\n\")").is_empty());
+        assert!(parsed_by("links", "map(select(test(\"href=\")))").is_empty());
+        // A second reader needs the text itself.
+        let two = "  page:\n    invoke: { tool: nika:fetch, args: { url: \"https://a.test/x\", mode: raw } }\n  pick:\n    with: { text: \"${{ tasks.page.output }}\" }\n    invoke: { tool: nika:jq, args: { input: \"${{ with.text }}\", expression: fromjson } }\n  print:\n    with: { text: \"${{ tasks.page.output }}\" }\n    invoke: { tool: nika:hash, args: { content: \"${{ with.text }}\" } }\n";
+        assert!(fetch_mode(&wf(two)).is_empty());
     }
 }

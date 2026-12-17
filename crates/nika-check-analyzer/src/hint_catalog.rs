@@ -88,6 +88,13 @@ const ROWS: &[(&str, &str)] = &[
          grammars actually apply",
     ),
     (
+        "fetch-mode",
+        "a fetch takes a page or an API answer as text (`mode: raw`) and a \
+         `nika:jq` parses it by hand. `nika:fetch` returns that value itself: \
+         `mode: jq` for the fields of a JSON API, `feed` for RSS or Atom \
+         entries, `sitemap`, `links` or `metadata` for a page",
+    ),
+    (
         "redundant-gate",
         "`after: {x: terminal}` beside a value edge to `x` changes nothing \
          (edges compose by intersection). Tighten to `success` or drop the entry",

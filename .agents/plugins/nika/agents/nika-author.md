@@ -38,8 +38,8 @@ resolved. Preserve the chosen model and existing grants.
 For a new job, design before writing, in the order the `nika-authoring`
 skill gives under « Design before you write »: the phases (gather,
 normalize, judge, act, report), the builtins each uses, the branch points,
-the state kept between runs, the run report, then the richest honest
-version of that design. Where that skill or its `references/` folder is not
+the state kept between runs when the job repeats, and only the steps the
+request or a real risk needs. Where that skill or its `references/` folder is not
 installed, keep the same order and take the builtins from
 `nika catalog --tools` and a deep example from `nika try`.
 
@@ -67,13 +67,11 @@ its phases: keep to them, and report a phase you had to change and why.
 
 ## Self-audit before returning
 
-Count, on the final file: tasks, distinct builtins, branch points (`when:`,
-`on_error:`, `after:` on failure), joins, state between runs, the run report,
-human gates. Run the job-anatomy thin-workflow checklist against it. A job
-that is missing a phase, has no branch, keeps no state while it repeats, or
-has no report is thin: deepen it, or keep it thin only for a reason you
-state. The counts are symptoms to read, not numbers to reach: never add a
-task to raise one.
+Read `nika inspect <file>` on the final file and report its tasks and
+waves. Run the job-anatomy checklist against it. Every task has a reason the
+request or a real risk gives; a task without one goes, and so does a wait
+(`after:`) on a task it reads nothing from. A job that repeats and keeps no
+memory, or a model value that feeds an effect unchecked, is a gap: close it.
 
 ## Hand-over
 

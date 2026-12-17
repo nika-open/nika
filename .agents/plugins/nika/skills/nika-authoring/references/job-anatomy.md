@@ -2,11 +2,10 @@
 
 Read this reference for the matching task; return to [the skill](../SKILL.md) for scope and completion.
 
-A real job is not « read, ask a model, write ». It gathers from its sources,
-makes the data trustworthy, decides what deserves attention, acts only on
-that, and says what it did. Write the design first, then build the richest
-honest version: craft additions by default, effect additions only when the
-person accepts them ([capabilities](capabilities.md)).
+Build what the request asks for, in as few waves as its data allows. Add a
+step only when the request or a real risk needs it; propose an effect nobody
+asked for, never add it ([capabilities](capabilities.md)). The phases below
+are a vocabulary, not a list to fill: a job uses the ones its request needs.
 
 ## The five phases
 
@@ -18,33 +17,21 @@ person accepts them ([capabilities](capabilities.md)).
 | Act | write, edit, draw, send, each effect gated on the data that justifies it | `nika:write`, `nika:edit`, `nika:chart`, `nika:image_generate`, `nika:notify` |
 | Report | build the run report as a value, write it, return it | `nika:inspect` `view: cost`, `nika:jq`, `nika:write`, `nika:emit`, `outputs:` |
 
-## The depth bar
+## Add a step only for a reason
 
-Before handing a job over, it clears this bar or the hand-over says why not:
+Each task reads data another task needs, makes a decision, or carries an
+effect the request named. Before adding one, name its reason: the request
+asked for it, or a real risk needs it (a source that can fail, a model value
+an effect relies on, a job that repeats and must remember, spend that can
+run away). A step added for completeness is padding: a report, a chart, a
+judge or a rewrite of the person's own prompt that nobody asked for adds a
+wave, time and cost, and makes the result no better. The patterns below
+answer such reasons; they are not a list to fill.
 
-- **Real steps.** Each task changes data or makes a decision. A task that only
-  logs is not a step.
-- **Branch points.** At least one `when:` that skips work on a quiet run, and
-  a failure route: an `on_error:` with `on_codes`, or an `after: { <task>: failure }`.
-- **A join.** At least one task binds two or more upstream outputs, or folds a
-  `group:`.
-- **Every phase present.** A job that validates what it reads, keeps state
-  and reports its run ends up calling many builtins; one that calls three is
-  usually missing a phase. Name the missing phase and add it, or say why it
-  does not apply. The count is a symptom to read, never a number to reach: a
-  task added to raise it is padding.
-- **State** when the job repeats: it reports what is new since the last run
-  (offered, not added, where it would bring a gate: « When an addition
-  brings a gate »).
-- **A run report**: what was read, what was decided, what was written, what it
-  cost, and whether a source was missing.
-- **At most one human gate**, on a ground « Approve once, then let it run »
-  names, and none otherwise.
-
-Calibrate on the deep examples: `release-radar` (state and a root gate),
-`config-drift-sentinel` (fingerprint, merge patch, diff, triage),
-`competitor-radar` (date window, bounded fan-out, zip join), `ceo-monday-brief`
-(three-branch gather, one gate, capped synthesis).
+The deep examples show the patterns inside whole jobs: `release-radar`
+(memory between runs), `config-drift-sentinel` (fingerprint, merge patch,
+diff), `competitor-radar` (date window, bounded fan-out, zip join),
+`ceo-monday-brief` (three-branch gather, capped synthesis).
 
 ## Patterns
 
@@ -804,14 +791,14 @@ and which writes an assert leaves behind: each lives in
 [engine behaviors](engine-behaviors.md). Read it before you design
 around a refusal; none of them is a defect of your file.
 
-## Before handing over: the thin-workflow checklist
+## Before handing over: the checklist
 
-Count and report: tasks, distinct builtins, branch points, joins, state, the
-report, gates. Then answer each line, or say in the hand-over why it does not
-apply:
+Report the tasks and the waves `nika inspect` prints. Then answer each line,
+or say in the hand-over why it does not apply:
 
-- [ ] More than three tasks, and more than one phase. A read, infer, write
-      chain is the thin shape.
+- [ ] No step without a reason: each task reads data another task needs,
+      decides, or carries an effect the request named, and no wave waits for
+      a task it reads nothing from.
 - [ ] Every external value (a file, a page, an API answer, a model answer that
       is data) is validated before an effect or a model uses it.
 - [ ] Every `infer:` has `max_tokens:`, and `schema:` when its output is data.
@@ -826,8 +813,9 @@ apply:
       empty sentinel whose `degraded` flag reaches the report and closes the
       state write. None recovers to invented data.
 - [ ] Every retried mutating call carries an `idempotency-key`.
-- [ ] A run report exists as a value, written and returned, by a writer with
-      `after: { <last task>: terminal }` so a failed run keeps it.
+- [ ] When the person asked for a run report, or the job runs unattended, it
+      is written by a writer with `after: { <last task>: terminal }`, so a
+      failed run keeps it.
 - [ ] Every enum lists its safe value first (mock takes the first).
 - [ ] A write behind `when:` either always writes, or removes its stale file
       on the quiet branch.

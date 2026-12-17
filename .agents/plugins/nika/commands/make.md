@@ -106,13 +106,14 @@ stops you by saying so. Otherwise ask for three answers: **build**,
 **revise**, **drop**. Ask nothing the checker already settled. `--plan`
 remembers the card that was shown or approved.
 
-**7 · Build by phase.** Add one phase, run `nika check`, repair what it
-finds, then add the next: validation of what the job reads, state between
-runs and only-new reporting when it repeats, dedupe, a bounded fan-out,
-retry and a marked degraded result for a dead source, typed schemas with
-`max_tokens`, a `nika:assert` budget, a `nika:chart` when there are numbers,
-a run report built as a value with its `nika:inspect` cost. Each stays
-inside the hosts, files, folders and models the user approved. If an
+**7 · Build by phase.** Write one phase, run `nika check`, repair what it
+finds, then write the next. Add a step only when the request or a real risk
+needs it (the job anatomy's « Add a step only for a reason »): a typed
+answer with `max_tokens` where a model value feeds an effect, a retry and a
+marked result for a source that can fail, memory for a job that repeats, a
+bound on a fan-out. Add no report, chart, judge or prompt rewrite the request
+did not ask for. Before the hand-over, read `nika inspect <file>`: no wave
+waits for a task it reads nothing from. Each step stays inside the hosts, files, folders and models the user approved. If an
 addition turns a clean check into `NIKA-SEC-009`, take it back out and
 offer it: do not repair it with a gate. On a long job the `nika-author`
 role can do this step; give it the plan.

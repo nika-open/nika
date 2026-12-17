@@ -165,6 +165,29 @@ judge or gallery unless asked. Wins on: one wave for every image, no metered API
 live: four images in one 51 s wave; Antigravity drew one before its image quota ran out
 (HTTP 429) and Codex drew three, landscape although 1:1 was asked. An image from an API instead: `nika:image_generate` (pack `og-images`).
 
+## What wins, measured
+
+Eight known requests were run for real on three model families, each against the same model
+with one prompt, and judged blind by a model of another family in both orders. What held:
+
+1. **Independent deep readings win.** Several angles on the strong model in one wave, then one
+   arbiter (`recipes/pr-review`). The same work split across a fast model loses.
+2. **A fast model plans or routes;** the reading that decides quality stays on the strong one.
+3. **A judge helps only when candidates really differ:** give each its own lead idea, and judge
+   the whole set at once, not piece by piece (`recipes/repurpose`).
+4. **A deterministic law catches what readers miss,** but it never falls back in silence: a
+   check that could not run (a re-read lost to a 429) is said in the result.
+5. **Against an agent with code or the web for one coherent analysis,** a workflow wins on
+   time only.
+6. **Parallel sessions lose a series' coherence;** one shared brief written first, then given to
+   every session, restores it and stays fast.
+7. **A recurring job wins on time and cost** at equal correctness: memory in the state folder,
+   and no model call when nothing is new.
+8. **A cross-family verifier helps only when it can read the sources** it verifies.
+9. **On the Codex seat, name the output language:** the seat applies the user's own global
+   agent instructions. Keep a fan under about 16 concurrent seat sessions.
+10. **Judge in both orders;** one order favours the candidate shown second.
+
 ## Time, services, programs
 
 - **Scheduled jobs.** A beat in `nika.yaml`, written only when the person asks for the

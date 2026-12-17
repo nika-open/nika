@@ -224,6 +224,15 @@ else
   echo "FAIL the probe asked: $(cat "$ROOT/asked")"
   FAILS=$((FAILS + 1))
 fi
+# The order is a seat, then a local model, then a key: a key is the last resort.
+mkdir -p "$ROOT/seat"
+printf '#!/bin/sh\nexit 0\n' >"$ROOT/seat/claude"
+printf '#!/bin/sh\nexit 0\n' >"$ROOT/seat/claude-agent-acp"
+chmod +x "$ROOT/seat/claude" "$ROOT/seat/claude-agent-acp"
+out="$(env -i PATH="$ROOT/seat:$ROOT/server:/usr/bin:/bin" OPENAI_API_KEY=sk-test-value "$HERE/nika-pick-model.sh" || true)"
+check "picker prefers a signed-in seat to a local model and a key" "$out" "--access claude-code"
+out="$(env -i PATH="$ROOT/server:/usr/bin:/bin" OPENAI_API_KEY=sk-test-value "$HERE/nika-pick-model.sh" || true)"
+check "picker prefers a local model to a key" "$out" "--model ollama/small-local:4b"
 
 # ── the intent hint: one hint per session, silence otherwise
 export CLAUDE_PLUGIN_DATA="$ROOT/plugin-data"

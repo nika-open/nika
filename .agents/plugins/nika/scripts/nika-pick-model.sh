@@ -9,8 +9,9 @@
 # probes the local Ollama port; it installs nothing and prints no key. The
 # model of a keyed route is the provider's cheaper tier in `nika catalog`.
 #
-# Order: a provider key already exported · a running Ollama · the Claude
-# Code seat (needs its ACP adapter) · nothing.
+# Order: the Claude Code seat (needs its ACP adapter) · a running Ollama ·
+# a provider key already exported · nothing. A seat and a local model cost
+# no metered dollars; a key is the last resort, under the run's ceiling.
 #
 # Usage: nika-pick-model.sh            # exit 0 = a route was printed
 #                                       # exit 1 = no route, advice printed
@@ -133,13 +134,10 @@ for row in rows:
   pick "--model $1/${found:-$2}"
 }
 
-# 1 · a key that is already in the environment (names only, never values)
-[ -n "${ANTHROPIC_API_KEY:-}" ] && route anthropic claude-haiku-5-5
-[ -n "${OPENAI_API_KEY:-}" ] && route openai gpt-5-mini
-[ -n "${GEMINI_API_KEY:-}" ] && route gemini gemini-2.5-flash
-[ -n "${MISTRAL_API_KEY:-}" ] && route mistral mistral-small-latest
-[ -n "${GROQ_API_KEY:-}" ] && route groq llama-3.1-8b-instant
-[ -n "${DEEPSEEK_API_KEY:-}" ] && route deepseek deepseek-flash
+# 1 · the Claude Code seat, only when its ACP adapter is installed
+if command -v claude >/dev/null 2>&1 && command -v claude-agent-acp >/dev/null 2>&1; then
+  pick "--access claude-code"
+fi
 
 # 2 · a local Ollama that answers, with at least one model pulled
 if command -v curl >/dev/null 2>&1; then
@@ -148,10 +146,13 @@ if command -v curl >/dev/null 2>&1; then
   [ -n "$first" ] && pick "--model ollama/$first"
 fi
 
-# 3 · the Claude Code seat, only when its ACP adapter is installed
-if command -v claude >/dev/null 2>&1 && command -v claude-agent-acp >/dev/null 2>&1; then
-  pick "--access claude-code"
-fi
+# 3 · a key that is already in the environment (names only, never values)
+[ -n "${ANTHROPIC_API_KEY:-}" ] && route anthropic claude-haiku-5-5
+[ -n "${OPENAI_API_KEY:-}" ] && route openai gpt-5-mini
+[ -n "${GEMINI_API_KEY:-}" ] && route gemini gemini-2.5-flash
+[ -n "${MISTRAL_API_KEY:-}" ] && route mistral mistral-small-latest
+[ -n "${GROQ_API_KEY:-}" ] && route groq llama-3.1-8b-instant
+[ -n "${DEEPSEEK_API_KEY:-}" ] && route deepseek deepseek-flash
 
 # 4 · nothing ready: say the shortest ways out, in plain words
 echo "No model is ready on this machine. Pick one:"

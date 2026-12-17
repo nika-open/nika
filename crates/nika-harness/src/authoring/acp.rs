@@ -84,7 +84,7 @@ impl Completion {
 pub(crate) enum Profile {
     /// claude-agent-acp 0.81.1.
     ClaudeCode,
-    /// codex-acp 1.13.1 (codex 0.156.1).
+    /// codex-acp 2.16.1 (codex 0.178.0) and 1.13.1 (codex 0.156.1).
     Codex,
 }
 
@@ -113,9 +113,21 @@ impl Profile {
         }
     }
 
-    /// The exact adapter version the profile was audited on.
+    /// The newest adapter version the profile was audited on.
     pub(crate) const fn version(self) -> &'static str {
         self.identity().1
+    }
+
+    /// Every adapter version the profile was audited on for `role`, newest first: a
+    /// conversation only where one was measured.
+    pub(crate) fn versions(self, role: Completion) -> Vec<&'static str> {
+        match self {
+            Self::ClaudeCode => vec![VERSION],
+            Self::Codex => (codex::MEASURED.iter())
+                .filter(|measured| role != Completion::Conversation || measured.conversation)
+                .map(|measured| measured.adapter)
+                .collect(),
+        }
     }
 }
 
@@ -149,7 +161,7 @@ impl OneShot {
         }
     }
 
-    /// The exact adapter version the profile was audited on.
+    /// The newest adapter version the profile was audited on.
     pub(crate) const fn version(self) -> &'static str {
         self.profile.version()
     }
@@ -161,17 +173,21 @@ pub(crate) fn refusal(reason: &str) -> HarnessError {
     }
 }
 
-/// Exact local admission, checked on the active connection before session/new.
+/// Exact local admission, checked on the active connection before session/new: the adapter's
+/// name, one of the exact releases its profile was audited on for this role, and ACP v1.
 /// A future version requires a renewed contract test; a name alone grants nothing.
 pub(crate) fn admit(init: &Value, one_shot: OneShot) -> Result<(), HarnessError> {
-    let (name, version) = one_shot.profile.identity();
+    let (name, _) = one_shot.profile.identity();
+    let versions = one_shot.profile.versions(one_shot.role);
+    let reported = init.pointer("/agentInfo/version").and_then(Value::as_str);
     if init.pointer("/agentInfo/name").and_then(Value::as_str) != Some(name)
-        || init.pointer("/agentInfo/version").and_then(Value::as_str) != Some(version)
+        || !reported.is_some_and(|reported| versions.contains(&reported))
         || init.get("protocolVersion").and_then(Value::as_u64) != Some(1)
     {
         return Err(refusal(&format!(
-            "{} requires the audited {name} {version} profile; no native or API fallback",
-            one_shot.label()
+            "{} requires the audited {name} {} profile; no native or API fallback",
+            one_shot.label(),
+            versions.join(" or ")
         )));
     }
     Ok(())
@@ -445,7 +461,11 @@ pub(crate) async fn run(
             HarnessEvent::Notice { .. } => {}
             HarnessEvent::Completed { outcome } if outcome.images.is_empty() => {
                 progress.reach(Phase::Completion);
-                return completed(*outcome, one_shot.version());
+                // The release admitted at `initialize` (`admit`): one of the audited ones.
+                let attested = (outcome.agent_info.as_ref())
+                    .and_then(|info| info.version.clone())
+                    .unwrap_or_else(|| one_shot.version().to_owned());
+                return completed(*outcome, &attested);
             }
             HarnessEvent::PermissionAsked { reply, .. }
             | HarnessEvent::EscalationAsked { reply, .. } => {

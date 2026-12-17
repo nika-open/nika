@@ -125,10 +125,13 @@ fn the_seat_fix_names_the_live_pin_never_teaches_the_wrapper_as_a_pin() {
     let fix = unsigned.fix.as_deref().expect("a fix");
     assert!(fix.contains("sign in to Claude Code itself"), "{fix}");
     assert!(fix.contains("--access claude-code"), "{fix}");
-    // The authenticated seat teaches nothing.
+    // The authenticated seat on its newest measured release teaches nothing.
+    let newest = nika_types::access::HarnessBoundary::for_seat("claude-code")
+        .and_then(|row| row.releases.iter().max().copied())
+        .expect("a measured release");
     let ready = super::harness_finding_from_parts(
         "claude-code",
-        Some((0, 23)),
+        Some((newest.major, newest.minor)),
         Some(true),
         package,
         true,
@@ -257,12 +260,49 @@ fn a_runtime_the_host_switch_hides_says_it_was_not_looked_for() {
     }
 }
 
+/// #2475 · a signed-in seat whose adapter is older than the newest release this nika measured
+/// is a warning whose fix names that release and the command that installs it: the models the
+/// seat lists are its adapter's own. On the newest release, or a later one, it is ready.
+#[cfg(feature = "access-harness")]
+#[test]
+fn an_older_seat_adapter_is_told_the_release_and_the_command_to_update_it() {
+    let package = "@agentclientprotocol/codex-acp";
+    let older =
+        super::harness_finding_from_parts("codex", Some((1, 13)), Some(true), package, true, None);
+    assert!(matches!(older.level, super::Level::Warn), "{older:?}");
+    assert_eq!(
+        older.fix.as_deref(),
+        Some(
+            "its adapter lists only the models its own release knows; update it to \
+             @agentclientprotocol/codex-acp 2.16.1, the newest release this nika measured: \
+             `npm i -g @agentclientprotocol/codex-acp@2.16.1`"
+        )
+    );
+    assert!(
+        older.detail.contains("detected (v1.13)"),
+        "{}",
+        older.detail
+    );
+    for current in [(2, 16), (2, 17)] {
+        let ready = super::harness_finding_from_parts(
+            "codex",
+            Some(current),
+            Some(true),
+            package,
+            true,
+            None,
+        );
+        assert!(matches!(ready.level, super::Level::Ok), "{current:?}");
+        assert_eq!(ready.fix, None, "{current:?}");
+    }
+}
+
 /// An installed seat whose release is outside the pin is told so, with the probe's own words,
 /// and never told to install the program it already has.
 #[cfg(feature = "access-harness")]
 #[test]
 fn an_installed_seat_outside_the_pin_is_told_so_not_to_install_it() {
-    let note = "adapter `codex`: handshake version 2.13 is outside the pin (>= 0.16 · major <= 1)";
+    let note = "adapter `codex`: handshake version 3.0 is outside the pin (>= 0.16 · major <= 2)";
     let finding = super::outside_pin_finding("codex", note, "@agentclientprotocol/codex-acp");
     assert_eq!(
         finding.detail,

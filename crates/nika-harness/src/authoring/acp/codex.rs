@@ -1,13 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
-//! The Codex ACP completion profile: codex-acp 1.13.1 and the codex 0.156.1 it bundles.
+//! The Codex ACP completion profile: codex-acp 1.13.1 and the codex 0.156.1 it bundles, and
+//! codex-acp 2.16.1 and the codex 0.178.0 it bundles ([`MEASURED`]).
 //!
 //! Codex has no empty-tools switch, so the profile closes each tool-bearing surface BEFORE
 //! the adapter starts, and proves it on the exact binary the adapter will run:
 //!
-//! - every tool-bearing feature off (the measured direct-profile list, all present in 0.156.1)
+//! - every tool-bearing feature off (the measured direct-profile list, all present in 0.156.1
+//!   and in 0.178.0, where `worktrees` and `realtime_conversation` are at the stage `removed`)
 //!   and the non-feature tool surfaces off (web search, agents, plan, user input, skills);
+//! - on 0.178.0, the binary's own model catalog handed back with each model's tool settings
+//!   neutral (`model_catalog_json`, read back with `debug models`): from codex-cli 0.174 a
+//!   model's catalog entry shows it tools whatever the features say. Measured over ACP on
+//!   2026-12-17 with `gpt-6.3-astra`: under the features alone the model listed a JavaScript
+//!   `exec`, `wait`, `apply_patch` and the MCP resource tools and called one of them; under the
+//!   catalog too it listed none and called none;
 //! - the plugins feature off, then every MCP server the configuration still defines disabled
 //!   by name (an empty ACP `mcpServers` list keeps inherited servers, and an empty table
 //!   merges instead of clearing);
@@ -45,8 +53,58 @@ use serde_json::{Map, Value, json};
 
 /// The adapter identity this profile was built and measured for.
 pub(crate) const NAME: &str = "@agentclientprotocol/codex-acp";
-/// The exact adapter version (it pins the bundled codex 0.156.1).
-pub(crate) const VERSION: &str = "1.13.1";
+
+/// One adapter release the profile was measured on: the codex-cli minor it bundles, the form
+/// the profile takes on that minor, and whether a Session conversation was measured on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Measured {
+    /// The adapter release, as its `initialize` reports it.
+    pub(crate) adapter: &'static str,
+    /// The `(major, minor)` of the codex-cli it bundles (npm pins it to that minor).
+    pub(crate) codex: (u32, u32),
+    /// The flags alone, or the flags and the model catalog.
+    pub(crate) form: crate::infer::tool_free::Profile,
+    /// Whether a conversation (Nika's tool server mounted) was measured on it.
+    pub(crate) conversation: bool,
+}
+
+/// The releases the profile was measured on, newest first. 1.13.1 with codex 0.156.1
+/// (2026-10): the features alone. 2.16.1 with codex 0.178.0 (2026-12-17, a `ChatGPT` sign-in,
+/// `gpt-6.3-astra`): the features and the catalog; one-shots only, no conversation measured.
+pub(crate) const MEASURED: [Measured; 2] = [
+    Measured {
+        adapter: "2.16.1",
+        codex: (0, 178),
+        form: crate::infer::tool_free::Profile::FlagsAndCatalog,
+        conversation: false,
+    },
+    Measured {
+        adapter: "1.13.1",
+        codex: (0, 156),
+        form: crate::infer::tool_free::Profile::Flags,
+        conversation: true,
+    },
+];
+
+/// The newest adapter release the profile was measured on.
+pub(crate) const VERSION: &str = MEASURED[0].adapter;
+
+/// The form the profile takes on the codex-cli `(major, minor)` a measured release bundles.
+/// `None`: no measured release bundles that minor.
+pub(crate) fn form_on(codex: (u32, u32)) -> Option<crate::infer::tool_free::Profile> {
+    MEASURED
+        .iter()
+        .find(|measured| measured.codex == codex)
+        .map(|measured| measured.form)
+}
+
+/// The codex-cli minors the profile was measured on, as a refusal names them.
+pub(crate) fn measured_minors() -> String {
+    let minors: Vec<String> = (MEASURED.iter())
+        .map(|measured| format!("{}.{}", measured.codex.0, measured.codex.1))
+        .collect();
+    minors.join(", ")
+}
 /// The ACP mode applied and read back before the prompt.
 pub(crate) const MODE: &str = "read-only";
 /// The variable a conversation's Codex reads Nika's tool server bearer from

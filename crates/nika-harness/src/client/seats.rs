@@ -186,12 +186,15 @@ pub(super) fn offered_names(option: Option<&Value>, models: Option<&Value>) -> S
 
 /// The refusal of a requested model that neither the model option nor a usable legacy list
 /// (`legacy`, from [`legacy_list`]) names, before any prompt. `listed`: the session sent a
-/// legacy list, which the refusal says was not used when `legacy` set it aside.
+/// legacy list, which the refusal says was not used when `legacy` set it aside. `adapter`: the
+/// name and release the adapter reported on `initialize`; when its seat was measured on a newer
+/// release, the refusal names it and the command that installs it, since the list is the
+/// adapter's own (`HarnessBoundary::newer_release_hint`).
 pub(super) fn no_such_model(
     wanted: &str,
-    option: Option<&Value>,
-    legacy: Option<&Value>,
+    (option, legacy): (Option<&Value>, Option<&Value>),
     listed: bool,
+    (agent, release): (Option<&str>, Option<&str>),
 ) -> HarnessError {
     let unused = if listed && legacy.is_none() {
         "; this adapter selects a model only through its session model option, so its legacy \
@@ -199,10 +202,14 @@ pub(super) fn no_such_model(
     } else {
         ""
     };
+    let newer = agent
+        .and_then(|agent| HarnessBoundary::newer_release_hint(agent, release))
+        .map(|hint| format!("; {hint}"))
+        .unwrap_or_default();
     HarnessError::Selection {
         reason: format!(
             "the harness offers no model `{wanted}` — it offers: {} (name one of these on \
-             `model:`, or `default` for the harness's own choice){unused}",
+             `model:`, or `default` for the harness's own choice){unused}{newer}",
             offered_names(option, legacy)
         ),
     }

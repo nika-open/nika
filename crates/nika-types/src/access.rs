@@ -947,7 +947,7 @@ pub use profile::{ProfileBinding, is_profile_name};
 mod boundary;
 pub use boundary::{
     HARNESS_IMAGES_ADVICE, HARNESS_SHARED_RESIDUAL, HARNESS_UNRESOLVED_PATH, HarnessBoundary,
-    SessionBoundary, UNMEASURED_HARNESS_UNASKED, unmeasured_check_advice,
+    NewerRelease, SessionBoundary, UNMEASURED_HARNESS_UNASKED, unmeasured_check_advice,
 };
 
 // The adapter releases a measured row was made on, as data compared with the release an
@@ -1474,15 +1474,15 @@ mod tests {
     }
 
     /// The Codex line names the release to install, the newest one the seat's boundary was
-    /// measured on: its package now publishes a major the seat's pin does not accept, so the
-    /// line without a version would install an adapter the seat refuses. The sentence reads
+    /// measured on: a line without a version would install whatever release the package
+    /// publishes next, which the seat runs as one it has not measured. The sentence reads
     /// the release from the measured row. A seat off the list names its package alone.
     #[test]
     fn the_codex_install_line_names_the_release_its_boundary_was_measured_on() {
         assert_eq!(
             HarnessRuntime::CODEX.acp_missing(),
             "Codex is installed, but Nika talks to it through ACP. \
-             Install `codex-acp` (`npm i -g @agentclientprotocol/codex-acp@1.13.1`) \
+             Install `codex-acp` (`npm i -g @agentclientprotocol/codex-acp@2.16.1`) \
              or choose an API key or a local engine instead (`nika doctor --verbose` lists them)."
         );
         for seat in INSTALL_NAMES_RELEASE {

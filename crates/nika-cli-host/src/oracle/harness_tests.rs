@@ -38,7 +38,7 @@ fn a_harness_agent_task_is_told_its_boundary_and_keeps_its_bridged_grants() {
     assert_eq!((hints[0].0, hints[0].1), ("harness", "draw"));
     assert_eq!(
         hints[0].2,
-        nika_types::access::HarnessBoundary::CODEX_ACP.check_advice(true)
+        nika_types::access::HarnessBoundary::CODEX_ACP_2.check_advice(true)
     );
     assert!(
         hints[0].2.contains("in mode `read-only`")

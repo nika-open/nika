@@ -41,7 +41,7 @@ use nika_harness::{
 };
 use nika_kernel::ai::harness::HarnessError;
 use nika_kernel::ai::text as received;
-use nika_types::access::{ServiceTier, shown_release};
+use nika_types::access::{HarnessBoundary, ServiceTier, shown_release};
 use serde::Serialize;
 
 use super::seat_refusal::{Refusal, SCHEMA, refuse};
@@ -404,12 +404,23 @@ fn findings(readings: &[SeatReading], named: bool) -> Vec<Finding> {
     readings
         .iter()
         .map(|reading| match &reading.offer {
-            Ok(offer) => Finding {
-                level: Level::Ok,
-                label: "seat".to_owned(),
-                detail: offer_words(&reading.seat, offer),
-                fix: None,
-            },
+            // The models are the adapter's own list: an adapter older than the newest release
+            // its seat was measured on can hide newer ones, so the row says which to install.
+            Ok(offer) => {
+                let newer = (offer.agent_name.as_deref()).and_then(|agent| {
+                    HarnessBoundary::newer_release_hint(agent, offer.agent_version.as_deref())
+                });
+                Finding {
+                    level: if newer.is_some() {
+                        Level::Warn
+                    } else {
+                        Level::Ok
+                    },
+                    label: "seat".to_owned(),
+                    detail: offer_words(&reading.seat, offer),
+                    fix: newer,
+                }
+            }
             Err(refused) => Finding {
                 level: if named { Level::Fail } else { Level::Warn },
                 label: "seat".to_owned(),

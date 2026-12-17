@@ -99,6 +99,7 @@ but a record is not a decision:
 
 | Seat (measured on) | Its default | Mode Nika holds | Still done without asking |
 |---|---|---|---|
+| `codex` (codex-acp 2.16.1, codex 0.178.0) | the mode your Codex configuration names (`agent-full-access` under `sandbox_mode = "danger-full-access"`), else `agent`: Codex's own reviewer approves | `read-only`: a read-only sandbox, every approval goes to Nika | reads any file; writes only its own `~/.codex` (generated images, session logs, state); runs any program inside its read-only sandbox, and runs its tools through a JavaScript "code mode"; calls its configured MCP tools marked `readOnlyHint: true` (not measured on this release, stated as on 1.13.1); opens pages with its hosted web tool, even under `permits: {}`, so untrusted web content reaches the model; starts every configured MCP server when the session begins; applies your global `~/.codex/AGENTS.md` and your Codex plugins. Every write asks: an edit (`apply_patch`) asks with its paths, which Nika judges against `permits.fs.write`; a command that writes, to the project or to `/tmp`, fails in the sandbox and asks to run outside it, which always pauses. A write to `$TMPDIR` fails in the sandbox. Network stays off for its commands unless it asks. |
 | `codex` (codex-acp 1.13.1, codex 0.156.1) | `agent`: Codex's own reviewer approves | `read-only`: every approval goes to Nika | reads any file; writes the project, `/tmp`, `$TMPDIR` and its own `~/.codex` (generated images, session logs, state); runs any program inside its own sandbox, and runs its tools through a JavaScript "code mode"; calls its configured MCP tools marked `readOnlyHint: true`, remote ones included, so a Codex MCP approval rarely reaches Nika; opens pages with its hosted web tool, even under `permits: {}`, so untrusted web content reaches the model; starts every configured MCP server when the session begins; applies your global `~/.codex/AGENTS.md` and your Codex plugins. This adapter has no read-only sandbox: **even with no `fs.write` grant, the project stays writable.** Network stays off for its commands unless it asks. |
 | `claude-code` (claude-agent-acp 0.81.1, Claude Code 2.1.280) | your `permissions.defaultMode` (`auto` lets a classifier decide) | `default` ("Manual"): edits and commands ask | reads files in the project; runs commands Claude Code classifies as read-only; fetches documentation hosts it pre-approves; applies a managed Claude Code policy when the machine has one. `bypassPermissions` is withheld, and your own Claude configuration is not loaded (see below). |
 | `gemini-cli` (0.62.0) | `default`, or your `--approval-mode` / settings | `default` | reads files in the project (its file tools refuse paths outside it); runs shell commands it judges safe reads; Google web searches. |
@@ -106,23 +107,27 @@ but a record is not a decision:
 
 Each measured row (`codex`, `claude-code` and `gemini-cli`) holds for the
 adapter that names itself as the row's adapter in its `initialize` answer,
-on the release the row names. The `codex` row holds for an adapter that
-answers `@agentclientprotocol/codex-acp` or `codex-acp` (the older
-`@zed-industries/codex-acp` package answers `codex-acp`), the `claude-code`
-row for `@agentclientprotocol/claude-agent-acp` and the `gemini-cli` row for
+on the release the row names. The `codex` rows hold for an adapter that
+answers `@agentclientprotocol/codex-acp`, and the 1.13.1 row also for one
+that answers `codex-acp` (the older `@zed-industries/codex-acp` package,
+which never had a 2.x), the `claude-code` row for
+`@agentclientprotocol/claude-agent-acp` and the `gemini-cli` row for
 `gemini-cli`. On another release of that same adapter that the seat still
-accepts (the `codex` seat takes 0.16 through every 1.x release, the
+accepts (the `codex` seat takes 0.16 through every 2.x release, the
 `claude-code` seat 0.23 through every 0.x release, the `gemini-cli` seat
 0.37 through every 0.x release), and on a `gemini-cli` session whose adapter
-reports no release, Nika applies the same row: it selects and reads back the
-same mode, refuses to start when the adapter does not offer or keep it, and
-still reads a Codex command ask as one that leaves its sandbox. What it says
-changes: after the row's text, the `permit_checked` record adds one
-sentence, for example "What the harness does without asking was measured on
-claude-agent-acp 0.81.1; this session's adapter reports release `0.112.0`,
-on which it was not measured." When the adapter does not offer the mode or
-does not confirm it, the refusal before the prompt ends with the same
-sentence. What the harness does without asking may differ on that release.
+reports no release, Nika applies the row of the same major release (the
+`codex` seat's 2.x row for a 2.x release, its 1.x row for a 1.x or an older
+release; the newest row when the release cannot be read): it selects and
+reads back the same mode, refuses to start when the adapter does not offer
+or keep it, and still reads a Codex command ask as one that leaves its
+sandbox. What it says changes: after the row's text, the `permit_checked`
+record adds one sentence, for example "What the harness does without asking
+was measured on claude-agent-acp 0.81.1; this session's adapter reports
+release `0.112.0`, on which it was not measured." When the adapter does not
+offer the mode or does not confirm it, the refusal before the prompt ends
+with the same sentence. What the harness does without asking may differ on
+that release.
 `nika check` reads neither the installed adapter's name nor its release, so
 its `[harness]` hint states the seat's row as it is, without that sentence,
 whichever adapter is installed.
@@ -137,20 +142,23 @@ its sessions run this way.
 A release outside the accepted range is refused before any session. The
 `codex` and `claude-code` seats judge the release the adapter reports in its
 `initialize` answer, and their refusal names the accepted range and what to
-install: the maintained package at the release the row was measured on, such
-as `@agentclientprotocol/codex-acp 1.13.1`; an answer that reports no
-release is refused there too. The `gemini-cli` seat judges what
+install: the maintained package at the newest release the seat was measured
+on, such as `@agentclientprotocol/codex-acp 2.16.1`; an answer that reports
+no release is refused there too. The `gemini-cli` seat judges what
 `gemini --version` prints: outside its range, the refusal names the range
 and says that a version Nika has not read speaks a dialect it cannot judge,
 with no release to install.
 
 The `codex` seat's install lines name that same release. When Codex is
 installed without its adapter, the message says
-`npm i -g @agentclientprotocol/codex-acp@1.13.1`, and so does the install
-pointer `nika doctor` prints for the seat. The package now publishes a 2.x
-major, outside the seat's range, so an install without a version gets an
-adapter the seat refuses. The `claude-code` lines name no release: on
-2026-12-08, every release of its package is inside the seat's range.
+`npm i -g @agentclientprotocol/codex-acp@2.16.1`, and so does the install
+pointer `nika doctor` prints for the seat. An install without a version gets
+the package's latest release, which the seat runs as a carried release when
+it is not 2.16.1. codex-acp 1.13.1 stays measured and admitted; its bundled
+codex 0.156.1 does not list the current models (`gpt-6.3-astra` is served
+from 2.16.1, whose codex is 0.178.0). The `claude-code` lines name no
+release: on 2026-12-08, every release of its package is inside the seat's
+range.
 
 On the `codex` and `claude-code` seats, when the adapter names itself as one
 of the two rows' adapters, a model named for a run or for a Session
@@ -303,14 +311,14 @@ has no row for them:
   no way to set a title, so Nika cannot prevent that call; an `agent:` task
   on it says so once per session, in the `why` of its session-mode
   `permit_checked` row ([Reading the trace](#reading-the-trace)). The seat
-  admits codex-acp 0.16 to 1.x for `agent:` tasks and exactly 1.13.1 for ACP
-  `infer:` turns, authoring and conversations; the other releases in that
-  range were not read for this.
+  admits codex-acp 0.16 to 2.x for `agent:` tasks, exactly 1.13.1 or 2.16.1
+  for ACP `infer:` turns and authoring, and exactly 1.13.1 for
+  conversations (no conversation was measured on 2.16.1); the other
+  releases in that range were not read for this.
 - A release that lets a client set the title (`sessionCapabilities.title` in
-  its `initialize` answer; codex-acp 2.12.0 does, and is outside what the
-  seat admits today) receives `session/set_title` from Nika on the `codex`
-  seat right after `session/new`, before any selection and before the first
-  prompt. Every kind of session is titled but an offer listing, which gets
+  its `initialize` answer; codex-acp 2.12.0 and 2.16.1 do) receives
+  `session/set_title` from Nika on the `codex` seat right after
+  `session/new`, before any selection and before the first prompt. Every kind of session is titled but an offer listing, which gets
   no title. The title names the kind of session (`Nika agent`, `Nika infer`,
   `Nika authoring` or `Nika conversation`): never the prompt, the system
   text or a value. Nika waits for the answer up to the `initialize`
@@ -335,6 +343,33 @@ has no row for them:
   as Nika's `agent:`, `infer:` and authoring sessions do to receive typed
   turn failures. 1.13.1 does not read it and makes no such call. No other seat
   receives it.
+
+What changed between codex-acp 1.x and 2.x, as the seat reads it. 2.x is a
+rewrite over Codex's app server that still speaks ACP v1 and answers the
+same `agentInfo.name`. Measured on 2.16.1 (codex 0.178.0) on 2026-12-17:
+
+- **Its modes.** `read-only` is a read-only sandbox (on 1.13.1 it was a
+  workspace sandbox), and a `workspace-write` mode joins `agent` and
+  `agent-full-access`. A session starts in the mode your Codex configuration
+  names. Nika still selects and reads back `read-only` before the prompt.
+- **Its asks.** A permission ask carries no `kind`, and its title and reason
+  ride under `_meta.jetbrains.air.permission`. Nika reads both places, and an
+  ask that names no kind takes the kind its call was announced with (an ACP
+  ask is an update of that call): a command ask still asks to leave the
+  sandbox, and an edit ask is judged against `permits.fs.write`.
+- **Its images.** An `Image generation` call carries no `rawOutput`: its one
+  image block (`data`, `mimeType`, and a `uri` naming Codex's own copy) is
+  the image, and its `completed` status confirms it. The image request's
+  text (the revised prompt) is not read from it.
+- **Its model, effort and speed.** The model option lists the account's
+  current models (`gpt-6.3-astra` included), the effort is its own
+  `reasoning_effort` option (`low` to `max`, `ultra`, and `persistent` on
+  `gpt-6.3-astra`), and the speed is `fast-mode` under the category `speed`
+  (`off`, `fast`, and `ultrafast` when the plan has it).
+- **A spent quota.** It answers the prompt with ACP's `-32003`, naming the
+  instant the quota comes back. Nika records it as on 1.13.1: a failed turn
+  on a limit, `quota` with `resets_at` (in UTC) when the answer named it.
+  The account's allowance itself (`quota/status`) is not read.
 
 If a task must not write anything, or must not read outside the project, do
 not rely on `permits:` alone on a harness seat: run it on an API or local model
@@ -387,9 +422,16 @@ direct command does not meet the task's grade or failed.
   and quotes the title: `the harness reported a limit it reached and does not
   say which (turns, budget, context or retries); its report: "…"`. It never
   says the access was refused, and never names `max_turns` as the cause.
-- codex-acp 1.13.1, the release the Codex seat is measured on, is the one
-  exception: a `limit` it reports as an `error` that offers no action is its
-  spent usage quota, and nothing else. The record reads
+- A seat that answers the prompt with ACP's quota error (`-32003`; codex-acp
+  2.16.1 does on a spent usage quota, API-key budget, project or
+  organization budget) leaves `limit: quota`, with `resets_at` when the
+  error names the instant the quota comes back (its `resetsAt`, recorded in
+  UTC, `reset_zone` `UTC`), and the message `the harness reported its usage
+  quota is spent until <instant>; its report: "…"`. Read in codex-acp
+  2.16.1's source, not observed on a live spent quota.
+- codex-acp 1.13.1, the release the Codex seat was first measured on, is the
+  other exception: a `limit` it reports as an `error` that offers no action is
+  its spent usage quota, and nothing else. The record reads
   `limit: quota`, and the message `the harness reported its usage quota is
   spent until <instant>; its report: "…"`. Codex's own sentence ends with
   `try again at` and a time, which Nika reads to date `resets_at`:
@@ -794,16 +836,19 @@ run:
   the session keeps its own tier, and the receipt records none.
 - On the codex seat, Nika selects the model, the effort, the tier and the
   session mode in that order, and reads the whole selection back before the
-  first prompt. `fast` is sent as codex-acp's `fast-mode: on`, `standard` as
-  `off`.
+  first prompt. On codex-acp 2.16.1, `fast` is sent as its `fast-mode: fast`
+  (category `speed`), `standard` as `off`; on 1.13.1, as `fast-mode: on`
+  (category `model_config`) and `off`.
 - The session decides whether the selected model offers a fast tier. Codex
   lists the option only for a model that supports one. When the option is
   missing, or the read-back does not hold the value, the task fails
   `NIKA-INFER-001` before any prompt is sent, with the class `selection` in
   `error.details.access`. Nika never serves `fast` at the regular tier.
-- The binding was measured on codex-acp 1.13.1 and is held for that release.
-  Another release of the adapter refuses a declared tier until it is
-  measured: install 1.13.1, or remove the key.
+- Each binding was measured on its release, codex-acp 2.16.1 or 1.13.1, and
+  is held for that release. Another release of the adapter refuses a declared
+  tier until it is measured: install a measured release, or remove the key.
+  On 2.16.1 a tier the plan does not offer is not listed; one selected on a
+  model that does not offer it reads back `off`, which Nika refuses.
 - Only an ACP session carries a tier. An API or local route, a seat with no
   measured speed control (claude-code today) and an `infer:` task outside
   `protocol: acp` are refused by `nika check` and by the run before task 1
@@ -904,7 +949,8 @@ answer is a `nika/access-offer@1` document:
   legacy list is never read: a model only it names is `not_offered`, as a
   run refuses it.
 - The tiers are `unobserved`, with the reason, on an adapter or a release
-  whose speed control is not measured (anything but codex-acp 1.13.1 today).
+  whose speed control is not measured (anything but codex-acp 2.16.1 and
+  1.13.1 today).
 - A session that gives no offer is a row with `"status": "unavailable"`, the
   engine's number for what a run would meet before its prompt (`NIKA-1803`
   adapter absent, silent or outside its pin; `NIKA-1804` session death;
@@ -942,6 +988,13 @@ nika doctor --seats --json       # the nika/seat-offers@1 document
   bounded and says how many values it left out (`+N more`). An id that is
   not short printable ASCII is left out, and no control or format character
   from the adapter reaches the terminal or the JSON.
+- The models are the adapter's own list, not every model the application
+  behind it serves. When the adapter is older than the newest release this
+  `nika` measured for the seat, the row is a warning whose fix names that
+  release and the command that installs it, for example on codex-acp
+  1.13.1: `npm i -g @agentclientprotocol/codex-acp@2.16.1`. Plain
+  `nika doctor` says the same on the seat's row, and a run whose model the
+  session does not list ends its refusal with the same sentence.
 - `--seats` refuses beside `--ping` and `--verbose`, and a build of `nika`
   without agent seats refuses `--seats` instead of running the plain doctor.
 

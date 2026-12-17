@@ -234,7 +234,7 @@ fn claude_code_and_codex_carry_attested_acp_one_shots() {
         codex
             .attestation
             .proof
-            .contains("RESIDUE: apply_patch stays callable"),
+            .contains("RESIDUE on 1.13.1: apply_patch stays callable"),
         "the Codex contract names its residue: {}",
         codex.attestation.proof
     );
@@ -839,9 +839,9 @@ async fn the_codex_profile_admits_only_codex_acp() {
         .await
         .expect_err("another adapter");
     assert!(
-        refused
-            .to_string()
-            .contains("requires the audited @agentclientprotocol/codex-acp 1.13.1 profile"),
+        refused.to_string().contains(
+            "requires the audited @agentclientprotocol/codex-acp 2.16.1 or 1.13.1 profile"
+        ),
         "{refused}"
     );
 }

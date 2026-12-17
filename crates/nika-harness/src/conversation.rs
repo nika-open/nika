@@ -586,7 +586,12 @@ pub(crate) fn opening(
         .pointer("/agentCapabilities/loadSession")
         .and_then(Value::as_bool);
     let (selection, model) = selection;
-    json!({"profile": "conversation", "adapter_version": profile.version(),
+    // The release admitted at `initialize`: one the profile was audited on for a conversation.
+    let audited = profile.versions(crate::authoring::acp::Completion::Conversation);
+    let version = (init.pointer("/agentInfo/version").and_then(Value::as_str))
+        .or_else(|| audited.first().copied())
+        .unwrap_or_else(|| profile.version());
+    json!({"profile": "conversation", "adapter_version": version,
         "transport": {"chosen": transport.as_str(), "mounted_by": mounted_by,
             "advertised": advertised, "offered": offered},
         "server": {"name": offer.name, "tools": offer.tools.len()},

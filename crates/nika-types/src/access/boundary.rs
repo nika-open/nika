@@ -23,7 +23,7 @@ use alloc::borrow::ToOwned;
 use alloc::format;
 use alloc::string::String;
 
-use super::release::{AdapterRelease, reported_release, shown_release};
+use super::release::{AdapterRelease, major_of, reported_release, shown_release};
 
 /// One measured confinement of a harness adapter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -174,6 +174,50 @@ impl HarnessBoundary {
         models_through_option: true,
     };
 
+    /// codex-acp 2.16.1 (it bundles codex 0.178.0). A rewrite over Codex's app server, whose
+    /// modes are read from its source (`AgentMode.ts`) and its `session/new` answer: `read-only`
+    /// ("Read-only": approval policy `on-request`, reviewed by the user, which is the client,
+    /// over a read-only sandbox with no network); `workspace-write` (the same approvals over a
+    /// `workspaceWrite` sandbox: the session root, `/tmp` and `$TMPDIR`); `agent` (Codex's own
+    /// auto-reviewer over that sandbox); `agent-full-access` (no sandbox, no approval); and any
+    /// permission profile the user configured, as `permission-profile:<id>`. A session starts
+    /// in the mode the user's configuration names (`agent-full-access` under
+    /// `sandbox_mode = "danger-full-access"`), else `agent`. Both confinements select
+    /// `read-only`, so every write asks: an edit asks with its paths, which Nika judges against
+    /// `permits.fs`, and a command asks to leave the sandbox, which always pauses. Measured with
+    /// real Codex on 2026-12-17, the client answering every ask with a refusal: in `read-only`,
+    /// `ls` and a read of a file outside the project ran without asking; a write to the project,
+    /// to `/tmp` (by a command or by `apply_patch`) asked, and a refused ask cancelled the turn;
+    /// a write to `$TMPDIR` failed in the sandbox; `curl` failed in the sandbox, then asked to
+    /// run outside it; its hosted web tool opened a page without asking; an image it generated
+    /// was saved under `~/.codex/generated_images`. Its model is shown a JavaScript code mode
+    /// (`exec`, `wait`) by the model's own catalog entry. Not measured on this release and
+    /// carried from 1.13.1 as the stricter reading: its MCP tools marked `readOnlyHint` run
+    /// without asking, and every configured MCP server starts with the session.
+    pub const CODEX_ACP_2: Self = Self {
+        seat: "codex",
+        agents: &["@agentclientprotocol/codex-acp"],
+        measured_on: "codex-acp 2.16.1",
+        releases: &[AdapterRelease::new(2, 16, 1)],
+        read_only_mode: "read-only",
+        workspace_write_mode: "read-only",
+        reads_unasked: "any file",
+        writes_unasked: Some("its own ~/.codex"),
+        runs_unasked: Some(
+            "any program in its own read-only sandbox, its tools through a JavaScript code mode \
+             and its MCP tools marked readOnlyHint (remote ones included)",
+        ),
+        fetches_unasked: Some("pages with its hosted web tool, whose content reaches the model"),
+        loads_unasked: Some(
+            "starts every configured MCP server and applies your global ~/.codex/AGENTS.md \
+             and Codex plugins",
+        ),
+        asked_command_leaves_sandbox: true,
+        delivers_images: true,
+        // Its legacy model list still names `model[effort]` ids; the option is the way in.
+        models_through_option: true,
+    };
+
     /// claude-agent-acp 0.81.1 (Claude Code 2.1.280). Its modes: `default` ("Manual": every
     /// edit and every non-read-only command asks), `acceptEdits`, `plan`, `auto` (a classifier
     /// decides, approvals rarely reach the client) and `bypassPermissions`. A session starts in
@@ -235,11 +279,20 @@ impl HarnessBoundary {
         models_through_option: false,
     };
 
-    /// Every measured adapter, in the registry's order (gemini first · Anthropic last).
-    pub const MEASURED: [Self; 3] = [Self::GEMINI_CLI, Self::CODEX_ACP, Self::CLAUDE_AGENT_ACP];
+    /// Every measured adapter, in the registry's order (gemini first · Anthropic last). The
+    /// rows of one adapter come newest first: the newest is the one a seat names when no
+    /// release is known.
+    pub const MEASURED: [Self; 4] = [
+        Self::GEMINI_CLI,
+        Self::CODEX_ACP_2,
+        Self::CODEX_ACP,
+        Self::CLAUDE_AGENT_ACP,
+    ];
 
     /// The measured boundary of the adapter that reported `agent_name` on `initialize`,
-    /// whatever its release: [`Self::for_release`] says whether it was measured on it.
+    /// whatever its release: its newest row. Every row of one adapter states the same
+    /// [`Self::asked_command_leaves_sandbox`], [`Self::delivers_images`] and
+    /// [`Self::models_through_option`]. [`Self::for_release`] picks the row of a release.
     #[must_use]
     pub fn for_agent(agent_name: &str) -> Option<Self> {
         Self::MEASURED
@@ -248,19 +301,30 @@ impl HarnessBoundary {
     }
 
     /// The boundary of the adapter that reported `agent_name` and the release `reported` on
-    /// `initialize`: measured when the row was made on that release, carried otherwise (a
-    /// release the client cannot read, or none, is carried, never measured). `None`: no row
-    /// for that name, so the unmeasured rule applies.
+    /// `initialize`: measured when one of its rows was made on that release, carried otherwise
+    /// (a release the client cannot read, or none, is carried, never measured). A carried
+    /// session keeps the row of the same major release when the adapter has one (its modes are
+    /// that major's), else the adapter's newest row. `None`: no row for that name, so the
+    /// unmeasured rule applies.
     #[must_use]
     pub fn for_release(agent_name: &str, reported: Option<&str>) -> Option<SessionBoundary> {
-        let row = Self::for_agent(agent_name)?;
+        let newest = Self::for_agent(agent_name)?;
+        let rows = || {
+            Self::MEASURED
+                .into_iter()
+                .filter(move |row| row.agents.contains(&agent_name))
+        };
         let reported = reported_release(reported);
-        Some(match reported {
-            Some(release) if row.measures(release) => SessionBoundary::Measured(row),
-            _ => SessionBoundary::Carried {
-                row,
-                reported: reported.map(ToOwned::to_owned),
-            },
+        if let Some(row) = reported.and_then(|release| rows().find(|row| row.measures(release))) {
+            return Some(SessionBoundary::Measured(row));
+        }
+        let major = reported.and_then(major_of);
+        let row = major
+            .and_then(|major| rows().find(|row| row.releases.iter().any(|r| r.major == major)))
+            .unwrap_or(newest);
+        Some(SessionBoundary::Carried {
+            row,
+            reported: reported.map(ToOwned::to_owned),
         })
     }
 
@@ -292,10 +356,60 @@ impl HarnessBoundary {
         )
     }
 
-    /// The measured boundary of the seat `id` (`codex`).
+    /// The measured boundary of the seat `id` (`codex`): its newest row.
     #[must_use]
     pub fn for_seat(id: &str) -> Option<Self> {
         Self::MEASURED.into_iter().find(|row| row.seat == id)
+    }
+
+    /// The newest release the seat `seat` was measured on, when the adapter it runs reports an
+    /// older one: `reported` is `(major, minor, patch)`, the patch `None` when only
+    /// `major.minor` is known (then a release of the same `major.minor` is not called older).
+    /// An adapter lists the models its own release knows, so an older one can hide models the
+    /// application behind it serves. `None` on the newest release or a later one, and on a
+    /// seat with no measured row or no one scoped package to install.
+    #[must_use]
+    pub fn newer_release(seat: &str, reported: (u32, u32, Option<u32>)) -> Option<NewerRelease> {
+        let row = Self::for_seat(seat)?;
+        let mut scoped = row.agents.iter().filter(|name| name.starts_with('@'));
+        let package = match (scoped.next(), scoped.next()) {
+            (Some(package), None) => *package,
+            _ => return None,
+        };
+        let newest = *row.releases.iter().max()?;
+        let (major, minor, patch) = reported;
+        let older = match (major, minor).cmp(&(newest.major, newest.minor)) {
+            core::cmp::Ordering::Less => true,
+            core::cmp::Ordering::Equal => patch.is_some_and(|patch| patch < newest.patch),
+            core::cmp::Ordering::Greater => false,
+        };
+        older.then_some(NewerRelease {
+            package,
+            release: newest,
+        })
+    }
+
+    /// The sentence that tells a person the adapter that reported `agent_name` and the release
+    /// `reported` on `initialize` is older than the newest release its seat was measured on, and
+    /// the command that installs that one: `None` when it is not older ([`Self::newer_release`]),
+    /// when its release cannot be read, or when no row holds its name. The models a session
+    /// lists are its adapter's, so this is the sentence a refused model and `nika doctor
+    /// --seats` add.
+    #[must_use]
+    pub fn newer_release_hint(agent_name: &str, reported: Option<&str>) -> Option<String> {
+        let row = Self::for_agent(agent_name)?;
+        let release = AdapterRelease::parse(reported?)?;
+        let newer = Self::newer_release(
+            row.seat,
+            (release.major, release.minor, Some(release.patch)),
+        )?;
+        Some(format!(
+            "this seat's adapter is {agent_name} {release}, which lists only the models its own \
+             release knows; {} {} is the newest release this nika measured: `{}`",
+            newer.package,
+            newer.release,
+            newer.install()
+        ))
     }
 
     /// The mode a confinement selects: no `fs.write` grant → [`Self::read_only_mode`].
@@ -371,6 +485,25 @@ impl HarnessBoundary {
     }
 }
 
+/// A newer measured release of a seat's adapter than the one it runs
+/// ([`HarnessBoundary::newer_release`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct NewerRelease {
+    /// The adapter's npm package, its scoped `agentInfo.name` (`@agentclientprotocol/codex-acp`).
+    pub package: &'static str,
+    /// The newest release the seat was measured on.
+    pub release: AdapterRelease,
+}
+
+impl NewerRelease {
+    /// The command that installs it: `npm i -g <package>@<release>`.
+    #[must_use]
+    pub fn install(&self) -> String {
+        format!("npm i -g {}@{}", self.package, self.release)
+    }
+}
+
 /// How an image a seat generates reaches the workflow (spec 02 §Harness images): the bytes
 /// this session sent, never a copy out of a folder the harness shares with other sessions.
 /// Stated only for an adapter whose image tool the client recognises
@@ -421,12 +554,13 @@ mod tests {
     fn a_measured_adapter_is_found_by_its_own_report_only() {
         assert_eq!(
             HarnessBoundary::for_agent("@agentclientprotocol/codex-acp"),
-            Some(HarnessBoundary::CODEX_ACP)
+            Some(HarnessBoundary::CODEX_ACP_2),
+            "the newest row of the maintained package"
         );
         assert_eq!(
             HarnessBoundary::for_agent("codex-acp"),
             Some(HarnessBoundary::CODEX_ACP),
-            "the deprecated package answers its bare name"
+            "the deprecated package answers its bare name, and had no 2.x"
         );
         assert_eq!(
             HarnessBoundary::for_agent("@agentclientprotocol/claude-agent-acp"),
@@ -446,7 +580,8 @@ mod tests {
         }
         assert_eq!(
             HarnessBoundary::for_seat("codex"),
-            Some(HarnessBoundary::CODEX_ACP)
+            Some(HarnessBoundary::CODEX_ACP_2),
+            "a seat names its newest measured row"
         );
         assert_eq!(HarnessBoundary::for_seat("kimi-code"), None);
         for row in HarnessBoundary::MEASURED {
@@ -470,6 +605,7 @@ mod tests {
             selected,
             [
                 ("gemini-cli", "default", "default"),
+                ("codex", "read-only", "read-only"),
                 ("codex", "read-only", "read-only"),
                 ("claude-code", "default", "default"),
             ]
@@ -547,7 +683,7 @@ mod tests {
             .filter(|row| row.asked_command_leaves_sandbox)
             .map(|row| row.seat)
             .collect();
-        assert_eq!(escalating, ["codex"]);
+        assert_eq!(escalating, ["codex", "codex"]);
         let unmeasured = unmeasured_check_advice("kimi-code");
         assert!(
             unmeasured.contains("on kimi-code runs in a mode Nika has not measured"),
@@ -575,6 +711,7 @@ mod tests {
             releases,
             [
                 ("gemini-cli", &[AdapterRelease::new(0, 62, 0)][..]),
+                ("codex", &[AdapterRelease::new(2, 16, 1)][..]),
                 ("codex", &[AdapterRelease::new(1, 13, 1)][..]),
                 ("claude-code", &[AdapterRelease::new(0, 81, 1)][..]),
             ]
@@ -590,7 +727,23 @@ mod tests {
             .filter(|row| row.models_through_option)
             .map(|row| row.seat)
             .collect();
-        assert_eq!(option_only, ["codex", "claude-code"]);
+        assert_eq!(option_only, ["codex", "codex", "claude-code"]);
+        // The rows of one adapter state the same flags, so the newest row answers them for
+        // every release of that adapter.
+        for row in HarnessBoundary::MEASURED {
+            let newest = row
+                .agents
+                .iter()
+                .find_map(|name| HarnessBoundary::for_agent(name));
+            let newest = newest.expect("a row of its own names");
+            assert_eq!(
+                (row.asked_command_leaves_sandbox, row.delivers_images),
+                (newest.asked_command_leaves_sandbox, newest.delivers_images),
+                "{}",
+                row.measured_on
+            );
+            assert_eq!(row.models_through_option, newest.models_through_option);
+        }
     }
 
     /// The lookup answers measured, carried or none from the reported name and release: a
@@ -614,7 +767,42 @@ mod tests {
             })
         );
         assert_eq!(measured(codex, "1.13.1"), Some(true));
+        assert_eq!(
+            HarnessBoundary::for_release(codex, Some("1.13.1")),
+            Some(SessionBoundary::Measured(HarnessBoundary::CODEX_ACP))
+        );
+        assert_eq!(
+            HarnessBoundary::for_release(codex, Some("2.16.1")),
+            Some(SessionBoundary::Measured(HarnessBoundary::CODEX_ACP_2))
+        );
         assert_eq!(measured("gemini-cli", "0.62.0"), Some(true));
+        // A carried session keeps the row of its own major release: its modes are that major's.
+        for (release, row) in [
+            ("1.12.0", HarnessBoundary::CODEX_ACP),
+            ("1.13.10", HarnessBoundary::CODEX_ACP),
+            ("2.17.0", HarnessBoundary::CODEX_ACP_2),
+            ("2.16.1-beta.1", HarnessBoundary::CODEX_ACP_2),
+            ("2.0.0", HarnessBoundary::CODEX_ACP_2),
+            ("3.0.0", HarnessBoundary::CODEX_ACP_2),
+            ("nightly", HarnessBoundary::CODEX_ACP_2),
+        ] {
+            assert_eq!(
+                HarnessBoundary::for_release(codex, Some(release)),
+                Some(SessionBoundary::Carried {
+                    row,
+                    reported: Some(release.into()),
+                }),
+                "{release}"
+            );
+        }
+        // The deprecated package never had a 2.x: its name keeps the 1.x row.
+        assert_eq!(
+            HarnessBoundary::for_release("codex-acp", Some("2.16.1")),
+            Some(SessionBoundary::Carried {
+                row: HarnessBoundary::CODEX_ACP,
+                reported: Some("2.16.1".into()),
+            })
+        );
         for (name, release) in [
             (codex, "1.12.0"),
             (codex, "1.13.10"),
@@ -631,7 +819,7 @@ mod tests {
         assert_eq!(
             HarnessBoundary::for_release(codex, None),
             Some(SessionBoundary::Carried {
-                row: HarnessBoundary::CODEX_ACP,
+                row: HarnessBoundary::CODEX_ACP_2,
                 reported: None,
             })
         );
@@ -692,12 +880,106 @@ mod tests {
         );
     }
 
+    /// An adapter older than the newest release its seat was measured on is told which one to
+    /// install and how; the newest release, a later one, an unreadable one and an unmeasured
+    /// adapter are told nothing.
+    #[test]
+    fn an_older_adapter_is_told_the_newest_measured_release_and_its_command() {
+        let codex = "@agentclientprotocol/codex-acp";
+        let newer = HarnessBoundary::newer_release("codex", (1, 13, Some(1))).expect("older");
+        assert_eq!(newer.package, codex);
+        assert_eq!(newer.release, AdapterRelease::new(2, 16, 1));
+        assert_eq!(
+            newer.install(),
+            "npm i -g @agentclientprotocol/codex-acp@2.16.1"
+        );
+        assert_eq!(
+            HarnessBoundary::newer_release_hint(codex, Some("1.13.1")).as_deref(),
+            Some(
+                "this seat's adapter is @agentclientprotocol/codex-acp 1.13.1, which lists only \
+                 the models its own release knows; @agentclientprotocol/codex-acp 2.16.1 is the \
+                 newest release this nika measured: `npm i -g \
+                 @agentclientprotocol/codex-acp@2.16.1`"
+            )
+        );
+        // The deprecated package is told the maintained one.
+        let hint = HarnessBoundary::newer_release_hint("codex-acp", Some("0.16.0"));
+        assert!(
+            hint.is_some_and(|h| h.contains("`npm i -g @agentclientprotocol/codex-acp@2.16.1`"))
+        );
+        for (reported, older) in [
+            ((2, 16, Some(0)), true),
+            ((2, 15, None), true),
+            ((2, 16, None), false),
+            ((2, 16, Some(1)), false),
+            ((2, 17, Some(0)), false),
+            ((3, 0, Some(0)), false),
+        ] {
+            assert_eq!(
+                HarnessBoundary::newer_release("codex", reported).is_some(),
+                older,
+                "{reported:?}"
+            );
+        }
+        for reported in [
+            Some("2.16.1"),
+            Some("2.17.0"),
+            Some("v1.13.1"),
+            Some(""),
+            None,
+        ] {
+            assert_eq!(
+                HarnessBoundary::newer_release_hint(codex, reported),
+                None,
+                "{reported:?}"
+            );
+        }
+        assert_eq!(
+            HarnessBoundary::newer_release_hint("Some Agent", Some("0.1.0")),
+            None
+        );
+        assert_eq!(
+            HarnessBoundary::newer_release("kimi-code", (0, 1, None)),
+            None
+        );
+        // A row that names no scoped package (gemini-cli) has no npm line to give.
+        assert_eq!(
+            HarnessBoundary::newer_release("gemini-cli", (0, 1, None)),
+            None
+        );
+    }
+
+    /// The 2.x row: its read-only sandbox leaves only Codex's own folder written without
+    /// asking, and its commands run in that sandbox.
+    #[test]
+    fn the_codex_2_row_writes_only_its_own_folder_unasked() {
+        let row = HarnessBoundary::CODEX_ACP_2;
+        let advice = row.check_advice(false);
+        assert!(
+            advice.contains("on codex runs in mode `read-only`"),
+            "{advice}"
+        );
+        assert!(
+            advice.contains(
+                "; writes its own ~/.codex (the workflow grants no fs.write); runs \
+                             any program in its own read-only sandbox,"
+            ),
+            "{advice}"
+        );
+        assert!(advice.ends_with(HARNESS_IMAGES_ADVICE), "{advice}");
+        assert!(
+            row.check_advice(true)
+                .contains("writes anywhere in its own ~/.codex (not only the fs.write paths)")
+        );
+        assert_eq!(row.agents, ["@agentclientprotocol/codex-acp"]);
+    }
+
     /// An empty or blank release is no release: the session is carried with none, and the
     /// sentence says the adapter reports none.
     #[test]
     fn an_empty_release_is_no_release() {
-        let codex = HarnessBoundary::CODEX_ACP;
-        let none = "What the harness does without asking was measured on codex-acp 1.13.1; this \
+        let codex = HarnessBoundary::CODEX_ACP_2;
+        let none = "What the harness does without asking was measured on codex-acp 2.16.1; this \
                     session's adapter reports no release, so it was not measured on the one it \
                     runs.";
         for blank in ["", " ", "\t \n"] {

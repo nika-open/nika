@@ -448,10 +448,11 @@ where
                 code,
                 message,
                 kind,
+                resets_at,
             } if current == Some(id) => {
                 if let Some(failed) = turn.take() {
                     failed
-                        .fail(answered_error(code, message, kind.as_deref()))
+                        .fail(answered_error(code, message, kind.as_deref(), resets_at))
                         .await;
                 }
             }

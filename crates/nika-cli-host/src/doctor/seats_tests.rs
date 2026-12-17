@@ -184,6 +184,28 @@ fn each_seat_lists_its_models_its_current_one_and_its_efforts() {
     assert!(text.contains("ended before any prompt"), "{text}");
 }
 
+/// #2475 · the models a seat lists are its adapter's own: a seat whose adapter is older than
+/// the newest release this nika measured is a warning whose fix names that release and the
+/// command that installs it; on that release the row is ready and teaches nothing.
+#[test]
+fn an_older_adapter_row_names_the_release_and_the_command_to_install() {
+    let rows = findings(&[offered("codex", codex_offer())], false);
+    assert_eq!(rows[0].level, Level::Warn);
+    let fix = rows[0].fix.as_deref().expect("a fix");
+    assert!(
+        fix.starts_with(
+            "this seat's adapter is @agentclientprotocol/codex-acp 1.13.1, which lists only the \
+             models its own release knows"
+        ) && fix.ends_with("`npm i -g @agentclientprotocol/codex-acp@2.16.1`"),
+        "{fix}"
+    );
+    let mut current = codex_offer();
+    current.agent_version = Some("2.16.1".to_owned());
+    let rows = findings(&[offered("codex", current)], false);
+    assert_eq!(rows[0].level, Level::Ok);
+    assert_eq!(rows[0].fix, None);
+}
+
 #[test]
 fn a_seat_that_did_not_answer_is_a_row_with_its_code_and_reason_never_a_model_list() {
     let reason = "the adapter did not answer `initialize` within 30s".to_owned();

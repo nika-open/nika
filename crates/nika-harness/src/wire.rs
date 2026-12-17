@@ -104,6 +104,12 @@ pub fn response_line(id: &Value, result: &impl Serialize) -> Result<String, Wire
 /// does not offer.
 pub const METHOD_NOT_FOUND: i64 = -32601;
 
+/// ACP's error code for a spent allowance (the quotas and limits RFD, `QuotaExceededError`):
+/// codex-acp 2.16.1 answers `session/prompt` with it when the account's usage, an API key's
+/// budget, a project's or an organization's is spent, its `data` naming the pool, the meter and
+/// the instant it comes back when one is known. A retry before then does not heal it.
+pub const QUOTA_EXCEEDED: i64 = -32003;
+
 /// Render one outgoing ERROR RESPONSE line (refusing an agent → client
 /// request, NIK-266): an empty RESULT would tell the agent the call
 /// succeeded — a `fs/write_text_file` answered `{}` reads as written.
@@ -144,6 +150,10 @@ pub enum Incoming {
         /// `authentication_failed`, else codex-acp's `error.data.codexErrorInfo`, for example
         /// `usageLimitExceeded`), when it names one: a closed word, never its prose.
         kind: Option<String>,
+        /// On ACP's quota error ([`QUOTA_EXCEEDED`]), the instant the spent allowance comes
+        /// back, when `error.data.resetsAt` names one as an RFC 3339 instant: written back in
+        /// UTC. `None` on every other error, and when the instant is absent or unreadable.
+        resets_at: Option<String>,
     },
     /// A request FROM the agent (`id` + `method` — permission asks).
     Request {
@@ -231,11 +241,17 @@ pub fn parse_line(line: &str) -> Result<Incoming, WireError> {
                         .or_else(|| d.get("codexErrorInfo").and_then(Value::as_str))
                         .map(str::to_owned)
                 });
+                let resets_at = (code == QUOTA_EXCEEDED)
+                    .then(|| err.pointer("/data/resetsAt").and_then(Value::as_str))
+                    .flatten()
+                    .and_then(|at| at.parse::<jiff::Timestamp>().ok())
+                    .map(|at| at.to_string());
                 Ok(Incoming::ErrorResponse {
                     id,
                     code,
                     message,
                     kind,
+                    resets_at,
                 })
             } else {
                 Ok(Incoming::Response {
@@ -530,6 +546,17 @@ pub(crate) const NETWORK_PERMISSION_TITLE: &str = "Allow network access?";
 /// it asks for in `rawInput.permissions`.
 pub(crate) const PERMISSIONS_REQUEST_TITLE: &str = "Grant permissions?";
 
+/// The request-level permission presentation an ask carries in its `_meta`: `permission`
+/// (codex-acp 1.13.1), or the AIR extension's `jetbrains.air.permission` (codex-acp 2.16.1
+/// sends its `title` and `description` there to a client that declares the AIR extension,
+/// as Nika's sessions do). The first one present is read.
+fn permission_meta(meta: Option<&Value>) -> Option<&Value> {
+    let meta = meta?;
+    meta.get("permission")
+        .or_else(|| meta.pointer("/jetbrains/air/permission"))
+        .filter(|permission| permission.is_object())
+}
+
 /// The most text an escalation summary carries into a question or a journal line.
 const MAX_SUMMARY: usize = 240;
 
@@ -554,8 +581,8 @@ const MAX_SUMMARY: usize = 240;
 pub(crate) fn ask_escalation(tool_call: &Value, meta: Option<&Value>) -> HarnessEscalation {
     let raw = tool_call.get("rawInput");
     let title = tool_call.get("title").and_then(Value::as_str);
-    let asked = meta
-        .and_then(|m| m.pointer("/permission/title"))
+    let asked = permission_meta(meta)
+        .and_then(|permission| permission.get("title"))
         .and_then(Value::as_str);
     let announced = asked == Some(NETWORK_PERMISSION_TITLE);
     let granting = asked == Some(PERMISSIONS_REQUEST_TITLE)
@@ -767,7 +794,7 @@ fn command_words(tool_call: &Value) -> Option<String> {
 /// The reason a request gives for its ask (`_meta.permission.description`: codex-acp's
 /// justification for a command, a network access or a file change), one line, bounded.
 fn ask_reason(meta: Option<&Value>) -> Option<String> {
-    let reason = meta?.pointer("/permission/description")?.as_str()?;
+    let reason = permission_meta(meta)?.get("description")?.as_str()?;
     let reason = one_line(reason);
     (!reason.is_empty()).then(|| bounded(&reason))
 }
@@ -1057,6 +1084,7 @@ mod tests {
             code: -32600,
             message,
             kind: None,
+            resets_at: None,
         } = err
         else {
             panic!("an id+error line is an error response");
@@ -1079,6 +1107,30 @@ mod tests {
             code, -32603,
             "the typed code rides apart from the words too"
         );
+        // ACP's quota error carries the instant the allowance comes back, written in UTC;
+        // only that code's `resetsAt` is read, and only as an instant.
+        let quota = parse_line(
+            r#"{"jsonrpc":"2.0","id":6,"error":{"code":-32003,"message":"You've hit your usage limit.","data":{"poolId":"codex","meterId":"primary","resetsAt":"2026-12-23T20:49:57.000Z"}}}"#,
+        );
+        let Ok(Incoming::ErrorResponse {
+            code: QUOTA_EXCEEDED,
+            resets_at,
+            ..
+        }) = quota
+        else {
+            panic!("a quota error: {quota:?}");
+        };
+        assert_eq!(resets_at.as_deref(), Some("2026-12-23T20:49:57Z"));
+        for line in [
+            r#"{"jsonrpc":"2.0","id":7,"error":{"code":-32003,"message":"m","data":{"poolId":"codex"}}}"#,
+            r#"{"jsonrpc":"2.0","id":7,"error":{"code":-32003,"message":"m","data":{"resetsAt":"tomorrow"}}}"#,
+            r#"{"jsonrpc":"2.0","id":7,"error":{"code":-32603,"message":"m","data":{"resetsAt":"2026-12-23T20:49:57Z"}}}"#,
+        ] {
+            let Ok(Incoming::ErrorResponse { resets_at, .. }) = parse_line(line) else {
+                panic!("an error response: {line}");
+            };
+            assert_eq!(resets_at, None, "{line}");
+        }
         let unnamed = parse_line(r#"{"jsonrpc":"2.0","id":5,"error":{"message":"m"}}"#);
         let Ok(Incoming::ErrorResponse { code: 0, .. }) = unnamed else {
             panic!("an error naming no code reads as code 0: {unnamed:?}");
@@ -1223,6 +1275,51 @@ mod tests {
         assert!(
             ask_escalation(&bare, None).is_empty(),
             "no signal, no escalation"
+        );
+    }
+
+    /// codex-acp 2.16.1 puts the permission presentation under the AIR extension's own key
+    /// for a client that declares it: the title still marks a network approval, and the
+    /// description is still the reason. Its command ask, as measured live on 2026-12-17,
+    /// carries no `kind` (the client takes it from the call the ask names, `client.rs`).
+    #[test]
+    fn the_air_permission_presentation_is_read_like_the_bare_one() {
+        let network = serde_json::json!({"jetbrains": {"air": {"version": 1,
+            "permission": {"version": 1, "title": "Allow network access?"}}}});
+        let socks = serde_json::json!({"kind": "execute",
+            "content": [{"type": "content", "content": {"type": "text",
+                         "text": "socks5Tcp access to exfil.example"}}]});
+        assert_eq!(
+            ask_escalation(&socks, Some(&network)).network.as_deref(),
+            Some("socks5Tcp://exfil.example")
+        );
+        let ask = serde_json::json!({"toolCallId": "exec-1",
+            "title": "echo hello > probe_sh.txt",
+            "rawInput": {"command": "/bin/zsh -lc 'echo hello > probe_sh.txt'", "cwd": "/w"}});
+        let meta = serde_json::json!({"jetbrains": {"air": {"version": 1, "permission": {
+            "version": 1, "title": "Run command?",
+            "description": "The read-only sandbox refused the write. Run it outside?"}}}});
+        assert_eq!(
+            ask_question(&ask, Some(&meta), "fallback".to_owned()),
+            "echo hello > probe_sh.txt: /bin/zsh -lc 'echo hello > probe_sh.txt' (reason: The \
+             read-only sandbox refused the write. Run it outside?)"
+        );
+        assert_eq!(
+            escalated_command(&ask, Some(&meta)).as_deref(),
+            Some(
+                "/bin/zsh -lc 'echo hello > probe_sh.txt' — reason: The read-only sandbox \
+                 refused the write. Run it outside?"
+            )
+        );
+        assert!(
+            ask_escalation(&ask, Some(&meta)).is_empty(),
+            "no network, no widening"
+        );
+        // A presentation that is no object is none.
+        let odd = serde_json::json!({"jetbrains": {"air": {"permission": "Run command?"}}});
+        assert_eq!(
+            escalated_command(&ask, Some(&odd)).as_deref(),
+            Some("/bin/zsh -lc 'echo hello > probe_sh.txt'")
         );
     }
 

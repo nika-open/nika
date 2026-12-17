@@ -293,8 +293,9 @@ async fn the_codex_route_admits_only_codex_acp() {
         .expect_err("another adapter answered");
     assert_eq!(err.nika_code().to_string(), "NIKA-1805", "{err}");
     assert!(
-        err.to_string()
-            .contains("requires the audited @agentclientprotocol/codex-acp 1.13.1 profile"),
+        err.to_string().contains(
+            "requires the audited @agentclientprotocol/codex-acp 2.16.1 or 1.13.1 profile"
+        ),
         "{err}"
     );
     let seen = transport.seen.lock().expect("seen").clone();

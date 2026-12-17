@@ -212,14 +212,14 @@ where
     /// adapter that answered `initialize`, at its measured release only.
     fn service_tier_offer(&self, config: Option<&Value>) -> ServiceTierOffer {
         let agent = self.agent_name.clone().unwrap_or_default();
-        let Some(binding) = ServiceTierBinding::for_agent(&agent) else {
+        let release = self.agent_version.as_deref();
+        let Some(binding) = ServiceTierBinding::for_release(&agent, release) else {
             return ServiceTierOffer::Unobserved {
                 reason: format!(
                     "no speed control is measured for the harness that answers as `{agent}`"
                 ),
             };
         };
-        let release = self.agent_version.as_deref();
         if !release.is_some_and(|version| binding.measures(version)) {
             return ServiceTierOffer::Unobserved {
                 reason: format!(

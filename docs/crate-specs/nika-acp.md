@@ -259,6 +259,7 @@ or `current_mode_update` away from the held mode ends the session. The table is
 
 | Seat (measured on) | Adapter default | Mode Nika holds | What the harness still does without asking |
 |---|---|---|---|
+| codex (codex-acp 2.16.1 · codex 0.178.0) | the mode the user's Codex configuration names, else `agent` | `read-only` (approval `on-request`, reviewed by the client, over a `readOnly` sandbox with no network) | reads any file; writes only its own `~/.codex`; runs any program in that sandbox; an edit asks with its paths, a write by a command fails in the sandbox and asks to leave it; network off unless it asks. Its ask names no `kind` (the client takes the kind of the call the ask updates) and carries its title and reason under `_meta.jetbrains.air.permission` |
 | codex (codex-acp 1.13.1 · codex 0.156.1) | `agent` (Codex's auto-reviewer approves for the client) | `read-only` (approval `on-request`, reviewed by the client, over a `workspaceWrite` sandbox) | reads any file; writes the project, `/tmp` and `$TMPDIR`; runs any program in that sandbox; network off unless it asks. No mode is a read-only sandbox: without an `fs.write` grant the project stays writable |
 | claude-code (claude-agent-acp 0.81.1 · Claude Code 2.1.280) | the user's `permissions.defaultMode` (`auto`: a classifier decides) | `default` ("Manual": edits and non-read-only commands ask) | reads files in the project; runs commands it classifies read-only; fetches documentation hosts it pre-approves. `bypassPermissions` is withheld (`_meta.claudeCode.options.allowDangerouslySkipPermissions: false`); the session loads nothing of the user's or the project's Claude configuration (below); a managed policy still applies |
 | gemini-cli (0.62.0) | `default`, or `--approval-mode` / settings | `default` (legacy `session/set_mode`: its success is the only acknowledgement; gemini-cli announces a later mode change only as message text, which Nika does not read) | reads files in the workspace (its file tools refuse paths outside it); runs shell commands it judges safe reads; Google web searches |
@@ -267,8 +268,11 @@ or `current_mode_update` away from the held mode ends the session. The table is
 A row is found by the adapter's `agentInfo.name` and holds the releases it was measured on as
 data (`HarnessBoundary::releases`); `HarnessBoundary::for_release` answers measured, carried or
 none from the reported name and `agentInfo.version`. The name is matched exactly against the
-row's `agents` (`@agentclientprotocol/codex-acp` and `codex-acp`, which the older
-`@zed-industries/codex-acp` answers; `@agentclientprotocol/claude-agent-acp`; `gemini-cli`). A
+row's `agents` (`@agentclientprotocol/codex-acp` for both codex rows, and `codex-acp`, which the
+older `@zed-industries/codex-acp` answers, for the 1.13.1 row; `@agentclientprotocol/claude-agent-acp`;
+`gemini-cli`). A name with several rows (codex) is measured on the row whose release it reports,
+else carried on its row of the same major release, else on its newest row (`for_agent`).
+`ServiceTierBinding::for_release` picks a speed binding the same way. A
 seat's handshake judgment (`HarnessAdapter::answers_as`) admits more names than its row holds,
 such as `Codex`, `Claude Agent` or the deprecated `@zed-industries/claude-agent-acp`, which
 answers under its own name: such a session has no row and runs unmeasured (`unmeasured_mode`: no
@@ -289,11 +293,11 @@ of the mode before the prompt that the row's selection makes, the adapter not of
 or not confirming it, end with the same sentence. On the two seats judged at the handshake
 (codex, claude-code), a release outside the pin is refused there, the refusal keeping its pin
 text and adding "; install the release its boundary was measured on, " and the row's one scoped
-package with its newest measured release (`@agentclientprotocol/codex-acp 1.13.1`), or the row's
+package with its newest measured release (`@agentclientprotocol/codex-acp 2.16.1`), or the row's
 `measured_on` text when it names no scoped package. gemini-cli is judged on `gemini --version`
 (`probe::judge_version`), whose refusal names the pin and no release to install. The pins are
-unchanged (claude-agent-acp 0.23 through 0.x, codex-acp 0.16 through 1.x, gemini-cli 0.37
-through 0.x). `initialize` carries `clientInfo` (`name` `nika`, `version` the engine's release)
+claude-agent-acp 0.23 through 0.x, codex-acp 0.16 through 2.x (2.x measured on 2.16.1 on
+2026-12-17) and gemini-cli 0.37 through 0.x. `initialize` carries `clientInfo` (`name` `nika`, `version` the engine's release)
 on every path: the session, the conversation and the standalone probe.
 
 On a row with `models_through_option` (codex and claude-code), a model the task names is
@@ -499,7 +503,8 @@ beside the one-shot profile, which is unchanged.
   names (`NIKA_MCP_BEARER`, never the configuration or a command line), and keeps the `read-only`
   mode applied and read back. A user server already named like Nika's refuses the conversation.
 - **Admission and transport.** Only claude-agent-acp 0.81.1 and codex-acp 1.13.1 are admitted,
-  judged on `initialize` as the one-shot judges them. The transport follows the agent: HTTP when
+  judged on `initialize` as the one-shot judges them; codex-acp 2.16.1 is admitted for one-shots
+  only, no conversation having been measured on it. The transport follows the agent: HTTP when
   Claude Code advertises `agentCapabilities.mcpCapabilities.http` (Codex's configuration speaks
   Streamable HTTP) and Nika offers its endpoint, else Nika's stdio bridge when offered;
   otherwise the conversation is refused after `initialize`, before any session, and nothing falls

@@ -171,7 +171,7 @@ const NAMED: usize = 4;
 /// binary wrote it. A rendering in which no model names one of the three
 /// settings is refused: it is not the rendering the profile was measured
 /// on, and a neutral reading of it afterwards would prove nothing.
-pub(super) fn neutral(rendered: &str) -> Result<(Vec<u8>, Vec<String>), InferGradeError> {
+pub(crate) fn neutral(rendered: &str) -> Result<(Vec<u8>, Vec<String>), InferGradeError> {
     let mut catalog = parse(rendered, "the catalog the binary ships")?;
     unmeasured_keys(&mut catalog, "the catalog the binary ships")?;
     let mut slugs = Vec::new();
@@ -221,7 +221,7 @@ pub(super) fn neutral(rendered: &str) -> Result<(Vec<u8>, Vec<String>), InferGra
 /// Judge the catalog in effect: it lists exactly the models that were
 /// handed over, and no model keeps a tool setting. A catalog that was
 /// refreshed, merged or ignored fails one of the two.
-pub(super) fn judge(effective: &str, handed: &[String]) -> Result<(), InferGradeError> {
+pub(crate) fn judge(effective: &str, handed: &[String]) -> Result<(), InferGradeError> {
     let mut catalog = parse(effective, "the catalog in effect")?;
     unmeasured_keys(&mut catalog, "the catalog in effect")?;
     let mut seen = Vec::new();

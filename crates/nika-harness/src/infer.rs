@@ -33,7 +33,7 @@ use std::io::Write as _;
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 
-mod catalog;
+pub(crate) mod catalog;
 mod route;
 pub(crate) mod tool_free;
 

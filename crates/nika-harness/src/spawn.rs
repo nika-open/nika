@@ -32,6 +32,11 @@ use crate::authoring::acp::{Deadline, Door, OneShot, Opened};
 /// help surfaces are tiny; anything larger is ambiguity or a hostile wrapper.
 const PROBE_OUTPUT_LIMIT: usize = 64 * 1024;
 
+/// Combined stdout + stderr retained by a rendering of Codex's model catalog: the one codex-cli
+/// 0.178.0 ships is about one mebibyte, and the `codex exec` profile reads it under the same
+/// bound (`crate::infer`).
+const CATALOG_OUTPUT_LIMIT: usize = 16 * 1024 * 1024;
+
 struct ProbeOutput {
     status: std::process::ExitStatus,
     stdout: Vec<u8>,
@@ -47,6 +52,7 @@ enum ProbeReadError {
 async fn read_probe_streams(
     mut stdout: tokio::process::ChildStdout,
     mut stderr: tokio::process::ChildStderr,
+    limit: usize,
 ) -> Result<(Vec<u8>, Vec<u8>), ProbeReadError> {
     let mut stdout_bytes = Vec::new();
     let mut stderr_bytes = Vec::new();
@@ -62,7 +68,7 @@ async fn read_probe_streams(
                 if count == 0 {
                     stdout_open = false;
                 } else {
-                    retain_probe_chunk(&mut stdout_bytes, &stdout_chunk[..count], &mut retained)?;
+                    retain_probe_chunk(&mut stdout_bytes, &stdout_chunk[..count], &mut retained, limit)?;
                 }
             }
             read = stderr.read(&mut stderr_chunk), if stderr_open => {
@@ -70,7 +76,7 @@ async fn read_probe_streams(
                 if count == 0 {
                     stderr_open = false;
                 } else {
-                    retain_probe_chunk(&mut stderr_bytes, &stderr_chunk[..count], &mut retained)?;
+                    retain_probe_chunk(&mut stderr_bytes, &stderr_chunk[..count], &mut retained, limit)?;
                 }
             }
         }
@@ -78,12 +84,27 @@ async fn read_probe_streams(
     Ok((stdout_bytes, stderr_bytes))
 }
 
+/// Write `bytes` to the new file `path`, readable and writable by its owner alone (0600): it
+/// must not exist yet.
+fn write_private_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    options.open(path)?.write_all(bytes)
+}
+
 fn retain_probe_chunk(
     destination: &mut Vec<u8>,
     chunk: &[u8],
     retained: &mut usize,
+    limit: usize,
 ) -> Result<(), ProbeReadError> {
-    if chunk.len() > PROBE_OUTPUT_LIMIT.saturating_sub(*retained) {
+    if chunk.len() > limit.saturating_sub(*retained) {
         return Err(ProbeReadError::Overflow);
     }
     destination.extend_from_slice(chunk);
@@ -511,6 +532,10 @@ struct Proven(std::sync::Arc<std::panic::AssertUnwindSafe<tokio::sync::Mutex<Opt
 struct Kept {
     against: Option<crate::authoring::acp::codex::ConfigStamp>,
     env: ProvenEnv,
+    /// The private directories holding the model catalogs the proofs of this seat handed over,
+    /// each kept while the seat lives: a session started under an earlier proof still reads
+    /// its own.
+    catalogs: Vec<std::sync::Arc<tempfile::TempDir>>,
 }
 
 impl Kept {
@@ -558,6 +583,18 @@ impl SpawnedHarness {
         args: &[String],
         purpose: &str,
     ) -> Result<ProbeOutput, HarnessError> {
+        self.run_bounded_within(command, args, purpose, PROBE_OUTPUT_LIMIT)
+            .await
+    }
+
+    /// [`Self::run_bounded`] retaining at most `limit` bytes of its combined output.
+    async fn run_bounded_within(
+        &self,
+        command: &str,
+        args: &[String],
+        purpose: &str,
+        limit: usize,
+    ) -> Result<ProbeOutput, HarnessError> {
         self.admit(command)?;
         let parent = process_parent();
         let env = compose_env(&parent, &self.adapter.passthrough_env);
@@ -581,7 +618,8 @@ impl SpawnedHarness {
         let group = child.id();
         let (stdout, stderr) = take_probe_pipes(&mut child, &self.adapter.id, purpose)?;
         let deadline = tokio::time::Instant::now() + crate::probe::deadline();
-        let captured = tokio::time::timeout_at(deadline, read_probe_streams(stdout, stderr)).await;
+        let captured =
+            tokio::time::timeout_at(deadline, read_probe_streams(stdout, stderr, limit)).await;
         let (stdout, stderr) = match captured {
             // Started but silent past the deadline: unknown and transient (a loaded machine),
             // never the absent binary the spawn failure above is.
@@ -596,7 +634,7 @@ impl SpawnedHarness {
                 stop_probe(&mut child).await;
                 return Err(HarnessError::Unavailable {
                     reason: format!(
-                        "adapter `{}`: {purpose} output exceeded the {PROBE_OUTPUT_LIMIT}-byte \
+                        "adapter `{}`: {purpose} output exceeded the {limit}-byte \
                          combined stdout/stderr limit; child terminated",
                         self.adapter.id
                     ),
@@ -861,15 +899,24 @@ impl SpawnedHarness {
     }
 
     /// The Codex completion profile, proven on the exact codex the adapter will run before
-    /// any session opens: the MCP servers the configuration defines (plugins off), then the
-    /// whole profile read back — every tool feature off, no MCP server enabled, or, for a
-    /// conversation, exactly `nika`'s (its name and server) and Codex's approval route to
-    /// Nika on. Returns the child environment carrying it (`CODEX_CONFIG`) and pinning that
-    /// binary (`CODEX_PATH`).
-    async fn codex_profile_env(
+    /// any session opens: the codex-cli minor it is (a measured one, which decides the form of
+    /// the profile, `codex::MEASURED`), the MCP servers the configuration defines (plugins off),
+    /// then the whole profile read back — every tool feature off, no MCP server enabled, or, for
+    /// a conversation, exactly `nika`'s (its name and server) and Codex's approval route to
+    /// Nika on — and, on a minor whose profile carries one, the model catalog handed back with
+    /// its tool settings neutral and read back in effect. Returns the child environment
+    /// carrying it (`CODEX_CONFIG`) and pinning that binary (`CODEX_PATH`), and the private
+    /// directory holding the catalog, which must outlive every session that runs with it.
+    pub(crate) async fn codex_profile_env(
         &self,
         nika: Option<(&str, serde_json::Value)>,
-    ) -> Result<Vec<(String, String)>, HarnessError> {
+    ) -> Result<
+        (
+            Vec<(String, String)>,
+            Option<std::sync::Arc<tempfile::TempDir>>,
+        ),
+        HarnessError,
+    > {
         use crate::authoring::acp::codex;
         // The bundled codex is found from the adapter's own name: an absent host has none.
         self.admit(&self.adapter.command)?;
@@ -891,6 +938,7 @@ impl SpawnedHarness {
                 .chain(tail.iter().map(|word| (*word).to_owned()))
                 .collect()
         };
+        let form = self.codex_form(&binary).await?;
         let plugins_off = ["features.plugins=false".to_owned()];
         let defined = self
             .run_bounded(
@@ -906,7 +954,7 @@ impl SpawnedHarness {
             )));
         }
         let defined = codex::defined_servers(&defined.stdout).map_err(not_effective)?;
-        let config = match &nika {
+        let mut config = match &nika {
             Some((name, server)) => (codex::conversation_config(&defined, name, server.clone()))
                 .map_err(not_effective)?,
             None => codex::config(&defined),
@@ -925,7 +973,7 @@ impl SpawnedHarness {
             &[]
         };
         let listed = String::from_utf8_lossy(&features.stdout);
-        crate::infer::tool_free::judge_features_keeping(&listed, kept)
+        crate::infer::tool_free::judge_features_keeping_on(&listed, kept, form)
             .map_err(|refused| not_effective(refused.to_string()))?;
         let servers = self
             .run_bounded(
@@ -939,10 +987,115 @@ impl SpawnedHarness {
             None => codex::judge_servers(&servers.stdout),
         }
         .map_err(not_effective)?;
-        Ok(vec![
-            ("CODEX_CONFIG".to_owned(), config.to_string()),
-            ("CODEX_PATH".to_owned(), binary),
-        ])
+        let catalog = match form {
+            crate::infer::tool_free::Profile::Flags => None,
+            crate::infer::tool_free::Profile::FlagsAndCatalog => {
+                Some(self.hand_codex_catalog(&binary, &mut config).await?)
+            }
+        };
+        Ok((
+            vec![
+                ("CODEX_CONFIG".to_owned(), config.to_string()),
+                ("CODEX_PATH".to_owned(), binary),
+            ],
+            catalog,
+        ))
+    }
+
+    /// The form the Codex ACP profile takes on the codex `binary` (`codex::MEASURED`): the one
+    /// its `--version` minor was measured with.
+    ///
+    /// # Errors
+    /// The probe failed, or the minor is not one a measured codex-acp release bundles: refused.
+    async fn codex_form(
+        &self,
+        binary: &str,
+    ) -> Result<crate::infer::tool_free::Profile, HarnessError> {
+        use crate::authoring::acp::codex;
+        let version = self
+            .run_bounded(binary, &["--version".to_owned()], "codex --version")
+            .await?;
+        let printed = String::from_utf8_lossy(&version.stdout);
+        let seen = printed.lines().find_map(crate::probe::parse_version);
+        seen.and_then(codex::form_on)
+            .ok_or_else(|| HarnessError::Refused {
+                reason: format!(
+                    "the Codex ACP profile is not effective: the codex it bundles is {}, and the \
+                     profile was measured on codex-cli {} only (install a measured codex-acp \
+                     release); no session was opened; no fallback",
+                    seen.map_or_else(
+                        || "of no version it printed".to_owned(),
+                        |(major, minor)| format!("codex-cli {major}.{minor}")
+                    ),
+                    codex::measured_minors()
+                ),
+            })
+    }
+
+    /// The catalog half of the Codex ACP profile (`crate::infer::catalog`, the same judges the
+    /// `codex exec` profile reads): the catalog `binary` ships, rendered under `config`, handed
+    /// back with every model's tool settings neutral in a private directory, named in `config`
+    /// as `model_catalog_json`, then rendered again under the whole `config` and judged in
+    /// effect. Returns the directory, which holds the file.
+    async fn hand_codex_catalog(
+        &self,
+        binary: &str,
+        config: &mut serde_json::Value,
+    ) -> Result<std::sync::Arc<tempfile::TempDir>, HarnessError> {
+        use crate::authoring::acp::codex;
+        let not_effective = |reason: String| HarnessError::Refused {
+            reason: format!(
+                "the Codex ACP profile is not effective: {reason}; no session was \
+                 opened; no fallback"
+            ),
+        };
+        let render = |config: &serde_json::Value, tail: &[&str]| -> Vec<String> {
+            (codex::overrides(config).into_iter())
+                .flat_map(|o| ["-c".to_owned(), o])
+                .chain(tail.iter().map(|word| (*word).to_owned()))
+                .collect()
+        };
+        let rendered = |output: ProbeOutput, what: &str| {
+            if !output.status.success() {
+                return Err(not_effective(format!("`{what}` exited {}", output.status)));
+            }
+            String::from_utf8(output.stdout)
+                .map_err(|_| not_effective(format!("`{what}` did not answer UTF-8")))
+        };
+        let shipped = self
+            .run_bounded_within(
+                binary,
+                &render(config, &["debug", "models", "--bundled"]),
+                "codex debug models --bundled",
+                CATALOG_OUTPUT_LIMIT,
+            )
+            .await?;
+        let shipped = rendered(shipped, "codex debug models --bundled")?;
+        let (bytes, slugs) = crate::infer::catalog::neutral(&shipped)
+            .map_err(|refused| not_effective(refused.to_string()))?;
+        let dir = crate::scratch::private("nika-codex-acp-", None)
+            .map_err(|e| not_effective(format!("the catalog's directory: {e}")))?;
+        let path = dir.path().join("model-catalog.json");
+        write_private_file(&path, &bytes)
+            .map_err(|e| not_effective(format!("the catalog file: {e}")))?;
+        let named = path
+            .to_str()
+            .ok_or_else(|| not_effective("the catalog file's path is not UTF-8".to_owned()))?;
+        if let Some(fields) = config.as_object_mut() {
+            fields.insert("model_catalog_json".to_owned(), named.into());
+        }
+        let effective = self
+            .run_bounded_within(
+                binary,
+                &render(config, &["debug", "models"]),
+                "codex debug models",
+                CATALOG_OUTPUT_LIMIT,
+            )
+            .await?;
+        let effective = rendered(effective, "codex debug models")?;
+        crate::infer::catalog::judge(&effective, &slugs)
+            .map_err(|refused| not_effective(refused.to_string()))?;
+        Ok(std::sync::Arc::new(dir))
     }
 
     /// Prove a registry-declared command shape after identity/version.
@@ -1203,15 +1356,18 @@ impl SpawnedHarness {
         } else {
             self.probe_version().await?;
         }
-        let profile_env = match self.completion {
+        let (profile_env, catalog) = match self.completion {
             Some(one_shot) if one_shot.profile == crate::authoring::acp::Profile::Codex => {
                 self.codex_profile_env(None).await?
             }
-            _ => Vec::new(),
+            _ => (Vec::new(), None),
         };
+        let mut catalogs = kept.take().map(|kept| kept.catalogs).unwrap_or_default();
+        catalogs.extend(catalog);
         *kept = Some(Kept {
             against: now,
             env: profile_env.clone(),
+            catalogs,
         });
         Ok((start, profile_env))
     }
@@ -1695,8 +1851,9 @@ else:
         let mut bytes = Vec::new();
         let mut retained = 0;
         let exact = vec![b'x'; PROBE_OUTPUT_LIMIT];
-        retain_probe_chunk(&mut bytes, &exact, &mut retained).expect("the exact cap fits");
-        let error = retain_probe_chunk(&mut bytes, b"x", &mut retained);
+        retain_probe_chunk(&mut bytes, &exact, &mut retained, PROBE_OUTPUT_LIMIT)
+            .expect("the exact cap fits");
+        let error = retain_probe_chunk(&mut bytes, b"x", &mut retained, PROBE_OUTPUT_LIMIT);
         assert!(matches!(error, Err(ProbeReadError::Overflow)));
         assert_eq!(bytes.len(), PROBE_OUTPUT_LIMIT);
         assert_eq!(retained, PROBE_OUTPUT_LIMIT);

@@ -9,16 +9,15 @@ use nika_error::traits::NikaErrorCode as _;
 use std::os::unix::fs::PermissionsExt as _;
 
 /// The measured npm layout (`<package>/dist/index.js` beside its bundled
-/// `<package>/node_modules/@openai/codex/bin/codex.js`) around a codex whose `mcp list` never
-/// answers, with the bundled program's `mode`.
+/// `<package>/node_modules/@openai/codex/bin/codex.js`) around a codex that names a measured
+/// minor and whose `mcp list` never answers, with the bundled program's `mode`.
 fn sleeping_codex(dir: &std::path::Path, mode: u32) -> String {
     let entry = dir.join("codex-acp/dist/index.js");
     std::fs::create_dir_all(entry.parent().expect("dist")).expect("dist");
     std::fs::write(&entry, "// the adapter's entry point").expect("entry");
     let codex = dir.join("codex-acp/node_modules/@openai/codex/bin/codex.js");
     std::fs::create_dir_all(codex.parent().expect("bin")).expect("bin");
-    let script =
-        "#!/bin/sh\ncase \" $* \" in\n  *\" mcp list \"*) exec sleep 600 ;;\nesac\nexit 0\n";
+    let script = "#!/bin/sh\ncase \" $* \" in\n  *\" mcp list \"*) exec sleep 600 ;;\n  \" --version \") echo \"codex-cli 0.156.1\" ;;\nesac\nexit 0\n";
     std::fs::write(&codex, script).expect("codex");
     std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(mode)).expect("mode");
     entry.to_string_lossy().into_owned()
@@ -61,13 +60,14 @@ async fn a_codex_profile_listing_past_the_deadline_is_unanswered_and_transient()
         .await
         .expect_err("the listing never answers");
     let reason = unanswered(&error, started);
+    // The first listing is the bundled codex's version (its minor decides the profile's
+    // form); under the paused clock it is the one the deadline cuts.
     assert!(
-        reason.starts_with("adapter `codex`: codex mcp list `"),
+        reason.starts_with("adapter `codex`: codex --version `"),
         "{reason}"
     );
     assert!(
-        reason
-            .ends_with("codex.js -c features.plugins=false mcp list --json` did not answer in 30s"),
+        reason.ends_with("codex.js --version` did not answer in 30s"),
         "{reason}"
     );
 }
@@ -125,7 +125,7 @@ async fn a_program_that_cannot_be_found_or_started_stays_unavailable() {
         .expect_err("the bundled codex cannot start");
     let reason = unavailable(&error);
     assert!(
-        reason.starts_with("adapter `codex`: cannot start codex mcp list `"),
+        reason.starts_with("adapter `codex`: cannot start codex --version `"),
         "{reason}"
     );
     let version = HarnessAdapter::new("ghost", "/nonexistent/nika-ghost-2026")

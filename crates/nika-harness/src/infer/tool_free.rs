@@ -33,7 +33,7 @@ use super::{InferGradeError, refused};
 
 /// What a measured minor needs for the model to be shown no tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Profile {
+pub(crate) enum Profile {
     /// The `--disable … -c …` arguments are the whole profile.
     Flags,
     /// The arguments, plus the binary's own model catalog handed back with
@@ -188,10 +188,17 @@ pub(super) fn judge_features_on(listing: &str, profile: Profile) -> Result<(), I
     judge(listing, &[], removed_and_on(profile))
 }
 
-/// The listing of a profile that keeps the features `kept` on: each of
-/// them must read `true`, every other disabled feature `false`.
-pub(crate) fn judge_features_keeping(listing: &str, kept: &[&str]) -> Result<(), InferGradeError> {
-    judge(listing, kept, &[])
+/// The listing of a profile that keeps the features `kept` on, on a minor whose profile takes
+/// the form `profile`: each of them must read `true`, every other disabled feature `false`. A
+/// catalog minor also forgives the names measured at the stage `removed` on it, as
+/// [`judge_features_on`] does (codex-cli 0.178.0 under the ACP profile, 2026-12-17: every
+/// disabled feature `false` but `worktrees` and `realtime_conversation`, both `removed`).
+pub(crate) fn judge_features_keeping_on(
+    listing: &str,
+    kept: &[&str],
+    profile: Profile,
+) -> Result<(), InferGradeError> {
+    judge(listing, kept, removed_and_on(profile))
 }
 
 fn judge(listing: &str, kept: &[&str], forgiven: &[&str]) -> Result<(), InferGradeError> {
@@ -393,14 +400,18 @@ mod tests {
         }
     }
 
-    /// The seats that keep a feature on read the listing as before: a
-    /// removed flag is forgiven only by the catalog profile.
+    /// The ACP profile reads a removed flag as its minor's form says: forgiven on a catalog
+    /// minor (codex-cli 0.178.0), never under the flags alone (0.156.1).
     #[test]
-    fn a_kept_feature_profile_does_not_forgive_a_removed_flag() {
-        let witness = judge_features_keeping(&catalog_minor_listing(), &[])
+    fn a_kept_feature_profile_forgives_a_removed_flag_on_a_catalog_minor_only() {
+        let witness = judge_features_keeping_on(&catalog_minor_listing(), &[], Profile::Flags)
             .unwrap_err()
             .to_string();
         assert!(witness.contains("worktrees=true"), "{witness}");
+        assert!(
+            judge_features_keeping_on(&catalog_minor_listing(), &[], Profile::FlagsAndCatalog)
+                .is_ok()
+        );
     }
 
     #[test]
@@ -445,17 +456,18 @@ mod tests {
                 .join("\n")
         };
         let route = "tool_call_mcp_elicitation";
-        assert!(judge_features_keeping(&listing(&[route]), &[route]).is_ok());
-        let witness = judge_features_keeping(&listing(&[]), &[route])
+        assert!(judge_features_keeping_on(&listing(&[route]), &[route], Profile::Flags).is_ok());
+        let witness = judge_features_keeping_on(&listing(&[]), &[route], Profile::Flags)
             .unwrap_err()
             .to_string();
         assert!(
             witness.contains("tool_call_mcp_elicitation=false"),
             "{witness}"
         );
-        let witness = judge_features_keeping(&listing(&[route, "shell_tool"]), &[route])
-            .unwrap_err()
-            .to_string();
+        let witness =
+            judge_features_keeping_on(&listing(&[route, "shell_tool"]), &[route], Profile::Flags)
+                .unwrap_err()
+                .to_string();
         assert!(
             witness.contains("shell_tool=true") && !witness.contains(route),
             "{witness}"

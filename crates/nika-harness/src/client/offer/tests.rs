@@ -376,7 +376,11 @@ async fn a_release_or_an_adapter_that_is_not_measured_reports_the_tier_unobserve
     let cases = [
         (
             Some(json!({"name":CODEX_ACP,"version":"2.6.0"})),
-            "measured on codex-acp 1.13.1 and this session answers as release `2.6.0`",
+            "measured on codex-acp 2.16.1 and this session answers as release `2.6.0`",
+        ),
+        (
+            Some(json!({"name":CODEX_ACP,"version":"1.13.10"})),
+            "measured on codex-acp 1.13.1 and this session answers as release `1.13.10`",
         ),
         (
             Some(json!({"name":"some-other-acp","version":"1.13.1"})),
@@ -412,7 +416,10 @@ async fn a_release_or_an_adapter_that_is_not_measured_reports_the_tier_unobserve
 /// no release.
 #[tokio::test]
 async fn the_unobserved_tier_reason_repeats_the_release_as_the_note_does() {
-    for (version, answers_as) in [("1.13.1` x", "release `1.13.1? x`"), (" \t", "no release")] {
+    for (version, measured, answers_as) in [
+        ("1.13.1` x", "1.13.1", "release `1.13.1? x`"),
+        (" \t", "2.16.1", "no release"),
+    ] {
         let (offer, _) = offer_from(
             None,
             Some(json!({"name":CODEX_ACP,"version":version})),
@@ -430,8 +437,8 @@ async fn the_unobserved_tier_reason_repeats_the_release_as_the_note_does() {
         assert_eq!(
             reason,
             &format!(
-                "the speed control of `{CODEX_ACP}` is measured on codex-acp 1.13.1 and this \
-                 session answers as {answers_as}"
+                "the speed control of `{CODEX_ACP}` is measured on codex-acp {measured} and \
+                 this session answers as {answers_as}"
             )
         );
     }

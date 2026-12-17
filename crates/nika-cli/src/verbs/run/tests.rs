@@ -852,7 +852,7 @@ fn a_changed_guarded_file_is_an_operator_fix() {
     };
     assert!(super::operator_can_fix(&changed()));
     assert!(!super::operator_can_fix(&super::RuntimeError::DirtyReport));
-    let (code, outcome) = super::map_run_result(Err(changed()));
+    let (code, outcome) = super::map_run_result(Err(changed()), || None);
     assert_eq!(code, exit::ENV);
     assert!(!outcome.ok);
     let settlement = &outcome.settlement;
@@ -880,12 +880,14 @@ fn a_changed_guarded_file_exits_the_environment_code_on_its_terminal_frame() {
         let settlement = RunSettlement::new(RunState::Failed, cause).with_error(Some(error));
         super::RunOutcome::new(false, BTreeMap::new(), BTreeMap::new()).with_settlement(settlement)
     };
-    let (settled_code, _) = super::map_run_result(Ok(settled(RunCause::Refused, "NIKA-1713")));
+    let (settled_code, _) =
+        super::map_run_result(Ok(settled(RunCause::Refused, "NIKA-1713")), || None);
     let returned = super::RuntimeError::GuardedFileChanged {
         detail: "`nika.yaml` was created".to_owned(),
     };
-    let (returned_code, _) = super::map_run_result(Err(returned));
+    let (returned_code, _) = super::map_run_result(Err(returned), || None);
     assert_eq!((settled_code, returned_code), (exit::ENV, exit::ENV));
-    let (failed, _) = super::map_run_result(Ok(settled(RunCause::TaskFailed, "NIKA-EXEC-001")));
+    let (failed, _) =
+        super::map_run_result(Ok(settled(RunCause::TaskFailed, "NIKA-EXEC-001")), || None);
     assert_eq!(failed, exit::WORKFLOW);
 }

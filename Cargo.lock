@@ -8032,7 +8032,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a1ec1f5cac0eb96063c64b28705255a7ed6e7d77f95c1d25e9f8b8c928006ce1"
 dependencies = [
  "annotate-snippets 0.12.18",
- "base64 0.22.1",
+ "base64 0.23.1",
  "encoding_rs_io",
  "granit-parser 1.1.0",
  "miette",
@@ -8078,9 +8078,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json_canonicalizer"
-version = "0.3.2"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe52319a927259afbfa5180c5157cd8167edfd3e8c254f9558c7fef44c5649f2"
+checksum = "87f7bb64f8c7e9f783fdfe883b5fe93a90bee1597c63705baa91842c5f698620"
 dependencies = [
  "ryu-js",
  "serde",
@@ -8134,7 +8134,7 @@ version = "2.5.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c13c4d01d9dbfac2bedfe2feaa1b423593b75b012b5b6c926d3cbcfbc381657"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "granit-parser 3.0.1",
  "indexmap",
  "itoa",

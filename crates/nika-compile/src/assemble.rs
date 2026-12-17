@@ -318,8 +318,8 @@ const DRAFT_MAX_TOKENS: u32 = 1200;
 /// The `max_tokens` a language step declares: the step's own generated cap, sized for the
 /// doc's seat by [`crate::seat_cap::sized`] (raised on a catalog-known reasoning model, never
 /// above the output limit its row records). The seat is the `model` answer already stamped on
-/// the doc; a seat the catalog does not know keeps the step's cap, `mock` keeps it too, and the
-/// run's own `--model` override is judged by `nika check`.
+/// the doc; a seat the catalog does not know keeps the step's cap, the mock (in any letter case)
+/// keeps it too, and the run's own `--model` override is judged by `nika check`.
 fn infer_cap(d: &Doc, base: u32) -> u32 {
     crate::seat_cap::sized(d.root["model"].as_str(), base)
 }

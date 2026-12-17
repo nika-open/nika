@@ -61,6 +61,8 @@ outputs: { new: "${{ tasks.fresh.output.new }}" }
   `./.nika/state/<its nika: name>/`, with no gate. The file must be closed: no other read, no
   `inputs:`, `exec:`, `agent:`, `mcp:` or prompt, no validate, hash, convert or chart. Never add a
   gate for state.
+- **Model**: choose it and say which: a signed-in application's seat, else a local model, else a
+  paid key (`nika doctor` shows what is ready).
 
 ## Need, builtin, option
 

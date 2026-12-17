@@ -113,8 +113,9 @@ stops you by saying so. Otherwise ask for three answers: **build**,
 **revise**, **drop**. Ask nothing the checker already settled. `--plan`
 remembers the card that was shown or approved.
 
-**7 · Build by phase.** Write one phase, run `nika check`, repair what it
-finds, then write the next. Add a step only when the request or a real risk
+**7 · Draw the graph, check it, repair.** Draw the whole graph with its waves,
+run `nika check`, and repair what it finds, finding by finding. A phase is a
+way of thinking about the job, not a unit you write. Add a step only when the request or a real risk
 needs it (the job anatomy's « Add a step only for a reason »): a typed
 answer with `max_tokens` where a model value feeds an effect, a retry and a
 marked result for a source that can fail, memory for a job that repeats, a

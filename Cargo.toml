@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members  = ["crates/nika-types", "crates/nika-error", "crates/nika-catalog", "crates/nika-catalog-codegen", "crates/nika-catalog-verify", "crates/nika-chart", "crates/nika-cadence", "crates/nika-arm", "crates/nika-kernel", "crates/nika-kernel-ai", "crates/nika-kernel-core", "crates/nika-kernel-runtime", "crates/nika-kernel-plugin", "crates/nika-kernel-mock", "crates/nika-schema", "crates/nika-check", "crates/nika-check-analyzer", "crates/nika-check-wasm", "crates/nika-source", "crates/nika-store", "crates/nika-vocab", "crates/nika-lints", "crates/nika-graph", "crates/nika-bm25", "crates/nika-screen", "crates/nika-event", "crates/nika-extract", "crates/nika-exec-runner", "crates/nika-sandbox-seatbelt", "crates/nika-sandbox-landlock", "crates/nika-blob", "crates/nika-clock", "crates/nika-fs", "crates/nika-fx", "crates/nika-http", "crates/nika-ocr", "crates/nika-a11y", "crates/nika-input", "crates/nika-browser", "crates/nika-pack", "crates/nika-proof", "crates/nika-providers", "crates/nika-providers-access", "crates/nika-infer-local", "crates/nika-verb-infer", "crates/nika-verb-exec", "crates/nika-verb-invoke", "crates/nika-verb-agent", "crates/nika-builtin", "crates/nika-cel", "crates/nika-registry-client", "crates/nika-runtime", "crates/nika-runtime-laws", "crates/nika-runtime-guard", "crates/nika-execution", "crates/nika-service-execution", "crates/nika-cli", "crates/nika-cli-host", "crates/nika-cli-host-typesafe", "crates/nika-session", "crates/nika-session-change", "crates/nika-session-agent", "crates/nika-session-host", "crates/nika-session-intelligence", "crates/nika-trace", "crates/nika-tui-core", "crates/nika-tui", "crates/nika-tui-view", "crates/nika-lsp", "crates/nika-mcp", "crates/nika-dap", "crates/nika-display", "crates/nika-onboard", "crates/nika-onboard-knowledge", "crates/nika-compile", "crates/nika-compile-reader", "crates/nika-compile-cognition", "crates/nika-compile-fidelity", "crates/nika-compile-trigger", "crates/nika-compile-clauses", "crates/nika-compile-seats", "crates/nika-compile-behavior", "crates/nika-models", "crates/nika-cap", "crates/nika-pck-manifest", "crates/nika-tmpl", "crates/nika-migrate", "crates/nika-harness", "crates/nika-secret", "crates/nika-dataflow", "crates/nika-serve"]
+members  = ["crates/nika-types", "crates/nika-error", "crates/nika-catalog", "crates/nika-catalog-codegen", "crates/nika-catalog-verify", "crates/nika-chart", "crates/nika-cadence", "crates/nika-arm", "crates/nika-kernel", "crates/nika-kernel-ai", "crates/nika-kernel-core", "crates/nika-kernel-runtime", "crates/nika-kernel-plugin", "crates/nika-kernel-mock", "crates/nika-schema", "crates/nika-check", "crates/nika-check-analyzer", "crates/nika-check-wasm", "crates/nika-source", "crates/nika-store", "crates/nika-vocab", "crates/nika-lints", "crates/nika-graph", "crates/nika-bm25", "crates/nika-event", "crates/nika-extract", "crates/nika-exec-runner", "crates/nika-sandbox-seatbelt", "crates/nika-sandbox-landlock", "crates/nika-blob", "crates/nika-clock", "crates/nika-fs", "crates/nika-fx", "crates/nika-http", "crates/nika-pack", "crates/nika-proof", "crates/nika-providers", "crates/nika-providers-access", "crates/nika-infer-local", "crates/nika-verb-infer", "crates/nika-verb-exec", "crates/nika-verb-invoke", "crates/nika-verb-agent", "crates/nika-builtin", "crates/nika-cel", "crates/nika-registry-client", "crates/nika-runtime", "crates/nika-runtime-laws", "crates/nika-runtime-guard", "crates/nika-execution", "crates/nika-service-execution", "crates/nika-cli", "crates/nika-cli-host", "crates/nika-cli-host-typesafe", "crates/nika-session", "crates/nika-session-change", "crates/nika-session-agent", "crates/nika-session-host", "crates/nika-session-intelligence", "crates/nika-trace", "crates/nika-tui-core", "crates/nika-tui", "crates/nika-tui-view", "crates/nika-lsp", "crates/nika-mcp", "crates/nika-dap", "crates/nika-display", "crates/nika-onboard", "crates/nika-onboard-knowledge", "crates/nika-compile", "crates/nika-compile-reader", "crates/nika-compile-cognition", "crates/nika-compile-fidelity", "crates/nika-compile-trigger", "crates/nika-compile-clauses", "crates/nika-compile-seats", "crates/nika-compile-behavior", "crates/nika-models", "crates/nika-cap", "crates/nika-tmpl", "crates/nika-migrate", "crates/nika-harness", "crates/nika-secret", "crates/nika-dataflow", "crates/nika-serve"]
 # Excluded so cargo does not try to descend into untracked main-leftover
 # manifests under crates/ (the orphan working tree carries them but they
 # are not part of the diamond workspace).
@@ -175,7 +175,6 @@ layers.nika-types = "L0"
 layers.nika-error = "L0"
 layers.nika-event = "L0"
 layers.nika-cap = "L0"
-layers.nika-pck-manifest = "L0"
 layers.nika-tmpl = "L0"
 layers.nika-clock = "L1"
 # nika-fs · Phase-B slice step 4 (announce ladder · D-2026-06-10-N6 cascade) ·
@@ -322,21 +321,6 @@ layers.nika-bm25 = "L1"
 # signed-write/verified-recall over `.nika/memory/<store>/` · minisign over the JCS
 # envelope · the run-signing key INJECTED (custody stays L4) · NIKA-605.
 layers.nika-store = "L1"
-# nika-screen · M2.1 first computer-use L1 effect crate (ADR-081 guards 6+7) ·
-# implements kernel io::screen ScreenCapture · xcap backend (B.3) · NIKA-1000..1099.
-layers.nika-screen = "L1"
-# nika-ocr · M2.2 second computer-use L1 effect crate (no mandatory guard) ·
-# implements kernel io::ocr OcrEngine · ocrs pure-Rust backend (B.3) · NIKA-1100..1199.
-layers.nika-ocr = "L1"
-layers.nika-a11y = "L1"
-# nika-input · M2.4 fourth computer-use L1 effect crate · FIRST write-side ·
-# implements kernel io::input InputDeviceDyn · enigo cross-platform backend ·
-# ADR-081 Guards 1+2 MANDATORY · NIKA-1300..1399.
-layers.nika-input = "L1"
-# nika-browser · M2.5 fifth computer-use L1 effect crate · CDP web arm ·
-# implements kernel io::browser BrowserAutomationDyn · chromiumoxide backend (B.3) ·
-# ADR-081 Guard 5 MANDATORY (selector clickjacking) · NIKA-1400..1499.
-layers.nika-browser = "L1"
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Per-layer banned external deps (runtime-binding crates forbidden at layers
@@ -464,15 +448,8 @@ p384          = { version = "0.14", default-features = false, features = ["ecdsa
 strsim   = "0.11"   # nika-error Phase C suggest() — Levenshtein for "did you mean"
 smallvec = "1.13"   # SmallVec adoption per RUST_2026_BEST_PRACTICES (hot-path vecs)
 tracing  = "0.1"    # L1+ effect crates (fs/http/process/...) structured logging
-ocrs     = "0.12"   # nika-ocr L1 (M2.2) — pure-Rust OCR engine (rten runtime · no C dep · keeps unsafe forbid)
-rten     = "0.24"   # nika-ocr L1 — Model::load_file for .rten weights (ocrs ^0.24 normal dep · pinned aligned)
-accessibility = "0.2"   # nika-a11y L1 (M2.3 · macOS-gated) — safe AXUIElement API (TreeWalker · encapsulated ApplicationServices unsafe · keeps unsafe forbid)
-core-foundation = "0.10" # nika-a11y L1 (M2.3 · macOS-gated) — CFString/CFType for AXAttribute generic reads (value · subrole)
-atspi    = "0.30"   # nika-a11y L1 (M2.3-bis · Linux-gated · ADR-083) — pure-Rust async AT-SPI2 D-Bus client (root_accessible_on_registry · get_children · get_role · State::Sensitive) · CI-pending verify on a Linux/AT-SPI host
-enigo    = "0.6"    # nika-input L1 (M2.4 · ADR-083 cross-platform) — synthetic pointer+keyboard (macOS CGEvent · Windows SendInput · Linux X11/Wayland · per-OS unsafe encapsulated → keeps unsafe forbid) · API tarball-verified 0.6.1
-chromiumoxide = { version = "0.9", default-features = false, features = ["bytes"] }   # nika-browser L1 (M2.5 · ADR-083) — CDP browser automation (tokio-native · kill_on_drop child per INV-011) · fetcher EXPLICITLY out (default-features=false pins the sovereign surface · a future default-flip is caught by cargo, not silently activating a browser download) · API tarball-verified 0.9.1
-png      = "0.18"   # nika-browser L1 — Page.captureScreenshot PNG → RGBA8 kernel Frame decode (pure · headless-testable)
-futures-util  = { version = "0.3", default-features = false, features = ["std"] }   # nika-browser L1 — StreamExt::next to drain the CDP Handler stream (one owned task per session)
+png      = "0.18"   # nika-builtin (dev) — an independent PNG decoder proving the mock image encoder emits valid files
+futures-util  = { version = "0.3", default-features = false, features = ["std"] }   # nika-runtime + nika-verb-agent — `buffered` order-preserving concurrent dispatch
 jsonschema = { version = "0.49", default-features = false }   # nika-verb-infer L2 — structured-output schema validation (draft 2020-12 · no network resolver per sovereignty floor)
 jaq-core = "3.1"        # nika-builtin L1.5 — nika:jq · THE data language (jq parser+compiler+interpreter · MIT · API source-verified 2026-06-11)
 jaq-std  = "3.0"        # nika-builtin L1.5 — jq stdlib filters (map · select · group_by …)
@@ -507,7 +484,7 @@ zeroize  = "1.8"    # ADR-034 Secret zeroize-on-drop (nika-kernel L0.5) — 1.8 
 criterion   = { version = "0.8", features = ["html_reports"] }
 proptest    = "1.6"
 insta       = { version = "1.42", features = ["yaml"] }
-tempfile    = "3"   # nika-ocr dev — model-load error-path fixtures (with_models headless tests)
+tempfile    = "3"   # dev — temporary files and folders for hermetic tests
 expect-test = "1.5"  # inline snapshots, see ADR-015
 expectrl    = "0.9"  # PTY e2e — the wizard's TTY-gated conversation (unix-only tests)
 

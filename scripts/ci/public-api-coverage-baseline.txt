@@ -8,11 +8,9 @@
 # Existing snapshots plus the composed compiler/Serve/TUI surfaces were rendered
 # together by Linux CI; feature-exclusive surfaces remain outside this default
 # feature gate. Updating this floor broadens all three consumers, never skips them.
-nika-a11y
 nika-arm
 nika-blob
 nika-bm25
-nika-browser
 nika-builtin
 nika-cadence
 nika-cap
@@ -49,7 +47,6 @@ nika-graph
 nika-harness
 nika-http
 nika-infer-local
-nika-input
 nika-kernel
 nika-kernel-ai
 nika-kernel-core
@@ -61,11 +58,9 @@ nika-lsp
 nika-mcp
 nika-migrate
 nika-models
-nika-ocr
 nika-onboard
 nika-onboard-knowledge
 nika-pack
-nika-pck-manifest
 nika-proof
 nika-providers
 nika-providers-access
@@ -76,7 +71,6 @@ nika-runtime-laws
 nika-sandbox-landlock
 nika-sandbox-seatbelt
 nika-schema
-nika-screen
 nika-secret
 nika-serve
 nika-service-execution

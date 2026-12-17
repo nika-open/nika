@@ -9,27 +9,18 @@
 //! - 050–099: Shell/exec (`ShellError`)
 //! - 100–139: File/IO — blob 100–109 (`BlobError`) · fs 110–119 (`FsError`)
 //! - 140–189: Http/network (`HttpError`)
-//! - 1000–1099: Screen capture (`ScreenError`) — `io/screen` · ADR-081
-//! - 1100–1199: OCR (`OcrError`) — `io/ocr`
-//! - 1200–1299: Accessibility (`A11yError`) — `io/a11y`
-//! - 1300–1399: Synthetic input (`InputError`) — `io/input` · M2.4
-//! - 1400–1499: Browser automation (`BrowserError`) — `io/browser`
 //!
-//! The 1000–1499 computer-use error enums live in their `io/*` module (the
-//! typed boundary · Pattern A · FCI-023bis); the `NikaErrorCode` impls live
-//! here; the code constants live in `nika_error::codes`.
+//! 1000–1499 stay reserved in `nika_error::codes` for the computer-use
+//! traits (screen capture, OCR, accessibility, synthetic input, browser
+//! automation). Their error enums left with those traits (ADR-161): nothing
+//! implemented or called them. The numbers are never reused.
 
 use nika_error::prelude::*;
 
-use crate::io::a11y::A11yError;
 use crate::io::blob::BlobError;
-use crate::io::browser::BrowserError;
 use crate::io::fs::FsError;
 use crate::io::http::HttpError;
-use crate::io::input::InputError;
-use crate::io::ocr::OcrError;
 use crate::io::process::ShellError;
-use crate::io::screen::ScreenError;
 
 // ─── Error code constants ────────────────────────────────────────────
 
@@ -248,133 +239,6 @@ impl NikaErrorCode for FsError {
             Self::RootUnavailable { .. } => NIKA_116,
             Self::Io { .. } => NIKA_119,
         }
-    }
-}
-
-// Screen capture: 1000–1099 (Category::Screen · codes in nika_error::codes ·
-// reserved per ADR-081 computer-use · enum in `crate::io::screen`).
-impl NikaErrorCode for ScreenError {
-    fn nika_code(&self) -> NikaCode {
-        use nika_error::codes;
-        match self {
-            Self::BackendNotWired => codes::NIKA_1000,
-            Self::DisplayNotFound { .. } => codes::NIKA_1001,
-            Self::NoDisplaysFound => codes::NIKA_1002,
-            Self::CaptureFailed { .. } => codes::NIKA_1003,
-            Self::RegionOutOfBounds { .. } => codes::NIKA_1004,
-            Self::InvalidFrameFormat { .. } => codes::NIKA_1005,
-            Self::ConsentDenied => codes::NIKA_1006,
-            Self::ConsentRevoked => codes::NIKA_1007,
-            Self::IndicatorUnavailable { .. } => codes::NIKA_1008,
-            Self::BackendInit { .. } => codes::NIKA_1009,
-        }
-    }
-
-    /// Capture/init failures may be transient (device contention · GPU busy);
-    /// consent + region + format errors are structural.
-    fn is_transient(&self) -> bool {
-        matches!(self, Self::CaptureFailed { .. } | Self::BackendInit { .. })
-    }
-}
-
-// OCR: 1100–1199 (Category::Ocr · codes in nika_error::codes · enum in
-// `crate::io::ocr`).
-impl NikaErrorCode for OcrError {
-    fn nika_code(&self) -> NikaCode {
-        use nika_error::codes;
-        match self {
-            Self::ModelNotFound { .. } => codes::NIKA_1101,
-            Self::ModelLoadFailed { .. } => codes::NIKA_1102,
-            Self::EngineInit { .. } => codes::NIKA_1103,
-            Self::RegionOutOfBounds { .. } => codes::NIKA_1104,
-            Self::InvalidFrameFormat { .. } => codes::NIKA_1105,
-            Self::PrepareInputFailed { .. } => codes::NIKA_1106,
-            Self::DetectionFailed { .. } => codes::NIKA_1107,
-            Self::RecognitionFailed { .. } => codes::NIKA_1108,
-            Self::TaskJoinFailed { .. } => codes::NIKA_1109,
-        }
-    }
-
-    /// True for retryable failures (transient inference / task) · false for
-    /// structural ones (model missing · bad frame · bad region).
-    fn is_transient(&self) -> bool {
-        matches!(
-            self,
-            Self::DetectionFailed { .. }
-                | Self::RecognitionFailed { .. }
-                | Self::TaskJoinFailed { .. }
-        )
-    }
-}
-
-// Accessibility: 1200–1299 (Category::A11y · codes in nika_error::codes · enum
-// in `crate::io::a11y`).
-impl NikaErrorCode for A11yError {
-    fn nika_code(&self) -> NikaCode {
-        use nika_error::codes;
-        match self {
-            Self::PermissionDenied => codes::NIKA_1201,
-            Self::NoFocusedApplication => codes::NIKA_1202,
-            Self::AttributeError { .. } => codes::NIKA_1203,
-            Self::TreeWalkFailed { .. } => codes::NIKA_1204,
-            Self::BackendUnavailable => codes::NIKA_1205,
-            Self::TaskJoinFailed { .. } => codes::NIKA_1206,
-        }
-    }
-
-    /// Attribute/walk/join failures may be transient (focus churn · app
-    /// teardown mid-walk) · permission + backend absence are structural.
-    fn is_transient(&self) -> bool {
-        matches!(
-            self,
-            Self::AttributeError { .. } | Self::TreeWalkFailed { .. } | Self::TaskJoinFailed { .. }
-        )
-    }
-}
-
-// Synthetic input: 1300–1399 (Category::Input · codes in nika_error::codes ·
-// enum in `crate::io::input`).
-impl NikaErrorCode for InputError {
-    fn nika_code(&self) -> NikaCode {
-        use nika_error::codes;
-        match self {
-            Self::ConsentDenied => codes::NIKA_1301,
-            Self::ConsentExpired => codes::NIKA_1302,
-            Self::EventPostFailed { .. } => codes::NIKA_1303,
-            Self::BackendUnavailable => codes::NIKA_1304,
-            Self::TaskJoinFailed { .. } => codes::NIKA_1305,
-        }
-    }
-
-    /// Event-post + task-join failures may be transient (device contention);
-    /// consent + backend absence are structural.
-    fn is_transient(&self) -> bool {
-        matches!(
-            self,
-            Self::EventPostFailed { .. } | Self::TaskJoinFailed { .. }
-        )
-    }
-}
-
-// Browser automation: 1400–1499 (Category::Browser · codes in nika_error::codes
-// · enum in `crate::io::browser`).
-impl NikaErrorCode for BrowserError {
-    fn nika_code(&self) -> NikaCode {
-        use nika_error::codes;
-        match self {
-            Self::LaunchFailed { .. } => codes::NIKA_1401,
-            Self::NavigationFailed { .. } => codes::NIKA_1402,
-            Self::SessionNotFound { .. } => codes::NIKA_1403,
-            Self::SelectorFailed { .. } => codes::NIKA_1404,
-            Self::BackendUnavailable => codes::NIKA_1405,
-            Self::TaskJoinFailed { .. } => codes::NIKA_1406,
-        }
-    }
-
-    /// Launch/navigation/selector/task failures may be transient (network ·
-    /// timing); backend absence is structural.
-    fn is_transient(&self) -> bool {
-        !matches!(self, Self::BackendUnavailable)
     }
 }
 

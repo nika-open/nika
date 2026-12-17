@@ -10,7 +10,7 @@ affects_crates: ["nika-screen", "nika-ocr", "nika-a11y", "nika-input", "nika-bro
 affects_layers: ["L1"]
 supersedes: []
 superseded_by: []
-related: ["ADR-003", "ADR-016", "ADR-081"]
+related: ["ADR-003", "ADR-016", "ADR-081", "ADR-161"]
 requires: ["ADR-003"]
 enables: []
 amends: []
@@ -20,6 +20,11 @@ shadow_zones: ["synthetic-input", "accessibility-tree"]
 ---
 
 # ADR-083 · L1 computer-use effect crates · cross-platform doctrine
+
+> **Amended 2026-12-17 by ADR-161.** The five computer-use crates (`nika-screen`,
+> `nika-ocr`, `nika-a11y`, `nika-input`, `nika-browser`) and their kernel traits were removed
+> because nothing implemented or called them. Their codes NIKA-1000..1499 stay reserved. The
+> doctrine below still binds any computer-use crate that comes back.
 
 ## Context
 
@@ -120,10 +125,10 @@ tracked separately (private roadmap).
   per-OS FFI. Cross-platform day-1 > marginal FFI ownership.
 
 ## References
-- `docs/crate-specs/nika-input.md` §4 (backend DECISION POINT · resolved here)
-- `docs/crate-specs/nika-a11y.md` §4 (macOS-first disposition · amended here)
+- `docs/crate-specs/nika-input.md` §4 (backend DECISION POINT · resolved here · removed with the crate by ADR-161, kept in git history)
+- `docs/crate-specs/nika-a11y.md` §4 (macOS-first disposition · amended here · removed with the crate by ADR-161, kept in git history)
 - `docs/adr/adr-081-l1-effect-crate-guard-contract.md` (guard contract · backend-agnostic)
-- `crates/nika-kernel-core/src/io/input.rs` (the trait names macOS CGEvent · Windows SendInput · Linux uinput — superseded for `nika-input` by the cross-platform `enigo` choice; the per-OS APIs remain the fallback model the trait doc describes)
+- `crates/nika-kernel-core/src/io/input.rs` (removed by ADR-161 · the trait named macOS CGEvent · Windows SendInput · Linux uinput — superseded for `nika-input` by the cross-platform `enigo` choice; the per-OS APIs remain the fallback model the trait doc describes)
 - v0.81 first-publish scope (binary engine + language · the 4 verbs + DAG + providers + MCP server) · sequencing context for the §Sequencing note (private roadmap · not cited from this public repo)
 
 ## Update log

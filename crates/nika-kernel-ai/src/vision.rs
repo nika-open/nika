@@ -33,8 +33,7 @@
 //! `DetectedObject::attributes: BTreeMap<String, String>` per workspace
 //! `clippy.toml` `disallowed-types` ban on `HashMap` (DEV-3 lesson ·
 //! `BTreeMap` provides serde-determinism + ordered iteration · zero
-//! extra dep · std-only · cohérent M1.5 `BrowserSession::cookies` +
-//! M1.3 `AxNode::attributes` pattern).
+//! extra dep · std-only).
 //!
 //! `BoundingBox` 5-f32 fields lack `Eq` per DEV-1 lesson (`f32` is not
 //! `Eq` · partial-ord-only) · `PartialEq` sufficient for projection-
@@ -158,8 +157,7 @@ impl From<&BoundingBox> for nika_kernel_core::io::screen::Rect {
 ///
 /// `attributes: BTreeMap<String, String>` per DEV-3 lesson · workspace
 /// `clippy.toml` bans `HashMap` for serde-determinism + ordered
-/// iteration (cohérent M1.3 `AxNode::attributes` + M1.5
-/// `BrowserSession` cookie-map precedent · zero extra dep · std-only).
+/// iteration (zero extra dep · std-only).
 ///
 /// `Default` impl produces `attributes: BTreeMap::new()` for ergonomic
 /// spread-update at construction sites that don't carry extra metadata.
@@ -292,10 +290,8 @@ pub enum VisionError {
 }
 
 /// `#[trait_variant::make(VisionModelDyn: Send)]` generates a `Send`
-/// companion trait `VisionModelDyn` for generic constraints (cohérent
-/// `io::screen::ScreenCaptureDyn` · `io::ocr::OcrEngineDyn` · `io::a11y::
-/// AccessibilityTreeDyn` · `io::browser::BrowserAutomationDyn` pattern
-/// · ADR-006 + `io::fs::FsRead` canonical shape). Downstream code uses
+/// companion trait `VisionModelDyn` for generic constraints (ADR-006 ·
+/// the `io::fs::FsRead` canonical shape). Downstream code uses
 /// `T: VisionModelDyn` for monomorphized hot paths. Per `trait_variant`
 /// 0.1 semantics · the companion uses `impl Future + Send` returns
 /// which are NOT dyn-compatible · this is intentional (kernel traits
@@ -484,8 +480,7 @@ mod tests {
     /// DEV-2 generic-bound compile check · ensures the trait shape is
     /// usable as a generic constraint via the `Send` companion. The
     /// inner function never runs · the type-check is the assertion.
-    /// Cohérent sister-modules pattern (`io::screen` · `io::ocr` ·
-    /// `io::a11y` · `io::browser` · `io::input`) · `#[test]` wrapper
+    /// The `#[test]` wrapper
     /// contains the generic-bound inner fn (no `#[allow(dead_code)]` ·
     /// tests excuse `dead_code` automatically).
     #[test]

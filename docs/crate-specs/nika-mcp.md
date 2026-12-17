@@ -36,6 +36,7 @@ analysis, and the learning tools below:
 - **`nika_explain`** — teach one error code (cause · category · fix form), from
   the numeric crate registry, the embedded spec-code canon, or the MCP pin
   family (`NIKA-MCP-003` to `006`) the engine answers until the canon lists it.
+  A builtin's name (`nika:fetch`) teaches that builtin.
 - **`nika_tools` · `nika_schema` · `nika_canon` · `nika_catalog`** — the four
   large answers, in three sizes (`narrow`): a bare call is a plain-text list,
   one line per entry; `name` or `need`, `path`, `section`, `query` answer one

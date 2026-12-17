@@ -1007,6 +1007,9 @@ impl<T> tracing::instrument::WithSubscriber for nika_cli_host::door::DoorId
 impl<T> typenum::type_operators::Same for nika_cli_host::door::DoorId
 pub type nika_cli_host::door::DoorId::Output = T
 pub mod nika_cli_host::explain
+pub mod nika_cli_host::explain::builtin
+pub fn nika_cli_host::explain::builtin::is_builtin(wire: &str) -> bool
+pub fn nika_cli_host::explain::builtin::run(wire: &str, json: bool, theme: nika_display::theme::Theme) -> nika_cli_host::output::VerbOutput
 #[non_exhaustive] pub enum nika_cli_host::explain::Door
 pub nika_cli_host::explain::Door::Cli
 pub nika_cli_host::explain::Door::Oracle

@@ -64,11 +64,14 @@ pub fn dispatch(
     if file_shaped {
         return run(query, json, forecast);
     }
+    if json && super::explain::builtin::is_builtin(query) {
+        return super::explain::builtin::run(query, true, theme);
+    }
     if json {
         // The code form is prose-by-design (one paragraph, one voice) —
         // refusing beats silently ignoring a flag an agent relied on.
         return VerbOutput::file(
-            "--json rides the FILE form (`nika explain <file> --json`); error codes teach in prose"
+            "--json rides the FILE form (`nika explain <file> --json`) and a builtin's page (`nika explain nika:fetch --json`); error codes teach in prose"
                 .to_owned(),
         );
     }

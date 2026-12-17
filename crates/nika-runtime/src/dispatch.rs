@@ -1289,10 +1289,8 @@ where
         // lane is a provider path runs the native loop even when a seat
         // is attached for another lane (the plan, never the seat's mere
         // presence, routes the task).
-        let lane_model = input
-            .model
-            .clone()
-            .unwrap_or_else(|| self.agent.default_model().to_owned());
+        let lane_model =
+            (input.model.clone()).unwrap_or_else(|| self.agent.default_model().to_owned());
         let access = match self.task_lane(ctx.task, &lane_model, "agent") {
             Ok(access) => access,
             Err(refused) => return *refused,

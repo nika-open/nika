@@ -258,10 +258,7 @@ where
         if !self.cleanup_may_run(cleanup, scope, witness, index, ledger) {
             return Vec::new();
         }
-        let limit = cleanup
-            .timeout
-            .as_ref()
-            .map_or(CLEANUP_TIMEOUT, |t| t.value);
+        let limit = (cleanup.timeout.as_ref()).map_or(CLEANUP_TIMEOUT, |t| t.value);
         // Cleanup agent decisions are NOT collected (best-effort lane ·
         // outcome dropped by design) — a throwaway buffer satisfies the
         // dispatch seam; collecting it is a trigger-gated ratchet.

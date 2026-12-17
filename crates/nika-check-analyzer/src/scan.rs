@@ -369,10 +369,6 @@ fn scan_task(task: &RawTask, index: &WorkflowIndex<'_>, errors: &mut Vec<SchemaE
     }
     // Verb fields — body surfaces.
     scan_action(&task.action, &body_ctx("a verb field"), index, errors);
-    if let Some(access) = task.action.own_access() {
-        let ctx = body_ctx("a verb field");
-        scan_via(&access.value, access.span, &ctx, index, errors);
-    }
 
     // `output:` bindings — reserved names + pure-jq (no `${{`).
     check_output_bindings(task, errors);
@@ -394,7 +390,7 @@ fn scan_task(task: &RawTask, index: &WorkflowIndex<'_>, errors: &mut Vec<SchemaE
     }
 }
 
-/// Scan the string + JSON surfaces of a verb body.
+/// Scan the string + JSON surfaces of a verb body, and the input its own `access.via` reads.
 fn scan_action(
     action: &RawAction,
     ctx: &ScanCtx<'_>,
@@ -407,6 +403,9 @@ fn scan_action(
     }
     for j in jsons {
         scan_json(j, ctx, index, errors);
+    }
+    if let Some(access) = action.own_access() {
+        scan_via(&access.value, access.span, ctx, index, errors);
     }
 }
 

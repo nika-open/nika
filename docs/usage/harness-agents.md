@@ -1149,7 +1149,10 @@ session opens. When Antigravity finds a definition whose `name:` is `draw`,
 the whole session runs that agent; when it finds none, it runs its default
 agent (see below). A lean agent saves most of the default agent's tokens:
 measured on 1.5.23, one short prompt took about 600 input tokens under a
-custom agent and about 23,000 under the default one.
+custom agent and about 23,000 under the default one. Measured on Nika 0.128.0
+with Antigravity 1.5.29, a draw took about 3,700 input tokens under a lean
+agent and 72,000 to 96,000 under the default one (the same order on 1.5.24).
+[Writing a lean agent](#writing-a-lean-agent) gives two complete definitions.
 
 - The name is lowercase kebab-case that starts with a letter (`draw`,
   `image-brief`), a literal, and nothing else. `nika check` refuses any other
@@ -1172,7 +1175,8 @@ custom agent and about 23,000 under the default one.
   with no definition at all, the session opens with no error and runs the
   default agent. Nika cannot see that: the session reports no agent. If
   in doubt, check the run's input-token count. A turn under the default agent
-  counts about 23,000 input tokens for a one-line prompt.
+  counts about 23,000 input tokens for a one-line prompt, and a draw 72,000 to
+  96,000.
 - A profile is configuration, never a permission and never a safety
   boundary. `permits:` and each task's `tools:` bound the session exactly as
   they bound the default agent. A custom agent with fewer tools does not
@@ -1184,6 +1188,113 @@ custom agent and about 23,000 under the default one.
   profile was requested, never that it was applied.
 - The profile is part of the task's identity: a resume under another
   profile, or without one, runs the task again.
+
+### Writing a lean agent
+
+Antigravity's default agent brings its own components and every tool it
+ships, and the seat counts that context as input tokens on every turn. A
+definition that lists its tools and leaves the default components out is the
+largest saving on this seat. Two keys of the definition's header do it.
+Antigravity's own documentation does not describe them, so what follows is
+measured, not specified:
+
+- `tools:` lists the only tools the agent may call: `[generate_image]` for an
+  agent that draws, `[]` for an agent that only writes text.
+- `excludeDefaultComponents: true` leaves the default agent's components out
+  of the session.
+
+Measured on Nika 0.128.0 with the two definitions below:
+
+| Turn | Agent | Input tokens | Antigravity |
+|---|---|---|---|
+| One draw | default agent | 72,000 to 96,000 | 1.5.29 (the same order on 1.5.24) |
+| One draw | `draw` | about 3,700 | 1.5.29; on 1.5.32, 13 draws read 3,682 to 5,376 (median 3,723) |
+| Judging one image | `director` | about 2,500 | 1.5.29; on 1.5.32, 13 turns read 2,497 to 2,541 |
+| Writing prompts, no image | `director` | about 1,350 | 1.5.32, 4 turns read 1,322 to 1,350 |
+
+Not measured: either key alone.
+
+An agent that draws, saved as `.agents/agents/draw.md` in the project:
+
+```markdown
+---
+name: draw
+description: Draws one image with generate_image and reports in one sentence.
+tools: [generate_image]
+excludeDefaultComponents: true
+---
+You draw images. For each request, call generate_image exactly once. Its prompt is the request's
+image description copied character for character: every line, the same words, capitals and
+punctuation, nothing reworded, shortened or put before it. After it, add the sentence "No text."
+unless the description asks for writing in the image. Set the aspect ratio in the tool's own
+aspect-ratio setting, not in the prompt.
+
+If generate_image reports a capacity, overload or 503 error, call it again, at most 3 calls in
+total. Stop at once on a quota or 429 error, or on any other error.
+
+Your final reply is one short sentence: "Image generated." when an image was saved, or the
+generator's last error, verbatim.
+```
+
+Under this agent the session calls `generate_image` itself, with no
+subagent: the trace records one tool call titled `Run generate_image`, and
+the image request is read by the `antigravity.generate_image` recognizer
+([What a seat says it asked its image tool](#what-a-seat-says-it-asked-its-image-tool)).
+The 13 draws measured on 1.5.32 took 13 s to 25 s each. The image is still read from
+the session's folder
+([Images on the Antigravity seat](#images-on-the-antigravity-seat)), so
+declare a `.jpg` path.
+
+An agent that only writes text, for prompt writing and for judging a render,
+saved as `.agents/agents/director.md`:
+
+```markdown
+---
+name: director
+description: Art director. Turns an image request into strong generation prompts and critiques renders. Never calls a tool.
+tools: []
+excludeDefaultComponents: true
+---
+You are a senior art director and prompt engineer for text-to-image models.
+
+You do two jobs, and each request says which one:
+
+- Rewrite an image request into prompts a generation model renders well: keep every concrete
+  detail the person gave (subject, count, colours, words to show, setting), then add what the
+  model needs and the request left open (composition and camera, light, palette, materials and
+  texture, mood, rendering style). You never change the subject and never add text to the image
+  unless the request asks for it.
+- Critique one rendered image against its brief: look at the attached image itself, judge it
+  honestly, and name concrete defects (missing or wrong elements, anatomy, artifacts, unwanted
+  text, distortions) rather than general praise.
+
+You never call a tool, never open, write or move a file, and never run a command. When the
+request gives a JSON schema, your final message is one JSON value that satisfies it, with nothing
+before or after it.
+```
+
+A workflow names each agent by the `name:` in its header, one per run:
+
+```yaml
+model: gemini/gemini-4-hydrogen
+run:
+  access:
+    via: antigravity
+    protocol: acp
+    profile: draw
+```
+
+A run that uses both agents puts each in a workflow of its own (a child
+workflow for the draws, say), since `run.access` holds one profile.
+
+- A mistake in the header fails silently. A misspelled `name:`, a key
+  Antigravity does not read, or a definition saved outside `.agents/agents/`
+  runs the default agent, and the run still succeeds. Read `tokens_in` on the
+  task's `task_completed` frame in the trace after the first run: a draw near
+  3,700 ran the lean agent, one above 70,000 ran the default agent.
+- `tools:` narrows what the agent asks for, never what Nika allows:
+  `permits:` and each task's `tools:` still bound the session.
+- The definition is the project's own file, and Nika never writes one.
 
 ### A turn Antigravity does not run
 

@@ -9,6 +9,7 @@
 use std::fmt::Write as _;
 
 use super::mark;
+use crate::render::escape_controls;
 use crate::theme::{Role, Theme};
 
 /// The four layered verdicts of one audit (One Door · wave 2 · the
@@ -44,6 +45,10 @@ pub struct VerdictLayers {
     pub capacity_fit: bool,
     /// The blockers RUN READY names (empty when ready).
     pub blockers: Vec<String>,
+    /// What can fail once the run is under way without blocking RUN READY: a child workflow
+    /// reached only on a failure path whose seat cannot run here (#2424). Printed under the
+    /// ACCESS rung, never folded into a verdict.
+    pub warnings: Vec<String>,
     /// The models whose admitted lane is a subscription seat — the COST
     /// rung's dollar figure is their API counterfactual, never their bill
     /// (W3-F4).
@@ -72,6 +77,7 @@ impl VerdictLayers {
             access_lines,
             capacity_fit,
             blockers,
+            warnings: Vec::new(),
             seat_served: Vec::new(),
             network_tasks: Vec::new(),
         }
@@ -138,12 +144,26 @@ impl Default for VerdictLayers {
 /// or the refusal with its witnesses. Presence is judged, never
 /// validity: `check` does not dial (the pack's « check before spend »).
 pub(super) fn access_rung(out: &mut String, layers: &VerdictLayers, t: Theme) {
+    access_ready_rung(out, layers, t);
+    let warn = t.paint(Role::Warn, if t.ascii { "! " } else { "⚠" });
+    for warning in &layers.warnings {
+        let label = t.paint(Role::Strong, "ACCESS");
+        let line = t.paint(Role::Dim, &escape_controls(warning));
+        let _ = writeln!(out, " {warn} {label}   {line}");
+    }
+}
+
+/// The ACCESS rung's verdict and its lane lines, when there is a lane to judge.
+fn access_ready_rung(out: &mut String, layers: &VerdictLayers, t: Theme) {
     match layers.access_ready {
         None => {}
         Some(ready) => {
             let label = t.paint(Role::Strong, "ACCESS");
             let mut lines = layers.access_lines.iter();
-            let first = lines.next().cloned().unwrap_or_default();
+            let first = lines
+                .next()
+                .map(|line| escape_controls(line))
+                .unwrap_or_default();
             let _ = writeln!(
                 out,
                 " {} {}   {}",
@@ -152,7 +172,8 @@ pub(super) fn access_rung(out: &mut String, layers: &VerdictLayers, t: Theme) {
                 t.paint(Role::Dim, &first)
             );
             for line in lines {
-                let _ = writeln!(out, "            {}", t.paint(Role::Dim, line));
+                let line = t.paint(Role::Dim, &escape_controls(line));
+                let _ = writeln!(out, "            {line}");
             }
         }
     }
@@ -192,7 +213,7 @@ pub(super) fn layers_line(layers: &VerdictLayers, t: Theme) -> String {
     );
     if let Some(first) = layers.blockers.first() {
         line.push_str(" · ");
-        line.push_str(first);
+        line.push_str(&escape_controls(first));
     }
     // The ONE place `○` is defined — printed exactly where it appears,
     // for the reader who has it on screen. A persona wave (the operations sceptic): « `○` is never
@@ -270,6 +291,55 @@ mod tests {
         assert!(
             !line.contains('○'),
             "no unjudged glyph on a question nobody asked: {line}"
+        );
+    }
+
+    /// #2424 · a fallback child whose seat is signed out is said under ACCESS, even on a file
+    /// with no model route of its own, and never turns RUN READY red.
+    #[test]
+    fn a_warning_is_printed_under_access_and_never_blocks_the_run() {
+        let mut layers = builtin_only();
+        layers.warnings = vec!["child `c.nika` · Codex is not signed in".to_owned()];
+        assert_eq!(layers.run_ready(), Some(true));
+        let mut out = String::new();
+        access_rung(&mut out, &layers, Theme::new(false, false, false));
+        assert_eq!(out, " ⚠ ACCESS   child `c.nika` · Codex is not signed in\n");
+        let mut ascii = String::new();
+        access_rung(&mut ascii, &layers, Theme::new(false, true, false));
+        assert_eq!(
+            ascii,
+            " !  ACCESS   child `c.nika` · Codex is not signed in\n"
+        );
+    }
+
+    /// Every line of the rung and the layers line quotes workflow text (a child's path, a route,
+    /// a seat's name): none of them prints a raw control or format character.
+    #[test]
+    fn the_access_rung_and_the_layers_line_print_no_raw_control_character() {
+        let hostile = "child `a\u{1b}[31m\u{9b}2J\u{202e}b.nika`\u{7}";
+        let mut layers = VerdictLayers::new(
+            true,
+            Some(false),
+            vec![hostile.to_owned(), hostile.to_owned()],
+            true,
+            vec![format!("access: {hostile}")],
+        );
+        layers.warnings = vec![hostile.to_owned()];
+        let plain = Theme::new(false, false, false);
+        let mut out = String::new();
+        access_rung(&mut out, &layers, plain);
+        out.push_str(&layers_line(&layers, plain));
+        assert!(
+            !out.replace('\n', "")
+                .chars()
+                .any(|c| c.is_control() || crate::render::is_format_char(c)),
+            "{out:?}"
+        );
+        assert_eq!(
+            out.matches("a\\u{1b}[31m\\u{9b}2J\\u{202e}b.nika`\\u{7}")
+                .count(),
+            4,
+            "{out}"
         );
     }
 

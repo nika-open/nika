@@ -73,8 +73,9 @@ fn unused_answer_line(task: &str, why: AnswerUnused, paused: bool) -> String {
 
 /// The TTY final-frame epilogue: the post-run waterfall (real durations ·
 /// real overlap · pure fold of the run's own event stream) then the
-/// shareable verdict card, its outputs note naming what left the run —
-/// closed by the explore hint. SEAM (stated, not faked): a live run
+/// shareable verdict card, its outputs previewed (#2414), or named only
+/// under `--no-outputs` (`previews` false) — closed by the explore hint.
+/// SEAM (stated, not faked): a live run
 /// writes no trace file today, so the hint teaches the two-step that
 /// works NOW (record with `--json`, then browse); when auto-trace
 /// recording ships, this collapses to the recorded path.
@@ -83,7 +84,7 @@ pub(super) fn print_flow_epilogue(
     outputs: &BTreeMap<String, Value>,
     theme: Theme,
     file: &str,
-    trace_recorded: bool,
+    (trace_recorded, previews): (bool, bool),
 ) {
     for line in crate::display::flow::waterfall(view, &theme) {
         println!("{line}");
@@ -93,7 +94,11 @@ pub(super) fn print_flow_epilogue(
         trace_recorded,
         super::example::try_rehearsal_slug(file),
     );
-    notes.extend(outputs_note(outputs));
+    if previews {
+        notes.extend(output_previews(outputs, trace_recorded));
+    } else {
+        notes.extend(outputs_note(outputs));
+    }
     for line in crate::display::flow::verdict_card(view, &theme, &notes) {
         println!("{line}");
     }
@@ -205,6 +210,98 @@ pub(super) fn fruit_notes(
 /// Widest the `said` quote grows (display cells) — fits the verdict
 /// card's inner width beside its `said ` label.
 const SAID_CELLS: usize = 46;
+
+/// Most `outputs:` keys the human close previews (#2414); the others are
+/// counted.
+const OUTPUT_ROWS: usize = 5;
+
+/// Widest a preview row grows (characters): inside the verdict card's inner
+/// width, so the card never cuts the size a cut value keeps.
+const OUTPUT_ROW_CELLS: usize = 52;
+
+/// Widest a key grows in its column before it is cut.
+const OUTPUT_KEY_CELLS: usize = 16;
+
+/// The workflow's answer on the human close (#2414): `outputs:`, then one row
+/// per key, sorted, its value previewed by [`output_preview`]. Past
+/// [`OUTPUT_ROWS`] keys the rest are counted, with the door to them all when
+/// the run recorded a trace. Empty when the run resolved no output. No secret
+/// reaches these rows: a tainted value reaching `outputs:` is refused
+/// (NIKA-SEC-007).
+pub(super) fn output_previews(
+    outputs: &BTreeMap<String, Value>,
+    trace_recorded: bool,
+) -> Vec<String> {
+    use crate::display::render::{clip_escaped, escape_controls};
+    if outputs.is_empty() {
+        return Vec::new();
+    }
+    let shown: Vec<(String, &Value)> = (outputs.iter().take(OUTPUT_ROWS))
+        .map(|(key, value)| {
+            let key = escape_controls(key);
+            (clip_escaped(&key, OUTPUT_KEY_CELLS).to_owned(), value)
+        })
+        .collect();
+    let width = (shown.iter())
+        .map(|(key, _)| key.chars().count())
+        .max()
+        .unwrap_or(0);
+    let cells = OUTPUT_ROW_CELLS.saturating_sub(width + 4);
+    let mut notes = vec!["outputs:".to_owned()];
+    for (key, value) in &shown {
+        notes.push(format!("  {key:<width$}  {}", output_preview(value, cells)));
+    }
+    let more = outputs.len().saturating_sub(OUTPUT_ROWS);
+    if more > 0 {
+        let door = if trace_recorded {
+            " · nika trace outputs"
+        } else {
+            ""
+        };
+        notes.push(format!("  … +{more} more{door}"));
+    }
+    notes
+}
+
+/// One output value in at most `cells` characters: a string quoted, its line
+/// breaks folded, a number, a boolean or null as written, a list or an object
+/// as compact JSON. A longer value is cut and keeps its size in bytes, so the
+/// reader knows how much the cut left out. Every character a terminal would
+/// act on is written as its code point (#2050), and a cut keeps an escape
+/// whole or drops it (#2058).
+fn output_preview(value: &Value, cells: usize) -> String {
+    use crate::display::{render, shape};
+    let (text, bytes, quoted) = match value {
+        Value::String(s) => (
+            format!(
+                "\"{}\"",
+                render::escape_controls(&s.replace(['\n', '\r'], " "))
+            ),
+            s.len(),
+            true,
+        ),
+        other => {
+            let json = other.to_string();
+            (
+                render::escape_controls(&json).into_owned(),
+                json.len(),
+                false,
+            )
+        }
+    };
+    if text.chars().count() <= cells {
+        return text;
+    }
+    let size = format!(" ({})", shape::fmt_bytes(bytes));
+    let keep = cells.saturating_sub(size.chars().count() + 1 + usize::from(quoted));
+    let mut cut = render::clip_escaped(&text, keep).to_owned();
+    cut.push('…');
+    if quoted {
+        cut.push('"');
+    }
+    cut.push_str(&size);
+    cut
+}
 
 /// The verify door on a recorded run's card (#1651) — short enough that
 /// the card never widens for it.
@@ -698,6 +795,57 @@ mod tests {
             notes.iter().all(|n| !n.starts_with("wrote ")),
             "C12: try must not name a discarded write: {notes:?}"
         );
+    }
+
+    /// #2414 · the human close previews each output: a string quoted, a number
+    /// as written, an object as compact JSON, keys in one column, every row
+    /// inside the card's width.
+    #[test]
+    fn the_close_previews_each_output_in_one_column() {
+        let outputs: BTreeMap<String, Value> = [
+            ("title".to_owned(), json!("Sunset\nover the bay")),
+            ("n".to_owned(), json!(3)),
+            (
+                "best".to_owned(),
+                json!({"path": "out/3.png", "score": 0.92}),
+            ),
+            ("ok".to_owned(), json!(true)),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(
+            super::output_previews(&outputs, true),
+            [
+                "outputs:",
+                "  best   {\"path\":\"out/3.png\",\"score\":0.92}",
+                "  n      3",
+                "  ok     true",
+                "  title  \"Sunset over the bay\"",
+            ]
+        );
+        assert!(super::output_previews(&BTreeMap::new(), true).is_empty());
+    }
+
+    /// #2414 · a long value is cut and keeps its size; a character a terminal
+    /// would act on is written as its code point; past five keys the rest are
+    /// counted, with the door to them all only when a trace was recorded.
+    #[test]
+    fn a_long_output_is_cut_with_its_size_and_the_rest_are_counted() {
+        let mut outputs: BTreeMap<String, Value> =
+            (0..7).map(|i| (format!("k{i}"), json!(i))).collect();
+        outputs.insert("k0".to_owned(), json!("x".repeat(600)));
+        outputs.insert("k1".to_owned(), json!({ "rows": vec![1; 400] }));
+        outputs.insert("k2".to_owned(), json!("bell\u{7} \u{202e}rtl"));
+        let rows = super::output_previews(&outputs, true);
+        assert_eq!(rows.len(), 7, "{rows:?}");
+        assert!(rows[1].starts_with("  k0  \"xxx") && rows[1].ends_with("…\" (600B)"));
+        assert!(rows[2].starts_with("  k1  {\"rows\":[1,1") && rows[2].ends_with("… (810B)"));
+        assert_eq!(rows[3], "  k2  \"bell\\u{7} \\u{202e}rtl\"");
+        assert_eq!(rows[6], "  … +2 more · nika trace outputs");
+        assert!(rows.iter().all(|row| row.chars().count() <= 52), "{rows:?}");
+        assert!(!rows.concat().chars().any(char::is_control), "{rows:?}");
+        let unrecorded = super::output_previews(&outputs, false);
+        assert_eq!(unrecorded[6], "  … +2 more");
     }
 
     /// #1588 · under `--task` the export is the cone's own results, keyed

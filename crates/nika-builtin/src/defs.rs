@@ -371,21 +371,10 @@ fn net_defs() -> Vec<ToolDef> {
                 "headers": { "type": "object", "description": "string map · auth rides here: { x-api-key: \"${{ secrets.KEY }}\" }" },
                 "body": { "description": "request body (objects auto-JSON) · at most one of body/form/multipart" },
                 "form": { "type": "object", "description": "application/x-www-form-urlencoded scalar fields · POST/PUT/PATCH only" },
-                "multipart": { "type": "array", "description": "multipart/form-data parts · {name, value} text or {name, path, filename?, content_type?} file (path is permits.fs.read-gated · ≤32 MiB total) · POST/PUT/PATCH only" },
+                "multipart": { "type": "array", "description": "multipart/form-data parts · {name, value} text or {name, path, filename?, content_type?} file (path is permits.fs.read-gated · ≤64 parts · ≤32 MiB total) · POST/PUT/PATCH only" },
                 "traverse": { "type": "object", "description": "bounded same-origin crawl · { max_pages: 1..=25 (required), respect_robots?: bool (default true) } · GET only · excludes mode/selector/jq/body/form/multipart/headers/response/redirects · emits { url, page_count, pages[], assets } page digests" },
-                "response": {
-                    "type": "object", "additionalProperties": false, "required": ["accept"],
-                    "description": "Observe exactly the accepted final HTTP statuses as {status_code, url, body}; body uses mode extraction, url omits userinfo/query/fragment, headers are absent. Unlisted statuses still fail. Excludes traverse.",
-                    "properties": { "accept": { "type": "array", "minItems": 1, "maxItems": nika_types::net::MAX_FETCH_RESPONSE_STATUSES, "uniqueItems": true, "items": { "type": "integer", "minimum": 200, "maximum": 599 } } }
-                },
-                "redirects": {
-                    "type": "object", "additionalProperties": false,
-                    "description": "Report every answer of the redirect chain as hops [{url (query kept), status_code, location, content_type, elapsed_ms}], the final one last, beside {status_code, url, body}. follow: false returns the first answer, a redirect included (list its status in response.accept); max: how many redirects to follow. A loop and a chain past max fail apart, with their hops in error.details.redirects. Excludes traverse.",
-                    "properties": {
-                        "follow": { "type": "boolean" },
-                        "max": { "type": "integer", "minimum": 0, "maximum": nika_cap::MAX_FETCH_REDIRECTS }
-                    }
-                },
+                "response": fetch_response_param(),
+                "redirects": fetch_redirects_param(),
                 "mode": s("markdown (default) | article | text | selector | jq | metadata | links | feed | sitemap | raw"),
                 "selector": s("CSS selector (mode: selector only)"),
                 "jq": s("a jq expression (mode: jq only · the one data language)")
@@ -407,6 +396,31 @@ fn net_defs() -> Vec<ToolDef> {
             &["target", "message"],
         ),
     ]
+}
+
+/// `response:` of `nika:fetch`, as `nika_cap::fetch_response_statuses` and
+/// `nika_cap::fetch_response_headers` read it.
+fn fetch_response_param() -> serde_json::Value {
+    serde_json::json!({
+        "type": "object", "additionalProperties": false, "required": ["accept"],
+        "description": "Observe exactly the accepted final HTTP statuses as {status_code, url, body}; body uses mode extraction, url omits userinfo/query/fragment. headers: true adds headers and links. Unlisted statuses still fail. Excludes traverse.",
+        "properties": {
+            "accept": { "type": "array", "minItems": 1, "maxItems": nika_types::net::MAX_FETCH_RESPONSE_STATUSES, "uniqueItems": true, "items": { "type": "integer", "minimum": 200, "maximum": 599 }, "description": "the exact final statuses that are an answer, not a failure (required)" },
+            "headers": { "type": "boolean", "description": "true: the answer, and each hop with redirects, carries headers [{name, value}] (names lowercase, credentials [redacted]) and links, the Link headers parsed (href, rel, type, title) · default false" }
+        }
+    })
+}
+
+/// `redirects:` of `nika:fetch`, as `nika_cap::fetch_redirects` reads it.
+fn fetch_redirects_param() -> serde_json::Value {
+    serde_json::json!({
+        "type": "object", "additionalProperties": false,
+        "description": "Report every answer of the redirect chain as hops [{url (query kept), status_code, location, content_type, elapsed_ms}], the final one last, beside {status_code, url, body}. A loop and a chain past max fail apart, with their hops in error.details.redirects. Excludes traverse.",
+        "properties": {
+            "follow": { "type": "boolean", "description": "true (default) | false: the first answer is the final one, a redirect included (list its status in response.accept)" },
+            "max": { "type": "integer", "minimum": 0, "maximum": nika_cap::MAX_FETCH_REDIRECTS, "description": "how many redirects to follow · never beside follow: false" }
+        }
+    })
 }
 
 fn introspection_defs() -> Vec<ToolDef> {
@@ -630,6 +644,103 @@ mod tests {
             );
             assert!(crate::image::args::parse(args.as_object().expect("args")).is_err());
         }
+    }
+
+    /// The contract a caller reads says what the engine reads: the same
+    /// fields, and the same verdict on every value listed here. It once named
+    /// `accept` alone and closed the shape on it, while the engine read
+    /// `headers`.
+    #[test]
+    fn fetch_discovery_names_every_option_the_engine_reads() {
+        use serde_json::json;
+        let tools = tools_json();
+        let fetch = tools["tools"]
+            .as_array()
+            .expect("tools")
+            .iter()
+            .find(|tool| tool["name"] == "nika:fetch")
+            .expect("fetch");
+        let options = &fetch["parameters"]["properties"];
+        for (option, fields) in [
+            ("response", nika_cap::FETCH_RESPONSE_FIELDS),
+            ("redirects", nika_cap::FETCH_REDIRECTS_FIELDS),
+        ] {
+            let named: Vec<&String> = options[option]["properties"]
+                .as_object()
+                .expect("a closed object names its fields")
+                .keys()
+                .collect();
+            assert_eq!(named, fields, "{option}");
+            assert_eq!(options[option]["additionalProperties"], false, "{option}");
+            for field in fields {
+                assert!(
+                    options[option]["properties"][field]["description"].is_string(),
+                    "{option}.{field} says what it does"
+                );
+            }
+        }
+
+        let contract = jsonschema::validator_for(&fetch["parameters"]).expect("schema");
+        let admits = |option: &str, value: &serde_json::Value| {
+            contract.is_valid(&json!({"url": "https://example.com", option: value}))
+        };
+        for value in [
+            json!({"accept": [200]}),
+            json!({"accept": [200, 404], "headers": true}),
+            json!({"accept": [301], "headers": false}),
+            json!({"accept": [200], "headers": "true"}),
+            json!({"accept": [200], "headers": null}),
+            json!({"headers": true}),
+            json!({"accept": []}),
+            json!({"accept": [199]}),
+            json!({"accept": [599]}),
+            json!({"accept": [600]}),
+            json!({"accept": [200, 200]}),
+            json!({"accept": (200..217).collect::<Vec<_>>()}),
+            json!({"accept": [200], "cookies": true}),
+            json!({}),
+            json!(true),
+        ] {
+            let read = nika_cap::fetch_response_headers(&value).is_ok();
+            assert_eq!(admits("response", &value), read, "response: {value}");
+        }
+        for value in [
+            json!({}),
+            json!({"follow": false}),
+            json!({"follow": true, "max": 0}),
+            json!({"max": nika_cap::MAX_FETCH_REDIRECTS}),
+            json!({"max": u16::from(nika_cap::MAX_FETCH_REDIRECTS) + 1}),
+            json!({"max": -1}),
+            json!({"max": "3"}),
+            json!({"follow": "no"}),
+            json!({"limit": 3}),
+            json!(true),
+        ] {
+            let read = nika_cap::fetch_redirects(&value).is_ok();
+            assert_eq!(admits("redirects", &value), read, "redirects: {value}");
+        }
+        // The one refusal a field's own schema cannot hold is said in words.
+        assert!(nika_cap::fetch_redirects(&json!({"follow": false, "max": 3})).is_err());
+        let max = options["redirects"]["properties"]["max"]["description"].as_str();
+        assert!(max.is_some_and(|text| text.contains("never beside follow: false")));
+
+        let modes: Vec<&str> = options["mode"]["description"]
+            .as_str()
+            .expect("modes")
+            .split(" | ")
+            .map(|mode| mode.trim_end_matches(" (default)"))
+            .collect();
+        let read: Vec<&str> = nika_types::ExtractMode::ALL
+            .iter()
+            .map(|m| m.as_str())
+            .collect();
+        for mode in &read {
+            assert!(
+                modes.contains(mode),
+                "mode `{mode}` is not named: {modes:?}"
+            );
+        }
+        assert_eq!(modes.len(), read.len(), "{modes:?}");
     }
 
     #[tokio::test]

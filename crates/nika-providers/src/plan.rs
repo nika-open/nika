@@ -416,6 +416,12 @@ impl ExecutionAccessPlan {
         self.routes(task).all()
     }
 
+    /// Every route of the plan, for a reader that judges each one: the run's, then each task's
+    /// own, every member of a choice included.
+    pub fn all_routes(&self) -> impl Iterator<Item = &RoutePlan> {
+        self.every_routes().flat_map(|(_, routes)| routes.all())
+    }
+
     fn routes(&self, task: &str) -> &Routes {
         (self.own.iter())
             .find(|(id, _)| id == task)

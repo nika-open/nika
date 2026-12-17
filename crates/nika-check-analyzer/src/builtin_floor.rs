@@ -20,7 +20,7 @@ use crate::media_quote::MediaQuote;
 /// are the sparing arms — unpriced, never this class.
 #[must_use]
 pub fn unpriced_cloud_seat(model: &str) -> bool {
-    if model == "mock" || model.starts_with("mock/") {
+    if nika_catalog::is_mock_model(model) {
         return false;
     }
     let provider = model.split_once('/').map_or(model, |(p, _)| p);
@@ -129,7 +129,7 @@ pub fn iteration_count(wf: &RawWorkflow, task: &RawTask) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{floor_calls, priced_builtin_floor};
+    use super::{floor_calls, priced_builtin_floor, unpriced_cloud_seat};
     use nika_schema::{FileId, ParseMode, parse};
 
     /// The calls the launch floor counts, per task: one plain call, none behind a `when:` gate
@@ -179,5 +179,13 @@ mod tests {
             (floor - 4.0 * per_call).abs() < 1e-12,
             "one plain call and three fanned ones: {floor} vs {per_call}"
         );
+    }
+
+    /// The mock is never an unpriced cloud seat, under any letter case, as the run reads it.
+    #[test]
+    fn the_mock_is_never_an_unpriced_cloud_seat() {
+        for model in ["mock", "mock/echo", "Mock/echo", "MOCK/Echo"] {
+            assert!(!unpriced_cloud_seat(model), "{model}");
+        }
     }
 }

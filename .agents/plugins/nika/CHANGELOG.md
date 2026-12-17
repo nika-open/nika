@@ -194,6 +194,48 @@ and says the check cannot know whether the seat sends the data on. The
 routing reference documents both fields. A report from an older binary
 reads as before.
 
+The plain verdict says « ready to run » only when the check also finds the
+run admissible (`verdicts.run_ready: true`, or a binary that writes no such
+verdict). When `nika check --json` reports `clean` with `run_ready: false`,
+it says the run would refuse the file and gives the check's reasons; with
+`run_ready: null`, a model known only at launch, it says the run decides
+then. Its `--json` answer agrees. Its cost line says only what the check
+states. An open cost names its reason: a step with no token cap, a step that
+runs once per item of a list known only at run, a workflow it calls (open
+itself, or called over such a list), or a model with no catalog price, which
+no longer reads as a missing cap. A workflow that only calls other workflows
+gets their bound instead of « no model call », a proven zero reads as $0, a
+bound is rounded up, and where a step of the file itself bills its thinking
+beyond its cap the bound covers only the visible output. A step a seat
+serves (one the journey routes through a seat, or a model the access plan
+admits through one) draws on the seat's subscription quota, which Nika does
+not meter in dollars: the check's API price for it reads as a
+counterfactual, never as a dollar maximum, and the steps outside a seat keep
+their own bound. A paid media or
+tool call is said to add its price only when the check prices it, and one
+with no price is said to have none. « Can reach » names the declared and
+inferred hosts, a model off this machine or named at launch, the provider of
+a paid media call, the connected tools, the tools its patterns admit, the
+seat, and what only the run knows (a computed host or program, or a workflow
+it calls); with nothing named it says the check names no host, never that
+nothing leaves the machine. « Reads » and « Writes » name the computed paths
+the same way, and « Reads » says the check names no file when it names none.
+A model whose place the check does not know is never called « in the cloud
+», and a retention the catalog states in words is quoted, never read as
+days. A model a template names (anything but a plain `const.` value) is one
+the launch or the run names, and a model any template names is said to be
+one the check does not price. A tool pattern is named, never read as any
+tool or none, and with one in the list « Asks you first » is not stated. The
+tools the file grants are named when they differ from the ones its steps
+name (a pattern, or a grant a workflow it calls needs); only the steps' own
+tools ask or call. With nobody there, a question takes its default, or waits
+when it has none. For a file that does not parse, or a report that leaves a
+fact out, it says the fact is not stated. A seated model reads « on this
+machine » only where its seat says every model runs there, and a seated
+mock, which can only be an input's default, reads as the default a launch
+replaces. A report with a value of an odd shape, in any field the verdict
+reads, no longer stops it.
+
 ## 0.128.0 — 2026-12-14
 
 Lockstep on the engine wave.

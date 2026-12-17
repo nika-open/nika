@@ -49,12 +49,14 @@ mod caller;
 mod closure;
 pub mod inputs;
 pub mod offer;
+mod reached;
 mod rehearsal;
 pub mod run_cost;
 
 use closure::admitted_closure_digests;
 
 pub use nika_providers::ExecutionAccessPlan;
+pub use reached::{ChildReach, ReachedChild, reached_children};
 pub use rehearsal::replay;
 pub use rehearsal::{ADMITTED_TOOLS, DeniedEffects, DeniedTally, RehearsalPlanRefusal};
 pub use rehearsal::{IsolatedJq, JqBound, JqHelper};
@@ -425,6 +427,27 @@ impl ServiceExecutionDriver {
     #[must_use]
     pub fn withheld(&self) -> &nika_runtime::connections::WithheldStores {
         &self.withheld
+    }
+
+    /// Every child workflow the admitted root may reach, read from the captured world, with the
+    /// route down to it and how the run reaches it (#2424): what a run judges each child's seat
+    /// on before its first task.
+    #[must_use]
+    pub fn reached_children(&self) -> Vec<ReachedChild> {
+        let snapshot = &self.snapshot;
+        let mut reader = |path: &str| {
+            snapshot
+                .text(path)
+                .map(str::to_owned)
+                .ok_or_else(|| format!("captured world has no unit `{path}`"))
+        };
+        reached::reached_children(&self.workflow, &self.root_logical, &mut reader)
+    }
+
+    /// This machine's access rows, asked once per driver and shared with the plans it resolves.
+    #[must_use]
+    pub fn access_probes(&self) -> &[nika_providers::probe::ProviderProbe] {
+        self.access_probes.get_or_init(self.probe_source)
     }
 
     /// Exact root source owned by the readmitted snapshot.

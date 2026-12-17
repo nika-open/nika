@@ -8,6 +8,10 @@
 use nika_types::net::MAX_FETCH_RESPONSE_STATUSES;
 use serde_json::Value;
 
+/// Every field a `nika:fetch response:` object takes: the shape is closed
+/// on this list, and the published argument contract is tested against it.
+pub const FETCH_RESPONSE_FIELDS: &[&str] = &["accept", "headers"];
+
 /// Parse a resolved `nika:fetch response:` object into its exact accepted
 /// final HTTP statuses. This grants no network permission and changes no
 /// retry policy. Expressions, unknown fields and an empty set are errors.
@@ -61,7 +65,7 @@ fn statuses(value: &Value, static_check: bool) -> Result<Vec<u16>, String> {
         .ok_or("`response:` must be an object with an `accept:` array")?;
     if let Some(unknown) = object
         .keys()
-        .find(|key| !matches!(key.as_str(), "accept" | "headers"))
+        .find(|key| !FETCH_RESPONSE_FIELDS.contains(&key.as_str()))
     {
         return Err(format!(
             "`response.{unknown}:` is not a response field — the shape is closed"

@@ -23,11 +23,11 @@
 //!   `Allowlist` re-shares it too and the child gets the egress proxy's env
 //!   contract (the Anthropic sandbox-runtime model — the proxy in
 //!   `nika-exec-runner` serves exactly the declared `permits.net.http` set).
-//!   HONEST LIMIT, stated loudly: bwrap cannot express a loopback-only
-//!   fence, so on Linux the allowlist arm's OS floor is the env contract —
-//!   an env-honoring client (curl · wget · node · python) is confined to
-//!   the allowlist, while a client that strips its proxy env reaches
-//!   anything (unlike macOS, where the Seatbelt port fence closes that).
+//!   On Linux, what holds the allowlist is the egress proxy the child's
+//!   environment names: an env-honoring client (curl · wget · node · python)
+//!   is confined to it, and the OS floor is the shared network namespace,
+//!   since bwrap cannot express a loopback-only fence (on macOS the Seatbelt
+//!   port fence holds the allowlist at the OS as well).
 //!   srt's own answer — `--unshare-net` + a socat bridge over a
 //!   bind-mounted unix socket pair — is the named follow-on that brings
 //!   Linux to the same strength.
@@ -580,8 +580,9 @@ fn unbound_writes(spec: &SandboxSpec) -> Option<String> {
     (!absent.is_empty()).then(|| {
         format!(
             "nika sandbox: the Linux jail binds only paths that exist, so a jailed command cannot \
-             create {}: {} · grant the directory instead, and make sure it exists before an \
-             exec writes into it",
+             create {}: {} · grant the folder instead, written `dir/` or `dir/**`, which is made \
+             before the command starts under the run root, or make sure the path exists before \
+             an exec writes into it",
             if absent.len() == 1 {
                 "this write grant"
             } else {
@@ -1202,8 +1203,9 @@ mod tests {
             line,
             format!(
                 "nika sandbox: the Linux jail binds only paths that exist, so a jailed command \
-                 cannot create these write grants: {}, {} · grant the directory instead, and \
-                 make sure it exists before an exec writes into it",
+                 cannot create these write grants: {}, {} · grant the folder instead, written \
+                 `dir/` or `dir/**`, which is made before the command starts under the run \
+                 root, or make sure the path exists before an exec writes into it",
                 file.display(),
                 missing.display()
             ),
@@ -1221,6 +1223,64 @@ mod tests {
             line.contains(&format!("this write grant: {} ·", missing.display())),
             "{line}"
         );
+    }
+
+    /// The folders a write grant names, made before the command starts (`out/`, the root of
+    /// `deep/a/**`), are bound read-write, each over itself, and no longer said.
+    #[test]
+    fn a_folder_grant_made_before_the_command_starts_is_bound() {
+        let dir = Scratch::new("made");
+        let out = dir.0.join("out");
+        let deep = dir.0.join("deep/a");
+        let mut spec = SandboxSpec::new();
+        spec.fs_write = vec![
+            format!("{}/", out.display()),
+            format!("{}/**", deep.display()),
+        ];
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::create_dir_all(&deep).unwrap();
+        let args = build_jail_args(&spec).expect("the made folders are bound");
+        for folder in [&out, &deep] {
+            let path = folder.display().to_string();
+            assert!(
+                args.windows(3)
+                    .any(|w| w[0] == "--bind" && w[1] == path && w[2] == path),
+                "{path} is bound read-write: {args:?}"
+            );
+        }
+        assert_eq!(unbound_writes(&spec), None, "every made folder is bound");
+    }
+
+    /// A write grant's folder inside a wider write grant (`out/a` in `out`), denied as a held
+    /// folder, is bound over itself after every write bind, whichever order the grants come in,
+    /// so `out`'s bind never covers it.
+    #[test]
+    fn a_held_write_grant_folder_inside_a_wider_one_is_bound_after_it() {
+        let dir = Scratch::new("held-inside");
+        let out = dir.0.join("out");
+        let inner = out.join("a");
+        std::fs::create_dir_all(&inner).unwrap();
+        let (out, inner) = (out.display().to_string(), inner.display().to_string());
+        for (writes, binds) in [
+            (
+                [out.clone(), inner.clone()],
+                [out.clone(), inner.clone(), inner.clone()],
+            ),
+            (
+                [inner.clone(), out.clone()],
+                [inner.clone(), out.clone(), inner.clone()],
+            ),
+        ] {
+            let mut spec = SandboxSpec::new();
+            spec.fs_write = writes.to_vec();
+            spec.fs_write_denied = vec![inner.clone()];
+            let args = build_jail_args(&spec).expect("the binds");
+            let bound: Vec<&str> = (args.windows(3))
+                .filter(|w| w[0] == "--bind" && w[1] == w[2] && w[1].starts_with(&out))
+                .map(|w| w[1].as_str())
+                .collect();
+            assert_eq!(bound, binds, "{writes:?}");
+        }
     }
 
     /// A denied file is mounted read-only over the write binds, after all of them and once, only

@@ -31,6 +31,9 @@ pub(super) struct AdmittedWorld {
     /// The standing consent records a fresh run may pass its gates on: the first leg only,
     /// never one that continues a run (spec 10, standing consent (k)).
     pub(super) held: Option<super::standing_door::Held>,
+    /// What the seats of the children the run may reach say (#2424), judged once on the first
+    /// leg; a continuation repeats nothing.
+    pub(super) children: nika_cli_host::oracle::ChildAccess,
 }
 
 impl AdmittedWorld {
@@ -78,6 +81,7 @@ impl AdmittedWorld {
             door: nika_cli_host::lane::RunDoor::Embedded,
             standing: None,
             held: None,
+            children: nika_cli_host::oracle::ChildAccess::default(),
         })
     }
 
@@ -132,6 +136,15 @@ impl AdmittedWorld {
             self.standing =
                 self.standing_witness(request.file, !request.no_trace_file, wf, inputs, plan);
         }
+        // #2424 · the seats of the children the run may reach, under the run's pin, over the
+        // rows the root's own plan was resolved on.
+        let driver = &self.driver;
+        let children = nika_cli_host::oracle::child_access(
+            &driver.reached_children(),
+            plan.pin.as_deref(),
+            || driver.access_probes().to_vec(),
+        );
+        self.children = children;
         self
     }
 
@@ -324,6 +337,16 @@ impl CliExecutionRequest<'_> {
         example::try_reach_line(wf, self.model_override)
     }
 
+    /// The access announce and what the seats of the children say (#2424), on the human
+    /// surfaces before the first frame.
+    fn announce_access(
+        &self,
+        plan: &nika_providers::ExecutionAccessPlan,
+        children: &nika_cli_host::oracle::ChildAccess,
+    ) {
+        announce_access(plan, children, (self.json, self.output_json), self.mode);
+    }
+
     fn announce_rehearsal_reach(&self, wf: &nika_schema::raw::RawWorkflow) {
         if let Some(reach) = self.rehearsal_reach_notice(wf) {
             eprintln!("{reach}");
@@ -331,13 +354,17 @@ impl CliExecutionRequest<'_> {
     }
 
     /// The `--dry-run` lane over the admitted world (split out of `run_admitted_context_over` at
-    /// the 100-line ratchet): what the run would do, nothing run.
+    /// the 100-line ratchet): what the run would do, nothing run. Under a cap it says what the
+    /// run's budget gate would (#2412), over the same plan, `--model` and bound `inputs`.
     fn dry_run_lane(
         &self,
         world: &AdmittedWorld,
         (source, wf, report): (&str, &nika_schema::raw::RawWorkflow, &CheckReport),
         plan: &nika_providers::ExecutionAccessPlan,
+        inputs: &std::collections::BTreeMap<String, serde_json::Value>,
     ) -> RunVerdict {
+        let effective = (self.model_override, inputs);
+        let budget = dry_run::BudgetVerdict::judge(wf, report, effective, self.max_cost_usd, plan);
         dry_run::lane(
             self.file,
             source,
@@ -346,7 +373,7 @@ impl CliExecutionRequest<'_> {
             world.driver.skills(),
             self.repair_target,
             self.model_override,
-            plan,
+            (plan, budget.as_ref()),
             self.json,
             self.theme,
             self.output_json,
@@ -618,7 +645,7 @@ fn run_admitted_context_over(
         &inputs.values,
     );
     if request.dry_run {
-        return request.dry_run_lane(&world, (source, &wf, &report), &plan);
+        return request.dry_run_lane(&world, (source, &wf, &report), &plan, &inputs.values);
     }
     // Judge the trace and access change before monetary review. This phase reads
     // and folds only: durable approval claims stay untouched until cost admits.
@@ -682,7 +709,7 @@ fn run_admitted_context_over(
         Ok(runtime) => runtime.with_cancel(cancel.clone()),
         Err(code) => return RunVerdict::bare(code),
     };
-    announce_access(&plan, (request.json, request.output_json), request.mode);
+    request.announce_access(&plan, &world.children);
     request.announce_rehearsal_reach(&wf);
     let verdict = execute_request(&runtime, request, &cancel, &world);
     finish_cost(cost.as_ref(), verdict, machine)

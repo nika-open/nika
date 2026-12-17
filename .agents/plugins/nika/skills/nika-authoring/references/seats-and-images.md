@@ -146,7 +146,11 @@ Measured on 3 December 2026 on `nika 0.126.1 (de53dacf1)`:
 
 The agent turn around the render is overhead. Give it the fastest model the
 seat offers, effort `low`, and a prompt that asks for exactly one tool call
-and a one-sentence reply.
+and a one-sentence reply. On `antigravity`, a lean agent
+([below](#a-lean-agent-on-antigravity)) calls `generate_image` itself with
+no subagent: on 0.128.0 with Antigravity 1.5.32, 13 draws took 13 s to 25 s
+each and read about 3,700 input tokens, where the default agent reads 72,000
+to 96,000.
 
 - **Model names.** `nika check` does not list a seat's models. The seat names
   them in its `session/new` answer, and the trace's `access_selection` records
@@ -285,3 +289,121 @@ outputs:
   `NIKA-AGENT-007` and nothing is written. Only `NIKA-INFER-001` opens a new
   session.
 - No mock rehearsal: rehearse the steps after `draw` on a committed JPEG.
+
+## A lean agent on Antigravity
+
+`run.access.profile: <name>` runs an Antigravity custom agent in place of the
+default one (`agy acp --agent <name>`), and it is the largest saving on this
+seat. Antigravity reads the definition from the project's
+`.agents/agents/<file>.md` and matches the `name:` of its header, not the
+file name. Nika never writes one. Two header keys make the agent lean; they
+are measured, not documented by Antigravity:
+
+- `tools:` lists the only tools the agent may call: `[generate_image]` to
+  draw, `[]` for text only.
+- `excludeDefaultComponents: true` leaves the default agent's components out
+  of the session.
+
+Measured on 0.128.0 (input tokens per turn):
+
+| Turn | Default agent | Lean agent |
+|---|---|---|
+| One draw | 72,000 to 96,000 (Antigravity 1.5.29, the same order on 1.5.24) | about 3,700 under `draw` (1.5.29; 13 draws on 1.5.32: 3,682 to 5,376) |
+| Judging one image | | about 2,500 under `director` (1.5.29; 13 turns on 1.5.32: 2,497 to 2,541) |
+| Writing prompts, no image | | about 1,350 under `director` (4 turns on 1.5.32) |
+
+Not measured: either key alone.
+
+The drawing agent, `.agents/agents/draw.md`:
+
+```markdown
+---
+name: draw
+description: Draws one image with generate_image and reports in one sentence.
+tools: [generate_image]
+excludeDefaultComponents: true
+---
+You draw images. For each request, call generate_image exactly once. Its prompt is the request's
+image description copied character for character: every line, the same words, capitals and
+punctuation, nothing reworded, shortened or put before it. After it, add the sentence "No text."
+unless the description asks for writing in the image. Set the aspect ratio in the tool's own
+aspect-ratio setting, not in the prompt.
+
+If generate_image reports a capacity, overload or 503 error, call it again, at most 3 calls in
+total. Stop at once on a quota or 429 error, or on any other error.
+
+Your final reply is one short sentence: "Image generated." when an image was saved, or the
+generator's last error, verbatim.
+```
+
+The text-only agent for prompt writing and judging, `.agents/agents/director.md`:
+
+```markdown
+---
+name: director
+description: Art director. Turns an image request into strong generation prompts and critiques renders. Never calls a tool.
+tools: []
+excludeDefaultComponents: true
+---
+You are a senior art director and prompt engineer for text-to-image models.
+
+You do two jobs, and each request says which one:
+
+- Rewrite an image request into prompts a generation model renders well: keep every concrete
+  detail the person gave (subject, count, colours, words to show, setting), then add what the
+  model needs and the request left open (composition and camera, light, palette, materials and
+  texture, mood, rendering style). You never change the subject and never add text to the image
+  unless the request asks for it.
+- Critique one rendered image against its brief: look at the attached image itself, judge it
+  honestly, and name concrete defects (missing or wrong elements, anatomy, artifacts, unwanted
+  text, distortions) rather than general praise.
+
+You never call a tool, never open, write or move a file, and never run a command. When the
+request gives a JSON schema, your final message is one JSON value that satisfies it, with nothing
+before or after it.
+```
+
+The draw workflow, with the folder read and the `.jpg` path of the recipe
+above:
+
+```yaml
+nika: antigravity-lean-draw
+inputs:
+  prompt: { type: string, required: true }
+model: gemini/gemini-4-hydrogen
+run:
+  access: { via: antigravity, protocol: acp, profile: draw }
+  reasoning: { effort: low }
+  clock: system
+permits:
+  fs:
+    write: ["./out/**"]
+tasks:
+  draw:
+    timeout: "3m"
+    retry:
+      max_attempts: 2
+      backoff_ms: 5000
+      on_codes: [NIKA-INFER-001]
+    agent:
+      prompt: ${{ inputs.prompt }}
+      max_tokens_total: 60000
+      images:
+        save: "./out/image.jpg"
+outputs:
+  image: ${{ tasks.draw.output.images[0] }}
+  note: ${{ tasks.draw.output.message }}
+```
+
+- One profile per workflow: `run.access` holds one. A run that drafts with
+  `director` and draws with `draw` puts the draws in a child workflow.
+- A wrong header fails silently. A misspelled `name:`, a key Antigravity does
+  not read, or a file outside `.agents/agents/` runs the default agent and
+  the run succeeds at twenty times the tokens; `nika check` hints only when
+  the project defines no agent of that name. After the first run, read
+  `tokens_in` on the task's `task_completed` frame in the trace.
+- `max_tokens_total: 60000` leaves a lean draw room to spare. A draw under
+  the default agent counts 72,000 to 96,000, which is why the default-agent
+  recipe above keeps 200,000.
+- `tools:` narrows what the agent asks for, never what Nika allows:
+  `permits:` and the task's `tools:` still bound the session.

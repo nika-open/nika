@@ -66,6 +66,29 @@ wildcard hands the boundary to the zone operator; name exact hosts
   That asymmetry is deliberate and it is not guessable, so do not
   reason from one to the other.
 
+**What a write grant names.** Its spelling says it:
+
+| `fs.write` entry | Names | Before an `exec:` command starts |
+|---|---|---|
+| `out` | the path `out`: a file, or a folder that already exists | nothing is made |
+| `out/`, `out/.` | the folder `out` | the folder is made under the run root if it is missing |
+| `a/b/..` | the folder `a` | the folder is made under the run root if it is missing |
+| `out/**`, `out/*.json` | the folder `out` and what matches in it | the folder is made under the run root if it is missing |
+
+A bare `out` that holds another grant (`out` beside `out/report.json`) names
+a folder too. Grant `out/` when a command writes into a folder: the folder
+then exists on a fresh clone, on Linux as on macOS, and a plain `mkdir out`
+stops at "File exists", so drop that `mkdir` or use `mkdir -p`. Nothing is
+made through a symbolic link: under a linked parent (`build` linked to a
+cache, granted as `build/out/**`) the engine makes nothing, so make the
+folder in the cache before the run. The folder of a write grant stays where it is: a command empties
+it, it does not remove or replace it. A tool that must create its own folder
+(one that refuses a folder that already exists, or removes and remakes it)
+needs the folder that holds it granted instead: `build/` for `build/out`,
+`./` at the run root. `nika check` hints `folder-grant/001` at a literal
+`mkdir` on a bare grant, and `folder-grant/002` at a `mkdir` without `-p` on
+a folder the engine makes.
+
 A spawned child inherits NOTHING from the engine: its environment is
 composed from a cleared slate — the runner floor ∪ the names declared
 in `permits: { env: [NAME] }` ∪ the task's own `env:` map. A variable

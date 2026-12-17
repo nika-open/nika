@@ -25,14 +25,14 @@ use nika_compile_fidelity::fidelity::budget::{self, ReasoningFacts};
 /// never a spend or permission to raise a cap the requester explicitly supplied.
 pub(crate) const REASONING_MAX_TOKENS: u32 = 16_384;
 
-/// A seat's provider and model when the catalog can judge it: never `mock` (its fixture row
-/// claims every capability) and never a template (`nika check` judges the resolved seat).
+/// A seat's provider and model when the catalog can judge it: never the mock, under any letter
+/// case as the run reads it ([`nika_catalog::is_mock_model`]: its fixture row claims every
+/// capability), and never a template (`nika check` judges the resolved seat).
 fn judged(seat: &str) -> Option<(&str, &str)> {
-    if seat.contains("${{") {
+    if seat.contains("${{") || nika_catalog::is_mock_model(seat) {
         return None;
     }
     seat.split_once('/')
-        .filter(|(provider, _)| *provider != "mock")
 }
 
 /// A cap the compiler generates, sized for the doc's seat from its catalog records alone
@@ -46,7 +46,7 @@ pub(crate) fn sized(seat: Option<&str>, base: u32) -> u32 {
 
 /// The catalog's output facts for the workflow's model ([`nika_catalog::output_caps`]), given to
 /// the authoring seat before it writes a candidate, with the reasoning room this compiler
-/// generates. `None` only for `mock` and templated seats.
+/// generates. `None` only for the mock and templated seats.
 #[must_use]
 pub fn output_caps(model: &str) -> Option<Value> {
     let (provider, name) = judged(model)?;
@@ -182,6 +182,8 @@ mod tests {
         for seat in [
             Some("acme/unheard-of-model"),
             Some("mock/echo"),
+            Some("Mock/echo"),
+            Some("MOCK/Echo"),
             Some("${{ inputs.seat }}"),
             Some("no-provider"),
             None,
@@ -218,7 +220,7 @@ mod tests {
             Value::Null,
             "the route limit is a run fact"
         );
-        for model in ["mock/echo", "${{ inputs.seat }}", "echo"] {
+        for model in ["mock/echo", "Mock/echo", "${{ inputs.seat }}", "echo"] {
             assert_eq!(output_caps(model), None, "{model}");
         }
     }

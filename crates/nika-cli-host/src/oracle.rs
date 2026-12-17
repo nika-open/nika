@@ -23,6 +23,7 @@ use std::path::Path;
 use nika_check::{CheckReport, RiskGrade};
 use nika_display::check_render::{ModelFinding, ModelsAudit, VerdictLayers};
 use nika_providers::ExecutionAccessPlan;
+use nika_providers::probe::ProviderProbe;
 use nika_schema::raw::RawWorkflow;
 use nika_schema::{ParseMode, ProjectFileRead, ResolvedSkills};
 use serde_json::{Map, Value};
@@ -310,9 +311,35 @@ pub struct Verdict {
     /// The `infer:`/`agent:` tasks a seat serves: their `cost` hints (declare `max_tokens` /
     /// `max_tokens_total`) are withheld — the field cannot ride an ACP session (D2).
     pub seated: std::collections::BTreeSet<String>,
+    /// The steps that clear a blocker or a warning, in the shape an agent acts on: the sign-in
+    /// of each seat the plan, or a child's, was refused on because it is signed out (#2424).
+    pub actions: Vec<Action>,
 }
 
 impl Verdict {
+    /// Fold what the seats of the file's children say (#2424): a child the run reaches on its
+    /// success path whose access is not ready turns ACCESS READY and RUN READY red with its
+    /// blocker; one reached only after a failure is a warning. Their sign-ins join the actions.
+    pub fn fold_children(&mut self, children: ChildAccess) {
+        if !children.blockers.is_empty() {
+            self.layers.access_ready = Some(false);
+            let lines = (children.blockers.iter()).map(|blocker| {
+                blocker
+                    .strip_prefix("access: ")
+                    .unwrap_or(blocker)
+                    .to_owned()
+            });
+            self.layers.access_lines.extend(lines);
+        }
+        self.layers.blockers.extend(children.blockers);
+        self.layers.warnings.extend(children.warnings);
+        for action in children.actions {
+            if !self.actions.contains(&action) {
+                self.actions.push(action);
+            }
+        }
+    }
+
     /// `report` with this verdict's `harness` hints appended (NIK-266), for a door that
     /// renders the report's hint block: borrowed unchanged when no task is seated.
     #[must_use]
@@ -478,7 +505,7 @@ fn judged_models(
     wf: &RawWorkflow,
     report: &CheckReport,
     access_pin: Option<&str>,
-) -> (ExecutionAccessPlan, ModelsAudit) {
+) -> (ExecutionAccessPlan, ModelsAudit, Vec<ProviderProbe>) {
     let probes = if needs_access_rows(wf, access_pin) {
         nika_service_execution::access::access_probes_env()
     } else {
@@ -486,7 +513,7 @@ fn judged_models(
     };
     let plan = crate::access::resolve_plan_over(wf, report, None, access_pin, &probes);
     let models = crate::models_rung::unresolvable_models_for_plan(report, wf, &probes, Some(&plan));
-    (plan, models)
+    (plan, models, probes)
 }
 
 /// Judge an already-checked workflow — the fold every door shares: the
@@ -500,7 +527,8 @@ pub fn judge(
     judged: Judged,
     access_pin: Option<&str>,
 ) -> Verdict {
-    let (plan, mut models) = judged_models(wf, report, access_pin);
+    let (plan, mut models, probes) = judged_models(wf, report, access_pin);
+    let actions = child_access::signed_out(&plan, &probes);
     let valid = report.is_clean() && models.findings.is_empty() && skills.findings.is_empty();
     let mut capacity = thinking_findings(wf);
     capacity.extend(capacity_findings(wf));
@@ -560,6 +588,7 @@ pub fn judge(
         judged,
         children,
         seated: seats.seated,
+        actions,
     }
 }
 
@@ -662,6 +691,24 @@ fn project_file_read(refusal: nika_fs::ContainedRead) -> ProjectFileRead {
     }
 }
 
+/// Read the child workflows `wf` may reach through `read` from `root` (the file's own path) and
+/// fold what their seats say on this machine into `verdict` (#2424): a door that reads no file
+/// cannot, and its verdict already says composition went unjudged.
+pub fn fold_reached_children(
+    verdict: &mut Verdict,
+    wf: &RawWorkflow,
+    root: &str,
+    read: Reader<'_>,
+    access_pin: Option<&str>,
+) {
+    let children = nika_service_execution::reached_children(wf, root, read);
+    verdict.fold_children(child_access(
+        &children,
+        access_pin,
+        nika_service_execution::access::access_probes_env,
+    ));
+}
+
 /// The child workflows a file names (`invoke: { workflow: … }`), in task
 /// order — what a child-blind audit did not read (W3-F2).
 #[must_use]
@@ -705,7 +752,7 @@ pub struct Audit {
 pub fn audit_source(
     source: &str,
     logical_path: &str,
-    read: Option<Reader<'_>>,
+    mut read: Option<Reader<'_>>,
     skills_base: Option<&Path>,
     opts: AuditOptions<'_>,
 ) -> Result<Audit, nika_schema::SchemaError> {
@@ -716,7 +763,7 @@ pub fn audit_source(
     };
     // Project files compose where the audit holds both the workflow's folder and a reader
     // (spec 02 §Project files); elsewhere they stay unread and the verdict says so.
-    let (wf, mut report, composition, files) = match (read, skills_base) {
+    let (wf, mut report, composition, files) = match (read.as_deref_mut(), skills_base) {
         (Some(read), Some(base)) => {
             let mut read_file = project_file_reader(base);
             // The project's connections (ADR-157), from the one discovery check and run call.
@@ -760,13 +807,16 @@ pub fn audit_source(
         }
         None => (ResolvedSkills::default(), false),
     };
-    let verdict = judge(
+    let mut verdict = judge(
         &wf,
         &report,
         &skills,
         Judged::new(composition, skills_judged).with_project_files(files),
         opts.access_pin,
     );
+    if let Some(read) = read {
+        fold_reached_children(&mut verdict, &wf, logical_path, read, opts.access_pin);
+    }
     Ok(Audit {
         wf,
         report,
@@ -960,6 +1010,35 @@ fn push_advisory_hints(
     }
 }
 
+/// The four layered verdicts and their blockers, as `verdicts` carries them. #2424 adds two
+/// keys, absent when empty: `warnings` (what fails only on a failure path) and `actions` (the
+/// step that clears a blocker or a warning: `{"kind":"sign_in","seat":…,"command":…}`).
+fn verdicts_json(verdict: &Verdict) -> Value {
+    let mut verdicts = serde_json::json!({
+        "valid": verdict.layers.valid,
+        "access_ready": verdict.layers.access_ready,
+        "capacity_fit": verdict.layers.capacity_fit,
+        "run_ready": verdict.layers.run_ready(),
+        "blockers": verdict.layers.blockers,
+        "network_tasks": verdict.layers.network_tasks,
+    });
+    if let Some(keys) = verdicts.as_object_mut() {
+        if !verdict.layers.warnings.is_empty() {
+            keys.insert(
+                "warnings".to_owned(),
+                serde_json::json!(verdict.layers.warnings),
+            );
+        }
+        if !verdict.actions.is_empty() {
+            keys.insert(
+                "actions".to_owned(),
+                Value::Array(action_rows(&verdict.actions)),
+            );
+        }
+    }
+    verdicts
+}
+
 /// The ONE verdict object every machine lane emits: the serialized
 /// report, the advisory hint rows, the lane rows folded into
 /// `findings[]` ([`LaneFinding`]), `clean` (the lane-folded verdict —
@@ -1010,17 +1089,7 @@ pub fn audit_json(
     if !access_rows.is_empty() {
         obj.insert("access_plan".to_owned(), Value::Array(access_rows));
     }
-    obj.insert(
-        "verdicts".to_owned(),
-        serde_json::json!({
-            "valid": verdict.layers.valid,
-            "access_ready": verdict.layers.access_ready,
-            "capacity_fit": verdict.layers.capacity_fit,
-            "run_ready": verdict.layers.run_ready(),
-            "blockers": verdict.layers.blockers,
-            "network_tasks": verdict.layers.network_tasks,
-        }),
-    );
+    obj.insert("verdicts".to_owned(), verdicts_json(verdict));
     obj.insert(
         "judged".to_owned(),
         serde_json::json!({
@@ -1939,6 +2008,10 @@ pub use codex_project::codex_project_hint;
 
 #[cfg(test)]
 mod codex_project_tests;
+
+/// The seats of the child workflows a file calls, judged on this machine (#2424).
+mod child_access;
+pub use child_access::{Action, ChildAccess, action_rows, child_access, signed_out};
 
 /// What a seat cannot honour, judged from its declared capabilities (D2).
 mod seat_fields;

@@ -148,7 +148,7 @@ impl JourneySeats {
         let envelope = wf.model.as_ref().map(|model| model.value.as_str());
         let at_launch = task_model.or(envelope).is_some_and(bound_at_launch);
         let named = endpoint.as_ref().filter(|_| !at_launch);
-        let rehearsal = named.is_some_and(|ep| ep.provider.eq_ignore_ascii_case("mock"));
+        let rehearsal = named.is_some_and(|ep| nika_catalog::is_mock_model(&ep.model));
         let selection = Selection::of_task(wf, task).filter(|_| !rehearsal);
         let asked = selection.map_or_else(Vec::new, |selection| selection.candidates());
         let picked = selection.is_some_and(|selection| selection.input().is_some());

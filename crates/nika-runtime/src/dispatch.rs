@@ -983,6 +983,16 @@ where
         crate::admit::media_dispatch_hold(tool, args, ctx)
     }
 
+    /// The run root an exec jail binds from and the folders of its write grants are made
+    /// under: the configured sandbox root, else the launch folder.
+    pub(super) fn exec_root(&self) -> std::path::PathBuf {
+        self.config
+            .sandbox_root
+            .clone()
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_default()
+    }
+
     /// ADR-095 Layer 6 — derive the OS jail from the declared boundary. F-O8
     /// maps absent permits to empty fs + denied net, under `check_exec_permits`.
     /// Since NEP-0009 (LAW-AUTH-0330), an effective path escape refuses before
@@ -1007,12 +1017,7 @@ where
         }
         let zero = nika_schema::types::Permits::new();
         let permits = permits.unwrap_or(&zero);
-        let root = self
-            .config
-            .sandbox_root
-            .clone()
-            .or_else(|| std::env::current_dir().ok())
-            .unwrap_or_default();
+        let root = self.exec_root();
         // The home the door passed, else an absolute `HOME` (issue 1025): the one the write
         // grants were judged against.
         let home = self.operator_home();
@@ -1407,6 +1412,57 @@ where
         }
         Ok(docs)
     }
+}
+
+/// Why a folder the engine made is witnessed: its own effect, never the command's.
+const MADE_FOLDER: &str = "made just before the command starts: a write grant names this folder, \
+                           and the jail holds it · the engine's own effect, never the command's";
+
+/// Make the folders the write grants of `spec` name under `root`, just before the command
+/// starts, so the jail holds them from the first run. Every folder made is witnessed whatever
+/// comes after it, and so is each folder not made, with why: behind a link, at a path no write
+/// reaches, or under a run root that cannot be opened. A link at the folder itself, a file or
+/// another entry where a folder is to be made, another spelling of a name no write reaches, or a
+/// name left unjudged, refuses the dispatch (`NIKA-SEC-004`): nothing is made through it, and
+/// nothing that stands there is replaced.
+/// The walk runs on the dispatching thread, as the identity judgment of the same grants does in
+/// `exec_sandbox_spec` (a few system calls per folder): a blocking task would also let a paused
+/// test clock advance while it runs.
+pub(super) fn made_write_folders(
+    root: &std::path::Path,
+    spec: &nika_kernel::process::SandboxSpec,
+    note: &str,
+    witness: &crate::witness::PermitWitness,
+) -> Result<(), Box<Dispatched>> {
+    let done = nika_exec_runner::sandbox_spec::make_write_folders(root, spec);
+    for folder in done.made {
+        witness.record("fs", folder, "allow", MADE_FOLDER);
+    }
+    for (folder, why) in done.not_made {
+        witness.record("fs", folder, "allow", format!("not made: {why}"));
+    }
+    let Some(refusal) = done.refused else {
+        return Ok(());
+    };
+    witness.record(
+        "fs",
+        &refusal.path,
+        "deny",
+        format!(
+            "not made: `{}` is {} · a write grant's folder is made through real folders only, \
+             and nothing is replaced",
+            refusal.path, refusal.found
+        ),
+    );
+    Err(Box::new(Dispatched::security_err(
+        note,
+        format!(
+            "the folders the write grants name are made just before the command starts, and \
+             `{}` is {} · a folder is made through real folders only, and nothing is replaced: \
+             remove what stands there, or grant another folder",
+            refusal.path, refusal.found
+        ),
+    )))
 }
 
 /// NIKA-SEC-004 before any render, seat or provider call, one refusal for the whole task: the

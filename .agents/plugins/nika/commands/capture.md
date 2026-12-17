@@ -1,7 +1,7 @@
 ---
 description: Turn the work just done in this conversation into a checked workflow that can run again, showing which step became which task. The workflow is checked, never run
 argument-hint: "[which part of the work to keep, in the user's words]"
-allowed-tools: Bash(nika check:*), Bash(nika catalog:*), Read, Write, Edit, Glob, Grep
+allowed-tools: Bash(nika check:*), Bash(nika catalog:*), Bash(nika doctor:*), Read, Write, Edit, Glob, Grep
 ---
 
 Keep what was just done as a workflow the user can run again. Scope:
@@ -29,10 +29,9 @@ path; an edit `nika:edit`. A program with no builtin twin (a test runner,
 git) stays an `exec:` with `permits.exec` naming that one program and its
 row in the file's exec ledger. Your own
 judgement becomes an `infer:` with `schema:` when its output is data and
-`max_tokens:` always, on the model the user chooses: ask which, and never
-pick a paid model or a seat for them. A value you typed becomes an
-`inputs:` entry when it changes from run to run, a `const:` when it does
-not. A key or token seen in the conversation never enters the file: it is
+`max_tokens:` always, and no model: step 4 chooses it. A value you typed
+becomes an `inputs:` entry when it changes from run to run, a `const:` when
+it does not. A key or token seen in the conversation never enters the file: it is
 a `secrets:` entry naming its store, and you say which variable to set.
 
 **3 · Make it the richest honest version.** The kit ships two guides for this, `capabilities.md` and
@@ -58,8 +57,9 @@ budget, a run report. The effects stay exactly the conversation's: the
 same hosts, paths, programs and kind of model. Name in one line each the
 upgrades that would widen them (a new send, a new host, paid inference, a
 seat route, a new program or MCP server, a write outside those paths);
-none is added without the user's yes. Where the work fetched or called an
-MCP tool, an addition that needs a new read grant or a new program is an
+none is added without the user's yes. The route step 4 chooses for the
+conversation's own model steps is not such an upgrade. Where the work fetched
+or called an MCP tool, an addition that needs a new read grant or a new program is an
 offer too: it can make `nika check` demand a gate. If check answers
 `NIKA-SEC-009` after an addition, take the addition back out and offer it.
 
@@ -74,12 +74,33 @@ say it runs unattended. A scheduled workflow that keeps a gate pauses at
 every fire (exit 4) unless the person kept their yes, as `job-anatomy.md`
 explains: say so.
 
-**4 · Write and check, never run.** Write `workflows/<kebab-name>.nika`, or
-the path the user names, then run
-`nika check workflows/<kebab-name>.nika --json --native-strict` and repair
-every finding until it is clean (`nika explain <code>` teaches one). Do
-not run the workflow and do not pass `--answer`: running is the next,
-separate step (`/nika:run` where the plugin provides it), with its own yes.
+**4 · Write, choose the model, check, never run.** Write
+`workflows/<kebab-name>.nika`, or the path the user names, with no `model:`
+yet. The model is a default, not a question. Take the first that holds, and
+say it in one line:
+
+1. the route the file already names, or no model step at all: add nothing;
+2. an agent subscription signed in here (`nika doctor --seats` lists them):
+   `nika check <file> --json --access harness` answers
+   `verdicts.access_ready: true` and no hint of kind `harness`, which would
+   mean that the seat's own tools act outside the file's permits. Leave
+   `model:` out of the file: a seat is the route of a run on this machine, not
+   a property of the job, and the run takes it with `--access harness`;
+3. a local model that answers (`nika doctor --ping`), written as `model:`;
+4. an API key that is set, on its provider's `cheap_model` (`nika catalog`),
+   written as `model:` and said to be billed per call, under the ceiling.
+
+For 3 and 4, `nika check <file> --json --model <provider/model>` must answer
+`verdicts.access_ready: true`. Ask only when 4 is the one left and nobody set
+a ceiling (the person, or the project's `ceiling:` in `nika.yaml`): one
+question that names the model and a ceiling. With none, leave `model:` out
+and say so.
+
+Then run `nika check <file> --json --native-strict`, with the same `--access`
+or `--model`, and repair every finding until it is clean
+(`nika explain <code>` teaches one). Do not run the workflow and
+do not pass `--answer`: running is the next, separate step (`/nika:run` where
+the plugin provides it), when the person asks for it.
 
 **5 · Show the mapping.** One line per conversation step: what happened,
 then the task it became. Then the craft additions, the upgrades only

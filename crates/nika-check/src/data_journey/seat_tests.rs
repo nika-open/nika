@@ -215,6 +215,7 @@ fn a_mock_model_never_goes_through_a_seat() {
         "model: mock/echo\n",
         "model: MOCK/Echo\n",
         "const:\n  m: mock/echo\nmodel: \"${{ const.m }}\"\n",
+        "const:\n  m: mock/echo\nmodel: \"${{ const['m'] }}\"\n",
     ] {
         let unseated = journey_of(&format!(
             "nika: seat\n{model_line}permits: {{}}\ntasks:\n  ask:\n    agent:\n      \
@@ -249,6 +250,23 @@ fn a_mock_model_never_goes_through_a_seat() {
         "a secret in a mock prompt flows to no seat"
     );
     assert_eq!(j.classification, DataClassification::Sensitive);
+}
+
+/// A task's own `model:` that names the mock through a bare `const.` reference never goes through
+/// the seat either.
+#[test]
+fn a_task_level_const_mock_never_goes_through_a_seat() {
+    let j = journey_of(concat!(
+        "nika: seat\nconst:\n  m: mock/echo\npermits: {}\n",
+        "run:\n  access:\n    via: codex\n    protocol: acp\n",
+        "tasks:\n  ask:\n    agent:\n      model: \"${{ const.m }}\"\n      prompt: \"audit\"\n",
+    ));
+    let [ep] = j.model_endpoints.as_slice() else {
+        panic!("one endpoint: {:?}", j.model_endpoints);
+    };
+    assert_eq!(ep.model, "mock/echo");
+    assert_eq!(wire(ep).get("seat"), None);
+    assert!(j.seats.is_empty(), "{:?}", j.seats);
 }
 
 /// A model the journey cannot resolve, such as a template it does not read, stays on the seat as
@@ -286,7 +304,18 @@ fn a_mock_default_of_an_input_stays_on_the_seat() {
         "run:\n  access:\n    via: codex\n    protocol: acp\n",
         "tasks:\n  ask:\n    agent:\n      prompt: \"use ${{ secrets.tok }}\"\n",
     );
-    for (label, yaml) in [("task", task_level), ("workflow", workflow_level)] {
+    let index_form = concat!(
+        "nika: seat\nmodel: \"${{ inputs['model'] }}\"\n",
+        "inputs:\n  model: { type: string, default: \"mock/echo\" }\npermits: {}\n",
+        "secrets:\n  tok: { source: env, key: TOK, egress: [{ to: agent }] }\n",
+        "run:\n  access:\n    via: codex\n    protocol: acp\n",
+        "tasks:\n  ask:\n    agent:\n      prompt: \"use ${{ secrets.tok }}\"\n",
+    );
+    for (label, yaml) in [
+        ("task", task_level),
+        ("workflow", workflow_level),
+        ("index form", index_form),
+    ] {
         let j = journey_of(yaml);
         let [ep] = j.model_endpoints.as_slice() else {
             panic!("{label}: one endpoint: {:?}", j.model_endpoints);

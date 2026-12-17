@@ -23,14 +23,16 @@ in the host's shape:
                          system message (injectSteps).
   antigravity pre-tool   PreToolUse on run_command: every command reaches
                          guard-run.sh, whatever it names; the engine decodes
-                         it. It is judged in the folder it runs in, read as
-                         Antigravity reads it (Cwd, ~ expanded, relative to
-                         the first workspace folder; else the agent's working
-                         folder), as the payload's cwd and the script's
-                         working folder; CLAUDE_PROJECT_DIR stays the
-                         workspace root. A Cwd that does not resolve is
-                         judged from the root; one outside the workspace
-                         folders is denied, and so is every command when no
+                         it. It is judged in the folder it runs in, as the
+                         payload's cwd and the script's working folder;
+                         CLAUDE_PROJECT_DIR stays the workspace root. With
+                         no Cwd that folder is the agent's working folder,
+                         else the root. A Cwd (~ expanded; a relative one
+                         read from the agent's working folder and from each
+                         workspace folder) must name one existing folder
+                         inside the workspace: one that does not resolve,
+                         is not a path, names different folders or lies
+                         outside is denied, and so is every command when no
                          workspace folder is named. The guard's refusal
                          comes back as {"decision": "deny"} with the reason;
                          anything else as {}, which leaves Antigravity's own
@@ -319,27 +321,47 @@ def agy_tool(payload):
 
 
 def command_folder(payload, args, root):
-    """The folder run_command runs in, read as Antigravity reads it: its Cwd
-    argument with ~ expanded, relative to the workspace root; with no Cwd,
-    the agent's working folder. (folder, refusal): folder "" means it does
-    not resolve to a folder, and the command is judged from the root; a
-    refusal means it resolves outside every workspace folder."""
+    """The folder run_command runs in. (folder, refusal).
+
+    With no Cwd argument it is the agent's working folder, else the
+    workspace root. A Cwd is read as Antigravity may read it: ~ expanded;
+    a relative one against every base the host may use (the agent's working
+    folder and each workspace folder). It must name exactly one existing
+    folder, inside the workspace folders: a Cwd that does not resolve, that
+    is not a path, or that resolves to different folders from different
+    bases is refused, never replaced by another folder the host would not
+    use."""
+    roots = agy_roots(payload) or [root]
     asked = args.get("Cwd")
-    if isinstance(asked, str) and asked.strip():
-        path = os.path.expanduser(asked)
-        if not os.path.isabs(path):
-            path = os.path.join(root, path)
-    elif asked is not None and not isinstance(asked, str):
-        return "", ""
-    else:
+    if asked is None or (isinstance(asked, str) and not asked.strip()):
         default = payload.get("cwd")
-        path = default if isinstance(default, str) and default else root
-    if not os.path.isdir(path):
-        return "", ""
-    real = os.path.realpath(path)
-    if not within(real, agy_roots(payload) or [root]):
-        return "", f"it would run in {real}, outside the workspace folders"
-    return real, ""
+        path = default if isinstance(default, str) and default and os.path.isdir(default) else root
+        real = os.path.realpath(path)
+        if not within(real, roots):
+            return "", f"it would run in {real}, outside the workspace folders"
+        return real, ""
+    if not isinstance(asked, str):
+        return "", "its Cwd argument is not a path"
+    path = os.path.expanduser(asked)
+    if os.path.isabs(path):
+        bases = [""]
+    else:
+        agent = payload.get("cwd")
+        bases = ([agent] if isinstance(agent, str) and agent else []) + roots
+    found = []
+    for base in bases:
+        candidate = os.path.join(base, path) if base else path
+        if os.path.isdir(candidate):
+            real = os.path.realpath(candidate)
+            if real not in found:
+                found.append(real)
+    if not found:
+        return "", f"its working folder {asked!r} does not resolve to a folder"
+    if len(found) > 1:
+        return "", f"its working folder {asked!r} names different folders depending on where it is read from ({', '.join(found)})"
+    if not within(found[0], roots):
+        return "", f"it would run in {found[0]}, outside the workspace folders"
+    return found[0], ""
 
 
 def deny(reason):
@@ -360,10 +382,9 @@ def agy_pre_tool(payload):
         return deny("Antigravity named no workspace folder, so the Nika guard cannot judge a shell command here.")
     folder, refusal = command_folder(payload, args, root)
     if refusal:
-        return deny(f"The Nika guard judges a command inside the workspace only: {refusal}.")
-    where = folder or root
-    claude = dict(agy_common(payload, "PreToolUse"), cwd=where, tool_name="Bash", tool_input={"command": command})
-    rc, out, err = run_script("guard-run.sh", claude, where, GUARD_SECONDS, project=root)
+        return deny(f"The Nika guard cannot judge this command where it would run: {refusal}.")
+    claude = dict(agy_common(payload, "PreToolUse"), cwd=folder, tool_name="Bash", tool_input={"command": command})
+    rc, out, err = run_script("guard-run.sh", claude, folder, GUARD_SECONDS, project=root)
     if rc is None:
         say(err)
         print(json.dumps({"decision": "ask", "reason": "The Nika guard could not judge this command, so it is shown to you before it runs."}))

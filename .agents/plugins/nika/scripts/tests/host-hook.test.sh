@@ -21,7 +21,8 @@ command -v python3 >/dev/null 2>&1 || {
 }
 T="$(cd -P "$(mktemp -d)" && pwd)" # the real folder: the adapter resolves links
 trap 'rm -rf "$T"' EXIT
-mkdir -p "$T/kit/scripts" "$T/log" "$T/work/dirty" "$T/work/clean" "$T/work/sub/inner" "$T/work/other" "$T/outside"
+mkdir -p "$T/kit/scripts" "$T/log" "$T/work/dirty" "$T/work/clean" "$T/work/sub/inner" "$T/work/other" "$T/outside" \
+  "$T/work/both" "$T/work/sub/both" "$T/work2/only2"
 ln -s "$T/outside" "$T/work/link-out"
 cp "$ADAPTER" "$T/kit/scripts/host-hook.py"
 fails=0
@@ -152,20 +153,37 @@ agy_pre_in '"~/inner"' "ls" | send
 HOME="$T/work/sub" play antigravity pre-tool
 expect "antigravity · a Cwd that starts with ~ is read from the home folder" \
   "$([ "$(where)" = "$T/work/sub/inner|$T/work" ] && echo 0 || echo 1)" "$(where)"
-agy_pre_in '"gone/away"' "ni''ka run bad.nika" | send
+agy_pre run_command "ni''ka run bad.nika" | send
 play antigravity pre-tool
-expect "antigravity · a command whose Cwd does not resolve is judged from the workspace root, whatever it names" \
+expect "antigravity · a command with no Cwd is judged from the workspace root, whatever it names" \
   "$([ "$(where)" = "$T/work|$T/work" ] && [ "$(jget "$T/out" decision)" = deny ] && echo 0 || echo 1)" "$(where) $(cat "$T/out")"
 # The command text is literal shell for the host: its $ must not expand here.
 # shellcheck disable=SC2016
-agy_pre_in '"gone/away"' 'N=$HOME/.local/bin/nika; $N run bad.nika' | send
+agy_pre run_command 'N=$HOME/.local/bin/nik; ${N}a run bad.nika' | send
 play antigravity pre-tool
 expect "antigravity · a name held in a variable is the guard's to decode, not this adapter's" \
   "$([ "$(logs)" -eq 1 ] && [ "$(jget "$T/out" decision)" = deny ] && echo 0 || echo 1)" "logs=$(logs) $(cat "$T/out")"
+agy_pre_in '"gone/away"' "ls" | send
+play antigravity pre-tool
+expect "antigravity · a Cwd that does not resolve is denied, never judged from another folder" \
+  "$([ "$(jget "$T/out" decision)" = deny ] && [ "$(logs)" -eq 0 ] && echo 0 || echo 1)" "$(cat "$T/out") logs=$(logs)"
 agy_pre_in '7' "ls" | send
 play antigravity pre-tool
-expect "antigravity · a Cwd that is not a path is judged from the workspace root" \
-  "$([ "$(where)" = "$T/work|$T/work" ] && echo 0 || echo 1)" "$(where) $(cat "$T/out")"
+expect "antigravity · a Cwd that is not a path is denied" \
+  "$([ "$(jget "$T/out" decision)" = deny ] && [ "$(logs)" -eq 0 ] && echo 0 || echo 1)" "$(cat "$T/out") logs=$(logs)"
+agy_pre_in '"inner"' "ls" "$T/work/sub" | send
+play antigravity pre-tool
+expect "antigravity · a relative Cwd that exists only under the agent's working folder is read there" \
+  "$([ "$(where)" = "$T/work/sub/inner|$T/work" ] && echo 0 || echo 1)" "$(where) $(cat "$T/out")"
+agy_pre_in '"both"' "ls" "$T/work/sub" | send
+play antigravity pre-tool
+expect "antigravity · a relative Cwd that names different folders from different bases is denied" \
+  "$([ "$(jget "$T/out" decision)" = deny ] && [ "$(logs)" -eq 0 ] && echo 0 || echo 1)" "$(cat "$T/out") logs=$(logs)"
+printf '{"hookEventName":"PreToolUse","conversationId":"c1","cwd":"%s","workspacePaths":["%s","%s"],"toolCall":{"id":"t","name":"run_command","args":{"CommandLine":"ls","Cwd":"only2"}}}' \
+  "$T/work" "$T/work" "$T/work2" | send
+play antigravity pre-tool
+expect "antigravity · a relative Cwd is read from each workspace folder, not only the first" \
+  "$([ "$(where)" = "$T/work2/only2|$T/work" ] && echo 0 || echo 1)" "$(where) $(cat "$T/out")"
 agy_pre_in "\"$T/outside\"" "ls" | send
 play antigravity pre-tool
 expect "antigravity · a Cwd outside the workspace folders is refused, and the guard is not asked to judge it" \

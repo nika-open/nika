@@ -6,9 +6,10 @@
   shares its name. Antigravity gets a manifest of its own (`.antigravity-plugin/plugin.json`),
   its MCP file and its hook file, whose payloads `scripts/host-hook.py` rewrites for the kit's
   scripts: every shell command reaches the guard, which refuses a red `nika run` there too, judged
-  in the folder the command runs in (read as Antigravity reads it) with the workspace root as the
-  project; a folder outside the workspace, or no workspace at all, is refused, and the adapter
-  never answers allow. Each hook command starts from the plugin root Antigravity names.
+  in the folder the command runs in with the workspace root as the project. A working folder that
+  does not resolve, names different folders from the host's bases or lies outside the workspace is
+  refused, as is any command with no workspace at all; the adapter never answers allow. Each hook
+  command starts from the plugin root Antigravity names.
   `scripts/host-proof.sh` installs the kit into a home that exists for the run and asks each
   installed host what it loaded, with no model call. `nika init` also writes `GEMINI.md`, which
   imports `AGENTS.md`: Gemini CLI does not read `AGENTS.md` by default.

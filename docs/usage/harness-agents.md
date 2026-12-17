@@ -360,7 +360,8 @@ same `agentInfo.name`. Measured on 2.16.1 (codex 0.178.0) on 2026-12-17:
 - **Its images.** An `Image generation` call carries no `rawOutput`: its one
   image block (`data`, `mimeType`, and a `uri` naming Codex's own copy) is
   the image, and its `completed` status confirms it. The image request's
-  text (the revised prompt) is not read from it.
+  text, the revised prompt, is read from the call's text content, after the
+  words `Revised prompt: `.
 - **Its model, effort and speed.** The model option lists the account's
   current models (`gpt-6.3-astra` included), the effort is its own
   `reasoning_effort` option (`low` to `max`, `ultra`, and `persistent` on

@@ -661,6 +661,43 @@ fn a_codex_raw_output_before_its_title_is_kept() {
     assert_eq!(request.prompt(), Some("a boat"));
 }
 
+/// codex-acp 2.16.1 under the AIR tool call contract sends no `rawOutput`: the revised prompt
+/// opens its content's text (measured live on 2026-12-17) and is read from there. A text that
+/// does not open with those words, or a content with none, keeps nothing.
+#[test]
+fn a_codex_2_image_call_yields_its_revised_prompt_from_its_content() {
+    let mut requests = ImageRequests::new(Some("codex"));
+    let drawn = call("exec-im", "Image generation", "completed");
+    let content = json!({"content":[
+        {"type":"content","content":{"type":"text","text":"Revised prompt: a flat red circle"}},
+        {"type":"content","content":{"type":"image","data":"AAAA","mimeType":"image/png"}}]});
+    requests.note(&drawn, &content);
+    let request = requests.take(&drawn).expect("a request").judged_now();
+    assert_eq!(
+        request.recognizer(),
+        ImageRequestRecognizer::CodexImageGeneration
+    );
+    assert_eq!(request.prompt(), Some("a flat red circle"));
+    let mut other = ImageRequests::new(Some("codex"));
+    let quiet = call("exec-q", "Image generation", "completed");
+    other.note(
+        &quiet,
+        &json!({"content":[
+        {"type":"content","content":{"type":"text","text":"a flat red circle"}}]}),
+    );
+    let request = other
+        .take(&quiet)
+        .expect("a request by its title")
+        .judged_now();
+    assert_eq!(request.prompt(), None);
+    // Another route never reads it.
+    let mut agy = ImageRequests::new(Some("antigravity"));
+    let ran = call("a1", "Run generate_image", "completed");
+    agy.note(&ran, &content);
+    let request = agy.take(&ran).expect("a request").judged_now();
+    assert_eq!(request.prompt(), None);
+}
+
 /// A name longer than 1,024 bytes takes its slot among the first 64 without widening them:
 /// after it and 63 ordinary names, the 65th, through a link, is past the bound, never read and
 /// counted with those left out, so nothing counts outside.

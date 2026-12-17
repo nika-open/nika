@@ -36,8 +36,8 @@ resolved. Preserve the chosen model and existing grants.
 ## Design pass
 
 For a new job, design before writing, in the order the `nika-authoring`
-skill gives under « Design before you write »: the phases (gather,
-normalize, judge, act, report), the builtins each uses, the branch points,
+skill gives under « The steps »: the phases (gather, normalize, judge, act,
+report) as a way to think about the job, the builtins each uses, the branch points,
 the state kept between runs when the job repeats, and only the steps the
 request or a real risk needs. Where that skill or its `references/` folder is not
 installed, keep the same order and take the builtins from
@@ -60,10 +60,11 @@ their yes.
 
 ## Build by phase
 
-Write one phase, then check the file, then write the next. A finding met
-while the file is three tasks long has one cause; the same finding met at
-twenty has several candidates. A coordinator that approved a plan gave you
-its phases: keep to them, and report a phase you had to change and why.
+Draw the graph, check it, then repair. A phase is a way of thinking about
+the job, not a unit you write: draw the whole graph with its waves, run
+`nika check`, and repair what it finds, finding by finding. A coordinator
+that approved a plan gave you its shape: keep to it, and report what you had
+to change and why.
 
 ## Self-audit before returning
 

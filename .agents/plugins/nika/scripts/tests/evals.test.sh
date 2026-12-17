@@ -319,7 +319,10 @@ SAMPLES.update(
         ),
         "batch-extract-to-schema/bounded-fan-out": ([FAN], [CHAIN]),
         "batch-extract-to-schema/typed-extraction": (
-            ["    infer:\n      max_tokens: 200\n      schema: { type: object }\n"],
+            [
+                "    infer:\n      max_tokens: 200\n      schema: { type: object }\n",
+                "    returns: { object: { total: number } }\n    infer:\n      max_tokens: 200\n",
+            ],
             ["    infer:\n      prompt: extract it\n      max_tokens: 200\n"],
         ),
         "batch-extract-to-schema/item-failure-handled": (
@@ -331,7 +334,7 @@ SAMPLES.update(
             ["model: anthropic/claude-sonnet-5-5\nmodel: openai/gpt-5.2\n"],
         ),
         "best-of-three-models/typed-judge": (
-            ["  judge:\n    infer:\n      schema: { type: object }\n"],
+            ["  judge:\n    infer:\n      schema: { type: object }\n", "  judge:\n    returns: { object: { scores: string } }\n"],
             ["  judge:\n    infer:\n      prompt: pick the best\n"],
         ),
         "weekly-monitor-only-new/state-folder": (

@@ -331,13 +331,17 @@ impl CliExecutionRequest<'_> {
     }
 
     /// The `--dry-run` lane over the admitted world (split out of `run_admitted_context_over` at
-    /// the 100-line ratchet): what the run would do, nothing run.
+    /// the 100-line ratchet): what the run would do, nothing run. Under a cap it says what the
+    /// run's budget gate would (#2412), over the same plan, `--model` and bound `inputs`.
     fn dry_run_lane(
         &self,
         world: &AdmittedWorld,
         (source, wf, report): (&str, &nika_schema::raw::RawWorkflow, &CheckReport),
         plan: &nika_providers::ExecutionAccessPlan,
+        inputs: &std::collections::BTreeMap<String, serde_json::Value>,
     ) -> RunVerdict {
+        let effective = (self.model_override, inputs);
+        let budget = dry_run::BudgetVerdict::judge(wf, report, effective, self.max_cost_usd, plan);
         dry_run::lane(
             self.file,
             source,
@@ -346,7 +350,7 @@ impl CliExecutionRequest<'_> {
             world.driver.skills(),
             self.repair_target,
             self.model_override,
-            plan,
+            (plan, budget.as_ref()),
             self.json,
             self.theme,
             self.output_json,
@@ -616,7 +620,7 @@ fn run_admitted_context_over(
         .driver
         .resolve_access_plan(request.model_override, request.access_pin);
     if request.dry_run {
-        return request.dry_run_lane(&world, (source, &wf, &report), &plan);
+        return request.dry_run_lane(&world, (source, &wf, &report), &plan, &inputs.values);
     }
     // Judge the trace and access change before monetary review. This phase reads
     // and folds only: durable approval claims stay untouched until cost admits.

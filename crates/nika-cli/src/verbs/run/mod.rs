@@ -1366,11 +1366,15 @@ async fn execute_fold_lane(
         return RunVerdict::bare(exit::ENV);
     };
     sink.set_trace_recorded(trace_recorded);
+    if outputs {
+        sink.set_output_previews(epilogue::output_previews(&outcome.outputs, trace_recorded));
+    }
     if mode != RenderMode::Live {
         sink.print_final();
     }
     if mode == RenderMode::Live {
-        epilogue::print_flow_epilogue(sink.view(), &outcome.outputs, theme, file, trace_recorded);
+        let close = (trace_recorded, outputs);
+        epilogue::print_flow_epilogue(sink.view(), &outcome.outputs, theme, file, close);
     }
     fold_lane_verdict(
         &mut sink,

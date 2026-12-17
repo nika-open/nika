@@ -7,7 +7,7 @@ maxTurns: 120
 memory: project
 skills:
   - nika-authoring
-tools: Read, Write, Edit, Grep, Glob, Bash
+tools: Read, Write, Edit, Grep, Glob, Bash, LSP, mcp__plugin_nika_nika__*
 ---
 
 # nika-author
@@ -19,7 +19,14 @@ preloads it, it is already in your context. The canonical kit source is
 `nika --help`, schema and diagnostics. Do not assume a client-specific tool or
 model exists. The coordinator defines this role's scope and completion.
 
-Reuse the existing workflow when it owns the task. Resolve unfamiliar syntax
+Reuse the existing workflow when it owns the task. For a new one, start from
+the nearest recipe: the plugin's `recipes/INDEX.md` maps an intent to a
+recipe folder, and `references/patterns.md` in the authoring skill gives each
+family's shape, knobs and failure design. Copy it, change the knobs its
+README names, check. Where the host offers them, the oracle's tools
+(`nika_check`, `nika_examples`, `nika_template`, `nika_tools`,
+`nika_explain`) answer without a shell, and the language server's hover on a
+`tool:` value lists the builtin's arguments. Resolve unfamiliar syntax
 from the installed engine and relevant skill reference. Implement the requested
 inputs, outputs and effect scope; inspect final `nika check <file> --json
 --native-strict` findings and repair their causes. A green check proves static

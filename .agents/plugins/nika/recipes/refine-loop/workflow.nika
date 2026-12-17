@@ -1,0 +1,224 @@
+# Recipe · iterative refine with a stop rule: draft, critique against a bar, revise only while
+# the score is under the bar, at most two rounds, and keep the best version that exists.
+#
+#   draft ── critique_1 ── revise_1 ── critique_2 ── revise_2 ── critique_3
+#            (score, fixes)  (when < bar)               (when < bar)   (last score)
+#   groups `versions` and `scores` ── best ── admit_best ── save
+#
+# A workflow is a DAG, so a loop is written out: each round is a critique (typed score and
+# fixes, temperature 0) and a revision behind `when:`. A round that reaches the bar skips its
+# revision; a skipped task reads `null`, so every later step tests that in its own `when:` and
+# skips too: a good first draft costs one critique and stops. The rounds are bounded by the file itself (two here), never by the model.
+# `best` folds the `versions` and `scores` groups, which run whatever each member's state, and
+# keeps the highest-scored version (the later one on a tie), so a revision that made things
+# worse never wins by being last.
+#
+# For open-ended work whose number of steps is unknown, an `agent:` loop with `max_turns`,
+# `max_tokens_total` and `nika:done` is the other shape (pack example `06-code-review`).
+#
+# Adapt: `brief`; `bar` (0 to 10); the critique's criteria; the number of rounds (copy a round);
+# `model:` (a stronger critic is a common upgrade: `infer.model` on the critiques).
+# Rehearse with no model call: nika run workflow.nika --model mock/echo --max-cost-usd 0.10
+nika: refine-loop
+
+model: ollama/qwen3.5:4b # zero key; put the person's own route here (`nika catalog` lists them)
+
+run:
+  clock: system
+
+inputs:
+  brief:
+    type: string
+    required: false
+    default: "A 120-word explanation of what a lethal trifecta is in agent security, for a product manager."
+  bar:
+    type: { integer: { min: 1, max: 10 } }
+    required: false
+    default: 8
+    description: "Stop when the critique scores the text at or above this, 1 to 10."
+  out:
+    type: string
+    required: false
+    default: "./out/refine-loop"
+    description: "The folder the results go to; keep it under ./out/ or widen permits.fs.write."
+
+const:
+  criteria: "fidelity to the brief (audience, length, scope), accuracy, concreteness, clarity"
+
+permits:
+  tools: ["nika:assert", "nika:jq", "nika:write"]
+  fs:
+    write: ["./out/**"]
+
+tasks:
+  draft:
+    group: versions
+    timeout: "120s"
+    retry: { max_attempts: 2, backoff_ms: 2000, on_codes: [NIKA-INFER-001, NIKA-INFER-002] }
+    returns:
+      object:
+        text: { string: { min_len: 1, max_len: 4000 } }
+    infer:
+      temperature: 0.4
+      max_tokens: 4096
+      system: "You write exactly what the brief asks for. Answer with the text only."
+      prompt: "${{ inputs.brief }}"
+
+  critique_1:
+    group: scores
+    with: { v: "${{ tasks.draft.output }}" }
+    timeout: "120s"
+    retry: { max_attempts: 2, backoff_ms: 2000, on_codes: [NIKA-INFER-001, NIKA-INFER-002] }
+    returns:
+      object:
+        score: { integer: { min: 0, max: 10 } }
+        fixes: { array: { string: { max_len: 300 } } }
+    infer:
+      temperature: 0
+      max_tokens: 2048
+      system: |
+        You are a demanding editor. Score the text from 0 to 10 against the brief on:
+        ${{ const.criteria }}. Then list the fixes that would raise the score most, most
+        important first, at most five, each concrete enough to apply without asking. A text
+        that needs nothing gets no fix.
+      prompt: |
+        Brief: ${{ inputs.brief }}
+        Text, between the two rows of dashes:
+        ----------
+        ${{ with.v.text }}
+        ----------
+
+  revise_1:
+    group: versions
+    with:
+      v: ${{ tasks.draft.output }}
+      c: ${{ tasks.critique_1.output }}
+    when: ${{ with.c.score < inputs.bar }}
+    timeout: "120s"
+    retry: { max_attempts: 2, backoff_ms: 2000, on_codes: [NIKA-INFER-001, NIKA-INFER-002] }
+    returns:
+      object:
+        text: { string: { min_len: 1, max_len: 4000 } }
+    infer:
+      temperature: 0.3
+      max_tokens: 4096
+      system: "You revise a text by applying the editor's fixes and changing nothing else. Answer with the text only."
+      prompt: |
+        Brief: ${{ inputs.brief }}
+        Fixes to apply: ${{ with.c.fixes }}
+        Text, between the two rows of dashes:
+        ----------
+        ${{ with.v.text }}
+        ----------
+
+  critique_2:
+    group: scores
+    with: { v: "${{ tasks.revise_1.output }}" }
+    when: ${{ with.v != null }}
+    timeout: "120s"
+    retry: { max_attempts: 2, backoff_ms: 2000, on_codes: [NIKA-INFER-001, NIKA-INFER-002] }
+    returns:
+      object:
+        score: { integer: { min: 0, max: 10 } }
+        fixes: { array: { string: { max_len: 300 } } }
+    infer:
+      temperature: 0
+      max_tokens: 2048
+      system: |
+        You are a demanding editor. Score the text from 0 to 10 against the brief on:
+        ${{ const.criteria }}. Then list the fixes that would raise the score most, most
+        important first, at most five, each concrete enough to apply without asking. A text
+        that needs nothing gets no fix.
+      prompt: |
+        Brief: ${{ inputs.brief }}
+        Text, between the two rows of dashes:
+        ----------
+        ${{ with.v.text }}
+        ----------
+
+  revise_2:
+    group: versions
+    with:
+      v: ${{ tasks.revise_1.output }}
+      c: ${{ tasks.critique_2.output }}
+    when: ${{ with.v != null && with.c != null && with.c.score < inputs.bar }}
+    timeout: "120s"
+    retry: { max_attempts: 2, backoff_ms: 2000, on_codes: [NIKA-INFER-001, NIKA-INFER-002] }
+    returns:
+      object:
+        text: { string: { min_len: 1, max_len: 4000 } }
+    infer:
+      temperature: 0.3
+      max_tokens: 4096
+      system: "You revise a text by applying the editor's fixes and changing nothing else. Answer with the text only."
+      prompt: |
+        Brief: ${{ inputs.brief }}
+        Fixes to apply: ${{ with.c.fixes }}
+        Text, between the two rows of dashes:
+        ----------
+        ${{ with.v.text }}
+        ----------
+
+  critique_3:
+    group: scores
+    with: { v: "${{ tasks.revise_2.output }}" }
+    when: ${{ with.v != null }}
+    timeout: "120s"
+    retry: { max_attempts: 2, backoff_ms: 2000, on_codes: [NIKA-INFER-001, NIKA-INFER-002] }
+    returns:
+      object:
+        score: { integer: { min: 0, max: 10 } }
+        fixes: { array: { string: { max_len: 300 } } }
+    infer:
+      temperature: 0
+      max_tokens: 2048
+      system: |
+        You are a demanding editor. Score the text from 0 to 10 against the brief on:
+        ${{ const.criteria }}. Then list the fixes that would raise the score most, most
+        important first, at most five, each concrete enough to apply without asking. A text
+        that needs nothing gets no fix.
+      prompt: |
+        Brief: ${{ inputs.brief }}
+        Text, between the two rows of dashes:
+        ----------
+        ${{ with.v.text }}
+        ----------
+
+  # Each critique scores the version before it: critique_n judges version n.
+  best:
+    with:
+      v: ${{ group.versions }}
+      s: ${{ group.scores }}
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: { v: "${{ with.v }}", s: "${{ with.s }}" }
+        expression: >-
+          {draft: "critique_1", revise_1: "critique_2", revise_2: "critique_3"} as $judge
+          | (.s | map({key: .id, value: (.output.score // null)}) | from_entries) as $score
+          | [.v | to_entries[] | select(.value.output != null)
+             | {order: .key, id: .value.id, text: .value.output.text, score: $score[$judge[.value.id]]}]
+          | {versions: map({id, score}), rounds: (length - 1),
+             best: (map(select(.score != null)) | sort_by(.score, .order) | last)}
+
+  admit_best:
+    with:
+      b: ${{ tasks.best.output }}
+    invoke:
+      tool: "nika:assert"
+      args:
+        condition: ${{ with.b.best != null }}
+        message: "no version was scored (see the trace)"
+
+  save:
+    after: { admit_best: success }
+    with:
+      b: ${{ tasks.best.output }}
+    invoke:
+      tool: "nika:write"
+      args: { path: "${{ inputs.out }}/best.json", content: "${{ with.b }}", create_dirs: true, overwrite: true }
+
+outputs:
+  text: ${{ tasks.best.output.best.text }}
+  score: ${{ tasks.best.output.best.score }}
+  rounds: ${{ tasks.best.output.rounds }}

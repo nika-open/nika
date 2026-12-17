@@ -1,0 +1,19 @@
+# Metadata of this recipe: what it is for, its shape and its evidence. The plugin's test
+# (scripts/tests/recipes.test.sh) checks waves, builtins and children against the binary.
+recipe: ensemble-judge
+family: ensemble-judge
+intent: Get the best of several candidates: N drafts under distinct directions in one wave, a judge with stated criteria, a winner computed from the scores.
+signals: [best version, several options, variants, compare and pick, alternatives, the best of, plusieurs versions, la meilleure]
+skeleton: admit + plan → draft ×N (one wave) → candidates → enough → judge → verdict → admit_verdict → save
+tasks: 9
+waves: 8
+slow_waves: 2
+builtins: [nika:assert, nika:jq, nika:write]
+children: []
+knobs: [const.directions, const.criteria, inputs.count, infer.temperature (0.9 drafts, 0 judge), infer.model on the judge]
+pack_examples: [23-parallel-review, model-bench]
+template: parallel-review
+checked: nika 0.128.0, nika check --json --native-strict, clean
+rehearsal: stops at admit_verdict by design: the mock judge scores one candidate, and the law refuses a scoring that skips one
+measured: no live run yet: only the rehearsal above
+provenance: written for the plugin on 2026-12-16

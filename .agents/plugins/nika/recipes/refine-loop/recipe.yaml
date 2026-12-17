@@ -1,0 +1,19 @@
+# Metadata of this recipe: what it is for, its shape and its evidence. The plugin's test
+# (scripts/tests/recipes.test.sh) checks waves, builtins and children against the binary.
+recipe: refine-loop
+family: refine
+intent: Improve a text until it reaches a bar: draft, critique, revise while under the bar, at most two rounds, keep the best-scored version.
+signals: [improve until, iterate, refine, polish, review and fix, until it is good, améliorer jusqu'à, itérer]
+skeleton: draft → critique_1 → revise_1 (when < bar) → critique_2 → revise_2 (when < bar) → critique_3 → best (group folds) → admit_best → save
+tasks: 9
+waves: 9
+slow_waves: 6
+builtins: [nika:assert, nika:jq, nika:write]
+children: []
+knobs: [inputs.bar, const.criteria, the number of rounds (copy a round), infer.model on the critiques]
+pack_examples: [06-code-review, 15-compose-self-check]
+template: evaluate-and-optimize
+checked: nika 0.128.0, nika check --json --native-strict, clean
+rehearsal: passes: with bar 8 the mock scores 0 and both rounds run (6 calls); with a bar the first draft reaches, revise_1 onward is skipped (2 calls)
+measured: no live run yet: only the rehearsal above
+provenance: written for the plugin on 2026-12-16

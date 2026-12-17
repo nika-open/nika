@@ -1,0 +1,106 @@
+# Recipe · one typed call: a text in, fields out that a program can trust.
+#
+#   admit ── extract ── grounded ── admit_quotes ── save
+#
+# The model answers into a closed type (`returns:`: enums, bounded integers, bounded strings),
+# with a ceiling on its output and the steadiest sampling. The engine re-asks on a reply that
+# does not fit the type, `retry` asks for a fresh attempt after that, and a law the model cannot
+# bend (every quote must appear word for word in the source) is computed by `nika:jq` and
+# enforced by `nika:assert` before anything is written.
+#
+# Adapt: the fields of `returns:` and the prompt's rules; `model:`; the bounds in `admit`.
+# Rehearse with no model call: nika run workflow.nika --model mock/echo --max-cost-usd 0.10
+nika: typed-call
+
+model: ollama/qwen3.5:4b # zero key; put the person's own route here (`nika catalog` lists them)
+
+run:
+  clock: system
+
+inputs:
+  text:
+    type: string
+    required: false
+    default: "Our checkout page times out for every customer paying by card since this morning's deploy. Refunds are piling up and support has 40 open tickets."
+    description: "The text to read, up to 8000 characters."
+  out:
+    type: string
+    required: false
+    default: "./out/typed-call"
+    description: "The folder the results go to; keep it under ./out/ or widen permits.fs.write."
+
+permits:
+  tools: ["nika:assert", "nika:jq", "nika:write"]
+  fs:
+    write: ["./out/**"]
+
+tasks:
+  admit:
+    invoke:
+      tool: "nika:assert"
+      args:
+        condition: ${{ size(inputs.text) > 0 && size(inputs.text) <= 8000 }}
+        message: "the text must hold 1 to 8000 characters"
+
+  extract:
+    after: { admit: success }
+    timeout: "90s"
+    retry:
+      max_attempts: 2
+      backoff_ms: 2000
+      on_codes: [NIKA-INFER-001, NIKA-INFER-002]
+    returns:
+      object:
+        category: { enum: ["outage", "bug", "billing", "question", "other"] }
+        severity: { integer: { min: 1, max: 5 } }
+        summary: { string: { min_len: 1, max_len: 200 } }
+        evidence: { array: { string: { min_len: 1, max_len: 300 } } }
+    infer:
+      temperature: 0
+      max_tokens: 2048
+      system: |
+        You classify one support message. Answer only with the requested fields.
+        - category: the single best label.
+        - severity: 1 (cosmetic) to 5 (customers cannot pay or use the product).
+        - summary: one sentence, at most 200 characters, no opinion.
+        - evidence: one to three exact quotes copied from the message that justify the
+          category and the severity. Copy them character for character; never paraphrase.
+      prompt: |
+        Message, between the two rows of dashes:
+        ----------
+        ${{ inputs.text }}
+        ----------
+
+  # The law the model cannot bend: each quote must be found verbatim in the source.
+  grounded:
+    with:
+      got: ${{ tasks.extract.output }}
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: { text: "${{ inputs.text }}", got: "${{ with.got }}" }
+        expression: >-
+          .text as $t
+          | .got + {ungrounded: [.got.evidence[] | select(. as $q | $t | contains($q) | not)]}
+
+  admit_quotes:
+    with:
+      g: ${{ tasks.grounded.output }}
+    invoke:
+      tool: "nika:assert"
+      args:
+        condition: ${{ size(with.g.evidence) > 0 && size(with.g.ungrounded) == 0 }}
+        message: "the answer cites a quote the message does not contain (see ungrounded)"
+
+  save:
+    after: { admit_quotes: success }
+    with:
+      g: ${{ tasks.grounded.output }}
+    invoke:
+      tool: "nika:write"
+      args: { path: "${{ inputs.out }}/result.json", content: "${{ with.g }}", create_dirs: true, overwrite: true }
+
+outputs:
+  fields:
+    value: ${{ tasks.grounded.output }}
+    description: "category, severity, summary, evidence and the quotes not found in the text"

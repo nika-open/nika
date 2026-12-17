@@ -138,6 +138,18 @@ pub(crate) fn template(args: &Value) -> Result<String, String> {
             .map(str::to_owned)
             .ok_or_else(|| format!("pack is missing filled lesson `{example}`"));
     }
+    if args.get("counterexample").and_then(Value::as_bool) == Some(true) {
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or("counterexample requires an exact template name from nika_template")?;
+        return nika_pack::template(name)
+            .and_then(|_| nika_pack::doc(&format!("templates/{name}.negative.yaml")))
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                format!("no counterexample for `{name}` — nika_template without arguments lists the names")
+            });
+    }
     match args.get("name").and_then(Value::as_str) {
         None => Ok(nika_pack::template_names().join("\n")),
         Some(name) => match nika_pack::template(name) {
@@ -211,6 +223,33 @@ mod tests {
             tool["inputSchema"]["properties"]["filled"]["type"],
             "boolean"
         );
+    }
+
+    /// Every template has its « what not to write », which names the code it
+    /// draws, and the real checker draws it.
+    #[test]
+    fn each_template_shows_what_not_to_write_and_the_code_it_draws() {
+        for name in nika_pack::template_names() {
+            let wrong = execute(
+                "nika_template",
+                &json!({"name": name, "counterexample": true}),
+            )
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+            let code = wrong
+                .lines()
+                .find_map(|line| line.strip_prefix("# Expected · "))
+                .and_then(|rest| rest.split(['.', ' ']).next())
+                .unwrap_or_else(|| panic!("{name} names no code:\n{wrong}"));
+            let verdict = execute("nika_check", &json!({"workflow": wrong}))
+                .expect_err("a counterexample is refused");
+            assert!(verdict.contains(code), "{name}: {code}\n{verdict}");
+        }
+        for args in [
+            json!({"counterexample": true}),
+            json!({"name": "../canon", "counterexample": true}),
+        ] {
+            assert!(execute("nika_template", &args).is_err(), "{args}");
+        }
     }
 
     /// A naive whole-token scan of the embedded bodies — the oracle's

@@ -93,7 +93,9 @@ fn validate_tools() -> Value {
                             findings, or a clean verdict — auditable before a token is spent. \
                             With `fix: true`: apply the machine-applicable repairs (the same \
                             ladder as `nika check --fix`) in memory, re-audit, and return the \
-                            repaired source for you to write back.",
+                            repaired source for you to write back. It reads no file: \
+                            child workflows and skills are not judged here, `nika check \
+                            <file>` judges them.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -181,9 +183,22 @@ fn learn_tools() -> Value {
     json!([
         {
             "name": "nika_schema",
-            "description": "The embedded JSON Schema for *.nika — the structural \
-                            contract (verbs · fields · shapes) an agent authors against.",
-            "inputSchema": { "type": "object", "properties": {} }
+            "description": "The shape of a workflow's fields. Call it when unsure how a \
+                            field is written. Without arguments: every field, one line \
+                            each. With `path`: that field's JSON Schema and the \
+                            definitions it uses.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "A dotted path: `tasks.*.for_each`, \
+                                        `tasks.*.infer.classify`, `permits.net`. `*` is any \
+                                        task or any entry."
+                    },
+                    "full": full_switch("the whole JSON Schema")
+                }
+            }
         },
         {
             "name": "nika_examples",
@@ -209,44 +224,93 @@ fn learn_tools() -> Value {
                 }
             }
         },
+        template_tool(),
         {
-            "name": "nika_template",
-            "description": "The canonical workflow skeletons (chain · gate-and-act · \
-                            fanout · …). Without `name`: the list. With `name`: that \
-                            skeleton's source. Fill value slots and check it. With \
-                            `filled: true` and an exact name: the runnable lesson \
-                            generated from that skeleton, when available.",
+            "name": "nika_canon",
+            "description": "The locked names and counts of the language: verbs, builtins, \
+                            providers, extract modes, error codes. Call it before writing \
+                            one from memory. Without arguments: each section and its \
+                            entries, one line each. With `section`: that section.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "name": {
+                    "section": {
                         "type": "string",
-                        "description": "A template name from the list (e.g. `chain`)."
+                        "description": "A section from the list (`extract_modes`), or one \
+                                        family of error codes (`NIKA-VAR`)."
                     },
-                    "filled": {
-                        "type": "boolean",
-                        "description": "Return the paired filled lesson instead of the skeleton. Requires an exact name; missing pairs fail explicitly."
-                    }
+                    "full": full_switch("the whole canon.yaml")
                 }
             }
         },
-        {
-            "name": "nika_canon",
-            "description": "The spec canon SSOT (canon.yaml) — the locked counts and \
-                            names: verbs, builtins, providers, extract modes. Cite it, \
-                            never a remembered number.",
-            "inputSchema": { "type": "object", "properties": {} }
-        },
         catalog_tool(),
-        {
-            "name": "nika_tools",
-            "description": "The embedded builtin-tool catalog — every `nika:*` tool \
-                            with its model-facing JSON-Schema (`parameters`) joined \
-                            with the check-time contract (category · args · required). \
-                            Versioned wire `tools_version: 1`.",
-            "inputSchema": { "type": "object", "properties": {} }
-        }
+        builtin_tool()
     ])
+}
+
+/// The `nika_template` tool: the skeletons, one of them, its filled lesson or
+/// what not to write.
+fn template_tool() -> Value {
+    json!({
+        "name": "nika_template",
+        "description": "The canonical workflow skeletons (chain · gate-and-act · \
+                        fanout · …). Without `name`: the list. With `name`: that \
+                        skeleton's source. Fill value slots and check it. With \
+                        `filled: true` and an exact name: the runnable lesson \
+                        generated from that skeleton, when available. With \
+                        `counterexample: true`: the same job written wrong, and the \
+                        code check gives it.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "A template name from the list (e.g. `chain`)."
+                },
+                "filled": {
+                    "type": "boolean",
+                    "description": "Return the paired filled lesson instead of the skeleton. Requires an exact name; missing pairs fail explicitly."
+                },
+                "counterexample": {
+                    "type": "boolean",
+                    "description": "Return what not to write for that template. Requires an exact name."
+                }
+            }
+        }
+    })
+}
+
+/// The `nika_tools` tool: the builtins, the calls for a need, or one page.
+fn builtin_tool() -> Value {
+    json!({
+        "name": "nika_tools",
+        "description": "The builtin tools a workflow calls with `invoke:`. Call it \
+                        before writing an `exec:`, a script or a `nika:*` call. \
+                        Without arguments: every builtin, one line each. With `need`: \
+                        the calls that do a job. With `name`: the arguments, output \
+                        and rules of one.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "need": {
+                    "type": "string",
+                    "description": "The job in plain words (`entries of a feed`, `hash a \
+                                    file`)."
+                },
+                "name": {
+                    "type": "string",
+                    "description": "A builtin (`nika:fetch` or `fetch`), or a glob \
+                                    (`nika:image_*`)."
+                },
+                "full": full_switch("every contract (`tools_version: 1`)")
+            }
+        }
+    })
+}
+
+/// The switch of the large answers: the whole document instead of the list.
+fn full_switch(what: &str) -> Value {
+    json!({ "type": "boolean", "description": format!("Return {what} at once (50 to 60 KB).") })
 }
 
 /// The `nika_catalog` tool: the provider/model catalog, or the MCP server
@@ -254,33 +318,30 @@ fn learn_tools() -> Value {
 fn catalog_tool() -> Value {
     json!({
         "name": "nika_catalog",
-        "description": "The embedded provider/model catalog — providers, models, \
-                        capabilities (vision · reasoning · json_mode), context \
-                        windows, and API-key env-var NAMES (values never read). \
-                        Versioned wire `catalog_version: 1`. Pick REAL model ids \
-                        from here instead of guessing — and pick them ONLY from \
-                        rows where `resolves` is true. A cataloged vendor is not a \
-                        runnable one: `resolves: false` means this binary has no \
-                        adapter for it and `nika check` refuses the model at the \
-                        MODELS rung. With `mcp: true` it returns the MCP server \
-                        shelf instead (same `catalog_version: 1` envelope, key \
-                        `mcp_servers`): tool hubs (tag `tool-hub`) and vendor \
-                        servers, each with its packages, hosted remotes (transport \
-                        and auth), env-var NAMES, `last_verified` date and `status` \
-                        (`current`, `deprecated` or `restricted`, with a \
-                        `status_note` saying why). Add `query` to keep only the \
-                        servers whose id, alias, title, category or tag contains it.",
+        "description": "The models a workflow can name, with their capabilities (vision · \
+                        reasoning · json_mode), context windows and API-key variable NAMES \
+                        (values never read). Call it before writing a `model:`. Without \
+                        arguments: one line per provider. With `query`: the matching rows, \
+                        as JSON. Pick a model ONLY from rows where `resolves` is true: \
+                        `resolves: false` is a known vendor this binary has no adapter for, \
+                        and `nika check` refuses its models. With `mcp: true`: the MCP \
+                        servers instead, tool hubs (tag `tool-hub`) and vendors' own, each \
+                        with its packages, hosted remotes, variable NAMES, `last_verified` \
+                        date and `status`.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "mcp": {
-                    "type": "boolean",
-                    "description": "Return the MCP server shelf instead of the provider/model catalog."
-                },
                 "query": {
                     "type": "string",
-                    "description": "With mcp: true, keep only the servers whose id, alias, title, category or tag contains this text (case-insensitive)."
-                }
+                    "description": "A provider (`anthropic`), a model, a capability tag \
+                                    (`vision`) or any text. With mcp: true, a server's id, \
+                                    alias, title, category or tag. Case-insensitive."
+                },
+                "mcp": {
+                    "type": "boolean",
+                    "description": "The MCP server shelf instead of the providers."
+                },
+                "full": full_switch("every row (`catalog_version: 1`)")
             }
         }
     })
@@ -293,12 +354,12 @@ pub(crate) fn execute(name: &str, args: &Value) -> Result<String, String> {
         "nika_check" => check(args),
         "nika_inspect" => inspect(args),
         "nika_explain" => explain(args),
-        "nika_schema" => Ok(nika_pack::schema_json().to_owned()),
+        "nika_schema" => crate::narrow::schema(args),
         "nika_examples" => crate::learn::examples(args),
         "nika_template" => crate::learn::template(args),
-        "nika_canon" => Ok(nika_pack::canon().to_owned()),
-        "nika_catalog" => catalog_payload(args),
-        "nika_tools" => tools_payload(),
+        "nika_canon" => crate::narrow::canon(args),
+        "nika_catalog" => crate::narrow::catalog(args),
+        "nika_tools" => crate::narrow::tools(args),
         other => Err(format!(
             "unknown tool `{other}` — nika exposes nika_check · nika_inspect · \
              nika_explain · nika_schema · nika_examples · nika_template · \
@@ -747,9 +808,6 @@ fn dirty_payload(
     }
 }
 
-/// `nika_catalog` — the versioned provider/model projection: the SAME
-/// payload `nika catalog --json` emits (built by `nika-catalog::export`,
-/// the one owning builder — CLI and MCP never drift).
 /// `nika_inspect` — the canonical graph projection (`graph_format: 3`),
 /// the SAME contract the LSP's `nika/semanticDocument` serves: the
 /// projection verbatim when the ladder is clean, `{"graph": null,
@@ -773,60 +831,6 @@ fn inspect(args: &Value) -> Result<String, String> {
     } else {
         Ok(serde_json::json!({ "graph": null, "reason": "findings" }).to_string())
     }
-}
-
-/// `nika_catalog` — the versioned provider/model projection, with the
-/// resolvability fact ON every row (#1184).
-///
-/// This tool's whole purpose is to stop an agent guessing model ids, so
-/// it is the surface where an unmarked unreachable vendor costs the
-/// most: the reader is a machine that acts, not a human who shrugs. The
-/// chain over `CANONICAL_IDS` is what makes `resolves` true anywhere —
-/// drop it and every row reads `false`.
-///
-/// With `mcp: true` it serves the MCP server shelf instead: the SAME
-/// payload `nika catalog --mcp --json` emits (built by
-/// `nika-catalog::mcp_export`), written compact because a model reads it,
-/// and narrowed by `query` when one is given.
-fn catalog_payload(args: &Value) -> Result<String, String> {
-    let query = match args.get("query") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(q)) => Some(q.trim().to_ascii_lowercase()),
-        Some(other) => return Err(format!("`query` must be a string, got {other}")),
-    };
-    match args.get("mcp") {
-        None | Some(Value::Bool(false) | Value::Null) => {
-            let export = nika_catalog::export::catalog_export()
-                .with_resolvable(&nika_providers::CANONICAL_IDS);
-            serde_json::to_string_pretty(&export)
-                .map_err(|e| format!("catalog projection failed: {e}"))
-        }
-        Some(Value::Bool(true)) => {
-            let mut shelf = nika_catalog::mcp_export::mcp_shelf_export();
-            if let Some(q) = query.as_deref().filter(|q| !q.is_empty()) {
-                shelf.mcp_servers.retain(|s| shelf_match(s, q));
-            }
-            serde_json::to_string(&shelf).map_err(|e| format!("MCP shelf projection failed: {e}"))
-        }
-        Some(other) => Err(format!("`mcp` must be a boolean, got {other}")),
-    }
-}
-
-/// Whether one shelf server answers a lowercase `query`: a substring of its
-/// id, an alias, its title, its category or a tag, ignoring ASCII case.
-fn shelf_match(s: &nika_catalog::mcp_export::McpServerExport, query: &str) -> bool {
-    std::iter::once(s.id)
-        .chain(s.aliases.iter().copied())
-        .chain([s.title, s.category])
-        .chain(s.tags.iter().copied())
-        .any(|text| text.to_ascii_lowercase().contains(query))
-}
-
-/// `nika_tools` — the versioned builtin-tool projection: the SAME payload
-/// `nika catalog --tools --json` emits (built by `nika-builtin::tools_json`).
-fn tools_payload() -> Result<String, String> {
-    serde_json::to_string_pretty(&nika_builtin::tools_json())
-        .map_err(|e| format!("tools projection failed: {e}"))
 }
 
 /// `nika_explain` — teach one error code (numeric registry or spec

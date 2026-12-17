@@ -38,12 +38,28 @@ pub(crate) const SUPPORTED: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26
 pub(crate) const SERVER_NAME: &str = "nika";
 /// Portable authoring guidance delivered by the server to every MCP client.
 ///
-/// Tool descriptions answer what each call does. This answers orchestration:
-/// order, selection, the ONE repair door (`nika_check` with `fix: true`,
-/// which hands the repaired text back and writes nothing), and the actions
-/// the read-only server never takes. The parity pin below keeps this prose
-/// ⊆ the catalog: the teaching surface may not lie about the binary (#1270).
-const SERVER_INSTRUCTIONS: &str = "Author in this order: nika_template → fill every SLOT → nika_check → repair every finding → check again. nika_check with fix: true applies the machine-applicable repairs in memory — the same ladder as `nika check --fix` — and returns the repaired source: the caller writes it back verbatim, then checks again; nothing on this read-only server writes a file. Use nika_schema for field shape, nika_examples for a precedent (with builtin: for the examples that call one nika:* tool), nika_inspect for the derived DAG, and nika_explain for every diagnostic code. Read names from nika_canon, nika_catalog, and nika_tools instead of memory. Never invent a field, provider, model, tool, or permission; never run a workflow through this server — to execute, use nika run after a clean check.";
+/// A client loads this text in every session and some cut it at 4,096
+/// characters, while tool descriptions may be deferred: so the order of the
+/// calls is said here, in under 2,000 (a test holds it). Tool descriptions
+/// answer what each call does. The parity pin below keeps this prose ⊆ the
+/// catalog: the teaching surface may not lie about the binary (#1270).
+const SERVER_INSTRUCTIONS: &str = "\
+A Nika workflow is a graph of tasks. Work in this order.
+1. Facts before YAML. nika_tools says which builtin does a job (need: in your words, name: for its \
+arguments): look there before writing an exec: or a script. nika_catalog gives the models this \
+binary can call. nika_template gives a skeleton to fill, nika_examples a whole file (builtin: for \
+the ones that call a tool).
+2. Graph before YAML. List each task, the values it reads and the task each comes from. `with:` \
+binds a value and makes the edge; `after:` orders without a value; tasks with no edge between them \
+run in parallel.
+3. Write, then nika_check, and repair every finding until it is clean. With fix: true it applies \
+the mechanical repairs in memory, the ladder of `nika check --fix`, and returns the source for you \
+to write back. nika_explain teaches a code, nika_schema the shape of one field (path:), nika_canon \
+the locked names (section:). nika_inspect shows the waves: a chain there that carries no value \
+should run in parallel.
+A bare nika_tools, nika_schema, nika_canon or nika_catalog answers a short list; ask for one entry \
+next. Never invent a field, a builtin, a model or a permission. This server is read-only: it reads \
+and writes no file and will never run a workflow. To execute, `nika run` after a clean check.";
 
 /// Dispatch one INCOMING stdio message — a single request/notification (a JSON
 /// object) OR a JSON-RPC 2.0 BATCH (an array · the 2024-11-05 / 2025-03-26
@@ -283,6 +299,27 @@ mod tests {
                 "a run verb is served while the instructions promise none: {names:?}"
             );
         }
+    }
+
+    /// Always loaded, and cut by some clients: the order of the calls fits in
+    /// 2,000 characters, the first step first.
+    #[test]
+    fn initialize_instructions_say_the_order_of_the_calls_in_2000_characters() {
+        let count = SERVER_INSTRUCTIONS.chars().count();
+        assert!(count <= 2_000, "{count} characters");
+        let at = |text: &str| {
+            SERVER_INSTRUCTIONS
+                .find(text)
+                .unwrap_or_else(|| panic!("no « {text} »"))
+        };
+        let steps = [
+            at("nika_tools"),
+            at("Graph before YAML"),
+            at("nika_check"),
+            at("nika_explain"),
+            at("nika run"),
+        ];
+        assert!(steps.is_sorted(), "{steps:?}");
     }
 
     /// C02 · issue 1303 · the initialize card must name `nika run` as

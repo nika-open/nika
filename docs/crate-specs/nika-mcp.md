@@ -22,8 +22,8 @@ Desktop, Zed, or a bare agent loop — can **audit a workflow before running it*
 and **learn an error code**, without a network round-trip to a hosted service
 (alignment Rule 1 · the binary is self-contained · sovereign).
 
-The server surface is **read-only by construction**. Two tools, both PURE static
-analysis:
+The server surface is **read-only by construction**. Two tools are PURE static
+analysis, and the learning tools below:
 
 - **`nika_check`** — statically audit a `*.nika` (schema · DAG · CEL ·
   effects · permits · cost) and return the full check report, or a clean
@@ -36,6 +36,13 @@ analysis:
 - **`nika_explain`** — teach one error code (cause · category · fix form), from
   the numeric crate registry, the embedded spec-code canon, or the MCP pin
   family (`NIKA-MCP-003` to `006`) the engine answers until the canon lists it.
+- **`nika_tools` · `nika_schema` · `nika_canon` · `nika_catalog`** — the four
+  large answers, in three sizes (`narrow`): a bare call is a plain-text list,
+  one line per entry; `name` or `need`, `path`, `section`, `query` answer one
+  entry; `full: true` is the whole document, the bytes the CLI's `--json`
+  prints. The list is never JSON or YAML, so a client that parses a bare
+  answer stops on it instead of reading a shorter catalog as complete.
+  `need` ranks `nika_builtin::needs_json`.
 
 Running a workflow is deliberately **not** exposed (it needs the effect-permits
 boundary); `nika run` stays the gated, audited effectful path.

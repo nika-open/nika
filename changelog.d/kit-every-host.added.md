@@ -1,0 +1,11 @@
+- **Codex and Antigravity get the whole kit: the commands as skills, the roles, the hooks and the
+  oracle.** Neither host loads commands from a plugin, so `scripts/render-hosts.py` renders each
+  command as a skill of its name, and each role as a Codex TOML role (`.codex-plugin/agents/`,
+  installed into the Codex home: a Codex plugin carries no roles); a test fails on a rendered
+  file that no longer matches its source. Claude Code keeps running the command when a skill
+  shares its name. Antigravity gets a manifest of its own (`.antigravity-plugin/plugin.json`),
+  its MCP file and its hook file, whose payloads `scripts/host-hook.py` rewrites for the kit's
+  scripts: the guard refuses a red `nika run` there too, and never answers allow.
+  `scripts/host-proof.sh` installs the kit into a home that exists for the run and asks each
+  installed host what it loaded, with no model call. `nika init` also writes `GEMINI.md`, which
+  imports `AGENTS.md`: Gemini CLI does not read `AGENTS.md` by default.

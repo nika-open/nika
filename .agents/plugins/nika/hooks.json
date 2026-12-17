@@ -1,0 +1,42 @@
+{
+  "nika": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "/bin/bash -p ./scripts/python-hook.sh host-hook.py antigravity start",
+        "timeout": 30
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^run_command$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/bash -p ./scripts/python-hook.sh host-hook.py antigravity pre-tool",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^(write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|sed_file)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/bash -p ./scripts/python-hook.sh host-hook.py antigravity post-tool",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "/bin/bash -p ./scripts/python-hook.sh host-hook.py antigravity stop",
+        "timeout": 30
+      }
+    ]
+  }
+}

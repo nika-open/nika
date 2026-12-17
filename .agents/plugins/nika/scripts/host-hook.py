@@ -22,7 +22,11 @@ in the host's shape:
                          session-status.sh; their context comes back as a
                          system message (injectSteps).
   antigravity pre-tool   PreToolUse on run_command: guard-run.sh judges the
-                         command line. Its refusal comes back as
+                         command line in the folder it runs in (its Cwd
+                         argument, read against the agent's working folder
+                         when relative, else that folder), passed as the
+                         payload's cwd, the script's working folder and
+                         CLAUDE_PROJECT_DIR. Its refusal comes back as
                          {"decision": "deny"} with the reason; anything else
                          as {}, which leaves Antigravity's own permission
                          checks in place. It never answers allow.
@@ -35,9 +39,11 @@ in the host's shape:
                          "continue"} with the reason).
 
 A payload it cannot read, or a script that cannot run, gives no opinion:
-{} on stdout, exit 0, and one line on stderr. The one exception is a shell
-command that names nika while the guard could not be asked: that answer is
-"ask", so the person sees the command before it runs.
+{} on stdout, exit 0, and one line on stderr. A script runs only in the
+folder the host names, never in the one the adapter was started from. Two
+exceptions hold a shell command that names nika: one whose working folder
+cannot be resolved is denied (the guard would judge another tree), and one
+the guard could not be asked about gets "ask", so the person sees it first.
 """
 
 # >>> nika-isolated: every kit Python script starts with this same block,
@@ -125,10 +131,14 @@ def run_script(script, payload, cwd, timeout):
     env["CLAUDE_PLUGIN_ROOT"] = KIT
     if env.get("PLUGIN_DATA") and not env.get("CLAUDE_PLUGIN_DATA"):
         env["CLAUDE_PLUGIN_DATA"] = env["PLUGIN_DATA"]
-    if cwd and os.path.isdir(cwd):
-        env["CLAUDE_PROJECT_DIR"] = cwd
-    else:
-        cwd = None
+    # A script runs in the folder the host names, and nowhere else: never
+    # in the folder the host started this adapter from (Antigravity starts
+    # hooks in the plugin's own folder), which would judge the wrong tree.
+    if not cwd or not os.path.isdir(cwd):
+        return None, "", f"{script} was not run: no working folder it can run in ({cwd or 'none given'})"
+    cwd = os.path.realpath(cwd)
+    env["CLAUDE_PROJECT_DIR"] = cwd
+    payload = dict(payload, cwd=cwd)
     path = os.path.join(HERE, script)
     if not os.path.isfile(path):
         return None, "", f"{script} is not in the kit"
@@ -179,6 +189,8 @@ def codex_edit(payload):
     if tool != "apply_patch":
         # Edit and Write in Claude Code's shape: the script reads them as is.
         rc, out, err = run_script("check-on-edit.sh", payload, cwd, 60)
+        if rc is None:
+            say(err)
         sys.stdout.write(out or "{}\n")
         sys.stderr.write(err)
         return 2 if rc == 2 else 0
@@ -272,13 +284,37 @@ def agy_tool(payload):
     return str(call.get("name") or ""), args
 
 
+def command_folder(payload, args):
+    """The folder run_command runs in: its own Cwd argument, read against the
+    agent's working folder when relative, else that folder. (folder, why) with
+    folder "" when it cannot be resolved; never the workspace root as a guess."""
+    base = payload.get("cwd") if isinstance(payload.get("cwd"), str) else ""
+    asked = args.get("Cwd")
+    if asked is not None and not isinstance(asked, str):
+        return "", "its Cwd argument is not a path"
+    if asked:
+        folder = asked if os.path.isabs(asked) else (os.path.join(base, asked) if base else "")
+        if not folder or not os.path.isdir(folder):
+            return "", f"its working folder {asked!r} cannot be resolved"
+        return os.path.realpath(folder), ""
+    if base and os.path.isdir(base):
+        return os.path.realpath(base), ""
+    return "", "Antigravity named no working folder for it"
+
+
 def agy_pre_tool(payload):
     name, args = agy_tool(payload)
     command = args.get("CommandLine") or args.get("command") or ""
     if name != "run_command" or not isinstance(command, str) or not command.strip():
         return quiet()
-    claude = dict(agy_common(payload, "PreToolUse"), tool_name="Bash", tool_input={"command": command})
-    rc, out, err = run_script("guard-run.sh", claude, claude["cwd"], 30)
+    folder, why = command_folder(payload, args)
+    if not folder:
+        if "nika" in command:
+            print(json.dumps({"decision": "deny", "reason": f"The Nika guard cannot judge this command: {why}. Run it from a folder that exists, named in full."}))
+            return 0
+        return quiet()
+    claude = dict(agy_common(payload, "PreToolUse"), cwd=folder, tool_name="Bash", tool_input={"command": command})
+    rc, out, err = run_script("guard-run.sh", claude, folder, 30)
     if rc is None:
         say(err)
         if "nika" in command:

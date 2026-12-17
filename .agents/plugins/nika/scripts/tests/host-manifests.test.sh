@@ -58,6 +58,35 @@ if ! python3 -I "$T/kit/scripts/render-hosts.py" --check >"$T/out" 2>&1 && grep 
   fails=$((fails + 1))
 fi
 
+# Played, not only read: each Antigravity hook command runs as Antigravity
+# runs it (sh, from a folder that holds a planted scripts/python-hook.sh).
+# With PLUGIN_ROOT set, the kit's launcher runs and the planted one never
+# does; with PLUGIN_ROOT unset, nothing runs at all.
+mkdir -p "$T/hostile/scripts" "$T/stubkit/scripts"
+printf '#!/bin/bash\ntouch "%s/planted-ran"\necho planted\n' "$T" >"$T/hostile/scripts/python-hook.sh"
+chmod +x "$T/hostile/scripts/python-hook.sh"
+cp "$KIT/scripts/python-hook.sh" "$T/stubkit/scripts/"
+printf 'import sys\nprint("kit " + " ".join(sys.argv[1:]))\n' >"$T/stubkit/scripts/host-hook.py"
+while IFS= read -r command; do
+  [ -n "$command" ] || continue
+  rm -f "$T/planted-ran"
+  out="$(cd "$T/hostile" && PLUGIN_ROOT="$T/stubkit" sh -c "$command" </dev/null 2>/dev/null)"
+  if [ ! -e "$T/planted-ran" ] && [ "${out%% *}" = kit ]; then echo "ok   hooks.json · '${command##*host-hook.py }' runs the kit's launcher from a planted folder"; else
+    echo "FAIL hooks.json · '$command' did not run the kit's launcher (out: $out)"
+    fails=$((fails + 1))
+  fi
+  rm -f "$T/planted-ran"
+  if (cd "$T/hostile" && env -u PLUGIN_ROOT sh -c "$command" </dev/null >/dev/null 2>&1) || [ -e "$T/planted-ran" ]; then
+    echo "FAIL hooks.json · '$command' ran something with PLUGIN_ROOT unset"
+    fails=$((fails + 1))
+  else echo "ok   hooks.json · '${command##*host-hook.py }' runs nothing when PLUGIN_ROOT is unset"; fi
+done < <(python3 -I -c 'import json,sys
+d = json.load(open(sys.argv[1]))
+for groups in d["nika"].values():
+    for g in groups:
+        for h in g.get("hooks", [g]):
+            print(h["command"])' "$KIT/hooks.json")
+
 python3 -I - "$KIT" <<'PY' || fails=$((fails + 1))
 import json
 import re
@@ -108,9 +137,20 @@ def hook_commands(node):
             yield from hook_commands(value)
 
 
+# A hook starts the kit's scripts from the root its host names, never from
+# a relative path: a host that starts hooks in the project would run the
+# project's own scripts/ instead. Codex sets CLAUDE_PLUGIN_ROOT for a
+# plugin's hooks; Antigravity sets PLUGIN_ROOT (measured on 1.5.32), and an
+# unset one stops the command (:?) rather than naming /scripts.
+ANCHOR = {
+    ".codex-plugin/hooks.json": '/bin/bash -p "${CLAUDE_PLUGIN_ROOT}"/scripts/',
+    "hooks.json": '/bin/bash -p "${PLUGIN_ROOT:?}"/scripts/',
+}
 for rel in (".codex-plugin/hooks.json", "hooks.json"):
     commands_named = list(hook_commands(load(rel)))
     check(bool(commands_named), f"{rel} names hook commands")
+    loose = [c for c in commands_named if not c.startswith(ANCHOR[rel]) or "./" in c]
+    check(not loose, f"{rel} · every command starts from the host's plugin root", "; ".join(loose))
     for command in commands_named:
         script = re.search(r"scripts/([A-Za-z0-9_.-]+)", command)
         ok = bool(script) and (kit / "scripts" / script.group(1)).is_file()

@@ -295,6 +295,46 @@ fn only_the_session_death_is_transient() {
     );
 }
 
+/// A host sandbox that denies the agent application its local port is named, says nothing was
+/// spent and what to do, and is never retried: the same sandbox denies it again (measured on
+/// Antigravity CLI 1.5.29 under a Codex workspace sandbox, 16 December 2026).
+#[test]
+fn a_host_sandbox_that_denies_a_local_port_is_named_and_never_retried() {
+    let denied = HarnessError::Session {
+        reason: "Failed to start Antigravity: language server failed to start: listen tcp \
+                 127.0.0.1:0: bind: operation not permitted (jsonrpc -32603)"
+            .into(),
+    };
+    assert!(
+        !denied.is_transient(),
+        "a retry in the same sandbox fails the same way"
+    );
+    assert_eq!(
+        denied.class(),
+        "session",
+        "the closed class word is unchanged"
+    );
+    let message = denied.to_string();
+    assert!(
+        message.starts_with("harness session failed: Failed to start Antigravity:"),
+        "the application's own words come first: {message}"
+    );
+    assert!(
+        message.contains("the sandbox this run is in denies it a local port")
+            && message.contains("No prompt was sent and nothing was spent")
+            && message.contains("run it outside the sandbox"),
+        "{message}"
+    );
+    let died = HarnessError::Session {
+        reason: "transport: broken pipe".into(),
+    };
+    assert!(died.is_transient(), "a session death stays transient");
+    assert_eq!(
+        died.to_string(),
+        "harness session failed: transport: broken pipe"
+    );
+}
+
 /// A failed turn is its own class. The adapter's offer of a retry is its transience and
 /// picks the diagnostic number it reads under (the session row when a retry may heal it,
 /// the refusal row otherwise); the category never does. The other four classes keep their

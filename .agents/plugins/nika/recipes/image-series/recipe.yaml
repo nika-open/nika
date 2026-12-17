@@ -15,5 +15,5 @@ pack_examples: [og-images, image-compose-sheet, comfyui-image-chain]
 template: media-asset-pack
 checked: nika 0.128.0, nika check --json --native-strict, clean
 rehearsal: none: a seat draws nothing under the mock; `nika run workflow.nika --dry-run` shows the plan
-measured: no live run of this version. Its children come from a workflow measured on 2026-12-16 on nika 0.128.0: through the Codex fallback two images took 63.1 s and four took 58.9 s; three runs with both seats failing delivered none
+measured: live on nika 0.128.0, 2026-12-17, this recipe with fallback codex: four prompts in one wave, 51.3 s, four images delivered and 7 unpriced calls. Antigravity drew one (JPEG 1024x1024), then its image quota ran out (HTTP 429) and Codex drew the other three, as PNG 1536x1024 although the request asked for 1:1. The children came from a workflow measured on 2026-12-16: through the Codex fallback two images took 63.1 s and four took 58.9 s
 provenance: written for the plugin on 2026-12-16, ported from a measured private project

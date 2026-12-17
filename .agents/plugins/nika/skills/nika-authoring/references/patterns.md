@@ -161,11 +161,9 @@ then wants a gate at every run (`NIKA-SEC-009`). Pack: `release-radar`, `price-w
 **9 · A series of images on agent seats** · `recipes/image-series` · 3 tasks, 3 waves, 1 slow
 `draw ×N (child per image: seat A, else seat B when allowed) → images → some_delivered`.
 One finished prompt per image, written with the workflow and drawn word for word; no rewrite,
-judge or gallery unless asked. Wins on: one wave for every image, no metered API. *Measured* on
-the workflow it was ported from: through the Codex fallback, two images in 63 s and four in
-59 s; one on Antigravity in 15 s, and one delivered of two asked in 19 s. It depends on the
-seats' quota: with both seats failing, three runs delivered none, and said why.
-An image from an API instead: `nika:image_generate` (pack `og-images`).
+judge or gallery unless asked. Wins on: one wave for every image, no metered API. *Measured*
+live: four images in one 51 s wave; Antigravity drew one before its image quota ran out
+(HTTP 429) and Codex drew three, landscape although 1:1 was asked. An image from an API instead: `nika:image_generate` (pack `og-images`).
 
 ## Time, services, programs
 

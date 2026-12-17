@@ -37,7 +37,7 @@ nika-pack   = { path = "../nika-pack", version = "0.128.0" }   # the embedded la
 clap        = { workspace = true }                             # verb tree (completions + man derive later)
 clap_complete = { workspace = true }                           # `nika completions <shell>` (spec §9)
 serde_json  = { workspace = true }                             # trace NDJSON parse · --json surfaces
-nix         = { workspace = true, features = ["fs", "signal"] }  # kernel advisory leases + stdout→stderr fold + the renderer's run child ended on leave
+nix         = { workspace = true, features = ["fs", "signal", "user"] }  # kernel advisory leases + stdout→stderr fold + the renderer's run child ended on leave
 cap         = { workspace = true }  # the isolated jq helper: a heap-allocation cap, unlimited outside helper mode
 nika-exec-runner = { path = "../nika-exec-runner", version = "0.128.0" }  # the isolated jq helper's process side: its CPU limit and stdio
 # The `nika run` composer (verbs/run/compose.rs · the verb/agent/effect

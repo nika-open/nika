@@ -293,7 +293,7 @@ struct RunSettledFrame<'a, T> {
 #[derive(Serialize)]
 struct TraceGcFact<'a> {
     ran: bool,
-    dir: &'a str,
+    dir: std::borrow::Cow<'a, str>,
     removed: &'a [String],
 }
 
@@ -374,7 +374,8 @@ pub fn write_local_run_settlement<T: Serialize, W: Write>(
         resumed_from,
         trace_gc: Some(TraceGcFact {
             ran: gc.ran,
-            dir: nika_dap::store::TRACE_DIR,
+            dir: (gc.dir.as_deref())
+                .map_or(nika_dap::store::TRACE_DIR.into(), Path::to_string_lossy),
             removed: gc.removed(),
         }),
     })
@@ -501,6 +502,7 @@ mod tests {
                 crate::retention::GcReport::new(2, 0, 0, 1, 10)
                     .with_removed(vec!["a.ndjson".to_owned(), "b.ndjson".to_owned()]),
             ),
+            dir: None,
         };
         assert_eq!(
             settle(&removed),
@@ -509,6 +511,7 @@ mod tests {
         let quiet = crate::retention::RunStartGc {
             ran: true,
             report: None,
+            dir: None,
         };
         assert_eq!(
             settle(&quiet),

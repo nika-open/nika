@@ -51,11 +51,19 @@ pub fn settle_crashed(root: &Path) -> Vec<serde_json::Value> {
 }
 
 /// The journal of the run whose staging directory is `name` (its execution
-/// id), when the store holds one.
+/// id), when the store holds one: the project's own store, else the trace
+/// folder the run's records name, when it kept its trace in another project
+/// (#2383).
 fn journal_of(root: &Path, name: &str) -> Option<PathBuf> {
     let nika = nika_fs::OwnedDir::open(&root.join(".nika")).ok()?;
-    let file = crate::cost_journal::trace_of(&nika, name)?;
-    Some(root.join(crate::store::TRACE_DIR).join(file))
+    if let Some(file) = crate::cost_journal::trace_of(&nika, name) {
+        return Some(root.join(crate::store::TRACE_DIR).join(file));
+    }
+    let staging = root.join(crate::store::ORIGINALS_DIR).join(name);
+    let traces = (read_records(&staging).iter())
+        .find_map(|record| record["traces"].as_str().map(PathBuf::from))?;
+    let held = nika_fs::OwnedDir::open(&traces).ok()?;
+    Some(traces.join(crate::cost_journal::trace_in(&held, name)?))
 }
 
 /// Settle one staging directory when its run is provably dead.

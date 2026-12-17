@@ -308,6 +308,46 @@ async fn fetch_metadata_merges_link_header_alternates() {
     assert_eq!(out["title"], "T", "the HTML head still mined");
 }
 
+/// #2389 · `mode: metadata` and `response.headers: true` read one `Link` header alike: a comma in
+/// a quoted title ends nothing, a relative target resolves against the answer.
+#[tokio::test]
+async fn fetch_metadata_and_links_agree_on_a_quoted_comma() {
+    use nika_kernel::io::http::{HttpResponse, RedirectHop};
+    let link = r#"<https://a.example/fr>; rel="alternate"; title="Prix, tarifs"; hreflang="fr", </de>; rel=alternate; hreflang=de"#;
+    let response = HttpResponse::new(
+        200,
+        std::collections::BTreeMap::from([("link".to_owned(), link.to_owned())]),
+        bytes::Bytes::from_static(b"<html><head><title>T</title></head></html>"),
+        "https://x.test/01/a?key=k-1",
+    )
+    .with_hops(vec![
+        RedirectHop::new("https://x.test/01/a?key=k-1", 200)
+            .with_headers([("link".to_owned(), link.to_owned())]),
+    ]);
+    let out = fetch(
+        &MockHttp::new().enqueue_response(response),
+        &args(serde_json::json!({
+            "url": "https://x.test/01/a?key=k-1", "mode": "metadata",
+            "response": {"accept": [200], "headers": true}
+        })),
+    )
+    .await
+    .expect("ok");
+    assert_eq!(
+        out["body"]["alternates"],
+        serde_json::json!([
+            {"lang": "fr", "href": "https://a.example/fr"},
+            {"lang": "de", "href": "https://x.test/de"},
+        ])
+    );
+    let links = |key: &str| -> Vec<&serde_json::Value> {
+        let links = out["links"].as_array().expect("a list");
+        links.iter().map(|link| &link[key]).collect()
+    };
+    assert_eq!(links("hreflang"), ["fr", "de"]);
+    assert_eq!(links("href"), ["https://a.example/fr", "https://x.test/de"]);
+}
+
 #[tokio::test]
 async fn fetch_decodes_declared_charset_for_extraction() {
     // "Café" in ISO-8859-1: 'é' = 0xE9. UTF-8-lossy would corrupt it;

@@ -80,6 +80,34 @@ pub struct HttpRequest {
     /// itself, per hop, to a request on its origin only, and which refuses a hop to any other
     /// origin. It never sits in [`Self::headers`]. `None` for every other request.
     pub credential: Option<RequestCredential>,
+    /// The final statuses this request accepts ([`AcceptedStatuses`]). When given, the transport
+    /// judges the status as soon as the answer's head arrives: an answer outside the set comes
+    /// back with an empty body, its body neither read nor held to the size cap, so a cut, slow or
+    /// oversized error page never hides the status (#2388). `None` reads every body, for a caller
+    /// that reads the text of a refusal.
+    pub accepted: Option<AcceptedStatuses>,
+}
+
+/// The final HTTP statuses a request accepts: the one judgment the transport makes at an answer's
+/// head and its caller makes on the answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AcceptedStatuses {
+    /// Any 2xx.
+    Success,
+    /// Exactly these, a 2xx only when it is listed.
+    Listed(Vec<u16>),
+}
+
+impl AcceptedStatuses {
+    /// Whether `status` is one of them.
+    #[must_use]
+    pub fn admits(&self, status: u16) -> bool {
+        match self {
+            Self::Success => (200..300).contains(&status),
+            Self::Listed(statuses) => statuses.contains(&status),
+        }
+    }
 }
 
 /// The run's resolved secrets, in the forms a value takes once rendered into a tool call (the
@@ -370,6 +398,7 @@ impl HttpRequest {
             max_redirects: None,
             secrets: RequestSecrets::default(),
             credential: None,
+            accepted: None,
         }
     }
 
@@ -386,6 +415,7 @@ impl HttpRequest {
             max_redirects: None,
             secrets: RequestSecrets::default(),
             credential: None,
+            accepted: None,
         }
     }
 }
@@ -405,7 +435,8 @@ pub struct HttpResponse {
     /// (`set-cookie` excepted: comma-unsafe, last wins). Consumers may
     /// exact-match lowercase keys (`headers.get("content-type")`).
     pub headers: BTreeMap<String, String>,
-    /// Response body.
+    /// Response body: empty when the request named the statuses it accepts
+    /// ([`HttpRequest::accepted`]) and this one is not among them.
     pub body: Bytes,
     /// Final URL after redirects.
     pub final_url: String,
@@ -774,6 +805,7 @@ impl std::fmt::Debug for HttpRequest {
             .field("max_redirects", &self.max_redirects)
             .field("secrets", &self.secrets)
             .field("credential", &self.credential)
+            .field("accepted", &self.accepted)
             .finish()
     }
 }

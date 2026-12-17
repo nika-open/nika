@@ -434,17 +434,18 @@ async fn fetch_value<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn, K: C
     // CPU-heavy parse runs on the blocking pool — a 64 MiB HTML parse or
     // a heavy jq must not starve the async executor (the data::jq /
     // nika-ocr precedent). `Bytes` is Arc-backed: the clone is cheap.
+    let landed = match response.final_url.as_str() {
+        "" => url,
+        landed => landed,
+    };
     let plan = ExtractPlan {
         mode,
         body: response.body.clone(),
         content_type: response.headers.get("content-type").cloned(),
         link_header: response.headers.get("link").cloned(),
+        link_base: response::observation_url(landed).unwrap_or_default(),
         // Transport credentials authenticate the fetch, never its derived links.
-        base_url: crate::wire::redact_url(if response.final_url.is_empty() {
-            url
-        } else {
-            &response.final_url
-        }),
+        base_url: crate::wire::redact_url(landed),
         selector,
         jq: if mode == ExtractMode::Jq {
             Some(req_str(args, "jq", C)?.to_owned())
@@ -484,7 +485,8 @@ async fn extracted(plan: ExtractPlan, code: &'static str) -> BuiltinOutcome {
         })
 }
 
-/// The refusal (`code`) of a status the response policy does not admit. `details.status_code`
+/// The refusal (`code`) of a status the response policy does not admit, judged at the answer's
+/// head: its body was not read (#2388). `details.status_code`
 /// carries the status (stdlib §fetch · normative): branching on 403 vs 429 must never mean parsing
 /// the human message.
 fn status_refusal(
@@ -561,6 +563,9 @@ struct ExtractPlan {
     /// The response `Link:` header (RFC 8288) — `mode: metadata` mines
     /// it for hreflang alternates.
     link_header: Option<String>,
+    /// What a relative target of that header resolves against: the answer's route, without its
+    /// userinfo, query or fragment, as the `links` of `response.headers: true` do.
+    link_base: String,
     base_url: String,
     selector: Option<String>,
     jq: Option<String>,
@@ -631,8 +636,7 @@ impl ExtractPlan {
                     && let Some(header) = self.link_header.as_deref()
                     && let Some(object) = value.as_object_mut()
                 {
-                    let entries = nika_extract::link_header::parse_link_header(header);
-                    let alternates = nika_extract::link_header::alternates(&entries);
+                    let alternates = web_link::alternates(header, &self.link_base);
                     if !alternates.is_empty() {
                         object.insert(
                             "alternates".to_owned(),

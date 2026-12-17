@@ -7,14 +7,14 @@
 //! the response headers of the final answer and of each hop (#2331).
 
 use nika_cap::FetchRedirects;
-use nika_kernel::io::http::{HttpError, HttpRequest, HttpResponse, RedirectHop};
+use nika_kernel::io::http::{AcceptedStatuses, HttpError, HttpRequest, HttpResponse, RedirectHop};
 use nika_kernel::runtime::tool_executor::StoppedRedirect;
 use serde_json::Value;
 
 use crate::{Args, BuiltinFailure};
 
 pub(super) struct Policy {
-    accepted: Option<Vec<u16>>,
+    accepted: AcceptedStatuses,
     redirects: Option<FetchRedirects>,
     headers: bool,
 }
@@ -25,7 +25,8 @@ impl Policy {
             .get("response")
             .map(nika_cap::fetch_response_statuses)
             .transpose()
-            .map_err(|finding| BuiltinFailure::new(code, finding))?;
+            .map_err(|finding| BuiltinFailure::new(code, finding))?
+            .map_or(AcceptedStatuses::Success, AcceptedStatuses::Listed);
         let redirects = args
             .get("redirects")
             .map(nika_cap::fetch_redirects)
@@ -65,8 +66,11 @@ impl Policy {
         crate::net_echo::Echo::mask_maybe(echo, response)
     }
 
-    /// The request follows the call's `redirects:` (whether, and how many), when it names one.
+    /// The request accepts the statuses this policy does, so the transport judges the status at
+    /// the answer's head (#2388), and follows the call's `redirects:` (whether, and how many), when
+    /// it names one.
     pub(super) fn steer(&self, request: &mut HttpRequest) {
+        request.accepted = Some(self.accepted.clone());
         if let Some(redirects) = self.redirects {
             request.follow_redirects = redirects.follow;
             request.max_redirects = redirects.max;
@@ -112,13 +116,11 @@ impl Policy {
     }
 
     pub(super) fn admits(&self, status: u16) -> bool {
-        self.accepted
-            .as_ref()
-            .map_or_else(|| (200..300).contains(&status), |set| set.contains(&status))
+        self.accepted.admits(status)
     }
 
     pub(super) fn finish(self, response: &HttpResponse, requested: &str, body: Value) -> Value {
-        if self.accepted.is_none() && self.redirects.is_none() {
+        if self.accepted == AcceptedStatuses::Success && self.redirects.is_none() {
             return body;
         }
         let mut observed = serde_json::json!({
@@ -158,7 +160,7 @@ impl Policy {
     /// Preserve existing diagnostics while retaining the known status
     /// when extraction fails. The default fetch failure stays byte-identical.
     pub(super) fn annotate(&self, mut failure: BuiltinFailure, status: u16) -> BuiltinFailure {
-        let Some(accepted) = &self.accepted else {
+        let AcceptedStatuses::Listed(accepted) = &self.accepted else {
             return failure;
         };
         let mut details = match failure.details.take() {
@@ -214,7 +216,7 @@ fn hops(response: &HttpResponse, requested: &str) -> Vec<RedirectHop> {
 
 /// A final route identity, never a credential-bearing URL. No fallback
 /// to the authored URL: an unreported redirect destination is unknown.
-fn observation_url(raw: &str) -> Option<String> {
+pub(super) fn observation_url(raw: &str) -> Option<String> {
     let mut url = url::Url::parse(raw).ok()?;
     if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
         return None;

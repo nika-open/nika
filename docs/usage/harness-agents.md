@@ -710,6 +710,14 @@ task that named no model is never refused for a model that moved during the
 turn. The counts are the application's word: Nika does not verify them, and
 a subscription seat stays unpriced.
 
+An `infer:` task on a seat over ACP records the counts its answers to the
+prompt reported the same way: `tokens`, `tokens_in`, `tokens_out`,
+`tokens_cache_read` and `tokens_reasoning` when reported, summed over a
+schema repair's turns, with `usage_source: adapter_prompt_result`, and the
+run's end card counts them. A seat that reported none records
+`usage_source: unreported` and no `tokens`. Both measured Codex releases
+(codex-acp 1.13.1 and 2.16.1) report them.
+
 A task that fails after its prompt went out asked the seat on your
 subscription, and its cost is unknown: the application may have failed
 before its model answered. The run counts the call unpriced

@@ -297,8 +297,49 @@ fn seated_infer_records_quota_without_any_numeric_meter_or_responder_claim() {
     let Ok(ok) = reported.result else {
         panic!("the synthetic seated inference must succeed");
     };
-    assert!(ok.usage.is_none(), "no model_served frame field");
+    // No count reported: the frame says so (`usage_source: unreported`), and serves no model.
+    let split = ok.usage.expect("the seat's facts ride");
+    assert_eq!(split.model_served, None, "no model_served frame field");
+    assert_eq!(split.seat.as_ref().and_then(|seat| seat.usage_source), None);
+    assert_eq!((split.input, split.output), (0, 0));
+    assert_eq!(ok.tokens, None, "unknown, never a counted zero");
     assert_eq!((ok.cost_usd, ok.cost_source), (None, None));
+    assert_eq!(
+        ok.cost_unpriced,
+        Some(nika_types::cost::UnpricedReason::SubscriptionQuota)
+    );
+}
+
+/// #2474 · a seat `infer:` records the counts its adapter reported in the prompt result (the
+/// task's turns summed), with where they came from; still no price, the subscription absorbs it.
+#[cfg(feature = "access-harness")]
+#[test]
+fn seated_infer_records_the_counts_its_adapter_reported() {
+    let mut usage = nika_kernel::provider::TokenUsage::new(27_405, 6);
+    usage.cache_read_tokens = Some(11_392);
+    usage.reasoning_tokens = Some(0);
+    usage.total_tokens = Some(27_411);
+    let dispatched = super::verb_outcome::harness_infer_success(
+        "codex",
+        nika_verb_infer::HarnessInferOutput::new(
+            serde_json::Value::String("PONG".to_owned()),
+            "openai/gpt-6.3-astra",
+        )
+        .with_usage(Some(usage)),
+        None,
+    );
+    let Ok(ok) = dispatched.result else {
+        panic!("the synthetic seated inference must succeed");
+    };
+    assert_eq!(ok.tokens, Some(27_411));
+    let split = ok.usage.expect("the counts ride");
+    assert_eq!((split.input, split.output), (27_405, 6));
+    assert_eq!(split.cache_read, Some(11_392));
+    assert_eq!(
+        split.seat.as_ref().and_then(|seat| seat.usage_source),
+        Some("adapter_prompt_result")
+    );
+    assert_eq!(ok.cost_usd, None, "the subscription absorbs the spend");
     assert_eq!(
         ok.cost_unpriced,
         Some(nika_types::cost::UnpricedReason::SubscriptionQuota)

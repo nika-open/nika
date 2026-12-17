@@ -705,6 +705,11 @@ where
         outcome.selection.configured_model_source = self.observed_source;
         if self.completion.is_none() {
             self.close_agent_turn(&mut outcome, usage);
+        } else if let Some(usage) = usage {
+            // A one-shot's own counts, as its prompt result reported them (#2474): the turn
+            // spent them whatever its answer becomes. Absent, they stay unknown, never zero.
+            outcome.usage = Some(usage);
+            outcome.usage_source = Some(nika_kernel::ai::harness::AdapterReport::PromptResult);
         }
         outcome
     }

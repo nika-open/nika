@@ -561,6 +561,12 @@ async fn codex_turn_end(w: &mut Writer, turn: Turn, typed_failures: bool) -> Val
             "params":{"sessionId":"s-codex","update":chunk}}),
     )
     .await;
+    if matches!(turn, Turn::Answers) {
+        // The counts a live codex-acp 2.16.1 answer reported (2026-12-17).
+        return json!({"stopReason":"end_turn","usage":{"totalTokens":27411,
+            "inputTokens":16013,"cachedReadTokens":11392,"cachedWriteTokens":0,
+            "outputTokens":6,"thoughtTokens":0}});
+    }
     json!({"stopReason":"end_turn"})
 }
 
@@ -684,6 +690,17 @@ async fn the_codex_profile_selects_model_effort_and_read_only_before_one_prompt(
     assert_eq!(selection.transmitted_model.as_deref(), Some("gpt-6-luna"));
     assert_eq!(selection.configured_effort.as_deref(), Some("max"));
     assert_eq!(selection.effort_option.as_deref(), Some("reasoning_effort"));
+    // #2474 · the one-shot keeps the counts its prompt result reported, the input with its
+    // cache subset, and says where they came from.
+    let usage = outcome.usage.as_ref().expect("the reported counts");
+    assert_eq!((usage.input_tokens, usage.output_tokens), (27_405, 6));
+    assert_eq!(usage.cache_read_tokens, Some(11_392));
+    assert_eq!(usage.reasoning_tokens, Some(0));
+    assert_eq!(usage.total_tokens, Some(27_411));
+    assert_eq!(
+        outcome.usage_source,
+        Some(nika_kernel::ai::harness::AdapterReport::PromptResult)
+    );
 }
 
 /// A declared service tier rides the same one-shot: sent through the adapter's `fast-mode`

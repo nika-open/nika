@@ -138,6 +138,8 @@ impl<H> InferVerb<H> {
             }
         };
         let mut outcome = turn(asked.clone()).await?;
+        // Every turn's counts, a repair's included: what the seat spent on the task.
+        let mut usage = outcome.usage.clone();
         let value = match (input.schema.as_ref(), validator.as_ref()) {
             (Some(schema), Some(validator)) => {
                 let mut attempts: u32 = 1;
@@ -160,6 +162,7 @@ impl<H> InferVerb<H> {
                     }
                     attempts += 1;
                     outcome = turn(repair_prompt(&asked, &outcome, &errors, schema)).await?;
+                    usage = summed(usage, outcome.usage.as_ref());
                 }
             }
             _ => serde_json::Value::String(outcome.output.clone()),
@@ -171,7 +174,23 @@ impl<H> InferVerb<H> {
             .map(|info| AdapterIdentity::received(info.name.as_deref(), info.version.as_deref()));
         Ok(HarnessInferOutput::new(value, requested_model)
             .with_selection(evidence)
-            .with_adapter(adapter))
+            .with_adapter(adapter)
+            .with_usage(usage))
+    }
+}
+
+/// The counts of the task's turns so far and of one more: summed when both were reported, the
+/// reported side otherwise, unknown when neither was.
+fn summed(
+    sum: Option<nika_kernel::provider::TokenUsage>,
+    more: Option<&nika_kernel::provider::TokenUsage>,
+) -> Option<nika_kernel::provider::TokenUsage> {
+    match (sum, more) {
+        (Some(mut sum), Some(more)) => {
+            sum.absorb(more);
+            Some(sum)
+        }
+        (sum, more) => sum.or_else(|| more.cloned()),
     }
 }
 

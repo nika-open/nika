@@ -203,9 +203,9 @@ pub struct InferOutput {
     pub classified: Option<Classified>,
 }
 
-/// A subscription-seat result. It deliberately has no usage, price, or
-/// responding-model field: the terminal receipt records only the seat and
-/// the model the workflow requested.
+/// A subscription-seat result. It has no price: the subscription absorbs the spend. Its
+/// counts are the ones the seat reported for its turns, when it reported them (#2474), and its
+/// responder is the one the seat named, an observation, never the request.
 #[cfg(feature = "access-harness")]
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -224,6 +224,9 @@ pub struct HarnessInferOutput {
     pub adapter: Option<nika_types::access::AdapterIdentity>,
     /// The validated classification of a `classify:` task (spec 17 §Classification records).
     pub classified: Option<Classified>,
+    /// The token counts the seat reported for the task's turns, summed over a schema repair's
+    /// turns too; `None` when it reported none for any of them (unknown, never zero).
+    pub usage: Option<nika_kernel::provider::TokenUsage>,
 }
 
 #[cfg(feature = "access-harness")]
@@ -238,7 +241,15 @@ impl HarnessInferOutput {
             selection: None,
             adapter: None,
             classified: None,
+            usage: None,
         }
+    }
+
+    /// Attach the counts the seat reported.
+    #[must_use]
+    pub fn with_usage(mut self, usage: Option<nika_kernel::provider::TokenUsage>) -> Self {
+        self.usage = usage;
+        self
     }
 
     /// Attach the adapter the seat's session ran on.

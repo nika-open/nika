@@ -35,6 +35,7 @@ use tokio::io::AsyncWriteExt;
 
 mod catalog;
 mod route;
+mod strict_schema;
 pub(crate) mod tool_free;
 
 pub use route::{codex_native_refusal, codex_preflight_sync};
@@ -473,7 +474,10 @@ impl CodexExec {
         attested.admit_model(model)?;
         let scratch = crate::scratch::private("nika-infer-", None)
             .map_err(|e| execution(format!("scratch dir: {e}")))?;
-        let schema_path = write_schema(scratch.path(), request.schema.as_ref())?;
+        // The seat takes a strict response format only: every property required, every listed
+        // object closed (#2451). Its answer comes back judged against the authored schema.
+        let sent = request.schema.as_ref().map(strict_schema::for_codex);
+        let schema_path = write_schema(scratch.path(), sent.as_ref())?;
         self.admit(&self.command.display().to_string())?;
         let mut command = tokio::process::Command::new(&self.command);
         command
@@ -531,8 +535,12 @@ impl CodexExec {
         }
         let observed = parse_events(&output.stdout, attested.profile)?;
         let transmitted_effort = effort.map(str::to_owned);
+        let answer = match request.schema.as_ref() {
+            Some(schema) => strict_schema::restored(&observed.final_text, schema),
+            None => observed.final_text,
+        };
         Ok(HarnessInferOutcome {
-            output: observed.final_text,
+            output: answer,
             requested_model: request.requested_model,
             usage_observed: true,
             attested_version: attested.version,

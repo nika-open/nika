@@ -1022,6 +1022,58 @@ pub fn nika_check_analyzer::static_args::resolve_const_argv<'a>(command: &'a nik
 pub fn nika_check_analyzer::static_args::static_program(command: &nika_schema::raw::action::RawCommand) -> core::option::Option<&str>
 pub fn nika_check_analyzer::static_args::templated_url_host(raw: &str) -> core::option::Option<alloc::string::String>
 pub fn nika_check_analyzer::static_args::url_host(raw: &str) -> core::option::Option<alloc::string::String>
+pub mod nika_check_analyzer::status_gate
+#[non_exhaustive] pub struct nika_check_analyzer::status_gate::GateVerdict
+pub nika_check_analyzer::status_gate::GateVerdict::falsifiable: bool
+pub nika_check_analyzer::status_gate::GateVerdict::satisfiable: bool
+impl core::clone::Clone for nika_check_analyzer::status_gate::GateVerdict
+pub fn nika_check_analyzer::status_gate::GateVerdict::clone(&self) -> nika_check_analyzer::status_gate::GateVerdict
+impl core::cmp::Eq for nika_check_analyzer::status_gate::GateVerdict
+impl core::cmp::PartialEq for nika_check_analyzer::status_gate::GateVerdict
+pub fn nika_check_analyzer::status_gate::GateVerdict::eq(&self, other: &nika_check_analyzer::status_gate::GateVerdict) -> bool
+impl core::fmt::Debug for nika_check_analyzer::status_gate::GateVerdict
+pub fn nika_check_analyzer::status_gate::GateVerdict::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_check_analyzer::status_gate::GateVerdict
+impl core::marker::StructuralPartialEq for nika_check_analyzer::status_gate::GateVerdict
+impl<D> owo_colors::OwoColorize for nika_check_analyzer::status_gate::GateVerdict
+impl<Q, K> equivalent::Equivalent<K> for nika_check_analyzer::status_gate::GateVerdict where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check_analyzer::status_gate::GateVerdict::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_check_analyzer::status_gate::GateVerdict where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check_analyzer::status_gate::GateVerdict::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_check_analyzer::status_gate::GateVerdict where U: core::convert::From<T>
+pub fn nika_check_analyzer::status_gate::GateVerdict::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_check_analyzer::status_gate::GateVerdict where U: core::convert::Into<T>
+pub type nika_check_analyzer::status_gate::GateVerdict::Error = core::convert::Infallible
+pub fn nika_check_analyzer::status_gate::GateVerdict::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_check_analyzer::status_gate::GateVerdict where U: core::convert::TryFrom<T>
+pub type nika_check_analyzer::status_gate::GateVerdict::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_check_analyzer::status_gate::GateVerdict::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_check_analyzer::status_gate::GateVerdict where T: core::clone::Clone
+pub type nika_check_analyzer::status_gate::GateVerdict::Owned = T
+pub fn nika_check_analyzer::status_gate::GateVerdict::clone_into(&self, target: &mut T)
+pub fn nika_check_analyzer::status_gate::GateVerdict::to_owned(&self) -> T
+impl<T> core::any::Any for nika_check_analyzer::status_gate::GateVerdict where T: 'static + ?core::marker::Sized
+pub fn nika_check_analyzer::status_gate::GateVerdict::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_check_analyzer::status_gate::GateVerdict where T: ?core::marker::Sized
+pub fn nika_check_analyzer::status_gate::GateVerdict::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_check_analyzer::status_gate::GateVerdict where T: ?core::marker::Sized
+pub fn nika_check_analyzer::status_gate::GateVerdict::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_check_analyzer::status_gate::GateVerdict where T: core::clone::Clone
+pub unsafe fn nika_check_analyzer::status_gate::GateVerdict::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_check_analyzer::status_gate::GateVerdict
+pub fn nika_check_analyzer::status_gate::GateVerdict::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_check_analyzer::status_gate::GateVerdict where T: core::clone::Clone
+pub fn nika_check_analyzer::status_gate::GateVerdict::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_check_analyzer::status_gate::GateVerdict where T: 'static
+pub fn nika_check_analyzer::status_gate::GateVerdict::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> outref::AsOut<T> for nika_check_analyzer::status_gate::GateVerdict where T: core::marker::Copy
+pub fn nika_check_analyzer::status_gate::GateVerdict::as_out(&mut self) -> outref::Out<'_, T>
+pub fn nika_check_analyzer::status_gate::collect_bad_literals(e: &nika_tmpl::expression::ast::Expr, b: &nika_check_analyzer::status_gate::StatusBindings) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
+pub fn nika_check_analyzer::status_gate::collect_status_refs<'e>(e: &'e nika_tmpl::expression::ast::Expr, b: &'e nika_check_analyzer::status_gate::StatusBindings) -> alloc::vec::Vec<&'e str>
+pub fn nika_check_analyzer::status_gate::judge_gate<'e>(expr: &'e nika_tmpl::expression::ast::Expr, possible: &alloc::collections::btree::map::BTreeMap<&str, u8>, b: &'e nika_check_analyzer::status_gate::StatusBindings) -> nika_check_analyzer::status_gate::GateVerdict
+pub fn nika_check_analyzer::status_gate::status_bindings(task: &nika_schema::raw::task::RawTask) -> nika_check_analyzer::status_gate::StatusBindings
+pub fn nika_check_analyzer::status_gate::success_world(wf: &nika_schema::raw::workflow::RawWorkflow, edges: &[nika_check_analyzer::edges::Edge], topo_waves: &[alloc::vec::Vec<usize>], decided: &dyn core::ops::function::Fn(usize) -> core::option::Option<bool>) -> nika_check_analyzer::settle::Settled
+pub type nika_check_analyzer::status_gate::StatusBindings = alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub mod nika_check_analyzer::types_contract
 pub fn nika_check_analyzer::types_contract::images_outputs(wf: &nika_schema::raw::workflow::RawWorkflow, lowered: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
 pub fn nika_check_analyzer::types_contract::lowered_returns(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>

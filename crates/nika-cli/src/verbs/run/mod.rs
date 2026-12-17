@@ -244,10 +244,9 @@ fn preflight(
 /// access CAN serve a model, the CHOSEN path is announced with its
 /// billing class (R-4 · the rich announce: the choice is a fact worth
 /// hearing, never a silent pick). Machine lanes stay silent (the trace
-/// carries the fields). Then what the seats of the children say (#2424): a child on the success
-/// path whose seat cannot run fails the run when it is reached, a fallback only if it is reached,
-/// and each line names the seat's own sign-in; machine lanes read the same lines and actions on
-/// the prologue's `access_children` field.
+/// carries the fields). Then the fallback children whose seat cannot run (#2424), each with the
+/// seat's own sign-in; machine lanes read the same lines and actions on the prologue's
+/// `access_children` field. A blocked child of the main path stopped the run before this.
 fn announce_access(
     plan: &nika_providers::ExecutionAccessPlan,
     children: &nika_cli_host::oracle::ChildAccess,
@@ -256,9 +255,6 @@ fn announce_access(
 ) {
     if json || output_json || mode == RenderMode::Quiet {
         return;
-    }
-    for blocker in &children.blockers {
-        eprintln!("{blocker} · this run fails when it reaches that child");
     }
     for warning in &children.warnings {
         eprintln!("access: {warning}");

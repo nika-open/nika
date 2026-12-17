@@ -74,6 +74,7 @@ pub mod skipped_reads;
 pub mod state_folder;
 pub mod static_args;
 mod static_ref;
+pub mod status_gate;
 mod task_scope;
 mod thinking;
 pub mod types_contract;

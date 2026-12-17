@@ -431,9 +431,14 @@ impl ServiceExecutionDriver {
 
     /// Every child workflow the admitted root may reach, read from the captured world, with the
     /// route down to it and how the run reaches it (#2424): what a run judges each child's seat
-    /// on before its first task.
+    /// on before its first task. The run binds `inputs`, and serves the tasks `served` from the
+    /// journal it resumes.
     #[must_use]
-    pub fn reached_children(&self) -> Vec<ReachedChild> {
+    pub fn reached_children(
+        &self,
+        inputs: &BTreeMap<String, serde_json::Value>,
+        served: &std::collections::BTreeSet<String>,
+    ) -> Vec<ReachedChild> {
         let snapshot = &self.snapshot;
         let mut reader = |path: &str| {
             snapshot
@@ -441,7 +446,14 @@ impl ServiceExecutionDriver {
                 .map(str::to_owned)
                 .ok_or_else(|| format!("captured world has no unit `{path}`"))
         };
-        reached::reached_children(&self.workflow, &self.root_logical, &mut reader)
+        let known = nika_runtime::KnownValues::of_run(&self.workflow, inputs);
+        reached::reached_with(
+            &self.workflow,
+            &self.root_logical,
+            &mut reader,
+            &known,
+            served,
+        )
     }
 
     /// This machine's access rows, asked once per driver and shared with the plans it resolves.

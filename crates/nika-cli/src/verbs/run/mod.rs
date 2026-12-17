@@ -121,6 +121,9 @@ pub(crate) struct RunVerdict {
     failure: Option<nika_runtime::TaskErrorRecord>,
     paused: Option<PausedLeg>,
     pub(crate) trace: Option<std::path::PathBuf>,
+    /// The runtime drove this run to its terminal frame. Only the lanes that drove it set it:
+    /// an exit 0 without it is a run that never ran (#2450).
+    settled: bool,
 }
 
 struct PausedLeg {
@@ -137,6 +140,22 @@ impl RunVerdict {
             failure: None,
             paused: None,
             trace: None,
+            settled: false,
+        }
+    }
+
+    /// Exit 0 says a run settled, and only that (#2450): a verdict that would exit 0 for a run
+    /// the runtime never drove is refused with the environment code, and the refusal is said,
+    /// once, on the lane the reader reads. A preview (`--dry-run`) runs nothing by contract and
+    /// keeps its own exit.
+    pub(super) fn settled_or_refused(self, preview: bool, machine: bool) -> Self {
+        if self.code != exit::OK || self.settled || preview {
+            return self;
+        }
+        epilogue::say_typed_refusal("run_unsettled", epilogue::UNSETTLED, machine);
+        Self {
+            code: exit::ENV,
+            ..self
         }
     }
 
@@ -1204,6 +1223,7 @@ async fn execute_output_json_lane(
         failure: first_failure(&outcome),
         paused: None,
         trace: trace_path,
+        settled: true,
     }
 }
 
@@ -1307,6 +1327,7 @@ async fn execute_json_lane(
         }),
         paused: None,
         trace: trace_path,
+        settled: true,
     }
 }
 
@@ -1493,6 +1514,7 @@ fn fold_lane_verdict(
         failure: first_failure(outcome),
         paused,
         trace: trace_path,
+        settled: true,
     }
 }
 

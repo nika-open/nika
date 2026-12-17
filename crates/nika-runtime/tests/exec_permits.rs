@@ -168,3 +168,213 @@ tasks:
     );
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Run `yaml` rooted at `root` against `shell`, keeping the event stream.
+#[cfg(unix)]
+async fn run_rooted(
+    yaml: &str,
+    shell: MockShell,
+    root: &std::path::Path,
+) -> (RunOutcome, Vec<nika_event::Event>) {
+    let wf = parse(yaml, FileId::new(0), ParseMode::Strict).expect("fixture parses");
+    let report = check(&wf);
+    assert!(
+        report.is_clean(),
+        "fixture passes the static ladder: {:?}",
+        report.findings
+    );
+    let registry = Arc::new(ProviderRegistry::without_http(ProvidersConfig::default()));
+    let invoke = Arc::new(InvokeVerb::new(Arc::new(MockToolExecutor::new())));
+    let runtime = Runtime::new(
+        ExecVerb::new(Arc::new(shell)),
+        Arc::clone(&invoke),
+        InferVerb::new(registry, "mock/echo"),
+        AgentVerb::new(
+            Arc::new(MockProvider::new("mock")),
+            invoke,
+            Arc::new(MockToolDefinitionProvider::new()),
+            "mock/echo",
+        ),
+        MockClock::new(),
+        RuntimeConfig::default().with_sandbox_root(root.to_path_buf()),
+    );
+    let mut stamper = DeterministicStamper::new();
+    let mut sink = VecSink::new();
+    let outcome = runtime
+        .run(&wf, &report, &mut stamper, &mut sink)
+        .await
+        .expect("clean run");
+    (outcome, sink.into_events())
+}
+
+/// A fresh, canonical run root under the temp folder.
+#[cfg(unix)]
+fn run_root(tag: &str) -> std::path::PathBuf {
+    let base = std::env::temp_dir().join(format!("nika-made-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).expect("run root");
+    std::fs::canonicalize(&base).expect("canonical run root")
+}
+
+const MADE: &str = "nika: made\npermits:\n  exec: [\"echo\"]\n  fs:\n    write: [\"out/\", \"deep/a/**\", \"leaf\"]\ntasks:\n  t:\n    exec: { command: [\"echo\", \"x\"] }\n";
+
+/// The folders the write grants name under the run root are made before the
+/// command starts, and each one made is a `permit_checked` decision on the
+/// `fs` plane, in the order made. A bare grant makes nothing.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_folders_a_write_grant_names_are_made_and_said_before_the_command() {
+    let root = run_root("said");
+    let shell = MockShell::new().enqueue_ok("x");
+    let (outcome, events) = run_rooted(MADE, shell.clone(), &root).await;
+    assert!(outcome.ok, "the run succeeds");
+    assert_eq!(shell.executed_commands().len(), 1, "the command started");
+    let at = |path: &str| root.join(path).display().to_string();
+    let made: Vec<(String, String)> = events
+        .iter()
+        .filter(|e| {
+            e.kind == nika_event::EventKind::PermitChecked && e.str_field("plane") == Some("fs")
+        })
+        .filter(|e| {
+            e.str_field("why")
+                .is_some_and(|why| why.starts_with("made "))
+        })
+        .map(|e| {
+            (
+                e.str_field("gate").unwrap_or_default().to_owned(),
+                e.str_field("decision").unwrap_or_default().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        made,
+        [at("out"), at("deep"), at("deep/a")]
+            .map(|folder| (folder, "allow".to_owned()))
+            .to_vec()
+    );
+    for folder in ["out", "deep", "deep/a"] {
+        assert!(root.join(folder).is_dir(), "{folder} is made");
+    }
+    assert!(
+        std::fs::symlink_metadata(root.join("leaf")).is_err(),
+        "a bare grant makes nothing"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The `fs` frames of `events` whose reason starts with `why`, as
+/// `(gate, decision)`.
+#[cfg(unix)]
+fn fs_frames(events: &[nika_event::Event], why: &str) -> Vec<(String, String)> {
+    events
+        .iter()
+        .filter(|e| {
+            e.kind == nika_event::EventKind::PermitChecked && e.str_field("plane") == Some("fs")
+        })
+        .filter(|e| e.str_field("why").is_some_and(|text| text.starts_with(why)))
+        .map(|e| {
+            (
+                e.str_field("gate").unwrap_or_default().to_owned(),
+                e.str_field("decision").unwrap_or_default().to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// `out` is made, then the folder `link` cannot be: a link stands at its
+/// name. The task is refused, and the folder made before the refusal is said.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_folder_made_before_a_refusal_is_said() {
+    let root = run_root("made-then-refused");
+    std::os::unix::fs::symlink(root.join("nowhere"), root.join("link")).expect("the link");
+    let yaml = "nika: made\npermits:\n  exec: [\"echo\"]\n  fs:\n    write: [\"out/\", \"link/\"]\ntasks:\n  t:\n    exec: { command: [\"echo\", \"x\"] }\n";
+    let shell = MockShell::new();
+    let (outcome, events) = run_rooted(yaml, shell.clone(), &root).await;
+    assert!(!outcome.ok, "the task is refused");
+    assert!(
+        shell.executed_commands().is_empty(),
+        "the command never started"
+    );
+    let err = outcome.records["t"]
+        .error
+        .as_ref()
+        .expect("a refusal record");
+    assert_eq!(err.code, "NIKA-SEC-004");
+    let link = root.join("link").display().to_string();
+    assert!(
+        err.message
+            .contains(&format!("`{link}` is a symbolic link")),
+        "the refusal names the link: {}",
+        err.message
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e.kind == nika_event::EventKind::PermitChecked
+                && e.str_field("gate") == Some(link.as_str())
+                && e.str_field("decision") == Some("deny")),
+        "the refusal is a deny decision on the link"
+    );
+    let out = root.join("out").display().to_string();
+    assert_eq!(
+        fs_frames(&events, "made "),
+        vec![(out, "allow".to_owned())],
+        "the folder made before the refusal is said"
+    );
+    assert!(root.join("out").is_dir());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// `build` is a link to a cache folder, a parent the grant rules accept:
+/// nothing is made for `build/out/**`, the task runs, and the folder is said
+/// as not made.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_link_above_a_write_grant_folder_makes_nothing_and_the_task_runs() {
+    let root = run_root("linked-parent");
+    let cache = run_root("linked-parent-cache");
+    std::os::unix::fs::symlink(&cache, root.join("build")).expect("the link");
+    let yaml = "nika: made\npermits:\n  exec: [\"echo\"]\n  fs:\n    write: [\"build/out/**\"]\ntasks:\n  t:\n    exec: { command: [\"echo\", \"x\"] }\n";
+    let shell = MockShell::new().enqueue_ok("x");
+    let (outcome, events) = run_rooted(yaml, shell.clone(), &root).await;
+    assert!(outcome.ok, "the task runs");
+    assert_eq!(shell.executed_commands().len(), 1);
+    let folder = root.join("build/out").display().to_string();
+    assert_eq!(
+        fs_frames(&events, "not made: a link on the way"),
+        vec![(folder, "allow".to_owned())]
+    );
+    assert!(
+        std::fs::symlink_metadata(cache.join("out")).is_err(),
+        "nothing is made through the link"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&cache);
+}
+
+/// A run root the engine cannot open makes nothing and refuses nothing: the
+/// task runs as it would without the folders, and that nothing was made is
+/// said, with why.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_unread_run_root_makes_nothing_says_so_and_the_task_runs() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = run_root("root-unread");
+    let yaml = "nika: made\npermits:\n  exec: [\"echo\"]\n  fs:\n    write: [\"out/\"]\ntasks:\n  t:\n    exec: { command: [\"echo\", \"x\"] }\n";
+    let shell = MockShell::new().enqueue_ok("x");
+    let set = |mode| std::fs::set_permissions(&root, std::fs::Permissions::from_mode(mode));
+    set(0o311).expect("close the run root");
+    let (outcome, events) = run_rooted(yaml, shell.clone(), &root).await;
+    set(0o755).expect("open the run root");
+    assert!(outcome.ok, "the task runs");
+    assert_eq!(shell.executed_commands().len(), 1);
+    let said = fs_frames(&events, "not made: the run root is not read: ");
+    assert_eq!(
+        said,
+        vec![(root.display().to_string(), "allow".to_owned())],
+        "what was not made is said"
+    );
+    assert!(std::fs::symlink_metadata(root.join("out")).is_err());
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -35,7 +35,7 @@ nika-schema = { path = "../nika-schema", version = "0.128.0" }
 tokio = { workspace = true, features = ["process", "io-util", "sync", "time", "rt", "macros"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
-rustix = { workspace = true }
+rustix = { workspace = true, features = ["fs"] } # the write-folder walk on held directory descriptors (openat · mkdirat · fstat, no follow)
 # L0 · the jq isolation seam the helper pool answers (JqIsolation · JqCancel · the frames and
 # the ready line its helpers speak). L1 → L0, no cycle possible.
 nika-dataflow = { path = "../nika-dataflow", version = "0.128.0" }

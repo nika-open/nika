@@ -56,6 +56,10 @@ outputs: { new: "${{ tasks.fresh.output.new }}" }
   effect is `NIKA-AUTH-006`, so pure compute writes `permits: {}`. `nika check <file>
   --infer-permits` proposes the tightest. A value refused for where it came from crosses with
   `lift:` (`law: taint` or `law: data-as-code`), which grants no permit.
+- **Memory**: a job that fetches and repeats keeps its state as above, in
+  `./.nika/state/<its nika: name>/`, with no gate. The file must be closed: no other read, no
+  `inputs:`, `exec:`, `agent:`, `mcp:` or prompt, no validate, hash, convert or chart. Never add a
+  gate for state.
 
 ## Need, builtin, option
 

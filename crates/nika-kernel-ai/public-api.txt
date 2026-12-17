@@ -2270,9 +2270,11 @@ pub fn nika_kernel_ai::harness::PermissionReply::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_kernel_ai::harness::PermissionReply where T: 'static
 pub fn nika_kernel_ai::harness::PermissionReply::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_kernel_ai::harness::SeatQuota
+pub nika_kernel_ai::harness::SeatQuota::rate_limit: bool
 pub nika_kernel_ai::harness::SeatQuota::reset_zone: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::SeatQuota::resets_at: core::option::Option<alloc::string::String>
 impl nika_kernel_ai::harness::SeatQuota
+pub fn nika_kernel_ai::harness::SeatQuota::rate_limited(resets: core::option::Option<(alloc::string::String, alloc::string::String)>) -> Self
 pub fn nika_kernel_ai::harness::SeatQuota::resetting(resets_at: alloc::string::String, reset_zone: alloc::string::String) -> Self
 pub fn nika_kernel_ai::harness::SeatQuota::unread() -> Self
 impl core::clone::Clone for nika_kernel_ai::harness::SeatQuota

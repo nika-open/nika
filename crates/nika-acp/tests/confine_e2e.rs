@@ -567,7 +567,7 @@ async fn an_escalated_codex_command_pauses_under_exec_true() {
 
 /// 7 · a turn Codex could not complete (NIK-275, the gauntlet's 429 retry exhaustion): the
 /// failure codex-acp reports once the client advertised typed failures fails the task with
-/// the adapter's words, never an answer.
+/// the adapter's words, never an answer, and reads as the rate limit its shape is (#2458).
 #[tokio::test]
 async fn a_failed_codex_turn_fails_the_agent_task() {
     let (verb, _world) = seated("failed-turn");
@@ -580,8 +580,8 @@ async fn a_failed_codex_turn_fails_the_agent_task() {
     let message = err.to_string();
     assert!(
         message.contains(
-            "the harness reported a limit it reached and does not say which (turns, budget, \
-             context or retries); its report: \"exceeded retry limit, last status: 429 Too Many \
+            "the harness reported a rate limit its own retries did not outlast, and named no \
+             time it lifts; its report: \"exceeded retry limit, last status: 429 Too Many \
              Requests\""
         ),
         "{message}"

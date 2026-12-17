@@ -75,6 +75,7 @@ where
         title_offered: false,
         title_call: None,
         close_offered: false,
+        quota_snapshot: None,
         tool_calls: super::tool_calls::ToolCalls::default(),
         image_requests: super::image_requests::ImageRequests::default(),
         session_folder: None,

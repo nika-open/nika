@@ -177,7 +177,7 @@ fn marked(
     release: Option<&str>,
 ) -> (Option<SeatQuota>, String) {
     let at = || Some(plus_four("2026-12-12T08:00:00Z"));
-    match marked_with(failure, result, agent, release, at) {
+    match marked_with(failure, result, (agent, release, None), at) {
         HarnessError::TurnFailed { quota, reason, .. } => (quota, reason),
         other => panic!("a failed turn stays a failed turn, got {other:?}"),
     }
@@ -230,9 +230,12 @@ fn an_undated_spent_quota_reads_without_a_reset() {
 #[test]
 fn an_undated_title_never_asks_the_clock() {
     let result = failed("error", "limit", &json!([]), LATER);
-    let failure = marked_with(limit(), &result, Some(CODEX_ACP), Some(MEASURED), || {
-        panic!("the clock is read only for a title that says when to try again")
-    });
+    let failure = marked_with(
+        limit(),
+        &result,
+        (Some(CODEX_ACP), Some(MEASURED), None),
+        || panic!("the clock is read only for a title that says when to try again"),
+    );
     let HarnessError::TurnFailed { quota, .. } = failure else {
         panic!("a failed turn stays a failed turn");
     };
@@ -242,7 +245,12 @@ fn an_undated_title_never_asks_the_clock() {
 #[test]
 fn a_clock_that_cannot_be_read_leaves_the_quota_undated() {
     let result = failed("error", "limit", &json!([]), SAME_DAY);
-    let failure = marked_with(limit(), &result, Some(CODEX_ACP), Some(MEASURED), || None);
+    let failure = marked_with(
+        limit(),
+        &result,
+        (Some(CODEX_ACP), Some(MEASURED), None),
+        || None,
+    );
     let HarnessError::TurnFailed { quota, .. } = failure else {
         panic!("a failed turn stays a failed turn");
     };
@@ -252,11 +260,6 @@ fn a_clock_that_cannot_be_read_leaves_the_quota_undated() {
 #[test]
 fn another_shape_stays_unattributed() {
     let cases = [
-        // A rate limit offers a retry.
-        (
-            turn_failed(TurnFailureCategory::Limit, true),
-            failed("error", "limit", &json!(["retry"]), LATER),
-        ),
         // A full context or a spent session budget offers a new session.
         (
             limit(),
@@ -283,6 +286,102 @@ fn another_shape_stays_unattributed() {
     }
 }
 
+/// Codex's own sentence for an HTTP 429 its retries did not outlast.
+const RATE: &str = "exceeded retry limit, last status: 429 Too Many Requests";
+
+/// #2458 · on a measured release, a `limit` error that offers exactly `retry` is a rate limit,
+/// on 1.13.1 and on 2.16.1: never an unattributed limit, its retry still offered, its reset
+/// unknown when nothing names it.
+#[test]
+fn a_limit_that_offers_a_retry_is_a_rate_limit() {
+    for release in [MEASURED, "2.16.1"] {
+        let result = failed("error", "limit", &json!(["retry"]), RATE);
+        let rated = turn_failed(TurnFailureCategory::Limit, true);
+        let at = || panic!("no title dates it");
+        let failure = marked_with(rated, &result, (Some(CODEX_ACP), Some(release), None), at);
+        let HarnessError::TurnFailed {
+            category,
+            retry_offered,
+            reason,
+            quota,
+        } = failure
+        else {
+            panic!("a failed turn stays a failed turn");
+        };
+        assert_eq!(category, TurnFailureCategory::Limit, "{release}");
+        assert!(retry_offered, "{release}");
+        assert_eq!(quota, Some(SeatQuota::rate_limited(None)), "{release}");
+        assert_eq!(
+            reason,
+            format!(
+                "the harness reported a rate limit its own retries did not outlast, and named no \
+                 time it lifts; its report: \"{RATE}\""
+            )
+        );
+    }
+    // Two actions, or a warning, are not that shape.
+    for result in [
+        failed("error", "limit", &json!(["retry", "new_session"]), RATE),
+        failed("warning", "limit", &json!(["retry"]), RATE),
+    ] {
+        let rated = turn_failed(TurnFailureCategory::Limit, true);
+        let (quota, _) = marked(rated, &result, Some(CODEX_ACP), Some(MEASURED));
+        assert_eq!(quota, None, "{result}");
+    }
+}
+
+/// A rate limit's reset is the earliest one the seat's account snapshot names for an
+/// allowance it reports spent (codex-acp 2.16.1's `quota/status_update`), in UTC; a snapshot
+/// that names none leaves it unknown.
+#[test]
+fn a_rate_limit_is_dated_by_the_seats_own_snapshot() {
+    let result = failed("error", "limit", &json!(["retry"]), RATE);
+    let snapshot = json!({"pools": [
+        {"poolId": "codex", "state": "available", "meters": [
+            {"meterId": "primary", "usedPercent": 27, "window": "P7D",
+             "resetsAt": "2026-12-23T20:49:57.000Z"}]},
+        {"poolId": "gpt-6.3-astra", "state": "exhausted", "meters": [
+            {"meterId": "primary", "usedPercent": 100, "resetsAt": "2026-12-17T16:05:00.000Z"},
+            {"meterId": "secondary", "usedPercent": 64, "resetsAt": "2026-12-20T00:00:00Z"}]},
+        {"poolId": "credits", "state": "exhausted", "meters": [
+            {"meterId": "balance", "remaining": 0, "status": "exceeded"}]}]});
+    let at = || panic!("no title dates it");
+    let rated = turn_failed(TurnFailureCategory::Limit, true);
+    let failure = marked_with(
+        rated,
+        &result,
+        (Some(CODEX_ACP), Some("2.16.1"), Some(&snapshot)),
+        at,
+    );
+    let HarnessError::TurnFailed { quota, reason, .. } = failure else {
+        panic!("a failed turn stays a failed turn");
+    };
+    assert_eq!(
+        quota,
+        Some(SeatQuota::rate_limited(Some((
+            "2026-12-17T16:05:00Z".to_owned(),
+            "UTC".to_owned()
+        ))))
+    );
+    assert!(
+        reason.contains("which lifts at 2026-12-17T16:05:00Z; its report:"),
+        "{reason}"
+    );
+    let calm = json!({"pools": [{"poolId": "codex", "state": "available", "meters": [
+        {"meterId": "primary", "usedPercent": 27, "resetsAt": "2026-12-23T20:49:57Z"}]}]});
+    let rated = turn_failed(TurnFailureCategory::Limit, true);
+    let failure = marked_with(
+        rated,
+        &result,
+        (Some(CODEX_ACP), Some("2.16.1"), Some(&calm)),
+        || None,
+    );
+    let HarnessError::TurnFailed { quota, .. } = failure else {
+        panic!("a failed turn stays a failed turn");
+    };
+    assert_eq!(quota, Some(SeatQuota::rate_limited(None)));
+}
+
 #[test]
 fn another_adapter_or_release_stays_unattributed() {
     let result = failed("error", "limit", &json!([]), LATER);
@@ -290,6 +389,7 @@ fn another_adapter_or_release_stays_unattributed() {
         // Not measured: an older release, a release not given.
         (Some(CODEX_ACP), Some("1.12.0")),
         (Some(CODEX_ACP), Some("2.14.0")),
+        (Some(CODEX_ACP), Some("2.17.0")),
         (Some(CODEX_ACP), None),
         // Another adapter, or one that gave no name.
         (Some("Claude Code"), Some(MEASURED)),

@@ -156,6 +156,7 @@ where
             title_offered: false,
             title_call: None,
             close_offered: false,
+            quota_snapshot: None,
             tool_calls: tool_calls::ToolCalls::default(),
             image_requests,
             session_folder,
@@ -238,6 +239,9 @@ struct Driver<R, W> {
     title_call: Option<title::TitleCall>,
     /// Whether the adapter's `initialize` answer lets a client close the session (`close.rs`).
     close_offered: bool,
+    /// The seat's latest account snapshot (`quota/status_update` params: its pools and their
+    /// meters), kept only to date a rate limit's reset (#2458); never recorded.
+    quota_snapshot: Option<Value>,
     /// The tool calls the harness reports on the agent path (`tool_calls.rs`).
     tool_calls: tool_calls::ToolCalls,
     /// Those of the calls the route's recognizer reads as image requests, and the prompts
@@ -464,16 +468,11 @@ where
                         } => {
                             return Err(answered_error(code, message, kind.as_deref(), resets_at));
                         }
-                        Incoming::Notification { method, params }
-                            if method == wire::METHOD_SESSION_UPDATE =>
-                        {
-                            self.on_update(session_id, params).await?;
+                        Incoming::Notification { method, params } => {
+                            self.on_notification(session_id, &method, params).await?;
                         }
-                        // A late/unknown correlation or a foreign
-                        // notification mid-pump: observed, never fatal
-                        // (the narrow waist has no other request in
-                        // flight · reader leniency).
-                        Incoming::Response { .. } | Incoming::Notification { .. } => {}
+                        // A late/unknown correlation: observed, never fatal (reader leniency).
+                        Incoming::Response { .. } => {}
                         Incoming::Request { id, method, params } if method == wire::METHOD_REQUEST_PERMISSION => {
                             if let Some(completion) = self.completion {
                                 let line = wire::response_line(&id, &serde_json::json!({"outcome":{"outcome":"cancelled"}})).map_err(session_err)?;
@@ -498,6 +497,24 @@ where
                 }
             }
         }
+    }
+
+    /// A notification mid-pump: a session update is the turn's ([`Self::on_update`]); the seat's
+    /// account snapshot is kept to date a rate limit (#2458); any other is foreign, observed and
+    /// never fatal (the narrow waist has no other request in flight · reader leniency).
+    async fn on_notification(
+        &mut self,
+        session_id: &str,
+        method: &str,
+        params: Value,
+    ) -> Result<(), HarnessError> {
+        if method == wire::METHOD_SESSION_UPDATE {
+            return self.on_update(session_id, params).await;
+        }
+        if method == wire::METHOD_QUOTA_STATUS_UPDATE {
+            self.quota_snapshot = Some(params);
+        }
+        Ok(())
     }
 
     async fn on_update(&mut self, session_id: &str, params: Value) -> Result<(), HarnessError> {
@@ -994,6 +1011,13 @@ where
                     } else if self.turn.ours(params["sessionId"].as_str()) {
                         self.agent_notice(&params["update"]).await;
                     }
+                }
+                // The seat's account snapshot, sent after `initialize`: kept to date a rate
+                // limit (#2458).
+                Incoming::Notification { method, params }
+                    if method == wire::METHOD_QUOTA_STATUS_UPDATE =>
+                {
+                    self.quota_snapshot = Some(params);
                 }
                 Incoming::Request { id, method, .. } => {
                     if let Some(completion) = self.completion {

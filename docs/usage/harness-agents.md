@@ -411,8 +411,8 @@ direct command does not meet the task's grade or failed.
 | `diagnostic` | `NIKA-1803`, `NIKA-1804` or `NIKA-1805` |
 | `category` | on `turn_failed`: the harness's own word, `limit`, `request`, `service` or `access`; `unknown` for any other, and for a turn Antigravity did not run |
 | `retry_offered` | on `turn_failed`: whether the harness offered to retry the turn. This is what makes the failure transient |
-| `limit` | on a `limit` category only: `quota` (a spent usage quota, read on the Codex seat) or `unattributed` |
-| `resets_at` | with `limit: quota`, when the seat dated the reset: the instant the quota comes back, RFC 3339 in UTC |
+| `limit` | on a `limit` category only: `quota` (a spent usage quota, read on the Codex seat), `rate` (a rate limit, read on the Codex seat) or `unattributed` |
+| `resets_at` | with `limit: quota` or `rate`, when the seat dated the reset: the instant the quota comes back or the rate limit lifts, RFC 3339 in UTC |
 | `reset_zone` | with `resets_at`: the time zone the seat's wall-clock time was read in, an IANA name (`localtime` when the system names none) |
 
 - A limit the harness reports does not say which limit it was. A turn limit,
@@ -449,6 +449,21 @@ direct command does not meet the task's grade or failed.
     without `resets_at`.
 
   The task's code stays `NIKA-INFER-001` and the failure stays permanent.
+- On the Codex seat (codex-acp 1.13.1 and 2.16.1), a `limit` the harness
+  reports as an `error` that offers exactly `retry` is a rate limit: an HTTP
+  429 Codex's own retries did not outlast (its report reads `exceeded retry
+  limit, last status: 429 Too Many Requests`). The record reads `limit: rate`
+  and the message `the harness reported a rate limit its own retries did not
+  outlast, …`, never « does not say which ». Its reset is the time its title
+  dates, else the earliest reset the seat's own account snapshot names for
+  an allowance it reports spent (codex-acp 2.16.1 sends that snapshot as
+  `quota/status_update`), else unknown.
+- A retry after a seat limit is never blind. For `limit: rate` or
+  `limit: quota`, the retry waits at least `backoff_ms` (full jitter never
+  draws under it), and until the limit lifts when `resets_at` names when. A
+  limit that lifts later than `backoff_max_ms` from now is not retried, and
+  the message ends with `not retried: the seat's limit lifts at <instant>,
+  later than the retry's longest wait (backoff_max_ms <n>)`.
 - A plain `retry:` replays only a transient failure: the `session` class,
   and a `turn_failed` whose `retry_offered` is true.
 - `retry.on_codes: [NIKA-INFER-001]` replays every class, a lost sign-in or

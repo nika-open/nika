@@ -21,6 +21,13 @@
 //! as the earlier of the two. A time alone takes the date of the day the failure is read:
 //! Codex writes it a moment before, so a failure written just before local midnight and read
 //! just after dates its reset a day late. Any other wording leaves the quota without a reset.
+//!
+//! A rate limit (#2458) has its own shape in the same table, on both measured releases: a
+//! `limit` of severity `error` that offers exactly `retry` (codex-acp's `rate_limited`, which an
+//! HTTP 429 the seat's own retries did not outlast becomes: `exceeded retry limit, last status:
+//! 429 Too Many Requests`). It is marked a rate limit; its reset is the one its title dates as a
+//! spent quota's is, else the earliest reset the seat's own account snapshot names for an
+//! exhausted allowance (codex-acp 2.16.1's `quota/status_update`), else unknown.
 
 use std::time::SystemTime;
 
@@ -49,26 +56,26 @@ struct Clock {
     zone_name: String,
 }
 
-/// Mark the failed turn `failure` as a spent quota, with its reset when its title dates one, when
-/// codex-acp reported it on the release the seat is measured on: `agent` and `release` are the
+/// Mark the failed turn `failure` as a spent quota or a rate limit, with its reset when its title
+/// dates one (a rate limit's also from `snapshot`, the seat's latest `quota/status_update`), when
+/// codex-acp reported it on a release the seat is measured on: `agent` and `release` are the
 /// name and release the adapter gave on `initialize`. Any other failure, and any other adapter's
 /// or release's, is returned as it came. The reset is read against the system's clock and zone.
 pub(crate) fn marked(
     failure: HarnessError,
     result: &Value,
-    agent: Option<&str>,
-    release: Option<&str>,
+    (agent, release): (Option<&str>, Option<&str>),
+    snapshot: Option<&Value>,
 ) -> HarnessError {
-    marked_with(failure, result, agent, release, system_clock)
+    marked_with(failure, result, (agent, release, snapshot), system_clock)
 }
 
-/// [`marked`], with the reset read against what `clock` gives, asked only for a spent quota
-/// whose title says when to try again.
+/// [`marked`], with the reset read against what `clock` gives, asked only for a failure whose
+/// title says when to try again.
 fn marked_with(
     failure: HarnessError,
     result: &Value,
-    agent: Option<&str>,
-    release: Option<&str>,
+    (agent, release, snapshot): (Option<&str>, Option<&str>, Option<&Value>),
     clock: impl FnOnce() -> Option<Clock>,
 ) -> HarnessError {
     let measured = agent.is_some_and(|name| {
@@ -100,7 +107,77 @@ fn marked_with(
                 quota: Some(quota),
             }
         }
+        HarnessError::TurnFailed {
+            category: TurnFailureCategory::Limit,
+            retry_offered: true,
+            quota: None,
+            ..
+        } if rate_limited(report) => {
+            let title = report.get("title").and_then(Value::as_str).unwrap_or("");
+            let dated = title.to_ascii_lowercase().contains(AGAIN_AT);
+            let titled = (dated.then(clock).flatten()).and_then(|clock| reset_of(title, &clock));
+            let resets = (titled.and_then(|quota| quota.resets_at.zip(quota.reset_zone)))
+                .or_else(|| snapshot_reset(snapshot).map(|at| (at, "UTC".to_owned())));
+            let quota = SeatQuota::rate_limited(resets);
+            HarnessError::TurnFailed {
+                category: TurnFailureCategory::Limit,
+                retry_offered: true,
+                reason: rate_reason_of(title, &quota),
+                quota: Some(quota),
+            }
+        }
         other => other,
+    }
+}
+
+/// Whether the report has the shape of a rate limit: an `error` that offers exactly `retry`.
+fn rate_limited(report: &Value) -> bool {
+    report.get("severity").and_then(Value::as_str) == Some("error")
+        && report.get("actions") == Some(&serde_json::json!(["retry"]))
+}
+
+/// The earliest reset the seat's account snapshot (`quota/status_update`: `pools[].meters[]`)
+/// names for an allowance it reports spent: a pool whose `state` is `exhausted`, or a meter
+/// whose `status` is `exceeded` or whose `usedPercent` is 100 or more. Written back in UTC;
+/// `None` when no such meter names a reset that reads as an instant.
+fn snapshot_reset(snapshot: Option<&Value>) -> Option<String> {
+    let pools = snapshot?.get("pools")?.as_array()?;
+    let spent = |pool: &Value, meter: &Value| {
+        pool.get("state").and_then(Value::as_str) == Some("exhausted")
+            || meter.get("status").and_then(Value::as_str) == Some("exceeded")
+            || meter
+                .get("usedPercent")
+                .and_then(Value::as_f64)
+                .is_some_and(|percent| percent >= 100.0)
+    };
+    (pools.iter())
+        .flat_map(|pool| {
+            let meters = pool.get("meters").and_then(Value::as_array);
+            meters.into_iter().flatten().map(move |meter| (pool, meter))
+        })
+        .filter(|(pool, meter)| spent(pool, meter))
+        .filter_map(|(_, meter)| meter.get("resetsAt")?.as_str()?.parse::<Timestamp>().ok())
+        .min()
+        .map(|at| at.to_string())
+}
+
+/// Nika's words around a rate limit's title: it may lift, and when, if that was read.
+fn rate_reason_of(title: &str, quota: &SeatQuota) -> String {
+    let title = crate::quote::quoted(title);
+    let title = if title.is_empty() {
+        "no message".to_owned()
+    } else {
+        title
+    };
+    match &quota.resets_at {
+        Some(at) => format!(
+            "the harness reported a rate limit its own retries did not outlast, which lifts at \
+             {at}; its report: \"{title}\""
+        ),
+        None => format!(
+            "the harness reported a rate limit its own retries did not outlast, and named no \
+             time it lifts; its report: \"{title}\""
+        ),
     }
 }
 

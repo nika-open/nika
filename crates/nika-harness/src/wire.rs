@@ -396,6 +396,11 @@ impl PermissionResult {
 /// `initialize` answer advertises `agentCapabilities.sessionCapabilities.title`.
 pub(crate) const METHOD_SET_SESSION_TITLE: &str = "session/set_title";
 
+/// ACP's account snapshot notification (the quotas and limits RFD): the seat's pools and their
+/// meters, sent after `initialize` and when they change (codex-acp 2.16.1). Read only to date a
+/// rate limit (`codex_quota`).
+pub(crate) const METHOD_QUOTA_STATUS_UPDATE: &str = "quota/status_update";
+
 /// `session/set_title` params: both strings required, the title not blank.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

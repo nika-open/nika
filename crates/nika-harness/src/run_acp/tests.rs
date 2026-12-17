@@ -866,17 +866,12 @@ async fn the_codex_profile_admits_only_codex_acp() {
 /// NIK-275 · an `infer:` turn Codex could not complete is never an answer: the client
 /// advertises codex-acp's typed `sessionFailure`, and the failure the adapter then reports on
 /// the prompt result fails the call as a failed turn. The gauntlet's 429 retry exhaustion
-/// offers a retry and stays a limit the adapter does not attribute; an exhausted quota, an
-/// error that offers no action on the measured release, reads as a spent quota.
+/// offers a retry and reads as a rate limit (#2458), undated when nothing names its reset; an
+/// exhausted quota, an error that offers no action on the measured release, reads as a spent
+/// quota.
 #[tokio::test]
 async fn a_failed_codex_turn_fails_the_infer_with_the_adapters_error() {
-    use nika_kernel::ai::harness::TurnFailureCategory;
-    let unattributed = |title: &str| {
-        format!(
-            "the harness reported a limit it reached and does not say which (turns, budget, \
-             context or retries); its report: \"{title}\""
-        )
-    };
+    use nika_kernel::ai::harness::{SeatQuota, TurnFailureCategory};
     let (result, seen) = codex_one_shot_ending(
         Mode::Confirms,
         "max",
@@ -891,11 +886,16 @@ async fn a_failed_codex_turn_fails_the_infer_with_the_adapters_error() {
             category: TurnFailureCategory::Limit,
             retry_offered: true,
             reason,
-            ..
-        }) => assert_eq!(
-            reason,
-            unattributed("exceeded retry limit, last status: 429 Too Many Requests")
-        ),
+            quota,
+        }) => {
+            assert_eq!(
+                reason,
+                "the harness reported a rate limit its own retries did not outlast, and named \
+                 no time it lifts; its report: \"exceeded retry limit, last status: 429 Too \
+                 Many Requests\""
+            );
+            assert_eq!(quota, Some(SeatQuota::rate_limited(None)));
+        }
         other => panic!("a failed turn must fail the infer: {other:?}"),
     }
     assert_eq!(

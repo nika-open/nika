@@ -113,16 +113,15 @@ pub(crate) fn scan(wf: &RawWorkflow) -> Vec<RunDeclFinding> {
 fn agent_routes(
     wf: &RawWorkflow,
 ) -> impl Iterator<Item = (&str, &RawAgentAction, AccessRequirement)> {
-    wf.tasks.iter().flat_map(move |task| {
-        let agent = match &task.value.action {
-            RawAction::Agent(agent) => Some(agent.as_ref()),
+    (wf.tasks.iter())
+        .filter_map(|task| match &task.value.action {
+            RawAction::Agent(agent) => Some((&task.value, agent.as_ref())),
             _ => None,
-        };
-        (agent.into_iter()).flat_map(move |agent| {
-            (task_candidates(wf, &task.value).into_iter())
-                .map(move |asked| (task.value.id.value.as_str(), agent, asked))
         })
-    })
+        .flat_map(move |(task, agent)| {
+            (task_candidates(wf, task).into_iter())
+                .map(move |asked| (task.id.value.as_str(), agent, asked))
+        })
 }
 
 /// An agent's `images.draw` against the declared `access.via` of its route (spec 02
@@ -135,9 +134,7 @@ fn agent_routes(
 /// the run's. One finding per task and refused route.
 fn scan_draw_route(wf: &RawWorkflow) -> Vec<RunDeclFinding> {
     agent_routes(wf)
-        .filter(|(_, agent, _)| {
-            (agent.images.as_ref()).is_some_and(|images| images.value.draw.is_some())
-        })
+        .filter(|(_, agent, _)| (agent.images.as_ref()).is_some_and(|i| i.value.draw.is_some()))
         .filter_map(|(task, _, asked)| {
             let (detail, fix) = draw_refused(&asked)?;
             Some(RunDeclFinding {
@@ -212,41 +209,36 @@ fn scan_vision_route(wf: &RawWorkflow) -> Vec<RunDeclFinding> {
             continue;
         }
         let url = (agent.vision.iter()).any(|entry| matches!(entry.value, VisionInput::Url { .. }));
-        let file = "point the entry at a file the engine reads (`{ source: file, path: <path> }`) \
-                    inside `permits.fs.read`, or drop it";
-        // A profile declared with no protocol selects `acp` (spec 01 §run).
-        let implied = asked.protocol.is_none() && asked.profile.is_some();
+        let protocol = asked.access_field("protocol");
         let (detail, fix) = match asked.effective_protocol() {
             Some(AccessProtocol::Api) => (
                 format!(
-                    "`{}: api` runs this `agent:` on the engine's own loop, which \
+                    "`{protocol}: api` runs this `agent:` on the engine's own loop, which \
                      has no session to send `vision:` images to — the run refuses it before the \
-                     first request, nothing sent",
-                    asked.access_field("protocol")
+                     first request, nothing sent"
                 ),
                 format!(
                     "declare a seat (`{}: {{ via: codex, protocol: acp }}`), or drop `vision:`",
                     asked.access_block()
                 ),
             ),
-            Some(AccessProtocol::Acp) if url && implied => (
-                format!(
-                    "`{}` selects `acp`, which runs this `agent:` on a seat, and a \
-                     `vision:` `source: url` entry asks the application to fetch the image, which \
-                     Nika never does — the run refuses it before the session opens, nothing sent",
-                    asked.access_field("profile")
-                ),
-                file.to_owned(),
-            ),
-            Some(AccessProtocol::Acp) if url => (
-                format!(
-                    "`{}: acp` runs this `agent:` on a seat, and a `vision:` \
-                     `source: url` entry asks the application to fetch the image, which Nika never \
-                     does — the run refuses it before the session opens, nothing sent",
-                    asked.access_field("protocol")
-                ),
-                file.to_owned(),
-            ),
+            Some(AccessProtocol::Acp) if url => {
+                // A profile declared with no protocol selects `acp` (spec 01 §run).
+                let seated = if asked.protocol.is_none() && asked.profile.is_some() {
+                    let profile = asked.access_field("profile");
+                    format!("`{profile}` selects `acp`, which runs")
+                } else {
+                    format!("`{protocol}: acp` runs")
+                };
+                let detail = format!(
+                    "{seated} this `agent:` on a seat, and a `vision:` `source: url` entry asks \
+                     the application to fetch the image, which Nika never does — the run refuses \
+                     it before the session opens, nothing sent"
+                );
+                let fix = "point the entry at a file the engine reads (`{ source: file, path: \
+                           <path> }`) inside `permits.fs.read`, or drop it";
+                (detail, fix.to_owned())
+            }
             _ => continue,
         };
         out.push(RunDeclFinding {

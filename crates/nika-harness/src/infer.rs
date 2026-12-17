@@ -738,11 +738,15 @@ fn meet_with_adapter(
 }
 
 /// A seat with no one-shot command at all (an `agent:` seat): refused, whatever the need, in the
-/// sentence the plan speaks for it (#2453), which says what to do instead.
-fn unattested(seat: &str, _need: StructuredOutputGrade) -> InferGradeError {
+/// sentence the plan speaks for it (#2453), which says what to do instead, then the proof it
+/// lacks: every conjunct of the infer grade, unproven. The witness is a contract an agent and a
+/// test read for the missing proof.
+fn unattested(seat: &str, need: StructuredOutputGrade) -> InferGradeError {
     InferGradeError::Refused {
         witness: format!(
-            "seat `{seat}` is not infer-grade for a one-shot infer: (pin it for agent: only)"
+            "seat `{seat}` is not infer-grade for a one-shot infer: (pin it for agent: only) · \
+             unproven: single_turn, no_implicit_tools, structured_output ≥ {}, model_identity",
+            need.as_str()
         ),
     }
 }
@@ -1072,8 +1076,8 @@ mod tests {
         request
     }
 
-    /// #2453 · an `agent:` seat is refused for `infer:` in one plain sentence that says what to
-    /// do, the plan's own, whatever the grade asked.
+    /// #2453 · an `agent:` seat is refused for `infer:` in the plan's plain sentence that says what
+    /// to do, then every conjunct it leaves unproven, whatever the grade asked.
     #[test]
     fn an_acp_only_seat_refuses_infer_in_one_plain_sentence() {
         for need in [
@@ -1084,7 +1088,12 @@ mod tests {
                 meet_infer_grade("kimi-code", need).expect_err("ACP alone is not infer-grade");
             assert_eq!(
                 err.to_string(),
-                "seat `kimi-code` is not infer-grade for a one-shot infer: (pin it for agent: only)"
+                format!(
+                    "seat `kimi-code` is not infer-grade for a one-shot infer: (pin it for agent: \
+                     only) · unproven: single_turn, no_implicit_tools, structured_output ≥ {}, \
+                     model_identity",
+                    need.as_str()
+                )
             );
         }
     }

@@ -73,9 +73,9 @@ question to the `nika-scout` role where the host has subagents, or make the
 same lookups yourself (`nika list`, `nika catalog --tools`, the first lines
 of a file). A design built on a guessed shape is repaired three times.
 
-**5 · Write the first version from the nearest recipe.** Read
+**5 · Write the first version from the nearest Praxis recipe.** Read
 `${CLAUDE_PLUGIN_ROOT}/recipes/INDEX.md` (one line per intent family; the
-authoring skill's `references/patterns.md` gives each family's shape,
+authoring skill's `references/patterns.md`, the Praxis pattern map, gives each family's shape,
 knobs, failure design and numbers). When a recipe matches the job by its
 intent and by its shape (the waves the job needs), copy its `workflow.nika`
 to `workflows/<kebab-name>.nika` (and its `lib/` children beside it),

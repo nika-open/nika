@@ -1,4 +1,4 @@
-# Metadata of this recipe: what it is for, its shape and its evidence (atlas format).
+# Metadata of this recipe: what it is for, its shape and its evidence.
 recipe: pr-review
 family: review-with-evidence
 intent: Review one pull request for real defects, each with a line of the diff as evidence, ranked by severity.

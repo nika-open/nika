@@ -1,10 +1,10 @@
-# Patterns: from an intent to the DAG that beats one prompt
+# The Praxis pattern map: from an intent to the DAG that beats one prompt
 
 Read this reference for the matching task; return to [the skill](../SKILL.md) for scope and completion.
 
 A workflow earns its place when it does what one prompt cannot: independent work in one
 parallel wave, several directions compared by a judge, laws a model cannot bend, a fallback,
-memory between runs. Start from the nearest recipe below, never from a blank file: copy its
+memory between runs. Start from the nearest Praxis recipe, never from a blank file: copy its
 folder, change the knobs its README names, run `nika check <file> --json --native-strict`. The
 recipes live in the plugin's `recipes/<name>/` (in the engine repository,
 `.agents/plugins/nika/recipes/`); each holds `workflow.nika`, its children, a `README.md` and a

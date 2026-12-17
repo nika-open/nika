@@ -1,4 +1,4 @@
-# Nika: intent → recipe (copy the nearest, adapt its knobs, `nika check --json --native-strict`)
+# Praxis recipes: intent → recipe (copy the nearest, adapt its knobs, `nika check --json --native-strict`)
 
 **Watching something over time?** Keep its memory in `.nika/state/<name>/` (`<name>` = the `nika:` name), with no `inputs:` key: no confirmation gate, no question at any run. Memory in `out/` or elsewhere makes check demand a gate. Copy `monitor-new`.
 
@@ -18,7 +18,7 @@
 | improve until good enough | refine-loop |
 | images on agent seats | image-series |
 
-Knobs: `for_each {items, max_parallel (absent = unbounded), max_items, fail_fast: false, deadline}`, `on_error {recover | skip, on_codes}`, `retry {max_attempts, on_codes}`, `group:` fold, `when:`, `after: terminal`, `returns:` + `max_tokens`. Output default: `out/<name>/`. Detail: skills/nika-authoring/references/patterns.md.
+Knobs: `for_each {items, max_parallel (absent = unbounded), max_items, fail_fast: false, deadline}`, `on_error {recover | skip, on_codes}`, `retry {max_attempts, on_codes}`, `group:` fold, `when:`, `after: terminal`, `returns:` + `max_tokens`. Output default: `out/<name>/`. Detail: the Praxis pattern map, skills/nika-authoring/references/patterns.md.
 
 Builtins (args: `nika catalog --tools --json`):
 - nika:fetch · web page, feed, API, crawl

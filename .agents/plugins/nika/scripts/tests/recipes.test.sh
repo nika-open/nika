@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# recipes.test.sh: the recipes and the atlas cannot rot.
+# recipes.test.sh: the Praxis recipes and the Praxis pattern map cannot rot.
 #
-# The plugin serves checked recipes (recipes/<name>/) and an atlas
+# The plugin serves checked Praxis recipes (recipes/<name>/) and the pattern map
 # (skills/nika-authoring/references/patterns.md) with a short index
 # (recipes/INDEX.md). An agent copies a recipe and trusts its numbers, so
 # every one of them is judged here by the binary, never by this file:

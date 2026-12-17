@@ -46,7 +46,8 @@ outputs: { new: "${{ tasks.fresh.output.new }}" }
 
 - **Verbs**: `infer` (a model: `prompt`, `max_tokens`, `schema` or `classify`), `invoke` (a
   builtin, an `mcp:` tool, a child `workflow`), `agent` (a bounded loop), `exec` (a program).
-- **Edges**: `with:` binds a value and makes the edge; `after: { a: success }` only orders.
+- **Edges**: `with:` binds a value and makes the edge; `after: { a: success }` only orders. Two
+  tasks share a wave unless one reads the other's value.
 - **Fan-in**: several bindings, or `group: g` on each member and `${{ group.g }}` in the reader.
 - **Branch, failure**: `when: ${{ with.n > 0 }}`, `retry: { max_attempts: 3 }`, `on_error:`,
   `after: { a: failure }`.
@@ -120,12 +121,16 @@ gate sits on such an effect, once, and only the person answers it.
 1. Read what the project has: `nika list` lists candidates; it does not certify them, and
    `nika explain <file>` reads one. Then the closest example: `nika try --all`, then
    `nika try <name> --source`.
-2. Draw the graph before any YAML: each task, the value it reads and from which task.
-3. `nika check <file> --native-strict` until clean; `--fix` applies the mechanical repairs.
+2. Draw the graph before any YAML: each task, the value it reads and from which task. Phases are a
+   way to think, not a chain of tasks.
+3. Check a value on the task that makes it (`schema:`, `returns:`), never with one more task. Only
+   an effect that leaves the machine waits for a check of its own.
+4. `nika check <file> --native-strict` until clean; `--fix` applies the mechanical repairs. It
+   prints the longest chain: cut each link that carries nothing, unless that order has a reason.
    `nika explain NIKA-XXXX` teaches a code. Never widen a grant to silence a finding.
-4. Rehearse with `--model mock/echo` when nothing leaves the machine and no task pins a model, with
+5. Rehearse with `--model mock/echo` when nothing leaves the machine and no task pins a model, with
    `--dry-run` otherwise.
-5. Hand over the file, its last check, what you chose and what you did not rehearse.
+6. Hand over the file, its last check, what you chose and what you did not rehearse.
 
 ## When a step needs more
 

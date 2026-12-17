@@ -43,7 +43,8 @@ analysis, and the learning tools below:
   entry; `full: true` is the whole document, the bytes the CLI's `--json`
   prints. The list is never JSON or YAML, so a client that parses a bare
   answer stops on it instead of reading a shorter catalog as complete.
-  `need` ranks `nika_builtin::needs_json`.
+  `need` ranks `nika_builtin::needs_json`, the table the authoring skill
+  prints (a test keeps the two equal).
 
 Running a workflow is deliberately **not** exposed (it needs the effect-permits
 boundary); `nika run` stays the gated, audited effectful path.

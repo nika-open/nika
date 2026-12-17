@@ -383,3 +383,62 @@ fn a_star_stands_for_any_run_of_characters() {
         assert_eq!(star(pattern, name), hit, "{pattern} {name}");
     }
 }
+
+const SKILL: &str = include_str!("../../../../.agents/plugins/nika/skills/nika-authoring/SKILL.md");
+
+/// The main skill prints the need table, row for row. The builtins it has no
+/// row for are named under it.
+#[test]
+fn the_skill_prints_the_need_table_of_the_binary() {
+    let (_, rest) = SKILL.split_once("<!-- needs:").expect("the table opens");
+    let (block, _) = rest.split_once("<!-- /needs -->").expect("and closes");
+    let printed: Vec<&str> = block
+        .lines()
+        .filter(|l| l.starts_with('|'))
+        .skip(2)
+        .collect();
+    let (_, named) = rest.split_once("Also `").expect("the other builtins");
+    let named = named.split("\n\n").next().expect("one paragraph");
+    let rows: Vec<String> = nika_builtin::needs_json()
+        .iter()
+        .filter(|row| {
+            let tool = row["tool"].as_str().expect("a tool");
+            let bare = tool.trim_start_matches("nika:");
+            !named.contains(&format!("{bare}`"))
+        })
+        .map(|row| {
+            let part = |key: &str| row[key].as_str().expect("text").replace('|', "\\|");
+            let tool = part("tool");
+            let bare = tool.trim_start_matches("nika:");
+            format!(
+                "| {} | `{bare}` {} | {} |",
+                part("for"),
+                part("with"),
+                part("gives")
+            )
+        })
+        .collect();
+    assert_eq!(printed, rows, "print it again:\n{}", rows.join("\n"));
+}
+
+/// The example the skill opens on is the shape most agents copy: it checks
+/// clean, and it runs tasks in parallel.
+#[test]
+fn the_example_the_skill_opens_on_checks_clean_and_is_parallel() {
+    let example = SKILL
+        .split_once("```yaml\n")
+        .and_then(|(_, rest)| rest.split_once("\n```"))
+        .map(|(example, _)| example)
+        .expect("an example");
+    let verdict = ask("nika_check", json!({ "workflow": example }));
+    assert!(verdict.starts_with("✔ clean"), "{verdict}");
+    let graph: Value =
+        serde_json::from_str(&ask("nika_inspect", json!({ "workflow": example }))).expect("graph");
+    let list = |key: &str| graph[key].as_array().cloned().unwrap_or_default();
+    let edges = list("edges");
+    let first = list("nodes")
+        .iter()
+        .filter(|node| edges.iter().all(|edge| edge["to"] != node["id"]))
+        .count();
+    assert!(first >= 2, "{graph}");
+}

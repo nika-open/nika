@@ -129,8 +129,12 @@ offer the mode or does not confirm it, the refusal before the prompt ends
 with the same sentence. What the harness does without asking may differ on
 that release.
 `nika check` reads neither the installed adapter's name nor its release, so
-its `[harness]` hint states the seat's row as it is, without that sentence,
-whichever adapter is installed.
+its `[harness]` hint states the seat's newest row as it is, without that
+sentence, whichever adapter is installed. On a seat measured on two releases
+whose boundaries differ, the hint then names the newest one and says what
+the older one does without asking: on the `codex` seat, `That is codex-acp
+2.16.1; on codex-acp 1.13.1, also measured, …`, so a machine still on 1.13.1
+is told that its project stays writable.
 
 An adapter the seat admits under another name has no measured row and is
 treated like the seats of the table's last line: no mode is selected, a

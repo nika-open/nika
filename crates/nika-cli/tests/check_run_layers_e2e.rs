@@ -345,14 +345,27 @@ fn a_harness_agent_task_is_told_its_boundary_and_keeps_its_bridged_grant() {
     );
     let check = rig.nika(&["check", "codex-image.nika"]);
     let out = text(&check.stdout);
+    // `nika check` reads no installed adapter: it states the seat's newest measured release
+    // (codex-acp 2.16.1, whose `read-only` is a read-only sandbox, measured live on 2026-12-17)
+    // and what the older one still admitted (1.13.1, whose `read-only` leaves the project
+    // writable) does without asking.
     assert!(
         out.contains(
             "[harness] an `agent:` task on codex runs in mode `read-only`: Nika judges each \
              approval it asks (journaled permit_checked), but without asking it reads any file; \
-             writes anywhere in the project, /tmp, $TMPDIR and its own ~/.codex (not only the \
-             fs.write paths); runs any program in its own sandbox"
+             writes anywhere in its own ~/.codex (not only the fs.write paths); runs any program \
+             in its own read-only sandbox"
         ) && out.contains("permits: does not bound that (`nika explain harness`)"),
         "the boundary is stated where the author reads: {out}"
+    );
+    assert!(
+        out.contains(
+            "That is codex-acp 2.16.1; on codex-acp 1.13.1, also measured, it runs in mode \
+             `read-only` and without asking it reads any file; writes anywhere in the project, \
+             /tmp, $TMPDIR and its own ~/.codex (not only the fs.write paths); runs any program \
+             in its own sandbox"
+        ),
+        "the older release's wider boundary is stated too: {out}"
     );
     assert!(
         !out.contains("`permits.exec` entry `cp`"),

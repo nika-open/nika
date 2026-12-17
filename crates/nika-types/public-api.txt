@@ -901,6 +901,7 @@ pub fn nika_types::access::HarnessBoundary::measures(&self, reported: &str) -> b
 pub const fn nika_types::access::HarnessBoundary::mode_for_writes(&self, writes: bool) -> &'static str
 pub fn nika_types::access::HarnessBoundary::newer_release(seat: &str, reported: (u32, u32, core::option::Option<u32>)) -> core::option::Option<nika_types::access::NewerRelease>
 pub fn nika_types::access::HarnessBoundary::newer_release_hint(agent_name: &str, reported: core::option::Option<&str>) -> core::option::Option<alloc::string::String>
+pub fn nika_types::access::HarnessBoundary::seat_check_advice(seat: &str, writes_granted: bool) -> core::option::Option<alloc::string::String>
 pub fn nika_types::access::HarnessBoundary::unasked(&self, writes_granted: bool) -> alloc::string::String
 impl core::clone::Clone for nika_types::access::HarnessBoundary
 pub fn nika_types::access::HarnessBoundary::clone(&self) -> nika_types::access::HarnessBoundary

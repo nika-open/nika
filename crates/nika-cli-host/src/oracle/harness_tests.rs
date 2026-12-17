@@ -38,12 +38,26 @@ fn a_harness_agent_task_is_told_its_boundary_and_keeps_its_bridged_grants() {
     assert_eq!((hints[0].0, hints[0].1), ("harness", "draw"));
     assert_eq!(
         hints[0].2,
-        nika_types::access::HarnessBoundary::CODEX_ACP_2.check_advice(true)
+        nika_types::access::HarnessBoundary::seat_check_advice("codex", true).expect("measured")
     );
     assert!(
         hints[0].2.contains("in mode `read-only`")
             && hints[0].2.contains("reads any file")
             && hints[0].2.contains("not only the fs.write paths"),
+        "{}",
+        hints[0].2
+    );
+    // Both measured releases: check reads no installed adapter, so a machine still on 1.13.1
+    // is told its project stays writable.
+    assert!(
+        hints[0]
+            .2
+            .contains("writes anywhere in its own ~/.codex (not only the fs.write paths)")
+            && hints[0].2.contains(
+                "on codex-acp 1.13.1, also measured, it runs in mode `read-only` and without \
+                 asking it reads any file; writes anywhere in the project, /tmp, $TMPDIR and its \
+                 own ~/.codex"
+            ),
         "{}",
         hints[0].2
     );

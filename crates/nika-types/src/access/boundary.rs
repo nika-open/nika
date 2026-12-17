@@ -22,6 +22,7 @@
 use alloc::borrow::ToOwned;
 use alloc::format;
 use alloc::string::String;
+use core::fmt::Write as _;
 
 use super::release::{AdapterRelease, major_of, reported_release, shown_release};
 
@@ -354,6 +355,38 @@ impl HarnessBoundary {
             "What the harness does without asking was measured on {}; {session}.",
             self.measured_on
         )
+    }
+
+    /// The `nika check` advice for an `agent:` task on the seat `seat`. `nika check` reads no
+    /// installed adapter, so it states the seat's newest row ([`Self::check_advice`]) and names
+    /// the release that row was measured on when the seat holds an older measured row whose
+    /// boundary reads otherwise, followed by what that older release does without asking, so a
+    /// machine still running it is not told the narrower boundary (the Codex seat: 1.13.1's
+    /// `read-only` leaves the project writable, 2.16.1's does not). `None` for a seat with no
+    /// measured row.
+    #[must_use]
+    pub fn seat_check_advice(seat: &str, writes_granted: bool) -> Option<String> {
+        let newest = Self::for_seat(seat)?;
+        let mut advice = newest.check_advice(writes_granted);
+        let older = Self::MEASURED.into_iter().filter(|row| {
+            row.seat == seat
+                && row.measured_on != newest.measured_on
+                && (row.unasked_clause(writes_granted) != newest.unasked_clause(writes_granted)
+                    || row.mode_for_writes(writes_granted)
+                        != newest.mode_for_writes(writes_granted))
+        });
+        for row in older {
+            let _ = write!(
+                advice,
+                " That is {}; on {}, also measured, it runs in mode `{}` and without asking it \
+                 {}.",
+                newest.measured_on,
+                row.measured_on,
+                row.mode_for_writes(writes_granted),
+                row.unasked_clause(writes_granted)
+            );
+        }
+        Some(advice)
     }
 
     /// The measured boundary of the seat `id` (`codex`): its newest row.
@@ -947,6 +980,32 @@ mod tests {
             HarnessBoundary::newer_release("gemini-cli", (0, 1, None)),
             None
         );
+    }
+
+    /// `nika check` reads no installed adapter: on the Codex seat it states the 2.16.1 row and
+    /// what 1.13.1 does otherwise, so a machine still on 1.13.1 is not told that the project
+    /// stays unwritten. A seat with one row states that row alone.
+    #[test]
+    fn a_seat_measured_on_two_releases_is_told_both() {
+        for writes in [false, true] {
+            let advice = HarnessBoundary::seat_check_advice("codex", writes).expect("measured");
+            let newest = HarnessBoundary::CODEX_ACP_2.check_advice(writes);
+            assert!(advice.starts_with(&newest), "{advice}");
+            let older = HarnessBoundary::CODEX_ACP.unasked_clause(writes);
+            assert_eq!(
+                &advice[newest.len()..],
+                alloc::format!(
+                    " That is codex-acp 2.16.1; on codex-acp 1.13.1, also measured, it runs in \
+                     mode `read-only` and without asking it {older}."
+                )
+            );
+            assert!(older.contains("the project, /tmp, $TMPDIR and its own ~/.codex"));
+        }
+        assert_eq!(
+            HarnessBoundary::seat_check_advice("claude-code", true),
+            Some(HarnessBoundary::CLAUDE_AGENT_ACP.check_advice(true))
+        );
+        assert_eq!(HarnessBoundary::seat_check_advice("kimi-code", true), None);
     }
 
     /// The 2.x row: its read-only sandbox leaves only Codex's own folder written without

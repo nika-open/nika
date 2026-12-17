@@ -597,10 +597,8 @@ fn harness_hints(wf: &RawWorkflow, seated: &[(String, String)]) -> Vec<nika_chec
         .is_some_and(|fs| !fs.write.is_empty());
     (seated.iter())
         .map(|(task, seat)| {
-            let advice = nika_types::access::HarnessBoundary::for_seat(seat).map_or_else(
-                || nika_types::access::unmeasured_check_advice(seat),
-                |boundary| boundary.check_advice(writes),
-            );
+            let advice = nika_types::access::HarnessBoundary::seat_check_advice(seat, writes)
+                .unwrap_or_else(|| nika_types::access::unmeasured_check_advice(seat));
             nika_check::Hint::harness(task, advice)
         })
         .collect()

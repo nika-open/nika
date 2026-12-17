@@ -366,15 +366,23 @@ pub enum VerbAgentError {
     /// The task declares `images: { save: }` and its harness session delivered no image
     /// bytes (NIKA-471 · wire `NIKA-AGENT-007` · spec 02 §Harness images): none was
     /// generated, or the harness only REPORTED a saved path, which is never opened. The
-    /// declared file is never left unwritten behind a success.
+    /// declared file is never left unwritten behind a success. When the turn's text shows that
+    /// the seat's image tool refused to draw (its quota spent, or no capacity), the message
+    /// opens with that cause, so a person reads why before what.
     #[error(
-        "the task declares `images: {{ save: }}` and its session delivered no image bytes \
+        "{}the task declares `images: {{ save: }}` and its session delivered no image bytes \
          ({reported} path(s) the harness reported were not opened, by design){}{}",
+        refusal_words(.refusal.as_deref()),
         folder_words(.folder.as_deref()),
         folder_words(.draws.as_deref())
     )]
     #[diagnostic(code(nika::verb::agent_no_image))]
     NoImage {
+        /// Why the seat's image tool drew nothing, read from the turn's own text by the harness
+        /// image delivery (`image_tool_refusal`): its quota spent (HTTP 429, with the
+        /// reset time the seat stated, as the seat's estimate) or no capacity (HTTP 503). `None`
+        /// when the text names no such refusal.
+        refusal: Option<String>,
         /// How many image observations carried only a reported path.
         reported: usize,
         /// On a seat whose images are read from its session folder, why that read gave none
@@ -680,6 +688,11 @@ fn folder_words(folder: Option<&str>) -> String {
     folder.map_or_else(String::new, |why| format!("; {why}"))
 }
 
+/// The cause that opens a [`VerbAgentError::NoImage`] message, when the turn named one.
+fn refusal_words(refusal: Option<&str>) -> String {
+    refusal.map_or_else(String::new, |why| format!("{why}. Nothing was saved: "))
+}
+
 /// A stopped seat turn's message, before its recovery hint: what the turn's word means. The two
 /// words only the seat's stop gives (`end_turn`, `unanswered`) say what happened once it was
 /// asked, before the session completed; they name no `timeout:`, since a caller may ask the
@@ -948,6 +961,7 @@ mod tests {
     #[test]
     fn a_missing_saved_image_is_agent_007_a_verdict_with_its_message() {
         let err = VerbAgentError::NoImage {
+            refusal: None,
             reported: 1,
             folder: None,
             draws: None,
@@ -1008,6 +1022,7 @@ mod tests {
             Some(serde_json::json!({"partial_output": "a red boat"}))
         );
         let absent = VerbAgentError::NoImage {
+            refusal: None,
             reported: 0,
             folder: Some("its session folder was absent after the turns".to_owned()),
             draws: None,
@@ -1019,6 +1034,48 @@ mod tests {
                 .to_string()
                 .ends_with("by design); its session folder was absent after the turns"),
             "{absent}"
+        );
+    }
+
+    /// A seat whose image tool refused to draw names that cause first: a person reads « quota
+    /// spent, back after 3h19m2s » before the save's bookkeeping, and the seat's words stay whole
+    /// at `partial_output`.
+    #[test]
+    fn a_refused_draw_opens_its_message_with_the_cause() {
+        let said = "Encountered error in tool execution: image generation quota exceeded, try \
+                    again later: transport error (ResourceExhausted, HTTP 429): You have exhausted \
+                    your capacity on this model. Your quota will reset after 3h19m2s.";
+        let err = VerbAgentError::NoImage {
+            // The words `harness_images::image_tool_refusal` gives for this text (its own tests,
+            // under the `access-harness` feature, pin them).
+            refusal: Some(
+                "its image tool refused to draw: the seat's image quota is spent (HTTP 429), and \
+                 the seat says it resets after 3h19m2s (its own estimate; a draw may pass sooner)"
+                    .to_owned(),
+            ),
+            reported: 0,
+            folder: Some("its session folder held no new image".to_owned()),
+            draws: None,
+            partial_output: said.to_owned(),
+            spend: Box::default(),
+        };
+        assert_eq!(err.spec_code(), "NIKA-AGENT-007");
+        let message = err.to_string();
+        assert!(
+            message.starts_with(
+                "its image tool refused to draw: the seat's image quota is spent (HTTP 429), and \
+                 the seat says it resets after 3h19m2s (its own estimate; a draw may pass \
+                 sooner). Nothing was saved: the task declares `images: { save: }`"
+            ),
+            "{message}"
+        );
+        assert!(
+            message.ends_with("; its session folder held no new image"),
+            "{message}"
+        );
+        assert_eq!(
+            VerbAgentError::details_of(&err),
+            Some(serde_json::json!({"partial_output": said}))
         );
     }
 

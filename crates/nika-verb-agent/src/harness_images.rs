@@ -197,6 +197,61 @@ fn whole_text(output: &AgentOutput, message: &serde_json::Value) -> String {
     }
 }
 
+/// Why the seat's image tool drew nothing, read from the turn's own text (the seat's words, as a
+/// failure keeps them), or `None` when that text names no refusal Nika recognises.
+///
+/// Measured on Antigravity CLI 1.5.29 (16 December 2026): its image tool answers a spent quota
+/// with `image generation quota exceeded … (ResourceExhausted, HTTP 429): You have exhausted your
+/// capacity on this model. Your quota will reset after 3h19m2s.`, and a busy model with
+/// `HTTP 503 … No capacity available`. The reset time is the seat's own estimate: a draw was
+/// measured to succeed 75 s after a refusal that announced more than three hours, so it is
+/// reported as said, never acted on.
+pub(crate) fn image_tool_refusal(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    let quota = [
+        "resource_exhausted",
+        "resourceexhausted",
+        "http 429",
+        "code 429",
+        "quota exceeded",
+    ]
+    .iter()
+    .any(|word| lower.contains(word));
+    if quota {
+        return Some(match reset_after(text) {
+            Some(span) => format!(
+                "its image tool refused to draw: the seat's image quota is spent (HTTP 429), and \
+                 the seat says it resets after {span} (its own estimate; a draw may pass sooner)"
+            ),
+            None => "its image tool refused to draw: the seat's image quota is spent (HTTP 429)"
+                .to_owned(),
+        });
+    }
+    let capacity = ["http 503", "code 503", "no capacity available"]
+        .iter()
+        .any(|word| lower.contains(word));
+    capacity.then(|| {
+        "its image tool had no capacity to draw (HTTP 503): the seat is busy, and a later attempt \
+         may draw"
+            .to_owned()
+    })
+}
+
+/// The span after `reset after ` in a refusal (`3h19m2s`), as the seat wrote it: ASCII digits
+/// and unit letters only, at most 16 of them, so nothing else of the text rides along.
+fn reset_after(text: &str) -> Option<&str> {
+    const MARK: &str = "reset after ";
+    let start = text.to_ascii_lowercase().find(MARK)? + MARK.len();
+    let rest = text.get(start..)?;
+    let end = rest
+        .find(|c: char| !(c.is_ascii_digit() || matches!(c, 'd' | 'h' | 'm' | 's')))
+        .unwrap_or(rest.len())
+        .min(16);
+    let span = rest.get(..end)?;
+    span.starts_with(|c: char| c.is_ascii_digit())
+        .then_some(span)
+}
+
 /// The message `.output` holds without `images:` (text, or the validated object).
 fn message(value: &AgentValue) -> serde_json::Value {
     match value {
@@ -237,11 +292,13 @@ where
         if let Some(save) = &request.save {
             refuse_a_fifth_image(&received, || whole_text(&output, &message))?;
             if received.is_empty() {
+                let partial_output = whole_text(&output, &message);
                 return Err(VerbAgentError::NoImage {
+                    refusal: image_tool_refusal(&partial_output),
                     reported: reported_only,
                     folder: folder.map(|read| read.state.why().to_owned()),
                     draws,
-                    partial_output: whole_text(&output, &message),
+                    partial_output,
                     spend: Box::default(),
                 });
             }
@@ -315,6 +372,57 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The words Antigravity CLI 1.5.29 sent for a spent image quota (16 December 2026), the
+    /// reset time kept as the seat wrote it.
+    #[test]
+    fn a_spent_image_quota_is_named_with_the_reset_the_seat_stated() {
+        let said = "Encountered error in tool execution: image generation quota exceeded, try \
+                    again later: transport error (ResourceExhausted, HTTP 429): You have \
+                    exhausted your capacity on this model. Your quota will reset after 3h19m2s.: \
+                    RESOURCE_EXHAUSTED (code 429)";
+        assert_eq!(
+            image_tool_refusal(said).as_deref(),
+            Some(
+                "its image tool refused to draw: the seat's image quota is spent (HTTP 429), and \
+                 the seat says it resets after 3h19m2s (its own estimate; a draw may pass sooner)"
+            )
+        );
+    }
+
+    #[test]
+    fn a_quota_refusal_without_a_reset_time_names_none() {
+        assert_eq!(
+            image_tool_refusal("RESOURCE_EXHAUSTED: quota exceeded").as_deref(),
+            Some("its image tool refused to draw: the seat's image quota is spent (HTTP 429)")
+        );
+        assert_eq!(reset_after("Your quota will reset after soon."), None);
+        assert_eq!(
+            reset_after("reset after 12h30m0s and more"),
+            Some("12h30m0s")
+        );
+    }
+
+    #[test]
+    fn a_busy_image_model_is_named_as_no_capacity() {
+        let said = "generate_image failed: HTTP 503 Service Unavailable: No capacity available \
+                    for model gemini-3.1-flash-image";
+        assert!(image_tool_refusal(said).is_some_and(|why| {
+            why.starts_with("its image tool had no capacity to draw (HTTP 503)")
+        }),);
+    }
+
+    /// Only the refusal's own words count: a turn that drew nothing for another reason, or that
+    /// merely mentions a number, names no cause.
+    #[test]
+    fn a_turn_that_names_no_refusal_gives_no_cause() {
+        assert_eq!(image_tool_refusal("Image generated."), None);
+        assert_eq!(
+            image_tool_refusal("I drew 429 red boats and saved them."),
+            None
+        );
+        assert_eq!(image_tool_refusal(""), None);
+    }
 
     fn permits(write: &[&str]) -> nika_schema::types::Permits {
         let mut permits = nika_schema::types::Permits::new();

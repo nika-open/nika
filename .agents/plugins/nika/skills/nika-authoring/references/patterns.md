@@ -234,3 +234,10 @@ with one prompt, and judged blind by a model of another family in both orders. W
 Argument contracts come from the binary: `nika catalog --tools --json`, the oracle's
 `nika_tools`, or the language server's hover on a `tool:` value, which lists the builtin's
 arguments in one call.
+
+## Where this map sits
+
+This map belongs to the [authoring skill](../SKILL.md): the skill says how to write, check and
+hand over a workflow, and this map says which shape to give it. In the plugin, `recipes/INDEX.md`
+names the recipe to copy for each family, and each recipe folder holds its workflow, README and
+`recipe.yaml`.

@@ -165,6 +165,17 @@ judge or gallery unless asked. Wins on: one wave for every image, no metered API
 live: four images in one 51 s wave; Antigravity drew one before its image quota ran out
 (HTTP 429) and Codex drew three, landscape although 1:1 was asked. An image from an API instead: `nika:image_generate` (pack `og-images`).
 
+**10 · Review with evidence** · `recipes/pr-review` · 7 tasks, 6 waves, 2 slow
+`diff + about → review ×4 lenses (one wave, strong model) → grounded (jq) → referee → ranked`.
+Each finding quotes a diff line; jq marks a quote the diff does not hold. *Measured* on three
+public benchmark changes: 16 of 21 known defects against 14 for the same model alone, in
+about twice its time; the same lenses on a fast model lost.
+
+**11 · One source, many channels** · `recipes/repurpose` · 9 tasks, 8 waves, 3 slow
+`article → leads (one per channel) → drafts ×(channels × angles) (one wave) → laws (jq) → judge (as a set) → posts`.
+*Measured* on one article: preferred by a blind judge in both orders, in less time than one
+prompt.
+
 ## What wins, measured
 
 Eight known requests were run for real on three model families, each against the same model

@@ -10,6 +10,8 @@
 | fields from one text | typed-call |
 | same step for every item | fan-out-map |
 | best of N versions | ensemble-judge |
+| review a pull request, with evidence | pr-review |
+| one article into posts per channel | repurpose |
 | answer from sources, cited | research-brief |
 | survive a model outage | fallback-route |
 | every file of a folder | map-reduce-files |

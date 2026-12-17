@@ -261,3 +261,68 @@ async fn a_symlinked_name_is_never_followed_for_the_copy() {
     );
     assert!(record(&scratch, 1).get("original").is_none());
 }
+
+/// The permission bits of `path`.
+#[cfg(unix)]
+fn bits(path: &std::path::Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::metadata(path).expect("stat").permissions().mode() & 0o7777
+}
+
+/// As a run stages them: a relative staging directory under a project whose path holds a link,
+/// its `.nika` there or not. The copy exists, `0600` in a `0700` folder, whatever the original's
+/// bits and whichever entry makes the folder.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_original_is_kept_0600_in_a_0700_folder_also_through_a_link() {
+    use std::os::unix::fs::PermissionsExt as _;
+    for (made, created_first, linked) in [
+        (false, false, false),
+        (false, false, true),
+        (true, false, true),
+        (true, true, true),
+        (false, true, false),
+    ] {
+        let scratch = Scratch::new();
+        let real = scratch.0.join("real");
+        std::fs::create_dir_all(&real).expect("project");
+        if made {
+            std::fs::create_dir_all(real.join(".nika")).expect("state folder");
+        }
+        let root = if linked {
+            let door = scratch.0.join("door");
+            std::os::unix::fs::symlink(&real, &door).expect("link");
+            door
+        } else {
+            real.clone()
+        };
+        let fs = nika_fs::AnchoredFs::new(root);
+        let staging = std::path::Path::new(".nika/originals/run");
+        let origins = WriteOrigins::new(staging.to_path_buf());
+        if created_first {
+            origins.note(&fs, "report.md").await;
+        }
+        for mode in [0o600, 0o644, 0o755] {
+            let case = format!("{made} {created_first} {linked} {mode:o}");
+            let name = format!("notes-{mode:o}.md");
+            let notes = real.join(&name);
+            std::fs::write(&notes, "my own notes").expect("seed");
+            std::fs::set_permissions(&notes, std::fs::Permissions::from_mode(mode)).expect("mode");
+            origins.note(&fs, &name).await;
+
+            let Some(WriteOrigin::Existed { original: Ok(copy) }) = origins.origin(&name) else {
+                panic!("{case}: {:?}", origins.origin(&name));
+            };
+            assert!(copy.starts_with(staging), "{case}: {}", copy.display());
+            let copy = real.join(copy);
+            assert_eq!(
+                std::fs::read_to_string(&copy).expect("copy"),
+                "my own notes",
+                "{case}"
+            );
+            assert_eq!(bits(&copy), 0o600, "{case}");
+            assert_eq!(bits(&real.join(staging)), 0o700, "{case}");
+            assert_eq!(bits(&notes), mode, "{case}: the original is as it was");
+        }
+    }
+}

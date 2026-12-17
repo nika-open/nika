@@ -52,8 +52,10 @@ subagents, do the step yourself with the skill; the steps do not change.
    naming it, only when the plan holds something they did not ask for and that
    is a real risk: a send, an effect outside the project, a paid model with no
    ceiling, something that cannot be undone, publishing.
-3. **Build by phase.** Write one phase, `nika check`, repair, then the next:
-   the `nika-author` role, or the `nika-authoring` skill.
+3. **Draw the graph, check it, repair.** Draw the whole graph with its waves,
+   run `nika check`, repair finding by finding; a phase is a way of thinking
+   about the job, not a unit you write: the `nika-author` role, or the
+   `nika-authoring` skill.
 4. **Review cold.** Above eight tasks, or when an effect leaves the machine,
    a reviewer that saw only the person's sentence and the file judges it:
    the `nika-reviewer` role, or the same five questions answered from the

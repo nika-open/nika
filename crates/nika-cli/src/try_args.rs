@@ -13,6 +13,7 @@ use clap::Args;
 use crate::{Theme, VerbOutput, verbs};
 
 /// The `try` clap surface — the showroom door and its rehearsal seat.
+#[allow(clippy::struct_excessive_bools)] // independent command-line flags
 #[derive(Args)]
 pub(crate) struct TryArgs {
     /// Example slug (bare `nika try` shows the storefront).
@@ -21,6 +22,10 @@ pub(crate) struct TryArgs {
     /// `nika try` shows the pack first-run shelf).
     #[arg(long)]
     all: bool,
+    /// Print the example's file, its child workflows after it, and run
+    /// nothing.
+    #[arg(long, requires = "slug")]
+    source: bool,
     /// Run on a REAL seat instead of the default mock rehearsal
     /// (`<provider>/<name>` — the example's own `model:` via `self`).
     #[arg(long, value_name = "PROVIDER/NAME")]
@@ -57,12 +62,15 @@ pub(crate) struct TryArgs {
     pub(crate) answer: Vec<String>,
 }
 
-/// The listing half — `Some(output)` when no slug was named (the
-/// composition root emits it), `None` when the caller must rehearse.
+/// The half that runs nothing — the shelf when no slug was named, the text
+/// of the example under `--source` (the composition root emits it); `None`
+/// when the caller must rehearse.
 pub(crate) fn listing(args: &TryArgs, plain_theme: Theme) -> Option<VerbOutput> {
-    args.slug
-        .is_none()
-        .then(|| verbs::examples::shelf_or_front(args.all, plain_theme))
+    match args.slug.as_deref() {
+        None => Some(verbs::examples::shelf_or_front(args.all, plain_theme)),
+        Some(slug) if args.source => Some(verbs::examples::source(slug)),
+        Some(_) => None,
+    }
 }
 
 /// The rehearsal half — the named example runs on its seat (the mock
@@ -82,4 +90,33 @@ pub(crate) fn rehearse(args: &TryArgs, plain_theme: Theme) -> u8 {
         (&args.answer, args.resume.as_deref()),
         plain_theme,
     )
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use clap::Parser as _;
+
+    use super::listing;
+    use crate::{Cli, Command, Theme};
+
+    /// `--source` prints the example and rehearses nothing; a slug alone
+    /// rehearses; `--source` without a slug is refused before anything runs.
+    #[test]
+    fn source_prints_the_example_and_rehearses_nothing() {
+        let plain = Theme::new(false, false, false);
+        let parsed = |words: &[&str]| match Cli::try_parse_from(words) {
+            Ok(Cli {
+                command: Some(Command::Try(args)),
+                ..
+            }) => Some(args),
+            _ => None,
+        };
+        let source = parsed(&["nika", "try", "01-hello", "--source"]).expect("parses");
+        let printed = listing(&source, plain).expect("printed, not rehearsed");
+        assert_eq!(Some(printed.text.as_str()), nika_pack::example("01-hello"));
+        let slug = parsed(&["nika", "try", "01-hello"]).expect("parses");
+        assert!(listing(&slug, plain).is_none(), "a slug alone rehearses");
+        assert!(parsed(&["nika", "try", "--source"]).is_none());
+    }
 }

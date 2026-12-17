@@ -673,7 +673,7 @@ mod tests {
         let notes = super::fruit_notes(&said_view("\"ok.\""), false, Some("snippets-weekly-radar"));
         assert!(
             notes.iter().any(|n| n
-                == "rehearsal · snippets/weekly-radar. explore authoring skeletons: nika compile --list"),
+                == "rehearsal · snippets/weekly-radar. read its source: nika try snippets/weekly-radar --source · explore authoring skeletons: nika compile --list"),
             "{notes:?}"
         );
     }
@@ -684,7 +684,7 @@ mod tests {
         assert!(
             notes
                 .iter()
-                .any(|n| n == "rehearsal · competitor-radar. explore authoring skeletons: nika compile --list"),
+                .any(|n| n == "rehearsal · competitor-radar. read its source: nika try competitor-radar --source · explore authoring skeletons: nika compile --list"),
             "UX-3: {notes:?}"
         );
         assert!(

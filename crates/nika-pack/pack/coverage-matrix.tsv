@@ -625,6 +625,8 @@ authority	NIKA-SEC-015	check-reject	conformance/tests/core/order/004-mcp-tool-be
 composition	NIKA-SEC-015	check-reject	conformance/tests/deep/composition/019-mcp-child-before-exec-refused/input.yaml
 composition	NIKA-SEC-015	check-reject	conformance/tests/deep/composition/020-child-whose-graph-does-not-analyse-refused/input.yaml
 composition	(positive)	positive-check	conformance/tests/deep/composition/021-child-reads-its-own-route-passes
+composition	(positive)	positive-check	conformance/tests/deep/composition/022-literal-member-of-the-child-choice-passes
+composition	NIKA-COMP-004	check-reject	conformance/tests/deep/composition/023-literal-outside-the-child-choice-refused
 authority	NIKA-SEC-009	check-reject	conformance/tests/core/authority/059-agent-holding-the-three-legs-choice-gate-untested-refused
 authority	NIKA-SEC-015	check-reject	conformance/tests/core/order/005-templated-notify-channel-before-exec-violation
 verbs	(positive)	positive-check	conformance/tests/core/verbs-shape/031-agent-vision-on-seat-valid

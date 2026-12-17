@@ -466,8 +466,10 @@ async fn observed(answers: Vec<Answer>) -> (CompileOutcome, Vec<Meta>, Canned) {
 // ── Product parity with the reference ───────────────────────────────────────────────────────
 
 /// Reviewed prompt identities for [`three_calls`] under the unchanged legacy framing.
-/// Unchanged at nika-spec c3d62cb2 (nika-spec #504): a model task selects its own route, a text
-/// the System message does not quote. Unchanged at nika-spec 3202c03e (nika-spec #503): `infer:`
+/// Unchanged at nika-spec d5c3faa2 (nika-spec #506): a literal argument fits a child's closed
+/// choice, a conformance fixture the System message does not quote. Unchanged at nika-spec
+/// c3d62cb2 (nika-spec #504): a model task selects its own route, a text the System message
+/// does not quote. Unchanged at nika-spec 3202c03e (nika-spec #503): `infer:`
 /// gains `classify:`, a text the System message does not quote. Captured on 2026-12-15 at nika-spec aa5e24b7, whose vendored pack
 /// says why a fetch failed: the `nika:fetch` contract the System message quotes gains
 /// `error.details.failure`, its ten classes and their laws. Before it, at nika-spec 7b7cc694,

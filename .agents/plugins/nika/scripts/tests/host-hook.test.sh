@@ -21,7 +21,8 @@ command -v python3 >/dev/null 2>&1 || {
 }
 T="$(cd -P "$(mktemp -d)" && pwd)" # the real folder: the adapter resolves links
 trap 'rm -rf "$T"' EXIT
-mkdir -p "$T/kit/scripts" "$T/log" "$T/work/dirty" "$T/work/clean" "$T/work/sub"
+mkdir -p "$T/kit/scripts" "$T/log" "$T/work/dirty" "$T/work/clean" "$T/work/sub/inner" "$T/work/other" "$T/outside"
+ln -s "$T/outside" "$T/work/link-out"
 cp "$ADAPTER" "$T/kit/scripts/host-hook.py"
 fails=0
 
@@ -40,7 +41,7 @@ stub() { # stub <name> <body>: a kit script that logs its payload, then runs bod
 # shellcheck disable=SC2016
 stub check-on-edit.sh 'case "$in" in *bad*) echo "FINDING in the bad workflow" >&2; exit 2 ;; esac; echo "{}"'
 # shellcheck disable=SC2016
-stub guard-run.sh 'case "$in" in *"nika run bad"*) echo "DENIED: the check is red" >&2; exit 2 ;; *ask-me*) echo "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"say yes\"}}" ;; esac; exit 0'
+stub guard-run.sh 'case "$in" in *"run bad"*) echo "DENIED: the check is red" >&2; exit 2 ;; *ask-me*) echo "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"say yes\"}}" ;; esac; exit 0'
 # shellcheck disable=SC2016
 stub stop-gate.sh 'case "$in" in *"\"stop_hook_active\": true"*) exit 0 ;; *dirty*) echo "fix the red workflow" >&2; exit 2 ;; esac; exit 0'
 stub session-context.sh 'echo "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"CTX-LINE\"}}"'
@@ -48,7 +49,7 @@ stub session-status.sh 'echo "{\"hookSpecificOutput\":{\"hookEventName\":\"Sessi
 
 send() { cat >"$T/in"; } # send : the next payload, from stdin
 play() {                 # play <args...> : the sent payload -> "$T/out" "$T/err", rc in $rc
-  rm -f "$T"/log/*
+  rm -f "$T"/log/* "$T"/where-*
   rc=0
   python3 -I "$T/kit/scripts/host-hook.py" "$@" <"$T/in" >"$T/out" 2>"$T/err" || rc=$?
 }
@@ -133,34 +134,56 @@ agy_pre run_command "ls" | send
 play antigravity pre-tool
 expect "antigravity · the guard runs in the agent's working folder, which is also its project folder, never the adapter's" \
   "$([ "$(cat "$T/where-guard-run.sh")" = "$T/work|$T/work" ] && echo 0 || echo 1)" "$(cat "$T/where-guard-run.sh")"
+# where() : the folder the guard ran in | the CLAUDE_PROJECT_DIR it was given
+where() { cat "$T/where-guard-run.sh" 2>/dev/null; }
 agy_pre_in "\"$T/work/sub\"" "nika run bad.nika" | send
 play antigravity pre-tool
-expect "antigravity · a command's own Cwd is the payload cwd, the working folder and CLAUDE_PROJECT_DIR" \
+expect "antigravity · a command's own Cwd is its payload cwd and working folder; the workspace root stays CLAUDE_PROJECT_DIR" \
   "$(
     f="$T/log/$(ls "$T/log")"
-    [ "$(jget "$f" cwd)" = "$T/work/sub" ] && [ "$(cat "$T/where-guard-run.sh")" = "$T/work/sub|$T/work/sub" ] && [ "$(jget "$T/out" decision)" = deny ] && echo 0 || echo 1
+    [ "$(jget "$f" cwd)" = "$T/work/sub" ] && [ "$(where)" = "$T/work/sub|$T/work" ] && [ "$(jget "$T/out" decision)" = deny ] && echo 0 || echo 1
   )" \
-  "$(cat "$T"/log/* "$T/where-guard-run.sh") $(cat "$T/out")"
-agy_pre_in '"sub"' "ls" | send
+  "$(cat "$T"/log/*) $(where) $(cat "$T/out")"
+agy_pre_in '"other"' "ls" "$T/work/sub" | send
 play antigravity pre-tool
-expect "antigravity · a relative Cwd is read against the agent's working folder" \
-  "$([ "$(cat "$T/where-guard-run.sh")" = "$T/work/sub|$T/work/sub" ] && echo 0 || echo 1)" "$(cat "$T/where-guard-run.sh")"
-agy_pre_in '"gone/away"' "nika run flow.nika" | send
+expect "antigravity · a relative Cwd is read against the first workspace folder, as Antigravity reads it" \
+  "$([ "$(where)" = "$T/work/other|$T/work" ] && echo 0 || echo 1)" "$(where)"
+agy_pre_in '"~/inner"' "ls" | send
+HOME="$T/work/sub" play antigravity pre-tool
+expect "antigravity · a Cwd that starts with ~ is read from the home folder" \
+  "$([ "$(where)" = "$T/work/sub/inner|$T/work" ] && echo 0 || echo 1)" "$(where)"
+agy_pre_in '"gone/away"' "ni''ka run bad.nika" | send
 play antigravity pre-tool
-expect "antigravity · a nika command whose Cwd cannot be resolved is denied, the guard never judging the root instead" \
+expect "antigravity · a command whose Cwd does not resolve is judged from the workspace root, whatever it names" \
+  "$([ "$(where)" = "$T/work|$T/work" ] && [ "$(jget "$T/out" decision)" = deny ] && echo 0 || echo 1)" "$(where) $(cat "$T/out")"
+# The command text is literal shell for the host: its $ must not expand here.
+# shellcheck disable=SC2016
+agy_pre_in '"gone/away"' 'N=$HOME/.local/bin/nika; $N run bad.nika' | send
+play antigravity pre-tool
+expect "antigravity · a name held in a variable is the guard's to decode, not this adapter's" \
+  "$([ "$(logs)" -eq 1 ] && [ "$(jget "$T/out" decision)" = deny ] && echo 0 || echo 1)" "logs=$(logs) $(cat "$T/out")"
+agy_pre_in '7' "ls" | send
+play antigravity pre-tool
+expect "antigravity · a Cwd that is not a path is judged from the workspace root" \
+  "$([ "$(where)" = "$T/work|$T/work" ] && echo 0 || echo 1)" "$(where) $(cat "$T/out")"
+agy_pre_in "\"$T/outside\"" "ls" | send
+play antigravity pre-tool
+expect "antigravity · a Cwd outside the workspace folders is refused, and the guard is not asked to judge it" \
   "$([ "$(jget "$T/out" decision)" = deny ] && [ "$(logs)" -eq 0 ] && echo 0 || echo 1)" "$(cat "$T/out") logs=$(logs)"
-agy_pre_in '"gone/away"' "ls -la" | send
+agy_pre_in '"link-out"' "ls" | send
 play antigravity pre-tool
-expect "antigravity · another command whose Cwd cannot be resolved gets no opinion, and no guard run" \
-  "$([ "$(cat "$T/out")" = '{}' ] && [ "$(logs)" -eq 0 ] && echo 0 || echo 1)" "$(cat "$T/out") logs=$(logs)"
-agy_pre_in '7' "nika run flow.nika" | send
+expect "antigravity · a Cwd that leads outside through a link is refused too" \
+  "$([ "$(jget "$T/out" decision)" = deny ] && [ "$(logs)" -eq 0 ] && echo 0 || echo 1)" "$(cat "$T/out") logs=$(logs)"
+printf '{"hookEventName":"PreToolUse","conversationId":"c1","cwd":"","toolCall":{"id":"t","name":"run_command","args":{"CommandLine":"ls -la"}}}' | send
 play antigravity pre-tool
-expect "antigravity · a Cwd that is not a path is denied for a nika command" \
+expect "antigravity · with no workspace folder at all, every command is denied" \
   "$([ "$(jget "$T/out" decision)" = deny ] && [ "$(logs)" -eq 0 ] && echo 0 || echo 1)" "$(cat "$T/out")"
-printf '{"hookEventName":"PreToolUse","conversationId":"c1","cwd":"","toolCall":{"id":"t","name":"run_command","args":{"CommandLine":"nika run flow.nika"}}}' | send
+mv "$T/kit/scripts/guard-run.sh" "$T/kit/scripts/guard-run.off"
+agy_pre run_command "ls" | send
 play antigravity pre-tool
-expect "antigravity · a nika command with no working folder at all is denied" \
-  "$([ "$(jget "$T/out" decision)" = deny ] && [ "$(logs)" -eq 0 ] && echo 0 || echo 1)" "$(cat "$T/out")"
+expect "antigravity · any command the guard could not judge is shown to the person (ask), whatever it names" \
+  "$([ "$(jget "$T/out" decision)" = ask ] && echo 0 || echo 1)" "$(cat "$T/out")"
+mv "$T/kit/scripts/guard-run.off" "$T/kit/scripts/guard-run.sh"
 
 # --- Antigravity: PostToolUse --------------------------------------------
 agy_post() { printf '{"hookEventName":"PostToolUse","conversationId":"c1","cwd":"%s","toolCall":{"id":"t","name":"%s","args":{"Path":"%s","Content":"x"}},"result":"Wrote the file.","error":""}' "$T/work" "$1" "$2"; }

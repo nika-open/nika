@@ -5,9 +5,10 @@
   file that no longer matches its source. Claude Code keeps running the command when a skill
   shares its name. Antigravity gets a manifest of its own (`.antigravity-plugin/plugin.json`),
   its MCP file and its hook file, whose payloads `scripts/host-hook.py` rewrites for the kit's
-  scripts: the guard refuses a red `nika run` there too, judged in the folder the command runs in
-  (a `nika` command whose folder cannot be resolved is denied), and never answers allow. Each hook
-  command starts from the plugin root Antigravity names, never from a relative path.
+  scripts: every shell command reaches the guard, which refuses a red `nika run` there too, judged
+  in the folder the command runs in (read as Antigravity reads it) with the workspace root as the
+  project; a folder outside the workspace, or no workspace at all, is refused, and the adapter
+  never answers allow. Each hook command starts from the plugin root Antigravity names.
   `scripts/host-proof.sh` installs the kit into a home that exists for the run and asks each
   installed host what it loaded, with no model call. `nika init` also writes `GEMINI.md`, which
   imports `AGENTS.md`: Gemini CLI does not read `AGENTS.md` by default.

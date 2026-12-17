@@ -1,8 +1,10 @@
 # Recipe · gather in parallel, then synthesise with citations: a fixed set of sources becomes
 # a brief whose every claim points at a numbered source.
 #
-#   admit ── pages ×N (fetch, one wave) ── readable ── notes ×N (typed, one wave) ── grounded
-#         ── enough ── brief ── cited ── admit_cites ── save_brief · save_sources
+#   pages ×N (fetch, one wave) ── readable ── notes ×N (typed, one wave) ── grounded ─┬─ enough
+#     ┌──────────────────────────────────────────────────────────────────────────────┘
+#     └─ brief ── cited ─┬─ admit_cites
+#                        └─ save_brief · save_sources (only when every citation exists)
 #
 # Two waves do the slow work: every page is fetched at once (bounded by `max_parallel`, retried,
 # a dead page becomes `null`), then every page is read at once into typed notes, each with a
@@ -23,7 +25,7 @@ run:
 
 inputs:
   question:
-    type: string
+    type: { string: { min_len: 1, max_len: 2000 } }
     required: false
     default: "What is a directed acyclic graph, and where is it used in computing?"
   urls:
@@ -48,16 +50,8 @@ permits:
     write: ["./out/**"]
 
 tasks:
-  admit:
-    invoke:
-      tool: "nika:assert"
-      args:
-        condition: ${{ size(inputs.urls) > 0 && size(inputs.urls) <= 8 && size(inputs.question) > 0 }}
-        message: "give a question and 1 to 8 urls"
-
   # Wave 1: every page at once. A dead page is null, never invented text.
   pages:
-    after: { admit: success }
     for_each:
       items: ${{ inputs.urls }}
       max_parallel: 4
@@ -151,9 +145,9 @@ tasks:
         message: "no page gave a note whose quote is on the page: nothing to cite (see the trace)"
 
   brief:
-    after: { enough: success }
     with:
       g: ${{ tasks.grounded.output }}
+    when: ${{ size(with.g) > 0 }}
     timeout: "180s"
     retry:
       max_attempts: 2
@@ -177,6 +171,7 @@ tasks:
     with:
       b: ${{ tasks.brief.output }}
       g: ${{ tasks.grounded.output }}
+    when: ${{ with.b != null }}
     invoke:
       tool: "nika:jq"
       args:
@@ -189,6 +184,7 @@ tasks:
   admit_cites:
     with:
       c: ${{ tasks.cited.output }}
+    when: ${{ with.c != null }}
     invoke:
       tool: "nika:assert"
       args:
@@ -196,18 +192,19 @@ tasks:
         message: "the brief cites a source it was not given, or cites none (see cited in the trace)"
 
   save_brief:
-    after: { admit_cites: success }
     with:
       b: ${{ tasks.brief.output }}
+      c: ${{ tasks.cited.output }}
+    when: ${{ with.c != null && with.c.cited_any == true && size(with.c.unknown) == 0 }}
     invoke:
       tool: "nika:write"
       args: { path: "${{ inputs.out }}/brief.md", content: "${{ with.b }}", create_dirs: true, overwrite: true }
 
   save_sources:
-    after: { admit_cites: success }
     with:
       g: ${{ tasks.grounded.output }}
       c: ${{ tasks.cited.output }}
+    when: ${{ with.c != null && with.c.cited_any == true && size(with.c.unknown) == 0 }}
     invoke:
       tool: "nika:write"
       args:

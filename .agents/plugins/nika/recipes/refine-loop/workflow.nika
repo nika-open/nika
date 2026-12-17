@@ -3,7 +3,8 @@
 #
 #   draft ── critique_1 ── revise_1 ── critique_2 ── revise_2 ── critique_3
 #            (score, fixes)  (when < bar)               (when < bar)   (last score)
-#   groups `versions` and `scores` ── best ── admit_best ── save
+#   groups `versions` and `scores` ── best ─┬─ admit_best
+#                                           └─ save (only when a version was scored)
 #
 # A workflow is a DAG, so a loop is written out: each round is a critique (typed score and
 # fixes, temperature 0) and a revision behind `when:`. A round that reaches the bar skips its
@@ -211,9 +212,9 @@ tasks:
         message: "no version was scored (see the trace)"
 
   save:
-    after: { admit_best: success }
     with:
       b: ${{ tasks.best.output }}
+    when: ${{ with.b.best != null }}
     invoke:
       tool: "nika:write"
       args: { path: "${{ inputs.out }}/best.json", content: "${{ with.b }}", create_dirs: true, overwrite: true }

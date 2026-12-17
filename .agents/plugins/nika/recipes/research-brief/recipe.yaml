@@ -4,9 +4,9 @@ recipe: research-brief
 family: gather-synthesise
 intent: Answer a question from a fixed set of sources: fetch all at once, take checked notes, write a brief whose every fact cites a numbered source.
 signals: [research, brief, sources, cite, with citations, summarise these pages, report on, synthèse, avec sources]
-skeleton: admit → pages ×N (fetch) → readable → notes ×N (typed) → grounded → enough → brief → cited → admit_cites → save_brief + save_sources
-tasks: 11
-waves: 10
+skeleton: pages ×N (fetch) → readable → notes ×N (typed) → grounded → enough + brief → cited → admit_cites + save_brief + save_sources (only when every citation exists)
+tasks: 10
+waves: 7
 slow_waves: 3
 builtins: [nika:assert, nika:fetch, nika:jq, nika:write]
 children: []
@@ -14,6 +14,6 @@ knobs: [inputs.urls, permits.net.http (exact hosts), for_each.max_parallel, retr
 pack_examples: [deep-research-brief, 05-fetch-chain, competitor-radar]
 template: website-brief
 checked: nika 0.128.0, nika check --json --native-strict, clean
-rehearsal: the fetches are real (3 pages in 925 ms, one wave); stops at enough by design: the mock's quotes are not on the pages
+rehearsal: the fetches are real (3 pages in 0.8 s, one wave); on mock, enough refuses the stub notes and every later step is skipped, by design
 measured: no live run yet: only the rehearsal above
 provenance: written for the plugin on 2026-12-16

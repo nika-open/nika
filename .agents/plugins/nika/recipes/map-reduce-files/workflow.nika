@@ -1,8 +1,9 @@
 # Recipe · map-reduce over many files: every file read at once, every text mapped at once into
 # typed rows, then one deterministic reduce, a chart and a report checked before it is saved.
 #
-#   files ── admit ── texts ×N ── readable ── map ×N ── rows ─┬─ some_ok ── chart ──────┐
-#                     (read)                  (slow)          └─ checked ── admit_rows ─┴─ save
+#   files ── texts ×N ── readable ── map ×N ── rows ─┬─ some_ok
+#            (read)                  (slow)          ├─ chart ───┐
+#                                                    └─ checked ─┴─ admit_rows · save (only when valid)
 #
 # Two fans do the work: `texts` reads every file at once (milliseconds), `map` extracts every
 # text at once up to `max_parallel` (the one slow wave). A file that fails becomes `null` and is
@@ -13,7 +14,7 @@
 # `--model` does not reach a child, which keeps its own model.
 #
 # Adapt: `pattern` and the folder in `permits.fs.read`; the extraction (`returns:` and
-# `system:`); the reduce in `rows`; `max_files`; `model:`.
+# `system:`); the reduce in `rows`; `max_items`; `model:`.
 # Rehearse with no model call: nika run workflow.nika --model mock/echo --max-cost-usd 0.10
 nika: map-reduce-files
 
@@ -31,7 +32,6 @@ inputs:
 
 const:
   pattern: "./in/*.md"
-  max_files: 40
 
 permits:
   tools: ["nika:assert", "nika:chart", "nika:glob", "nika:jq", "nika:read", "nika:validate", "nika:write"]
@@ -45,17 +45,7 @@ tasks:
       tool: "nika:glob"
       args: { pattern: "${{ const.pattern }}" }
 
-  admit:
-    with:
-      f: ${{ tasks.files.output }}
-    invoke:
-      tool: "nika:assert"
-      args:
-        condition: ${{ size(with.f) > 0 && size(with.f) <= const.max_files }}
-        message: "found no file, or more than 40, under ./in/: narrow the pattern or raise max_files"
-
   texts:
-    after: { admit: success }
     with:
       f: ${{ tasks.files.output }}
     for_each:
@@ -174,7 +164,6 @@ tasks:
                 required: [owner, count]
 
   chart:
-    after: { some_ok: success }
     with:
       r: ${{ tasks.rows.output }}
     invoke:
@@ -195,10 +184,11 @@ tasks:
         message: "the rows do not fit their schema: see checked.errors in the trace"
 
   save:
-    after: { admit_rows: success }
     with:
       r: ${{ tasks.rows.output }}
       c: ${{ tasks.chart.output }}
+      v: ${{ tasks.checked.output }}
+    when: ${{ with.v.valid == true }}
     invoke:
       tool: "nika:write"
       args:

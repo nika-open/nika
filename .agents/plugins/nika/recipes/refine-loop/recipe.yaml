@@ -4,9 +4,9 @@ recipe: refine-loop
 family: refine
 intent: Improve a text until it reaches a bar: draft, critique, revise while under the bar, at most two rounds, keep the best-scored version.
 signals: [improve until, iterate, refine, polish, review and fix, until it is good, améliorer jusqu'à, itérer]
-skeleton: draft → critique_1 → revise_1 (when < bar) → critique_2 → revise_2 (when < bar) → critique_3 → best (group folds) → admit_best → save
+skeleton: draft → critique_1 → revise_1 (when < bar) → critique_2 → revise_2 (when < bar) → critique_3 → best (group folds) → admit_best + save
 tasks: 9
-waves: 9
+waves: 8
 slow_waves: 6
 builtins: [nika:assert, nika:jq, nika:write]
 children: []

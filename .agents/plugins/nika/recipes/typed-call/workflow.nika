@@ -1,14 +1,17 @@
 # Recipe · one typed call: a text in, fields out that a program can trust.
 #
-#   admit ── extract ── grounded ── admit_quotes ── save
+#   extract ── grounded ─┬─ admit_quotes
+#                        └─ save (only when the law holds)
 #
 # The model answers into a closed type (`returns:`: enums, bounded integers, bounded strings),
 # with a ceiling on its output and the steadiest sampling. The engine re-asks on a reply that
 # does not fit the type, `retry` asks for a fresh attempt after that, and a law the model cannot
 # bend (every quote must appear word for word in the source) is computed by `nika:jq` and
-# enforced by `nika:assert` before anything is written.
+# enforced by `nika:assert`; the write tests the same law in its `when:`, so both sit in one
+# wave and nothing is written when it fails. The input's own type bounds the text, so no task
+# checks it.
 #
-# Adapt: the fields of `returns:` and the prompt's rules; `model:`; the bounds in `admit`.
+# Adapt: the fields of `returns:` and the prompt's rules; `model:`; the bounds of `text`.
 # Rehearse with no model call: nika run workflow.nika --model mock/echo --max-cost-usd 0.10
 nika: typed-call
 
@@ -19,7 +22,7 @@ run:
 
 inputs:
   text:
-    type: string
+    type: { string: { min_len: 1, max_len: 8000 } }
     required: false
     default: "Our checkout page times out for every customer paying by card since this morning's deploy. Refunds are piling up and support has 40 open tickets."
     description: "The text to read, up to 8000 characters."
@@ -35,15 +38,7 @@ permits:
     write: ["./out/**"]
 
 tasks:
-  admit:
-    invoke:
-      tool: "nika:assert"
-      args:
-        condition: ${{ size(inputs.text) > 0 && size(inputs.text) <= 8000 }}
-        message: "the text must hold 1 to 8000 characters"
-
   extract:
-    after: { admit: success }
     timeout: "90s"
     retry:
       max_attempts: 2
@@ -93,9 +88,9 @@ tasks:
         message: "the answer cites a quote the message does not contain (see ungrounded)"
 
   save:
-    after: { admit_quotes: success }
     with:
       g: ${{ tasks.grounded.output }}
+    when: ${{ size(with.g.evidence) > 0 && size(with.g.ungrounded) == 0 }}
     invoke:
       tool: "nika:write"
       args: { path: "${{ inputs.out }}/result.json", content: "${{ with.g }}", create_dirs: true, overwrite: true }

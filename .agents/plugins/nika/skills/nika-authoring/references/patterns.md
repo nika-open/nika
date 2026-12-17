@@ -64,8 +64,11 @@ not ask for: no extra rewrite, judge, chart or gallery.
   give each a `when: ${{ with.x != null }}` or a null-safe `// []`; check's `skipped-read` hint
   names them.
 - **A law after every model answer.** Compute the rule in `nika:jq` (each quote is in the
-  source, each citation exists, every candidate was scored) and stop the run with
-  `nika:assert` before any write. Check prints `unproven-law` on a `nika:jq` that reads a
+  source, each citation exists, every candidate was scored), then put two tasks in one wave:
+  a `nika:assert` that fails the run when the law fails, and the write with the same law in its
+  `when:`, so nothing is written. Do not order the write `after:` the assert: that wave carries
+  no data. Check then prints `assert-quarantine` on the assert, since it does not read the
+  write's `when:`; that hint is expected here. Check prints `unproven-law` on a `nika:jq` that reads a
   model's answer with no `nika:assert` after it. On the mock model a law usually refuses the
   stub answer (`mock` is in no source): that refusal is the law working.
 - **Always write the report.** `after: { <assert>: terminal }` keeps the report even when the
@@ -73,6 +76,9 @@ not ask for: no extra rewrite, judge, chart or gallery.
 
 ## Prompt craft that a check can see
 
+- **Typed inputs.** A bound on an input is its type (`{ string: { min_len: 1, max_len: 8000 } }`,
+  `{ integer: { min: 2, max: 4 } }`, an enum): `nika run` refuses a bad value before any task,
+  so no task checks it. A list is bounded by the fan's own `max_items`.
 - **Typed answers.** `returns:` with `{ enum: [...] }`, `{ integer: { min, max } }`,
   `{ string: { max_len } }`, `{ array: ... }`, plus a literal `max_tokens` (the check prices
   it) and `temperature: 0` to extract, classify or judge; 0.7 to 0.9 to vary drafts.
@@ -99,8 +105,8 @@ not ask for: no extra rewrite, judge, chart or gallery.
 
 Each family: the shape, the recipe, what makes it better than one prompt, its numbers.
 
-**1 · One typed call** · `recipes/typed-call` · 5 tasks, 5 waves, 1 slow
-`admit → extract (returns) → grounded (jq) → admit_quotes (assert) → save`. Extraction,
+**1 · One typed call** · `recipes/typed-call` · 4 tasks, 3 waves, 1 slow
+`extract (returns) → grounded (jq) → admit_quotes (assert) + save (only when the law holds)`. Extraction,
 classification, triage of one text. Wins on: a closed type, evidence checked against the source.
 Pack: `04-schema-retry`, `13-extract-then-law`; skeleton `nika compile document-to-fields`.
 
@@ -109,13 +115,13 @@ Pack: `04-schema-retry`, `13-extract-then-law`; skeleton `nika compile document-
 Wins on: N items in the time of one, failures named. Pack: `07-for-each-locales`,
 `18-bounded-batch`; skeleton `fanout`.
 
-**3 · Ensemble, then judge** · `recipes/ensemble-judge` · 9 tasks, 8 waves, 2 slow
-`admit + plan → draft ×N (distinct directions) → candidates → enough → judge → verdict → admit_verdict → save`.
+**3 · Ensemble, then judge** · `recipes/ensemble-judge` · 8 tasks, 6 waves, 2 slow
+`plan → draft ×N (distinct directions) → candidates → enough + judge → verdict → admit_verdict + save`.
 « The best X ». Wins on: real alternatives, a scored and auditable choice. Pack:
 `23-parallel-review`, `model-bench`; skeleton `parallel-review`.
 
-**4 · Gather in parallel, synthesise with citations** · `recipes/research-brief` · 11 tasks, 10 waves, 3 slow
-`pages ×N (fetch) → readable → notes ×N (quotes) → grounded → brief ([n]) → cited → admit_cites → save`.
+**4 · Gather in parallel, synthesise with citations** · `recipes/research-brief` · 10 tasks, 7 waves, 3 slow
+`pages ×N (fetch) → readable → notes ×N (quotes) → grounded → enough + brief ([n]) → cited → admit_cites + save`.
 Wins on: every fact traceable, a dead source named. *Measured*: 3 pages fetched in 0.9 s, one
 wave. `permits.net.http` takes exact host names, no wildcard. For a corpus the model chooses,
 an `agent:` loop: pack `deep-research-brief`.
@@ -126,12 +132,12 @@ Wins on: the job survives one route's outage and says which answered. A race has
 both routes in one wave plus a preference fold, paying both. Across seats, one child workflow
 per seat (one `run.access` per file): family 9. Pack: `12-failure-routing`.
 
-**6 · Map-reduce over files** · `recipes/map-reduce-files` · 11 tasks, 9 waves, 1 slow
+**6 · Map-reduce over files** · `recipes/map-reduce-files` · 10 tasks, 7 waves, 1 slow
 `files (glob) → texts ×N (read) → map ×N (typed) → rows (one jq reduce) → checked (validate) + chart → save`.
 Wins on: a folder in the time of one file, a deterministic reduce, a validated artifact.
 Pack: `25-aggregate-by-key`, `etl-quarantine`; skeleton `aggregate-by-key`.
 
-**7 · Iterative refine with a stop rule** · `recipes/refine-loop` · 9 tasks, 9 waves, 2 to 6 slow
+**7 · Iterative refine with a stop rule** · `recipes/refine-loop` · 9 tasks, 8 waves, 2 to 6 slow
 `draft → critique → revise (when score < bar) → critique → revise (when < bar) → critique → best`.
 A DAG has no loop: rounds are written out, bounded by the file. Wins on: stops when good
 enough, keeps the best-scored version, never the last by default. Unknown step count: an

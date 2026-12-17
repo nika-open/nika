@@ -2,7 +2,7 @@
 
 **Intent.** Extract typed rows from every file of a folder at once, reduce them, chart them and report, with the failures named.
 
-**Shape.** `files → admit → texts ×N (read) → readable → map ×N (typed) → rows → some_ok + checked → chart + admit_rows → save`: 11 tasks in 9 waves, 1 of them slow (a model call, a fetch or a child run). Two fans do the work: every file read at once (milliseconds), every text mapped at once into typed rows (the one slow wave); a failed file becomes `null` and is named. The reduce is one `nika:jq` program, the chart is byte-identical for the same rows, and the rows are checked against a JSON Schema in the same wave as the chart.
+**Shape.** `files → texts ×N (read) → readable → map ×N (typed) → rows → some_ok + checked + chart → admit_rows + save (only when valid)`: 10 tasks in 7 waves, 1 of them slow (a model call, a fetch or a child run). Two fans do the work: every file read at once (milliseconds), every text mapped at once into typed rows (the one slow wave); a failed file becomes `null` and is named. The reduce is one `nika:jq` program, the chart is byte-identical for the same rows, and the rows are checked against a JSON Schema in the same wave as the chart.
 
 **Change.** `pattern` and `permits.fs.read`; the extraction (`returns:`, `system:`); the reduce in `rows`; `max_files`; `model:`.
 

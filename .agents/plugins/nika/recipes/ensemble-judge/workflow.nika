@@ -1,8 +1,9 @@
 # Recipe · ensemble, then judge: N candidates under distinct directions in one wave, a judge
 # that scores each on stated criteria, and a winner computed from the scores.
 #
-#   admit ─┬─ draft ×N (one wave) ── candidates ── enough ── judge ── verdict ── admit_verdict ── save
-#   plan ──┘
+#   plan ── draft ×N (one wave) ── candidates ─┬─ enough
+#                                              └─ judge ── verdict ─┬─ admit_verdict
+#                                                                   └─ save (only when every candidate was scored)
 #
 # Diversity comes from the directions, not from luck: each draft gets its own brief (a different
 # angle, form or constraint) and a loose sampling, so the judge compares real alternatives. The
@@ -22,7 +23,7 @@ run:
 
 inputs:
   brief:
-    type: string
+    type: { string: { min_len: 1, max_len: 4000 } }
     required: false
     default: "A two-sentence announcement that our app now works offline, for existing users."
     description: "What to write, with its audience and its limits."
@@ -52,13 +53,6 @@ permits:
     write: ["./out/**"]
 
 tasks:
-  admit:
-    invoke:
-      tool: "nika:assert"
-      args:
-        condition: ${{ size(inputs.brief) > 0 && size(inputs.brief) <= 4000 }}
-        message: "the brief must hold 1 to 4000 characters"
-
   plan:
     invoke:
       tool: "nika:jq"
@@ -68,7 +62,6 @@ tasks:
 
   # The one slow wave: every candidate at once.
   draft:
-    after: { admit: success }
     with:
       p: ${{ tasks.plan.output }}
     for_each:
@@ -119,9 +112,9 @@ tasks:
         message: "fewer than two candidates came back: nothing to compare (see the trace)"
 
   judge:
-    after: { enough: success }
     with:
       c: ${{ tasks.candidates.output }}
+    when: ${{ size(with.c) >= 2 }}
     timeout: "120s"
     retry:
       max_attempts: 2
@@ -157,6 +150,7 @@ tasks:
     with:
       c: ${{ tasks.candidates.output }}
       j: ${{ tasks.judge.output }}
+    when: ${{ with.j != null }}
     invoke:
       tool: "nika:jq"
       args:
@@ -173,6 +167,7 @@ tasks:
   admit_verdict:
     with:
       v: ${{ tasks.verdict.output }}
+    when: ${{ with.v != null }}
     invoke:
       tool: "nika:assert"
       args:
@@ -180,10 +175,10 @@ tasks:
         message: "the judge skipped, repeated or invented a candidate: compare ranked with asked in the trace"
 
   save:
-    after: { admit_verdict: success }
     with:
       v: ${{ tasks.verdict.output }}
       c: ${{ tasks.candidates.output }}
+    when: ${{ with.v != null && with.v.complete == true }}
     invoke:
       tool: "nika:write"
       args:

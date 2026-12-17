@@ -244,14 +244,24 @@ fn preflight(
 /// access CAN serve a model, the CHOSEN path is announced with its
 /// billing class (R-4 · the rich announce: the choice is a fact worth
 /// hearing, never a silent pick). Machine lanes stay silent (the trace
-/// carries the fields).
+/// carries the fields). Then what the seats of the children say (#2424): a child on the success
+/// path whose seat cannot run fails the run when it is reached, a fallback only if it is reached,
+/// and each line names the seat's own sign-in; machine lanes read the same lines and actions on
+/// the prologue's `access_children` field.
 fn announce_access(
     plan: &nika_providers::ExecutionAccessPlan,
+    children: &nika_cli_host::oracle::ChildAccess,
     (json, output_json): (bool, bool),
     mode: RenderMode,
 ) {
     if json || output_json || mode == RenderMode::Quiet {
         return;
+    }
+    for blocker in &children.blockers {
+        eprintln!("{blocker} · this run fails when it reaches that child");
+    }
+    for warning in &children.warnings {
+        eprintln!("access: {warning}");
     }
     if let Some(pin) = &plan.pin {
         eprintln!("access: pinned `{pin}` — unsatisfied refuses, never substitutes");
@@ -663,7 +673,9 @@ fn composed_runtime(
     let default_model = model_override.unwrap_or(envelope_model);
     // R-2 · the boot-manifest access stamps, PROJECTED from the frozen
     // plan (P3 B5 · One Door wave 1).
-    let boot_access = crate::verbs::check::models_rung::boot_access_fields(plan);
+    let mut boot_access = crate::verbs::check::models_rung::boot_access_fields(plan);
+    // #2424 · what the children's seats say rides the prologue, before the first task.
+    boot_access.extend(world.children.boot_field());
     let config = run_config(world, cost_config);
     match world.driver.compose_with_config(default_model, config) {
         Ok(rt) => {
@@ -702,9 +714,11 @@ fn composed_runtime(
                 // model-less infer/agent task (the model they RUN on).
                 .with_model_override(model_override.map(ToOwned::to_owned))
                 // D-2026-08-04-N1 · the `--access` pin: unsatisfied refuses BEFORE the prologue.
-                .with_access_pin(plan.pin.clone())
-                .with_boot_access_fields(boot_access);
-            with_frozen_plan(rt, plan, resume_plan, output_json)
+                .with_access_pin(plan.pin.clone());
+            // Attaching the plan stamps its own access fields over any before it, so the
+            // manifest's, the children's among them (#2424), are stamped after it.
+            let rt = with_frozen_plan(rt, plan, resume_plan, output_json)?;
+            Ok(rt.with_boot_access_fields(boot_access))
         }
         Err(e) => Err(epilogue::env_refusal(
             &format!("environment: {e}"),

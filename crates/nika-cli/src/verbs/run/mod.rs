@@ -1170,14 +1170,7 @@ async fn execute_output_json_lane(
         );
     }
     // Pause delivery is journaled before the seal (ADR-111).
-    if let (Some(p), Some(pause)) = (
-        trace.path().map(std::path::Path::to_path_buf),
-        outcome.paused.as_ref(),
-    ) {
-        let hint = epilogue::resume_hint_line(file, &p, pause, carry);
-        let label = notify::workflow_label(wf);
-        notify::deliver_paused(&label, pause, &p, &hint, stamper, &mut trace).await;
-    }
+    deliver_pause((file, wf, carry), &outcome, stamper, &mut trace).await;
     // Quarantine failed outputs before the seal (F-P14).
     let teardown = attended_facts(wf, report, &outcome, trace.path(), origins);
     let trace_path = match surfaced_trace(surface_trace(
@@ -1230,6 +1223,26 @@ async fn execute_output_json_lane(
     }
 }
 
+/// A paused run tells the person where it waits, from the trace it is
+/// about to seal: delivery is journaled before the seal (ADR-111), the same
+/// way on every lane.
+async fn deliver_pause(
+    (file, wf, carry): (&str, &RawWorkflow, &str),
+    outcome: &RunOutcome,
+    stamper: &mut dyn Stamper,
+    trace: &mut TraceFileSink,
+) {
+    let (Some(p), Some(pause)) = (
+        trace.path().map(std::path::Path::to_path_buf),
+        outcome.paused.as_ref(),
+    ) else {
+        return;
+    };
+    let hint = epilogue::resume_hint_line(file, &p, pause, carry);
+    let label = notify::workflow_label(wf);
+    notify::deliver_paused(&label, pause, &p, &hint, stamper, trace).await;
+}
+
 /// NDJSON lane: stdout stays byte-exact; the trace note rides stderr.
 #[allow(clippy::too_many_arguments)] // the clap-surface idiom (execute's own)
 async fn execute_json_lane(
@@ -1255,14 +1268,7 @@ async fn execute_json_lane(
     let (code, outcome) = drive(runtime, stamper, &mut events, (scoped, ask)).await;
     let (tee, diagnostic) = events.into_publication_parts();
     let (mut sink, mut trace) = tee.into_parts();
-    if let (Some(p), Some(pause)) = (
-        trace.path().map(std::path::Path::to_path_buf),
-        outcome.paused.as_ref(),
-    ) {
-        let hint = epilogue::resume_hint_line(file, &p, pause, carry);
-        let label = notify::workflow_label(wf);
-        notify::deliver_paused(&label, pause, &p, &hint, stamper, &mut trace).await;
-    }
+    deliver_pause((file, wf, carry), &outcome, stamper, &mut trace).await;
     let mut teardown = attended_facts(wf, report, &outcome, trace.path(), origins);
     teardown.sdk_receipt = Some(nika_cli_host::run_settlement::local_receipt_binding(
         identity.0, identity.1,
@@ -1391,14 +1397,7 @@ async fn execute_fold_lane(
         spinner.abort();
     }
     let (_inner, mut trace) = events.into_inner().into_parts();
-    if let (Some(p), Some(pause)) = (
-        trace.path().map(std::path::Path::to_path_buf),
-        outcome.paused.as_ref(),
-    ) {
-        let hint = epilogue::resume_hint_line(file, &p, pause, carry);
-        let label = notify::workflow_label(wf);
-        notify::deliver_paused(&label, pause, &p, &hint, stamper, &mut trace).await;
-    }
+    deliver_pause((file, wf, carry), &outcome, stamper, &mut trace).await;
     // Wave 2b · « wrote .nika/traces » only when a trace exists (a run
     // refused before its prologue writes none · the W1 gauntlet read
     // the line over an empty directory).

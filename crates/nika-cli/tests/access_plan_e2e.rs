@@ -1374,3 +1374,62 @@ fn a_run_whose_inputs_rule_the_child_out_is_not_stopped_by_its_seat() {
     let picked = rig.nika(&["run", "pick.nika", "--var", "seat=codex"], false);
     assert_eq!(picked.status.code(), Some(3), "{}", text(&picked.stderr));
 }
+
+/// The seat's model named under the seat's own prefix, the route DECLARED in the file (#2450):
+/// no `--access`, an ACP protocol and no fallback, as `nika doctor --seats` lists the model.
+const DECLARED_SEAT_MODEL: &str = "nika: declared-seat
+model: opencode/deepseek-v4.1-flash-free
+run:
+  access: { via: opencode, protocol: acp, fallback: none }
+permits: {}
+tasks:
+  say:
+    agent:
+      prompt: answer with one word
+      max_tokens_total: 4000
+";
+
+/// #2450 · a file `nika check` calls run ready never ends a run with the check's report and
+/// exit 0. On the human face and on both machine faces the run starts on the declared seat and
+/// records its trace (the fake seat leaves at once, so its task fails), or it is refused: never
+/// an exit 0 with nothing run and no trace.
+#[test]
+fn a_declared_seat_route_never_exits_zero_without_a_run() {
+    for (name, extra) in [
+        ("declared-human", &[][..]),
+        ("declared-json", &["--json"][..]),
+        ("declared-output", &["--output", "json"][..]),
+    ] {
+        let rig = Rig::new(name, false);
+        let fake = rig.root.join("bin").join("opencode");
+        std::fs::write(&fake, FAKE_OPENCODE).expect("fake seat");
+        let mut perm = std::fs::metadata(&fake).expect("meta").permissions();
+        perm.set_mode(0o755);
+        std::fs::set_permissions(&fake, perm).expect("chmod");
+        std::fs::write(rig.root.join("work").join("seat.nika"), DECLARED_SEAT_MODEL)
+            .expect("workflow");
+        let mut args = vec!["run", "seat.nika"];
+        args.extend_from_slice(extra);
+        let run = rig.nika(&args, false);
+        let stdout = text(&run.stdout);
+        let stderr = text(&run.stderr);
+        let traces = std::fs::read_dir(rig.root.join("work").join(".nika").join("traces"))
+            .map(Iterator::count)
+            .unwrap_or(0);
+        assert_ne!(
+            run.status.code(),
+            Some(0),
+            "{name}: the fake seat fails its task, so no exit 0\nstdout: {stdout}\nstderr: \
+             {stderr}"
+        );
+        assert!(
+            !stdout.starts_with("nika check ·"),
+            "{name}: a run never prints the check report as its verdict\nstdout: {stdout}"
+        );
+        assert!(
+            traces == 1 || !stderr.trim().is_empty() || stdout.contains("\"error\""),
+            "{name}: either the run is recorded or its refusal is said\nstdout: {stdout}\n\
+             stderr: {stderr}"
+        );
+    }
+}

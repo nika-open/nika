@@ -26,11 +26,15 @@ pub(super) fn current_model(option: Option<&Value>, models: Option<&Value>) -> O
         .map(str::to_owned)
 }
 
-/// The model the caller wants (`provider/name` keeps its name; `default` and an empty name
-/// leave the harness's own choice).
+/// The model the caller wants: what follows the provider prefix, whole (`provider/name` keeps
+/// `name`, `moonshot/kimi-code/k3.1-pro` keeps `kimi-code/k3.1-pro`, the id the Kimi Code seat
+/// lists, #2454); `default` and an empty name leave the harness's own choice.
 pub(super) fn wanted(requested: Option<&str>) -> Option<String> {
     let requested = requested?.trim();
-    let name = requested.rsplit('/').next().unwrap_or(requested).trim();
+    let name = requested
+        .split_once('/')
+        .map_or(requested, |(_, name)| name)
+        .trim();
     (!name.is_empty() && !name.eq_ignore_ascii_case("default")).then(|| name.to_owned())
 }
 
@@ -39,17 +43,27 @@ fn same(a: &str, b: &str) -> bool {
 }
 
 /// A match by the exact requested id first, since a session may advertise the qualified
-/// `provider/name` verbatim; then by the provider-less name `wanted` keeps, the compatibility
-/// mapping. Either way only an id or a name the peer offered matches: nothing is guessed.
+/// `provider/name` verbatim; then by the name `wanted` keeps once the provider prefix alone is
+/// removed (a seat whose ids carry their own prefix, `kimi-code/k3.1-pro`, #2454); then by its
+/// last segment, the compatibility mapping. Each is tried only when the one before found
+/// nothing, and only an id or a name the peer offered matches: nothing is guessed.
 pub(super) fn exact_first<T>(
     requested: Option<&str>,
     wanted: &str,
     find: impl Fn(&str) -> Option<T>,
 ) -> Option<T> {
-    (requested.map(str::trim))
-        .filter(|id| !same(id, wanted))
-        .and_then(&find)
-        .or_else(|| find(wanted))
+    let last = wanted.rsplit('/').next().unwrap_or(wanted);
+    let mut tried: Vec<&str> = Vec::new();
+    for id in requested.map(str::trim).into_iter().chain([wanted, last]) {
+        if id.is_empty() || tried.iter().any(|seen| same(seen, id)) {
+            continue;
+        }
+        tried.push(id);
+        if let Some(found) = find(id) {
+            return Some(found);
+        }
+    }
+    None
 }
 
 /// Match only a value or display name the live peer offered. Model identifiers
@@ -356,5 +370,42 @@ mod tests {
             None,
             "no guess"
         );
+    }
+
+    /// #2454 · a seat whose ids carry their own prefix (Kimi Code lists `kimi-code/k3.1-pro`):
+    /// each listed id is selected when named after the provider, as `nika doctor --seats` lists
+    /// it; the id as written is tried first and the prefix is removed only when that fails; a
+    /// bare name the seat does not list is never guessed into one it does.
+    #[test]
+    fn each_id_a_seat_lists_with_its_own_prefix_can_be_selected() {
+        let ids = [
+            "kimi-code/kimi-for-coding",
+            "kimi-code/k3.1-pro-highspeed",
+            "kimi-code/k3",
+            "kimi-code/k3.1-pro",
+        ];
+        let options: Vec<Value> = (ids.iter())
+            .map(|id| json!({"value": id, "name": id.to_uppercase()}))
+            .collect();
+        let kimi = json!({"id": "model", "category": "model", "currentValue": ids[1],
+            "options": options});
+        let pick = |requested: &str| {
+            let wanted = wanted(Some(requested))?;
+            exact_first(Some(requested), &wanted, |name| {
+                offered_option(Some(&kimi), name)
+            })
+            .and_then(|(_, value)| value.as_str().map(str::to_owned))
+        };
+        for id in ids {
+            assert_eq!(pick(&format!("moonshot/{id}")).as_deref(), Some(id), "{id}");
+            assert_eq!(pick(id).as_deref(), Some(id), "as written: {id}");
+        }
+        assert_eq!(
+            wanted(Some("moonshot/kimi-code/k3.1-pro")).as_deref(),
+            Some("kimi-code/k3.1-pro")
+        );
+        assert_eq!(wanted(Some("moonshot/default")), None);
+        assert_eq!(pick("moonshot/k3.1-pro"), None, "no prefix is guessed");
+        assert_eq!(pick("moonshot/kimi-k3.1-pro"), None);
     }
 }

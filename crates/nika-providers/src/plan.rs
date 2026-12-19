@@ -45,6 +45,7 @@ pub struct RouteAsk {
     asked: Asked,
     riders: Vec<Rider>,
     offered: std::collections::BTreeSet<String>,
+    alternatives: Vec<(AccessRequirement, Option<String>)>,
 }
 
 /// A task that rides a route with an effort of its own ([`RouteAsk::ridden_by`]).
@@ -85,7 +86,21 @@ impl RouteAsk {
             asked: Asked::Nothing,
             riders: Vec::new(),
             offered: std::collections::BTreeSet::new(),
+            alternatives: Vec::new(),
         }
+    }
+
+    /// The routes the selection's `fallback:` list declares, in order (spec 01 §run · Declared
+    /// alternatives): each the route it asks and the model it names (`None`: the tasks' own).
+    /// Each is resolved as a route of its own, never under the operator's `--access`, which is
+    /// judged against the selection's own `via:`.
+    #[must_use]
+    pub fn with_alternatives(
+        mut self,
+        alternatives: Vec<(AccessRequirement, Option<String>)>,
+    ) -> Self {
+        self.alternatives = alternatives;
+        self
     }
 
     /// Of these needs, `models` only a closed `model:` choice offers, which no run takes unless
@@ -175,6 +190,9 @@ struct Routes {
     others: Vec<RoutePlan>,
     /// No caller and no default: whichever member a caller picks.
     open: bool,
+    /// The routes of the selection's `fallback:` list, in order: each takes the place of the
+    /// route before it when that one served nothing.
+    alternatives: Vec<RoutePlan>,
 }
 
 impl Routes {
@@ -186,10 +204,10 @@ impl Routes {
             route.offered.clone_from(&ask.offered);
             route
         };
-        match &ask.asked {
+        let mut routes = match &ask.asked {
             Asked::Nothing => Self::of(route(None)),
             Asked::Exactly(asked) => Self::of(route(Some(asked))),
-            Asked::Unpicked(witness) => Self::of(RoutePlan::unpicked(pin, witness)),
+            Asked::Unpicked(witness) => return Self::of(RoutePlan::unpicked(pin, witness)),
             Asked::OneOf { members, default } => {
                 let mut routes: Vec<RoutePlan> =
                     members.iter().map(|member| route(Some(member))).collect();
@@ -202,9 +220,49 @@ impl Routes {
                     taken: routes.remove(at),
                     others: routes,
                     open: default.is_none(),
+                    alternatives: Vec::new(),
                 }
             }
+        };
+        if !pin_names_another(pin, routes.taken.requirement.as_ref()) {
+            routes.alternatives = (ask.alternatives.iter())
+                .map(|(asked, model)| {
+                    let needs = model.as_ref().map_or_else(
+                        || needs.clone(),
+                        |model| vec![ModelNeed::new(model.clone(), verbs.infer, verbs.agent)],
+                    );
+                    let scope = (needs.as_slice(), verbs);
+                    RoutePlan::resolve(scope, scope, probes, None, Some(asked))
+                })
+                .collect();
+            routes.name_every_route();
         }
+        routes
+    }
+
+    /// A list none of whose routes a launch admits refuses the run as a single route does, its
+    /// refusal naming each route and why (spec 17 §Routes tried): it rides the selection's own.
+    fn name_every_route(&mut self) {
+        let listed = std::iter::once(&self.taken).chain(&self.alternatives);
+        if self.alternatives.is_empty() || listed.clone().any(RoutePlan::is_admitted) {
+            return;
+        }
+        let named: Vec<String> = (listed.enumerate())
+            .map(|(at, route)| {
+                let place = match at {
+                    0 => "the selection".to_owned(),
+                    _ => format!("fallback[{}]", at - 1),
+                };
+                let why = refusal_words(route).unwrap_or_else(|| "refused".to_owned());
+                format!("{place}: {why}")
+            })
+            .collect();
+        self.taken.pin_refusal = Some(PinRefusal::NoPath {
+            message: format!(
+                "no route of the `fallback:` list can be admitted here (nothing ran) — {}",
+                named.join(" · ")
+            ),
+        });
     }
 
     fn of(taken: RoutePlan) -> Self {
@@ -214,7 +272,8 @@ impl Routes {
         }
     }
 
-    /// These routes as `rider` takes them, member for member.
+    /// These routes as `rider` takes them, member for member. The alternatives ask their own
+    /// effort, never the rider's, so they stay as they are.
     fn ridden(&self, rider: &Rider) -> Self {
         let ride = |route: &RoutePlan| {
             let scope = (rider.needs.as_slice(), rider.verbs);
@@ -224,6 +283,7 @@ impl Routes {
             taken: ride(&self.taken),
             others: self.others.iter().map(ride).collect(),
             open: self.open,
+            alternatives: self.alternatives.clone(),
         }
     }
 
@@ -232,18 +292,85 @@ impl Routes {
     }
 
     fn all_mut(&mut self) -> impl Iterator<Item = &mut RoutePlan> {
-        std::iter::once(&mut self.taken).chain(&mut self.others)
+        std::iter::once(&mut self.taken)
+            .chain(&mut self.others)
+            .chain(&mut self.alternatives)
     }
 
     /// The route whose refusal stops a run: the one taken, or, while nothing picks, the first
-    /// member once no member is admitted.
+    /// member once no member is admitted. With a `fallback:` list, a route a launch refuses for
+    /// a class of « served nothing » hands over to the next ([`RoutePlan::launch_left`]), so the
+    /// run is refused only when no route of the list is admitted before one that refuses for a
+    /// reason the engine cannot class, or after the last.
     fn refused(&self) -> Option<&RoutePlan> {
         let admitted = if self.open {
             self.all().any(RoutePlan::is_admitted)
         } else {
             self.taken.is_admitted()
         };
-        (!admitted).then_some(&self.taken)
+        if admitted {
+            return None;
+        }
+        if self.taken.launch_left().is_none() {
+            return Some(&self.taken);
+        }
+        for alternative in &self.alternatives {
+            if alternative.is_admitted() {
+                return None;
+            }
+            if alternative.launch_left().is_none() {
+                return Some(alternative);
+            }
+        }
+        Some(&self.taken)
+    }
+
+    /// Whether the route a run takes is refused at launch and an alternative of its list takes
+    /// its place ([`Self::refused`]): the refused route is then listed, never a blocker.
+    fn rescued(&self) -> bool {
+        !self.alternatives.is_empty() && !self.taken.is_admitted() && self.refused().is_none()
+    }
+
+    /// The route at `index` of the list: `0` the one a run takes, `i` the alternative `i - 1`.
+    fn at(&self, index: usize) -> Option<&RoutePlan> {
+        match index {
+            0 => Some(&self.taken),
+            _ => self.alternatives.get(index - 1),
+        }
+    }
+}
+
+/// What refuses `route`, in its own words: its pin or selection refusal, else the witnesses of its
+/// first refused lane.
+fn refusal_words(route: &RoutePlan) -> Option<String> {
+    if let Some(refusal) = route.pin_refusal() {
+        return Some(match refusal {
+            PinRefusal::UnknownToken { message }
+            | PinRefusal::PinUnsatisfied { message }
+            | PinRefusal::NoPath { message }
+            | PinRefusal::Unavailable { message } => message.clone(),
+            // `#[non_exhaustive]` · a class this build does not know still refuses.
+            _ => "refused".to_owned(),
+        });
+    }
+    let (model, refused) = route.first_refused()?;
+    let witnesses = refused.rejected.iter();
+    Some(
+        witnesses
+            .map(nika_types::access::AccessRejection::witness_line)
+            .fold(format!("`{model}` → no path"), |line, w| {
+                format!("{line} · {w}")
+            }),
+    )
+}
+
+/// Whether the operator's `--access` names another route than the selection's own `via:`: the
+/// flag is judged against that one route, and a flag that names an alternative or another route
+/// refuses the run, so no alternative is resolved behind it (spec 01 §run · At launch).
+fn pin_names_another(pin: Option<&str>, asked: Option<&AccessRequirement>) -> bool {
+    match (pin, asked.and_then(|asked| asked.via.as_deref())) {
+        (Some(flag), Some(via)) => flag != via,
+        _ => false,
     }
 }
 
@@ -272,8 +399,13 @@ pub struct PlanLane<'p> {
     pub model: &'p str,
     /// The path admitted for it, or the refusal.
     pub verdict: &'p LaneVerdict,
-    /// Whether a run takes this route. `false` for the other members of a choice a check lists.
+    /// Whether a run takes this route. `false` for the other members of a choice a check lists,
+    /// and for an alternative of a `fallback:` list, which a run reaches only when the route
+    /// before it served nothing.
     pub taken: bool,
+    /// The place of the route among the alternatives of its selection's `fallback:` list, from
+    /// `0`; `None` for the selection itself.
+    pub alternative: Option<usize>,
 }
 
 impl<'p> PlanLane<'p> {
@@ -287,10 +419,15 @@ impl<'p> PlanLane<'p> {
     }
 
     /// How a line or a recorded lane names it: the model, and the task when the route is that
-    /// task's own, so two routes of one model never share a name.
+    /// task's own, so two routes of one model never share a name; an alternative's lane says
+    /// which one it is.
     #[must_use]
     pub fn label(&self) -> String {
-        lane_label(self.model, self.task)
+        let label = lane_label(self.model, self.task);
+        match self.alternative {
+            Some(at) => format!("{label} (fallback[{at}])"),
+            None => label,
+        }
     }
 }
 
@@ -416,6 +553,20 @@ impl ExecutionAccessPlan {
         self.routes(task).all()
     }
 
+    /// The route at `index` of `task`'s list (spec 01 §run · Declared alternatives): `0` the
+    /// selection a run takes ([`Self::task`]), `i` the alternative `i - 1` of its `fallback:`
+    /// list. `None` past the last.
+    #[must_use]
+    pub fn task_route_at(&self, task: &str, index: usize) -> Option<&RoutePlan> {
+        self.routes(task).at(index)
+    }
+
+    /// How many routes `task`'s list holds: `1` without a `fallback:` list.
+    #[must_use]
+    pub fn task_route_count(&self, task: &str) -> usize {
+        1 + self.routes(task).alternatives.len()
+    }
+
     /// Every route of the plan, for a reader that judges each one: the run's, then each task's
     /// own, every member of a choice included.
     pub fn all_routes(&self) -> impl Iterator<Item = &RoutePlan> {
@@ -451,15 +602,26 @@ impl ExecutionAccessPlan {
     /// task's own, every member of a choice included.
     pub fn lanes(&self) -> impl Iterator<Item = PlanLane<'_>> {
         self.every_routes().flat_map(|(task, routes)| {
-            (routes.all().enumerate()).flat_map(move |(at, route)| {
-                let taken = at == 0 && !routes.open;
+            let members = (routes.all().enumerate()).flat_map(move |(at, route)| {
+                let taken = at == 0 && !routes.open && !routes.rescued();
                 (route.lanes.iter()).map(move |(model, verdict)| PlanLane {
                     task,
                     model,
                     verdict,
                     taken: taken && !route.offered.contains(model),
+                    alternative: None,
                 })
-            })
+            });
+            let listed = (routes.alternatives.iter().enumerate()).flat_map(move |(at, route)| {
+                (route.lanes.iter()).map(move |(model, verdict)| PlanLane {
+                    task,
+                    model,
+                    verdict,
+                    taken: false,
+                    alternative: Some(at),
+                })
+            });
+            members.chain(listed)
         })
     }
 
@@ -473,7 +635,7 @@ impl ExecutionAccessPlan {
                 let Some(refusal) = route.pin_refusal.as_ref() else {
                     continue;
                 };
-                let taken = at == 0 && !routes.open;
+                let taken = at == 0 && !routes.open && !routes.rescued();
                 match listed.iter_mut().find(|known| known.refusal == refusal) {
                     Some(known) => known.taken |= taken,
                     None => listed.push(RefusedRoute {
@@ -498,7 +660,11 @@ impl ExecutionAccessPlan {
     pub fn seats(&self) -> Vec<&str> {
         let mut seen = BTreeSet::new();
         (self.every_routes())
-            .filter_map(|(_, routes)| routes.taken.seat())
+            .flat_map(|(_, routes)| {
+                std::iter::once(&routes.taken)
+                    .chain(&routes.alternatives)
+                    .filter_map(RoutePlan::seat)
+            })
             .filter(|seat| seen.insert(*seat))
             .collect()
     }

@@ -9,7 +9,8 @@
 use std::collections::BTreeMap;
 
 use nika_types::access::{
-    AccessClass, AccessPlan, AccessProtocol, AccessRequirement, HarnessRuntime,
+    AccessClass, AccessPlan, AccessProtocol, AccessRequirement, HarnessRuntime, RejectionDimension,
+    RouteLeft,
 };
 
 use super::declared;
@@ -98,6 +99,9 @@ pub struct RoutePlan {
     /// same rows ([`Self::task_lane`]); empty for an unpinned, undeclared
     /// plan.
     pub(super) rows: Vec<ProviderProbe>,
+    /// The class of « served nothing » the authored selection's own refusal is, where the law
+    /// that refused it names one ([`Self::launch_left`]).
+    pub(super) left: Option<RouteLeft>,
 }
 
 impl RoutePlan {
@@ -298,6 +302,60 @@ impl RoutePlan {
     #[must_use]
     pub fn is_admitted(&self) -> bool {
         self.pin_refusal.is_none() && self.first_refused().is_none()
+    }
+
+    /// Why a launch refuses this route, as a class of « served nothing » (spec 17 §Routes tried):
+    /// nothing was sent on a route a launch refuses, so the next route of a `fallback:` list may
+    /// take its place. `None` when the route is admitted, and when its refusal is one the engine
+    /// cannot place in a class (a policy, a flag that names another route, a route nothing
+    /// picked): such a refusal hands nothing over.
+    ///
+    /// - The law of the authored selection that refused it names its class: a protocol, profile,
+    ///   effort or tier the route does not offer is `not_offered`, an `infer:` one-shot a seat
+    ///   cannot give is `not_infer_grade`.
+    /// - A route this machine does not have (an unknown route id, a seat whose application is
+    ///   absent) is `unreachable`; a seat whose application is installed and not signed in, and
+    ///   a provider whose every candidate lacks its credential, are `signed_out`; a local server
+    ///   that answers nothing is `unreachable`.
+    #[must_use]
+    pub fn launch_left(&self) -> Option<RouteLeft> {
+        if self.is_admitted() || self.unpicked.is_some() {
+            return None;
+        }
+        if let Some(class) = self.left {
+            return Some(class);
+        }
+        match &self.pin_refusal {
+            Some(PinRefusal::Unavailable { .. } | PinRefusal::UnknownToken { .. }) => {
+                Some(RouteLeft::Unreachable)
+            }
+            Some(PinRefusal::NoPath { .. }) => self.seat_signed_out(),
+            Some(_) => None,
+            None => {
+                let (_, refusal) = self.first_refused()?;
+                let every = |dimension: RejectionDimension| {
+                    !refusal.rejected.is_empty()
+                        && (refusal.rejected.iter()).all(|r| r.dimension == dimension)
+                };
+                if every(RejectionDimension::NotConfigured) {
+                    Some(RouteLeft::SignedOut)
+                } else if every(RejectionDimension::NotLive) {
+                    Some(RouteLeft::Unreachable)
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
+    /// `signed_out` when the route the file names is a seat this machine has, installed and not
+    /// signed in, as its probe row says.
+    fn seat_signed_out(&self) -> Option<RouteLeft> {
+        let via = self.requirement.as_ref()?.via.as_deref()?;
+        HarnessRuntime::lookup(via)?;
+        let row = self.rows.iter().find(|row| row.id == via)?;
+        let installed = row.key_present || row.product_present;
+        (installed && !row.readiness.configured).then_some(RouteLeft::SignedOut)
     }
 
     /// The seat the route spawns, whichever of its tasks' models ride it: what a task that

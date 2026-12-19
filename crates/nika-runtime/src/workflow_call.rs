@@ -236,6 +236,7 @@ where
                 // The child's own frames carry its metered calls' splits.
                 usage: None,
                 access: None,
+                served_nothing: None,
                 // spec 14 law 8 · the failed child rides the same typed row a
                 // success does (`outcome: "failure"`), not a text note.
                 child: out.trace.clone().map(Box::new),

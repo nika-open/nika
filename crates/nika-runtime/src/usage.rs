@@ -63,6 +63,9 @@ pub(crate) struct UsageSplit {
     /// A harness's session model and how it was learned (`session_config` ·
     /// `confirmed_selection` · `accepted_request`): reported, never served.
     pub model_reported: Option<(String, &'static str)>,
+    /// The routes of the task's `fallback:` list it reached and why it left each (spec 17
+    /// §Routes tried): one compact JSON array as text. `None` for a task without a list.
+    pub routes_tried: Option<String>,
     /// Round-trips the transport sent for this task (1 = the seat
     /// answered first time · summed across a `schema:` task's re-asks
     /// like the meters). `None` = the verb reported no transport (a
@@ -192,6 +195,7 @@ impl UsageSplit {
             model_served: None,
             response_id: None,
             model_reported: None,
+            routes_tried: None,
             attempts: None,
             waited_ms: None,
             retried_on: Vec::new(),
@@ -297,6 +301,7 @@ impl UsageSplit {
         let named = self.model_served.is_some()
             || self.response_id.is_some()
             || self.model_reported.is_some()
+            || self.routes_tried.is_some()
             || self.seat.is_some()
             || self.mcp_price.is_some();
         (self.has_signal() || named || self.attempts.is_some() || !self.inference_calls.is_empty())
@@ -360,6 +365,9 @@ pub(crate) fn push_usage_fields(
     if let Some((model, source)) = &split.model_reported {
         fields.push(("model_reported", s(model)));
         fields.push(("model_reported_source", s(source)));
+    }
+    if let Some(routes) = &split.routes_tried {
+        fields.push(("routes_tried", s(routes)));
     }
     if let Some(seat) = &split.seat {
         seat.push(fields);

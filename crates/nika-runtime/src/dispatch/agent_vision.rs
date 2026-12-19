@@ -87,9 +87,9 @@ where
         if let Some(refused) = self.pre_send_refusal(model, "agent", ctx) {
             return Some(refused);
         }
-        let seat = self.seat_for(ctx.task, model);
-        // The block a remedy names: the selection that serves this task, else the run's.
-        let field = (self.requirement(ctx.task)).map_or_else(
+        let seat = self.seat_at(ctx.task, ctx.route, model);
+        // The block a remedy names: the route in force of this task, else the run's.
+        let field = (self.requirement_at(ctx.task, ctx.route)).map_or_else(
             || "run.access.protocol".to_owned(),
             |asked| asked.access_field("protocol"),
         );

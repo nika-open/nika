@@ -207,6 +207,7 @@ fn consume_iteration(acc: &mut FanOutAccum, index: usize, iter_ran: RanTask) {
     acc.decisions.extend(iter_ran.decisions);
     let identity = identity_from_note(&iter_ran.note);
     let child = child_trace(&iter_ran.result);
+    let routes = (iter_ran.usage.as_ref()).and_then(|usage| usage.routes_tried.clone());
     let row = match iter_ran.result {
         RunResult::Success {
             value,
@@ -276,8 +277,19 @@ fn consume_iteration(acc: &mut FanOutAccum, index: usize, iter_ran: RanTask) {
             row
         }
     };
-    acc.items
-        .push(with_attempts(with_child(row, child), attempts));
+    let row = with_attempts(with_child(row, child), attempts);
+    acc.items.push(with_routes(row, routes.as_deref()));
+}
+
+/// The row, carrying the routes of the task's `fallback:` list its iteration reached (spec 17
+/// §Per-item evidence · `routes_tried`, the array the task-level field holds as text): each
+/// iteration starts at the first route not known refused, so each row names its own.
+fn with_routes(mut row: Value, routes: Option<&str>) -> Value {
+    let routes = routes.and_then(|text| serde_json::from_str::<Value>(text).ok());
+    if let (Some(routes), Some(object)) = (routes, row.as_object_mut()) {
+        object.insert("routes_tried".to_owned(), routes);
+    }
+    row
 }
 
 /// The trace file the child workflow of an iteration wrote (spec 14 law 8),

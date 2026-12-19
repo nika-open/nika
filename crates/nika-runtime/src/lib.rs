@@ -736,21 +736,44 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
         self.access_plan.as_ref()
     }
 
-    /// The seat that serves `task`'s call of `model` — the plan's route of
-    /// that task when a plan is attached (a pinned seat serves every model ·
-    /// a resolved seat only its own lanes), else the env-declared seat (the
-    /// bare embedder). Always asked of the task: two tasks on one model may
-    /// ride two routes.
-    pub(crate) fn seat_for(&self, task: &str, model: &str) -> Option<&str> {
+    /// The seat that serves `task`'s call of `model` on the route at `route` of its list (spec 01
+    /// §run · Declared alternatives: `0` its selection, `i` the alternative `i - 1` of its
+    /// `fallback:` list) — the plan's route when a plan is attached (a pinned seat serves every
+    /// model · a resolved seat only its own lanes), else the env-declared seat (the bare
+    /// embedder). Always asked of the task: two tasks on one model may ride two routes.
+    pub(crate) fn seat_at(&self, task: &str, route: usize, model: &str) -> Option<&str> {
         match &self.access_plan {
-            Some(plan) => plan.task(task).seat_for(model),
+            Some(_) => self.route_at(task, route)?.seat_for(model),
             None => self.harness_seat_id.as_deref(),
         }
     }
 
-    /// The authored access selection that serves `task`, as the frozen plan carries it.
-    pub(crate) fn requirement(&self, task: &str) -> Option<&nika_types::access::AccessRequirement> {
-        self.access_plan.as_ref()?.task(task).requirement()
+    /// The route at `route` of `task`'s list, the one a run takes past the last; `None` without
+    /// a plan.
+    pub(crate) fn route_at(&self, task: &str, route: usize) -> Option<&nika_providers::RoutePlan> {
+        let plan = self.access_plan.as_ref()?;
+        Some(
+            plan.task_route_at(task, route)
+                .unwrap_or_else(|| plan.task(task)),
+        )
+    }
+
+    /// The authored access selection the route at `route` of `task`'s list asks, as the frozen
+    /// plan carries it: the selection, or the alternative's own route.
+    pub(crate) fn requirement_at(
+        &self,
+        task: &str,
+        route: usize,
+    ) -> Option<&nika_types::access::AccessRequirement> {
+        self.route_at(task, route)?.requirement()
+    }
+
+    /// The model the alternative at `route` of `task`'s list names, when it names one; `None`
+    /// for the selection and for an alternative that runs the task's own model.
+    pub(crate) fn route_model(&self, task: &str, route: usize) -> Option<&str> {
+        let index = route.checked_sub(1)?;
+        let listed = &self.requirement_at(task, 0)?.alternatives;
+        listed.get(index)?.model.as_deref()
     }
 
     /// Inject the workflow `secrets:` resolver (MINOR-B · the composer's

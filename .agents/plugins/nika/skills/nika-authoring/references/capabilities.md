@@ -1,77 +1,33 @@
 # Capabilities
 
-Read this reference for the matching task; return to [the skill](../SKILL.md) for scope and completion.
+Return to [the skill](../SKILL.md) for scope and completion.
 
-Nika is an automation engine, not only a checker. One file can crawl a site,
-read a feed, fan out over a hundred items with a bounded pool, keep state
-between runs, let a model or an agent application judge, draw a chart or an
-image, and hand back a report of what it did and what it cost. Scan this map
-before you design a job, then build the smallest graph that does what the
-request asks ([job anatomy](job-anatomy.md)).
+One row per capability: the field or builtin, when to reach for it, and the
+example that shows it. Read an example's source with `nika try <slug>
+--source`, or the oracle's `nika_examples`; one builtin in full with `nika
+explain nika:<name>`. « spec 02 §exec » is a section of the specification.
 
-## A step for a reason, fidelity in effects
-
-- **Add a step only when the request or a real risk needs it**, and name it
-  in the hand-over: validation of an external or model value an effect relies
-  on, state when the job repeats and must remember (`nika:hash`,
-  `nika:json_diff`, `nika:json_merge_patch`), idempotency keys and dedupe, a
-  bounded fan-out, retry and a marked degraded result for a source that can
-  fail, typed schemas with `max_tokens`, `nika:assert` budgets for spend that
-  can run away. A report, a chart or a judge nobody asked for is padding: it
-  adds a wave, time and cost.
-- **Propose in one line, never add in silence**, every addition that widens
-  effects: a new send, a new host, new paid inference, a seat route, a new
-  program (`exec:`), a new MCP server, a new write outside the folder the
-  person named.
-- **Interrupt the person as little as possible**: at most one human gate, on
-  the grounds the gate rule gives ([job anatomy](job-anatomy.md), « Approve
-  once, then let it run »), and a cost assertion instead of a gate when the
-  risk is cost.
-
-A craft addition can bring a gate with it; state kept in the workflow's own
-state folder does not. A closed workflow keeps its state in
-`./.nika/state/<its nika: name>/`, and reading that folder is not a private
-read (spec 10 §The state folder): check marks its STATE row ✔ and asks for no
-gate. Closed means every `fs.read` entry names that folder, no `inputs:`, no
-project connection, `exec:`, `mcp:`, `agent:`, child workflow or `nika:prompt`,
-and only the builtins that section lists (`nika explain NIKA-AUTH-013` says
-them all). In a job that fetches or calls an MCP tool, any other new `fs.read`
-entry (a read-back elsewhere, a config file) or a new program completes the
-lethal trifecta, and check then requires a root gate that asks at every run
-([job anatomy](job-anatomy.md), « When an addition brings a gate »). Offer
-that addition instead of adding it, and if one you added makes check demand a
-gate, take it back out.
-
-## How to read the map
-
-One row per capability: the exact field or builtin, when to reach for it, and
-the example that shows it. Read an example with `nika try <slug>` or the MCP
-`nika_examples` tool; a section name such as « spec 02 §Harness images » is
-in the published specification. Names come from `nika catalog --tools`,
-`nika spec --schema` and `nika --help`; read argument contracts from
-`nika catalog --tools --json` before a call, never from this page.
+Write the smallest graph that does the job asked. Validation, state in its
+state folder, retries, a marked degraded result, a chart or a run report go in
+when the job needs them, and are named in the hand-over. A new send, host, paid
+route, seat, program or MCP server, or a write outside the project, is offered
+in one line.
 
 ## Sources
 
 | Field or builtin | Reach for it when | Shown in |
 |---|---|---|
-| `nika:fetch` (default `mode: markdown`) | a page should arrive as readable text | `05-fetch-chain` |
-| `nika:fetch` `mode: article` | you want the prose of a page without its navigation | `competitor-radar` |
-| `nika:fetch` `mode: feed` | RSS or Atom entries should arrive as data | `release-radar` |
-| `nika:fetch` `mode: sitemap` | the site says which pages changed, with `lastmod` | `competitor-radar` |
-| `nika:fetch` `mode: metadata` | a link needs its title, description and preview | `bookmark-triage` |
-| `nika:fetch` `mode: jq` with `jq:` | a JSON API answers more than you need | `price-watch` |
-| `nika:fetch` `mode: raw` | the exact bytes matter (hash them before parsing) | `config-drift-sentinel` |
-| `nika:fetch` `mode: links`, `text`, `selector` with `selector:` | the links of a page, plain text, one CSS-selected region | stdlib extract modes |
+| `nika:fetch` with the `mode:` that returns the value you need (the skill's table) | a page, a feed, a sitemap, an API answer, the links or the metadata of a page | `release-radar` (feed), `competitor-radar` (article, sitemap), `price-watch` (jq), `bookmark-triage` (metadata), `config-drift-sentinel` (raw) |
 | `nika:fetch` `traverse: { max_pages, respect_robots }` | a bounded same-origin crawl (1 to 25 pages, robots honored) returning page digests | stdlib §`nika:fetch` |
-| `for_each: { min_interval: "1s", deadline: "2m" }` | a polite crawl one request a second, and a batch that gives up in time | spec 03 §for_each |
-| `exec:` with `ok_exit: [0, 1]` | keep a command's streams and still stop on an exit it does not allow (`capture: structured` included) | spec 02 §exec |
+| `exec:` with `ok_exit: [0, 1]` | an exit other than 0 is an answer too, and any other one fails | spec 02 §exec |
 | `nika:fetch` `response: { accept: [200, 404] }` | a status is an answer, not a failure (a health probe) | stdlib §`nika:fetch` |
-| `nika:fetch` `redirects: { follow?, max? }` | where a link leads, hop by hop: each answer's URL (query kept), status, `Location`, type and time in `hops`; `follow: false` stops at the first answer; a loop and a chain past `max` fail apart, their hops in `error.details.redirects` | stdlib §`nika:fetch` |
-| `nika:fetch` `response: { accept: [...], headers: true }` | what an answer says in its headers (a `Link` to a linkset, a canonical address, a cache policy): `headers` as `[{name, value}]` on the final answer and on each hop with `redirects:`, names lowercase, repeats kept apart, `set-cookie` and other credentials `[redacted]`, bounded; `links` parses the `Link` headers (RFC 8288: `href` resolved, `rel` list, `type`, `title`), so `rel="linkset"` or `rel="next"` is a field read | stdlib §`nika:fetch` |
+| `tasks.<id>.error.details.failure` after a failed fetch | why it failed, one word: `status`, `timeout`, `dns`, `connect`, `tls`, `too_large`, `loop`, `limit`, `extract`, `other`; read it in a task on the `failure` edge | stdlib §`nika:fetch` |
+| `nika:fetch` `redirects: { follow?, max? }` | where a link leads, hop by hop: `hops` holds each answer's URL, status, `location`, type and time; `follow: false` stops at the first answer | stdlib §`nika:fetch` |
+| `nika:fetch` `response: { accept: [200], headers: true }` | what an answer says in its headers: `headers` as `[{name, value}]`, credentials `[redacted]`, and `links`, the `Link` headers parsed (`href`, `rel`), on the answer and on each hop; `rel="next"` is a field read | stdlib §`nika:fetch` |
+| `nika:fetch` `connection: <name>`, `path: /…` | an API the project's `nika.yaml` declares under `connections:` (base URL, credential store, header): the engine adds the key, the workflow never holds it | spec 01 §connections |
 | `nika:fetch` `method:`, `headers:`, `body:`, `form:`, `multipart:` | an API call, a form post, a file upload (a send: propose it) | stdlib §`nika:fetch` |
 | `nika:read`, `nika:glob`, `nika:grep` | local files, a folder of them, a search across them | `image-fx-batch` |
-| `exec:` with `permits.exec: [<program>]` | a program has no builtin twin (git, a test runner) | `standup-digest` |
+| `exec:` with `permits.exec: [<program>]` | a program has no builtin twin (git, a test runner); `stdin:` feeds it, `decode: json \| jsonl` reads its output as a value | `standup-digest` |
 | `invoke: { tool: "mcp:<server>/<tool>" }` | an MCP server already wraps the service (a database, a browser) | « MCP servers » below |
 | a beat with `cadence: on-webhook`, or `nika serve --bind` (`POST /v1/jobs`) | something outside the machine starts the run | [project](project.md) |
 
@@ -84,11 +40,11 @@ in the published specification. Names come from `nika catalog --tools`,
 | `nika:convert` | CSV, YAML or TOML must become JSON, or the reverse | `csv-chart-report` |
 | `nika:validate` | an external or model value must fit a JSON Schema before it is used | `19-validate-records` |
 | `nika:assert` | the run must stop when a CEL condition is false: a bound, an invariant, a budget | `18-bounded-batch` |
-| `nika:json_diff` | what changed since last time, as RFC 6902 operations | `release-radar` |
+| `nika:json_diff` | what changed since last time, as RFC 6902 operations | `config-drift-sentinel` |
 | `nika:json_merge_patch` | sanctioned overrides apply to a baseline (RFC 7396) | `config-drift-sentinel` |
 | `nika:hash` | a fingerprint for dedupe, change detection or an idempotency key | `config-drift-sentinel` |
 | `nika:date` | now, a window (« the last 7 days »), formatting, a difference | `competitor-radar` |
-| `nika:uuid` | a record you create needs a fresh identifier | `support-triage` |
+| `nika:uuid` | a new record needs an identifier | `support-triage` |
 | `nika:edit` | a literal find and replace inside one file | `release-notes` |
 | `nika:emit`, `nika:log` | a machine event in the journal, a line for the person | `config-drift-sentinel` |
 
@@ -101,10 +57,56 @@ in the published specification. Names come from `nika catalog --tools`,
 | `on_error: { recover \| skip, on_codes }` | a known failure becomes a value and the run goes on | `24-recover-optional-file` |
 | `retry: { max_attempts, backoff_strategy, jitter, on_codes }` | a source or a model fails transiently | `competitor-radar` |
 | `timeout:` | a slow host must not stall the run (per attempt) | `competitor-radar` |
-| `for_each: { items, max_parallel, max_items, fail_fast }` | the same step for every item, with a bounded pool | `07-for-each-locales` |
+| `for_each: { items, max_parallel, max_items, min_interval, deadline }` | the same step for every item, with a bounded pool, a polite pace and an end. One failed item fails the fan, `fail_fast: false` included: `on_error: { recover: … }` marks it and keeps the others | `07-for-each-locales` |
 | `group:` with `${{ group.<name> }}` | fold several parallel legs with one binding | spec 03 §group |
-| `nika:decide` | a scored, auditable decision from evidence and a Decision Bundle | `14-decide-publish` |
+| `infer:` with `classify: { options, none?, min_confidence? }` | the answer is one of up to 32 named options: `{ choice, probabilities, confidence }` (« Classify, then decide » below) | spec 02 §Classification |
+| `nika:decide` | a rule with several criteria that must show its reasons, from evidence and a Decision Bundle | `14-decide-publish` |
 | `nika:prompt` `mode: confirm \| input \| choice` | the one human decision of the run | `release-train` |
+
+### Classify, then decide
+
+Use `classify:` when the answer is one of a known list, `schema:` to extract
+fields, a plain prompt only for text a person reads. Any model answers it. A
+generative model gives `choice` alone, with `probabilities` and `confidence`
+at `null`. A decision model (`typesafe/jev-1.14.0`, key `TYPESAFE_API_KEY`)
+fills them, and only there does `min_confidence:` make sense: an answer below
+it fails `NIKA-INFER-007`. `nika run <file> --model mock/decision` rehearses it
+with numbers; `nika test` plays a mock that gives none.
+
+**A model's answer is a fact, not an authorisation.** The text it read can
+steer the choice, so a rule reads it, and a person's yes stands before an effect
+nobody can undo ([job anatomy](job-anatomy.md), « Approve once, then let it run »):
+
+```yaml
+nika: triage
+model: mock/decision
+inputs: { mail: { type: string, default: "Invoice 42 is due today, please pay." } }
+permits: { tools: ["nika:jq", "nika:prompt", "nika:log"] }
+tasks:
+  kind:                                # wave 1: the model classifies
+    infer:
+      prompt: "${{ inputs.mail }}"
+      max_tokens: 200
+      classify: { options: { invoice: "asks for a payment", receipt: "confirms a payment already made" } }
+  amount:                              # wave 1 too: the facts need no model
+    with: { mail: "${{ inputs.mail }}" }
+    invoke: { tool: "nika:jq", args: { input: "${{ with.mail }}", expression: "[scan(\"[0-9]+\")] | first // \"0\" | tonumber" } }
+  route:                               # wave 2: the rule decides, over both
+    with: { kind: "${{ tasks.kind.output }}", amount: "${{ tasks.amount.output }}" }
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: { choice: "${{ with.kind.choice }}", sure: "${{ with.kind.confidence }}", amount: "${{ with.amount }}" }
+        expression: "if .choice == \"invoice\" and (.sure // 0) >= 0.8 and .amount < 1000 then \"pay\" else \"review\" end"
+  ask:                                 # the person, only on the route that pays
+    with: { route: "${{ tasks.route.output }}" }
+    when: ${{ with.route == "pay" }}
+    invoke: { tool: "nika:prompt", args: { message: "Pay this invoice?" } }
+  pay:                                 # the effect tests the answer
+    with: { go: "${{ tasks.ask.output }}" }
+    when: ${{ with.go == true }}
+    invoke: { tool: "nika:log", args: { message: "paid" } }
+```
 
 ## Models and seats
 
@@ -115,6 +117,7 @@ in the published specification. Names come from `nika catalog --tools`,
 | `infer:` with `schema:` and `max_tokens:` | a model answer is data, with a ceiling the checker can price | `04-schema-retry` |
 | `returns:` | a task's typed output contract | `09-returns-typed-door` |
 | `infer.vision:` | images are an input to the model | spec 02 §Vision inputs |
+| `infer.thinking: { enabled, budget_tokens }` | a model that reasons first: its budget sits inside `max_tokens`, so leave room for the answer | spec 02 §infer |
 | `agent:` with `tools:`, `max_turns:`, `max_tokens_total:`, `nika:done` | open-ended work in a bounded loop | `06-code-review` |
 | `agent.skills:` | the loop should follow a `SKILL.md` | spec 02 §Agent Skills |
 | `for_each` over `agent:` | one read-only reviewer per item | `pr-review-fanout` |
@@ -138,13 +141,15 @@ in the published specification. Names come from `nika catalog --tools`,
 
 | Field or builtin | Reach for it when | Shown in |
 |---|---|---|
-| a state file: `nika:read` with an `on_codes` recover, `nika:json_diff`, `nika:write` `overwrite: true` | a repeated job reports only what is new | `release-radar` |
+| the state folder: `nika:read` with an `on_codes` recover, `nika:write` `overwrite: true` | a repeated job reports only what is new | the skill's first example |
 | `nika:hash` of the content | remember what was already seen or sent | `config-drift-sentinel` |
 | `outputs:` with `value`, `type`, `description` | the run hands back typed results | `09-returns-typed-door` |
 | `.nika/traces/` and `nika trace outputs`, `nika trace peek` | read what a past run produced | [validation](validation-and-execution.md) |
 
-There is no memory builtin in 0.128.0: memory is a file the workflow
-reads and writes, inside its declared `fs` boundary.
+Memory is a file. A closed workflow keeps it in its own state folder,
+`./.nika/state/<its nika: name>/`, without a human gate: check marks its STATE
+row ✔ (spec 10 §The state folder; `nika explain NIKA-AUTH-013` says what closed
+means).
 
 ## Composition
 
@@ -161,6 +166,7 @@ reads and writes, inside its declared `fs` boundary.
 |---|---|---|
 | `nika:wait` `duration:` or `until:` | let a system settle, or hold until a window | `incident-war-room` |
 | `nika:date` `op: diff` | how long until, how long since | `release-train` |
+| `${{ run.scheduled_for }}`, `${{ run.missed }}` | the slot this run serves, and the silence it covers when slots were missed; `nika test --at <instant>` plays one | spec 04 §run |
 | `arm:` beats in `nika.yaml` (`cadence`, `plafond`, `manqué`) | the job runs on a schedule; `nika arm` reads, `nika serve` fires | [project](project.md) |
 
 ## MCP servers
@@ -169,20 +175,12 @@ The builtins cover files, the web, data, media and models. An MCP server
 reaches what they do not: a database, a mailbox, a ticket tracker, a
 service's own API.
 
-- **The shelf.** The binary carries a shelf of the MCP servers it knows, each
-  with its package or remote, the key variable it needs and its pricing
-  class. 0.128.0 prints it with `nika catalog --mcp`; 0.125.0 printed no
-  list of it, and there the server's own documentation gives its launch
-  command. A package or a key variable named there is not a way to
-  start the server by itself: « The sandbox and the key » below says what
-  can start and how a key reaches it.
-- **Hubs.** One kind of server is a hub: one server and one key, behind which
-  sit many providers; `nika catalog --mcp` lists them first. `firecrawl` is
-  on the 0.128.0 shelf as a search server (package `firecrawl-mcp`, key
-  `FIRECRAWL_API_KEY`, freemium): web search, scrape, crawl and its
-  data-provider discovery. No builtin runs a web search, and
-  `traverse` crawls 25 pages at most; a hub reaches further, on its own
-  account.
+- **The shelf.** `nika catalog --mcp` lists the servers this binary knows, tool
+  hubs first (one server and one key in front of many providers), with their
+  package or remote, key variable and pricing class. No builtin runs a web
+  search and `traverse` stops at 25 pages: a hub such as `firecrawl` goes
+  further, on its own account. A listed package is not yet a way to start it:
+  « The sandbox and the key » says what can.
 - **The call.** A task calls a tool as `invoke: { tool: "mcp:<server>/<tool>",
   args: { ... } }`, granted in `permits.tools` by its exact name or by
   `"mcp:<server>/*"`. The tool's structured answer is the task's typed output.
@@ -190,41 +188,33 @@ service's own API.
 - **Declaration.** The server is declared in the project's
   `.nika/mcp_servers.json`, under the `servers` key:
   `{"mcp_servers_format": 1, "servers": {"<name>": {"command": "…", "args": […]}}}`.
-  Each server has one stdio `command` with `args`, and a `network` arm:
-  absent denies, `"allow"`, or `{ "allowlist": [hosts] }`. A workflow naming an undeclared server fails
-  check `NIKA-INVOKE-001`; a declared one draws the `[mcp-pins]` hint until it
-  is approved.
+  An entry has a stdio `command` with `args` and a `network` arm (absent
+  denies, `"allow"`, or `{ "allowlist": [hosts] }`), or a `url` for a remote
+  server over Streamable HTTP, whose host `permits.net.http` must then grant.
+  An undeclared server fails check `NIKA-INVOKE-001`; a declared one draws the
+  `[mcp-pins]` hint until it is approved.
 - **Pinning.** `nika mcp approve <server>` starts the server once, prints its
   tools and pins their definitions in `.nika/mcp_pins.json`. A run refuses an
-  unapproved tool (`NIKA-MCP-006`) and a tool whose definition drifted
-  (`NIKA-MCP-003`). Approving is the person's review of what a model may
-  call: show them the command, they run it.
-- **Roles.** `permits:` cannot see what a tool reads or sends on its server,
-  so the person declares it at approval: `--reads-private <tool>`,
-  `--sends-out <tool>`, `--no-role <tool>`. The lethal-trifecta row of check
-  counts those roles; a tool with no role is unknown, not safe, and check
-  says so with an `[mcp-roles]` hint.
-- **The sandbox and the key.** Measured on 0.125.0 with `nika mcp approve`:
-  a declared server starts inside a sandbox. It reads and writes inside the
-  project folder only, the network is denied unless the `network` arm grants
-  it, and its environment is reduced to `HOME`, `PATH` and `PWD`. A launcher
-  that resolves or installs the server outside the project when it starts
-  fails there: install the server inside the project. The declaration has
-  no field that points at a secret store, so a key reaches the server
-  through its launch arguments (the value is then written in the
-  declaration, copied into the pin file and shown in the process list) or
-  through a file inside the project that the server reads (readable by
-  whatever is granted that path, committed unless ignored). Each exposes
-  the key: the person chooses one, or refuses. Never write its value
-  yourself.
-- **Cost.** The engine does not price a call to an MCP tool, so
-  `--max-cost-usd` does not bound what the service bills. Bound a fan-out
-  over a billed tool yourself (`for_each.max_items`, a small `max_parallel`)
-  and say so once before the first run.
-- **An upgrade that widens effects.** Adding a server or a hub to a workflow
-  starts a new process, reaches new hosts and can spend on a paid account.
-  Offer it in one line, with what it reaches and what it may cost, and add it
-  only on a yes. `nika test` keeps every `mcp:` tool refused.
+  unapproved tool (`NIKA-MCP-006`) and one whose definition drifted
+  (`NIKA-MCP-003`). Approving is the person's review: show the command, they
+  run it.
+- **Roles.** `permits:` cannot see what a tool reads or sends on its server, so
+  the person declares it at approval (`--reads-private <tool>`, `--sends-out
+  <tool>`, `--no-role <tool>`) and the trifecta row of check counts it. A tool
+  with no role is unknown, not safe (`[mcp-roles]`).
+- **The sandbox and the key.** A `command` server starts inside a sandbox: it
+  reads and writes in the project folder only, its network is denied unless
+  granted, and it sees `HOME`, `PATH` and `PWD`. A launcher that installs the
+  server when it starts fails there: install it in the project first. Its key
+  can only pass through the launch arguments (written in the declaration and
+  the pin file, shown in the process list) or a file in the project: both
+  expose it, so the person chooses, and you never write the value. A `url`
+  server with `"connection": "<name>"` gets its key from the project's
+  `connections:` instead, and no file holds it.
+- **Cost.** The engine does not price an MCP call, so `--max-cost-usd` does not
+  bound what the service bills: bound the fan yourself (`max_items`,
+  `max_parallel`) and say so. Adding a server is a new effect: offer it.
+  `nika test` keeps every `mcp:` tool refused.
 
 ## Serving and evidence
 

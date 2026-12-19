@@ -458,6 +458,52 @@ for prompt in \
   refuse "hint stays silent on a one-off: $prompt" "$out" "additionalContext"
 done
 
+# The hint reads the person's sentence and nothing else in the payload (#2506).
+out="$(hint '{"session_id":"p1","cwd":"/work/weekly-reports","transcript_path":"/home/u/projects/cron-tools/s.jsonl","prompt":"Fix the typo in the README"}')"
+refuse "a folder name is not the person's sentence" "$out" "additionalContext"
+out="$(hint '{"session_id":"p2","cwd":"/work/nika-demo","prompt":"Every Monday, summarize my notes and post them to Slack"}')"
+check "a project folder named after nika still gets its hint" "$out" "additionalContext"
+out="$(hint '{"prompt":"Every Monday, summarize my notes and post them to Slack","session_id":"p3","cwd":"/work/demo"}')"
+check "the prompt is read wherever the payload puts it" "$out" "additionalContext"
+out="$(hint '{"session_id":"p4", "prompt" : "R\u00e9sume \"mes notes\" tous les lundis", "cwd":"/work/demo"}')"
+check "a prompt is read past an escaped quote" "$out" "additionalContext"
+out="$(hint '{"session_id":"p5","cwd":"/work/every day","prompt":"Rename \"a\" to \"b\""}')"
+refuse "and never past its own end" "$out" "additionalContext"
+# A message the host wrote is nobody's request, and leaves the session its hint.
+out="$(hint '{"session_id":"h1","prompt":"<task-notification><status>completed</status><result>The vendor added cron deployments and bills every day.</result></task-notification>"}')"
+refuse "a task notification gets no hint" "$out" "additionalContext"
+out="$(hint '{"session_id":"h1","prompt":"Every Monday, summarize my notes and post them to Slack"}')"
+check "and the session keeps its hint for a real request" "$out" "additionalContext"
+out="$(hint '{"session_id":"h2","prompt":"\n  <system-reminder>The daily digest runs every week.</system-reminder>"}')"
+refuse "a relay that opens after blank lines gets none either" "$out" "additionalContext"
+# A schedule word said in passing is not a request; asked for, it is.
+for prompt in \
+  'What does the fifth field of a cron line mean?' \
+  'Why did my cron job fail last night?' \
+  'Is the daily limit reset at midnight?' \
+  'Write a function that formats the weekly report' \
+  'Summarize the daily standup notes in this file' \
+  'Explain how weekly cohorts are computed' \
+  'Is it billed monthly?'; do
+  n=$((n + 1))
+  out="$(hint "{\"session_id\":\"w$n\",\"prompt\":\"$prompt\"}")"
+  refuse "hint stays silent on a passing word: $prompt" "$out" "additionalContext"
+  out="$(hint "{\"session_id\":\"w$n\",\"prompt\":\"Every Monday, summarize my notes and post them to Slack\"}")"
+  check "and that session keeps its hint" "$out" "additionalContext"
+done
+for prompt in \
+  'Send me a weekly digest of the open issues' \
+  'I need a daily backup of the uploads folder' \
+  'Set up a cron job that pings the API and writes the status to status.md' \
+  'Run this script daily' \
+  'Email the sales report monthly' \
+  'Can you send it weekly?' \
+  'Add this script to cron'; do
+  n=$((n + 1))
+  out="$(hint "{\"session_id\":\"w$n\",\"prompt\":\"$prompt\"}")"
+  check "hint fires on a schedule asked for: $prompt" "$out" "additionalContext"
+done
+
 # ── the waiting-run notice at session start, and the monitor's single pass
 (cd "$ROOT" && nika run asks.nika --plain --no-progress >/dev/null 2>&1 || true)
 out="$(printf '{"session_id":"t5","cwd":"%s","hook_event_name":"SessionStart"}' "$ROOT" | "$HERE/session-status.sh")"

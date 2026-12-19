@@ -21,25 +21,24 @@
 
 use std::path::Path;
 
-use nika_check::CheckReport;
 use nika_providers::plan::ExecutionAccessPlan;
 use nika_schema::raw::RawWorkflow;
 
 /// The seat whose sessions the hint is about, as the plan and `run.access.via` name it.
 const SEAT: &str = "codex";
 
-/// The `codex-project` hint for `wf`, checked into `report` and planned as `plan`, judged on the
-/// folder `launch` a run would start in: `Some` when the run would open a Codex seat session in
+/// The `codex-project` hint for `wf`, planned as `plan`, judged on the folder `launch` a run
+/// would start in: `Some` when the run would open a Codex seat session in
 /// `launch` (an `agent:` task the plan seats on Codex) and the seat would refuse it.
 #[must_use]
 pub fn codex_project_hint(
     wf: &RawWorkflow,
-    report: &CheckReport,
     plan: &ExecutionAccessPlan,
     launch: &Path,
 ) -> Option<nika_check::Hint> {
-    let agent =
-        (nika_runtime::harness_agents(wf, report, plan).iter()).any(|(_, seat)| seat == SEAT);
+    let none = std::collections::BTreeMap::new();
+    let agent = (nika_runtime::harness_agents(wf, (None, &none), plan).iter())
+        .any(|(_, seat)| seat == SEAT);
     if !agent {
         return None;
     }

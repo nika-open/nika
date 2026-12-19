@@ -138,7 +138,7 @@ async fn run_pinned(
         VerbNeeds::new(true, true),
         requirement.as_ref(),
     );
-    assert!(plan.is_admitted(), "{:?}", plan.pin_refusal);
+    assert!(plan.is_admitted(), "{:?}", plan.pin_refusal());
     let wire = Arc::new(Wire::default());
     let config = ProvidersConfig::new()
         .with_key("deepseek", Secret::new("fixture"))

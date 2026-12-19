@@ -63,7 +63,7 @@ fn project_with_codex(room: &Path) -> (PathBuf, PathBuf) {
 fn advice(source: &str, plan: &ExecutionAccessPlan, launch: &Path) -> Option<String> {
     let audit = audit_source(source, "w.nika", None, None, AuditOptions::default())
         .expect("the fixture parses");
-    codex_project_hint(&audit.wf, &audit.report, plan, launch).map(|hint| {
+    codex_project_hint(&audit.wf, plan, launch).map(|hint| {
         assert_eq!(hint.kind, "codex-project");
         assert_eq!(hint.task, "-");
         assert_eq!(hint.code, None);

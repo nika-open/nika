@@ -351,8 +351,8 @@ async fn run(wf: &RawWorkflow) -> (RunOutcome, Vec<Event>, Arc<Claude>, Arc<Clau
     let report = nika_check::check(wf);
     assert!(report.is_clean(), "{report:?}");
     let plan = plan(wf);
-    assert!(plan.is_admitted(), "{:?}", plan.pin_refusal);
-    assert_eq!(plan.seat.as_deref(), Some("claude-code"));
+    assert!(plan.is_admitted(), "{:?}", plan.pin_refusal());
+    assert_eq!(plan.seats().first().copied(), Some("claude-code"));
     let api = Arc::new(MockProvider::new("mock").enqueue_text("never asked"));
     let one_shot = Claude::new(true);
     let seat = Claude::new(false);
@@ -518,7 +518,7 @@ async fn run_on_plane(
     let report = nika_check::check(wf);
     assert!(report.is_clean(), "{report:?}");
     let plan = plan(wf);
-    assert_eq!(plan.seat.as_deref(), Some("claude-code"));
+    assert_eq!(plan.seats().first().copied(), Some("claude-code"));
     let plane = Arc::new(
         nika_builtin::BuiltinDispatcher::new(
             Arc::new(nika_fs::AnchoredFs::new(root.to_path_buf())),

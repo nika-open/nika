@@ -265,7 +265,7 @@ pub fn dispatch_bound(
     unknown_routes: usize,
     bindings: &BTreeMap<String, Value>,
 ) -> Result<DispatchBound, RunShapeError> {
-    if unknown_routes != 1 || plan.lanes.len() != 1 || !plan.is_admitted() {
+    if unknown_routes != 1 || plan.lanes().count() != 1 || !plan.is_admitted() {
         return Err(RunShapeError::Route);
     }
     if !wf.secrets.is_empty() {
@@ -318,7 +318,7 @@ fn task_dispatch(
     plan: &nika_providers::ExecutionAccessPlan,
     row: &nika_check::TaskCost,
 ) -> Result<TaskDispatch, RunShapeError> {
-    let calls_per_attempt = infer_bound(wf, action, plan)?;
+    let calls_per_attempt = infer_bound(wf, action, plan.task(&task.id.value))?;
     let items = match task.for_each.as_ref() {
         None => None,
         Some(_) if known_count(seated, &task.id.value) => {
@@ -408,14 +408,14 @@ fn add_requests(total: u32, requests: u32) -> Result<u32, RunShapeError> {
 fn infer_bound(
     wf: &RawWorkflow,
     action: &RawInferAction,
-    plan: &nika_providers::ExecutionAccessPlan,
+    route: &nika_providers::RoutePlan,
 ) -> Result<u32, RunShapeError> {
     let model = action
         .model
         .as_ref()
         .or(wf.model.as_ref())
         .ok_or(RunShapeError::Model)?;
-    if model.value.contains("${{") || !plan.lanes.contains_key(&model.value) {
+    if model.value.contains("${{") || route.verdict(&model.value).is_none() {
         return Err(RunShapeError::OtherModel);
     }
     if action
@@ -651,11 +651,12 @@ pub fn declared_free_shape(
     config: &nika_providers::ProvidersConfig,
     model_override: Option<&str>,
 ) -> Result<bool, FreeShapeRefusal> {
-    let free: std::collections::BTreeMap<&str, u32> = plan
-        .admitted()
-        .filter(|(_, lane)| lane.plan.chosen == nika_types::access::AccessClass::Api)
-        .filter_map(|(model, _)| Some((model, declared_free_max(model, config)?)))
-        .collect();
+    let api = |lane: &nika_providers::ResolvedLane| {
+        lane.plan.chosen == nika_types::access::AccessClass::Api
+    };
+    let any_free = (plan.admitted())
+        .filter(|(_, lane)| api(lane))
+        .any(|(row, _)| declared_free_max(row.model, config).is_some());
     let fallback = model_override.or(wf.model.as_ref().map(|m| m.value.as_str()));
     for task in &wf.tasks {
         let (declared, infer) = match &task.value.action {
@@ -663,8 +664,15 @@ pub fn declared_free_shape(
             RawAction::Agent(a) => (a.model.as_ref(), None),
             _ => continue,
         };
-        let model = declared.map(|m| m.value.as_str()).or(fallback);
-        let Some((model, &max)) = model.and_then(|m| free.get_key_value(m)) else {
+        let Some(model) = declared.map(|m| m.value.as_str()).or(fallback) else {
+            continue;
+        };
+        // The task's own route decides whether its call rides the declared-free API lane.
+        let route = plan.task(&task.value.id.value);
+        if !route.lane(model).is_some_and(api) {
+            continue;
+        }
+        let Some(max) = declared_free_max(model, config) else {
             continue;
         };
         // This first slice admits direct infer only: an agent loop (tools,
@@ -678,7 +686,7 @@ pub fn declared_free_shape(
             });
         }
     }
-    Ok(!free.is_empty())
+    Ok(any_free)
 }
 
 /// The admitted API lanes of `plan` whose USD cost is unknown: the routes
@@ -692,12 +700,15 @@ pub fn unknown_routes(
     config: &nika_providers::ProvidersConfig,
 ) -> Result<Vec<(String, nika_providers::admission::CostRoute)>, String> {
     let mut unknown = Vec::new();
-    for (model, lane) in plan.admitted() {
-        if lane.plan.chosen == nika_types::access::AccessClass::Api
+    for (row, lane) in plan.admitted() {
+        // One model on two tasks' API lanes is one route to review.
+        let known = unknown.iter().any(|(model, _)| model == row.model);
+        if !known
+            && lane.plan.chosen == nika_types::access::AccessClass::Api
             && let Some(route) =
-                nika_providers::admission::unknown_cost_route(model, config.clone())?
+                nika_providers::admission::unknown_cost_route(row.model, config.clone())?
         {
-            unknown.push((model.to_owned(), route));
+            unknown.push((row.model.to_owned(), route));
         }
     }
     Ok(unknown)
@@ -797,7 +808,7 @@ fn run_time_routes(
         let task = task.id.value.clone();
         routes.decided.push((task.clone(), model.clone()));
         if config.resolve_refusal(&model).is_some()
-            || plan.seat_for(&model).is_some()
+            || plan.task(&task).seat_for(&model).is_some()
             || api_class(&model) != nika_types::access::AccessClass::Api
         {
             continue;
@@ -1116,9 +1127,8 @@ fn model_cost(
         _ => (wf, report),
     };
     let plan = crate::access::resolve_plan_over(wf, report, None, None, &probes);
-    let routes = plan
-        .lanes
-        .keys()
+    let models: std::collections::BTreeSet<&str> = plan.lanes().map(|row| row.model).collect();
+    let routes = (models.into_iter())
         .map(|model| route_row(model, &decided, config))
         .collect();
     if let Some(refusal) = nika_runtime::plan_refusal(&plan) {

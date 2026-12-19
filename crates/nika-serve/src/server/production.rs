@@ -398,9 +398,9 @@ async fn drive_resident_execution(
         (plan, Some(cost), None)
     } else {
         #[cfg(test)]
-        let plan = forced.unwrap_or_else(|| driver.resolve_access_plan(None, access_pin));
+        let plan = forced.unwrap_or_else(|| driver.resolve_access_plan(None, access_pin, &inputs));
         #[cfg(not(test))]
-        let plan = driver.resolve_access_plan(None, access_pin);
+        let plan = driver.resolve_access_plan(None, access_pin, &inputs);
         if let Some(interrupted) = &resumes {
             match resumed_plan(&display_root, &driver, (&plan, access_pin), interrupted) {
                 Ok(judged) => continuation = Some(judged),

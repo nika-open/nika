@@ -269,9 +269,9 @@ async fn run(
     let report = nika_check::check(&wf);
     assert!(report.is_clean(), "{report:?}");
     let plan = plan(&wf, false);
-    assert!(plan.is_admitted(), "{:?}", plan.pin_refusal);
+    assert!(plan.is_admitted(), "{:?}", plan.pin_refusal());
     assert_eq!(
-        plan.seat.as_deref(),
+        plan.seats().first().copied(),
         Some("codex"),
         "the file alone seats codex"
     );
@@ -404,8 +404,8 @@ async fn an_effort_the_selected_model_does_not_offer_refuses_with_zero_prompts()
 fn an_infer_task_over_the_codex_acp_route_is_admitted_at_the_gate() {
     let wf = workflow("high", "infer");
     let plan = plan(&wf, true);
-    assert!(plan.is_admitted(), "{:?}", plan.pin_refusal);
-    assert_eq!(plan.seat.as_deref(), Some("codex"));
+    assert!(plan.is_admitted(), "{:?}", plan.pin_refusal());
+    assert_eq!(plan.seats().first().copied(), Some("codex"));
 }
 
 #[test]
@@ -541,7 +541,10 @@ async fn a_rendered_model_on_the_declared_seat_keeps_its_receipt() {
         VerbNeeds::new(false, true),
         requirement.as_ref(),
     );
-    assert!(plan.is_admitted() && plan.lanes.is_empty(), "{plan:?}");
+    assert!(
+        plan.is_admitted() && plan.lanes().next().is_none(),
+        "{plan:?}"
+    );
     let api = Arc::new(MockProvider::new("mock").enqueue_text("never asked"));
     let seen = Arc::new(Mutex::new(Vec::new()));
     let backend = Arc::new(ScriptedCodex {
@@ -641,7 +644,7 @@ async fn a_seat_unavailable_when_a_rendered_model_runs_names_the_canonical_code(
             VerbNeeds::new(false, false),
             requirement.as_ref(),
         );
-        assert!(plan.is_admitted(), "{:?}", plan.pin_refusal);
+        assert!(plan.is_admitted(), "{:?}", plan.pin_refusal());
         let api = Arc::new(MockProvider::new("mock").enqueue_text("never asked"));
         let seen = Arc::new(Mutex::new(Vec::new()));
         let backend = Arc::new(ScriptedCodex {
@@ -685,4 +688,133 @@ async fn a_seat_unavailable_when_a_rendered_model_runs_names_the_canonical_code(
             assert!(detail.contains("`run.access.via: codex`"), "{detail}");
         }
     }
+}
+
+/// The resume hashes of [`a_run_route_tasks_resume_identity_keeps_its_bytes`], as the engine
+/// computed them before a task could select its own route (measured on the base, 2026-12-16).
+const GOLDEN_AGENT_DEF: &str = "7b55faae987dc32e3a7839b5d9a16f0ecddb9fb3bd4bbdf70120a30cbebdea97";
+const GOLDEN_AGENT_INPUT: &str = "7ba4734e97fe2822210ace20ce7f0f38461e6127c4e1fad96eccdfb85fe68020";
+const GOLDEN_INFER_DEF: &str = "4636bb76f3587f5d1e752e20637729f06b36792cb599116e22bbbea98653924b";
+const GOLDEN_INFER_INPUT: &str = "e74891602b15939aaa4049d2874eb145212b64c30c3935691cc87327e973f3e5";
+
+/// The resume identity of a task the run's route serves keeps its bytes: pinned to the hashes
+/// the engine computed before a task could select its own route, so no later change moves a
+/// resumed run's reuse silently.
+#[test]
+fn a_run_route_tasks_resume_identity_keeps_its_bytes() {
+    let stamp_of = |verb: &str| {
+        let wf = workflow("high", verb);
+        let runtime = runtime(Arc::new(MockProvider::new("mock")))
+            .with_access_plan(plan(&wf, verb == "infer"));
+        let ctx = runtime.resume_context(&wf, &BTreeMap::new());
+        let task = &wf.tasks[0].value;
+        let stamp = resume::stamp(
+            task,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &ctx,
+        )
+        .expect("eligible");
+        (stamp.def_hash, stamp.input_hash)
+    };
+    assert_eq!(
+        [stamp_of("agent"), stamp_of("infer")],
+        [
+            (GOLDEN_AGENT_DEF.to_owned(), GOLDEN_AGENT_INPUT.to_owned()),
+            (GOLDEN_INFER_DEF.to_owned(), GOLDEN_INFER_INPUT.to_owned()),
+        ]
+    );
+}
+
+/// A file with no `run:` block: its task's route is the pin's or the engine's own.
+fn undeclared(verb: &str) -> RawWorkflow {
+    let body = match verb {
+        "agent" => "    agent:\n      prompt: \"summarise the invariants\"\n",
+        _ => "    infer:\n      prompt: \"summarise the invariants\"\n",
+    };
+    let yaml =
+        format!("nika: declared-access\nmodel: {MODEL}\npermits: {{}}\ntasks:\n  ask:\n{body}");
+    nika_schema::parse(
+        &yaml,
+        nika_schema::FileId::new(0),
+        nika_schema::ParseMode::Strict,
+    )
+    .expect("the shape parses")
+}
+
+/// The resume hashes `(definition, input)` of the one task of `wf` under `plan`, an admitted one,
+/// run with the operator's `--access` `pin` set as the run door sets it, before the plan.
+fn stamp_under(wf: &RawWorkflow, plan: ExecutionAccessPlan, pin: Option<&str>) -> (String, String) {
+    assert!(plan.is_admitted(), "{plan:?}");
+    let runtime = runtime(Arc::new(MockProvider::new("mock")))
+        .with_access_pin(pin.map(str::to_owned))
+        .with_access_plan(plan);
+    let ctx = runtime.resume_context(wf, &BTreeMap::new());
+    let empty = BTreeMap::new();
+    let stamp = resume::stamp(&wf.tasks[0].value, &BTreeMap::new(), &empty, &empty, &ctx)
+        .expect("eligible");
+    (stamp.def_hash, stamp.input_hash)
+}
+
+/// The other routes a task the run serves can take, for each verb: an `--access` pin alone, a
+/// pin over a declared `run.access`, and the engine's own resolution with neither.
+fn other_route_stamps() -> Vec<(&'static str, &'static str, (String, String))> {
+    let mut out = Vec::new();
+    for verb in ["agent", "infer"] {
+        let infer = verb == "infer";
+        let needs = [ModelNeed::new(MODEL, infer, !infer)];
+        let bare = undeclared(verb);
+        let pinned = nika_providers::resolve_execution_plan(&needs, &probes(), Some("codex"));
+        out.push(("pin", verb, stamp_under(&bare, pinned, Some("codex"))));
+        let declared = workflow("high", verb);
+        let requirement = (declared.run.as_ref())
+            .and_then(|run| run.value.access_requirement())
+            .expect("declared");
+        let both = nika_providers::resolve_execution_plan_declared(
+            &needs,
+            &probes(),
+            Some("codex"),
+            VerbNeeds::new(infer, !infer),
+            Some(&requirement),
+        );
+        let stamped = stamp_under(&declared, both, Some("codex"));
+        out.push(("pin and run.access", verb, stamped));
+        let resolved = nika_providers::resolve_execution_plan(&needs, &probes(), None);
+        out.push(("resolved", verb, stamp_under(&bare, resolved, None)));
+    }
+    out
+}
+
+/// The definition hashes of [`the_other_routes_resume_identities_keep_their_bytes`], computed by
+/// a build of `main` (452487ef3, 2026-12-19) before a task could select its own route: each case
+/// and verb, in [`other_route_stamps`] order. Every route keeps its verb's golden input hash.
+const GOLDEN_OTHER_DEFS: [&str; 6] = [
+    "557fc0d9d02221e80b78a7bdf7b896cb6df0b2249f75b01f76204a06ce95c61e",
+    "9d39d844c06126f6d5a4e47793f5a9db158eecac034ab3256591deba8f286951",
+    "e893b74c8f942c1920f5a4ff9b4a5f667a09ba52d09c85e49a6063406b239d54",
+    "35b538af07f774797e1dfc18953dec0e3b0ec63842281d49f44f6f927097fb28",
+    "c1a59a7b8df98440af32da8bd2707ec7a78fd556ebad299a20694cea3cf31839",
+    "fee1d5e7763f4a292f172cfc8e52e6761a57b6c41bc2590c18b633ae996fbd0f",
+];
+
+/// The resume identity of a task the run serves keeps its bytes on every other route it can take
+/// (an `--access` pin alone, a pin over a declared `run.access`, the engine's own resolution),
+/// pinned to the hashes `main` computed, so per-task routes move no resumed run's reuse.
+#[test]
+fn the_other_routes_resume_identities_keep_their_bytes() {
+    let measured: Vec<(&str, &str, (String, String))> = other_route_stamps();
+    let expected: Vec<(&str, &str, (String, String))> = (measured.iter())
+        .zip(GOLDEN_OTHER_DEFS)
+        .map(|((case, verb, _), def)| {
+            let input = if *verb == "agent" {
+                GOLDEN_AGENT_INPUT
+            } else {
+                GOLDEN_INFER_INPUT
+            };
+            (*case, *verb, (def.to_owned(), input.to_owned()))
+        })
+        .collect();
+    assert_eq!(measured.len(), 6);
+    assert_eq!(measured, expected);
 }

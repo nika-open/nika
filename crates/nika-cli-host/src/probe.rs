@@ -1249,10 +1249,22 @@ pub fn print_seat_escape<'a, W: std::io::Write>(
     prefix: &str,
     out: &mut W,
 ) {
+    print_seat_escape_with(witnesses, prefix, out, seat_escape_tail);
+}
+
+/// [`print_seat_escape`] with the line asked of `tail`, only once the failure earns it: a run
+/// passes the seat its own workflow admits, never the one that failed
+/// ([`crate::seat_advice::seat_advice`], #2453).
+pub fn print_seat_escape_with<'a, W: std::io::Write>(
+    witnesses: impl IntoIterator<Item = &'a str>,
+    prefix: &str,
+    out: &mut W,
+    tail: impl FnOnce() -> Option<String>,
+) {
     if !seat_escape_applies(witnesses) {
         return;
     }
-    if let Some(tail) = seat_escape_tail() {
+    if let Some(tail) = tail() {
         let _ = writeln!(out, "{prefix}{tail}");
     }
 }

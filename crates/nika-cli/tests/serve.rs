@@ -239,6 +239,58 @@ fn serve_loop_fires_two_beats_in_slot_order() {
     assert_eq!(history(&dir, "doctor").lines().count(), 4);
 }
 
+/// A beat whose run fails (`exit 1`) — no provider, no key.
+const FAILS: &str =
+    "nika: armed-false\npermits: { exec: true }\ntasks:\n  no:\n    exec: { shell: \"false\" }\n";
+
+/// #2455 · `--once` fires every due beat, then exits with the code of the one that failed and
+/// names it on stderr; the beat that passed still fired. A cron line or a supervisor learns of
+/// the failure from the exit.
+#[test]
+fn serve_once_exits_with_the_failed_beats_code_and_names_it() {
+    let registry = concat!(
+        "nika: proj\n",
+        "arm:\n",
+        "  - workflow: workflows/doctor.nika\n",
+        "    cadence: \"TZ=UTC 0 3 * * *\"\n",
+        "    plafond: 0.05\n",
+        "    manqué: sauter\n",
+        "  - workflow: workflows/bad.nika\n",
+        "    cadence: \"TZ=UTC 0 3 * * *\"\n",
+        "    plafond: 0.05\n",
+        "    manqué: sauter\n",
+    );
+    let dir = project(
+        "once-failed",
+        registry,
+        &[("doctor.nika", TRUE), ("bad.nika", FAILS)],
+    );
+    let out = bin()
+        .args(["serve", "--once", "--now", "2026-08-19T03:02:00Z"])
+        .current_dir(&dir)
+        .output()
+        .expect("spawn serve");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "stdout: {stdout}\nstderr: {stderr}"
+    );
+    assert!(
+        stdout.contains("fired doctor · slot 2026-08-19T03:00:00Z · exit 0"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("failed bad · slot 2026-08-19T03:00:00Z · exit 1"),
+        "{stdout}"
+    );
+    assert!(
+        stderr.contains("1 of 2 due beat(s) did not end clean: bad failed (exit 1)"),
+        "{stderr}"
+    );
+}
+
 #[test]
 fn serve_never_fires_a_cloud_beat() {
     let registry = concat!(

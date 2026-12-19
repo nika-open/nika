@@ -218,6 +218,26 @@ pub(super) fn move_made(
     rename_held(&parent, from.name, to, target, &file)
 }
 
+/// The sha256 of the file a run created at `from`, read through held
+/// descriptors, only while it is still that very file (`made`).
+pub(super) fn digest_made(
+    root: &Root,
+    from: &Inside<'_>,
+    made: &CreatedFile,
+) -> Result<[u8; 32], String> {
+    use sha2::Digest as _;
+    let parent = root.dir(&from.parents, false).map_err(|e| e.to_string())?;
+    let mut file = open_file(&parent, from.name)
+        .map_err(|e| e.to_string())?
+        .ok_or("nothing stands at the path")?;
+    if let Some(why) = not_made(&file, made).map_err(|e| e.to_string())? {
+        return Err(why.to_owned());
+    }
+    let mut hasher = sha2::Sha256::new();
+    io::copy(&mut file, &mut hasher).map_err(|e| e.to_string())?;
+    Ok(hasher.finalize().into())
+}
+
 /// Move a staged original (a regular file, never a link) to `target` in
 /// `to`.
 pub(super) fn move_staged(

@@ -9,8 +9,9 @@
 //! `.nika/quarantine/<run>/`. A file that existed before the run stays in
 //! place, its prior bytes kept under `originals/`. A writer admitted by an
 //! `after:` entry on `failure`, `terminal` or `unwind` writes the record of
-//! the failure and keeps its file. Other effects (`nika:chart`, `nika:emit`)
-//! never move.
+//! the failure and keeps its file, and so does a `nika:write` marked
+//! `keep_on_failure: true` (part of the run's report). Other effects
+//! (`nika:chart`, `nika:emit`) never move.
 //!
 //! A red `nika:assert` is the deliberate way to fail a run, so the hint asks
 //! one question per assert: which writers can still finish when it fails?
@@ -89,7 +90,8 @@ pub fn scan(wf: &RawWorkflow) -> Vec<(String, String)> {
              failed run (this assert or any task) moves each file a `nika:write`/`nika:edit` \
              task created into `.nika/quarantine/<run>/`. A file that existed before the run \
              stays in place, its prior bytes kept under `originals/`; a writer admitted by \
-             `after:` on `failure`, `terminal` or `unwind` keeps its file.",
+             `after:` on `failure`, `terminal` or `unwind` keeps its file, and so does a \
+             `nika:write` marked `keep_on_failure: true`, the run's report.",
             ticked(&open)
         );
         if !others.is_empty() {
@@ -134,15 +136,25 @@ fn ticked(ids: &[&str]) -> String {
         .join(" · ")
 }
 
-/// A writer whose created file the teardown moves when the run fails.
+/// A writer whose created file the teardown moves when the run fails: not
+/// on the failure path, and not a `nika:write` marked `keep_on_failure: true`.
 fn moves_on_a_failed_run(t: &RawTask) -> bool {
     (invokes(t, "nika:write") || invokes(t, "nika:edit"))
+        && !keeps_on_failure(t)
         && !t.after.iter().any(|(_, predicate)| {
             matches!(
                 predicate.value,
                 AfterPredicate::Failure | AfterPredicate::Terminal | AfterPredicate::Unwind
             )
         })
+}
+
+/// The literal mark the teardown reads (`nika-dap` · `quarantine`).
+fn keeps_on_failure(t: &RawTask) -> bool {
+    invokes(t, "nika:write")
+        && matches!(&t.action, RawAction::Invoke(a) if a.args.as_ref().is_some_and(|args| {
+            args.value.get("keep_on_failure") == Some(&serde_json::Value::Bool(true))
+        }))
 }
 
 fn invokes(t: &RawTask, tool: &str) -> bool {

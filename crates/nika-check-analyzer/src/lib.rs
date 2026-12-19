@@ -158,6 +158,7 @@ pub fn analyze(wf: &RawWorkflow) -> Result<AnalyzedWorkflow, Vec<SchemaError>> {
     dag::check_recover_acyclic(&wf.tasks, &ids, &derived, &mut errors);
     check_unwind_never_folds(&wf.tasks, &mut errors);
     builtin_shape::check_builtin_shapes(&wf.tasks, &mut errors);
+    builtin_shape::check_marked_paths(wf, &mut errors);
     scan::scan_workflow(wf, &mut errors);
     jq_lint::scan_jq(wf, &mut errors);
     schema_lint::scan_schemas(wf, &mut errors);

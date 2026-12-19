@@ -27,8 +27,8 @@ pub(super) fn attended_facts(
     let quarantine =
         nika_dap::quarantine::attend(wf, outcome, journal, &|path: &str| origins.origin(path));
     nika_dap::quarantine::discard_staging(origins.staging());
-    if let Some(fold) = &quarantine {
-        say_quarantine(fold);
+    for line in quarantine_lines(quarantine.as_ref(), wf, outcome) {
+        eprintln!("{line}");
     }
     teardown_fold(
         wf,
@@ -39,33 +39,133 @@ pub(super) fn attended_facts(
     )
 }
 
-/// Say what the failed run's teardown did with the files it wrote, on
+/// What the failed run's teardown did with the files it wrote, said on
 /// stderr: the run's summary printed before the moves, and a person must
-/// know where their file and its original are.
-fn say_quarantine(fold: &serde_json::Value) {
-    let dir = fold["dir"].as_str().unwrap_or_default();
-    let moved: Vec<&str> = (fold["outputs"].as_array().into_iter().flatten())
-        .filter(|entry| entry.get("quarantined_to").is_some())
-        .filter_map(|entry| entry["path"].as_str())
-        .collect();
-    if !moved.is_empty() {
-        eprintln!(
-            "nika run: the failed run's own files moved to {dir}: {}",
-            moved.join(", ")
-        );
-    }
-    for kept in fold["kept"].as_array().into_iter().flatten() {
-        let path = kept["path"].as_str().unwrap_or_default();
-        match (kept["original"].as_str(), kept["original_error"].as_str()) {
-            (Some(original), _) => {
-                eprintln!("nika run: {path} stays in place; its original is at {original}");
-            }
-            (None, Some(reason)) => {
-                eprintln!("nika run: {path} stays in place; its original was not kept: {reason}");
-            }
-            (None, None) => eprintln!("nika run: {path} stays in place"),
+/// know where their file and its original are. A run that failed as
+/// designed (only its asserts refused) or that kept its report says so in
+/// one line: `failed as designed: <message> · kept: <files> · quarantined:
+/// <files> in <dir>`. Empty when the teardown had nothing to say.
+fn quarantine_lines(
+    fold: Option<&serde_json::Value>,
+    wf: &RawWorkflow,
+    outcome: &RunOutcome,
+) -> Vec<String> {
+    let designed = nika_dap::quarantine::designed_refusal(wf, outcome);
+    let mut kept: Vec<String> = Vec::new();
+    for path in fold
+        .map(|fold| reported(fold).map(str::to_owned).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .chain(nika_dap::quarantine::failure_path_outputs(wf, outcome))
+    {
+        if !kept.contains(&path) {
+            kept.push(path);
         }
     }
+    let dir = fold
+        .and_then(|fold| fold["dir"].as_str())
+        .unwrap_or_default();
+    let moved: Vec<String> = (fold.and_then(|fold| fold["outputs"].as_array()).into_iter())
+        .flatten()
+        .filter(|entry| entry.get("quarantined_to").is_some())
+        .filter_map(moved_file)
+        .collect();
+    let mut lines = Vec::new();
+    if !kept.is_empty() || (designed.is_some() && fold.is_some()) {
+        lines.push(end_line(designed.as_deref(), &kept, &moved, dir));
+        if designed.is_some() && kept.is_empty() && !moved.is_empty() {
+            lines.push(
+                "nika run: a `nika:write` marked `keep_on_failure: true` stays in place when \
+                 the run fails: mark the file that explains the refusal"
+                    .to_owned(),
+            );
+        }
+    } else if !moved.is_empty() {
+        lines.push(format!(
+            "nika run: the failed run's own files moved to {dir}: {}",
+            moved.join(", ")
+        ));
+    }
+    // A created file the teardown could not prove was the run's own stays where it is: say so,
+    // and why, rather than leave it to the manifest.
+    let missed = (fold.and_then(|fold| fold["outputs"].as_array()).into_iter()).flatten();
+    for entry in missed.filter(|entry| entry["action"].as_str() == Some("left_in_place")) {
+        let path = entry["path"].as_str().unwrap_or_default();
+        let error = entry["error"].as_str().unwrap_or_default();
+        let report = entry["reason"].as_str() == Some(nika_dap::quarantine::NOT_THE_REPORT);
+        lines.push(if report {
+            format!(
+                "nika run: {path} stays in place, though it is not the bytes its marked write \
+                 left: it could not move ({error})"
+            )
+        } else {
+            format!("nika run: {path} stays in place: it could not move ({error})")
+        });
+    }
+    let originals = (fold.and_then(|fold| fold["kept"].as_array()).into_iter()).flatten();
+    for entry in originals {
+        let path = entry["path"].as_str().unwrap_or_default();
+        let report = entry["reason"].as_str() == Some(nika_dap::quarantine::KEPT_REPORT);
+        match (entry["original"].as_str(), entry["original_error"].as_str()) {
+            (Some(original), _) => lines.push(format!(
+                "nika run: {path} stays in place; its original is at {original}"
+            )),
+            (None, Some(reason)) => lines.push(format!(
+                "nika run: {path} stays in place; its original was not kept: {reason}"
+            )),
+            // A report the end line named already.
+            (None, None) if report => {}
+            (None, None) => lines.push(format!("nika run: {path} stays in place")),
+        }
+    }
+    lines
+}
+
+/// A moved file as the end of the run names it: a marked file that no longer
+/// held the bytes its marked write left says so.
+fn moved_file(entry: &serde_json::Value) -> Option<String> {
+    let path = entry["path"].as_str()?;
+    Some(
+        if entry["reason"].as_str() == Some(nika_dap::quarantine::NOT_THE_REPORT) {
+            format!("{path} (not the bytes its marked write left)")
+        } else {
+            path.to_owned()
+        },
+    )
+}
+
+/// The paths a fold kept in place as part of the run's report.
+fn reported(fold: &serde_json::Value) -> impl Iterator<Item = &str> {
+    (fold["kept"].as_array().into_iter())
+        .flatten()
+        .filter(|entry| entry["reason"].as_str() == Some(nika_dap::quarantine::KEPT_REPORT))
+        .filter_map(|entry| entry["path"].as_str())
+}
+
+/// `nika run: failed as designed: <message> · kept: <files> · quarantined:
+/// <files> in <dir>`, `failed` alone when no assert refused. The message is
+/// the workflow's own text and a value it read: escaped for the terminal.
+fn end_line(designed: Option<&str>, kept: &[String], moved: &[String], dir: &str) -> String {
+    let verdict = designed.map_or_else(
+        || "failed".to_owned(),
+        |message| {
+            format!(
+                "failed as designed: {}",
+                nika_display::render::escape_controls(message)
+            )
+        },
+    );
+    let kept = if kept.is_empty() {
+        "nothing".to_owned()
+    } else {
+        kept.join(", ")
+    };
+    let quarantined = if moved.is_empty() {
+        "nothing".to_owned()
+    } else {
+        format!("{} in {dir}", moved.join(", "))
+    };
+    format!("nika run: {verdict} · kept: {kept} · quarantined: {quarantined}")
 }
 
 /// The run's teardown facts for the seal's extended `covers` (F-P2 ·
@@ -429,6 +529,146 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(tmp.path().join(dir).join("one.txt")).expect("moved"),
             "1"
+        );
+    }
+
+    /// A batch that refuses past a threshold: three writes, then the assert.
+    const REFUSING: &str = "nika: refusing\npermits:\n  tools: [\"nika:write\", \"nika:assert\"]\n  \
+        fs: { write: [\"out/**\"] }\ntasks:\n  clean:\n    invoke: { tool: \"nika:write\", \
+        args: { path: \"out/clean.csv\", content: \"x\" } }\n  report:\n    invoke: { tool: \
+        \"nika:write\", args: { path: \"out/report.md\", content: \"x\", keep_on_failure: true } \
+        }\n  threshold:\n    after: { clean: success, report: success }\n    invoke: { tool: \
+        \"nika:assert\", args: { condition: false, message: \"m\" } }\n";
+
+    const QDIR: &str = ".nika/quarantine/2026-12-17T10-00-00Z-ab12";
+
+    /// The run's records: the writes settled, then the assert refused with `message`.
+    fn refused_with(message: &str) -> RunOutcome {
+        let wrote = |path: &str| {
+            let mut record = TaskRecord::unran(TaskStatus::Success, TerminalCause::Normal);
+            record.output = serde_json::json!(path);
+            record
+        };
+        let mut refused = TaskRecord::unran(TaskStatus::Failure, TerminalCause::VerbError);
+        refused.error = Some(nika_runtime::TaskErrorRecord::new(
+            "NIKA-BUILTIN-ASSERT-001",
+            format!("tool `nika:assert` reported an error: NIKA-BUILTIN-ASSERT-001 · {message}"),
+            false,
+        ));
+        let records = BTreeMap::from([
+            ("clean".to_owned(), wrote("out/clean.csv")),
+            ("report".to_owned(), wrote("out/report.md")),
+            ("threshold".to_owned(), refused),
+        ]);
+        RunOutcome::new(false, records, BTreeMap::new())
+    }
+
+    fn moved_clean() -> serde_json::Value {
+        serde_json::json!({ "path": "out/clean.csv", "quarantined_to": format!("{QDIR}/clean.csv") })
+    }
+
+    /// #2480 · a designed refusal names its message, what stayed and what moved, in one line.
+    #[test]
+    fn a_designed_refusal_says_what_it_kept_and_what_it_quarantined() {
+        let fold = serde_json::json!({
+            "dir": QDIR,
+            "outputs": [moved_clean()],
+            "kept": [{ "path": "out/report.md", "action": "kept_in_place", "reason": "keep_on_failure" }],
+        });
+        let lines = quarantine_lines(
+            Some(&fold),
+            &parsed(REFUSING),
+            &refused_with("too many bad rows"),
+        );
+        assert_eq!(
+            lines,
+            [format!(
+                "nika run: failed as designed: too many bad rows · kept: out/report.md · \
+                 quarantined: out/clean.csv in {QDIR}"
+            )]
+        );
+    }
+
+    /// Nothing kept: the line says so and teaches the mark once.
+    #[test]
+    fn a_designed_refusal_that_kept_nothing_teaches_the_mark() {
+        let fold = serde_json::json!({ "dir": QDIR, "outputs": [moved_clean()] });
+        let lines = quarantine_lines(Some(&fold), &parsed(REFUSING), &refused_with("m\u{1b}[2J"));
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert_eq!(
+            lines[0],
+            format!(
+                "nika run: failed as designed: m\\u{{1b}}[2J · kept: nothing · quarantined: \
+                 out/clean.csv in {QDIR}"
+            ),
+            "the message is escaped for the terminal"
+        );
+        assert!(lines[1].contains("`keep_on_failure: true`"), "{lines:?}");
+    }
+
+    /// #2480 · A marked file another write replaced moves, and the end says why.
+    #[test]
+    fn a_marked_file_that_lost_its_report_is_named_among_the_quarantined() {
+        let fold = serde_json::json!({
+            "dir": QDIR,
+            "outputs": [moved_clean(), {
+                "path": "out/report.md",
+                "quarantined_to": format!("{QDIR}/report.md"),
+                "reason": "not_the_report",
+                "why": "a later write replaced the bytes its marked write left",
+            }],
+        });
+        let lines = quarantine_lines(Some(&fold), &parsed(REFUSING), &refused_with("m"));
+        assert_eq!(
+            lines[0],
+            format!(
+                "nika run: failed as designed: m · kept: nothing · quarantined: out/clean.csv, \
+                 out/report.md (not the bytes its marked write left) in {QDIR}"
+            )
+        );
+    }
+
+    /// A created file the teardown could not move is named with its reason, never left to the
+    /// manifest alone.
+    #[test]
+    fn a_file_that_could_not_move_is_named() {
+        let fold = serde_json::json!({
+            "dir": QDIR,
+            "outputs": [{
+                "path": "out/report.md",
+                "error": "the file changed since the run wrote it",
+                "action": "left_in_place",
+                "reason": "not_the_report",
+            }],
+        });
+        let lines = quarantine_lines(Some(&fold), &parsed(REFUSING), &refused_with("m"));
+        assert_eq!(
+            lines.last().map(String::as_str),
+            Some(
+                "nika run: out/report.md stays in place, though it is not the bytes its marked \
+                 write left: it could not move (the file changed since the run wrote it)"
+            ),
+            "{lines:?}"
+        );
+    }
+
+    /// A crash keeps today's words: no design is claimed.
+    #[test]
+    fn a_crash_keeps_the_moved_files_line() {
+        let fold = serde_json::json!({ "dir": QDIR, "outputs": [moved_clean()] });
+        let mut outcome = refused_with("m");
+        if let Some(record) = outcome.records.get_mut("threshold") {
+            record.error = Some(nika_runtime::TaskErrorRecord::new(
+                "NIKA-BUILTIN-WRITE-001",
+                "disk full",
+                false,
+            ));
+        }
+        assert_eq!(
+            quarantine_lines(Some(&fold), &parsed(REFUSING), &outcome),
+            [format!(
+                "nika run: the failed run's own files moved to {QDIR}: out/clean.csv"
+            )]
         );
     }
 }

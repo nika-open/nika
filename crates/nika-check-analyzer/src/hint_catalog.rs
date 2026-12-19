@@ -373,8 +373,9 @@ const ROWS: &[(&str, &str)] = &[
          still write when the assert fails, and a failed run (any failed task) \
          moves each file such a writer created into `.nika/quarantine/<run>/`; \
          a file that existed before stays in place and a writer admitted by \
-         `after:` on `failure`/`terminal`/`unwind` keeps its file. Gate the \
-         writer with `after: { <assert>: success }` and the hint clears",
+         `after:` on `failure`/`terminal`/`unwind` keeps its file, as does a \
+         `nika:write` marked `keep_on_failure: true`. Gate the writer with \
+         `after: { <assert>: success }` and the hint clears",
     ),
     (
         "silent-literal",

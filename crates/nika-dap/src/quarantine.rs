@@ -45,6 +45,12 @@
 //!   (the error report, the always-written log): its output is the point
 //!   of that path, never the debt.
 //!
+//! A `nika:write` marked `keep_on_failure: true` writes part of the run's
+//! report (the rejects of a refused batch, the page that says why the run
+//! stopped): whole, and written to be read whatever the verdict. Its file
+//! stays in place and the fold names it among `kept`, with the reason
+//! `keep_on_failure`.
+//!
 //! Boundaries (the ledger text): the saga/compensation palier is
 //! declared P2 — no `finally:` schema block in v1, no new `EventKind`,
 //! no runtime change (the runtime stays fs-free by design; this is the
@@ -80,9 +86,11 @@ use nika_types::resource::{KeyValue, Value as FieldValue};
 use nika_types::timestamp::Timestamp;
 
 mod crashed;
+mod designed;
 mod held;
 
 pub use crashed::settle_crashed;
+pub use designed::{designed_refusal, failure_path_outputs};
 
 /// The write-capable builtins whose settled outputs ARE the
 /// semi-written debt (v1 scope) — the two that return the path they
@@ -130,11 +138,21 @@ pub fn attend_at(
     if outcome.settlement.state != RunState::Failed {
         return None;
     }
-    let paths = written_paths(wf, outcome, origin_of);
-    if paths.is_empty() {
-        return None; // no semi-written debt — nothing to attest
+    let reports = report_paths(wf, outcome, origin_of);
+    let paths: Vec<String> = written_paths(wf, outcome, origin_of)
+        .into_iter()
+        .filter(|path| !reports.contains(path))
+        .collect();
+    if paths.is_empty() && reports.is_empty() {
+        return None; // no semi-written debt and no report — nothing to attest
     }
-    Some(quarantine(root, &paths, &run_stamp(journal), origin_of))
+    Some(quarantine(
+        root,
+        &paths,
+        &reports,
+        &run_stamp(journal),
+        origin_of,
+    ))
 }
 
 /// Whether `task` invokes one of the [`WRITER_TOOLS`] (a child-workflow
@@ -144,6 +162,19 @@ fn is_writer(task: &RawTask) -> bool {
         return false;
     };
     matches!(&invoke.target, RawInvokeTarget::Tool(tool) if WRITER_TOOLS.contains(&tool.value.as_str()))
+}
+
+/// A `nika:write` whose literal `keep_on_failure:` is `true` writes part of
+/// the run's report: its file stays when the run fails. Check refuses any
+/// other spelling than a literal boolean, so the file says it.
+fn keeps_on_failure(task: &RawTask) -> bool {
+    let RawAction::Invoke(invoke) = &task.action else {
+        return false;
+    };
+    matches!(&invoke.target, RawInvokeTarget::Tool(tool) if tool.value == "nika:write")
+        && invoke.args.as_ref().is_some_and(|args| {
+            args.value.get("keep_on_failure") == Some(&serde_json::Value::Bool(true))
+        })
 }
 
 /// A writer admitted by an `after:` edge on `failure`, `terminal` or
@@ -180,11 +211,38 @@ fn written_paths(
     outcome: &RunOutcome,
     origin_of: &dyn Fn(&str) -> Option<WriteOrigin>,
 ) -> Vec<String> {
+    settled_paths(wf, outcome, origin_of, &|task| {
+        is_writer(task) && !on_the_failure_path(task)
+    })
+}
+
+/// The paths the run's `keep_on_failure: true` writers wrote, outside the
+/// failure path (whose files are spared already): the run's report, kept
+/// in place when it fails. The same settle classes as [`written_paths`].
+fn report_paths(
+    wf: &RawWorkflow,
+    outcome: &RunOutcome,
+    origin_of: &dyn Fn(&str) -> Option<WriteOrigin>,
+) -> Vec<String> {
+    settled_paths(wf, outcome, origin_of, &|task| {
+        keeps_on_failure(task) && !on_the_failure_path(task)
+    })
+}
+
+/// The paths the tasks `pick` admits wrote in this run: Success-settled,
+/// not recovered, not a cache hit the resume did not put back, deduped
+/// first-wins.
+fn settled_paths(
+    wf: &RawWorkflow,
+    outcome: &RunOutcome,
+    origin_of: &dyn Fn(&str) -> Option<WriteOrigin>,
+    pick: &dyn Fn(&RawTask) -> bool,
+) -> Vec<String> {
     let mut seen = BTreeSet::new();
     let mut paths = Vec::new();
     let cache_hits: BTreeSet<&str> = outcome.cache_hits.iter().map(String::as_str).collect();
     for task in &wf.tasks {
-        if !is_writer(&task.value) || on_the_failure_path(&task.value) {
+        if !pick(&task.value) {
             continue;
         }
         let id = task.value.id.value.as_str();
@@ -252,6 +310,31 @@ fn mint_stamp() -> String {
 /// else.
 pub const MANIFEST: &str = "manifest.json";
 
+/// The `reason` of a fold's `kept` entry that a `keep_on_failure: true`
+/// write left in place: part of the run's report.
+pub const KEPT_REPORT: &str = "keep_on_failure";
+
+/// The `reason` of a fold's `outputs` entry for a marked file that no longer
+/// held the bytes its marked write left (another write, or a change, came
+/// after it): quarantined like any other created file.
+pub const NOT_THE_REPORT: &str = "not_the_report";
+
+/// Whether the file at `path` still holds the very bytes the run's marked
+/// write left: its last write was the marked one and its bytes hash to that
+/// write's digest. `Err` says why not.
+fn still_the_report(place: &mut Place<'_>, path: &str, made: &CreatedFile) -> Result<(), String> {
+    let digest = made
+        .report
+        .ok_or("a later write replaced the bytes its marked write left")?;
+    let from = held::inside(path).map_err(str::to_owned)?;
+    let found = held::digest_made(place.root()?, &from, made)?;
+    if found == digest {
+        Ok(())
+    } else {
+        Err("its bytes changed after its marked write".to_owned())
+    }
+}
+
 /// The quarantine's descriptors, each opened on first need: the project
 /// root, then the run's quarantine directory and its `originals` directory,
 /// created without following a link inside the project's state directory.
@@ -273,6 +356,15 @@ impl<'r> Place<'r> {
             quarantine: None,
             originals: None,
         }
+    }
+
+    /// The project root alone.
+    fn root(&mut self) -> Result<&held::Root, String> {
+        let at = self.at;
+        self.root
+            .get_or_insert_with(|| held::Root::open(at).map_err(|e| e.to_string()))
+            .as_ref()
+            .map_err(Clone::clone)
     }
 
     /// The root and the run's quarantine directory.
@@ -354,6 +446,7 @@ fn open_below(root: &held::Root, parts: &[&str], leaf: Option<&str>) -> Result<F
 fn quarantine(
     root: &Path,
     paths: &[String],
+    reports: &[String],
     stamp: &str,
     origin_of: &dyn Fn(&str) -> Option<WriteOrigin>,
 ) -> serde_json::Value {
@@ -370,6 +463,45 @@ fn quarantine(
                 let moved = move_aside(&mut place, path, file.as_ref(), &mut taken);
                 outputs.push(output_entry(&dir, path, moved));
             }
+            Some(WriteOrigin::Existed { original }) => {
+                let moved = keep_original(&mut place, path, original, &mut taken_originals);
+                kept.push(kept_entry(&originals, path, moved));
+            }
+            _ => kept.push(serde_json::json!({
+                "path": path,
+                "action": "kept_in_place",
+                "origin": "unknown",
+            })),
+        }
+    }
+    for path in reports {
+        match origin_of(path) {
+            // The run's report stays only while it holds the very bytes its
+            // marked write left; rewritten since, it is debt like the rest.
+            Some(WriteOrigin::Created { file }) => {
+                let report = file.as_ref().map_or_else(
+                    || Err("nothing proves the file is the one the run created".to_owned()),
+                    |made| still_the_report(&mut place, path, made),
+                );
+                match report {
+                    Ok(()) => kept.push(serde_json::json!({
+                        "path": path,
+                        "action": "kept_in_place",
+                        "reason": KEPT_REPORT,
+                    })),
+                    Err(why) => {
+                        let moved = move_aside(&mut place, path, file.as_ref(), &mut taken);
+                        let mut entry = output_entry(&dir, path, moved);
+                        if let Some(map) = entry.as_object_mut() {
+                            map.insert("reason".to_owned(), serde_json::json!(NOT_THE_REPORT));
+                            map.insert("why".to_owned(), serde_json::json!(why));
+                        }
+                        outputs.push(entry);
+                    }
+                }
+            }
+            // A person's file stays where they keep it, as after any write
+            // over it, its original aside: it is theirs, not a report.
             Some(WriteOrigin::Existed { original }) => {
                 let moved = keep_original(&mut place, path, original, &mut taken_originals);
                 kept.push(kept_entry(&originals, path, moved));
@@ -709,6 +841,9 @@ fn unique_name(name: &str, taken: &mut BTreeSet<String>) -> String {
 mod hardening_tests;
 
 #[cfg(test)]
+mod kept_tests;
+
+#[cfg(test)]
 mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used)]
 
@@ -869,6 +1004,7 @@ tasks:
         let fold = quarantine(
             root,
             &[notes_path.clone(), report_path.clone()],
+            &[],
             STAMP,
             &origin_of,
         );
@@ -915,7 +1051,7 @@ tasks:
         std::fs::write(&file, "x").expect("write");
         let path = "unseen.txt".to_owned();
 
-        let fold = quarantine(root, std::slice::from_ref(&path), STAMP, &no_ledger);
+        let fold = quarantine(root, std::slice::from_ref(&path), &[], STAMP, &no_ledger);
 
         assert!(file.exists(), "nothing moves without a known origin");
         assert!(!root.join(".nika").exists(), "no move, no dir, no manifest");
@@ -940,6 +1076,7 @@ tasks:
         let fold = quarantine(
             root,
             &["out/report.md".to_owned()],
+            &[],
             "2026-10-12T11-00-00Z-cd34",
             &all_created(root),
         );
@@ -1158,6 +1295,7 @@ tasks:
         let fold = quarantine(
             root,
             &["made.txt".to_owned()],
+            &[],
             "2026-10-12T12-00-00Z-ef56",
             &all_created(root),
         );
@@ -1386,7 +1524,7 @@ tasks:
         std::fs::write(&second, "second").expect("write");
 
         let paths = vec!["out.txt".to_owned(), "nested/out.txt".to_owned()];
-        let fold = quarantine(root, &paths, STAMP, &all_created(root));
+        let fold = quarantine(root, &paths, &[], STAMP, &all_created(root));
 
         assert!(
             !first.exists() && !second.exists(),
@@ -1440,7 +1578,7 @@ tasks:
                 made(root, path)
             }
         };
-        let fold = quarantine(root, &paths, STAMP, &origin_of);
+        let fold = quarantine(root, &paths, &[], STAMP, &origin_of);
 
         assert_eq!(
             fold["outputs"][0]["action"],

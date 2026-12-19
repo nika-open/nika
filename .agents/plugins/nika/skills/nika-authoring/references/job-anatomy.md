@@ -361,6 +361,22 @@ or `unwind`: its file is the point of that path and stays. So the report's
 own writer carries `after: { <last task>: terminal }`. A report reached only
 through data from such a task is quarantined with the rest (measured).
 
+A job that refuses its input on purpose (a `nika:assert` past a threshold)
+writes its explanation before the refusal: the rejects list, the page that
+says why the run stopped. Mark each such `nika:write` with
+`keep_on_failure: true` (a literal boolean): when the run fails, that file
+stays in place while the others move, and the run ends with
+`failed as designed: <assert message> · kept: <files> · quarantined: <files>`.
+Leave the mark off the outputs a refused run must not deliver, such as the
+clean rows of a rejected batch. A kept file holds the bytes its marked write
+left: give it a path no other task writes (check refuses a second static
+writer), since a file rewritten later moves with the rest. Only a file the
+run created is withheld or kept: an output written over an existing file
+stays in place either way. The mark is the
+workflow file's alone (a model's tool call cannot give it), and it is refused
+on a file in the workflow's state folder, which the next run would read as
+state.
+
 What the report may bind: a task that failed or was blocked blocks every
 reader of its `output`; its `status` passes whether it succeeded or failed.
 Its `error` passes only when it failed: binding the `error` of a task that

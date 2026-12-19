@@ -99,6 +99,11 @@ pub struct ToolCall {
     /// use [`Self::with_engine_served`]. A builtin takes its engine-only arguments on such a
     /// call alone, so a workflow's or a model's arguments cannot carry them.
     engine_served: bool,
+    /// Whether the call is a workflow's own `invoke:` task, its arguments written in the
+    /// workflow file; use [`Self::with_workflow_task`]. A builtin takes the arguments a file
+    /// alone may give (`nika:write` `keep_on_failure`) on such a call alone, so a model's or a
+    /// seat's call cannot carry them.
+    workflow_task: bool,
 }
 
 impl ToolCall {
@@ -114,7 +119,21 @@ impl ToolCall {
             secrets: RequestSecrets::default(),
             connection: None,
             engine_served: false,
+            workflow_task: false,
         }
+    }
+
+    /// Mark this call as a workflow's own `invoke:` task.
+    #[must_use]
+    pub const fn with_workflow_task(mut self) -> Self {
+        self.workflow_task = true;
+        self
+    }
+
+    /// Whether this call is a workflow's own `invoke:` task.
+    #[must_use]
+    pub const fn workflow_task(&self) -> bool {
+        self.workflow_task
     }
 
     /// Mark this call as one the engine itself makes for a tool it serves a seat.

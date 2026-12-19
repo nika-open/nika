@@ -262,7 +262,13 @@ pub static ALL_BUILTINS: &[Builtin] = &[
     Builtin::with_required(
         "write",
         File,
-        &["path", "content", "overwrite", "create_dirs"],
+        &[
+            "path",
+            "content",
+            "overwrite",
+            "create_dirs",
+            "keep_on_failure",
+        ],
         &["path", "content"],
     ),
 ];

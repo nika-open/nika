@@ -388,6 +388,7 @@ pub nika_verb_invoke::InvokeInput::secrets: nika_kernel_core::io::http::RequestS
 pub nika_verb_invoke::InvokeInput::stopped: core::option::Option<nika_verb_invoke::mcp::StoppedCallSlot>
 pub nika_verb_invoke::InvokeInput::timeout: core::option::Option<core::time::Duration>
 pub nika_verb_invoke::InvokeInput::tool: alloc::string::String
+pub nika_verb_invoke::InvokeInput::workflow_task: bool
 impl nika_verb_invoke::InvokeInput
 pub fn nika_verb_invoke::InvokeInput::new(tool: impl core::convert::Into<alloc::string::String>) -> Self
 pub fn nika_verb_invoke::InvokeInput::with_stopped_slot(self, slot: nika_verb_invoke::mcp::StoppedCallSlot) -> Self

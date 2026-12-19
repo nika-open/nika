@@ -493,8 +493,10 @@ pub type nika_builtin::write_origins::WriteOrigin::Output = T
 #[non_exhaustive] pub struct nika_builtin::write_origins::CreatedFile
 pub nika_builtin::write_origins::CreatedFile::identity: nika_kernel_core::io::fs::FileIdentity
 pub nika_builtin::write_origins::CreatedFile::len: u64
+pub nika_builtin::write_origins::CreatedFile::report: core::option::Option<[u8; 32]>
 impl nika_builtin::write_origins::CreatedFile
 pub const fn nika_builtin::write_origins::CreatedFile::new(identity: nika_kernel_core::io::fs::FileIdentity, len: u64) -> Self
+pub const fn nika_builtin::write_origins::CreatedFile::with_report(self, digest: [u8; 32]) -> Self
 impl core::clone::Clone for nika_builtin::write_origins::CreatedFile
 pub fn nika_builtin::write_origins::CreatedFile::clone(&self) -> nika_builtin::write_origins::CreatedFile
 impl core::cmp::Eq for nika_builtin::write_origins::CreatedFile

@@ -137,6 +137,22 @@ fn read_failure(e: FsError, path: &str) -> BuiltinFailure {
 }
 
 /// `nika:write` with its probes on the view it writes through (the tests' shorthand).
+/// The refusal of a `nika:write` call that carries `keep_on_failure` and is not a workflow's own
+/// `invoke:` task: the mark keeps a file out of a failed run's quarantine, so only the workflow
+/// file may give it, never a model's, a seat's or a tool server's call.
+pub(crate) fn mark_refused(
+    call: &nika_kernel::runtime::tool_executor::ToolCall,
+) -> Option<BuiltinFailure> {
+    let carried = call.name == "nika:write" && call.input.get("keep_on_failure").is_some();
+    (carried && !call.workflow_task()).then(|| {
+        BuiltinFailure::new(
+            "NIKA-BUILTIN-WRITE-001",
+            "`keep_on_failure` is a mark of the workflow file, on an `invoke: nika:write` task: \
+             a model's, a seat's or a tool server's call cannot give it",
+        )
+    })
+}
+
 #[cfg(test)]
 pub(crate) async fn write<F: FsReadDyn + FsWriteDyn + FsMetaDyn>(
     fs: &F,
@@ -169,6 +185,19 @@ where
     let content = write_content(args, C1)?;
     let overwrite = strict_bool(args, "overwrite", true, C1)?;
     let create_dirs = strict_bool(args, "create_dirs", false, C1)?;
+    // Read by a failed run's teardown: judged so a wrong spelling is refused
+    // before the effect rather than read as `false`.
+    let keep_on_failure = strict_bool(args, "keep_on_failure", false, C1)?;
+    // A kept file of a failed run would be read as state by the next run.
+    if keep_on_failure && crate::permits::in_state_folder(probe, path).await {
+        return Err(BuiltinFailure::new(
+            C1,
+            format!(
+                "`keep_on_failure: true` cannot mark `{path}`: it is in a state folder, and a \
+                 failed run's kept file there would be read as state by the next run"
+            ),
+        ));
+    }
 
     // `nika:write` writes FILES. A path that NAMES a directory — a trailing
     // separator (`out/replies/`), a `.`/`..` last component, or a name that
@@ -1082,6 +1111,96 @@ mod tests {
                 .expect("still there"),
             "PRECIOUS",
             "the protected file survives the string-false footgun"
+        );
+    }
+
+    #[tokio::test]
+    async fn write_keep_on_failure_is_a_boolean_and_changes_nothing_it_writes() {
+        // The mark is the teardown's to read; the write itself is the same.
+        let fs = MockFs::new().with_file("out/seed.txt", "x");
+        let wrote = write(
+            &fs,
+            &args(
+                serde_json::json!({ "path": "out/report.md", "content": "why", "keep_on_failure": true }),
+            ),
+        )
+        .await
+        .expect("a marked write writes");
+        assert_eq!(wrote, serde_json::json!("out/report.md"));
+        assert_eq!(
+            fs.read_to_string(Path::new("out/report.md"))
+                .await
+                .expect("written"),
+            "why"
+        );
+        let refused = write(
+            &fs,
+            &args(
+                serde_json::json!({ "path": "out/other.md", "content": "x", "keep_on_failure": "yes" }),
+            ),
+        )
+        .await;
+        assert!(
+            matches!(&refused, Err(f) if f.code == "NIKA-BUILTIN-WRITE-001"
+                && f.message.contains("`keep_on_failure:` must be a boolean")),
+            "a non-boolean mark is refused before the effect: {refused:?}"
+        );
+        assert!(
+            fs.read_to_string(Path::new("out/other.md")).await.is_err(),
+            "nothing written"
+        );
+    }
+
+    /// #2480 · The mark keeps a file out of a failed run's quarantine: only a workflow's own
+    /// `invoke:` task may give it, never a model's or a seat's call.
+    #[test]
+    fn a_mark_rides_a_workflow_tasks_call_alone() {
+        use nika_kernel::runtime::tool_executor::ToolCall;
+        let marked =
+            serde_json::json!({ "path": "out/r.md", "content": "x", "keep_on_failure": true });
+        let refused = mark_refused(&ToolCall::new("c1", "nika:write", marked.clone()));
+        assert!(
+            matches!(&refused, Some(f) if f.code == "NIKA-BUILTIN-WRITE-001"
+                && f.message.contains("mark of the workflow file")),
+            "a model's call cannot give the mark: {refused:?}"
+        );
+        let unmarked =
+            serde_json::json!({ "path": "out/r.md", "content": "x", "keep_on_failure": false });
+        assert!(
+            mark_refused(&ToolCall::new("c2", "nika:write", unmarked)).is_some(),
+            "nor even say false"
+        );
+        let task = ToolCall::new("c3", "nika:write", marked).with_workflow_task();
+        assert!(mark_refused(&task).is_none(), "the workflow file may");
+        let plain = serde_json::json!({ "path": "out/r.md", "content": "x" });
+        assert!(mark_refused(&ToolCall::new("c4", "nika:write", plain)).is_none());
+    }
+
+    /// #2480 · A kept file in a state folder would be read as state by the next run: the mark
+    /// is refused there before the write.
+    #[tokio::test]
+    async fn a_mark_is_refused_in_a_state_folder() {
+        let fs = MockFs::new();
+        let refused = write(
+            &fs,
+            &args(serde_json::json!({
+                "path": ".nika/state/radar/entries.json",
+                "content": "[]",
+                "create_dirs": true,
+                "keep_on_failure": true,
+            })),
+        )
+        .await;
+        assert!(
+            matches!(&refused, Err(f) if f.code == "NIKA-BUILTIN-WRITE-001"
+                && f.message.contains("state folder")),
+            "{refused:?}"
+        );
+        assert!(
+            fs.read_to_string(Path::new(".nika/state/radar/entries.json"))
+                .await
+                .is_err(),
+            "nothing written"
         );
     }
 

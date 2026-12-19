@@ -45,13 +45,29 @@ pub struct CreatedFile {
     pub identity: FileIdentity,
     /// Its size in bytes after the run's last write.
     pub len: u64,
+    /// The sha256 of the bytes the run's last write left, when that write was
+    /// a `nika:write` marked `keep_on_failure: true`: the run's report. Any
+    /// later write of the path clears it, so a failed run keeps the file only
+    /// while it holds these very bytes.
+    pub report: Option<[u8; 32]>,
 }
 
 impl CreatedFile {
     /// Construct (INV-019).
     #[must_use]
     pub const fn new(identity: FileIdentity, len: u64) -> Self {
-        Self { identity, len }
+        Self {
+            identity,
+            len,
+            report: None,
+        }
+    }
+
+    /// The same file, holding the report whose bytes hash to `digest`.
+    #[must_use]
+    pub const fn with_report(mut self, digest: [u8; 32]) -> Self {
+        self.report = Some(digest);
+        self
     }
 }
 
@@ -165,8 +181,10 @@ impl WriteOrigins {
     /// bytes, so a later run can tell this run's bytes from a person's edit.
     /// A person's own file is never moved and needs none; a file past the
     /// copy bound is not read back, and its record proves nothing (a later
-    /// run then leaves it in place).
-    pub(crate) async fn wrote<F>(&self, fs: &F, path: &str)
+    /// run then leaves it in place). `report` is the digest of the bytes a
+    /// write marked `keep_on_failure: true` wrote, `None` for any other
+    /// write, so the last write decides whether the file is the run's report.
+    pub(crate) async fn wrote<F>(&self, fs: &F, path: &str, report: Option<[u8; 32]>)
     where
         F: FsReadDyn + FsWriteDyn + FsMetaDyn,
     {
@@ -178,10 +196,10 @@ impl WriteOrigins {
         let Ok(meta) = fs.metadata(source).await else {
             return;
         };
-        let file = meta
-            .identity
-            .filter(|_| meta.is_file)
-            .map(|identity| CreatedFile::new(identity, meta.len));
+        let file = (meta.identity.filter(|_| meta.is_file)).map(|identity| {
+            let file = CreatedFile::new(identity, meta.len);
+            report.map_or(file, |digest| file.with_report(digest))
+        });
         if let Some((WriteOrigin::Created { file: known }, _)) = self.lock().get_mut(path) {
             *known = file;
         }

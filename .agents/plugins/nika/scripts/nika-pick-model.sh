@@ -11,7 +11,9 @@
 #       others), in the order the binary ranks them (`nika welcome --json`),
 #       the first one the check admits for this file;
 #   3 · a local model that answers (Ollama, with a model pulled);
-#   4 · an API key already exported, on the provider's cheaper tier;
+#   4 · an API key already exported, on the strongest model its provider
+#       names (`strongest_model` in the binary's catalog, else the
+#       provider's default one), with the cheaper tier said beside it;
 #   5 · last, a route of 2 to 4 that was kept aside as `ask`.
 # Without a file there is nothing to judge, and the caller usually needs a
 # model id to write into one: a local model, then a key, then a seat
@@ -125,7 +127,7 @@ pick() { # pick <flags, or nothing> <the route in plain words>
 }
 
 # One fact out of a nika JSON document on stdin; nothing when it cannot be read.
-read_json() { # read_json <cheap <provider> | providers | seats <keyed ids>>
+read_json() { # read_json <tiers <provider> | providers | seats <keyed ids>>
   python3 -I -c 'import json, re, sys
 fact = sys.argv[1]
 arg = sys.argv[2] if len(sys.argv) > 2 else ""
@@ -133,10 +135,21 @@ try:
     doc = json.load(sys.stdin)
 except Exception:
     sys.exit(0)
-if fact == "cheap":
+if fact == "tiers":
+    # Prints the model, then the word strongest or default, then the cheaper
+    # model or a dash. The model is the one the provider names as its
+    # strongest when the catalog carries that claim, else its default one,
+    # never the cheaper tier. A name goes into a flag, so only a plain
+    # model name is kept.
+    def name(value):
+        return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9@][A-Za-z0-9._:/@+-]{0,199}", value) else ""
     for row in doc.get("providers", []):
         if row.get("id") == arg:
-            print(row.get("cheap_model") or row.get("default_model") or "")
+            strongest, default, cheap = (name(row.get(k)) for k in ("strongest_model", "default_model", "cheap_model"))
+            model = strongest or default
+            if model:
+                print(model, "strongest" if strongest else "default", cheap if cheap and cheap != model else "-")
+            break
 elif fact == "providers":
     print(" ".join(str(row.get("id", "")) for row in doc.get("providers", [])))
 elif fact == "seats":
@@ -314,21 +327,38 @@ if command -v curl >/dev/null 2>&1; then
 fi
 
 # 4 · a key that is already in the environment (names only, never values).
-# The model name comes from the binary's own catalog (the provider's cheaper
-# tier), so a release that renames a model does not leave a dead name here;
-# the second argument is used only when the catalog does not answer.
-key() { # key <provider id> <known model name> <key variable>
-  local model
-  model="$(printf '%s' "$catalog" | read_json cheap "$1")"
-  model="$1/${model:-$2}"
-  offer paid "$model, on your $3 · billed per call" --model "$model"
+# The model is the strongest one its provider names, read from the binary's
+# own catalog (`strongest_model`, a claim that carries the provider's page and
+# the day it was read), else the provider's default model. No model name is
+# written here: a name kept in a script outlives the model, so a provider the
+# catalog does not answer for is passed over. The cheaper tier is said beside
+# the route, for the person who would rather pay less.
+unnamed=""
+key() { # key <provider id> <key variable>
+  local model="" tier="" cheaper="" words
+  read -r model tier cheaper <<EOF_TIERS
+$(printf '%s' "$catalog" | read_json tiers "$1")
+EOF_TIERS
+  if [ -z "$model" ]; then
+    unnamed="${unnamed:+$unnamed, }$2"
+    return 0
+  fi
+  model="$1/$model"
+  words="$model, on your $2"
+  [ "$tier" = strongest ] && words="$words · the strongest model of this provider"
+  words="$words · billed per call"
+  case "$cheaper" in
+    '' | -) ;;
+    *) words="$words · $1/$cheaper costs less" ;;
+  esac
+  offer paid "$words" --model "$model"
 }
-[ -n "${ANTHROPIC_API_KEY:-}" ] && key anthropic claude-haiku-5-5 ANTHROPIC_API_KEY
-[ -n "${OPENAI_API_KEY:-}" ] && key openai gpt-5-mini OPENAI_API_KEY
-[ -n "${GEMINI_API_KEY:-}" ] && key gemini gemini-2.5-flash GEMINI_API_KEY
-[ -n "${MISTRAL_API_KEY:-}" ] && key mistral mistral-small-latest MISTRAL_API_KEY
-[ -n "${GROQ_API_KEY:-}" ] && key groq llama-3.1-8b-instant GROQ_API_KEY
-[ -n "${DEEPSEEK_API_KEY:-}" ] && key deepseek deepseek-flash DEEPSEEK_API_KEY
+[ -n "${ANTHROPIC_API_KEY:-}" ] && key anthropic ANTHROPIC_API_KEY
+[ -n "${OPENAI_API_KEY:-}" ] && key openai OPENAI_API_KEY
+[ -n "${GEMINI_API_KEY:-}" ] && key gemini GEMINI_API_KEY
+[ -n "${MISTRAL_API_KEY:-}" ] && key mistral MISTRAL_API_KEY
+[ -n "${GROQ_API_KEY:-}" ] && key groq GROQ_API_KEY
+[ -n "${DEEPSEEK_API_KEY:-}" ] && key deepseek DEEPSEEK_API_KEY
 
 # 5 · the route kept aside; without a file, the engine takes the seat
 [ -n "$kept" ] && pick "$kept_flags" "$kept"
@@ -341,6 +371,10 @@ echo "No model is ready on this machine. Pick one:"
 [ -n "$blocked" ] && echo "  (waiting for a route: $blocked; a child workflow keeps the model it names, so a missing one is named in that file)"
 echo "  - use an agent subscription you already have (Claude Code, Codex, Antigravity...): sign in to it; \`nika doctor\` prints the exact line for each"
 echo "  - use a local model: install Ollama, then: ollama pull qwen3.5:4b"
-echo "  - use an API key, billed per call: export ANTHROPIC_API_KEY=... (or OPENAI_API_KEY, GEMINI_API_KEY)"
+if [ -n "$unnamed" ]; then
+  echo "  - $unnamed is set, but this binary's catalog names no model for it: \`nika catalog\` lists the providers it knows and \`nika doctor\` checks the installation; or name the model yourself: --model <provider>/<model>"
+else
+  echo "  - use an API key, billed per call: export ANTHROPIC_API_KEY=... (or OPENAI_API_KEY, GEMINI_API_KEY)"
+fi
 echo "  - just rehearse the steps, with no real answer: --model mock/echo"
 exit 1

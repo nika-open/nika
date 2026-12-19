@@ -156,8 +156,8 @@ try:
     rows = [p for p in json.load(sys.stdin).get("providers", []) if p.get("resolves")]
 except Exception:
     rows = []
-routes = ["%s/%s%s" % (p.get("id"), p.get("cheap_model") or p.get("default_model"), " (local)" if p.get("local") else "") for p in rows]
-print("- model names this binary knows, one per provider (its cheaper model; `nika catalog` lists every model). A name here is not a key on this machine: `access_plan` in `nika check <file> --json` says which route is ready: " + ("; ".join(routes)[:1500] if routes else "not listed here; read `nika catalog`"))'
+routes = ["%s/%s%s" % (p.get("id"), p.get("strongest_model") or p.get("default_model") or p.get("cheap_model"), " (local)" if p.get("local") else "") for p in rows]
+print("- model names this binary knows, one per provider (its strongest model, else its default one; `nika catalog` lists every model and each cheaper `cheap_model`). A name here is not a key on this machine: `access_plan` in `nika check <file> --json` says which route is ready: " + ("; ".join(routes)[:1500] if routes else "not listed here; read `nika catalog`"))'
   waiting="$(limited python3 -I "$here/nika-pending.py" "$project" --json | python3 -I -c 'import json, sys
 try:
     listed = json.load(sys.stdin)

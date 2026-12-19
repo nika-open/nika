@@ -87,8 +87,10 @@ say it in one line:
    `model:` out of the file: a seat is the route of a run on this machine, not
    a property of the job, and the run takes it with `--access harness`;
 3. a local model that answers (`nika doctor --ping`), written as `model:`;
-4. an API key that is set, on its provider's `cheap_model` (`nika catalog`),
+4. an API key that is set, on its provider's `strongest_model`
+   (`nika catalog`; its `default_model` when the catalog names none),
    written as `model:` and said to be billed per call, under the ceiling.
+   Say the `cheap_model` beside it: the person may prefer to pay less.
 
 For 3 and 4, `nika check <file> --json --model <provider/model>` must answer
 `verdicts.access_ready: true`. Ask only when 4 is the one left and nobody set

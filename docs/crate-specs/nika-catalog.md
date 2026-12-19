@@ -70,12 +70,19 @@ on schema mismatch, FK violation, duplicate id, or unknown enum variant.
 pub struct Provider {
     pub id, name, aliases, env_var, key_prefixes,
     pub default_model, cheap_model, requires_key, description,
+    pub strongest: Option<StrongestModel>,   // @1.4 · None = no sourced claim
     pub models: &'static [ProviderModel],
     pub api_dialect: Option<&'static str>,   // Session 2a
     pub tags: &'static [Tag],
     pub extra_tags: &'static [&'static str],
 }
 pub struct ProviderModel { pub id, model, context_window_tokens, max_output_tokens }
+// The model the provider's own documentation names as its most capable,
+// with the page that says so and the day it was read. `Provider::
+// strongest_or_default()` answers the model and whether a claim stood
+// behind it; the export carries `strongest_model` and
+// `strongest_model_as_of` (both `null` without a claim).
+pub struct StrongestModel { pub model, source, as_of }
 
 pub struct McpServer {
     pub id, aliases, title, description,

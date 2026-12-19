@@ -45,7 +45,7 @@ stub() { # stub <dir> <catalog help text>
 case "\$*" in
   "--version") echo "nika 9.9.9 (stub)" ;;
   "spec --canon") printf '%s\n' 'verbs:' '  count: 4' 'builtins:' '  count: 2' '  items:' '    - zap' '    - pow' 'providers:' '  items:' '    - not_a_builtin' ;;
-  "catalog --json") echo '{"providers":[{"id":"acme","cheap_model":"small-9","default_model":"big-9","resolves":true},{"id":"home","default_model":"tiny","local":true,"resolves":true},{"id":"gone","cheap_model":"x","resolves":false}]}' ;;
+  "catalog --json") echo '{"providers":[{"id":"acme","strongest_model":"top-9","cheap_model":"small-9","default_model":"big-9","resolves":true},{"id":"plain","cheap_model":"small-1","default_model":"big-1","resolves":true},{"id":"home","default_model":"tiny","local":true,"resolves":true},{"id":"gone","cheap_model":"x","resolves":false}]}' ;;
   "catalog --help") echo "$2" ;;
   "catalog --mcp") echo "filesystem  read and write files in a folder" ;;
   "trace ls --json") echo '{"traces":[]}' ;;
@@ -65,7 +65,10 @@ rc_is "the facts are printed" 0 $?
 check "the binary and its version are named" "$out" "nika 9.9.9 (stub)"
 check "builtins come from the binary" "$out" "builtins: nika:zap, nika:pow"
 refuse "a list that is not the builtins is not read as one" "$out" "not_a_builtin"
-check "a provider's cheaper model is its route" "$out" "acme/small-9"
+check "a provider's strongest model is its route" "$out" "acme/top-9"
+check "its default model is the route when it names no strongest one" "$out" "plain/big-1"
+refuse "the cheaper tier is never the route of a provider that has another" "$out" "acme/small-9"
+refuse "nor under a provider with no strongest model" "$out" "plain/small-1"
 check "a local route is marked" "$out" "home/tiny (local)"
 refuse "a provider this binary does not resolve is left out" "$out" "gone/x"
 check "a binary that lists the MCP shelf has it printed" "$out" "MCP shelf: filesystem"

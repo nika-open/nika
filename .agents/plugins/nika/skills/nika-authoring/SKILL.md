@@ -47,7 +47,7 @@ outputs: { new: "${{ tasks.fresh.output.new }}" }
 - **Verbs**: `infer` (a model: `prompt`, `max_tokens`, `schema` or `classify`), `invoke` (a
   builtin, an `mcp:` tool, a child `workflow`), `agent` (a bounded loop), `exec` (a program).
 - **Edges**: `with:` binds a value and makes the edge; `after: { a: success }` only orders. Two
-  tasks share a wave unless one reads the other's value.
+  tasks share a wave unless one reads the other's value or waits for it with `after:`.
 - **Fan-in**: several bindings, or `group: g` on each member and `${{ group.g }}` in the reader.
 - **Branch, failure**: `when: ${{ with.n > 0 }}`, `retry: { max_attempts: 3 }`, `on_error:`,
   `after: { a: failure }`.
@@ -58,9 +58,9 @@ outputs: { new: "${{ tasks.fresh.output.new }}" }
   --infer-permits` proposes the tightest. A value refused for where it came from crosses with
   `lift:` (`law: taint` or `law: data-as-code`), which grants no permit.
 - **Memory**: when the job must remember what it saw, it keeps its state as above, in
-  `./.nika/state/<its nika: name>/`, with no gate. The file must be closed: no other read, no
-  `inputs:`, `exec:`, `agent:`, `mcp:` or prompt, no validate, hash, convert or chart. Never add a
-  gate for state.
+  `./.nika/state/<its nika: name>/`, with no gate. The file must be closed, and
+  `nika explain NIKA-AUTH-013` lists what that rules out (another read, `inputs:`, a program, an
+  agent, a prompt, a builtin outside a short list). Never add a gate for state.
 - **Model**: the one the person named wins. Otherwise choose it and say which: a signed-in
   application's seat whose own tools stay inside the permits, else a local model, else a paid key
   under a ceiling (`nika doctor` shows what is ready).

@@ -22,6 +22,9 @@ pub(crate) struct MediaState {
     tracked: BTreeSet<String>,
     images: BTreeMap<String, HarnessImage>,
     encoded: usize,
+    /// Whether the session's adapter release answers the AIR extension (codex-acp 2.x): only
+    /// there does a completed image call confirm itself with no `rawOutput`.
+    air: bool,
 }
 /// The update's tool-call id when it can name an image: 1 to 256 bytes and no control character.
 /// A folder image's local key starts with NUL (`crate::session_folder`), so a seat can never name
@@ -32,6 +35,11 @@ fn call_id(update: &Value) -> Option<&str> {
         .filter(|id| !id.is_empty() && id.len() <= 256 && !id.chars().any(char::is_control))
 }
 impl MediaState {
+    /// Read the session's image calls as its adapter release reports them: `air` when it answers
+    /// the AIR extension the client declares (`HarnessBoundary::answers_air`).
+    pub(crate) fn answering_air(&mut self, air: bool) {
+        self.air = air;
+    }
     pub(crate) fn starting(&self, update: &Value) -> Option<String> {
         let id = call_id(update)?;
         (update["sessionUpdate"] == "tool_call"
@@ -87,14 +95,20 @@ impl MediaState {
         }
         // codex-acp 1.13.1 confirms the image in `rawOutput`; 2.16.1 sends a client that
         // declares the AIR extension its tool call contract instead, with no `rawOutput` at
-        // all: the call's own `completed` status is the confirmation, and the image is the one
-        // the call's content carries (`air_result`).
-        let air;
-        let raw = if let Some(raw) = update.get("rawOutput") {
-            raw
-        } else {
-            air = air_result(update.get("content"))?;
-            &air
+        // all: on that release the call's own `completed` status is the confirmation, and the
+        // image is the one the call's content carries (`air_result`). From any other release,
+        // a call with no `rawOutput` confirms nothing.
+        let (air, unconfirmed);
+        let raw = match update.get("rawOutput") {
+            Some(raw) => raw,
+            None if self.air => {
+                air = air_result(update.get("content"))?;
+                &air
+            }
+            None => {
+                unconfirmed = Value::Null;
+                &unconfirmed
+            }
         };
         if raw["status"] != "completed" {
             return Err(refusal(
@@ -328,9 +342,15 @@ mod tests {
         json!({"sessionUpdate":"tool_call","toolCallId":"exec-im","kind":"other",
             "title":"Image generation","status":"in_progress"})
     }
+    /// The state of a session whose adapter release answers the AIR extension.
+    fn air_state() -> MediaState {
+        let mut state = MediaState::default();
+        state.answering_air(true);
+        state
+    }
     #[test]
     fn the_air_contract_delivers_the_bytes_of_its_one_image_block() {
-        let mut state = MediaState::default();
+        let mut state = air_state();
         assert_eq!(state.starting(&air_start()).as_deref(), Some("exec-im"));
         assert!(state.observe(&air_start()).unwrap().is_none());
         let image = state.observe(&air_complete()).unwrap().unwrap();
@@ -345,7 +365,7 @@ mod tests {
         assert_eq!(image.mime_type.as_deref(), Some("image/png"));
         assert!(state.check_stop("end_turn").is_ok());
         // A link alone is a path-only report, with no bytes.
-        let mut state = MediaState::default();
+        let mut state = air_state();
         state.observe(&air_start()).unwrap();
         let mut link = air_complete();
         link["content"][1]["content"] =
@@ -357,36 +377,68 @@ mod tests {
     #[test]
     fn the_air_contract_refuses_what_is_not_one_png_image() {
         let refused = |update: Value| {
-            let mut state = MediaState::default();
+            let mut state = air_state();
             state.observe(&air_start()).unwrap();
-            state.observe(&update).is_err()
+            match state.observe(&update) {
+                Err(HarnessError::Refused { reason }) => reason,
+                other => panic!("a refusal, not {other:?}"),
+            }
         };
         let mut two = air_complete();
         let block = two["content"][1].clone();
         two["content"].as_array_mut().unwrap().push(block);
-        assert!(refused(two), "two images are not the call's one image");
+        assert_eq!(
+            refused(two),
+            "image result carries more than one image or link; nothing was kept",
+            "two images are not the call's one image"
+        );
         let mut nothing = air_complete();
         nothing["content"] = json!([{"type":"content","content":{"type":"text","text":"x"}}]);
-        assert!(refused(nothing), "neither bytes nor a path");
+        assert_eq!(
+            refused(nothing),
+            "image result contains neither bytes nor a reported path"
+        );
         let mut svg = air_complete();
         svg["content"][1]["content"]["data"] = json!("PHN2Zy8+");
-        assert!(refused(svg), "SVG never qualifies as a PNG");
+        assert_eq!(
+            refused(svg),
+            "image bytes do not contain a PNG header with nonzero dimensions",
+            "SVG never qualifies as a PNG"
+        );
         let mut mime = air_complete();
         mime["content"][1]["content"]["mimeType"] = json!("image/jpeg");
-        assert!(refused(mime));
+        assert_eq!(
+            refused(mime),
+            "image payload/MIME disagrees with its reported native PNG result"
+        );
         let mut other = air_complete();
         other["content"][1]["content"] = json!({"type":"audio","data":"AAAA"});
-        assert!(refused(other));
+        assert_eq!(
+            refused(other),
+            "image result is neither an image nor a link to one; nothing was kept"
+        );
         let mut failed = air_complete();
         failed["status"] = json!("failed");
-        assert!(refused(failed));
-        // An untracked call never becomes an image, whatever it carries.
-        assert!(
-            MediaState::default()
-                .observe(&air_complete())
-                .unwrap()
-                .is_none()
+        assert_eq!(
+            refused(failed),
+            "the harness reported image generation failed"
         );
+        // An untracked call never becomes an image, whatever it carries.
+        assert!(air_state().observe(&air_complete()).unwrap().is_none());
+    }
+    /// A release that does not answer the AIR extension (codex-acp 1.13.1) confirms an image in
+    /// `rawOutput`: a completed call without one is refused, whatever its content carries.
+    #[test]
+    fn without_the_air_contract_a_call_with_no_raw_output_confirms_nothing() {
+        let mut state = MediaState::default();
+        state.observe(&air_start()).unwrap();
+        let refused = state.observe(&air_complete());
+        assert!(
+            matches!(&refused, Err(HarnessError::Refused { reason })
+                if reason == "image completion is unconfirmed by the harness result"),
+            "{refused:?}"
+        );
+        assert!(state.images().is_empty());
     }
     #[test]
     fn an_id_holding_a_control_character_never_names_an_image() {

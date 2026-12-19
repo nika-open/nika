@@ -489,7 +489,7 @@ impl<R, W> Driver<R, W> {
                     failure,
                     result,
                     (self.agent_name.as_deref(), self.agent_version.as_deref()),
-                    self.quota_snapshot.as_ref(),
+                    (self.quota_snapshot.as_ref()).map(|at| (at, self.observed_model.as_deref())),
                 )
             })
             .or_else(|| {

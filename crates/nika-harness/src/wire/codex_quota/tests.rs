@@ -330,12 +330,31 @@ fn a_limit_that_offers_a_retry_is_a_rate_limit() {
     }
 }
 
-/// A rate limit's reset is the earliest one the seat's account snapshot names for an
-/// allowance it reports spent (codex-acp 2.16.1's `quota/status_update`), in UTC; a snapshot
-/// that names none leaves it unknown.
+/// What a rate limit on codex-acp 2.16.1 is marked with, given the seat's account `snapshot`
+/// and the `model` the session serves.
+fn rate_limit_on(snapshot: &Value, model: Option<&str>) -> (Option<SeatQuota>, String) {
+    let result = failed("error", "limit", &json!(["retry"]), RATE);
+    let rated = turn_failed(TurnFailureCategory::Limit, true);
+    let account = Some((snapshot, model));
+    let at = || panic!("no title dates it");
+    match marked_with(
+        rated,
+        &result,
+        (Some(CODEX_ACP), Some("2.16.1"), account),
+        at,
+    ) {
+        HarnessError::TurnFailed { quota, reason, .. } => (quota, reason),
+        other => panic!("a failed turn stays a failed turn, got {other:?}"),
+    }
+}
+
+/// A rate limit's reset is the one the seat's account snapshot (codex-acp 2.16.1's
+/// `quota/status_update`) names for the spent allowance of the session's own model, in UTC:
+/// its pool is the one named after the model, else the plan's `codex` pool, and the allowance
+/// comes back once each spent meter of that pool has. A snapshot that names none leaves it
+/// unknown.
 #[test]
 fn a_rate_limit_is_dated_by_the_seats_own_snapshot() {
-    let result = failed("error", "limit", &json!(["retry"]), RATE);
     let snapshot = json!({"pools": [
         {"poolId": "codex", "state": "available", "meters": [
             {"meterId": "primary", "usedPercent": 27, "window": "P7D",
@@ -345,41 +364,76 @@ fn a_rate_limit_is_dated_by_the_seats_own_snapshot() {
             {"meterId": "secondary", "usedPercent": 64, "resetsAt": "2026-12-20T00:00:00Z"}]},
         {"poolId": "credits", "state": "exhausted", "meters": [
             {"meterId": "balance", "remaining": 0, "status": "exceeded"}]}]});
-    let at = || panic!("no title dates it");
-    let rated = turn_failed(TurnFailureCategory::Limit, true);
-    let failure = marked_with(
-        rated,
-        &result,
-        (Some(CODEX_ACP), Some("2.16.1"), Some(&snapshot)),
-        at,
-    );
-    let HarnessError::TurnFailed { quota, reason, .. } = failure else {
-        panic!("a failed turn stays a failed turn");
-    };
+    let lifts = Some(SeatQuota::rate_limited(Some((
+        "2026-12-17T16:05:00Z".to_owned(),
+        "UTC".to_owned(),
+    ))));
+    for model in ["gpt-6.3-astra", "gpt-6.3-astra[high]"] {
+        let (quota, reason) = rate_limit_on(&snapshot, Some(model));
+        assert_eq!(quota, lifts, "{model}");
+        assert!(
+            reason.contains("which lifts at 2026-12-17T16:05:00Z; its report:"),
+            "{reason}"
+        );
+    }
+    // Both meters of a pool spent: the allowance is back once the later one is.
+    let both = json!({"pools": [{"poolId": "codex", "state": "exhausted", "meters": [
+        {"meterId": "primary", "usedPercent": 100, "resetsAt": "2026-12-17T16:05:00Z"},
+        {"meterId": "secondary", "status": "exceeded", "resetsAt": "2026-12-18T09:00:00Z"}]}]});
     assert_eq!(
-        quota,
+        rate_limit_on(&both, Some("gpt-6.1-sol")).0,
         Some(SeatQuota::rate_limited(Some((
-            "2026-12-17T16:05:00Z".to_owned(),
+            "2026-12-18T09:00:00Z".to_owned(),
             "UTC".to_owned()
         ))))
     );
-    assert!(
-        reason.contains("which lifts at 2026-12-17T16:05:00Z; its report:"),
-        "{reason}"
-    );
     let calm = json!({"pools": [{"poolId": "codex", "state": "available", "meters": [
         {"meterId": "primary", "usedPercent": 27, "resetsAt": "2026-12-23T20:49:57Z"}]}]});
-    let rated = turn_failed(TurnFailureCategory::Limit, true);
-    let failure = marked_with(
-        rated,
-        &result,
-        (Some(CODEX_ACP), Some("2.16.1"), Some(&calm)),
-        || None,
+    assert_eq!(
+        rate_limit_on(&calm, Some("gpt-6.3-astra")).0,
+        Some(SeatQuota::rate_limited(None))
     );
-    let HarnessError::TurnFailed { quota, .. } = failure else {
-        panic!("a failed turn stays a failed turn");
-    };
-    assert_eq!(quota, Some(SeatQuota::rate_limited(None)));
+}
+
+/// One model's allowance spent for five days, and a passing 429 on another model whose own
+/// pool is not spent: the 429 is not dated by the other model's reset, so the retry waits its
+/// own backoff instead of giving up for five days. The same holds when the session's model,
+/// or a spent meter's reset, cannot be read.
+#[test]
+fn a_rate_limit_is_never_dated_by_another_models_allowance() {
+    let snapshot = json!({"pools": [
+        {"poolId": "codex", "state": "available", "meters": [
+            {"meterId": "primary", "usedPercent": 41, "resetsAt": "2026-12-17T20:00:00Z"}]},
+        {"poolId": "gpt-6.3-astra", "state": "exhausted", "meters": [
+            {"meterId": "secondary", "usedPercent": 100, "window": "P7D",
+             "resetsAt": "2026-12-22T16:00:00Z"}]},
+        {"poolId": "credits", "state": "exhausted", "meters": [
+            {"meterId": "spend_cap", "status": "exceeded", "resetsAt": "2026-12-18T00:00:00Z"}]}]});
+    let undated = Some(SeatQuota::rate_limited(None));
+    let (quota, reason) = rate_limit_on(&snapshot, Some("gpt-6.1-sol"));
+    assert_eq!(quota, undated);
+    assert!(reason.contains("and named no time it lifts"), "{reason}");
+    assert_eq!(
+        rate_limit_on(&snapshot, None).0,
+        undated,
+        "the model is unknown"
+    );
+    let unread = json!({"pools": [{"poolId": "codex", "state": "exhausted", "meters": [
+        {"meterId": "primary", "usedPercent": 100, "resetsAt": "2026-12-17T16:05:00Z"},
+        {"meterId": "secondary", "status": "exceeded"}]}]});
+    assert_eq!(
+        rate_limit_on(&unread, Some("gpt-6.1-sol")).0,
+        undated,
+        "a spent meter with no reset leaves the allowance's return unknown"
+    );
+    let unlisted = json!({"pools": [{"poolId": "gpt-6.3-astra", "state": "exhausted",
+        "meters": [{"meterId": "primary", "usedPercent": 100,
+            "resetsAt": "2026-12-22T16:00:00Z"}]}]});
+    assert_eq!(
+        rate_limit_on(&unlisted, Some("gpt-6.1-sol")).0,
+        undated,
+        "no pool of the model's own"
+    );
 }
 
 #[test]

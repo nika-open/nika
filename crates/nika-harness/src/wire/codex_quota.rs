@@ -26,8 +26,9 @@
 //! `limit` of severity `error` that offers exactly `retry` (codex-acp's `rate_limited`, which an
 //! HTTP 429 the seat's own retries did not outlast becomes: `exceeded retry limit, last status:
 //! 429 Too Many Requests`). It is marked a rate limit; its reset is the one its title dates as a
-//! spent quota's is, else the earliest reset the seat's own account snapshot names for an
-//! exhausted allowance (codex-acp 2.16.1's `quota/status_update`), else unknown.
+//! spent quota's is, else the reset the seat's own account snapshot (codex-acp 2.16.1's
+//! `quota/status_update`) names for the spent allowance of the session's own model, else
+//! unknown: a reset another model's allowance names never dates it.
 
 use std::time::SystemTime;
 
@@ -56,18 +57,23 @@ struct Clock {
     zone_name: String,
 }
 
+/// What the session knows of the seat's account, when it holds a snapshot: its latest
+/// `quota/status_update` and the model the session serves, when it named one.
+type Account<'a> = Option<(&'a Value, Option<&'a str>)>;
+
 /// Mark the failed turn `failure` as a spent quota or a rate limit, with its reset when its title
-/// dates one (a rate limit's also from `snapshot`, the seat's latest `quota/status_update`), when
-/// codex-acp reported it on a release the seat is measured on: `agent` and `release` are the
-/// name and release the adapter gave on `initialize`. Any other failure, and any other adapter's
-/// or release's, is returned as it came. The reset is read against the system's clock and zone.
+/// dates one (a rate limit's also from `account`: the seat's latest `quota/status_update` and the
+/// model the session serves, when it named one), when codex-acp reported it on a release the
+/// seat is measured on: `agent` and `release` are the name and release the adapter gave on
+/// `initialize`. Any other failure, and any other adapter's or release's, is returned as it
+/// came. The reset is read against the system's clock and zone.
 pub(crate) fn marked(
     failure: HarnessError,
     result: &Value,
     (agent, release): (Option<&str>, Option<&str>),
-    snapshot: Option<&Value>,
+    account: Account<'_>,
 ) -> HarnessError {
-    marked_with(failure, result, (agent, release, snapshot), system_clock)
+    marked_with(failure, result, (agent, release, account), system_clock)
 }
 
 /// [`marked`], with the reset read against what `clock` gives, asked only for a failure whose
@@ -75,7 +81,7 @@ pub(crate) fn marked(
 fn marked_with(
     failure: HarnessError,
     result: &Value,
-    (agent, release, snapshot): (Option<&str>, Option<&str>, Option<&Value>),
+    (agent, release, account): (Option<&str>, Option<&str>, Account<'_>),
     clock: impl FnOnce() -> Option<Clock>,
 ) -> HarnessError {
     let measured = agent.is_some_and(|name| {
@@ -116,8 +122,11 @@ fn marked_with(
             let title = report.get("title").and_then(Value::as_str).unwrap_or("");
             let dated = title.to_ascii_lowercase().contains(AGAIN_AT);
             let titled = (dated.then(clock).flatten()).and_then(|clock| reset_of(title, &clock));
-            let resets = (titled.and_then(|quota| quota.resets_at.zip(quota.reset_zone)))
-                .or_else(|| snapshot_reset(snapshot).map(|at| (at, "UTC".to_owned())));
+            let resets =
+                (titled.and_then(|quota| quota.resets_at.zip(quota.reset_zone))).or_else(|| {
+                    let (snapshot, model) = account?;
+                    snapshot_reset(snapshot, model?).map(|at| (at, "UTC".to_owned()))
+                });
             let quota = SeatQuota::rate_limited(resets);
             HarnessError::TurnFailed {
                 category: TurnFailureCategory::Limit,
@@ -136,29 +145,34 @@ fn rate_limited(report: &Value) -> bool {
         && report.get("actions") == Some(&serde_json::json!(["retry"]))
 }
 
-/// The earliest reset the seat's account snapshot (`quota/status_update`: `pools[].meters[]`)
-/// names for an allowance it reports spent: a pool whose `state` is `exhausted`, or a meter
-/// whose `status` is `exceeded` or whose `usedPercent` is 100 or more. Written back in UTC;
-/// `None` when no such meter names a reset that reads as an instant.
-fn snapshot_reset(snapshot: Option<&Value>) -> Option<String> {
-    let pools = snapshot?.get("pools")?.as_array()?;
-    let spent = |pool: &Value, meter: &Value| {
-        pool.get("state").and_then(Value::as_str) == Some("exhausted")
-            || meter.get("status").and_then(Value::as_str) == Some("exceeded")
+/// When the allowance the session's `model` draws on comes back, as the seat's account snapshot
+/// (`quota/status_update`: `pools[].meters[]`) names it. The pool is the one codex-acp 2.16.1
+/// binds the model to (read in its source, `AccountQuota.exceededData`): the pool named after
+/// the model, its effort suffix (`[high]`) left out, else the plan's own `codex` pool. Its spent
+/// meters are those whose `status` is `exceeded` or whose `usedPercent` is 100 or more; the
+/// allowance comes back once each has, so the reset is the latest of theirs. Written back in
+/// UTC. `None`, so the retry waits its own backoff, when the pool is not in the snapshot, has
+/// no spent meter, or one of its spent meters names no reset that reads as an instant: never a
+/// reset another model's pool, or the shared credits, name.
+fn snapshot_reset(snapshot: &Value, model: &str) -> Option<String> {
+    let model = model.split_once('[').map_or(model, |(name, _)| name);
+    let pools = snapshot.get("pools")?.as_array()?;
+    let named = |id: &str| {
+        (pools.iter()).find(|pool| pool.get("poolId").and_then(Value::as_str) == Some(id))
+    };
+    let pool = named(model).or_else(|| named("codex"))?;
+    let spent = |meter: &&Value| {
+        meter.get("status").and_then(Value::as_str) == Some("exceeded")
             || meter
                 .get("usedPercent")
                 .and_then(Value::as_f64)
                 .is_some_and(|percent| percent >= 100.0)
     };
-    (pools.iter())
-        .flat_map(|pool| {
-            let meters = pool.get("meters").and_then(Value::as_array);
-            meters.into_iter().flatten().map(move |meter| (pool, meter))
-        })
-        .filter(|(pool, meter)| spent(pool, meter))
-        .filter_map(|(_, meter)| meter.get("resetsAt")?.as_str()?.parse::<Timestamp>().ok())
-        .min()
-        .map(|at| at.to_string())
+    let meters = pool.get("meters").and_then(Value::as_array)?;
+    let resets: Option<Vec<Timestamp>> = (meters.iter().filter(spent))
+        .map(|meter| meter.get("resetsAt")?.as_str()?.parse::<Timestamp>().ok())
+        .collect();
+    resets?.into_iter().max().map(|at| at.to_string())
 }
 
 /// Nika's words around a rate limit's title: it may lift, and when, if that was read.

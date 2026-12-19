@@ -892,6 +892,7 @@ pub const nika_types::access::HarnessBoundary::CODEX_ACP: Self
 pub const nika_types::access::HarnessBoundary::CODEX_ACP_2: Self
 pub const nika_types::access::HarnessBoundary::GEMINI_CLI: Self
 pub const nika_types::access::HarnessBoundary::MEASURED: [Self; 4]
+pub fn nika_types::access::HarnessBoundary::answers_air(&self) -> bool
 pub fn nika_types::access::HarnessBoundary::carried_note(&self, reported: core::option::Option<&str>) -> alloc::string::String
 pub fn nika_types::access::HarnessBoundary::check_advice(&self, writes_granted: bool) -> alloc::string::String
 pub fn nika_types::access::HarnessBoundary::for_agent(agent_name: &str) -> core::option::Option<Self>

@@ -466,7 +466,7 @@ where
                             resets_at,
                             ..
                         } => {
-                            return Err(answered_error(code, message, kind.as_deref(), resets_at));
+                            return Err(self.answered(code, message, kind.as_deref(), resets_at));
                         }
                         Incoming::Notification { method, params } => {
                             self.on_notification(session_id, &method, params).await?;
@@ -602,11 +602,15 @@ where
         let about = tool_calls::id_of(&ask.tool_call).map(str::to_owned);
         // ACP: an ask's `toolCall` is an update of the call it names, and a field it leaves out
         // is unchanged. codex-acp 2.16.1 asks with no `kind` (measured 2026-12-17: a command
-        // and an edit both), so the kind is the one the call itself was announced with. Only a
-        // kind the call named is taken: a call never announced, or announced as `other`, keeps
-        // the ask unverifiable. Its paths are never taken from the call, whose kept list is
-        // bounded: an ask that names none is judged as naming none.
+        // and an edit both), so on that release, and only there, the kind is the one the call
+        // itself was announced with. Only a kind the call named is taken: a call never
+        // announced, or announced as `other`, keeps the ask unverifiable, as does an ask with
+        // no kind from any other adapter or release. Its paths are never taken from the call,
+        // whose kept list is bounded: an ask that names none is judged as naming none.
         let kind = kind.or_else(|| {
+            if !self.asks_as_measured_air() {
+                return None;
+            }
             let call = self.tool_calls.open_call(about.as_deref()?)?;
             let named = call.kind();
             (named != nika_kernel::ai::harness::ToolCallKind::Other)
@@ -1310,9 +1314,11 @@ pub(crate) fn is_signed_out(error: &HarnessError) -> bool {
 /// The failure an error answer to the prompt is. The adapter's typed kind it knows keeps its
 /// classification: `authentication_failed` is a lost sign-in, whatever the code, and codex-acp's
 /// `usageLimitExceeded` is a final refusal, never the retried `-32603` it rides. ACP's quota
-/// error (`-32003`, codex-acp 2.16.1) is a failed turn on a spent quota, no retry offered, with
+/// error (`-32003`), from a release that answers a spent quota with it (`air`: codex-acp 2.x,
+/// `HarnessBoundary::answers_air`), is a failed turn on a spent quota, no retry offered, with
 /// the instant the quota comes back when the answer named one (`resets_at`, in UTC): the record
-/// a spent quota leaves on 1.13.1 too (`wire::with_codex_quota`). Without one (no kind, or a
+/// a spent quota leaves on 1.13.1 too (`wire::with_codex_quota`). From any other adapter or
+/// release, `-32003` is a code like any other. Without one (no kind, or a
 /// kind this client does not know), the code decides, by the same table as an answer to a
 /// request before the prompt ([`request_error`]): `-32000` (authentication required) is a lost
 /// sign-in, final; `-32603` (internal error) is a session that ended before a complete answer,
@@ -1322,12 +1328,30 @@ fn answered_error(
     code: i64,
     message: String,
     kind: Option<&str>,
-    resets_at: Option<String>,
+    (resets_at, air): (Option<String>, bool),
 ) -> HarnessError {
-    if code == wire::QUOTA_EXCEEDED && kind != Some(SIGN_IN_KIND) {
+    if air && code == wire::QUOTA_EXCEEDED && kind != Some(SIGN_IN_KIND) {
         return spent_quota(&message, resets_at);
     }
     request_error(code, message, kind)
+}
+
+impl<R, W> Driver<R, W>
+where
+    R: AsyncRead + Unpin + Send,
+    W: AsyncWrite + Unpin + Send,
+{
+    /// The failure an error answer to the prompt is ([`answered_error`]): its `-32003` is a spent
+    /// quota only from a release that answers one so ([`Self::answers_air`]).
+    fn answered(
+        &self,
+        code: i64,
+        message: String,
+        kind: Option<&str>,
+        resets_at: Option<String>,
+    ) -> HarnessError {
+        answered_error(code, message, kind, (resets_at, self.answers_air()))
+    }
 }
 
 /// The failed turn a spent quota is, in Nika's words around the adapter's: until when, when the
@@ -1390,13 +1414,19 @@ mod tests {
     /// ACP's quota error, as codex-acp 2.16.1 answers a prompt on a spent quota (read in its
     /// source, `QuotaExceededError`): a failed turn on a limit that offers no retry, a spent
     /// quota with the instant it comes back when the answer named one, unread when it did not.
-    /// A lost sign-in's kind still reads as a lost sign-in.
+    /// A lost sign-in's kind still reads as a lost sign-in. From a release that does not answer
+    /// a spent quota so, the code is a refusal like any other.
     #[test]
     fn a_quota_error_is_a_spent_quota_with_its_reset() {
         use nika_kernel::ai::harness::{SeatQuota, TurnFailureCategory};
         let said = "You've hit your usage limit. (jsonrpc -32003)";
         let at = "2026-12-23T20:49:57Z";
-        let failure = answered_error(wire::QUOTA_EXCEEDED, said.into(), None, Some(at.into()));
+        let failure = answered_error(
+            wire::QUOTA_EXCEEDED,
+            said.into(),
+            None,
+            (Some(at.into()), true),
+        );
         assert!(!failure.is_transient());
         let HarnessError::TurnFailed {
             category,
@@ -1419,19 +1449,35 @@ mod tests {
                 "the harness reported its usage quota is spent until {at}; its report: \"{said}\""
             )
         );
-        let unread = answered_error(wire::QUOTA_EXCEEDED, said.into(), None, None);
+        let unread = answered_error(wire::QUOTA_EXCEEDED, said.into(), None, (None, true));
         let HarnessError::TurnFailed { quota, reason, .. } = unread else {
             panic!("a failed turn");
         };
         assert_eq!(quota, Some(SeatQuota::unread()));
         assert!(reason.starts_with("the harness reported its usage quota is spent; "));
-        let expired = answered_error(wire::QUOTA_EXCEEDED, "m".into(), Some(SIGN_IN_KIND), None);
+        let expired = answered_error(
+            wire::QUOTA_EXCEEDED,
+            "m".into(),
+            Some(SIGN_IN_KIND),
+            (None, true),
+        );
         assert!(is_signed_out(&expired), "{expired:?}");
         // Any other code keeps its table.
         assert!(matches!(
-            answered_error(-32602, "m".into(), None, Some(at.into())),
+            answered_error(-32602, "m".into(), None, (Some(at.into()), true)),
             HarnessError::Refused { .. }
         ));
+        // Another adapter's or release's -32003 is no spent quota: the final refusal it is.
+        let elsewhere = answered_error(
+            wire::QUOTA_EXCEEDED,
+            said.into(),
+            None,
+            (Some(at.into()), false),
+        );
+        let HarnessError::Refused { reason } = &elsewhere else {
+            panic!("a refusal: {elsewhere:?}");
+        };
+        assert!(reason.contains(said), "{reason}");
     }
 
     /// Read one line from the scripted agent's side of the pipe.

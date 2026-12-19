@@ -156,9 +156,7 @@ where
     ) -> Result<(), HarnessError> {
         // The row of the adapter's name, measured or carried by its release: the rule is the
         // row's either way, and a carried session's text names both releases.
-        let release = self.agent_version.as_deref();
-        let boundary = (self.agent_name.as_deref())
-            .and_then(|name| HarnessBoundary::for_release(name, release));
+        let boundary = self.session_boundary();
         let (mode, selected, mut unasked) = if let Some(boundary) = boundary {
             let writes = confinement == HarnessConfinement::WorkspaceWrite;
             let wanted = boundary.row().mode_for_writes(writes);
@@ -276,6 +274,27 @@ where
             .await_response(ID_SESSION_CONFINE, "session/set_mode")
             .await?;
         Ok(())
+    }
+
+    /// The row of this session's adapter, measured or carried by the release it reported
+    /// ([`HarnessBoundary::for_release`]): `None` before `initialize`, and on an adapter or a
+    /// release no row holds.
+    pub(super) fn session_boundary(&self) -> Option<SessionBoundary> {
+        let name = self.agent_name.as_deref()?;
+        HarnessBoundary::for_release(name, self.agent_version.as_deref())
+    }
+
+    /// Whether this session's adapter release answers the AIR extension the client declares
+    /// ([`HarnessBoundary::answers_air`]), measured on that release or carried from its major's.
+    pub(super) fn answers_air(&self) -> bool {
+        self.session_boundary()
+            .is_some_and(|boundary| boundary.row().answers_air())
+    }
+
+    /// Whether this session's adapter reported the very release whose AIR asks were measured:
+    /// only there is an ask with no `kind` read as the call it names.
+    pub(super) fn asks_as_measured_air(&self) -> bool {
+        matches!(self.session_boundary(), Some(SessionBoundary::Measured(row)) if row.answers_air())
     }
 
     /// Whether the held mode runs ordinary commands in the harness's own sandbox without asking,

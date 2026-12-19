@@ -108,6 +108,8 @@ where
             self.agent_name.clone(),
             self.agent_version.clone(),
         ));
+        let air = self.answers_air();
+        self.media.answering_air(air);
     }
 
     /// The selections that depend on the model, in order: the effort, then the

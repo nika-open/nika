@@ -1247,21 +1247,38 @@ fn air_permission(title: &str, description: Option<&str>) -> Value {
 }
 
 /// A session whose peer answers as codex-acp 2.16.1, holds `read-only`, then for each of
-/// `turns` announces the call and asks about it: what the engine saw of each ask. A plain ask
-/// is answered `Deny`, an escalation left unanswered.
+/// `turns` announces the call and asks about it: what the engine saw of each ask
+/// ([`asks_after_calls`]).
 async fn codex_2_asks(turns: Vec<(Value, Value, Value)>) -> Vec<Kinded> {
+    asks_after_calls(
+        ("@agentclientprotocol/codex-acp", Some("2.16.1")),
+        (
+            codex_2_modes("agent-full-access"),
+            codex_2_modes("read-only"),
+        ),
+        turns,
+    )
+    .await
+}
+
+/// A session whose peer answers as `agent`, starts in the mode option `start`, holds `held`
+/// once the client selects its mode, then for each of `turns` announces the call and asks about
+/// it: what the engine saw of each ask. A plain ask is answered `Deny`, an escalation left
+/// unanswered.
+async fn asks_after_calls(
+    agent: (&'static str, Option<&'static str>),
+    (start, held): (Value, Value),
+    turns: Vec<(Value, Value, Value)>,
+) -> Vec<Kinded> {
     let (ours, theirs) = tokio::io::duplex(64 * 1024);
     let (client_read, client_write) = tokio::io::split(ours);
     let (agent_read, mut w) = tokio::io::split(theirs);
     let mut r = BufReader::new(agent_read);
     tokio::spawn(async move {
-        let advertised = json!({"configOptions": codex_2_modes("agent-full-access")});
-        let agent = ("@agentclientprotocol/codex-acp", Some("2.16.1"));
-        handshake_at(&mut r, &mut w, agent, advertised).await;
+        handshake_at(&mut r, &mut w, agent, json!({"configOptions": start})).await;
         let set = read(&mut r).await;
-        assert_eq!(set["params"]["value"], "read-only");
-        let held = json!({"jsonrpc": "2.0", "id": set["id"],
-            "result": {"configOptions": codex_2_modes("read-only")}});
+        assert_eq!(set["params"]["value"], held[0]["currentValue"], "{agent:?}");
+        let held = json!({"jsonrpc": "2.0", "id": set["id"], "result": {"configOptions": held}});
         write(&mut w, &held).await;
         let prompt = read(&mut r).await;
         for (i, (call, tool_call, meta)) in turns.into_iter().enumerate() {
@@ -1361,6 +1378,70 @@ async fn a_codex_2_ask_without_a_kind_keeps_the_kind_its_call_was_announced_with
             ("Something".to_owned(), None, 0, None),
         ]
     );
+}
+
+/// A call announced with each kind, then asked about with no kind: on codex-acp 2.16.1, the
+/// release measured to ask that way, the ask is read as that call (a command one asks to leave
+/// the sandbox); on codex-acp 1.13.1 and on claude-agent-acp an ask with no kind stays one, so
+/// the engine judges it unverifiable, whatever its call was announced as.
+#[tokio::test]
+async fn only_the_measured_2x_release_reads_an_ask_with_no_kind_as_its_call() {
+    let kinds = [
+        "think", "read", "edit", "execute", "search", "delete", "move",
+    ];
+    let turns = || {
+        (kinds.iter())
+            .map(|kind| {
+                let (id, title) = (format!("call-{kind}"), format!("A {kind} call"));
+                (
+                    json!({"sessionUpdate": "tool_call", "toolCallId": id, "kind": kind,
+                        "title": title, "status": "in_progress"}),
+                    json!({"toolCallId": id, "title": title}),
+                    air_permission("Allow?", None),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let read_as_call: Vec<Kinded> = (kinds.iter())
+        .map(|kind| {
+            let leaves = (*kind == "execute")
+                .then(|| HarnessEscalation::new().with_escalated_command("an unnamed command"));
+            (
+                format!("A {kind} call"),
+                Some((*kind).to_owned()),
+                0,
+                leaves,
+            )
+        })
+        .collect();
+    assert_eq!(codex_2_asks(turns()).await, read_as_call);
+    let unverifiable: Vec<Kinded> = (kinds.iter())
+        .map(|kind| (format!("A {kind} call"), None, 0, None))
+        .collect();
+    let others = [
+        (
+            ("@agentclientprotocol/codex-acp", Some("1.13.1")),
+            (codex_modes("agent"), codex_modes("read-only")),
+        ),
+        (
+            ("@agentclientprotocol/codex-acp", Some("2.17.0")),
+            (
+                codex_2_modes("agent-full-access"),
+                codex_2_modes("read-only"),
+            ),
+        ),
+        (
+            ("@agentclientprotocol/claude-agent-acp", Some("0.81.1")),
+            (claude_mode_option("auto"), claude_mode_option("default")),
+        ),
+    ];
+    for (agent, modes) in others {
+        assert_eq!(
+            asks_after_calls(agent, modes, turns()).await,
+            unverifiable,
+            "{agent:?}"
+        );
+    }
 }
 
 /// On a codex-acp that lets a client set the title, the witness says Nika set it, once: the

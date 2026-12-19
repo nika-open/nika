@@ -115,13 +115,19 @@ which never had a 2.x), the `claude-code` row for
 `gemini-cli`. On another release of that same adapter that the seat still
 accepts (the `codex` seat takes 0.16 through every 2.x release, the
 `claude-code` seat 0.23 through every 0.x release, the `gemini-cli` seat
-0.37 through every 0.x release), and on a `gemini-cli` session whose adapter
-reports no release, Nika applies the row of the same major release (the
-`codex` seat's 2.x row for a 2.x release, its 1.x row for a 1.x or an older
-release; the newest row when the release cannot be read): it selects and
-reads back the same mode, refuses to start when the adapter does not offer
-or keep it, and still reads a Codex command ask as one that leaves its
-sandbox. What it says changes: after the row's text, the `permit_checked`
+0.37 through every 0.x release), Nika applies the row of the same major
+release: the `codex` seat's 2.x row for a 2.x release and its 1.x row for a
+1.x release, the one row of the `claude-code` and `gemini-cli` seats for any
+0.x release. It selects and reads back the same mode, refuses to start when
+the adapter does not offer or keep it, and still reads a Codex command ask
+as one that leaves its sandbox. A release of a major no row was measured on
+gets no row, never the newest: a `codex` 0.x release (the older
+`@zed-industries/codex-acp` package) runs like an unmeasured adapter (no
+mode is selected, a current mode that visibly approves on its own refuses
+the run, and Nika judges only what it asks), and so does a `codex` session
+whose adapter reports no release Nika can read, since its two rows differ.
+On the `claude-code` and `gemini-cli` seats, a session whose adapter
+reports no release, or one Nika cannot read, keeps the seat's one row. What it says changes: after the row's text, the `permit_checked`
 record adds one sentence, for example "What the harness does without asking
 was measured on claude-agent-acp 0.81.1; this session's adapter reports
 release `0.112.0`, on which it was not measured." When the adapter does not
@@ -357,13 +363,17 @@ same `agentInfo.name`. Measured on 2.16.1 (codex 0.178.0) on 2026-12-17:
   `agent-full-access`. A session starts in the mode your Codex configuration
   names. Nika still selects and reads back `read-only` before the prompt.
 - **Its asks.** A permission ask carries no `kind`, and its title and reason
-  ride under `_meta.jetbrains.air.permission`. Nika reads both places, and an
-  ask that names no kind takes the kind its call was announced with (an ACP
-  ask is an update of that call): a command ask still asks to leave the
-  sandbox, and an edit ask is judged against `permits.fs.write`.
+  ride under `_meta.jetbrains.air.permission`. Nika reads both places. On
+  2.16.1, an ask that names no kind takes the kind its call was announced
+  with (an ACP ask is an update of that call): a command ask still asks to
+  leave the sandbox, and an edit ask is judged against `permits.fs.write`.
+  From any other release or adapter, an ask that names no kind is judged as
+  one: Nika cannot verify it, so the run pauses on it.
 - **Its images.** An `Image generation` call carries no `rawOutput`: its one
   image block (`data`, `mimeType`, and a `uri` naming Codex's own copy) is
-  the image, and its `completed` status confirms it. The image request's
+  the image, and its `completed` status confirms it, on a 2.x release only.
+  On 1.13.1 a completed call with no `rawOutput` confirms nothing and is
+  refused. The image request's
   text, the revised prompt, is read from the call's text content, after the
   words `Revised prompt: `.
 - **Its model, effort and speed.** The model option lists the account's
@@ -427,13 +437,14 @@ direct command does not meet the task's grade or failed.
   and quotes the title: `the harness reported a limit it reached and does not
   say which (turns, budget, context or retries); its report: "…"`. It never
   says the access was refused, and never names `max_turns` as the cause.
-- A seat that answers the prompt with ACP's quota error (`-32003`; codex-acp
-  2.16.1 does on a spent usage quota, API-key budget, project or
+- A codex-acp 2.x seat that answers the prompt with ACP's quota error
+  (`-32003`; 2.16.1 does on a spent usage quota, API-key budget, project or
   organization budget) leaves `limit: quota`, with `resets_at` when the
   error names the instant the quota comes back (its `resetsAt`, recorded in
   UTC, `reset_zone` `UTC`), and the message `the harness reported its usage
   quota is spent until <instant>; its report: "…"`. Read in codex-acp
-  2.16.1's source, not observed on a live spent quota.
+  2.16.1's source, not observed on a live spent quota. From any other
+  adapter or release, `-32003` is a refusal like any other code.
 - codex-acp 1.13.1, the release the Codex seat was first measured on, is the
   other exception: a `limit` it reports as an `error` that offers no action is
   its spent usage quota, and nothing else. The record reads
@@ -460,9 +471,15 @@ direct command does not meet the task's grade or failed.
   limit, last status: 429 Too Many Requests`). The record reads `limit: rate`
   and the message `the harness reported a rate limit its own retries did not
   outlast, …`, never « does not say which ». Its reset is the time its title
-  dates, else the earliest reset the seat's own account snapshot names for
-  an allowance it reports spent (codex-acp 2.16.1 sends that snapshot as
-  `quota/status_update`), else unknown.
+  dates, else the reset the seat's own account snapshot (codex-acp 2.16.1
+  sends it as `quota/status_update`) names for the spent allowance of the
+  session's own model, else unknown. That allowance is the one codex-acp
+  binds the model to: the pool named after the model, else the plan's
+  `codex` pool. It comes back once each of its spent meters has, so the
+  reset is the latest of theirs. Another model's spent pool, or the shared
+  credits, never date it: when the model's own pool is not spent, or the
+  session's model is unknown, the reset is unknown and the retry waits its
+  own backoff.
 - A retry after a seat limit is never blind. For `limit: rate` or
   `limit: quota`, the retry waits at least `backoff_ms` (full jitter never
   draws under it), and until the limit lifts when `resets_at` names when. A

@@ -259,7 +259,7 @@ or `current_mode_update` away from the held mode ends the session. The table is
 
 | Seat (measured on) | Adapter default | Mode Nika holds | What the harness still does without asking |
 |---|---|---|---|
-| codex (codex-acp 2.16.1 · codex 0.178.0) | the mode the user's Codex configuration names, else `agent` | `read-only` (approval `on-request`, reviewed by the client, over a `readOnly` sandbox with no network) | reads any file; writes only its own `~/.codex`; runs any program in that sandbox; an edit asks with its paths, a write by a command fails in the sandbox and asks to leave it; network off unless it asks. Its ask names no `kind` (the client takes the kind of the call the ask updates) and carries its title and reason under `_meta.jetbrains.air.permission` |
+| codex (codex-acp 2.16.1 · codex 0.178.0) | the mode the user's Codex configuration names, else `agent` | `read-only` (approval `on-request`, reviewed by the client, over a `readOnly` sandbox with no network) | reads any file; writes only its own `~/.codex`; runs any program in that sandbox; an edit asks with its paths, a write by a command fails in the sandbox and asks to leave it; network off unless it asks. Its ask names no `kind` (on 2.16.1 itself the client takes the kind of the call the ask updates; from any other release an ask with no kind stays unverifiable) and carries its title and reason under `_meta.jetbrains.air.permission` |
 | codex (codex-acp 1.13.1 · codex 0.156.1) | `agent` (Codex's auto-reviewer approves for the client) | `read-only` (approval `on-request`, reviewed by the client, over a `workspaceWrite` sandbox) | reads any file; writes the project, `/tmp` and `$TMPDIR`; runs any program in that sandbox; network off unless it asks. No mode is a read-only sandbox: without an `fs.write` grant the project stays writable |
 | claude-code (claude-agent-acp 0.81.1 · Claude Code 2.1.280) | the user's `permissions.defaultMode` (`auto`: a classifier decides) | `default` ("Manual": edits and non-read-only commands ask) | reads files in the project; runs commands it classifies read-only; fetches documentation hosts it pre-approves. `bypassPermissions` is withheld (`_meta.claudeCode.options.allowDangerouslySkipPermissions: false`); the session loads nothing of the user's or the project's Claude configuration (below); a managed policy still applies |
 | gemini-cli (0.62.0) | `default`, or `--approval-mode` / settings | `default` (legacy `session/set_mode`: its success is the only acknowledgement; gemini-cli announces a later mode change only as message text, which Nika does not read) | reads files in the workspace (its file tools refuse paths outside it); runs shell commands it judges safe reads; Google web searches |
@@ -271,8 +271,11 @@ none from the reported name and `agentInfo.version`. The name is matched exactly
 row's `agents` (`@agentclientprotocol/codex-acp` for both codex rows, and `codex-acp`, which the
 older `@zed-industries/codex-acp` answers, for the 1.13.1 row; `@agentclientprotocol/claude-agent-acp`;
 `gemini-cli`). A name with several rows (codex) is measured on the row whose release it reports,
-else carried on its row of the same major release, else on its newest row (`for_agent`).
-`ServiceTierBinding::for_release` picks a speed binding the same way. A
+else carried on its row of the same major release; a release of a major no row was measured on,
+and one it cannot read or none, gets no row and runs unmeasured, never on the newest row. A name
+with one row carries it for a release it cannot read, or none, and for any release of that row's
+major. `ServiceTierBinding::for_release` picks a speed binding by the release, then its major,
+else the newest row, which only names in its refusal the release it was measured on. A
 seat's handshake judgment (`HarnessAdapter::answers_as`) admits more names than its row holds,
 such as `Codex`, `Claude Agent` or the deprecated `@zed-industries/claude-agent-acp`, which
 answers under its own name: such a session has no row and runs unmeasured (`unmeasured_mode`: no

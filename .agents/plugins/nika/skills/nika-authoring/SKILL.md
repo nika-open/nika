@@ -128,6 +128,7 @@ person answers it.
 2. Draw the smallest graph that does the job asked, before any YAML: each task, the value it reads
    and from which task. A task the request does not need stays out. Phases are a way to think, not
    a chain of tasks.
+   The shape for an intent, side by side, joins, failures: [patterns](references/patterns.md).
 3. Check a value on the task that makes it (`schema:`, `returns:`) rather than with one more task.
    An effect that leaves the machine, and a write that replaces an existing file, wait for their
    check (`after: { <check>: success }`): a failed run moves a file it created to quarantine and

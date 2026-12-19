@@ -54,6 +54,16 @@ fn file_row(text: &mut String, slug: &str, body: &str, width: usize, clip: usize
             ),
         )
     );
+    if let Some(shows) = shows(body) {
+        let _ = writeln!(
+            text,
+            "{}",
+            chrome::rail_line(
+                theme,
+                &format!("   {}", theme.paint(Role::Dim, &clip_title(&shows, 74)))
+            )
+        );
+    }
 }
 
 /// The language CONSTRUCTS a corpus file can teach, in the order a reader
@@ -319,13 +329,82 @@ pub fn list(theme: Theme) -> VerbOutput {
 
     let _ = write!(
         text,
-        "\nnext ·\n  nika try 01-hello                    # see it work · mock model · zero keys\n  nika compile hello hello.nika   # explicit offline first file\n  nika compile --list                  # exact skeleton previews\n\n{}",
+        "\nnext ·\n  nika try 01-hello                    # see it work · mock model · zero keys\n  nika try <name> --source             # read it · runs nothing\n  nika compile hello hello.nika   # explicit offline first file\n  nika compile --list                  # exact skeleton previews\n\n{}",
         theme.paint(
             Role::Dim,
             "verbs · \u{25c7} infer (ask a model) · \u{25b7} exec (run a command) · \u{25c6} invoke (use a tool) · \u{2726} agent (bounded loop)"
         )
     );
     VerbOutput::ok(text)
+}
+
+/// `nika try <slug> --source` — the example's file as it ships; the child
+/// workflows it calls follow, each under a line that names its file; the
+/// data files it reads are named last. A lone file prints alone, so
+/// `nika try <slug> --source > my.nika` is that workflow.
+#[must_use]
+pub fn source(slug: &str) -> VerbOutput {
+    let Some(body) = nika_pack::example(slug) else {
+        let slugs = nika_pack::example_slugs();
+        let near = nika_types::suggest::did_you_mean(slug, slugs.iter().map(String::as_str))
+            .map_or_else(String::new, |name| format!(" · did you mean `{name}`?"));
+        return VerbOutput::file(format!(
+            "unknown example `{slug}` — `nika try --all` names them{near}"
+        ));
+    };
+    let children = nika_onboard::fixtures::composition_siblings(body);
+    let mut text = String::new();
+    if !children.is_empty() {
+        let _ = writeln!(text, "# ── {} ──", meta(slug, body).file);
+    }
+    text.push_str(body);
+    for file in &children {
+        let name = file.strip_suffix(".nika").unwrap_or(file);
+        if let Some(child) = nika_pack::example(name) {
+            let _ = write!(text, "\n# ── {file} ──\n{child}");
+        }
+    }
+    let data = nika_onboard::fixtures::fixture_prefixes(body);
+    if !data.is_empty() {
+        let _ = write!(
+            text,
+            "\n# It reads, under examples/fixtures/: {}\n# `nika compile {slug}` writes the file with them.\n",
+            data.join(" · ")
+        );
+    }
+    VerbOutput::ok(text)
+}
+
+/// What an example shows: the builtins it calls and the shape of its graph.
+fn shows(body: &str) -> Option<String> {
+    use nika_schema::raw::RawAction;
+    let wf = nika_schema::parse(
+        body,
+        nika_schema::FileId::new(0),
+        nika_schema::ParseMode::Strict,
+    )
+    .ok()?;
+    let mut tools: Vec<&str> = Vec::new();
+    for task in &wf.tasks {
+        if let RawAction::Invoke(call) = &task.value.action
+            && let Some(name) = call.tool().and_then(|t| t.value.strip_prefix("nika:"))
+            && !tools.contains(&name)
+        {
+            tools.push(name);
+        }
+    }
+    let waves = nika_check::check(&wf).waves.len();
+    let count = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    let graph = format!(
+        "{} in {}",
+        count(wf.tasks.len(), "task"),
+        count(waves, "wave")
+    );
+    Some(if tools.is_empty() {
+        graph
+    } else {
+        format!("{graph} · {}", tools.join(", "))
+    })
 }
 
 /// The `try` seat law (V5 · RAMS-4): the mock model by default — zero keys,
@@ -458,6 +537,45 @@ mod tests {
             "no try line promises an offline rehearsal: {}",
             out.text
         );
+    }
+
+    /// `--source` is the file itself, its children after it, its data named.
+    #[test]
+    fn source_prints_the_example_and_every_child() {
+        let alone = source("01-hello");
+        assert_eq!(alone.code, exit::OK);
+        assert_eq!(Some(alone.text.as_str()), nika_pack::example("01-hello"));
+
+        let parent = source("10-compose-pipeline").text;
+        for slug in ["10-compose-pipeline", "10-compose-child"] {
+            assert!(parent.contains(&format!("# ── {slug}.nika ──")), "{parent}");
+            assert!(parent.contains(nika_pack::example(slug).expect("shipped")));
+        }
+
+        let unknown = source("01-hellp");
+        assert_eq!(unknown.code, exit::FILE);
+        assert!(
+            unknown.text.contains("did you mean `01-hello`"),
+            "{}",
+            unknown.text
+        );
+    }
+
+    /// The shelf says the builtins and the shape of each example.
+    #[test]
+    fn the_shelf_says_what_each_example_shows() {
+        let out = list(Theme::new(false, false, false)).text;
+        let after = |file: &str| {
+            let mut lines = out.lines().skip_while(|line| !line.contains(file));
+            lines.next();
+            lines.next().unwrap_or_default().to_owned()
+        };
+        let shown = after("25-aggregate-by-key.nika");
+        assert!(
+            shown.contains("tasks in") && shown.contains("jq"),
+            "{shown}"
+        );
+        assert!(out.contains("nika try <name> --source"), "{out}");
     }
 
     /// V5 · RAMS-4: bare = mock rehearsal · `self` = the example's own

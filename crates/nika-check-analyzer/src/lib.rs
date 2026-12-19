@@ -51,6 +51,7 @@ pub mod edges;
 pub mod exec_read_path;
 pub mod folder_grant;
 pub mod gates;
+pub mod graph_advice;
 pub mod hint_catalog;
 pub mod journey_seat;
 pub mod journey_types;

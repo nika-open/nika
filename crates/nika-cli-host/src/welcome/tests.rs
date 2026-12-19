@@ -451,10 +451,12 @@ fn mirror_names_kit_drift_and_stays_silent_when_aligned() {
         crate::probe::KitProbe {
             client: "codex".to_owned(),
             version: "0.0.7".to_owned(), // same 0.0 train as the binary
+            offered: None,
         },
         crate::probe::KitProbe {
             client: "claude".to_owned(),
             version: "0.105.0".to_owned(), // another train — drift
+            offered: None,
         },
     ];
     let shown = render_human(&probe, glance, counts(), plain());
@@ -824,6 +826,7 @@ fn the_experience_block_routes_from_the_concierge_facts() {
     drifted.kits.push(crate::probe::KitProbe {
         client: "cursor".to_owned(),
         version: "0.106.0".to_owned(),
+        offered: None,
     });
     let block = experience_block(&drifted, &workspace, one_clean, Some(&clean_gate));
     assert_eq!(block["state"]["versions_coherent"], false);
@@ -834,6 +837,7 @@ fn the_experience_block_routes_from_the_concierge_facts() {
     patch.kits.push(crate::probe::KitProbe {
         client: "cursor".to_owned(),
         version: "0.107.0".to_owned(),
+        offered: None,
     });
     let block = experience_block(&patch, &workspace, one_clean, Some(&clean_gate));
     assert_eq!(
@@ -1223,6 +1227,7 @@ mod front_door_oracle {
         probe.kits.push(KitProbe {
             client: "cursor".to_owned(),
             version: "0.1.0".to_owned(),
+            offered: None,
         });
         probe.providers.push(ProviderProbe::new(
             "vllm",

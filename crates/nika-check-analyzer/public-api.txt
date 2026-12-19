@@ -459,6 +459,9 @@ pub fn nika_check_analyzer::gates::gate_verdict(task: &nika_schema::raw::task::R
 pub fn nika_check_analyzer::gates::human_confirm(task: &nika_schema::raw::task::RawTask) -> bool
 pub fn nika_check_analyzer::gates::parse_gate(src: &str) -> core::option::Option<nika_tmpl::expression::ast::Expr>
 pub fn nika_check_analyzer::gates::reads_inputs_only(task: &nika_schema::raw::task::RawTask) -> bool
+pub mod nika_check_analyzer::graph_advice
+pub fn nika_check_analyzer::graph_advice::fetch_mode(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
+pub fn nika_check_analyzer::graph_advice::longest_chain(wf: &nika_schema::raw::workflow::RawWorkflow, waves: &[alloc::vec::Vec<usize>]) -> alloc::vec::Vec<serde_json::value::Value>
 pub mod nika_check_analyzer::hint_catalog
 pub fn nika_check_analyzer::hint_catalog::hint_help(token: &str) -> core::option::Option<&'static str>
 pub mod nika_check_analyzer::journey_seat
@@ -984,6 +987,7 @@ impl<T> nika_error::traits::AsAny for nika_check_analyzer::state_folder::StateFo
 pub fn nika_check_analyzer::state_folder::StateFolderFinding::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub fn nika_check_analyzer::state_folder::closed(wf: &nika_schema::raw::workflow::RawWorkflow) -> bool
 pub fn nika_check_analyzer::state_folder::names_own_state_folder(wf: &nika_schema::raw::workflow::RawWorkflow) -> bool
+pub fn nika_check_analyzer::state_folder::proposal(wf: &nika_schema::raw::workflow::RawWorkflow) -> core::option::Option<alloc::string::String>
 pub fn nika_check_analyzer::state_folder::scan(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<nika_check_analyzer::state_folder::StateFolderFinding>
 pub mod nika_check_analyzer::static_args
 pub struct nika_check_analyzer::static_args::ConstStrings(_)

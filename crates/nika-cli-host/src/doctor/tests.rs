@@ -444,6 +444,7 @@ fn doctor_json_adds_host_receipts_without_touching_existing_fields() {
         kits: vec![KitProbe {
             client: "cursor".to_owned(),
             version: "0.106.0".to_owned(),
+            offered: None,
         }],
         clients_registry: RegistryCoverage::default(),
         image: ImageProbe::default(),
@@ -603,6 +604,7 @@ fn the_ascii_theme_folds_every_doctor_glyph() {
         kits: vec![KitProbe {
             client: "cursor".to_owned(),
             version: "0.106.0".to_owned(),
+            offered: None,
         }],
         clients_registry: RegistryCoverage::default(),
         image: ImageProbe::default(),
@@ -646,6 +648,7 @@ fn doctor_names_each_host_capability_level() {
         kits: vec![KitProbe {
             client: "cursor".to_owned(),
             version: "0.106.0".to_owned(),
+            offered: None,
         }],
         clients_registry: RegistryCoverage::default(),
         image: ImageProbe::default(),
@@ -712,6 +715,7 @@ fn kit(client: &str, version: &str) -> KitProbe {
     KitProbe {
         client: client.to_owned(),
         version: version.to_owned(),
+        offered: None,
     }
 }
 
@@ -764,6 +768,28 @@ fn lagging_kit_names_the_refresh_for_its_own_client() {
         "unknown client still gets a generic refresh: {:?}",
         f.fix
     );
+}
+
+/// The refresh is the fix for a kit that lags, and the row says whether a
+/// newer kit is already here: it never lets « refresh » read as a promise.
+#[test]
+fn a_lagging_kit_says_whether_a_newer_one_is_here() {
+    let lags = |offered: Option<&str>| {
+        let mut probe = kit("claude", "0.104.0");
+        probe.offered = offered.map(str::to_owned);
+        kit_finding(&probe, "0.106.1").detail
+    };
+    for (offered, said) in [
+        (Some("0.104.0"), "holds no newer kit"),
+        (Some("0.103.9"), "holds no newer kit"),
+        (Some("0.104.2"), "already holds 0.104.2"),
+        (Some("0.106.0"), "already holds 0.106.0"),
+        (None, "only once one is published"),
+    ] {
+        let detail = lags(offered);
+        assert!(detail.contains(said), "{offered:?}: {detail}");
+        assert!(detail.contains("nika spec --schema"), "{detail}");
+    }
 }
 
 #[test]

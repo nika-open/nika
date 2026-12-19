@@ -192,7 +192,7 @@ fn the_catalog_tool_tells_an_agent_to_filter_on_resolves() {
 /// `false` is `catalog_export()` with the chain dropped.
 #[test]
 fn the_catalog_payload_marks_what_this_binary_can_resolve() {
-    let out = execute("nika_catalog", &json!({})).expect("nika_catalog runs");
+    let out = execute("nika_catalog", &json!({ "full": true })).expect("nika_catalog runs");
     let value: Value = serde_json::from_str(&out).expect("nika_catalog emits JSON");
     let providers = value["providers"].as_array().expect("providers");
     let resolving: Vec<&str> = providers
@@ -226,7 +226,8 @@ fn the_catalog_payload_marks_what_this_binary_can_resolve() {
 /// `nika catalog --mcp --json`, tool hubs marked, env vars by name only.
 #[test]
 fn the_catalog_tool_serves_the_mcp_shelf_on_request() {
-    let out = execute("nika_catalog", &json!({ "mcp": true })).expect("nika_catalog runs");
+    let out =
+        execute("nika_catalog", &json!({ "mcp": true, "full": true })).expect("nika_catalog runs");
     let value: Value = serde_json::from_str(&out).expect("the shelf is JSON");
     assert_eq!(value["catalog_version"], 1);
     assert!(
@@ -249,7 +250,7 @@ fn the_catalog_tool_serves_the_mcp_shelf_on_request() {
         .collect();
     assert!(hubs.contains(&"treg"), "treg is a marked hub: {hubs:?}");
 
-    let providers = execute("nika_catalog", &json!({ "mcp": false })).expect("runs");
+    let providers = execute("nika_catalog", &json!({ "mcp": false, "full": true })).expect("runs");
     let value: Value = serde_json::from_str(&providers).expect("JSON");
     assert!(
         value["providers"].is_array(),
@@ -264,10 +265,10 @@ fn the_catalog_tool_serves_the_mcp_shelf_on_request() {
 }
 
 /// The shelf leaves compact, and `query` narrows it to the matching
-/// servers in shelf order; an empty query keeps every server.
+/// servers in shelf order; an empty query is no query.
 #[test]
 fn the_mcp_shelf_is_compact_and_narrowed_by_a_query() {
-    let full = execute("nika_catalog", &json!({ "mcp": true })).expect("runs");
+    let full = execute("nika_catalog", &json!({ "mcp": true, "full": true })).expect("runs");
     assert!(!full.contains('\n'), "compact JSON, one line");
     let all: Value = serde_json::from_str(&full).expect("JSON");
     let every = all["mcp_servers"].as_array().expect("servers").len();
@@ -302,7 +303,8 @@ fn the_mcp_shelf_is_compact_and_narrowed_by_a_query() {
     assert_eq!(value["mcp_servers"], json!([]));
 
     let blank = execute("nika_catalog", &json!({ "mcp": true, "query": "  " })).expect("runs");
-    assert_eq!(blank, full, "a blank query keeps the whole shelf");
+    let bare = execute("nika_catalog", &json!({ "mcp": true })).expect("runs");
+    assert_eq!(blank, bare, "a blank query asks nothing");
 
     let err = execute("nika_catalog", &json!({ "mcp": true, "query": 3 })).expect_err("refused");
     assert!(
@@ -331,7 +333,7 @@ fn the_catalog_tool_advertises_its_mcp_switch() {
 
 #[test]
 fn catalog_and_tools_payloads_are_the_versioned_wire_json() {
-    let out = execute("nika_catalog", &json!({})).expect("nika_catalog runs");
+    let out = execute("nika_catalog", &json!({ "full": true })).expect("nika_catalog runs");
     let value: Value = serde_json::from_str(&out).expect("nika_catalog emits JSON");
     assert_eq!(value["catalog_version"], 1, "the locked v1 wire marker");
     assert!(
@@ -339,7 +341,7 @@ fn catalog_and_tools_payloads_are_the_versioned_wire_json() {
         "the embedded catalog is never empty",
     );
 
-    let out = execute("nika_tools", &json!({})).expect("nika_tools runs");
+    let out = execute("nika_tools", &json!({ "full": true })).expect("nika_tools runs");
     let value: Value = serde_json::from_str(&out).expect("nika_tools emits JSON");
     assert_eq!(value["tools_version"], 1, "the locked v1 wire marker");
     assert!(
@@ -946,7 +948,7 @@ fn catalog_lists_the_learning_tools_too() {
 
 #[test]
 fn schema_returns_the_embedded_json_schema() {
-    let out = execute("nika_schema", &json!({})).expect("ran");
+    let out = execute("nika_schema", &json!({ "full": true })).expect("ran");
     // The real schema: parses as JSON and declares the canonical $id.
     let v: Value = serde_json::from_str(&out).expect("valid JSON");
     assert_eq!(
@@ -1085,7 +1087,7 @@ fn template_with_name_returns_the_skeleton() {
 
 #[test]
 fn canon_returns_the_ssot() {
-    let out = execute("nika_canon", &json!({})).expect("ran");
+    let out = execute("nika_canon", &json!({ "full": true })).expect("ran");
     assert!(
         out.contains("verbs") && out.contains("builtins"),
         "the canon SSOT covers verbs + builtins"

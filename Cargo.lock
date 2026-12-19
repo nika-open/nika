@@ -5136,6 +5136,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "getrandom 0.3.4",
+ "nika-bm25",
  "nika-builtin",
  "nika-catalog",
  "nika-check",

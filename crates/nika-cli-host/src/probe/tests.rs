@@ -382,6 +382,7 @@ fn versioned_kit(client: &str) -> KitProbe {
     KitProbe {
         client: client.to_owned(),
         version: "0.106.0".to_owned(),
+        offered: None,
     }
 }
 

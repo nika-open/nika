@@ -151,6 +151,10 @@ pub struct ImageProbe {
 pub struct KitProbe {
     pub client: String,
     pub version: String,
+    /// The kit version in the client's marketplace copy on this disk, which
+    /// a refresh installs from: `None` when there is no copy to read. It
+    /// says nothing of a kit published since that copy was made.
+    pub offered: Option<String>,
 }
 
 /// Agent/editor MCP wiring facts — config presence only, not file contents in
@@ -512,9 +516,10 @@ fn kit_probes() -> Vec<KitProbe> {
     let Some(home) = home_dir() else {
         return Vec::new();
     };
-    let kit = |client: &str, version: String| KitProbe {
+    let kit = |client: &str, version: String, offered: Option<String>| KitProbe {
         client: client.to_owned(),
         version,
+        offered,
     };
     let mut out = Vec::new();
     if clients_registry::registry_ships_kit("cursor")
@@ -528,7 +533,7 @@ fn kit_probes() -> Vec<KitProbe> {
                 .join("plugin.json"),
         )
     {
-        out.push(kit("cursor", v));
+        out.push(kit("cursor", v, None));
     }
     if clients_registry::registry_ships_kit("claude") {
         let claude_clone = home
@@ -541,10 +546,11 @@ fn kit_probes() -> Vec<KitProbe> {
             .join("nika")
             .join(".claude-plugin")
             .join("plugin.json");
+        let offered = manifest_version(&claude_clone);
         if let Some(v) = claude_installed_version(&home.join(".claude").join("plugins"))
-            .or_else(|| manifest_version(&claude_clone))
+            .or_else(|| offered.clone())
         {
-            out.push(kit("claude", v));
+            out.push(kit("claude", v, offered));
         }
     }
     if clients_registry::registry_ships_kit("codex") {
@@ -558,6 +564,7 @@ fn kit_probes() -> Vec<KitProbe> {
             .join("nika")
             .join(".claude-plugin")
             .join("plugin.json");
+        let offered = manifest_version(&codex_clone);
         if let Some(v) = codex_cache_version(
             &home
                 .join(".codex")
@@ -566,9 +573,9 @@ fn kit_probes() -> Vec<KitProbe> {
                 .join("nika")
                 .join("nika"),
         )
-        .or_else(|| manifest_version(&codex_clone))
+        .or_else(|| offered.clone())
         {
-            out.push(kit("codex", v));
+            out.push(kit("codex", v, offered));
         }
     }
     out

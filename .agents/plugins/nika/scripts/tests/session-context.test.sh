@@ -174,6 +174,27 @@ need plugin-behind 'nika spec --schema'
 need plugin-behind 'nika explain <code>'
 need plugin-behind 'the MCP oracle'
 deny plugin-behind 'Refresh the kit from your marketplace'
+deny plugin-behind 'marketplace copy on this machine'
+
+# 6b · a kit installed from a marketplace copy on this disk: the notice says
+# what that copy holds, so « refresh » is never the whole advice.
+SHELF="$HOME/.claude/plugins/marketplaces/nika/.agents/plugins/nika/.claude-plugin"
+INSTALLED="$HOME/.claude/plugins/cache/nika/nika/0.118.7"
+mkdir -p "$SHELF" "$INSTALLED/scripts" "$INSTALLED/.claude-plugin"
+cp "$REAL_HOOK" "$INSTALLED/scripts/session-context.sh"
+printf '%s\n' '{"version":"0.118.7"}' >"$INSTALLED/.claude-plugin/plugin.json"
+printf '%s\n' '{"version":"0.118.7"}' >"$SHELF/plugin.json"
+HOOK="$INSTALLED/scripts/session-context.sh"
+play "$ROOT" "{\"cwd\":\"$WS\"}"
+need nothing-newer-here 'holds 0.118.7 too: no newer kit is here'
+need nothing-newer-here 'nika spec --schema'
+need nothing-newer-here 'nika explain <code> (every finding), nika explain nika:<builtin>'
+printf '%s\n' '{"version":"0.119.0"}' >"$SHELF/plugin.json"
+play "$ROOT" "{\"cwd\":\"$WS\"}"
+need newer-here 'The marketplace copy on this machine holds 0.119.0.'
+need newer-here 'claude plugin update nika@nika'
+deny newer-here 'no newer kit is here'
+HOOK="$KIT/scripts/session-context.sh"
 
 # 7 · init's project copy has no plugin manifest. The producer stamps a
 # version in the copied hook; a newer binary must route to scaffold refresh,

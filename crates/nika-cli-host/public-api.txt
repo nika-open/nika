@@ -2656,6 +2656,7 @@ pub type nika_cli_host::probe::ImageProbe::NoneType = T
 pub fn nika_cli_host::probe::ImageProbe::null_value() -> T
 pub struct nika_cli_host::probe::KitProbe
 pub nika_cli_host::probe::KitProbe::client: alloc::string::String
+pub nika_cli_host::probe::KitProbe::offered: core::option::Option<alloc::string::String>
 pub nika_cli_host::probe::KitProbe::version: alloc::string::String
 impl core::clone::Clone for nika_cli_host::probe::KitProbe
 pub fn nika_cli_host::probe::KitProbe::clone(&self) -> nika_cli_host::probe::KitProbe

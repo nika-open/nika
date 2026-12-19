@@ -265,11 +265,28 @@ refresh=' Generate a fresh scaffold with nika init <new-dir> --yes, then review 
 if [ -z "$kitv" ]; then
   kitv="$(printf '%s' "$kit_raw" | sed -nE 's/.*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' | release_version)"
   kit_label='plugin kit'
-  refresh=' The kit lags the binary and may not teach what the binary added. A marketplace refresh (Codex: codex plugin marketplace upgrade nika · Claude Code: claude plugin marketplace update nika, then claude plugin update nika@nika) finds a newer kit only once one is published for this binary, so a refresh that changes nothing is not a fault.'
+  # The marketplace copy on this disk tells whether a newer kit is already
+  # here. It says nothing of one published since that copy was made.
+  shelf=""
+  case "$plugin_root" in
+    "${HOME:-/nonexistent}"/.claude/*) shelf="$HOME/.claude/plugins/marketplaces/nika" ;;
+    "${HOME:-/nonexistent}"/.codex/*) shelf="$HOME/.codex/.tmp/marketplaces/nika" ;;
+  esac
+  shelfv=""
+  if [ -n "$shelf" ] && [ -f "$shelf/.agents/plugins/nika/.claude-plugin/plugin.json" ]; then
+    shelfv="$(grep -m1 '"version"' "$shelf/.agents/plugins/nika/.claude-plugin/plugin.json" 2>/dev/null | sed -nE 's/.*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' | release_version || true)"
+  fi
+  here=""
+  if [ -n "$shelfv" ] && [ "$shelfv" = "$kitv" ]; then
+    here=" The marketplace copy on this machine holds $shelfv too: no newer kit is here."
+  elif [ -n "$shelfv" ]; then
+    here=" The marketplace copy on this machine holds $shelfv."
+  fi
+  refresh="$here"' The kit lags the binary and may not teach what the binary added. A marketplace refresh (Codex: codex plugin marketplace upgrade nika · Claude Code: claude plugin marketplace update nika, then claude plugin update nika@nika) finds a newer kit only once one is published for this binary, so a refresh that changes nothing is not a fault.'
 fi
 # Whichever copy lags, the binary itself answers for what it added. The
 # kit cannot know whether a newer copy exists, so it never says one does.
-truth=' Meanwhile the binary answers for itself: nika spec --schema (every field), nika explain <code> (every finding) and the MCP oracle (nika_schema, nika_explain, nika_check).'
+truth=' Meanwhile the binary answers for itself: nika spec --schema (every field), nika explain <code> (every finding), nika explain nika:<builtin> (one tool) and the MCP oracle (nika_schema, nika_explain, nika_check).'
 binv="$("$bin" --version 2>/dev/null | sed -nE 's/^nika ([^[:space:]]+).*$/\1/p' | release_version || true)"
 if [ -n "$kitv" ] && [ -n "$binv" ]; then
   kit_maj="$(printf '%s' "$kitv" | cut -d. -f1)"

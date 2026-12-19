@@ -154,7 +154,10 @@ fn try_carry(
 
 /// UX-3 · every try card: how to own the file.
 pub(super) fn try_own_file_line(slug: &str) -> String {
-    format!("rehearsal · {slug}. explore authoring skeletons: nika compile --list")
+    format!(
+        "rehearsal · {slug}. read its source: nika try {slug} --source · explore authoring \
+         skeletons: nika compile --list"
+    )
 }
 
 /// The hosts a workflow's `permits.net.http` lets it reach, as declared

@@ -414,7 +414,7 @@ fn the_mcp_catalog_tool_marks_every_row_and_teaches_the_filter() {
 
     let called = mcp_roundtrip(&serde_json::json!({
         "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-        "params": { "name": "nika_catalog", "arguments": {} }
+        "params": { "name": "nika_catalog", "arguments": { "full": true } }
     }));
     let payload = called["result"]["content"][0]["text"]
         .as_str()

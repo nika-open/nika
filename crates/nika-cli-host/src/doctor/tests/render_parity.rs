@@ -115,6 +115,7 @@ fn receipts_probe() -> Probe {
         kits: vec![KitProbe {
             client: "cursor".to_owned(),
             version: "0.106.0".to_owned(),
+            offered: None,
         }],
         clients_registry: RegistryCoverage::default(),
         image: ImageProbe::default(),

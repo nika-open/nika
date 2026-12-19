@@ -392,6 +392,11 @@ const AGENT_ROUTING: &str = include_str!(concat!(
     "/../../.agents/plugins/nika/skills/nika-authoring/references/routing.md"
 ));
 
+const AGENT_PATTERNS: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../.agents/plugins/nika/skills/nika-authoring/references/patterns.md"
+));
+
 /// `.cursor/agents/nika-*.md` — the three kit subagents, project-side.
 /// Cursor's LOCAL plugin loader consumes MCP + skills ONLY (agents in a
 /// local plugin manifest are ignored; the marketplace path processes the
@@ -624,6 +629,10 @@ pub(super) fn targets() -> [(&'static str, &'static str); 36] {
         (
             ".agents/skills/nika-authoring/references/routing.md",
             AGENT_ROUTING,
+        ),
+        (
+            ".agents/skills/nika-authoring/references/patterns.md",
+            AGENT_PATTERNS,
         ),
         (".github/copilot-instructions.md", COPILOT_INSTRUCTIONS),
         ("CLAUDE.md", CLAUDE_MD),
@@ -1259,6 +1268,7 @@ mod tests {
             ".agents/skills/nika-authoring/references/seats-and-images.md",
             ".agents/skills/nika-authoring/references/engine-behaviors.md",
             ".agents/skills/nika-authoring/references/routing.md",
+            ".agents/skills/nika-authoring/references/patterns.md",
             ".github/copilot-instructions.md",
             "CLAUDE.md",
             "GEMINI.md",

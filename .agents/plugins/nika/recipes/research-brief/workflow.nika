@@ -1,0 +1,218 @@
+# Recipe · gather in parallel, then synthesise with citations: a fixed set of sources becomes
+# a brief whose every claim points at a numbered source.
+#
+#   pages ×N (fetch, one wave) ── readable ── notes ×N (typed, one wave) ── grounded ─┬─ enough
+#     ┌──────────────────────────────────────────────────────────────────────────────┘
+#     └─ brief ── cited ─┬─ admit_cites
+#                        └─ save_brief · save_sources (only when every citation exists)
+#
+# Two waves do the slow work: every page is fetched at once (bounded by `max_parallel`, retried,
+# a dead page becomes `null`), then every page is read at once into typed notes, each with a
+# verbatim quote. `grounded` keeps only the notes whose quote is really in the page, and the
+# synthesis may cite only those, as [n]. `cited` checks in jq that every [n] exists and that the
+# brief cites at least one source; the brief is written only when it does.
+#
+# Adapt: `urls`; `permits.net.http` (exact host names, one per host the urls reach, no wildcard);
+# `question`; the brief's sections; `model:`. For an open corpus the model chooses, read the
+# pack example `deep-research-brief` (an agent loop) instead.
+# Rehearse without a model call, the fetches stay real: nika run workflow.nika --model mock/echo
+nika: research-brief
+
+model: ollama/qwen3.5:4b # zero key; put the person's own route here (`nika catalog` lists them)
+
+run:
+  clock: system
+
+inputs:
+  question:
+    type: { string: { min_len: 1, max_len: 2000 } }
+    required: false
+    default: "What is a directed acyclic graph, and where is it used in computing?"
+  urls:
+    type: { array: string }
+    required: false
+    default:
+      - "https://en.wikipedia.org/wiki/Directed_acyclic_graph"
+      - "https://en.wikipedia.org/wiki/Topological_sorting"
+      - "https://en.wikipedia.org/wiki/Dataflow_programming"
+    description: "1 to 8 pages, each on a host listed in permits.net.http."
+  out:
+    type: string
+    required: false
+    default: "./out/research-brief"
+    description: "The folder the results go to; keep it under ./out/ or widen permits.fs.write."
+
+permits:
+  tools: ["nika:assert", "nika:fetch", "nika:jq", "nika:write"]
+  net:
+    http: ["en.wikipedia.org"]
+  fs:
+    write: ["./out/**"]
+
+tasks:
+  # Wave 1: every page at once. A dead page is null, never invented text.
+  pages:
+    for_each:
+      items: ${{ inputs.urls }}
+      max_parallel: 4
+      max_items: 8
+      fail_fast: false
+      deadline: "3m"
+    timeout: "30s"
+    retry:
+      max_attempts: 3
+      backoff_strategy: exponential
+      jitter: true
+    on_error:
+      recover: null
+    invoke:
+      tool: "nika:fetch"
+      args: { url: "${{ item }}", mode: article }
+
+  readable:
+    with:
+      urls: ${{ inputs.urls }}
+      pages: ${{ tasks.pages.output }}
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: ["${{ with.urls }}", "${{ with.pages }}"]
+        expression: >-
+          transpose | to_entries
+          | [.[] | select(.value[1] != null)
+             | {n: (.key + 1), url: .value[0], text: (.value[1] | .[0:24000])}]
+
+  # Wave 2: every page read at once into notes that carry their own evidence.
+  notes:
+    with:
+      r: ${{ tasks.readable.output }}
+    for_each:
+      items: ${{ with.r }}
+      max_parallel: 4
+      max_items: 8
+      fail_fast: false
+    timeout: "120s"
+    retry:
+      max_attempts: 2
+      backoff_ms: 2000
+      on_codes: [NIKA-INFER-001, NIKA-INFER-002]
+    on_error:
+      recover: null
+    returns:
+      object:
+        notes:
+          array:
+            object:
+              claim: { string: { min_len: 1, max_len: 300 } }
+              quote: { string: { min_len: 1, max_len: 400 } }
+    infer:
+      temperature: 0
+      max_tokens: 4096
+      system: |
+        You take research notes from one page for one question. Give up to six notes. Each claim
+        is one sentence in your words; each quote is copied character for character from the
+        page and supports that claim. A page that does not answer the question gives no note.
+      prompt: |
+        Question: ${{ inputs.question }}
+        Page ${{ item.n }} (${{ item.url }}), between the two rows of dashes:
+        ----------
+        ${{ item.text }}
+        ----------
+
+  # Only the notes whose quote is really on the page survive.
+  grounded:
+    with:
+      r: ${{ tasks.readable.output }}
+      n: ${{ tasks.notes.output }}
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: ["${{ with.r }}", "${{ with.n }}"]
+        expression: >-
+          transpose
+          | [.[] | select(.[1] != null) | .[0] as $p
+             | {n: $p.n, url: $p.url,
+                notes: [.[1].notes[] | select(.quote as $q | $p.text | contains($q))]}
+             | select(.notes | length > 0)]
+
+  enough:
+    with:
+      g: ${{ tasks.grounded.output }}
+    invoke:
+      tool: "nika:assert"
+      args:
+        condition: ${{ size(with.g) > 0 }}
+        message: "no page gave a note whose quote is on the page: nothing to cite (see the trace)"
+
+  brief:
+    with:
+      g: ${{ tasks.grounded.output }}
+    when: ${{ size(with.g) > 0 }}
+    timeout: "180s"
+    retry:
+      max_attempts: 2
+      backoff_ms: 2000
+      on_codes: [NIKA-INFER-001]
+    infer:
+      temperature: 0.2
+      max_tokens: 8192
+      system: |
+        You write a research brief in Markdown from numbered sources only. Every sentence that
+        states a fact ends with the number of the source it comes from, as [n]; never cite a
+        number you were not given and never state a fact no note supports. Sections:
+        "## Answer" (three to five sentences), "## Details" (bullets), "## Open questions"
+        (what the sources do not settle).
+      prompt: |
+        Question: ${{ inputs.question }}
+        Numbered sources with their checked notes: ${{ with.g }}
+
+  # The citation law, computed: every [n] names a source given, and at least one is cited.
+  cited:
+    with:
+      b: ${{ tasks.brief.output }}
+      g: ${{ tasks.grounded.output }}
+    when: ${{ with.b != null }}
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: { brief: "${{ with.b }}", given: "${{ with.g }}" }
+        expression: >-
+          ([.given[].n]) as $ok
+          | ([.brief | scan("\\[([0-9]+)\\]") | .[0] | tonumber] | unique) as $used
+          | {used: $used, unknown: ($used - $ok), cited_any: ($used | length > 0)}
+
+  admit_cites:
+    with:
+      c: ${{ tasks.cited.output }}
+    when: ${{ with.c != null }}
+    invoke:
+      tool: "nika:assert"
+      args:
+        condition: ${{ with.c.cited_any && size(with.c.unknown) == 0 }}
+        message: "the brief cites a source it was not given, or cites none (see cited in the trace)"
+
+  save_brief:
+    with:
+      b: ${{ tasks.brief.output }}
+      c: ${{ tasks.cited.output }}
+    when: ${{ with.c != null && with.c.cited_any == true && size(with.c.unknown) == 0 }}
+    invoke:
+      tool: "nika:write"
+      args: { path: "${{ inputs.out }}/brief.md", content: "${{ with.b }}", create_dirs: true, overwrite: true }
+
+  save_sources:
+    with:
+      g: ${{ tasks.grounded.output }}
+      c: ${{ tasks.cited.output }}
+    when: ${{ with.c != null && with.c.cited_any == true && size(with.c.unknown) == 0 }}
+    invoke:
+      tool: "nika:write"
+      args:
+        path: "${{ inputs.out }}/sources.json"
+        content: { question: "${{ inputs.question }}", sources: "${{ with.g }}", cited: "${{ with.c.used }}" }
+        create_dirs: true
+        overwrite: true
+
+outputs:
+  brief: ${{ tasks.brief.output }}
+  cited: ${{ tasks.cited.output }}

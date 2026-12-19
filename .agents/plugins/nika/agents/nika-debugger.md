@@ -5,7 +5,7 @@ model: inherit
 effort: medium
 maxTurns: 40
 memory: project
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob, Bash, LSP, mcp__plugin_nika_nika__*
 ---
 
 # nika-debugger

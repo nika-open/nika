@@ -1140,6 +1140,7 @@ mod tests {
                 "language.md",
                 "native-and-artifacts.md",
                 "paid-inference.md",
+                "patterns.md",
                 "project.md",
                 "routing.md",
                 "seats-and-images.md",
@@ -1148,7 +1149,7 @@ mod tests {
             ]
             .map(str::to_owned),
         );
-        assert_eq!(shipped, guides, "the thirteen guides the briefs write");
+        assert_eq!(shipped, guides, "the fourteen guides the briefs write");
         assert_eq!(
             linked, guides,
             "all conditional guides reachable from the entry"

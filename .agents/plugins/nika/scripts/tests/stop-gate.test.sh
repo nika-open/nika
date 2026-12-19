@@ -12,7 +12,11 @@
 #   · a check that could not run is said as such, not as a refusal;
 #   · a file name that is not a plain path is never printed;
 #   · a workflow of another work tree below the session's folder (a git
-#     worktree, a clone) is not the session's: never judged, never listed.
+#     worktree, a clone) is not the session's: never judged, never listed;
+#   · a workflow git wrote from a commit older than the session (a worktree
+#     added, a branch switched to, a merge) is not a change of the session,
+#     while one the session edited, staged, committed or left untracked or
+#     ignored still is; the compaction note counts the same files.
 #
 # Usage: stop-gate.test.sh  (exit 0 = all green)
 set -uo pipefail
@@ -177,6 +181,124 @@ rm -f "$P/mine.nika"
 printf 'nika: theirs\n# BAD again\n' >"$P/.worktrees/other/theirs.nika"
 turn s7 "$P"
 is "a turn that changed only another tree's workflows stays silent" 0 "$rc"
+
+# ── what git wrote is not what the session changed (#2359)
+if command -v git >/dev/null 2>&1; then
+  notes() { # notes <session> <cwd>: what the compaction note keeps, in $kept
+    kept="$(printf '{"session_id":"%s","cwd":"%s"}' "$1" "$2" | run python3 "$HERE/precompact-notes.py" 2>&1)"
+  }
+  # Commits of the fixture are dated before any session of this test.
+  old() { GIT_AUTHOR_DATE='2020-01-01T00:00:00Z' GIT_COMMITTER_DATE='2020-01-01T00:00:00Z' now "$@"; }
+  now() { git -C "$R" -c user.name=kit -c user.email=kit@example.invalid -c commit.gpgsign=false "$@"; }
+  R="$ROOT/p8"
+  mkdir -p "$R/flows"
+  git init -q "$R"
+  now checkout -q -b main
+  printf 'scratch/\n' >"$R/.gitignore"
+  printf 'nika: settled\n# BAD\n' >"$R/flows/settled.nika"
+  now add .gitignore flows
+  old commit -q -m 'a workflow that never passed'
+  now checkout -q -b side
+  printf 'nika: settled\n# BAD on the side\n' >"$R/flows/settled.nika"
+  printf 'nika: extra\n# BAD\n' >"$R/flows/extra.nika"
+  now add flows
+  old commit -q -m 'the side branch holds two'
+  now checkout -q main
+  printf 'notes\n' >"$R/README"
+  now add README
+  old commit -q -m 'main moves on'
+  # Each case starts its own session a second before git writes, so that a
+  # gate counting by modification time alone fails it.
+  # a worktree added during the session: every file in it is newer than the marker
+  start g1 "$R"
+  sleep 1
+  now worktree add -q "$ROOT/wt8" side
+  : >"$ROOT/judged"
+  turn g1 "$ROOT/wt8"
+  is "a worktree added in the session lets the agent stop" 0 "$rc"
+  is "and none of the workflows git wrote there is checked" 0 "$(judged)"
+  notes g1 "$ROOT/wt8"
+  refuse "nor kept by the compaction note" "$kept" "was changed in this session"
+
+  # a branch switched to rewrites the files that differ, and so does the way back
+  start g2 "$R"
+  sleep 1
+  now checkout -q -b later side
+  : >"$ROOT/judged"
+  turn g2 "$R"
+  is "a branch switched to lets the agent stop" 0 "$rc"
+  sleep 1
+  now checkout -q main
+  turn g2 "$R"
+  is "and so does the way back" 0 "$rc"
+  is "nothing git wrote on either side was checked" 0 "$(judged)"
+
+  # a merge made in the session brings workflows from commits older than it
+  start g3 "$R"
+  sleep 1
+  now merge -q --no-ff --no-edit side
+  : >"$ROOT/judged"
+  turn g3 "$R"
+  is "a merge of older commits lets the agent stop" 0 "$rc"
+  is "and what it brought is not checked" 0 "$(judged)"
+  notes g3 "$R"
+  refuse "nor kept by the compaction note" "$kept" "was changed in this session"
+
+  # what the session did is still counted, each in its own state
+  start g4 "$R"
+  sleep 1
+  printf 'nika: settled\n# BAD and edited\n' >"$R/flows/settled.nika"
+  turn g4 "$R"
+  check "a tracked workflow the session edited is judged" "$out" "flows/settled.nika: Verdict: not ready"
+  notes g4 "$R"
+  check "and kept by the compaction note" "$kept" "flows/settled.nika was changed in this session"
+  refuse "which leaves the untouched one out" "$kept" "flows/extra.nika"
+  printf 'nika: extra\n# BAD and staged\n' >"$R/flows/extra.nika"
+  now add flows/extra.nika
+  turn g4 "$R"
+  check "a change that is staged is judged" "$out" "flows/extra.nika: Verdict: not ready"
+  printf 'nika: written\n# BAD\n' >"$R/flows/written.nika"
+  now add flows
+  now commit -q -m 'the session commits its work'
+  turn g4 "$R"
+  check "a workflow the session wrote and committed is judged" "$out" "flows/written.nika: Verdict: not ready"
+  notes g4 "$R"
+  check "and kept by the compaction note" "$kept" "flows/written.nika was changed in this session"
+  mkdir -p "$R/scratch"
+  printf 'nika: loose\n# BAD\n' >"$R/flows/loose.nika"
+  printf 'nika: hidden\n# BAD\n' >"$R/scratch/hidden.nika"
+  turn g4 "$R"
+  check "an untracked workflow is judged" "$out" "flows/loose.nika: Verdict: not ready"
+  check "and so is one git ignores" "$out" "scratch/hidden.nika: Verdict: not ready"
+
+  # a session opened below the root of the repository
+  now add flows
+  now commit -q -m 'the session commits the rest'
+  sleep 1
+  start g5 "$R/flows"
+  sleep 1
+  now checkout -q later
+  now checkout -q main
+  : >"$ROOT/judged"
+  turn g5 "$R/flows"
+  is "below the root, what git wrote is still left out" 0 "$rc"
+  is "and is not checked" 0 "$(judged)"
+  printf 'nika: settled\n# BAD from below\n' >"$R/flows/settled.nika"
+  turn g5 "$R/flows"
+  check "and what the session edits there is judged" "$out" "settled.nika: Verdict: not ready"
+
+  # the note leaves another work tree out, as the gate does
+  start g6 "$R"
+  sleep 1
+  mkdir -p "$R/.worktrees/other"
+  printf 'gitdir: /elsewhere/.git/worktrees/other\n' >"$R/.worktrees/other/.git"
+  printf 'nika: theirs\n# BAD\n' >"$R/.worktrees/other/theirs.nika"
+  notes g6 "$R"
+  refuse "the note leaves another work tree's workflow out" "$kept" "theirs.nika"
+else
+  echo "FAIL stop-gate.test: git is absent, so the git cases were not asserted" >&2
+  FAILS=$((FAILS + 1))
+fi
 
 # ── no marker: the gate has nothing to compare against and stays silent
 turn never-started "$P"

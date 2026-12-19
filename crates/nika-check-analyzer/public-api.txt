@@ -986,8 +986,8 @@ pub fn nika_check_analyzer::state_folder::StateFolderFinding::__clone_box(&self,
 impl<T> nika_error::traits::AsAny for nika_check_analyzer::state_folder::StateFolderFinding where T: 'static
 pub fn nika_check_analyzer::state_folder::StateFolderFinding::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub fn nika_check_analyzer::state_folder::closed(wf: &nika_schema::raw::workflow::RawWorkflow) -> bool
-pub fn nika_check_analyzer::state_folder::could_close(wf: &nika_schema::raw::workflow::RawWorkflow) -> bool
 pub fn nika_check_analyzer::state_folder::names_own_state_folder(wf: &nika_schema::raw::workflow::RawWorkflow) -> bool
+pub fn nika_check_analyzer::state_folder::proposal(wf: &nika_schema::raw::workflow::RawWorkflow) -> core::option::Option<alloc::string::String>
 pub fn nika_check_analyzer::state_folder::scan(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<nika_check_analyzer::state_folder::StateFolderFinding>
 pub mod nika_check_analyzer::static_args
 pub struct nika_check_analyzer::static_args::ConstStrings(_)

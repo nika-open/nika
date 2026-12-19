@@ -185,54 +185,18 @@ pub fn scan_trifecta_with_readers(
     let mut verdict = nika_cap::trifecta_verdict(&boundary, &subjects, &flow.witnesses, &order);
     name_composed_sources(&mut verdict, wf, calls);
     name_own_legs(&mut verdict, wf);
-    propose_state_folder(&mut verdict, wf, &permits.value, &subjects);
-    verdict
-}
-
-/// The repair that asks nobody, said before the gate. In a workflow that could be closed
-/// ([`crate::analyzer::state_folder::could_close`]) where every file it may read is one file it
-/// also writes, that read is its own memory, and a closed workflow's own state folder is no
-/// private read (spec 10 §The state folder). A folder or a glob (`./notes/**`) holds a person's
-/// files and is never proposed; nor is anything when a declared tool or a connection reads
-/// private data.
-fn propose_state_folder(
-    verdict: &mut nika_cap::TrifectaVerdict,
-    wf: &RawWorkflow,
-    permits: &Permits,
-    subjects: &[TrifectaSubject],
-) {
-    let Some(fs) = permits.fs.as_ref() else {
-        return;
-    };
-    let one_file = |path: &str| !path.ends_with('/') && !path.contains(['*', '?', '[', '{']);
-    let memory = !fs.read.is_empty()
-        && (fs.read.iter()).all(|read| one_file(read) && fs.write.contains(read));
-    if !memory
-        || subjects.iter().any(|s| s.declared_private_read)
-        || !crate::analyzer::state_folder::could_close(wf)
+    // The repair that asks nobody comes before the gate, unless a declared tool or a
+    // connection reads private data.
+    if let Some(state) = crate::analyzer::state_folder::proposal(wf)
+        && !subjects.iter().any(|s| s.declared_private_read)
     {
-        return;
+        for v in &mut verdict.violations {
+            v.detail = v
+                .detail
+                .replacen(" · fix: ", &format!(" · fix: {state}"), 1);
+        }
     }
-    let name = wf.workflow.as_ref().map_or("", |n| n.value.as_str());
-    let folder = if name.is_empty() {
-        "<its nika: name>"
-    } else {
-        name
-    };
-    let kept = (fs.read.iter())
-        .map(|path| format!("`{path}`"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let state = format!(
-        " · fix: what this workflow may read ({kept}) is what it writes: keep it in its state \
-         folder `./.nika/state/{folder}/`, in `permits.fs.read`, in `permits.fs.write` and in the \
-         calls. The state of a closed workflow is not a private read, so no gate is needed \
-         (`nika explain NIKA-AUTH-013` lists what keeps it closed). Where something else in the \
-         file needs a gate: "
-    );
-    for v in &mut verdict.violations {
-        v.detail = v.detail.replacen(" · fix: ", &state, 1);
-    }
+    verdict
 }
 
 /// The boundary leg ① is read from. In a closed workflow its own

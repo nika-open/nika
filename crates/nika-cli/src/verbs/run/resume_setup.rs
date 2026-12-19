@@ -97,8 +97,8 @@ impl ResumeSetup {
             if let Some((path, why)) = uncopied.unwrap_or_default().into_iter().next() {
                 return Err(refuse_env(
                     &format!(
-                        "--resume: a file stands at {path} and no copy of it could be made \
-                         ({why}): move it aside, then resume again"
+                        "--resume: no copy could be made of what stands at {path} ({why}): \
+                         move it aside, then resume again"
                     ),
                     output_json,
                 ));

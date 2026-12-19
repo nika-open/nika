@@ -430,6 +430,50 @@ fn a_refused_restore_copies_the_persons_file_then_runs_its_task_again() {
     );
 }
 
+/// #2509 · What stands at the path and cannot be copied aside (a directory) stops the resume
+/// before any task runs, and says what to do: nothing is written there, nothing is claimed kept.
+#[test]
+fn a_restore_that_cannot_copy_what_stands_there_refuses_the_resume() {
+    let dir = tempfile::tempdir().expect("tmpdir");
+    std::fs::write(dir.path().join("w.nika"), GATE_WF).expect("workflow");
+    let envs = signing_key(dir.path());
+    let first = nika_run(dir.path(), "w.nika", &envs);
+    assert_eq!(first.status.code(), Some(1), "the gate failed the run");
+    let trace = journal(dir.path());
+    std::fs::create_dir(dir.path().join("report.md")).expect("a directory takes the path");
+    std::fs::write(dir.path().join("go"), "").expect("the cause fixed");
+
+    let resumed = bin()
+        .args(["run", "w.nika", "--json", "--color", "never", "--resume"])
+        .arg(&trace)
+        .current_dir(dir.path())
+        .envs(envs.iter().map(|(k, v)| (k, v)))
+        .output()
+        .expect("binary runs");
+
+    let stderr = String::from_utf8_lossy(&resumed.stderr);
+    assert_eq!(
+        resumed.status.code(),
+        Some(3),
+        "the resume is refused: {stderr}"
+    );
+    assert!(
+        stderr.lines().any(|line| line
+            == "nika run: --resume: no copy could be made of what stands at report.md (a \
+                directory stands at the path): move it aside, then resume again"),
+        "the refusal names the path and why: {stderr}"
+    );
+    assert!(
+        dir.path().join("report.md").is_dir(),
+        "nothing was written there"
+    );
+    assert_eq!(
+        journals(dir.path()).len(),
+        1,
+        "no task of a resumed run ran: {stderr}"
+    );
+}
+
 /// Three changes to the person's notes, in one run that then fails.
 const OVERWRITES_WF: &str = r#"
 nika: quarantine-overwrites

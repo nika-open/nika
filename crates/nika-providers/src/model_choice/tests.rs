@@ -343,7 +343,7 @@ fn an_option_label_never_shows_a_price_the_admission_does_not_use() {
     };
     assert_eq!(
         price("openrouter/z-ai/glm-5.3-flash"),
-        Some(Some(1.6)),
+        Some(Some(1.3)),
         "the admission's peak, not a listed endpoint's price"
     );
     assert_eq!(price("deepseek/deepseek-v4-pro"), Some(Some(3.96)));

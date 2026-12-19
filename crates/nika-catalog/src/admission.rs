@@ -638,18 +638,40 @@ mod route_tests {
     #[test]
     fn paid_openrouter_routes_carry_peak_tariffs_and_dated_capacity() {
         let endpoint = "https://openrouter.ai/api/v1/chat/completions";
-        for (model, context, output, (input, out, cached)) in [
-            ("z-ai/glm-5.3-flash", 262_144, 128_000, (225, 1600, 99)),
-            ("xiaomi/mimo-v2.6-flash", 1_000_000, 131_072, (190, 350, 50)),
+        // The day each route's listing was last read: two routes the listing no longer names
+        // keep the rows of their last reading.
+        let (read, kept) = ("2026-12-19", "2026-10-12");
+        for (model, as_of, context, output, (input, out, cached)) in [
+            (
+                "z-ai/glm-5.3-flash",
+                read,
+                524_288,
+                131_072,
+                (400, 1300, 80),
+            ),
+            (
+                "xiaomi/mimo-v2.6-flash",
+                read,
+                1_000_000,
+                32_768,
+                (350, 800, 60),
+            ),
             (
                 "stepfun/step-5-preview",
+                kept,
                 1_000_000,
                 64_000,
                 (1000, 2700, 50),
             ),
-            ("tencent/hy4-preview", 1_000_000, 64_000, (834, 2501, 42)),
+            (
+                "tencent/hy4-preview",
+                kept,
+                1_000_000,
+                64_000,
+                (834, 2501, 42),
+            ),
             // One token below the 272K long-prompt override; input at the write peak.
-            ("openai/gpt-6-luna", 271_999, 128_000, (250, 1000, 20)),
+            ("openai/gpt-6-luna", read, 271_999, 128_000, (250, 1000, 20)),
         ] {
             let t = InferenceTariff::new("openrouter", model, endpoint).expect("admitted");
             assert_eq!((t.billing_provider, t.currency), ("openrouter", "USD"));
@@ -668,7 +690,7 @@ mod route_tests {
                 [Some(input), Some(out), Some(cached)],
                 "{model}"
             );
-            assert_eq!(t.as_of, "2026-10-12");
+            assert_eq!(t.as_of, as_of, "{model}");
             assert_eq!(t.limits_source, t.source);
             assert_eq!(t.limits_sha256.len(), 64);
             let dated = t
@@ -680,9 +702,9 @@ mod route_tests {
             assert!(InferenceTariff::new("openrouter", dated, endpoint).is_none());
         }
         let p = crate::find_pricing_for("openrouter/z-ai/glm-5.3-flash").expect("projected");
-        assert!((p.input_per_million - 0.225).abs() < f64::EPSILON);
-        assert!((p.output_per_million - 1.6).abs() < f64::EPSILON);
-        assert_eq!(p.cache_read_per_million, Some(0.099));
+        assert!((p.input_per_million - 0.4).abs() < f64::EPSILON);
+        assert!((p.output_per_million - 1.3).abs() < f64::EPSILON);
+        assert_eq!(p.cache_read_per_million, Some(0.08));
     }
     /// Every admitted route reads a dated window and output cap from
     /// its tariff, and the curated rows added for the admitted routes state

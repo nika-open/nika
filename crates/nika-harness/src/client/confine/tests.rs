@@ -1500,7 +1500,7 @@ async fn the_witness_says_nika_set_the_codex_session_title() {
 /// release that cannot be read, none at all): its name keeps the hold. The mode both Codex rows
 /// share, `read-only`, is selected and read back from a 2.x-shaped session that starts in
 /// `workspace-write`, and the witness says what the harness does unasked is unmeasured, after
-/// a sentence naming the release; never a row's text.
+/// a sentence naming the release and saying Nika holds that mode; never a row's text.
 #[tokio::test]
 async fn a_codex_release_no_row_holds_still_holds_read_only() {
     let codex = "@agentclientprotocol/codex-acp";
@@ -1552,7 +1552,8 @@ async fn a_codex_release_no_row_holds_still_holds_read_only() {
 }
 
 /// The same adapter offering no mode at all, or not confirming `read-only`, refuses before the
-/// prompt: no session no row holds runs without the hold.
+/// prompt: no session no row holds runs without the hold, and its refusal says Nika requires
+/// the mode, never that it holds it.
 #[tokio::test]
 async fn a_codex_release_no_row_holds_refuses_without_read_only() {
     let codex = "@agentclientprotocol/codex-acp";
@@ -1587,14 +1588,17 @@ async fn a_codex_release_no_row_holds_refuses_without_read_only() {
         let Some(HarnessError::Refused { reason }) = &error else {
             panic!("refused before the prompt, got {error:?}");
         };
+        // A refused session never held the mode: its last sentence says Nika requires it.
+        assert!(reason.contains(words), "{reason}");
         assert!(
-            reason.contains(words)
-                && reason.contains(
-                    "no prompt was sent. This session's adapter reports release `3.0.0`, which \
-                     no measured row holds"
-                ),
+            reason.ends_with(
+                "no prompt was sent. This session's adapter reports release `3.0.0`, which no \
+                 measured row holds: Nika requires the mode `read-only` its measured releases \
+                 share, and what that mode lets it do on this release is not measured."
+            ),
             "{reason}"
         );
+        assert!(!reason.contains("Nika holds"), "{reason}");
     }
 }
 

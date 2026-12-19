@@ -174,13 +174,15 @@ where
         } else if let Some((wanted, measured)) = self.shared_mode(writes) {
             // No row holds this release, but its name has measured rows: their shared mode is
             // still held, and what it lets the harness do here is stated as unmeasured.
-            let note = unrowed_note(self.agent_version.as_deref(), wanted);
+            let release = self.agent_version.as_deref();
+            let required = unrowed_note(release, wanted, Unrowed::Required);
+            let note = unrowed_note(release, wanted, Unrowed::Held);
             self.select_confined(
                 sid,
                 session,
                 config,
                 wanted,
-                (measured.as_str(), Some(note.clone())),
+                (measured.as_str(), Some(required)),
             )
             .await?;
             let unasked = format!(
@@ -368,17 +370,30 @@ where
     }
 }
 
-/// The sentence a session no measured row holds adds before what it states, and after its
-/// refusal: the release its adapter reports (repeated as a carried note repeats it), and that
-/// `wanted`, the mode its measured releases share, is held without knowing what it lets the
-/// harness do on that release.
-fn unrowed_note(reported: Option<&str>, wanted: &str) -> String {
+/// Where a session no measured row holds stands with the mode its measured releases share.
+#[derive(Clone, Copy)]
+enum Unrowed {
+    /// Selected and read back: what the session states it does without asking follows.
+    Held,
+    /// Not offered or not confirmed: the refusal before the prompt ends with it.
+    Required,
+}
+
+/// The sentence a session no measured row holds adds: the release its adapter reports
+/// (repeated as a carried note repeats it), and `wanted`, the mode its measured releases share,
+/// as held before what the session states it does without asking, or as required at the end of
+/// a refusal, in either case without knowing what that mode lets the harness do there.
+fn unrowed_note(reported: Option<&str>, wanted: &str, stand: Unrowed) -> String {
     let release = match nika_types::access::shown_release(reported) {
         Some(release) => format!("reports release `{release}`, which no measured row holds"),
         None => "reports no release Nika can read, so no measured row holds it".to_owned(),
     };
+    let verb = match stand {
+        Unrowed::Held => "holds",
+        Unrowed::Required => "requires",
+    };
     format!(
-        "This session's adapter {release}: Nika holds the mode `{wanted}` its measured releases \
+        "This session's adapter {release}: Nika {verb} the mode `{wanted}` its measured releases \
          share, and what that mode lets it do on this release is not measured."
     )
 }

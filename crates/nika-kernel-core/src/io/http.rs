@@ -115,7 +115,15 @@ impl AcceptedStatuses {
 /// keep a secret to the origin the request names. A tool call carries them to its builtin, which
 /// puts them on its requests. `Debug` prints how many there are, never a value.
 #[derive(Clone, Default)]
-pub struct RequestSecrets(std::sync::Arc<[Box<str>]>);
+pub struct RequestSecrets(std::sync::Arc<[Form]>);
+
+/// One form of a secret, and the length of the secret as resolved, which decides how
+/// [`RequestSecrets::masked`] looks for it.
+#[derive(Clone)]
+struct Form {
+    text: Box<str>,
+    raw_len: usize,
+}
 
 /// Below this length a secret is not looked for in a URL: a few characters ride inside an
 /// ordinary path or query, and refusing on them would refuse ordinary redirects (the masker's
@@ -124,18 +132,58 @@ pub struct RequestSecrets(std::sync::Arc<[Box<str>]>);
 const URL_SECRET_MIN: usize = 8;
 
 impl RequestSecrets {
-    /// The forms in `values`; an empty one is dropped (it would be found everywhere).
+    /// The forms in `values`, each read as a secret of its own length; an empty one is dropped
+    /// (it would be found everywhere).
     #[must_use]
     pub fn new<I, S>(values: I) -> Self
     where
         I: IntoIterator<Item = S>,
         S: Into<Box<str>>,
     {
-        let kept: Vec<Box<str>> = values
+        let kept: Vec<Form> = values
             .into_iter()
-            .map(Into::into)
+            .map(Into::<Box<str>>::into)
             .filter(|value| !value.is_empty())
+            .map(|text| Form {
+                raw_len: text.len(),
+                text,
+            })
             .collect();
+        Self(kept.into())
+    }
+
+    /// The secrets in `raw`, each as resolved and JSON-escaped (the forms a value takes once
+    /// rendered into a tool call), both judged by the length of the secret as resolved; an empty
+    /// one is dropped.
+    #[must_use]
+    pub fn from_secrets<I, S>(raw: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let mut kept: Vec<Form> = Vec::new();
+        for secret in raw {
+            let secret = secret.as_ref();
+            if secret.is_empty() {
+                continue;
+            }
+            let escaped = serde_json::to_string(secret)
+                .ok()
+                .and_then(|quoted| Some(quoted.strip_prefix('"')?.strip_suffix('"')?.to_owned()));
+            let raw_len = secret.len();
+            kept.push(Form {
+                text: secret.into(),
+                raw_len,
+            });
+            kept.extend(
+                escaped
+                    .filter(|escaped| escaped != secret)
+                    .map(|escaped| Form {
+                        text: escaped.into(),
+                        raw_len,
+                    }),
+            );
+        }
         Self(kept.into())
     }
 
@@ -147,7 +195,7 @@ impl RequestSecrets {
 
     /// The forms, as given.
     pub fn values(&self) -> impl Iterator<Item = &str> {
-        self.0.iter().map(AsRef::as_ref)
+        self.0.iter().map(|form| form.text.as_ref())
     }
 
     /// Whether `bytes` (a header value or a body) holds any of the secrets, as written or
@@ -169,9 +217,73 @@ impl RequestSecrets {
     #[must_use]
     pub fn found_in_host(&self, host: &str) -> bool {
         let host = host.to_ascii_lowercase();
-        (self.0.iter())
+        self.values()
             .filter(|secret| !secret.is_empty())
             .any(|secret| host.contains(&secret.to_ascii_lowercase()))
+    }
+
+    /// `text` (an address a chain requested, a value an answer's header holds) with every secret in
+    /// it masked as `***`. A secret of at least [`URL_SECRET_MIN`] bytes is found as written,
+    /// percent-encoded once or twice (`%XX` in either hex case, `+` for a space) and in any ASCII
+    /// letter case, each of its forms (raw and JSON-escaped); a shorter one only exactly as given,
+    /// in each form, as the masker scrubs a payload. The length is the secret's as resolved
+    /// ([`Self::from_secrets`]), never a form's. Every hit is found before any is masked, and a run of masked characters reads
+    /// `***` once. `None` when none is in it.
+    #[must_use]
+    pub fn masked(&self, text: &str) -> Option<String> {
+        let written: View = (
+            text.as_bytes().to_vec(),
+            (0..text.len()).map(|at| (at, at + 1)).collect(),
+        );
+        let once = decoded(&written, false);
+        let lowered: Vec<View> = [
+            decoded(&written, true),
+            decoded(&once, false),
+            decoded(&once, true),
+        ]
+        .into_iter()
+        .chain([once, written.clone()])
+        .map(|(view, spans)| (view.to_ascii_lowercase(), spans))
+        .collect();
+        let mut hit = vec![false; text.len()];
+        let mut mark = |(view, spans): &View, needle: &[u8]| {
+            if needle.is_empty() || needle.len() > view.len() {
+                return;
+            }
+            for (start, window) in view.windows(needle.len()).enumerate() {
+                if window == needle {
+                    hit[spans[start].0..spans[start + needle.len() - 1].1].fill(true);
+                }
+            }
+        };
+        for form in self.0.iter() {
+            if form.raw_len < URL_SECRET_MIN {
+                mark(&written, form.text.as_bytes());
+                continue;
+            }
+            let needle = form.text.as_bytes().to_ascii_lowercase();
+            for view in &lowered {
+                mark(view, &needle);
+            }
+        }
+        if !hit.contains(&true) {
+            return None;
+        }
+        // A character any byte of which is masked is masked whole, each run of them once.
+        let mut masked = String::with_capacity(text.len());
+        let mut inside = false;
+        for (at, ch) in text.char_indices() {
+            if hit[at..at + ch.len_utf8()].contains(&true) {
+                if !inside {
+                    masked.push_str(SECRET_MASK);
+                }
+                inside = true;
+            } else {
+                inside = false;
+                masked.push(ch);
+            }
+        }
+        Some(masked)
     }
 
     /// Each secret of at least `min` bytes, looked for in three views of `bytes`: as written,
@@ -186,10 +298,9 @@ impl RequestSecrets {
         // A secret is UTF-8: it starts on a leading byte and ends on a complete character, so a
         // lossy view replaces no byte of an occurrence, and `str::contains` searches in linear
         // time.
-        self.0
-            .iter()
+        self.values()
             .filter(|secret| secret.len() >= min)
-            .any(|secret| views.iter().any(|view| view.contains(secret.as_ref())))
+            .any(|secret| views.iter().any(|view| view.contains(secret)))
     }
 }
 
@@ -234,6 +345,32 @@ fn percent_decoded(bytes: &[u8], plus_is_space: bool) -> Option<Vec<u8>> {
         }
     }
     Some(plain)
+}
+
+/// A view of a text and, for each of its bytes, the span of the text it comes from.
+type View = (Vec<u8>, Vec<(usize, usize)>);
+
+/// `view` with every `%XX` escape decoded, and every `+` read as a space when `plus_is_space`, each
+/// byte still tied to the span of the text it comes from: decoding a decoded view reads a double
+/// encoding (`%2520`), as the connection echo scan does.
+fn decoded((view, spans): &View, plus_is_space: bool) -> View {
+    let mut bytes = Vec::with_capacity(view.len());
+    let mut from = Vec::with_capacity(view.len());
+    let mut at = 0;
+    while let Some(&byte) = view.get(at) {
+        let (value, width) = match byte {
+            b'+' if plus_is_space => (b' ', 1),
+            b'%' => view
+                .get(at + 1..)
+                .and_then(escaped)
+                .map_or((b'%', 1), |(value, _)| (value, 3)),
+            _ => (byte, 1),
+        };
+        bytes.push(value);
+        from.push((spans[at].0, spans[at + width - 1].1));
+        at += width;
+    }
+    (bytes, from)
 }
 
 /// The byte two hex digits at the start of `tail` spell, and what follows them.
@@ -513,6 +650,10 @@ pub const MAX_HOP_HEADER_BYTES: usize = 16 * 1024;
 /// What a redacted header value reads as.
 const REDACTED: &str = "[redacted]";
 
+/// What a secret reads as once masked in an answer ([`RequestSecrets::masked`]): the run's own
+/// marker for a secret, as its masker writes it everywhere else.
+const SECRET_MASK: &str = "***";
+
 impl RedirectHop {
     /// One answer of a chain.
     #[must_use]
@@ -595,6 +736,23 @@ impl RedirectHop {
     #[must_use]
     pub fn with_content_type(mut self, content_type: Option<String>) -> Self {
         self.content_type = content_type;
+        self
+    }
+
+    /// This answer with every secret of `secrets` masked ([`RequestSecrets::masked`]) in its URL,
+    /// its `Location`, its `Content-Type` and its header values: what a reader of the answer sees,
+    /// never what the chain compared.
+    #[must_use]
+    pub fn masked(mut self, secrets: &RequestSecrets) -> Self {
+        let mask = |text: &mut String| {
+            if let Some(masked) = secrets.masked(text) {
+                *text = masked;
+            }
+        };
+        mask(&mut self.url);
+        let named = [self.location.as_mut(), self.content_type.as_mut()];
+        let values = self.headers.iter_mut().map(|(_, value)| value);
+        named.into_iter().flatten().chain(values).for_each(mask);
         self
     }
 
@@ -1205,6 +1363,128 @@ mod tests {
         assert!(!short.found_in_url(b"https://elsewhere.test/482913"));
         assert!(RequestSecrets::default().is_empty());
         assert_eq!(short.values().collect::<Vec<_>>(), ["482913"]);
+    }
+
+    /// A secret of eight bytes or more is masked as written, percent-encoded once or twice
+    /// (either hex case, `+` or `%20` for a space) and in any letter case, each run of it once; text
+    /// with no secret is left alone.
+    #[test]
+    fn a_long_secret_is_masked_in_every_form_an_address_carries() {
+        let secrets = RequestSecrets::new(["Pa ss/wörd"]);
+        for (text, masked) in [
+            (
+                "https://h.test/a?k=Pa%20ss%2Fw%C3%B6rd&n=1",
+                "https://h.test/a?k=***&n=1",
+            ),
+            (
+                "https://h.test/a?k=Pa+ss%2fw%c3%b6rd",
+                "https://h.test/a?k=***",
+            ),
+            ("/b?k=%50%61%20ss/wörd#f", "/b?k=***#f"),
+            ("/b?k=Pa%2520ss%252Fw%25C3%25B6rd", "/b?k=***"),
+            ("/b?k=Pa%2Bss%252Fwörd", "/b?k=***"),
+            ("/b/pa ss/WÖRD/pa%20SS/wörd", "/b/pa ss/WÖRD/***"),
+            ("Pa ss/wördpa%20ss/wörd", "***"),
+        ] {
+            assert_eq!(secrets.masked(text).as_deref(), Some(masked), "{text}");
+        }
+        for text in ["https://h.test/a?k=Pa%20s", "100%", "%25", ""] {
+            assert_eq!(secrets.masked(text), None, "{text}");
+        }
+        assert_eq!(RequestSecrets::default().masked("https://h.test/"), None);
+        let host = RequestSecrets::new(["SubDomain-Key9"]);
+        assert_eq!(
+            host.masked("https://subdomain-key9.example/x").as_deref(),
+            Some("https://***.example/x")
+        );
+    }
+
+    /// A secret shorter than eight bytes is masked only exactly as given, raw or JSON-escaped:
+    /// never decoded, never in another case. At eight bytes every form counts. The length is the
+    /// secret's as resolved: a seven-byte secret whose JSON-escaped form has eight is short.
+    #[test]
+    fn a_short_secret_is_masked_only_as_given() {
+        let short = RequestSecrets::from_secrets(["Ab\"c-77"]);
+        assert_eq!(
+            short.values().collect::<Vec<_>>(),
+            ["Ab\"c-77", "Ab\\\"c-77"]
+        );
+        assert_eq!(short.masked("/x?k=Ab\"c-77").as_deref(), Some("/x?k=***"));
+        assert_eq!(
+            short.masked("{\"k\":\"Ab\\\"c-77\"}").as_deref(),
+            Some("{\"k\":\"***\"}")
+        );
+        for text in [
+            "/x?k=Ab%22c-77",
+            "/x?k=ab\"c-77",
+            "{\"k\":\"AB\\\"C-77\"}",
+            "{\"k\":\"Ab%5C%22c-77\"}",
+        ] {
+            assert_eq!(short.masked(text), None, "{text}");
+        }
+        let seven = RequestSecrets::from_secrets(["Tok-007"]);
+        assert_eq!(seven.masked("/x?t=Tok-007").as_deref(), Some("/x?t=***"));
+        for text in ["/x?t=tok-007", "/x?t=Tok%2D007", "/x?t=Tok%252D007"] {
+            assert_eq!(seven.masked(text), None, "{text}");
+        }
+        let eight = RequestSecrets::from_secrets(["Tok-0007", "ab\"cd-ef"]);
+        for text in ["/x?t=tok-0007", "/x?t=Tok%2D0007", "/x?t=Tok%252D0007"] {
+            assert_eq!(eight.masked(text).as_deref(), Some("/x?t=***"), "{text}");
+        }
+        for text in [
+            "{\"k\":\"AB\\\"CD-EF\"}",
+            "/x?k=ab%22cd-ef",
+            "/x?k=AB%5C%22CD-EF",
+        ] {
+            assert!(
+                eight
+                    .masked(text)
+                    .is_some_and(|masked| !masked.contains("cd-ef")),
+                "{text}"
+            );
+        }
+    }
+
+    /// A secret inside another leaves no fragment of either.
+    #[test]
+    fn a_secret_inside_another_leaves_no_fragment() {
+        let secrets = RequestSecrets::new(["abcdefgh", "abcdefgh-ijkl"]);
+        assert_eq!(
+            secrets
+                .masked("/x?a=abcdefgh-ijkl&b=ABCDEFGH&c=abcdefgh%2Dijkl")
+                .as_deref(),
+            Some("/x?a=***&b=***&c=***")
+        );
+    }
+
+    /// An answer is masked in its URL, its `Location`, its type and its header values, and keeps
+    /// its status, its time and its headers' names.
+    #[test]
+    fn an_answer_is_masked_where_a_server_or_the_request_wrote_text() {
+        let secrets = RequestSecrets::new(["Tok 42 Long"]);
+        let hop = RedirectHop::new("https://h.test/a?t=Tok%2042%20Long", 302)
+            .with_location(Some("/b?seen=tok+42+long".to_owned()))
+            .with_content_type(Some("text/plain; x=tok%2042%20long".to_owned()))
+            .with_elapsed(Duration::from_millis(3))
+            .with_headers([("X-Echo".to_owned(), "TOK 42 LONG".to_owned())])
+            .masked(&secrets);
+        assert_eq!(
+            (
+                hop.url.as_str(),
+                hop.location.as_deref(),
+                hop.content_type.as_deref()
+            ),
+            (
+                "https://h.test/a?t=***",
+                Some("/b?seen=***"),
+                Some("text/plain; x=***")
+            )
+        );
+        assert_eq!(hop.headers, [("x-echo".to_owned(), "***".to_owned())]);
+        assert_eq!(
+            (hop.status, hop.elapsed),
+            (302, Some(Duration::from_millis(3)))
+        );
     }
 
     #[test]

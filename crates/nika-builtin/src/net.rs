@@ -335,7 +335,7 @@ pub(crate) async fn fetch_with_echo<
         echo: echo.as_ref(),
         clock,
     };
-    match fetch_value(http, fs, boundary, args, jq_clock, call).await {
+    let (outcome, warning) = match fetch_value(http, fs, boundary, args, jq_clock, call).await {
         Ok(value) => match &echo {
             Some(echo) => echo.release(value),
             None => (Ok(value), None),
@@ -345,7 +345,10 @@ pub(crate) async fn fetch_with_echo<
             Some(echo) => echo.release_failure(failure),
             None => (Err(failure), None),
         },
-    }
+    };
+    // The scan read the answers as received; the workflow reads them as shown.
+    let outcome = outcome.map_err(|failure| response::masked_failure(failure, secrets));
+    (outcome, warning)
 }
 
 /// One fetch as [`fetch_with_echo`] prepared it: its URL (the connection's resolved one, or
@@ -381,7 +384,7 @@ async fn fetch_value<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn, K: C
     if args.contains_key("traverse") {
         return crate::net_traverse::traverse(http, url, args).await;
     }
-    let response_policy = response::Policy::parse(args, C)?;
+    let response_policy = response::Policy::parse(args, C)?.with_secrets(secrets);
     let method = opt_str(args, "method", C)?.unwrap_or("GET").to_uppercase();
     let (mode, selector) = extraction_mode(args, C)?;
 
@@ -442,10 +445,13 @@ async fn fetch_value<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn, K: C
         mode,
         body: response.body.clone(),
         content_type: response.headers.get("content-type").cloned(),
-        link_header: response.headers.get("link").cloned(),
-        link_base: response::observation_url(landed).unwrap_or_default(),
+        link_header: (response.headers.get("link"))
+            .map(|link| response::masked(secrets, link.clone())),
+        link_base: (response::observation_url(landed))
+            .map_or_else(String::new, |base| response::masked(secrets, base)),
         // Transport credentials authenticate the fetch, never its derived links.
-        base_url: crate::wire::redact_url(landed),
+        base_url: response::masked(secrets, crate::wire::redact_url(landed)),
+        secrets: secrets.clone(),
         selector,
         jq: if mode == ExtractMode::Jq {
             Some(req_str(args, "jq", C)?.to_owned())
@@ -566,6 +572,8 @@ struct ExtractPlan {
     /// What a relative target of that header resolves against: the answer's route, without its
     /// userinfo, query or fragment, as the `links` of `response.headers: true` do.
     link_base: String,
+    /// The run's secrets, masked again in each alternate once it is resolved.
+    secrets: RequestSecrets,
     base_url: String,
     selector: Option<String>,
     jq: Option<String>,
@@ -636,7 +644,9 @@ impl ExtractPlan {
                     && let Some(header) = self.link_header.as_deref()
                     && let Some(object) = value.as_object_mut()
                 {
-                    let alternates = web_link::alternates(header, &self.link_base);
+                    let alternates = (web_link::alternates(header, &self.link_base).into_iter())
+                        .map(|alternate| response::masked_value(alternate, &self.secrets))
+                        .collect::<Vec<_>>();
                     if !alternates.is_empty() {
                         object.insert(
                             "alternates".to_owned(),
@@ -1108,6 +1118,9 @@ mod tests;
 
 #[cfg(test)]
 mod observation_tests;
+
+#[cfg(test)]
+mod secret_tests;
 
 // `pub(crate)`: the dispatcher's own tests drive a fetch on its fake clock (`Ticking`).
 #[cfg(test)]

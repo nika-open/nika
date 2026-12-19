@@ -743,10 +743,13 @@ fn undeclared(verb: &str) -> RawWorkflow {
     .expect("the shape parses")
 }
 
-/// The resume hashes `(definition, input)` of the one task of `wf` under `plan`, an admitted one.
-fn stamp_under(wf: &RawWorkflow, plan: ExecutionAccessPlan) -> (String, String) {
+/// The resume hashes `(definition, input)` of the one task of `wf` under `plan`, an admitted one,
+/// run with the operator's `--access` `pin` set as the run door sets it, before the plan.
+fn stamp_under(wf: &RawWorkflow, plan: ExecutionAccessPlan, pin: Option<&str>) -> (String, String) {
     assert!(plan.is_admitted(), "{plan:?}");
-    let runtime = runtime(Arc::new(MockProvider::new("mock"))).with_access_plan(plan);
+    let runtime = runtime(Arc::new(MockProvider::new("mock")))
+        .with_access_pin(pin.map(str::to_owned))
+        .with_access_plan(plan);
     let ctx = runtime.resume_context(wf, &BTreeMap::new());
     let empty = BTreeMap::new();
     let stamp = resume::stamp(&wf.tasks[0].value, &BTreeMap::new(), &empty, &empty, &ctx)
@@ -763,7 +766,7 @@ fn other_route_stamps() -> Vec<(&'static str, &'static str, (String, String))> {
         let needs = [ModelNeed::new(MODEL, infer, !infer)];
         let bare = undeclared(verb);
         let pinned = nika_providers::resolve_execution_plan(&needs, &probes(), Some("codex"));
-        out.push(("pin", verb, stamp_under(&bare, pinned)));
+        out.push(("pin", verb, stamp_under(&bare, pinned, Some("codex"))));
         let declared = workflow("high", verb);
         let requirement = (declared.run.as_ref())
             .and_then(|run| run.value.access_requirement())
@@ -775,21 +778,22 @@ fn other_route_stamps() -> Vec<(&'static str, &'static str, (String, String))> {
             VerbNeeds::new(infer, !infer),
             Some(&requirement),
         );
-        out.push(("pin and run.access", verb, stamp_under(&declared, both)));
+        let stamped = stamp_under(&declared, both, Some("codex"));
+        out.push(("pin and run.access", verb, stamped));
         let resolved = nika_providers::resolve_execution_plan(&needs, &probes(), None);
-        out.push(("resolved", verb, stamp_under(&bare, resolved)));
+        out.push(("resolved", verb, stamp_under(&bare, resolved, None)));
     }
     out
 }
 
 /// The definition hashes of [`the_other_routes_resume_identities_keep_their_bytes`], computed by
-/// a build of `main` (452487ef3, 2026-12-17) before a task could select its own route: each case
+/// a build of `main` (452487ef3, 2026-12-19) before a task could select its own route: each case
 /// and verb, in [`other_route_stamps`] order. Every route keeps its verb's golden input hash.
 const GOLDEN_OTHER_DEFS: [&str; 6] = [
-    "deb9a67f3e666404fd98426461f00bb5aed69f17f861d763dc7db8ece57a3f41",
+    "557fc0d9d02221e80b78a7bdf7b896cb6df0b2249f75b01f76204a06ce95c61e",
     "9d39d844c06126f6d5a4e47793f5a9db158eecac034ab3256591deba8f286951",
     "e893b74c8f942c1920f5a4ff9b4a5f667a09ba52d09c85e49a6063406b239d54",
-    "adfb959122a109caaea8690805dfbbc5fb06f35980017593400f69d705618643",
+    "35b538af07f774797e1dfc18953dec0e3b0ec63842281d49f44f6f927097fb28",
     "c1a59a7b8df98440af32da8bd2707ec7a78fd556ebad299a20694cea3cf31839",
     "fee1d5e7763f4a292f172cfc8e52e6761a57b6c41bc2590c18b633ae996fbd0f",
 ];

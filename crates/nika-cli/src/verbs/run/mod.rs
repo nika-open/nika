@@ -1666,11 +1666,12 @@ fn guarded_file_changed(settlement: &nika_event::settlement::RunSettlement) -> b
 /// refusal settles the outcome as `failed` · `refused` with its cause, so
 /// `run_settled` names its `error` on EVERY failed frame (wave 2b ·
 /// ADR-128).
-/// The seat this run was refused on or ran on (the seat its plan holds, else the operator's
-/// pin): the one seat the advice after its refusal or its failed turn never names (#2453).
+/// The seat this run was refused on or ran on (the first seat its tasks name, else the
+/// operator's pin): the one seat the advice after its refusal or its failed turn never names
+/// (#2453). A run whose tasks take several seats names the first, in file order.
 fn seat_of(runtime: &AuthorizedRuntime) -> Option<&str> {
     let plan = runtime.access_plan()?;
-    plan.seat.as_deref().or(plan.pin.as_deref())
+    (plan.seats().into_iter().next()).or(plan.pin.as_deref())
 }
 
 /// `advice` is asked for the line that follows a refused access path, once the refusal earns it.

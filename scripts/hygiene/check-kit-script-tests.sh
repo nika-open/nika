@@ -28,7 +28,16 @@
 # (KIT_TEST_TIMEOUT_SECS, 300 by default; the longest test takes about
 # half a minute): a test that never ends is RED under its own name,
 # instead of the whole vector ending as an unnamed timeout of the board.
+#
+# No test is run with the git variables of a hook. The pre-push gate runs
+# this vector, and git exports GIT_DIR and friends to it. Inherited, they
+# win over `git -C <dir>` and over the folder `git init <dir>` names, so a
+# test that builds a throwaway repository writes into the repository being
+# pushed. One did (2026-12-19): its `git init` marked that repository bare
+# for every work tree. A test still clears them itself, for a run by hand.
 set -uo pipefail
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR GIT_NAMESPACE \
+  GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"

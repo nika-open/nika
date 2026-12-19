@@ -2,6 +2,13 @@
 # COVERS: scripts/hygiene/check-kit-script-tests.sh scripts/hygiene/check-hygiene-self-tests.sh
 # A checkout path is one argument, including whitespace and glob characters.
 set -euo pipefail
+# The last case builds repositories of its own: no inherited GIT_DIR or
+# index, no user or system settings, a fixed identity.
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR GIT_NAMESPACE \
+  GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=kit GIT_AUTHOR_EMAIL=kit@example.invalid
+export GIT_COMMITTER_NAME=kit GIT_COMMITTER_EMAIL=kit@example.invalid
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 TEMP_ROOT="$(mktemp -d)"
@@ -82,4 +89,76 @@ if command -v timeout >/dev/null 2>&1 || command -v gtimeout >/dev/null 2>&1; th
 else
   echo "skip the time limit: no timeout command on this machine"
 fi
-printf 'OK: both discovery paths preserve filenames and propagate a failing child; a skipped kit test is YELLOW and named, one that never ends is RED and named\n'
+# Git hooks export GIT_DIR and friends, and both vectors run from the
+# pre-push gate. Inherited, those variables win over `git -C <dir>` and
+# over the folder `git init <dir>` names: a test that builds a throwaway
+# repository and clears nothing writes into the repository being pushed.
+# Each vector clears them for every test it runs. The witness below clears
+# nothing, and the caller's repository is a linked work tree, whose git
+# folder is the one a hook exports from there.
+if command -v git >/dev/null 2>&1; then
+  sentinel="$TEMP_ROOT/sentinel"
+  git init -q "$sentinel"
+  printf 'kept\n' >"$sentinel/kept"
+  git -C "$sentinel" add kept
+  git -C "$sentinel" commit -q -m 'the repository being pushed'
+  git -C "$sentinel" worktree add -q -b linked "$TEMP_ROOT/linked"
+  hook_git_dir="$sentinel/.git/worktrees/linked"
+  state() { # what a stray git command changes there: settings, refs, both indexes
+    cat "$sentinel/.git/config" "$sentinel/.git/HEAD" "$hook_git_dir/HEAD"
+    git --git-dir="$sentinel/.git" for-each-ref
+    cksum <"$sentinel/.git/index"
+    cksum <"$hook_git_dir/index"
+  }
+  cat >"$TEMP_ROOT/witness" <<'CHILD'
+#!/usr/bin/env bash
+# COVERS: scripts/hygiene/check-kit-script-tests.sh scripts/hygiene/check-hygiene-self-tests.sh
+set -euo pipefail
+dir="$(mktemp -d)"
+trap 'rm -rf "$dir"' EXIT
+git init -q "$dir/own"
+printf 'own\n' >"$dir/own/file"
+git -C "$dir/own" add file
+git -C "$dir/own" commit -q -m 'a commit of its own'
+[ "$(git -C "$dir/own" rev-list --count HEAD)" = 1 ]
+for name in GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR GIT_NAMESPACE \
+  GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX; do
+  if printenv "$name" >/dev/null 2>&1; then
+    echo "inherited from the caller: $name"
+    exit 1
+  fi
+done
+CHILD
+  hooked="$TEMP_ROOT/hooked checkout"
+  mkdir -p "$hooked/scripts/hygiene/tests" "$hooked/.agents/plugins/nika/scripts/tests"
+  for name in check-kit-script-tests.sh check-hygiene-self-tests.sh; do
+    cp "$ROOT/scripts/hygiene/$name" "$hooked/scripts/hygiene/$name"
+  done
+  printf '%s\n' 'check-kit-script-tests.sh' 'check-hygiene-self-tests.sh' >"$hooked/scripts/hygiene/check-all.sh"
+  cp "$TEMP_ROOT/witness" "$hooked/scripts/hygiene/tests/witness.test.sh"
+  cp "$TEMP_ROOT/witness" "$hooked/.agents/plugins/nika/scripts/tests/witness.test.sh"
+  before="$(state)"
+  for name in check-kit-script-tests.sh check-hygiene-self-tests.sh; do
+    status=0
+    env GIT_DIR="$hook_git_dir" GIT_INDEX_FILE="$hook_git_dir/index" \
+      GIT_WORK_TREE="$TEMP_ROOT/linked" GIT_COMMON_DIR="$sentinel/.git" \
+      GIT_NAMESPACE=kit GIT_OBJECT_DIRECTORY="$sentinel/.git/objects" \
+      GIT_ALTERNATE_OBJECT_DIRECTORIES="$sentinel/.git/objects" GIT_PREFIX=sub/ \
+      bash "$hooked/scripts/hygiene/$name" >"$TEMP_ROOT/hooked" 2>&1 || status=$?
+    if ! { [ "$status" -eq 0 ] && grep -q 'OK:' "$TEMP_ROOT/hooked" && [ "$(state)" = "$before" ]; }; then
+      echo "FAIL: $name must run its tests without the git variables of the hook that started it (exit $status)"
+      cat "$TEMP_ROOT/hooked"
+      exit 1
+    fi
+  done
+  # The witness can fail: started the way a hook starts a script, with no
+  # vector in between, it does change that repository.
+  GIT_DIR="$hook_git_dir" bash "$TEMP_ROOT/witness" >/dev/null 2>&1 || true
+  if [ "$(state)" = "$before" ]; then
+    echo "FAIL: the witness no longer reaches the repository of its caller, so the case above proves nothing"
+    exit 1
+  fi
+else
+  echo "skip the git variables of a hook: no git on this machine"
+fi
+printf 'OK: both discovery paths preserve filenames and propagate a failing child; a skipped kit test is YELLOW and named, one that never ends is RED and named; no test inherits the git variables of a hook\n'

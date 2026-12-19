@@ -21,6 +21,13 @@
 # Usage: stop-gate.test.sh  (exit 0 = all green)
 set -uo pipefail
 
+# The git cases below build a throwaway repository. Under a git hook the
+# caller's GIT_DIR is exported, and it wins over `git -C <dir>` and over the
+# folder `git init <dir>` names: every one of those commands would write
+# into the repository being pushed. Clear the inheritance once, here.
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR GIT_NAMESPACE \
+  GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX
+
 command -v python3 >/dev/null 2>&1 || {
   echo "FAIL stop-gate.test: python3 is absent, so nothing was asserted" >&2
   exit 1

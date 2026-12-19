@@ -427,6 +427,7 @@ mod tests {
         };
         assert_eq!(by_id("anthropic")["strongest_model"], "claude-fable-5-2");
         assert_eq!(by_id("gemini")["strongest_model"], "gemini-4-carbon");
+        assert_eq!(by_id("openai")["strongest_model"], "gpt-6.3-astra");
         assert_eq!(by_id("xai")["strongest_model"], "grok-4.7");
         assert_eq!(by_id("anthropic")["strongest_model_as_of"], "2026-12-19");
         assert!(

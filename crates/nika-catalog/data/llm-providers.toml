@@ -185,6 +185,8 @@ env_var = "OPENAI_API_KEY"
 key_prefixes = ["sk-proj-", "sk-"]
 default_model = "gpt-6.1-sol"
 cheap_model = "gpt-6-luna"
+# "our flagship model for complex reasoning and coding".
+strongest = { model = "gpt-6.3-astra", source = "https://developers.openai.com/api/docs/models", as_of = "2026-12-19" }
 requires_key = true
 description = "GPT-5.x, the o-series, and other OpenAI models."
 api_dialect = "openai-chat"
@@ -268,6 +270,14 @@ context_window_tokens = 1050000
 max_output_tokens = 128000
 limits_source = "https://developers.openai.com/api/docs/models/gpt-6.2-astra.md"
 as_of = "2026-11-24"
+
+[[providers.models]]
+id = "gpt-6.3-astra"
+model = "gpt-6.3-astra"
+context_window_tokens = 1050000
+max_output_tokens = 128000
+limits_source = "https://developers.openai.com/api/docs/models/gpt-6.3-astra.md"
+as_of = "2026-12-19"
 
 [[providers.models]]
 id = "gpt-6.1-terra"

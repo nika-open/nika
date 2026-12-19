@@ -375,9 +375,9 @@ mod route_tests {
     }
 
     /// The newer `OpenAI` models read the markdown form of their model pages of 2026-10-16
-    /// (GPT-5.6 Sol's re-read on 2026-12-07, when it listed higher prices): a
-    /// 1,050,000-token window admitted up to the 272,000-token lower tier, 128K output, the
-    /// cache-write rate a page lists and the snapshot each reply names.
+    /// (GPT-5.6 Sol's re-read on 2026-12-07, when it listed higher prices; GPT-6.3 Astra's
+    /// page of 2026-12-19): a 1,050,000-token window admitted up to the 272,000-token lower
+    /// tier, 128K output, the cache-write rate a page lists and the snapshot each reply names.
     #[test]
     fn newer_openai_direct_rows_read_their_model_pages() {
         const API: &str = "https://api.openai.com/v1/chat/completions";
@@ -393,6 +393,7 @@ mod route_tests {
             ("gpt-6-sol", None, [2_000, 10_000, 200], Some(2_500)),
             ("gpt-6.1-sol", None, [2_000, 10_000, 100], Some(2_500)),
             ("gpt-6-luna", None, [100, 500, 10], Some(125)),
+            ("gpt-6.3-astra", None, [8_000, 40_000, 400], Some(10_000)),
         ] {
             let row = InferenceTariff::new("openai", model, API).expect(model);
             assert_eq!(

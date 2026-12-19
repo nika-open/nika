@@ -20,6 +20,8 @@ fn escalation(
         })),
         kind: Some("execute".to_owned()),
         command: Vec::new(),
+        command_prose: None,
+        url: None,
         locations: Vec::new(),
         escalation,
     }
@@ -56,20 +58,45 @@ async fn an_escalation_pauses_even_under_exec_true() {
     let unsandboxed = HarnessEscalation::new().with_escalated_command(
         "curl -sS https://example.com — reason: Fetch example.com for its title",
     );
-    for (title, asked, plane, gate) in [
+    let unread = HarnessEscalation::new()
+        .with_unverifiable("names a command that is neither prose nor a list of words");
+    // The question is the client's head, then the facts the bridge judged, never a command.
+    for (title, asked, plane, gate, shown) in [
         (
             "socks5Tcp network access to exfil.example",
             socks,
             "net",
             "network · socks5Tcp://exfil.example",
+            "socks5Tcp network access to exfil.example: network access to \
+             socks5Tcp://exfil.example",
         ),
-        ("Run command", widened, "exec", "sandbox · write /"),
-        ("MCP tool call approval", mcp, "tools", "mcp · server web"),
+        (
+            "Run command",
+            widened,
+            "exec",
+            "sandbox · write /",
+            "Run command: widening its sandbox: write /",
+        ),
+        (
+            "MCP tool call approval",
+            mcp,
+            "tools",
+            "mcp · server web",
+            "MCP tool call approval: the harness's own MCP call server web",
+        ),
         (
             "Run command: curl -sS https://example.com (reason: Fetch example.com for its title)",
             unsandboxed,
             "exec",
             "sandbox · command",
+            "Run command: curl -sS https://example.com (reason: Fetch example.com for its title)",
+        ),
+        (
+            "Run command",
+            unread,
+            "agent",
+            "unverifiable · execute",
+            "Run command",
         ),
     ] {
         let verdicts = Arc::new(Mutex::new(Vec::new()));
@@ -90,7 +117,7 @@ async fn an_escalation_pauses_even_under_exec_true() {
         let VerbAgentError::HarnessGate { question, .. } = &err else {
             panic!("the gate error is the pause branch, got {err:?}");
         };
-        assert_eq!(question, title, "the question rides verbatim");
+        assert_eq!(question, shown, "{title}");
         assert!(
             verdicts.lock().expect("verdict lock").is_empty(),
             "never answered"
@@ -156,6 +183,8 @@ async fn an_ask_inside_the_grants_spends_no_answer() {
             locations: Vec::new(),
             command: vec!["git".to_owned(), "status".to_owned()],
             url: None,
+            search: None,
+            command_prose: None,
         },
         completed("done"),
     ];

@@ -22,7 +22,7 @@ use nika_error::cancel::CancelCtx;
 use nika_error::cost::Cost;
 use nika_error::memory::{MemoryDirective, MemoryFrameRef};
 
-mod http_error;
+pub(crate) mod http_error;
 pub use http_error::ProviderHttpError;
 
 // ─── Message types ───────────────────────────────────────────────────

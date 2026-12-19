@@ -50,6 +50,8 @@ impl ScriptedSeat {
             locations: vec!["out/report.md".to_owned()],
             command: Vec::new(),
             url: None,
+            search: None,
+            command_prose: None,
         }
     }
 }

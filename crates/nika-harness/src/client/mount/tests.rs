@@ -569,3 +569,47 @@ fn an_ask_is_the_engine_s_only_with_both_keys_naming_this_server_and_tool() {
         assert_eq!(law::engine_tool_ask(&frame, &offer), None, "{frame}");
     }
 }
+
+/// claude-agent-acp 0.118.1 asks about the engine's tool with this attempt's server and no tool
+/// name (measured 2026-12-17): the ask is the engine's when the call its id names was announced
+/// as the offered tool, read exactly; never for a call announced as another tool or another
+/// server's, one never announced, one that ended, or an ask that names another server.
+#[test]
+fn a_0118_ask_naming_only_this_server_is_for_the_call_announced_as_its_tool() {
+    use crate::wire::PermissionRequestIn;
+    let http = initialized(CLAUDE, true);
+    let mut held = admit(&http, Some("claude-code"), false, &mount()).expect("admitted");
+    let ask = |id: &str, server: &str| -> PermissionRequestIn {
+        let params = json!({"sessionId": SESSION, "toolCall": {"toolCallId": id,
+            "title": "nika_draw: draw_image", "rawInput": {"prompt": "a lighthouse"},
+            "_meta": {"claudeCode": {"mcpServer": {"name": server, "source": "dynamic"}}}},
+            "options": []});
+        serde_json::from_value(params).expect("an ask")
+    };
+    let announced = |id: &str, tool: &str| {
+        json!({"sessionUpdate": "tool_call", "toolCallId": id, "status": "pending",
+            "name": tool, "_meta": {"claudeCode": {"toolName": tool}}})
+    };
+    held.track(&announced("a", DRAW));
+    assert!(held.serves(&ask("a", SERVER), SESSION));
+    assert_eq!(held.tool(&ask("a", SERVER)).as_deref(), Some("draw_image"));
+    assert!(!held.serves(&ask("a", "other"), SESSION), "another server");
+    assert!(
+        !held.serves(&ask("a", SERVER), "s-other"),
+        "another session"
+    );
+    assert!(
+        !held.serves(&ask("never", SERVER), SESSION),
+        "never announced"
+    );
+    let other = format!("mcp__{SERVER}__other");
+    held.track(&announced("b", &other));
+    assert!(!held.serves(&ask("b", SERVER), SESSION), "another tool");
+    held.track(&announced("c", "mcp__other__draw_image"));
+    assert!(
+        !held.serves(&ask("c", SERVER), SESSION),
+        "another server's tool"
+    );
+    held.track(&call("tool_call_update", "a", Some("completed"), None));
+    assert!(!held.serves(&ask("a", SERVER), SESSION), "an ended call");
+}

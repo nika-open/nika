@@ -87,6 +87,8 @@ impl futures_core::Stream for Playback {
                 locations: Vec::new(),
                 command: vec!["cargo".to_owned(), "clean".to_owned()],
                 url: None,
+                search: None,
+                command_prose: None,
             }),
             Beat::ImageActivity => Ok(HarnessEvent::ImageActivityObserved {
                 tool_call_id: "img-1".to_owned(),

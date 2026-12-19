@@ -543,6 +543,36 @@ pub(crate) fn referenced(tool_call: &Value) -> Option<&str> {
         .filter(|_| bare)
 }
 
+/// The call a claude-agent-acp 0.118.1 ask about an MCP tool of the server `server` refers to:
+/// that release asks with only what changed of the call (`toolCallId`, `title`, `rawInput` and
+/// `_meta.claudeCode.mcpServer`, measured 2026-12-17), never its tool's name, which only the
+/// call's announcement carries (`_meta.claudeCode.toolName`). An ask that names a tool in any
+/// form [`nika_tool`] reads is judged by what it says; one that names no server, or another
+/// server, refers to nothing.
+pub(crate) fn claude_update_ask<'a>(tool_call: &'a Value, server: &str) -> Option<&'a str> {
+    if names_tool(tool_call) {
+        return None;
+    }
+    let named = tool_call
+        .pointer("/_meta/claudeCode/mcpServer/name")?
+        .as_str()?;
+    if named != server {
+        return None;
+    }
+    tool_call.get("toolCallId").and_then(Value::as_str)
+}
+
+/// The offered tool the call `announced` names on the server `offer` serves, read exactly as
+/// [`engine_tool_ask`] reads an ask: the announcement's `_meta.claudeCode.toolName` is
+/// `mcp__<name>__<tool>` for an offered tool. `None` for any other frame.
+pub(crate) fn announced_engine_tool(announced: &Value, offer: &ToolOffer) -> Option<String> {
+    let named = announced.pointer("/_meta/claudeCode/toolName")?.as_str()?;
+    let tool = (named.strip_prefix("mcp__"))
+        .and_then(|rest| rest.strip_prefix(offer.name.as_str()))
+        .and_then(|rest| rest.strip_prefix("__"))?;
+    offer.tools.iter().find(|served| *served == tool).cloned()
+}
+
 /// The answer to a permission, on the conversation path and the agent path alike: the first
 /// `allow_once` option in the harness's order when allowed, else its first `reject_once`, after
 /// which the harness lets the agent go on without the tool or ends the turn, as that option

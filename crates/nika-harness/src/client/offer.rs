@@ -73,6 +73,7 @@ where
         confined: None,
         turn: super::turn::TurnLedger::default(),
         title_offered: false,
+        known_models_offered: false,
         title_call: None,
         close_offered: false,
         quota_snapshot: None,
@@ -176,7 +177,11 @@ where
             ));
         };
         let option = |name: &str| seats::offered_option(model_option, name);
-        let Some((config_id, value)) = seats::exact_first(requested, &wanted, option) else {
+        let offered = match seats::exact_first(requested, &wanted, option) {
+            Some(offered) => Some(offered),
+            None => self.spelled_otherwise(model_option, &wanted).await?,
+        };
+        let Some((config_id, value)) = offered else {
             // A run never selects through the legacy list of an option-only adapter.
             let list = seats::legacy_list(self.option_only_models(), session.models.as_ref());
             let legacy =

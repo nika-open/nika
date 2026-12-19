@@ -140,6 +140,9 @@ pub nika_cap::HarnessGate::Inside::why: alloc::string::String
 pub nika_cap::HarnessGate::Outside
 pub nika_cap::HarnessGate::Outside::plane: &'static str
 pub nika_cap::HarnessGate::Outside::why: alloc::string::String
+pub nika_cap::HarnessGate::Refused
+pub nika_cap::HarnessGate::Refused::plane: &'static str
+pub nika_cap::HarnessGate::Refused::why: alloc::string::String
 impl nika_cap::HarnessGate
 pub fn nika_cap::HarnessGate::plane(&self) -> &'static str
 pub fn nika_cap::HarnessGate::why(&self) -> &str
@@ -731,21 +734,33 @@ pub fn nika_cap::FsPermits::from(t: T) -> T
 impl<T> serde_core::de::DeserializeOwned for nika_cap::FsPermits where T: for<'de> serde_core::de::Deserialize<'de>
 #[non_exhaustive] pub struct nika_cap::HarnessAskFacts
 pub nika_cap::HarnessAskFacts::command: alloc::vec::Vec<alloc::string::String>
+pub nika_cap::HarnessAskFacts::command_prose: core::option::Option<alloc::string::String>
 pub nika_cap::HarnessAskFacts::escalated_command: core::option::Option<alloc::string::String>
+pub nika_cap::HarnessAskFacts::host: core::option::Option<alloc::string::String>
 pub nika_cap::HarnessAskFacts::kind: core::option::Option<alloc::string::String>
 pub nika_cap::HarnessAskFacts::locations: alloc::vec::Vec<alloc::string::String>
 pub nika_cap::HarnessAskFacts::mcp: core::option::Option<alloc::string::String>
 pub nika_cap::HarnessAskFacts::network: core::option::Option<alloc::string::String>
+pub nika_cap::HarnessAskFacts::refusal: core::option::Option<alloc::string::String>
+pub nika_cap::HarnessAskFacts::search: core::option::Option<alloc::string::String>
+pub nika_cap::HarnessAskFacts::session_roots: alloc::vec::Vec<alloc::string::String>
+pub nika_cap::HarnessAskFacts::unverifiable: core::option::Option<alloc::string::String>
 pub nika_cap::HarnessAskFacts::url: core::option::Option<alloc::string::String>
 pub nika_cap::HarnessAskFacts::widens: core::option::Option<alloc::string::String>
 impl nika_cap::HarnessAskFacts
 pub fn nika_cap::HarnessAskFacts::new() -> Self
 pub fn nika_cap::HarnessAskFacts::with_command(self, command: alloc::vec::Vec<alloc::string::String>) -> Self
+pub fn nika_cap::HarnessAskFacts::with_command_prose(self, command_prose: core::option::Option<alloc::string::String>) -> Self
 pub fn nika_cap::HarnessAskFacts::with_escalated_command(self, command: core::option::Option<alloc::string::String>) -> Self
+pub fn nika_cap::HarnessAskFacts::with_host(self, host: core::option::Option<alloc::string::String>) -> Self
 pub fn nika_cap::HarnessAskFacts::with_kind(self, kind: core::option::Option<alloc::string::String>) -> Self
 pub fn nika_cap::HarnessAskFacts::with_locations(self, locations: alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn nika_cap::HarnessAskFacts::with_mcp(self, mcp: core::option::Option<alloc::string::String>) -> Self
 pub fn nika_cap::HarnessAskFacts::with_network(self, network: core::option::Option<alloc::string::String>) -> Self
+pub fn nika_cap::HarnessAskFacts::with_refusal(self, refusal: core::option::Option<alloc::string::String>) -> Self
+pub fn nika_cap::HarnessAskFacts::with_search(self, search: core::option::Option<alloc::string::String>) -> Self
+pub fn nika_cap::HarnessAskFacts::with_session_roots(self, roots: alloc::vec::Vec<alloc::string::String>) -> Self
+pub fn nika_cap::HarnessAskFacts::with_unverifiable(self, unverifiable: core::option::Option<alloc::string::String>) -> Self
 pub fn nika_cap::HarnessAskFacts::with_url(self, url: core::option::Option<alloc::string::String>) -> Self
 pub fn nika_cap::HarnessAskFacts::with_widens(self, widens: core::option::Option<alloc::string::String>) -> Self
 impl core::clone::Clone for nika_cap::HarnessAskFacts

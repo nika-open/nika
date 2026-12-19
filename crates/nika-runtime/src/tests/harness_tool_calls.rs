@@ -363,11 +363,11 @@ fn mixed_session(raw_command: &Value) -> Vec<Step> {
         changed(json!({"toolCallId":"edit-1","status":"completed"})),
         created(
             json!({"toolCallId":"cmd-2","kind":"execute","title":"git status",
-            "status":"pending"}),
+            "_meta":{"claudeCode":{"toolName":"Bash"}},"status":"pending"}),
         ),
         Step::Ask(
             json!({"toolCallId":"cmd-2","kind":"execute","title":"git status",
-            "rawInput":{"command":["git","status"]}}),
+            "rawInput":{"command":"git status"}}),
         ),
         changed(json!({"toolCallId":"cmd-2","status":"completed"})),
         created(
@@ -380,10 +380,12 @@ fn mixed_session(raw_command: &Value) -> Vec<Step> {
 /// The ask's decision names the call it was about; the session's confinement, which no ask
 /// carried, names none.
 fn the_ask_alone_names_its_call(events: &[Event]) {
+    // A Claude Code command is prose, which a program list never admits: refused, and the run
+    // goes on.
     let decision = (events.iter())
         .find(|e| e.kind == EventKind::PermitChecked && e.str_field("plane") == Some("exec"))
         .expect("the ask's decision");
-    assert_eq!(decision.str_field("decision"), Some("allow"));
+    assert_eq!(decision.str_field("decision"), Some("deny"));
     assert_eq!(
         decision.str_field("tool_call_id"),
         Some("cmd-2"),
@@ -488,8 +490,8 @@ async fn a_thought_keeps_its_row_but_not_its_title() {
 }
 
 /// An id longer than its bound still joins: the client bounds the call's id and the ask's the
-/// same way, so the decision and the row hold the same 256 bytes, and the decision carries the
-/// attempt the row does.
+/// same way, so the decision names the call by the 256 bytes its row would hold, with the
+/// attempt. The ask itself is never judged by a grant: it pauses.
 #[tokio::test]
 async fn an_id_past_its_bound_still_joins_its_decision() {
     let id = format!("call-{}", "x".repeat(295));
@@ -497,25 +499,29 @@ async fn an_id_past_its_bound_still_joins_its_decision() {
     let steps = vec![
         created(
             json!({"toolCallId":id,"kind":"execute","title":"git status",
-            "status":"pending"}),
+            "_meta":{"claudeCode":{"toolName":"Bash"}},"status":"pending"}),
         ),
         Step::Ask(
             json!({"toolCallId":id,"kind":"execute","title":"git status",
-            "rawInput":{"command":["git","status"]}}),
+            "rawInput":{"command":"git status"}}),
         ),
         changed(json!({"toolCallId":id,"status":"completed"})),
     ];
-    let (outcome, events) = run_seat(steps).await;
-    assert!(outcome.ok, "{events:?}");
-    let (rows, _) = rows(&events);
-    let kept = rows[0]["tool_call_id"].as_str().expect("an id");
+    // An id past its bound is never judged by a grant (the ask could be about another call it
+    // shares 256 bytes with): the ask pauses the run, its decision on the agent plane, and the
+    // decision names the call by the id bounded as the client keeps it.
+    let (outcome, events) = run_on("", Arc::new(Seat(steps)), true).await;
+    assert!(outcome.paused.is_some(), "{events:?}");
+    let decision = (events.iter())
+        .find(|e| {
+            e.kind == EventKind::PermitChecked
+                && e.str_field("plane") == Some("agent")
+                && e.str_field("tool_call_id").is_some()
+        })
+        .expect("the ask's decision");
+    let kept = decision.str_field("tool_call_id").expect("an id");
     assert_eq!(kept.len(), 256, "the id is bounded as received");
     assert!(kept.ends_with('\u{2026}'));
-    assert_eq!(rows[0]["asked"], true);
-    let decision = (events.iter())
-        .find(|e| e.kind == EventKind::PermitChecked && e.str_field("plane") == Some("exec"))
-        .expect("the ask's decision");
-    assert_eq!(decision.str_field("tool_call_id"), Some(kept));
     assert_eq!(decision.int_field("attempt"), Some(1));
 }
 

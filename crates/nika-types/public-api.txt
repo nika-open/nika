@@ -888,11 +888,13 @@ pub nika_types::access::HarnessBoundary::workspace_write_mode: &'static str
 pub nika_types::access::HarnessBoundary::writes_unasked: core::option::Option<&'static str>
 impl nika_types::access::HarnessBoundary
 pub const nika_types::access::HarnessBoundary::CLAUDE_AGENT_ACP: Self
+pub const nika_types::access::HarnessBoundary::CLAUDE_AGENT_ACP_118: Self
 pub const nika_types::access::HarnessBoundary::CODEX_ACP: Self
 pub const nika_types::access::HarnessBoundary::CODEX_ACP_2: Self
 pub const nika_types::access::HarnessBoundary::GEMINI_CLI: Self
-pub const nika_types::access::HarnessBoundary::MEASURED: [Self; 4]
+pub const nika_types::access::HarnessBoundary::MEASURED: [Self; 5]
 pub fn nika_types::access::HarnessBoundary::answers_air(&self) -> bool
+pub fn nika_types::access::HarnessBoundary::asks_without_kind(&self) -> bool
 pub fn nika_types::access::HarnessBoundary::carried_note(&self, reported: core::option::Option<&str>) -> alloc::string::String
 pub fn nika_types::access::HarnessBoundary::check_advice(&self, writes_granted: bool) -> alloc::string::String
 pub fn nika_types::access::HarnessBoundary::for_agent(agent_name: &str) -> core::option::Option<Self>

@@ -316,10 +316,14 @@ where
             .is_some_and(|boundary| boundary.row().answers_air())
     }
 
-    /// Whether this session's adapter reported the very release whose AIR asks were measured:
-    /// only there is an ask with no `kind` read as the call it names.
+    /// Whether this session's adapter reported the very release whose AIR asks were measured
+    /// ([`HarnessBoundary::asks_without_kind`]): only there is an ask with no `kind` read as the
+    /// call it names.
     pub(super) fn asks_as_measured_air(&self) -> bool {
-        matches!(self.session_boundary(), Some(SessionBoundary::Measured(row)) if row.answers_air())
+        matches!(
+            self.session_boundary(),
+            Some(SessionBoundary::Measured(row)) if row.asks_without_kind()
+        )
     }
 
     /// Whether a command the harness asks about asks to leave its own sandbox (NIK-274:

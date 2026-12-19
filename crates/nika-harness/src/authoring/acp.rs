@@ -51,7 +51,18 @@ fn safe_error(error: &HarnessError) -> String {
 
 pub(crate) const MAX_ANSWER: usize = 512 * 1024;
 const NAME: &str = "@agentclientprotocol/claude-agent-acp";
-const VERSION: &str = "0.81.1";
+
+/// The claude-agent-acp releases the profile was measured on, newest first, each with whether a
+/// Session conversation (Nika's tool server mounted) was measured on it. 0.81.1 (2026-09 to
+/// 2026-12): every role. 0.118.1 (it bundles Claude Code 2.1.347, measured 2026-12-17 on a
+/// signed-in subscription): the one-shots, whose options (no tools, strict MCP, no settings,
+/// one turn, nothing persisted) reach Claude Code as on 0.81.1 and whose turns send only the
+/// updates `judge_update` admits; and a conversation, whose MCP tool asks name the server and no
+/// tool, read by the call's announcement (`conversation::claude_update_ask`).
+const CLAUDE_MEASURED: [(&str, bool); 2] = [("0.118.1", true), ("0.81.1", true)];
+
+/// The newest claude-agent-acp release the profile was measured on.
+const VERSION: &str = CLAUDE_MEASURED[0].0;
 
 /// Which role the audited profile serves. Only the words of a refusal differ: the identity
 /// and the admission are the same for every role; a one-shot's options and judgments are the
@@ -82,7 +93,7 @@ impl Completion {
 /// proven at spawn, and a read-only session mode).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Profile {
-    /// claude-agent-acp 0.81.1.
+    /// claude-agent-acp 0.118.1 and 0.81.1 ([`CLAUDE_MEASURED`]).
     ClaudeCode,
     /// codex-acp 2.16.1 (codex 0.178.0) and 1.13.1 (codex 0.156.1).
     Codex,
@@ -122,7 +133,10 @@ impl Profile {
     /// conversation only where one was measured.
     pub(crate) fn versions(self, role: Completion) -> Vec<&'static str> {
         match self {
-            Self::ClaudeCode => vec![VERSION],
+            Self::ClaudeCode => (CLAUDE_MEASURED.iter())
+                .filter(|(_, conversation)| role != Completion::Conversation || *conversation)
+                .map(|(adapter, _)| *adapter)
+                .collect(),
             Self::Codex => (codex::MEASURED.iter())
                 .filter(|measured| role != Completion::Conversation || measured.conversation)
                 .map(|measured| measured.adapter)

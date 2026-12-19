@@ -77,13 +77,13 @@
 //!
 //! The harness bridge (NIK-266): an `agent:` task on a harness seat runs the
 //! harness's OWN tools, and every permission the harness asks is judged
-//! against `permits.exec` and `permits.fs` (`nika_cap::judge_harness_ask`).
+//! against `permits.exec`, `permits.fs` and `permits.net` (a fetch by its
+//! URL's host, a web search by the bare `*`, `nika_cap::judge_harness_ask`).
 //! Those grants are load-bearing for such a task even when no `exec:` task
-//! or builtin uses them, so neither category is drift while a task the
-//! bridge can serve exists (an agent with no `tools:` whitelist and no
-//! `schema:`, which a harness refuses) on a run that may seat it
-//! ([`scan_bridged`]). `permits.net` and `permits.tools` stay judged: the
-//! bridge never auto-answers a fetch and has no tools plane.
+//! or builtin uses them, so none of the three is drift while a task the
+//! bridge can serve exists (an agent with no `tools:` whitelist) on a run
+//! that may seat it ([`scan_bridged`]). `permits.tools` stays judged: the
+//! bridge has no tools plane.
 //!
 //! The composition bridge (NIK-273): a child workflow runs inside its
 //! caller's boundary (spec 14 law 3), so a caller grant its child uses is
@@ -646,8 +646,8 @@ fn push_unused_permits(
         push_exec_drift(permits, &usage, held, out);
     }
     push_tools_drift(permits, &usage, held, out);
-    push_net_drift(permits, &usage, held, out);
     if !bridge {
+        push_net_drift(permits, &usage, held, out);
         push_fs_drift(permits, &usage, held, out);
     }
 }
@@ -1175,7 +1175,8 @@ mod tests {
     /// The qualification workflow of NIK-266 (2026-10-25 · P4): an `agent:` task the
     /// Codex seat runs beside two builtin consumers. `cp` and the fs grants are what the
     /// harness bridge judges its asks against — never "remove the entry" on a run that seats
-    /// it; net and tools stay judged (the bridge never auto-answers a fetch, has no tools).
+    /// it, nor the net grant its fetches and web searches are settled by; tools stay judged
+    /// (the bridge has no tools plane).
     const BRIDGED: &str = "nika: codex-image\nmodel: openai/gpt-6-sol\nRUN\
         permits:\n  fs:\n    read: [\"./out/codex-image.png\", \"./src/**\"]\n    \
         write: [\"./out/codex-image.png\"]\n  exec: [\"cp\", \"shasum\"]\n  \
@@ -1197,21 +1198,21 @@ mod tests {
         let wf = bridged(declared);
         assert!(declares_harness_access(&wf));
         let advice = scan(&wf);
-        for kept in ["`permits.exec` entry `cp`", "`permits.fs."] {
+        for kept in [
+            "`permits.exec` entry `cp`",
+            "`permits.fs.",
+            "`permits.net.http` entry `example.com`",
+        ] {
             assert!(
                 !advice.iter().any(|a| a.contains(kept)),
                 "{kept}: the bridge judges this grant, so it is kept"
             );
         }
-        for judged in [
-            "`permits.net.http` entry `example.com`",
-            "`permits.tools` entry `nika:write`",
-        ] {
-            assert!(
-                advice.iter().any(|a| a.contains(judged)),
-                "{judged}: a grant no task uses still drifts"
-            );
-        }
+        let judged = "`permits.tools` entry `nika:write`";
+        assert!(
+            advice.iter().any(|a| a.contains(judged)),
+            "{judged}: a grant no task uses still drifts"
+        );
         // A profile declared alone selects `acp` (spec 01 §run): the same bridge judges it.
         let profiled = bridged("run:\n  access:\n    profile: brief\n");
         assert!(
@@ -1223,7 +1224,7 @@ mod tests {
         assert!(!declares_harness_access(&plain));
         assert!(
             scan_bridged(&plain, true) == advice,
-            "a harness agent keeps the exec and fs grants its bridge judges"
+            "a harness agent keeps the exec, fs and net grants its bridge judges"
         );
     }
 

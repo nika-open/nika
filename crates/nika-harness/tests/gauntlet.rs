@@ -108,6 +108,7 @@ async fn drain_verdict(
                 locations,
                 command,
                 url,
+                ..
             })) => {
                 asks.push((question, kind, locations, command, url));
                 match decision {
@@ -547,7 +548,7 @@ async fn g15_misshaped_toolcall_facts_extract_absent_and_the_answer_still_routes
             "{HANDSHAKE}\n\
              send({{\"jsonrpc\":\"2.0\",\"id\":\"ask-g15\",\"method\":\"session/request_permission\",\
              \"params\":{{\"sessionId\":\"s-g\",\
-             \"toolCall\":{{\"title\":42,\"kind\":[\"execute\"],\"locations\":\"not-an-array\",\"rawInput\":None}},\
+             \"toolCall\":{{\"title\":42,\"kind\":[\"execute\"],\"locations\":None,\"rawInput\":None}},\
              \"options\":[{{\"optionId\":\"o\",\"name\":\"Once\",\"kind\":\"allow_once\"}}]}}}})\n\
              ans = recv()\n\
              send({{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{{\
@@ -565,11 +566,13 @@ async fn g15_misshaped_toolcall_facts_extract_absent_and_the_answer_still_routes
     assert_eq!(asks.len(), 1, "exactly one ask rode in");
     let (question, kind, locations, command, url) = &asks[0];
     assert_eq!(
-        question, "the harness asked to perform an action",
-        "a non-string title falls back to the generic question"
+        question, "no tool named · no kind",
+        "the question is the ask's tool and kind, never its title"
     );
     assert!(kind.is_none(), "an array `kind` is absent, never guessed");
-    assert!(locations.is_empty(), "a non-array `locations` is absent");
+    // (A `locations` that is no list cannot be read whole: such an ask pauses as an escalation,
+    // `client::tool_calls` tests.)
+    assert!(locations.is_empty(), "a null `locations` is absent");
     assert!(command.is_empty(), "a null `rawInput` carries no argv");
     assert!(url.is_none(), "a null `rawInput` carries no url");
     // The answer still routed: the drop read cancelled, and the child

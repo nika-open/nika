@@ -60,6 +60,8 @@ impl DynAgentBackend for BridgeTape {
                 locations: vec![self.location.clone()],
                 command: Vec::new(),
                 url: None,
+                search: None,
+                command_prose: None,
             }),
             Ok(HarnessEvent::Completed {
                 outcome: Box::new(HarnessOutcome::new("written")),
@@ -342,7 +344,8 @@ async fn a_paused_gate_journals_the_confinement_and_the_escalation_before_the_pa
     let pause = outcome.paused.as_ref().expect("the run paused on the gate");
     assert_eq!(
         (pause.task.as_str(), pause.message.as_deref()),
-        ("draw", Some("Edit files"))
+        // The question: the ask's head, then the paths the bridge judged.
+        ("draw", Some("Edit files: out/report.md"))
     );
     assert!(
         backend.verdicts.lock().unwrap().is_empty(),
@@ -522,6 +525,8 @@ impl DynAgentBackend for ReplayTape {
             })),
             kind: Some("execute".to_owned()),
             command: Vec::new(),
+            command_prose: None,
+            url: None,
             locations: Vec::new(),
             escalation: HarnessEscalation::new().with_escalated_command(command),
         };

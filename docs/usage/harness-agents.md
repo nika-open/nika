@@ -79,11 +79,21 @@ every such task as a `[harness]` hint (`nika explain harness`).
   so a command it asks about asks to leave that sandbox, and Codex would run it
   with no sandbox at all. Such an ask always pauses for you, `permits.exec:
   true` included, with the command and Codex's reason in the question.
-- An ask for network access is never answered automatically, whatever
-  `permits.exec` grants: a fetch, or a command the harness says needs the
-  network (Codex: an http or https URL, a SOCKS target such as
-  `socks5Tcp network access to <host>`, or a network permission). It pauses for
-  you with the target in view.
+- A fetch of an http or https URL is answered by `permits.net.http` alone:
+  allowed once when an entry names the URL's host exactly (read by the same
+  parser `nika:fetch` connects with), or covers its literal address, and the
+  SSRF floor admits it; refused otherwise. A name only `*` covers is refused:
+  the harness resolves it itself when it fetches, where the floor cannot hold
+  it. Name the host, or bring the page into the workflow with `nika:fetch`,
+  which holds the floor when it connects. A web search Claude Code runs
+  through its provider reaches hosts no one names in advance, so only
+  `net: { http: ["*"] }` allows it. A refused ask never pauses: the harness is
+  told no and goes on, and `permit_checked` says why.
+- Any other ask for network access is never answered automatically, whatever
+  `permits.exec` grants: a fetch whose host cannot be read, or a command the
+  harness says needs the network (Codex: an http or https URL, a SOCKS target
+  such as `socks5Tcp network access to <host>`, or a network permission). It
+  pauses for you with the target in view.
 - A command that asks the harness to widen its own sandbox (Codex
   `additionalPermissions`, Claude Code `dangerouslyDisableSandbox`) pauses for
   you: no grant covers it, `permits.exec: true` included.
@@ -101,6 +111,7 @@ but a record is not a decision:
 |---|---|---|---|
 | `codex` (codex-acp 2.16.1, codex 0.178.0) | the mode your Codex configuration names (`agent-full-access` under `sandbox_mode = "danger-full-access"`), else `agent`: Codex's own reviewer approves | `read-only`: a read-only sandbox, every approval goes to Nika | reads any file; writes only its own `~/.codex` (generated images, session logs, state); runs any program inside its read-only sandbox, and runs its tools through a JavaScript "code mode"; calls its configured MCP tools marked `readOnlyHint: true` (not measured on this release, stated as on 1.13.1); opens pages with its hosted web tool, even under `permits: {}`, so untrusted web content reaches the model; starts every configured MCP server when the session begins; applies your global `~/.codex/AGENTS.md` and your Codex plugins. Every write asks: an edit (`apply_patch`) asks with its paths, which Nika judges against `permits.fs.write`; a command that writes, to the project or to `/tmp`, fails in the sandbox and asks to run outside it, which always pauses. A write to `$TMPDIR` fails in the sandbox. Network stays off for its commands unless it asks. |
 | `codex` (codex-acp 1.13.1, codex 0.156.1) | `agent`: Codex's own reviewer approves | `read-only`: every approval goes to Nika | reads any file; writes the project, `/tmp`, `$TMPDIR` and its own `~/.codex` (generated images, session logs, state); runs any program inside its own sandbox, and runs its tools through a JavaScript "code mode"; calls its configured MCP tools marked `readOnlyHint: true`, remote ones included, so a Codex MCP approval rarely reaches Nika; opens pages with its hosted web tool, even under `permits: {}`, so untrusted web content reaches the model; starts every configured MCP server when the session begins; applies your global `~/.codex/AGENTS.md` and your Codex plugins. This adapter has no read-only sandbox: **even with no `fs.write` grant, the project stays writable.** Network stays off for its commands unless it asks. |
+| `claude-code` (claude-agent-acp 0.118.1, Claude Code 2.1.347) | your `permissions.defaultMode` (`auto` lets a classifier decide) | `default` ("Manual"): edits and commands ask | reads files in the project; runs commands Claude Code classifies as read-only (`ls` measured); fetches documentation hosts it pre-approves (not measured on this release: `docs.anthropic.com` asked); applies a managed Claude Code policy when the machine has one. `bypassPermissions` is withheld, and your own Claude configuration is not loaded (see below). A read outside the project, a write, `curl`, a web search and a fetch ask. |
 | `claude-code` (claude-agent-acp 0.81.1, Claude Code 2.1.280) | your `permissions.defaultMode` (`auto` lets a classifier decide) | `default` ("Manual"): edits and commands ask | reads files in the project; runs commands Claude Code classifies as read-only; fetches documentation hosts it pre-approves; applies a managed Claude Code policy when the machine has one. `bypassPermissions` is withheld, and your own Claude configuration is not loaded (see below). |
 | `gemini-cli` (0.62.0) | `default`, or your `--approval-mode` / settings | `default` | reads files in the project (its file tools refuse paths outside it); runs shell commands it judges safe reads; Google web searches. |
 | `qwen-code`, `kimi-code`, `opencode`, `copilot`, `grok-build`, `antigravity` | — | none: no mode is measured, so none is selected; a current mode that visibly approves on its own refuses the run | everything it does without asking. Nika judges only what it asks. |

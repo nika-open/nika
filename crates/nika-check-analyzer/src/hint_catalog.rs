@@ -254,7 +254,11 @@ const ROWS: &[(&str, &str)] = &[
          as permit_checked. Each measured mode holds for the adapter release its row names; on \
          another release the seat accepts, the run's permit_checked record says so. A path is \
          judged where the system lands, through every symlink \
-         and `..`; an ask for network access, for a wider harness sandbox or to approve one \
+         and `..`; a fetch of an http or https URL is allowed once when permits.net.http \
+         names its host exactly (never a target the SSRF floor refuses, never a name `*` \
+         alone covers) and refused otherwise, a web search Claude Code runs only under \
+         `net: { http: [\"*\"] }`, neither ever pausing; \
+         any other ask for network access, for a wider harness sandbox or to approve one \
          of its own MCP tool calls always pauses, `permits.exec: true` included. What the mode lets the harness do WITHOUT asking stays \
          outside permits: (Codex reads any file; on codex-acp 1.13.1 it also writes the \
          project, /tmp and $TMPDIR in its own sandbox, while 2.16.1's `read-only` is a \

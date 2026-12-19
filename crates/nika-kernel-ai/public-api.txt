@@ -745,11 +745,13 @@ pub nika_kernel_ai::harness::HarnessEvent::EngineToolRefused::tool: alloc::strin
 pub nika_kernel_ai::harness::HarnessEvent::EngineToolRefused::tool_call_id: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessEvent::EscalationAsked
 pub nika_kernel_ai::harness::HarnessEvent::EscalationAsked::command: alloc::vec::Vec<alloc::string::String>
+pub nika_kernel_ai::harness::HarnessEvent::EscalationAsked::command_prose: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessEvent::EscalationAsked::escalation: nika_kernel_ai::harness::HarnessEscalation
 pub nika_kernel_ai::harness::HarnessEvent::EscalationAsked::kind: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessEvent::EscalationAsked::locations: alloc::vec::Vec<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessEvent::EscalationAsked::question: alloc::string::String
 pub nika_kernel_ai::harness::HarnessEvent::EscalationAsked::reply: nika_kernel_ai::harness::PermissionReply
+pub nika_kernel_ai::harness::HarnessEvent::EscalationAsked::url: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessEvent::ImageActivityObserved
 pub nika_kernel_ai::harness::HarnessEvent::ImageActivityObserved::tool_call_id: alloc::string::String
 pub nika_kernel_ai::harness::HarnessEvent::ImageFolderRead
@@ -764,10 +766,12 @@ pub nika_kernel_ai::harness::HarnessEvent::Notice
 pub nika_kernel_ai::harness::HarnessEvent::Notice::notice: nika_kernel_ai::harness::HarnessNotice
 pub nika_kernel_ai::harness::HarnessEvent::PermissionAsked
 pub nika_kernel_ai::harness::HarnessEvent::PermissionAsked::command: alloc::vec::Vec<alloc::string::String>
+pub nika_kernel_ai::harness::HarnessEvent::PermissionAsked::command_prose: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessEvent::PermissionAsked::kind: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessEvent::PermissionAsked::locations: alloc::vec::Vec<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessEvent::PermissionAsked::question: alloc::string::String
 pub nika_kernel_ai::harness::HarnessEvent::PermissionAsked::reply: nika_kernel_ai::harness::PermissionReply
+pub nika_kernel_ai::harness::HarnessEvent::PermissionAsked::search: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessEvent::PermissionAsked::url: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessEvent::SessionClosing
 pub nika_kernel_ai::harness::HarnessEvent::SessionConfined
@@ -1481,6 +1485,8 @@ pub fn nika_kernel_ai::harness::HarnessCostEstimate::as_any(&self) -> &(dyn core
 pub nika_kernel_ai::harness::HarnessEscalation::escalated_command: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessEscalation::mcp: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessEscalation::network: core::option::Option<alloc::string::String>
+pub nika_kernel_ai::harness::HarnessEscalation::refusal: core::option::Option<alloc::string::String>
+pub nika_kernel_ai::harness::HarnessEscalation::unverifiable: core::option::Option<alloc::string::String>
 pub nika_kernel_ai::harness::HarnessEscalation::widens: core::option::Option<alloc::string::String>
 impl nika_kernel_ai::harness::HarnessEscalation
 pub fn nika_kernel_ai::harness::HarnessEscalation::is_empty(&self) -> bool
@@ -1488,6 +1494,8 @@ pub fn nika_kernel_ai::harness::HarnessEscalation::new() -> Self
 pub fn nika_kernel_ai::harness::HarnessEscalation::with_escalated_command(self, command: impl core::convert::Into<alloc::string::String>) -> Self
 pub fn nika_kernel_ai::harness::HarnessEscalation::with_mcp(self, call: impl core::convert::Into<alloc::string::String>) -> Self
 pub fn nika_kernel_ai::harness::HarnessEscalation::with_network(self, target: impl core::convert::Into<alloc::string::String>) -> Self
+pub fn nika_kernel_ai::harness::HarnessEscalation::with_refusal(self, why: impl core::convert::Into<alloc::string::String>) -> Self
+pub fn nika_kernel_ai::harness::HarnessEscalation::with_unverifiable(self, what: impl core::convert::Into<alloc::string::String>) -> Self
 pub fn nika_kernel_ai::harness::HarnessEscalation::with_widens(self, widens: impl core::convert::Into<alloc::string::String>) -> Self
 impl core::clone::Clone for nika_kernel_ai::harness::HarnessEscalation
 pub fn nika_kernel_ai::harness::HarnessEscalation::clone(&self) -> nika_kernel_ai::harness::HarnessEscalation
@@ -3445,6 +3453,7 @@ pub fn nika_kernel_ai::text::blank(text: &str) -> bool
 pub const fn nika_kernel_ai::text::invisible(c: char) -> bool
 pub fn nika_kernel_ai::text::one_line(text: &str) -> alloc::string::String
 pub const fn nika_kernel_ai::text::refused_in_a_name(c: char) -> bool
+pub fn nika_kernel_ai::text::shaped_like_a_key(word: &str) -> bool
 pub fn nika_kernel_ai::text::shown(text: &str) -> alloc::string::String
 pub mod nika_kernel_ai::tool_defs
 #[non_exhaustive] pub enum nika_kernel_ai::tool_defs::ToolDefsError

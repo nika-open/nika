@@ -149,6 +149,8 @@ impl futures_core::Stream for Playback {
                     locations: Vec::new(),
                     command: Vec::new(),
                     url: None,
+                    search: None,
+                    command_prose: None,
                 },
                 Beat::Ended(text) => ended(HarnessOutcome::new(text).into(), &this.heard),
                 Beat::Refuses(text) => {

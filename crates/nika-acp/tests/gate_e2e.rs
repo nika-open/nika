@@ -33,9 +33,11 @@ use nika_verb_agent::{AgentEvent, AgentInput, AgentObserver, AgentVerb};
 
 /// The asking harness: handshake, then ONE permission ask whose answer
 /// it REPORTS BACK in its final message (the proof the engine's verdict
-/// crossed the wire), then the turn ends. argv[1] selects the asked
-/// program; the options put `allow_always` FIRST so the allow_once
-/// selection is proven against the trap order.
+/// crossed the wire), then the turn ends. argv[1] selects the file the
+/// ask edits, named only by its location: an adapter no release row
+/// measures has its raw inputs held to no schema (such an ask pauses),
+/// so the ask carries none. The options put `allow_always` FIRST so the
+/// allow_once selection is proven against the trap order.
 const ASKING_AGENT: &str = r#"
 import json, sys
 def send(o):
@@ -47,10 +49,11 @@ if "--version" in sys.argv:
     print("asking-harness 1.0.0")
     sys.exit(0)
 
-program = sys.argv[1]
+target = sys.argv[1]
 init = recv()
 send({"jsonrpc":"2.0","id":init["id"],"result":{"protocolVersion":1}})
 new = recv()
+cwd = new["params"]["cwd"]
 # The verb inherits mock/echo; advertise and confirm its wire model before a prompt.
 config = [{"id":"model","name":"Model","category":"model","type":"select",
            "currentValue":"echo","options":[{"value":"echo","name":"Echo"}]}]
@@ -63,8 +66,8 @@ prompt = recv()
 assert prompt["method"] == "session/prompt"
 send({"jsonrpc":"2.0","id":"ask-1","method":"session/request_permission","params":{
     "sessionId":"s-gate",
-    "toolCall":{"title":"run `" + program + "`","kind":"execute",
-                "rawInput":{"command":[program]}},
+    "toolCall":{"title":"edit `" + target + "`","kind":"edit",
+                "locations":[{"path":cwd + "/" + target}]},
     "options":[
         {"optionId":"opt-always","name":"Always","kind":"allow_always"},
         {"optionId":"opt-once","name":"Once","kind":"allow_once"},
@@ -91,7 +94,7 @@ impl Drop for Guard {
 /// Seat the asking harness exactly as the production composer would.
 #[allow(clippy::type_complexity)] // the seated verb's full type, named once
 fn seated_verb(
-    program: &str,
+    target: &str,
 ) -> (
     AgentVerb<
         nika_kernel_mock::MockProvider,
@@ -101,12 +104,12 @@ fn seated_verb(
     Guard,
 ) {
     // One folder per seated verb: the cases run on parallel threads of one process, and a
-    // folder shared by program name would let one case's `Guard` delete another's script.
+    // folder shared by target name would let one case's `Guard` delete another's script.
     static SEATED: AtomicUsize = AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!(
         "nika-gate-e2e-{}-{}-{}",
         std::process::id(),
-        program,
+        target.replace('/', "_"),
         SEATED.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::create_dir_all(&dir).expect("tmpdir");
@@ -116,7 +119,7 @@ fn seated_verb(
     let declared: BTreeMap<String, String> = [
         ("NIKA_HARNESS_ADAPTER", "asking-harness".to_owned()),
         ("NIKA_HARNESS_COMMAND", "python3".to_owned()),
-        ("NIKA_HARNESS_ARGS", format!("{path} {program}")),
+        ("NIKA_HARNESS_ARGS", format!("{path} {target}")),
         ("NIKA_HARNESS_VERSION_ARGS", format!("{path} --version")),
         ("NIKA_HARNESS_MIN", "1.0".to_owned()),
         ("NIKA_HARNESS_MAX_MAJOR", "1".to_owned()),
@@ -151,11 +154,12 @@ impl AgentObserver for VecObserver {
     }
 }
 
-fn permits_with_exec_git() -> nika_schema::types::Permits {
+fn permits_writing_out() -> nika_schema::types::Permits {
     let mut p = nika_schema::types::Permits::new();
-    p.exec = Some(nika_schema::types::ExecPermit::Programs(vec![
-        "git".to_owned(),
-    ]));
+    p.fs = Some(nika_schema::types::FsPermits::new(
+        Vec::new(),
+        vec!["./out/**".to_owned()],
+    ));
     p
 }
 
@@ -164,9 +168,9 @@ fn permits_with_exec_git() -> nika_schema::types::Permits {
 /// sitting first), and the allow is witnessed.
 #[tokio::test]
 async fn an_in_grants_ask_is_auto_answered_allow_once_and_witnessed() {
-    let (verb, _guard) = seated_verb("git");
-    let mut input = AgentInput::new("check the tree");
-    input.permits = Some(permits_with_exec_git());
+    let (verb, _guard) = seated_verb("out/notes.md");
+    let mut input = AgentInput::new("write the notes");
+    input.permits = Some(permits_writing_out());
     let observer = VecObserver::default();
     let out = verb
         .run_observed(input, &observer)
@@ -184,7 +188,7 @@ async fn an_in_grants_ask_is_auto_answered_allow_once_and_witnessed() {
         events.iter().any(|e| matches!(
             e,
             AgentEvent::PermissionJudged {
-                plane: "exec",
+                plane: "fs",
                 decision: "allow",
                 ..
             }
@@ -198,15 +202,15 @@ async fn an_in_grants_ask_is_auto_answered_allow_once_and_witnessed() {
 /// child read `cancelled` (fail-closed), and zero allow was witnessed.
 #[tokio::test]
 async fn an_out_of_grants_ask_pauses_with_the_question_verbatim() {
-    let (verb, _guard) = seated_verb("rm");
+    let (verb, _guard) = seated_verb("notes.md");
     let observer = VecObserver::default();
     let err = verb
-        .run_observed(AgentInput::new("clean everything"), &observer)
+        .run_observed(AgentInput::new("rewrite the notes"), &observer)
         .await
         .expect_err("an out-of-grants ask pauses the run");
     assert_eq!(
         err.to_string(),
-        "harness gate: run `rm`",
+        "harness gate: no tool named · edit: notes.md",
         "the gate question surfaces VERBATIM"
     );
     let events = observer.0.lock().expect("lock");
@@ -237,8 +241,8 @@ async fn an_out_of_grants_ask_pauses_with_the_question_verbatim() {
 /// the child reads its allow_once selected).
 #[tokio::test]
 async fn the_operators_bound_answer_grants_the_reask_once() {
-    let (verb, _guard) = seated_verb("rm");
-    let mut input = AgentInput::new("clean everything");
+    let (verb, _guard) = seated_verb("notes.md");
+    let mut input = AgentInput::new("rewrite the notes");
     input.gate_answer = Some(serde_json::Value::Bool(true));
     let observer = VecObserver::default();
     let out = verb
@@ -267,8 +271,8 @@ async fn the_operators_bound_answer_grants_the_reask_once() {
 /// as the operator's, with zero allow.
 #[tokio::test]
 async fn the_operators_bound_refusal_selects_the_agents_reject_once() {
-    let (verb, _guard) = seated_verb("rm");
-    let mut input = AgentInput::new("clean everything");
+    let (verb, _guard) = seated_verb("notes.md");
+    let mut input = AgentInput::new("rewrite the notes");
     input.gate_answer = Some(serde_json::Value::Bool(false));
     let observer = VecObserver::default();
     let out = verb

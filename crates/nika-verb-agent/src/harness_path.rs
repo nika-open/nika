@@ -48,6 +48,12 @@ mod settle;
 
 /// The engine's own image tool on the session (`images.draw:`).
 mod draw;
+
+/// The host a seat's fetch names, read by the shared WHATWG parser.
+mod web;
+
+/// What a person and the run's record are shown of an ask: its judged facts, never its words.
+mod shown;
 pub(crate) use draw::DrawTools;
 
 /// The configured harness seat — the backend plus the session facts
@@ -258,6 +264,7 @@ pub(crate) async fn run_on_harness_drawing(
     };
     let mut session = Session {
         input: &input,
+        roots: session_roots(&seat.cwd),
         typed,
         repair,
         // B5 · the operator's bound verdict is CONSUMED by the first
@@ -314,6 +321,8 @@ fn prompt_text(input: &AgentInput) -> String {
 /// operator's bound answer, the images received, and what its prompts reported.
 struct Session<'a> {
     input: &'a AgentInput,
+    /// The seat's root, as named and with its links resolved: where a search's root is placed.
+    roots: Vec<String>,
     typed: bool,
     repair: crate::harness_repair::SchemaRepair<'a>,
     gate_answer: Option<serde_json::Value>,
@@ -454,7 +463,12 @@ impl Session<'_> {
             return Ok(());
         }
         self.spent.prompted();
-        answer_ask(ask, self.input, &mut self.gate_answer, observer)
+        answer_ask(
+            ask,
+            (self.input, &self.roots),
+            &mut self.gate_answer,
+            observer,
+        )
     }
 
     /// The task's failure for the stream's error `e`, or for its end without a terminal beat.
@@ -521,18 +535,46 @@ impl Session<'_> {
 /// One ask beat, through the B5 AUTHORITY BRIDGE (extracted under the fn-length law): judged
 /// against the workflow's declared `permits:` — answered ONCE and witnessed inside, the
 /// operator's bound verdict outside, and absent one the run PAUSES (the reply lane drops
-/// unanswered: the harness hears `cancelled`). Once the runtime asked the turn to stop, nothing
-/// is judged or granted: the ask is witnessed refused and its lane dropped (`harness_stop`).
+/// unanswered: the harness hears `cancelled`). A web search and a fetch whose host was read are
+/// settled by the grants alone: inside, or refused with the harness told no, never a pause.
+/// Once the runtime asked the turn to stop, nothing is judged or granted: the ask is witnessed
+/// refused and its lane dropped (`harness_stop`).
 fn answer_ask(
     ask: HarnessEvent,
-    input: &AgentInput,
+    (input, roots): (&AgentInput, &[String]),
     gate_answer: &mut Option<serde_json::Value>,
     observer: &dyn AgentObserver,
 ) -> Result<(), VerbAgentError> {
-    let Some((facts, question, reply)) = asked(ask) else {
+    let Some((facts, head, reply)) = asked(ask) else {
         return Ok(());
     };
+    let facts = facts.with_session_roots(roots.to_vec());
     let permits = input.permits.as_ref();
+    // A program or a host shaped like a key is never shown, nor masked into a question: the ask
+    // is refused at once, before anything else, whatever else it carries.
+    if shown::suspect(&facts) {
+        observer.on_event(&AgentEvent::PermissionJudged {
+            plane: if facts.kind.as_deref() == Some("execute") {
+                "exec"
+            } else {
+                "net"
+            },
+            gate: format!(
+                "{} · shaped like a key",
+                facts.kind.as_deref().unwrap_or("<undeclared>")
+            ),
+            decision: "deny",
+            why: "the ask names a program or a host shaped like a key, which Nika never shows: \
+                  the harness is told no and goes on; run it as a workflow task (`nika:exec`, \
+                  `nika:fetch`)"
+                .to_owned(),
+            tool_call_id: reply.tool_call_id().map(str::to_owned),
+        });
+        reply.respond(PermissionDecision::Deny);
+        return Ok(());
+    }
+    let question = shown::question(&head, &facts);
+    let facts = shown::described(facts);
     if crate::harness_stop::asked(input) {
         let judged = judge_harness_ask(&facts, permits);
         observer.on_event(&crate::harness_stop::refused_ask(
@@ -543,7 +585,8 @@ fn answer_ask(
         drop(reply);
         return Ok(());
     }
-    bridge_ask(&facts, question, reply, permits, gate_answer, observer)
+    let judged = judge_harness_ask(&facts, permits);
+    bridge_ask(&facts, judged, question, reply, gate_answer, observer)
 }
 
 /// A notice the seat's harness sent, as its observer reads it: never the value (the outcome's
@@ -721,6 +764,19 @@ async fn store_image(
         .map_err(|reason| harness_err(HarnessError::Refused { reason }, false))
 }
 
+/// The seat's root `cwd`, as named and, when it differs, with its links resolved: the spellings
+/// an ask's absolute paths may name it by.
+fn session_roots(cwd: &std::path::Path) -> Vec<String> {
+    let mut roots = vec![cwd.to_string_lossy().into_owned()];
+    if let Ok(real) = std::fs::canonicalize(cwd) {
+        let real = real.to_string_lossy().into_owned();
+        if !roots.contains(&real) {
+            roots.push(real);
+        }
+    }
+    roots
+}
+
 /// The judged facts of one ask beat, with its question and reply lane (B5): a plain ask's
 /// kind, paths, command and URL; an escalation's beside the network target and
 /// the sandbox widening it asks, which no grant covers. `None` for every other beat.
@@ -733,12 +789,18 @@ fn asked(event: HarnessEvent) -> Option<(HarnessAskFacts, String, PermissionRepl
             locations,
             command,
             url,
+            search,
+            command_prose,
         } => {
+            let host = url.as_deref().and_then(web::host_of);
             let facts = HarnessAskFacts::new()
                 .with_kind(kind)
                 .with_locations(locations)
                 .with_command(command)
-                .with_url(url);
+                .with_url(url)
+                .with_host(host)
+                .with_search(search)
+                .with_command_prose(command_prose);
             Some((facts, question, reply))
         }
         HarnessEvent::EscalationAsked {
@@ -746,6 +808,8 @@ fn asked(event: HarnessEvent) -> Option<(HarnessAskFacts, String, PermissionRepl
             reply,
             kind,
             command,
+            command_prose,
+            url,
             locations,
             escalation,
         } => {
@@ -753,10 +817,14 @@ fn asked(event: HarnessEvent) -> Option<(HarnessAskFacts, String, PermissionRepl
                 .with_kind(kind)
                 .with_locations(locations)
                 .with_command(command)
+                .with_command_prose(command_prose)
+                .with_url(url)
                 .with_network(escalation.network)
                 .with_widens(escalation.widens)
                 .with_mcp(escalation.mcp)
-                .with_escalated_command(escalation.escalated_command);
+                .with_escalated_command(escalation.escalated_command)
+                .with_unverifiable(escalation.unverifiable)
+                .with_refusal(escalation.refusal);
             Some((facts, question, reply))
         }
         _ => None,
@@ -770,29 +838,42 @@ fn asked(event: HarnessEvent) -> Option<(HarnessAskFacts, String, PermissionRepl
 /// re-parsing wire facts.
 fn gate_label(facts: &HarnessAskFacts) -> String {
     if let Some(call) = &facts.mcp {
-        return format!("mcp · {call}");
+        return format!("mcp · {}", shown::escaped(call));
     }
     if let Some(target) = &facts.network {
-        return format!("network · {target}");
+        return format!("network · {}", shown::network(target));
     }
     if let Some(widens) = &facts.widens {
-        return format!("sandbox · {widens}");
+        return format!("sandbox · {}", shown::escaped(widens));
     }
     if facts.escalated_command.is_some() {
         return "sandbox · command".to_owned();
     }
+    if facts.unverifiable.is_some() {
+        return format!(
+            "unverifiable · {}",
+            facts.kind.as_deref().unwrap_or("<undeclared>")
+        );
+    }
     let kind = facts.kind.as_deref().unwrap_or("<undeclared>");
     match kind {
-        "execute" => match facts.command.first() {
-            Some(program) => format!("execute · {program}"),
-            None => "execute · <prose>".to_owned(),
+        // The program and the hosts its URLs reach, never the command's words.
+        "execute" => match shown::command(facts) {
+            Some(command) => format!("execute · {command}"),
+            None => "execute · <no command>".to_owned(),
         },
         "read" | "search" | "edit" | "delete" | "move" => {
-            format!("{kind} · {}", facts.locations.join(","))
+            format!("{kind} · {}", shown::paths(facts).unwrap_or_default())
         }
-        "fetch" => match &facts.url {
-            Some(url) => format!("fetch · {url}"),
-            None => "fetch · <no url>".to_owned(),
+        // A fetch's host as the WHATWG parser reads it, a web search's length: never the URL
+        // or the query.
+        "fetch" => match (&facts.host, &facts.url, &facts.search) {
+            (Some(host), _, _) => format!("fetch · {}", shown::escaped(host)),
+            (None, Some(_), _) => "fetch · <a URL with no http(s) host>".to_owned(),
+            (None, None, Some(query)) => {
+                format!("web search · {} characters", query.chars().count())
+            }
+            (None, None, None) => "fetch · <no url>".to_owned(),
         },
         other => other.to_owned(),
     }
@@ -879,15 +960,27 @@ fn completed_output(
 /// harness row).
 fn bridge_ask(
     facts: &HarnessAskFacts,
+    judged: HarnessGate,
     question: String,
     reply: PermissionReply,
-    permits: Option<&nika_schema::types::Permits>,
     gate_answer: &mut Option<serde_json::Value>,
     observer: &dyn AgentObserver,
 ) -> Result<(), VerbAgentError> {
     let gate = gate_label(facts);
     let tool_call_id = reply.tool_call_id().map(str::to_owned);
-    match judge_harness_ask(facts, permits) {
+    match judged {
+        // Settled by the grants: the harness is told no and goes on; no operator answer
+        // reopens it, and none is spent on it.
+        HarnessGate::Refused { plane, why } => {
+            observer.on_event(&AgentEvent::PermissionJudged {
+                plane,
+                gate,
+                decision: "deny",
+                why,
+                tool_call_id: tool_call_id.clone(),
+            });
+            reply.respond(PermissionDecision::Deny);
+        }
         HarnessGate::Inside { plane, why } => {
             observer.on_event(&AgentEvent::PermissionJudged {
                 plane,
@@ -1000,6 +1093,9 @@ mod tests {
 
     /// The bridge's escalation asks (network · sandbox widening).
     mod escalation;
+
+    /// The web asks the grants settle (a web search · a fetch whose host was read).
+    mod web_asks;
 
     async fn run_on_harness(
         seat: &HarnessSeat,
@@ -1534,17 +1630,27 @@ mod tests {
         let exec = HarnessAskFacts::new()
             .with_kind(Some("execute".to_owned()))
             .with_command(vec!["git".to_owned(), "status".to_owned()]);
-        assert_eq!(gate_label(&exec), "execute · git");
-        let prose = HarnessAskFacts::new().with_kind(Some("execute".to_owned()));
-        assert_eq!(gate_label(&prose), "execute · <prose>");
+        assert_eq!(gate_label(&exec), "execute · `git`");
+        let prose = HarnessAskFacts::new()
+            .with_kind(Some("execute".to_owned()))
+            .with_command_prose(Some(
+                "git status && curl https://x.example/a?k=v".to_owned(),
+            ));
+        assert_eq!(
+            gate_label(&prose),
+            "execute · `git` (a command in prose, 42 characters) reaching x.example"
+        );
+        let none = HarnessAskFacts::new().with_kind(Some("execute".to_owned()));
+        assert_eq!(gate_label(&none), "execute · <no command>");
         let edit = HarnessAskFacts::new()
             .with_kind(Some("edit".to_owned()))
             .with_locations(vec!["a.rs".to_owned(), "b.rs".to_owned()]);
-        assert_eq!(gate_label(&edit), "edit · a.rs,b.rs");
+        assert_eq!(gate_label(&edit), "edit · a.rs, b.rs");
         let fetch = HarnessAskFacts::new()
             .with_kind(Some("fetch".to_owned()))
-            .with_url(Some("https://x.sh".to_owned()));
-        assert_eq!(gate_label(&fetch), "fetch · https://x.sh");
+            .with_url(Some("https://u:p@x.sh/a?token=t".to_owned()))
+            .with_host(Some("x.sh".to_owned()));
+        assert_eq!(gate_label(&fetch), "fetch · x.sh");
         let no_url = HarnessAskFacts::new().with_kind(Some("fetch".to_owned()));
         assert_eq!(gate_label(&no_url), "fetch · <no url>");
         let think = HarnessAskFacts::new().with_kind(Some("think".to_owned()));
@@ -1648,6 +1754,8 @@ mod tests {
             locations: Vec::new(),
             command,
             url: None,
+            search: None,
+            command_prose: None,
         }
     }
 

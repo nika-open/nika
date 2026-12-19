@@ -14,7 +14,8 @@
 //!   the order the spec lists the conditions.
 //!
 //! [`closed`] is what the trifecta lane reads: in a closed workflow, reading its own state folder
-//! is no private read (`NIKA-SEC-009`). [`names_own_state_folder`] is what the composition lane
+//! is no private read (`NIKA-SEC-009`), and [`could_close`] tells it to whom it proposes that
+//! folder. [`names_own_state_folder`] is what the composition lane
 //! reads: such a workflow is never called as a child workflow.
 //!
 //! Judged at run, never here: file identity and links, the digest record of a closed run's
@@ -123,6 +124,31 @@ pub fn closed(wf: &RawWorkflow) -> bool {
     wf.permits
         .as_ref()
         .is_some_and(|permits| names_own_state_folder(wf) && breaches(wf, permits).is_empty())
+}
+
+/// Whether the workflow could be closed once its files lie in its own state folder: it declares
+/// no `inputs:` and holds no `exec:` grant, and no task does what a closed workflow never does
+/// whatever its paths (an `exec:` or `agent:` task, a child workflow call, a builtin outside the
+/// closed list, `nika:prompt` and every `mcp:` tool included, a project connection, a file read
+/// into a prompt). The trifecta lane proposes the state folder to such a workflow alone.
+#[must_use]
+pub fn could_close(wf: &RawWorkflow) -> bool {
+    let exec = (wf.permits.as_ref()).is_some_and(|permits| holds_exec(&permits.value));
+    wf.inputs_key.is_none()
+        && !exec
+        && wf.tasks.iter().all(|task| {
+            let action = &task.value.action;
+            let kind = match action {
+                RawAction::Exec(_) | RawAction::Agent(_) => false,
+                RawAction::Invoke(invoke) => invoke.workflow().is_none(),
+                _ => true,
+            };
+            let connection = (invoke_args(action).and_then(Value::as_object))
+                .is_some_and(|args| args.contains_key("connection"));
+            kind && invoke_tool(action).is_none_or(|tool| CLOSED_TOOLS.contains(&tool))
+                && !connection
+                && !reads_file_into_prompt(action)
+        })
 }
 
 /// Whether a `permits.fs` entry of the workflow is the literal entry naming its own state

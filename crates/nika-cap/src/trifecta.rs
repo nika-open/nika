@@ -583,10 +583,6 @@ fn refusal(
             }
         },
     );
-    let fix = match own_state_fix(permits, subjects) {
-        Some(state) => format!("{state}. Where something else in the file needs a gate: {fix}"),
-        None => fix,
-    };
     let legs = leg_reasons(permits, subjects);
     TrifectaViolation {
         task: id.to_owned(),
@@ -613,32 +609,6 @@ fn untested_answer_note(gate: &str, sink: &str) -> String {
          answer, the one that declines included (an input gate also counts before a `nika:` tool \
          call that sends only the typed answer)"
     )
-}
-
-/// The repair that asks nobody: every file the boundary lets this workflow
-/// read is one it lets it write, so the private read is the workflow's own
-/// memory, and a closed workflow's state folder is not a private read (spec
-/// 10 §The state folder). `None` when a program or a declared MCP tool may
-/// read something else.
-fn own_state_fix(permits: &Permits, subjects: &[TrifectaSubject]) -> Option<String> {
-    let fs = permits.fs.as_ref()?;
-    let own = !fs.read.is_empty() && fs.read.iter().all(|read| fs.write.contains(read));
-    if !own || permits.allows_exec() || subjects.iter().any(|s| s.declared_private_read) {
-        return None;
-    }
-    let kept = join_names(
-        &fs.read
-            .iter()
-            .map(|path| format!("`{path}`"))
-            .collect::<Vec<_>>(),
-    );
-    Some(format!(
-        "what this workflow may read ({kept}) is what it writes: keep it in its state folder \
-         `./.nika/state/<its nika: name>/`, in `permits.fs.read`, in `permits.fs.write` and in \
-         the calls. The state of a closed workflow is not a private read, so no gate is needed \
-         (`nika explain NIKA-AUTH-013` says what closed means: no `inputs:`, no `exec:`, no \
-         agent, no `mcp:`)"
-    ))
 }
 
 /// WHY a text-answer gate whose answer something else can supply counts
@@ -1130,37 +1100,6 @@ mod tests {
         // …and ANY of the three variants re-arms it.
         p.exec = Some(ExecPermit::Any);
         assert!(legs(&p, &ingress_subjects()).2, "exec enabled is egress");
-    }
-
-    /// A job that fetches and remembers is told its state folder first, the
-    /// gate second; one that reads anything else is told the gate alone.
-    #[test]
-    fn a_workflow_that_reads_only_what_it_writes_is_told_its_state_folder() {
-        let said = |read: &[&str], write: &[&str]| {
-            let permits = boundary(read, write, &["api.example.com"], &["nika:fetch"]);
-            let subjects = ingress_subjects();
-            let dom = vec![BTreeSet::new(); subjects.len()];
-            refusal(&permits, &subjects, &dom, 0, None).detail
-        };
-        let own = said(&["./state/seen.json"], &["./state/seen.json", "./out/**"]);
-        let folder = own.find("./.nika/state/<its nika: name>/");
-        let gate = own.find("a blocking `invoke: nika:prompt`");
-        assert!(folder.is_some() && folder < gate, "{own}");
-        assert!(
-            own.contains("(`./state/seen.json`) is what it writes"),
-            "{own}"
-        );
-        assert!(own.contains("nika explain NIKA-AUTH-013"), "{own}");
-        for (read, write) in [
-            (&["./inbox/**"][..], &["./out/**"][..]),
-            (
-                &["./state/seen.json", "./inbox/**"][..],
-                &["./state/seen.json"][..],
-            ),
-        ] {
-            let other = said(read, write);
-            assert!(!other.contains(".nika/state"), "{other}");
-        }
     }
 
     #[test]

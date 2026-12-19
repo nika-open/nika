@@ -1532,11 +1532,10 @@ pub type nika_runtime::UnusedSample::Output = T
 pub struct nika_runtime::KnownValues
 impl nika_runtime::KnownValues
 pub fn nika_runtime::KnownValues::gate(&self, task: &nika_schema::raw::task::RawTask) -> core::option::Option<bool>
+pub fn nika_runtime::KnownValues::key(&self) -> alloc::string::String
 pub fn nika_runtime::KnownValues::of_call(&self, child: &nika_schema::raw::workflow::RawWorkflow, args: core::option::Option<&serde_json::value::Value>) -> Self
 pub fn nika_runtime::KnownValues::of_file(wf: &nika_schema::raw::workflow::RawWorkflow) -> Self
 pub fn nika_runtime::KnownValues::of_run(wf: &nika_schema::raw::workflow::RawWorkflow, bound: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> Self
-impl nika_runtime::KnownValues
-pub fn nika_runtime::KnownValues::key(&self) -> alloc::string::String
 impl core::clone::Clone for nika_runtime::KnownValues
 pub fn nika_runtime::KnownValues::clone(&self) -> nika_runtime::KnownValues
 impl core::default::Default for nika_runtime::KnownValues
@@ -2081,6 +2080,7 @@ impl<T> tracing::instrument::Instrument for nika_runtime::WorkflowPause
 impl<T> tracing::instrument::WithSubscriber for nika_runtime::WorkflowPause
 impl<T> typenum::type_operators::Same for nika_runtime::WorkflowPause
 pub type nika_runtime::WorkflowPause::Output = T
+pub const nika_runtime::MAX_KNOWN_BYTES: usize
 pub const nika_runtime::UNUSED_ANSWERS_FIELD: &str
 pub fn nika_runtime::access_pin_refusal(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, probes: &[nika_providers_access::probe::ProviderProbe], access_pin: core::option::Option<&str>, model_override: core::option::Option<&str>) -> core::option::Option<nika_runtime_laws::errors::RuntimeError>
 pub fn nika_runtime::budget_floor_refusal(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, budget: core::option::Option<f64>, model_override: core::option::Option<&str>) -> core::option::Option<nika_runtime_laws::errors::RuntimeError>

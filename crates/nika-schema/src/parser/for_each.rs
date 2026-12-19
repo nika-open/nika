@@ -98,10 +98,9 @@ pub(super) fn parse_for_each(
         return Err(SchemaError::Validation {
             message: format!(
                 "`for_each.items` lists {count} items but `max_items: {}` caps the fan — the \
-                 run refuses the {}th item rather than truncating; raise the cap or shorten \
-                 the list",
+                 run refuses item {} rather than truncating; raise the cap or shorten the list",
                 cap.value,
-                cap.value + 1
+                u64::from(cap.value) + 1
             ),
             span: Some(cap.span),
         });

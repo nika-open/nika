@@ -92,6 +92,13 @@
 //!   (spec 04) and the step raises `NIKA-VAR-001`/`006` at run; the advice
 //!   names the reader, the read, the producer and why it can skip, and
 //!   teaches the whole-value binding tested in `when:`.
+//! - **an output beside its task's error** (`output-and-error`) — emitted by
+//!   the `output_and_error.rs` lane (#2380): a task binds both
+//!   `tasks.X.output` and `tasks.X.error` of one task that can be skipped.
+//!   Only a skip admits both edges, so the reader is cancelled when X
+//!   succeeds and its value reads null whenever it runs; the advice names
+//!   the group fold that reads whichever there is. When X cannot skip the
+//!   pair is dead and `NIKA-DAG-006` refuses it.
 //! - **guard steered by untrusted content** (`branch-steering`) — emitted
 //!   by the `check/trifecta/steering.rs` lane when the trifecta's three
 //!   legs are armed: a task's `when:` reads the output of a task the
@@ -173,7 +180,7 @@ pub struct Hint {
     /// · `fail-open-consent`
     /// · `unproven-law` · `silent-literal` · `documentation-host`
     /// · `exec-read-path` · `mcp-pins` · `mcp-catalog` · `mcp-roles` · `skipped-read`
-    /// · `branch-steering`
+    /// · `output-and-error` · `branch-steering`
     /// · `fs-literal-chars`
     /// · `harness` (composed by the check doors from the access plan —
     /// [`Hint::harness`] — since this crate has no notion of a seat)

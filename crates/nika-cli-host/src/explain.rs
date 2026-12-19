@@ -572,10 +572,12 @@ fn cli_fix_hint(code: &str) -> Option<&'static str> {
         "NIKA-DAG-006" => Some(
             "the task is statically dead — an incoming edge's pass-set \
              excludes every state its producer can reach (e.g. `after: \
-             {x: skipped}` on a task that can never skip), or the `when:` \
-             gate is false under every reachable upstream combination; \
-             loosen the predicate, give the producer the missing route, \
-             or delete the dead task",
+             {x: skipped}` on a task that can never skip), the edges from \
+             one producer admit no state in common (its output beside its \
+             error), or the `when:` gate is false under every reachable \
+             upstream combination; loosen the predicate, give the producer \
+             the missing route, fold it through a `group:`, or delete the \
+             dead task",
         ),
         "NIKA-DAG-007" => Some(
             "the status vocabulary is closed — compare against `success` · \

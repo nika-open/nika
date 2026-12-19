@@ -408,6 +408,19 @@ const ROWS: &[(&str, &str)] = &[
          Advisory (`is_clean` ignores it)",
     ),
     (
+        "output-and-error",
+        "a task that binds both the output and the error of one task that can be \
+         skipped (`tasks.X.output` beside `tasks.X.error`). The output admits a \
+         success or a skip, the error a failure or a skip, and both must admit: \
+         only a skipped X does, so the task is cancelled when X succeeds, and \
+         the output it reads is null whenever it runs. To read whichever there \
+         is, fold X: give it `group: x_outcome` and bind \
+         `${{ group.x_outcome }}`, one record per member with its `status`, \
+         `output` and `error`, whatever happened. When X cannot skip, no state \
+         admits both and the task is refused (NIKA-DAG-006). Advisory \
+         (`is_clean` ignores it)",
+    ),
+    (
         "fs-literal-chars",
         "a `permits.fs` entry that holds what a shell reads as a pattern: a `?`, \
          or a bracket pair with no space in it that holds a range (`[0-9]`), \

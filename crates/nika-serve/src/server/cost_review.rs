@@ -365,7 +365,7 @@ fn frame(
     let session = service.begin(admitted);
     let driver = nika_service_execution::ServiceExecutionDriver::new(session.context(), root)
         .ok_or_else(|| Refused::Other("workflow world could not be composed".into()))?;
-    let plan = forced.unwrap_or_else(|| driver.resolve_access_plan(None, access));
+    let plan = forced.unwrap_or_else(|| driver.resolve_access_plan(None, access, inputs));
     let execution = session.context().execution_id().to_string();
     if let Some(policy) = standing {
         let job = super::cost_policy::StandingJob {

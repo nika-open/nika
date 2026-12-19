@@ -473,3 +473,29 @@ fn a_turn_limit_on_the_claude_code_seat_blocks_nothing() {
     );
     assert!(judged.verdict.seated.contains("fix"));
 }
+
+/// Two tasks on one model and two routes: what a seat cannot carry is judged on the task the
+/// seat serves, never on the task whose own route is the API. Asked by the model, both tasks
+/// would sit on the seat.
+#[test]
+fn a_seat_field_is_judged_on_the_task_the_seat_serves() {
+    let source = "nika: two-routes\nmodel: openai/gpt-6-luna\nrun:\n  access:\n    via: codex\n    \
+                  protocol: acp\ntasks:\n  on_seat:\n    infer:\n      prompt: \"describe it\"\n      \
+                  temperature: 0.2\n  on_key:\n    infer:\n      prompt: \"describe it\"\n      \
+                  temperature: 0.2\n      access: { via: openai, protocol: api }\n";
+    let judged = audit(source);
+    let blockers = seat_blockers(&judged);
+    assert_eq!(blockers.len(), 1, "{blockers:?}");
+    assert!(
+        blockers[0].contains("`on_seat` is an infer: on `codex` over ACP")
+            && blockers[0].contains("`temperature`"),
+        "{}",
+        blockers[0]
+    );
+    assert!(judged.verdict.seated.contains("on_seat"));
+    assert!(
+        !judged.verdict.seated.contains("on_key"),
+        "{:?}",
+        judged.verdict.seated
+    );
+}

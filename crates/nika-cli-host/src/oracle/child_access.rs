@@ -155,7 +155,9 @@ fn judge_child(
     let report = nika_check::check(wf);
     let plan =
         nika_service_execution::access::resolve_plan_over(wf, &report, None, access_pin, probes);
-    let modelless = nika_service_execution::access::first_modelless_task(wf);
+    // The model-less task its run would refuse, as the parent's own verdict reads it.
+    let modelless = nika_runtime::first_unseated_modelless_task(wf, &plan)
+        .or_else(|| nika_service_execution::access::first_modelless_task(wf));
     let layers = crate::models_rung::verdict_layers_for(&plan, true, &[], modelless);
     if layers.access_ready != Some(false) {
         return;
@@ -196,27 +198,35 @@ fn judge_child(
 }
 
 /// The sign-in of every seat `plan` was refused on because the seat is installed but signed
-/// out, as this machine's rows say: the seat the file or the pin names, and each seat a refused
-/// lane rejected. An admitted plan has none: a seat it passed over is not its blocker.
+/// out, as this machine's rows say: the seat the pin names, the seat each refused route names
+/// (the run's, or a task's own), and each seat a refused lane rejected. An admitted plan has
+/// none: a seat it passed over is not its blocker.
 #[must_use]
 pub fn signed_out(plan: &ExecutionAccessPlan, probes: &[ProviderProbe]) -> Vec<Action> {
     if plan.is_admitted() {
         return Vec::new();
     }
-    let named = [
-        plan.pin.as_deref(),
-        plan.requirement.as_ref().and_then(|r| r.via.as_deref()),
-        plan.seat.as_deref(),
-    ];
-    let rejected = (plan.lanes.values())
-        .filter_map(|verdict| match verdict {
+    let named = (plan.all_routes())
+        .filter(|route| !route.is_admitted())
+        .flat_map(|route| {
+            [
+                route.requirement().and_then(|r| r.via.as_deref()),
+                route.seat(),
+            ]
+        });
+    let rejected = (plan.lanes())
+        .filter_map(|lane| match lane.verdict {
             nika_providers::LaneVerdict::Refused(refusal) => Some(refusal.rejected.iter()),
             _ => None,
         })
         .flatten()
         .map(|rejection| Some(rejection.access.as_str()));
     let mut out: Vec<Action> = Vec::new();
-    for id in named.into_iter().chain(rejected).flatten() {
+    for id in std::iter::once(plan.pin.as_deref())
+        .chain(named)
+        .chain(rejected)
+        .flatten()
+    {
         let signed_out = (probes.iter()).any(|row| {
             row.id == id
                 && row.readiness.access == AccessClass::Harness
@@ -463,6 +473,51 @@ tasks:
         let admitted = plan(&signed_in);
         assert!(admitted.is_admitted(), "{admitted:?}");
         assert!(signed_out(&admitted, &signed_in).is_empty());
+    }
+
+    /// A child whose task selects its own seat is judged on that route: Codex signed out blocks
+    /// the parent with the task named and its sign-in, though the child's run selects nothing.
+    #[test]
+    fn a_childs_task_on_its_own_signed_out_seat_blocks_with_its_sign_in() {
+        let own = "nika: draw-own\nmodel: openai/gpt-6-luna\ntasks:\n  draw:\n    agent: { \
+                   prompt: \"draw\", access: { via: codex, protocol: acp } }\n";
+        let parent = "nika: p\ntasks:\n  s:\n    invoke: { workflow: \"./draw-own.nika\" }\n";
+        let mut read = |path: &str| match path {
+            "lib/draw-own.nika" => Ok(own.to_owned()),
+            _ => Err(format!("no `{path}`")),
+        };
+        let children =
+            nika_service_execution::reached_children(&parse(parent), "lib/p.nika", &mut read);
+        let access = child_access(&children, None, rows);
+        assert_eq!(access.blockers.len(), 1, "{access:?}");
+        let blocker = &access.blockers[0];
+        assert!(
+            blocker.starts_with("access: child `lib/draw-own.nika` (`s` → ./draw-own.nika) · "),
+            "{blocker}"
+        );
+        assert!(blocker.contains("task `draw`"), "{blocker}");
+        assert!(
+            blocker.contains("Codex is installed but not signed in."),
+            "{blocker}"
+        );
+        assert!(blocker.ends_with(" · sign in: `codex login`"), "{blocker}");
+        assert_eq!(
+            action_rows(&access.actions),
+            [json!({ "kind": "sign_in", "seat": "codex", "command": "codex login" })]
+        );
+        let wf = parse(own);
+        let report = nika_check::check(&wf);
+        let signed_in = [nika_providers::probe::harness_access_probe(
+            "codex",
+            vec!["openai".to_owned()],
+            true,
+            true,
+            true,
+        )];
+        let plan =
+            nika_service_execution::access::resolve_plan_over(&wf, &report, None, None, &signed_in);
+        assert!(plan.is_admitted(), "{plan:?}");
+        assert!(signed_out(&plan, &signed_in).is_empty());
     }
 
     /// The parent's verdict carries the fold on every machine face: a blocker turns ACCESS READY

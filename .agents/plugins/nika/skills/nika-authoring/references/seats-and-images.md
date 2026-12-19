@@ -6,7 +6,8 @@ Read this reference for the matching task; return to [the skill](../SKILL.md) fo
 
 By default the engine runs its own loop over an API or a local model:
 `model: <provider>/<name>` and a key or a local server. `run.access` declares
-another route for the whole run (spec 01 §run):
+another route for every model task of the run, and a task may declare its own
+beside its `model:` (spec 01 §run):
 
 | Key | Values | Meaning |
 |---|---|---|
@@ -14,9 +15,32 @@ another route for the whole run (spec 01 §run):
 | `run.access.protocol` | `acp` or `api` | `acp`: an Agent Client Protocol session with the application · `api`: the route's inference API |
 | `run.access.fallback` | `none` | the only value, and the meaning of an omitted `fallback`: no other route, protocol or model replaces the declared one |
 
-- Every value is a literal. One route serves every `infer:` and `agent:` task
-  of the run; there is no task-level `access:`. A `--access` or `--model` on the
-  command line that contradicts the file is refused, never preferred.
+- An `infer:` or `agent:` task takes `access:` and `reasoning:` beside its
+  `model:`, in the same shapes. A task's `access:` replaces the run's whole (a
+  key it leaves out is absent, never read from the run's), and a task with its
+  own `access:` and no `reasoning:` asks for no effort. So one file can have a
+  task on `codex` and another on `claude-code`:
+
+  ```yaml
+  run:
+    access: { via: codex, protocol: acp }
+  tasks:
+    write:
+      agent: { prompt: "Write the brief" }             # the run's route
+    review:
+      agent:
+        prompt: "Review the brief"
+        access: { via: claude-code, protocol: acp }    # this task's own
+  ```
+
+  The two keys go beside the `model:` of an `infer:` or `agent:`, never at the
+  task's own level and never under `exec:` or `invoke:`.
+- Every value is a literal, with one exception: `via:` may be exactly one
+  `${{ inputs.<name> }}` whose input declares a closed choice of route ids and
+  always has a value (`required: true`, or a `default:`), with `protocol:` or
+  `profile:` in the same block. The caller picks among the routes the file
+  names; check judges each of them. A `--access` or `--model` on the command
+  line that contradicts a selection serving a task is refused, never preferred.
 - Use `agent:` tasks on a seat. An ACP seat is not thereby fit for `infer:`
   (spec 02 §Subscription harness access).
 - A seat is unpriced: its budget is the subscription's quota, never 0 USD.

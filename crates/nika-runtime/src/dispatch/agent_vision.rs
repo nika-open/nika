@@ -87,8 +87,14 @@ where
         if let Some(refused) = self.pre_send_refusal(model, "agent", ctx) {
             return Some(refused);
         }
-        let seat = self.seat_for(model);
-        match (self.agent_vision(&action.vision, scope, seat, model, ctx.witness)).await {
+        let seat = self.seat_for(ctx.task, model);
+        // The block a remedy names: the selection that serves this task, else the run's.
+        let field = (self.requirement(ctx.task)).map_or_else(
+            || "run.access.protocol".to_owned(),
+            |asked| asked.access_field("protocol"),
+        );
+        let at = (seat, model, field.as_str());
+        match (self.agent_vision(&action.vision, scope, at, ctx.witness)).await {
             Ok(images) => {
                 input.vision = images;
                 None
@@ -104,14 +110,14 @@ where
 {
     /// The images an agent's `vision:` sends its seat (module docs), or the task's refusal.
     /// `seat` is the seat the lane gives the task, `None` for the engine's own loop; `model`
-    /// is the lane's model, which names the task's lane in a refusal; `witness` takes the deny
+    /// is the lane's model, which names the task's lane in a refusal; `field` is the protocol key
+    /// of the selection that serves the task, which a remedy names; `witness` takes the deny
     /// frame of a path outside the grant.
     pub(super) async fn agent_vision(
         &self,
         items: &[Spanned<VisionInput>],
         scope: &Scope<'_>,
-        seat: Option<&str>,
-        model: &str,
+        (seat, model, field): (Option<&str>, &str, &str),
         witness: &PermitWitness,
     ) -> Result<Vec<AgentVisionImage>, Box<Dispatched>> {
         if items.is_empty() {
@@ -123,11 +129,12 @@ where
             return Err(refused(
                 &note,
                 ROUTE,
-                "`vision:` sends images with the first prompt of an agent application's \
-                 session, and this task runs on the engine's own loop, which has no session to \
-                 send them to: declare a seat (`run.access.protocol: acp`), or drop `vision:` \
-                 (no file was read, nothing was sent)"
-                    .to_owned(),
+                format!(
+                    "`vision:` sends images with the first prompt of an agent application's \
+                     session, and this task runs on the engine's own loop, which has no session \
+                     to send them to: declare a seat (`{field}: acp`), or drop `vision:` (no \
+                     file was read, nothing was sent)"
+                ),
             ));
         }
         if rendered

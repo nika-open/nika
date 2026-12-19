@@ -30,7 +30,7 @@ use super::permits_fit::{
     static_program, templated_url_host, url_host,
 };
 use super::walk::static_literal_of;
-use nika_check_analyzer::journey_seat::Seated;
+use nika_check_analyzer::journey_seat::JourneySeats;
 pub use nika_check_analyzer::journey_seat::{JourneySeat, SeatTerms};
 pub use nika_check_analyzer::journey_types::{EndpointLocus, ModelEndpoint, SeatRef};
 
@@ -159,7 +159,8 @@ pub struct DataJourney {
     /// Where data GOES (`fs.write` · `exec` programs · `net.http` hosts ·
     /// `mcp.tool` ids).
     pub destinations: Vec<JourneyEndpoint>,
-    /// The model endpoint each infer/agent task resolves to.
+    /// The model endpoint each infer/agent task resolves to; one per route where an input picks
+    /// the route, since a run can take any of them.
     pub model_endpoints: Vec<ModelEndpoint>,
     /// The static write paths declared in the body.
     pub writes: Vec<String>,
@@ -169,7 +170,7 @@ pub struct DataJourney {
     pub secrets_used: Vec<SecretUse>,
     /// The author's declared clearances (the `egress:` receipts).
     pub consents: Vec<JourneyConsent>,
-    /// The seat the file declares for its model calls and its tasks; absent when none is.
+    /// The seats the file declares for its model calls, each with its tasks; absent when none is.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub seats: Vec<JourneySeat>,
 }
@@ -203,7 +204,7 @@ pub(crate) fn collect(wf: &RawWorkflow, flow: &FlowFacts) -> DataJourney {
     let declared: BTreeSet<&str> = wf.secrets.iter().map(|(n, _)| n.value.as_str()).collect();
 
     let permits = wf.permits.as_ref().map(|p| &p.value);
-    let mut seated = Seated::declared(wf);
+    let mut seats = JourneySeats::default();
     for (idx, task) in wf.tasks.iter().enumerate() {
         let t = &task.value;
         let id = t.id.value.clone();
@@ -216,14 +217,13 @@ pub(crate) fn collect(wf: &RawWorkflow, flow: &FlowFacts) -> DataJourney {
             &mut endpoints,
             &mut external,
         );
-        let ep = model_endpoint_of(wf, t, envelope.as_deref());
-        let through_seat = Seated::note_on(seated.as_mut(), &id, &t.action, ep.as_ref());
-        external.extend(through_seat);
-        if let Some(ep) = ep {
+        let call = seats.route(wf, t, model_endpoint_of(wf, t, envelope.as_deref()));
+        external.extend(call.through);
+        for ep in call.endpoints {
             if ep.locus == EndpointLocus::Cloud {
                 external.insert(ep.provider.clone());
             }
-            model_endpoints.push(Seated::place(seated.as_ref(), ep));
+            model_endpoints.push(ep);
         }
         if !external.is_empty() {
             task_external.insert(id.clone(), external);
@@ -268,7 +268,7 @@ pub(crate) fn collect(wf: &RawWorkflow, flow: &FlowFacts) -> DataJourney {
         trace_retention,
         secrets_used,
         consents,
-        seats: seated.map(Seated::finish).unwrap_or_default(),
+        seats: seats.finish(),
     }
 }
 

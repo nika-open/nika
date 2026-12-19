@@ -657,7 +657,10 @@ impl ServiceExecutionDriver {
 
     /// The frozen access plan for one execution attempt of the admitted
     /// pair (One Door · wave 1b): the effective models with their verbs
-    /// under `model_override`, this machine's probe rows, the `pin`.
+    /// under `model_override`, this machine's probe rows, the `pin`, and the
+    /// run's `inputs`, which pick the route a `via:` leaves to them: the same
+    /// values the run is given, since a run refuses a plan its own inputs
+    /// would route another way.
     /// Every door resolves here and hands the value to
     /// [`ServiceExecutionOptions::with_access_plan`].
     #[must_use]
@@ -665,8 +668,9 @@ impl ServiceExecutionDriver {
         &self,
         model_override: Option<&str>,
         pin: Option<&str>,
+        inputs: &BTreeMap<String, Value>,
     ) -> ExecutionAccessPlan {
-        self.lazy_plan(&self.workflow, &self.report, model_override, pin)
+        self.lazy_plan((&self.workflow, &self.report), model_override, inputs, pin)
     }
 
     /// Resolve over this machine's rows only when the plan can read them.
@@ -675,23 +679,23 @@ impl ServiceExecutionDriver {
     /// collected and no harness CLI is spawned for it.
     fn lazy_plan(
         &self,
-        workflow: &RawWorkflow,
-        report: &nika_check::CheckReport,
+        (workflow, report): (&RawWorkflow, &nika_check::CheckReport),
         model_override: Option<&str>,
+        inputs: &BTreeMap<String, Value>,
         pin: Option<&str>,
     ) -> ExecutionAccessPlan {
-        // A file that declares its route is judged over this machine's rows
+        let over = |rows: &[nika_providers::probe::ProviderProbe]| {
+            access::resolve_run_plan_over(workflow, report, model_override, inputs, pin, rows)
+        };
+        // A file that declares the route of a task is judged over this machine's rows
         // exactly like a flag: never short-circuited to the bare plan.
-        let declared = access::declared_requirement(workflow)
-            .is_some_and(|requirement| requirement.selects_path());
-        if pin.is_none() && !declared {
-            let bare = access::resolve_plan_over(workflow, report, model_override, None, &[]);
-            if bare.lanes.is_empty() {
+        if pin.is_none() && !access::selects_a_path(workflow) {
+            let bare = over(&[]);
+            if bare.lanes().next().is_none() {
                 return bare;
             }
         }
-        let rows = self.access_probes.get_or_init(self.probe_source);
-        access::resolve_plan_over(workflow, report, model_override, pin, rows)
+        over(self.access_probes.get_or_init(self.probe_source))
     }
 
     /// [`Self::resolve_access_plan`] over INJECTED probe rows (tests).
@@ -702,14 +706,17 @@ impl ServiceExecutionDriver {
         pin: Option<&str>,
         probes: &[nika_providers::probe::ProviderProbe],
     ) -> ExecutionAccessPlan {
-        access::resolve_plan_over(&self.workflow, &self.report, model_override, pin, probes)
+        let (workflow, report) = (&self.workflow, &self.report);
+        let none = BTreeMap::new();
+        access::resolve_run_plan_over(workflow, report, model_override, &none, pin, probes)
     }
 
     /// Execute through the service-safe composition and metadata projection.
     ///
     /// A supplied access plan is executed as resolved. Otherwise, resolve one
-    /// plan from this driver's captured probe rows and the effective model
-    /// override, with no access pin, before attaching it to the runtime.
+    /// plan from this driver's captured probe rows, the effective model
+    /// override and the run's inputs, with no access pin, before attaching it
+    /// to the runtime.
     ///
     /// A runtime refusal is projected to the result's redacted `Refused`
     /// status, while construction failures return [`ComposeError`] before any
@@ -724,7 +731,9 @@ impl ServiceExecutionDriver {
     ) -> Result<ServiceExecutionResult, ComposeError> {
         let plan = match options.access_plan {
             Some(plan) => plan,
-            None => self.resolve_access_plan(options.model_override.as_deref(), None),
+            None => {
+                self.resolve_access_plan(options.model_override.as_deref(), None, &options.inputs)
+            }
         };
         let envelope_model = self
             .workflow
@@ -840,12 +849,17 @@ impl ServiceExecutionDriver {
         Ok((logical, source, workflow, report))
     }
 
+    /// The plan a child runs under: its own file's selections (spec 14 §The route of a child),
+    /// judged when it starts, the route an input picks read from the `args` its parent gives.
+    /// Only the operator's `--access` reaches it from above, as it reaches every run.
     fn child_access_plan(
         &self,
         workflow: &RawWorkflow,
         report: &nika_check::CheckReport,
+        args: &BTreeMap<String, Value>,
     ) -> ExecutionAccessPlan {
-        self.lazy_plan(workflow, report, None, self.child_access_pin.as_deref())
+        let pin = self.child_access_pin.as_deref();
+        self.lazy_plan((workflow, report), None, args, pin)
     }
 }
 
@@ -1085,13 +1099,13 @@ impl AuthorizedRuntime {
     }
 
     /// Attach the FROZEN execution-access plan (One Door · wave 1) and
-    /// seat the adapter it admits — the plan is the ONE decision the
-    /// runtime executes: its seat is spawned, its lanes route every
+    /// seat every adapter it admits — the plan is the ONE decision the
+    /// runtime executes: its seats are spawned, its lanes route every
     /// task, and nothing downstream re-selects.
     ///
     /// # Errors
     ///
-    /// The admitted seat's registry row cannot be built.
+    /// An admitted seat's registry row cannot be built.
     pub fn with_access_plan(
         mut self,
         plan: nika_providers::ExecutionAccessPlan,
@@ -1102,9 +1116,9 @@ impl AuthorizedRuntime {
         self.runtime = self
             .runtime
             .with_child_runner(Arc::new(self.child_driver.clone()));
-        if let Some(id) = plan.seat.clone() {
+        for id in plan.seats() {
             let Some(backend) =
-                nika_harness::seat_from_id(&id).map_err(nika_harness::seat_http_err)?
+                nika_harness::seat_from_id(id).map_err(nika_harness::seat_http_err)?
             else {
                 return Err(nika_runtime::compose::ComposeError::Http(
                     nika_harness::seat_http_err(format!(
@@ -1112,7 +1126,8 @@ impl AuthorizedRuntime {
                     )),
                 ));
             };
-            self.runtime = self.runtime.with_harness_backend(Arc::new(backend), id)?;
+            let backend = Arc::new(backend);
+            self.runtime = (self.runtime).with_harness_backend(backend, id.to_owned())?;
         }
         self.runtime = self
             .runtime
@@ -1553,7 +1568,7 @@ impl ChildRunner for ServiceExecutionDriver {
     ) -> Pin<Box<dyn Future<Output = Result<ChildOutcome, ChildRunRefusal>> + 'a>> {
         Box::pin(async move {
             let (logical, source, workflow, report) = self.admitted_child(&call)?;
-            let plan = self.child_access_plan(&workflow, &report);
+            let plan = self.child_access_plan(&workflow, &report, &call.args);
             if let Some(error) = nika_runtime::plan_refusal(&plan)
                 .or_else(|| nika_runtime::modelless_refusal(&workflow, &plan))
             {
@@ -1578,7 +1593,7 @@ impl ChildRunner for ServiceExecutionDriver {
                 .with_connections(nika_check::ConnectionMap::for_child())
                 .with_parent_permits(Some(call.parent_permits.clone().unwrap_or_default()))
                 .with_withheld(self.withheld.clone())
-                .with_var_overrides(call.args.clone().into_iter().collect())
+                .with_var_overrides(call.args.clone())
                 .with_max_cost_usd(call.remaining_budget_usd)
                 .with_source_sha256(sha256_hex(source.as_bytes()))
                 .with_run_depth(call.depth)

@@ -302,12 +302,13 @@ fn announce_access(
     // R-4 · the rich announce: only when a real choice existed (>1
     // candidate row). Feature-off the rows carry providers only, so
     // this stays silent exactly as before (one candidate per provider).
-    for (model, lane) in plan.admitted() {
+    for (row, lane) in plan.admitted() {
         if lane.candidates < 2 {
             continue;
         }
         eprintln!(
-            "access: {model} → {} ({} · {} · {}){}",
+            "access: {} → {} ({} · {} · {}){}",
+            row.label(),
             lane.plan.access,
             lane.plan.chosen.as_str(),
             lane.plan.billing.as_str(),
@@ -326,11 +327,11 @@ fn announce_access(
 pub(super) fn seat_terms_lines(plan: &nika_providers::ExecutionAccessPlan) -> Vec<String> {
     plan.admitted()
         .filter(|(_, lane)| lane.plan.chosen == nika_types::access::AccessClass::Harness)
-        .filter_map(|(model, lane)| {
+        .filter_map(|(row, lane)| {
             let terms = nika_types::access::HarnessRuntime::lookup(&lane.plan.access)?
                 .free_model_terms
-                .filter(|terms| terms.covers(model))?;
-            Some(terms.sentence(&lane.plan.access, model))
+                .filter(|terms| terms.covers(row.model))?;
+            Some(terms.sentence(&lane.plan.access, row.model))
         })
         .collect()
 }
@@ -487,7 +488,7 @@ fn answered_leg(
     // The new leg resolves access over the captured program with the same
     // pin and override, then judges it against the previous leg's recorded
     // lanes and validates that leg's approval ticket like any manual resume.
-    let plan = world.driver.resolve_access_plan(model_override, access_pin);
+    let plan = (world.driver).resolve_access_plan(model_override, access_pin, &inputs.values);
     // Every leg takes its own world, fresh: a new walk, a new sidecar, a new witness.
     world.standing = world.standing_witness(file, !no_trace_file, wf, &inputs.values, &plan);
     // A refusal reaches BOTH machine faces: the `--output json` envelope
@@ -1661,11 +1662,12 @@ fn guarded_file_changed(settlement: &nika_event::settlement::RunSettlement) -> b
 /// refusal settles the outcome as `failed` · `refused` with its cause, so
 /// `run_settled` names its `error` on EVERY failed frame (wave 2b ·
 /// ADR-128).
-/// The seat this run was refused on or ran on (the seat its plan holds, else the operator's
-/// pin): the one seat the advice after its refusal or its failed turn never names (#2453).
+/// The seat this run was refused on or ran on (the first seat its tasks name, else the
+/// operator's pin): the one seat the advice after its refusal or its failed turn never names
+/// (#2453). A run whose tasks take several seats names the first, in file order.
 fn seat_of(runtime: &AuthorizedRuntime) -> Option<&str> {
     let plan = runtime.access_plan()?;
-    plan.seat.as_deref().or(plan.pin.as_deref())
+    (plan.seats().into_iter().next()).or(plan.pin.as_deref())
 }
 
 /// `advice` is asked for the line that follows a refused access path, once the refusal earns it.

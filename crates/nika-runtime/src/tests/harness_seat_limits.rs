@@ -470,7 +470,7 @@ async fn a_limit_reported_on_a_declared_seat_is_not_an_access_refusal() {
     )
     .expect("fixture parses");
     let plan = declared_claude_plan(&wf, MODEL);
-    assert!(plan.is_admitted(), "{:?}", plan.pin_refusal);
+    assert!(plan.is_admitted(), "{:?}", plan.pin_refusal());
     let ran = run_yaml(&yaml, MODEL, "claude-code", claude(), failed, Some(plan)).await;
     assert!(!ran.outcome.ok, "the task fails");
     let frame = (ran.events.iter().rev())

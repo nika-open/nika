@@ -175,6 +175,12 @@ async fn answer(name: &str, state: &AppState) -> Response<ResponseBody> {
         Ok(admitted) => admitted,
         Err(refused) => return refused,
     };
+    if let Some(reason) = offer::route_picked_at_start(admitted.workflow()) {
+        return json_response(
+            StatusCode::OK,
+            &Document::not_applicable(name, None, reason),
+        );
+    }
     let requirement = nika_service_execution::access::declared_requirement(admitted.workflow());
     // `declared` keeps the keys the published SDK closes it to; a declared profile is named by
     // the `not_applicable` reason it always meets (`offer::declared_acp_seat`).

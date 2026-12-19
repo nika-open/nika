@@ -696,6 +696,10 @@ pub(crate) struct ResumeContext {
     /// A task that rides a lane whose path moved re-runs — never serves
     /// the other path's cached output.
     lane_access: BTreeMap<String, String>,
+    /// The pin and the lane of each model task, as the frozen plan routes THAT
+    /// task ([`Self::with_plan`]): two tasks on one model may ride two routes,
+    /// so neither is a fact of the run once a plan is attached.
+    routes: BTreeMap<String, RouteIdentity>,
     /// The facts of the run (spec 04 §`run`), fixed at its opening: a task
     /// that reads them renders them into its input identity, and a gate
     /// renders its question over them.
@@ -707,6 +711,15 @@ pub(crate) struct ResumeContext {
     /// The tasks a secret reaches through a `model:` or a `cwd:`, refused
     /// before they start (`NIKA-SEC-006` · the check's own secret flow).
     secret_routes: crate::task::SecretRoutes,
+}
+
+/// What the route of one model task puts in its identity.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct RouteIdentity {
+    /// The operator's pin, joined with the identity of the selection that serves the task.
+    pin: Option<String>,
+    /// The access its static model was admitted on.
+    lane: Option<String>,
 }
 
 impl ResumeContext {
@@ -748,10 +761,52 @@ impl ResumeContext {
             child_closures: child_closures.clone(),
             access_pin: access_pin.filter(|p| !p.is_empty()).map(ToOwned::to_owned),
             lane_access: lane_access.clone(),
+            routes: BTreeMap::new(),
             run: None,
             groups: declared_groups(wf),
             secret_routes: crate::task::SecretRoutes::of(wf),
         }
+    }
+
+    /// Read the pin and the lane of every model task of `wf` from the route `plan` gives it. A
+    /// task's own selection enters its identity exactly as the run's does: rendered, so the word
+    /// an input picked is what a resume compares. A route with no authored selection keeps the
+    /// pin this context was built with.
+    pub(crate) fn with_plan(
+        mut self,
+        wf: &RawWorkflow,
+        plan: Option<&nika_providers::ExecutionAccessPlan>,
+    ) -> Self {
+        let Some(plan) = plan else {
+            return self;
+        };
+        let routed = (wf.tasks.iter().map(|task| &task.value))
+            .filter(|task| touches_intelligence(task))
+            .map(|task| {
+                let route = plan.task(&task.id.value);
+                let pin = match route.requirement() {
+                    Some(_) => route.resume_pin(),
+                    None => self.access_pin.clone(),
+                };
+                let lane = (task_model(task).or(self.default_model.as_deref()))
+                    .and_then(|model| route.lane(model))
+                    .map(|lane| lane.plan.access.clone());
+                (task.id.value.clone(), RouteIdentity { pin, lane })
+            })
+            .collect();
+        self.routes = routed;
+        self
+    }
+
+    /// The pin and the lane `task` rides: its route's, or the run-wide facts when no plan is
+    /// attached.
+    fn route_of(&self, task: &RawTask) -> (Option<&str>, Option<&str>) {
+        if let Some(route) = self.routes.get(&task.id.value) {
+            return (route.pin.as_deref(), route.lane.as_deref());
+        }
+        let lane = (task_model(task).or(self.default_model.as_deref()))
+            .and_then(|model| self.lane_access.get(model));
+        (self.access_pin.as_deref(), lane.map(String::as_str))
     }
 
     /// The facts the run opened with.
@@ -911,8 +966,10 @@ fn definition_identity(task: &RawTask, ctx: &ResumeContext) -> Option<Value> {
     // infer/agent task runs under is behavior-bearing — a run pinned
     // `codex-acp` resumed under `api` RE-RUNS, never serves the other
     // path's cached output. The chosen-access half lands with B6.
+    // Both halves are the TASK's: its own route, never another task's.
+    let (pin, lane) = ctx.route_of(task);
     if touches_intelligence(task)
-        && let Some(pin) = ctx.access_pin.as_deref()
+        && let Some(pin) = pin
         && let Some(obj) = definition.as_object_mut()
     {
         obj.insert("access_pin".to_owned(), json!(pin));
@@ -921,8 +978,7 @@ fn definition_identity(task: &RawTask, ctx: &ResumeContext) -> Option<Value> {
     // task rides is behavior-bearing exactly like the pin — a task served
     // by `codex` and resumed on a machine that resolves `api` RE-RUNS.
     if touches_intelligence(task)
-        && let Some(model) = task_model(task).or(ctx.default_model.as_deref())
-        && let Some(access) = ctx.lane_access.get(model)
+        && let Some(access) = lane
         && let Some(obj) = definition.as_object_mut()
     {
         obj.insert("access".to_owned(), json!(access));
@@ -1319,7 +1375,34 @@ fn infer_value(a: &RawInferAction, scope: Option<&Scope<'_>>) -> Option<Value> {
     if let Some(classify) = &a.classify {
         value["classify"] = classify_value(&classify.value, scope)?;
     }
+    selection_value(&mut value, (a.access.as_ref(), a.reasoning.as_ref()), scope)?;
     Some(value)
+}
+
+/// A task's own `access:` and `reasoning:` as written, the input its `via:` reads rendered on the
+/// input side: two files that differ only there are two definitions. Present only when the task
+/// writes one, so every other key holds. What the run's selection asks of a task rides its route
+/// ([`ResumeContext::with_plan`]).
+fn selection_value(
+    value: &mut Value,
+    (access, reasoning): (
+        Option<&Spanned<nika_schema::types::RunAccess>>,
+        Option<&nika_schema::types::RunReasoning>,
+    ),
+    scope: Option<&Scope<'_>>,
+) -> Option<()> {
+    if let Some(access) = access {
+        let via = match &access.value.via {
+            Some(via) => text(&Spanned::new(via.to_string(), access.span), scope)?,
+            None => Value::Null,
+        };
+        let written = access.value.requirement(None).to_json();
+        value["access"] = json!({ "via": via, "keys": written });
+    }
+    if let Some(reasoning) = reasoning {
+        value["reasoning"] = json!({ "effort": reasoning.effort });
+    }
+    Some(())
 }
 
 /// The key of a `classify:`: each criterion as rendered (or the options expression), `none`, and
@@ -1422,6 +1505,7 @@ fn agent_value(a: &RawAgentAction, scope: Option<&Scope<'_>>) -> Option<Value> {
             json!({"save": opt_text(images.value.save.as_ref(), scope)?}),
         );
     }
+    selection_value(&mut value, (a.access.as_ref(), a.reasoning.as_ref()), scope)?;
     Some(value)
 }
 

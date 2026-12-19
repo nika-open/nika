@@ -337,7 +337,12 @@ pub(super) fn ceiling(wf: &RawWorkflow) -> CostCeiling {
             )]
             other => unreachable!("unknown action: {other:?}"),
         };
-        let model = model_override.or_else(|| default_model.clone());
+        // A closed model choice is priced at the member that costs the most (spec 01 §run).
+        let model = nika_check_analyzer::priciest_model(
+            wf,
+            model_override.or_else(|| default_model.clone()),
+            output_price_per_million,
+        );
 
         let iterations = nika_check_analyzer::iteration_count(wf, &task.value);
         // every retry attempt can spend the full per-call budget

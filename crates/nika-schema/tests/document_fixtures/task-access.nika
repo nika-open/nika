@@ -1,0 +1,33 @@
+# A task's own route (spec 01 §run): an infer: and an agent: each select theirs
+# beside their model, in the shapes of run.access and run.reasoning, and an
+# input picks the agent's route from a closed choice the file names.
+nika: task-access
+model: openai/gpt-6-astra
+inputs:
+  seat: { type: { enum: [codex, claude-code] }, default: codex }
+run:
+  access:
+    via: codex
+    protocol: acp
+tasks:
+  draft:
+    infer:
+      prompt: "Draft the release notes in three bullets."
+      max_tokens: 400
+      access:
+        via: openai
+        protocol: api
+        fallback: none
+      reasoning:
+        effort: low
+  review:
+    after: { draft: success }
+    agent:
+      prompt: "Review the draft: ${{ tasks.draft.output }}"
+      access:
+        via: "${{ inputs.seat }}"
+        protocol: acp
+      reasoning:
+        effort: high
+outputs:
+  review: ${{ tasks.review.output }}

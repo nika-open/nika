@@ -121,6 +121,9 @@ pub(crate) struct RunVerdict {
     failure: Option<nika_runtime::TaskErrorRecord>,
     paused: Option<PausedLeg>,
     pub(crate) trace: Option<std::path::PathBuf>,
+    /// The runtime drove this run to its terminal frame. Only the lanes that drove it set it:
+    /// an exit 0 without it is a run that never ran (#2450).
+    settled: bool,
 }
 
 struct PausedLeg {
@@ -137,6 +140,22 @@ impl RunVerdict {
             failure: None,
             paused: None,
             trace: None,
+            settled: false,
+        }
+    }
+
+    /// Exit 0 says a run settled, and only that (#2450): a verdict that would exit 0 for a run
+    /// the runtime never drove is refused with the environment code, and the refusal is said,
+    /// once, on the lane the reader reads. A preview (`--dry-run`) runs nothing by contract and
+    /// keeps its own exit.
+    pub(super) fn settled_or_refused(self, preview: bool, machine: bool) -> Self {
+        if self.code != exit::OK || self.settled || preview {
+            return self;
+        }
+        epilogue::say_typed_refusal("run_unsettled", epilogue::UNSETTLED, machine);
+        Self {
+            code: exit::ENV,
+            ..self
         }
     }
 
@@ -1061,6 +1080,8 @@ async fn execute(
     // `entropy: none | seeded(N)` mints deterministic stamps (replayable
     // journals), ambient keeps the live `UUIDv7`+wall-clock stamper.
     let mut stamper = nika_runtime::RunSeams::of(wf.run.as_ref().map(|s| &s.value)).stamper();
+    // #2453 · what a seat advised after a refusal or a failed turn must run.
+    let ask = nika_cli_host::seat_advice::SeatAsk::new(wf, report, model_override);
     if output_json {
         execute_output_json_lane(
             runtime,
@@ -1072,7 +1093,7 @@ async fn execute(
             trace,
             (identity.0, origins),
             carry,
-            scoped,
+            (scoped, &ask),
         )
         .await
     } else if json {
@@ -1085,7 +1106,7 @@ async fn execute(
             trace,
             (identity, origins),
             carry,
-            (scoped, gc),
+            (scoped, gc, &ask),
         )
         .await
     } else {
@@ -1100,7 +1121,7 @@ async fn execute(
             identity.0,
             model_override,
             carry,
-            scoped,
+            (scoped, &ask),
             cancel,
         )
         .await
@@ -1126,7 +1147,7 @@ async fn execute_output_json_lane(
     trace: TraceFileSink,
     (execution, origins): (nika_types::id::ExecutionId, &nika_runtime::WriteOrigins),
     carry: &str,
-    scoped: bool,
+    (scoped, ask): (bool, &nika_cli_host::seat_advice::SeatAsk<'_>),
 ) -> RunVerdict {
     let mut fold = FoldSink::on_stderr(theme, RenderMode::Plain);
     fold.set_plan(plan_waves(wf, report));
@@ -1134,28 +1155,22 @@ async fn execute_output_json_lane(
     fold.set_source_path(file);
     let tee = Tee::new(fold, trace);
     let mut events = ExecutionSink::new(tee, execution);
-    let (code, outcome) = drive(runtime, stamper, &mut events, scoped).await;
+    let (code, outcome) = drive(runtime, stamper, &mut events, (scoped, ask)).await;
     let (mut sink, mut trace) = events.into_inner().into_parts();
     sink.print_final();
     // R4 — the auth-class tail rides stderr (stdout stays the clean
     // JSON object · the export contract).
     if code == exit::WORKFLOW {
         let mut err = std::io::stderr().lock();
-        nika_cli_host::probe::print_seat_escape(
+        nika_cli_host::probe::print_seat_escape_with(
             epilogue::failure_witnesses(sink.view(), wf),
             "nika run: ",
             &mut err,
+            || nika_cli_host::seat_advice::seat_advice(ask, seat_of(runtime)),
         );
     }
     // Pause delivery is journaled before the seal (ADR-111).
-    if let (Some(p), Some(pause)) = (
-        trace.path().map(std::path::Path::to_path_buf),
-        outcome.paused.as_ref(),
-    ) {
-        let hint = epilogue::resume_hint_line(file, &p, pause, carry);
-        let label = notify::workflow_label(wf);
-        notify::deliver_paused(&label, pause, &p, &hint, stamper, &mut trace).await;
-    }
+    deliver_pause((file, wf, carry), &outcome, stamper, &mut trace).await;
     // Quarantine failed outputs before the seal (F-P14).
     let teardown = attended_facts(wf, report, &outcome, trace.path(), origins);
     let trace_path = match surfaced_trace(surface_trace(
@@ -1204,7 +1219,28 @@ async fn execute_output_json_lane(
         failure: first_failure(&outcome),
         paused: None,
         trace: trace_path,
+        settled: true,
     }
+}
+
+/// A paused run tells the person where it waits, from the trace it is
+/// about to seal: delivery is journaled before the seal (ADR-111), the same
+/// way on every lane.
+async fn deliver_pause(
+    (file, wf, carry): (&str, &RawWorkflow, &str),
+    outcome: &RunOutcome,
+    stamper: &mut dyn Stamper,
+    trace: &mut TraceFileSink,
+) {
+    let (Some(p), Some(pause)) = (
+        trace.path().map(std::path::Path::to_path_buf),
+        outcome.paused.as_ref(),
+    ) else {
+        return;
+    };
+    let hint = epilogue::resume_hint_line(file, &p, pause, carry);
+    let label = notify::workflow_label(wf);
+    notify::deliver_paused(&label, pause, &p, &hint, stamper, trace).await;
 }
 
 /// NDJSON lane: stdout stays byte-exact; the trace note rides stderr.
@@ -1221,21 +1257,18 @@ async fn execute_json_lane(
         &nika_runtime::WriteOrigins,
     ),
     carry: &str,
-    (scoped, gc): (bool, &nika_cli_host::retention::RunStartGc),
+    (scoped, gc, ask): (
+        bool,
+        &nika_cli_host::retention::RunStartGc,
+        &nika_cli_host::seat_advice::SeatAsk<'_>,
+    ),
 ) -> RunVerdict {
     let tee = Tee::new(JsonSink::new(std::io::stdout().lock()), trace);
     let mut events = ExecutionSink::new(tee, identity.0);
-    let (code, outcome) = drive(runtime, stamper, &mut events, scoped).await;
+    let (code, outcome) = drive(runtime, stamper, &mut events, (scoped, ask)).await;
     let (tee, diagnostic) = events.into_publication_parts();
     let (mut sink, mut trace) = tee.into_parts();
-    if let (Some(p), Some(pause)) = (
-        trace.path().map(std::path::Path::to_path_buf),
-        outcome.paused.as_ref(),
-    ) {
-        let hint = epilogue::resume_hint_line(file, &p, pause, carry);
-        let label = notify::workflow_label(wf);
-        notify::deliver_paused(&label, pause, &p, &hint, stamper, &mut trace).await;
-    }
+    deliver_pause((file, wf, carry), &outcome, stamper, &mut trace).await;
     let mut teardown = attended_facts(wf, report, &outcome, trace.path(), origins);
     teardown.sdk_receipt = Some(nika_cli_host::run_settlement::local_receipt_binding(
         identity.0, identity.1,
@@ -1307,6 +1340,7 @@ async fn execute_json_lane(
         }),
         paused: None,
         trace: trace_path,
+        settled: true,
     }
 }
 
@@ -1323,7 +1357,7 @@ async fn execute_fold_lane(
     execution: nika_types::id::ExecutionId,
     model_override: Option<&str>,
     carry: &str,
-    scoped: bool,
+    (scoped, ask): (bool, &nika_cli_host::seat_advice::SeatAsk<'_>),
     cancel: &nika_types::cancel::CancelCtx,
 ) -> RunVerdict {
     let plan = plan_waves(wf, report);
@@ -1354,7 +1388,7 @@ async fn execute_fold_lane(
         trace,
     );
     let mut events = ExecutionSink::new(tee, execution);
-    let (code, outcome) = drive(runtime, stamper, &mut events, scoped).await;
+    let (code, outcome) = drive(runtime, stamper, &mut events, (scoped, ask)).await;
     // The run settled: stop riders before the epilogue.
     if let Some(ticker) = &ticker {
         ticker.abort();
@@ -1363,14 +1397,7 @@ async fn execute_fold_lane(
         spinner.abort();
     }
     let (_inner, mut trace) = events.into_inner().into_parts();
-    if let (Some(p), Some(pause)) = (
-        trace.path().map(std::path::Path::to_path_buf),
-        outcome.paused.as_ref(),
-    ) {
-        let hint = epilogue::resume_hint_line(file, &p, pause, carry);
-        let label = notify::workflow_label(wf);
-        notify::deliver_paused(&label, pause, &p, &hint, stamper, &mut trace).await;
-    }
+    deliver_pause((file, wf, carry), &outcome, stamper, &mut trace).await;
     // Wave 2b · « wrote .nika/traces » only when a trace exists (a run
     // refused before its prologue writes none · the W1 gauntlet read
     // the line over an empty directory).
@@ -1398,7 +1425,7 @@ async fn execute_fold_lane(
         // #2164 · the card's pictures are read and drawn once the run is sealed.
         (mode, (mode == RenderMode::Live).then_some(theme)),
         (file, carry),
-        resumed,
+        (resumed, (ask, seat_of(runtime))),
         code,
     )
 }
@@ -1415,7 +1442,10 @@ fn fold_lane_verdict(
     trace: TraceFileSink,
     (mode, draw): (RenderMode, Option<Theme>),
     (file, carry): (&str, &str),
-    resumed: bool,
+    (resumed, (ask, seat)): (
+        bool,
+        (&nika_cli_host::seat_advice::SeatAsk<'_>, Option<&str>),
+    ),
     code: u8,
 ) -> RunVerdict {
     // The spec §3.3 final-frame pointer (`trace: …`) — under the frame
@@ -1431,10 +1461,11 @@ fn fold_lane_verdict(
     // machine has a signed-in seat.
     if code == exit::WORKFLOW {
         let mut out = std::io::stdout().lock();
-        nika_cli_host::probe::print_seat_escape(
+        nika_cli_host::probe::print_seat_escape_with(
             epilogue::failure_witnesses(sink.view(), wf),
             "  ",
             &mut out,
+            || nika_cli_host::seat_advice::seat_advice(ask, seat),
         );
     }
     // F-P14 · the failure lane's quarantine runs BEFORE the seal.
@@ -1493,6 +1524,7 @@ fn fold_lane_verdict(
         failure: first_failure(outcome),
         paused,
         trace: trace_path,
+        settled: true,
     }
 }
 
@@ -1580,16 +1612,20 @@ where
     D: nika_kernel::ai::tool_defs::ToolDefinitionProviderDyn,
     C: nika_kernel::clock::ClockDyn + Sync,
 {
-    map_run_result(runtime.run(wf, report, stamper, sink).await)
+    map_run_result(
+        runtime.run(wf, report, stamper, sink).await,
+        nika_cli_host::probe::seat_escape_tail,
+    )
 }
 
 async fn drive(
     runtime: &AuthorizedRuntime,
     stamper: &mut dyn Stamper,
     sink: &mut dyn EventSink,
-    scoped: bool,
+    (scoped, ask): (bool, &nika_cli_host::seat_advice::SeatAsk<'_>),
 ) -> (u8, RunOutcome) {
-    let (code, mut outcome) = map_run_result(runtime.run(stamper, sink).await);
+    let advice = || nika_cli_host::seat_advice::seat_advice(ask, seat_of(runtime));
+    let (code, mut outcome) = map_run_result(runtime.run(stamper, sink).await, advice);
     if scoped {
         outcome.outputs = epilogue::scoped_outputs(&outcome);
     }
@@ -1629,7 +1665,18 @@ fn guarded_file_changed(settlement: &nika_event::settlement::RunSettlement) -> b
 /// refusal settles the outcome as `failed` · `refused` with its cause, so
 /// `run_settled` names its `error` on EVERY failed frame (wave 2b ·
 /// ADR-128).
-fn map_run_result(result: Result<RunOutcome, RuntimeError>) -> (u8, RunOutcome) {
+/// The seat this run was refused on or ran on (the seat its plan holds, else the operator's
+/// pin): the one seat the advice after its refusal or its failed turn never names (#2453).
+fn seat_of(runtime: &AuthorizedRuntime) -> Option<&str> {
+    let plan = runtime.access_plan()?;
+    plan.seat.as_deref().or(plan.pin.as_deref())
+}
+
+/// `advice` is asked for the line that follows a refused access path, once the refusal earns it.
+fn map_run_result(
+    result: Result<RunOutcome, RuntimeError>,
+    advice: impl FnOnce() -> Option<String>,
+) -> (u8, RunOutcome) {
     match result {
         Ok(outcome) => {
             // Paused wins the mapping (ADR-099 rider): non-zero on purpose
@@ -1666,7 +1713,7 @@ fn map_run_result(result: Result<RunOutcome, RuntimeError>) -> (u8, RunOutcome) 
                 // no pin heals it.
                 if matches!(err, RuntimeError::AccessNoPath { .. })
                     && !nika_cli_host::probe::declared_route_witness(&err.to_string())
-                    && let Some(tail) = nika_cli_host::probe::seat_escape_tail()
+                    && let Some(tail) = advice()
                 {
                     let _ = writeln!(stderr, "nika run: {tail}");
                 }

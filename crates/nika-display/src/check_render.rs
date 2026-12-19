@@ -18,6 +18,7 @@ use nika_schema::raw::{RawAction, RawWorkflow};
 use nika_schema::types::VarDecl;
 
 use crate::claims::types_claim;
+use crate::render::escape_controls;
 use crate::theme::{Role, Theme};
 
 pub use crate::check_models::{ModelFinding, ModelsAudit};
@@ -867,7 +868,7 @@ fn composition_rung(out: &mut String, report: &CheckReport, wf: &RawWorkflow, t:
         report
             .composition
             .iter()
-            .map(nika_check::CompositionFinding::row)
+            .map(|finding| escape_controls(&finding.row()).into_owned())
             .collect(),
     );
 }
@@ -1013,7 +1014,12 @@ fn plan(out: &mut String, report: &CheckReport, wf: &RawWorkflow, t: Theme) {
                 .map(|task| {
                     let (verb, target) = verb_of(&task.value.action, wf);
                     match target {
-                        Some(target) => format!("{} ({verb} · {target})", task.value.id.value),
+                        // The target is the file's own word (a path, a program, a model).
+                        Some(target) => format!(
+                            "{} ({verb} · {})",
+                            task.value.id.value,
+                            escape_controls(&target)
+                        ),
                         None => format!("{} ({verb})", task.value.id.value),
                     }
                 })

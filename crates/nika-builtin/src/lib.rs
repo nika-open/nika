@@ -1859,6 +1859,10 @@ mod boundary_dispatch_tests;
 /// A chart's `.vl.json` is judged at run as its `out` is.
 #[cfg(test)]
 mod chart_vega_dispatch_tests;
+/// A file a builtin rewrites keeps its permission bits.
+#[cfg(test)]
+#[cfg(unix)]
+mod file_rights_dispatch_tests;
 #[cfg(test)]
 mod raw_fs_ratchet_tests;
 #[cfg(test)]

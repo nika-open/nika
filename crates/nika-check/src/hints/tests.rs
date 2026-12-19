@@ -57,9 +57,12 @@ fn a_reasoning_model_without_a_thinking_budget_gets_the_teaching() {
         "a reasoning model without a thinking budget gets the teaching"
     );
 
-    // Declared thinking · a no-think model · a templated seat · no cap:
-    // nothing to teach in any of the four.
+    // Declared thinking · a no-think model · a templated seat · no cap ·
+    // the mock under any letter case (its fixture row claims every
+    // capability, and a blank mock answer costs nothing): nothing to teach.
     for yaml in [
+        "nika: w\ntasks:\n  t:\n    infer:\n      model: \"mock/echo\"\n      max_tokens: 500\n      prompt: hi\n",
+        "nika: w\ntasks:\n  t:\n    infer:\n      model: \"Mock/echo\"\n      max_tokens: 500\n      prompt: hi\n",
         "nika: w\ntasks:\n  t:\n    infer:\n      model: \"openai/o3\"\n      max_tokens: 500\n      thinking: { enabled: true }\n      prompt: hi\n",
         "nika: w\ntasks:\n  t:\n    infer:\n      model: \"openai/gpt-4o-mini\"\n      max_tokens: 500\n      prompt: hi\n",
         "nika: w\ninputs:\n  seat:\n    type: string\n    default: \"openai/o3\"\ntasks:\n  t:\n    infer:\n      model: \"${{ inputs.seat }}\"\n      max_tokens: 500\n      prompt: hi\n",

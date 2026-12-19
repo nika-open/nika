@@ -483,7 +483,9 @@ struct RunArgs {
     #[arg(long, conflicts_with_all = ["no_progress", "json", "output"])]
     quiet: bool,
     /// Plan only — show the static plan and execute ZERO effects (spec §10).
-    /// This preview does not judge --max-cost-usd; the real run judges the budget.
+    /// Under a budget (`--max-cost-usd` or the project `ceiling:`) it still exits
+    /// 0, and says on a `budget:` line whether the real run's budget gate
+    /// (NIKA-1709) admits or refuses it (`budget` in the JSON plan).
     /// With `--json`: ONE versioned plan object (`plan_version: 1` — waves ·
     /// cost ceiling · permits · requirements) instead of the human preview.
     /// `--output` stays refused (an outputs export of a run that never
@@ -581,9 +583,10 @@ struct RunArgs {
     /// `NIKA_NO_TRACE_FILE` (any non-empty value) opts out globally.
     #[arg(long)]
     no_trace_file: bool,
-    /// Hide the per-task output summaries (`→ {…} · 312B`) on the live
-    /// storyboard. Interactive TTY only — pipes · CI · the machine modes
-    /// never carry them anyway.
+    /// Hide the output previews: the per-task summaries (`→ {…} · 312B`)
+    /// on the live storyboard, and the workflow `outputs:` values the human
+    /// close ends with (the card then names their keys only). The machine
+    /// modes never carry them anyway.
     #[arg(long)]
     no_outputs: bool,
     /// Operator run budget over METERED spend (USD). Refuses to start

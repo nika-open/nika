@@ -183,6 +183,7 @@ pub nika_verb_agent::errors::VerbAgentError::NoImage
 pub nika_verb_agent::errors::VerbAgentError::NoImage::draws: core::option::Option<alloc::string::String>
 pub nika_verb_agent::errors::VerbAgentError::NoImage::folder: core::option::Option<alloc::string::String>
 pub nika_verb_agent::errors::VerbAgentError::NoImage::partial_output: alloc::string::String
+pub nika_verb_agent::errors::VerbAgentError::NoImage::refusal: core::option::Option<alloc::string::String>
 pub nika_verb_agent::errors::VerbAgentError::NoImage::reported: usize
 pub nika_verb_agent::errors::VerbAgentError::NoImage::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
 #[non_exhaustive] pub nika_verb_agent::errors::VerbAgentError::OperatorStopped
@@ -909,6 +910,7 @@ pub nika_verb_agent::VerbAgentError::NoImage
 pub nika_verb_agent::VerbAgentError::NoImage::draws: core::option::Option<alloc::string::String>
 pub nika_verb_agent::VerbAgentError::NoImage::folder: core::option::Option<alloc::string::String>
 pub nika_verb_agent::VerbAgentError::NoImage::partial_output: alloc::string::String
+pub nika_verb_agent::VerbAgentError::NoImage::refusal: core::option::Option<alloc::string::String>
 pub nika_verb_agent::VerbAgentError::NoImage::reported: usize
 pub nika_verb_agent::VerbAgentError::NoImage::spend: alloc::boxed::Box<nika_types::cost::SpendOnFailure>
 #[non_exhaustive] pub nika_verb_agent::VerbAgentError::OperatorStopped

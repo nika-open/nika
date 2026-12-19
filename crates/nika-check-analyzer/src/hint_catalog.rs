@@ -182,6 +182,31 @@ const ROWS: &[(&str, &str)] = &[
          Advisory (`is_clean` ignores it)",
     ),
     (
+        "folder-grant",
+        "a literal `mkdir` on a write grant's folder. `folder-grant/001`: the \
+         grant is written without a trailing `/` (`out`) and does not say it \
+         names a folder: write `out/`, and the folder is made before the command \
+         starts; for a tool that must create the folder itself, grant the folder \
+         that holds it. `folder-grant/002`: the engine makes the folder, so a \
+         `mkdir` without `-p` stops at \"File exists\": drop it or use `mkdir -p`",
+    ),
+    (
+        "folder-grant/001",
+        "a `mkdir` argv or shell segment names the path of a bare write grant \
+         under the run root (no `*`, no trailing `/`, holding no other grant). \
+         Write the grant as `out/` and the folder is made before the command \
+         starts, or grant the folder that holds it when the tool must create the \
+         folder itself. Advisory (`is_clean` ignores it)",
+    ),
+    (
+        "folder-grant/002",
+        "a `mkdir` without `-p` names a folder a write grant names (`out/`, \
+         `out/**`, `out` holding another grant), at no project path: on Linux \
+         and macOS the engine makes it before the command runs, unless a link \
+         stands above it, so the `mkdir` stops at \"File exists\". Drop it, or \
+         use `mkdir -p`. Advisory (`is_clean` ignores it)",
+    ),
+    (
         "swallowed-exit",
         "`capture: structured` makes a non-zero exit DATA, not a failure, and \
          nothing reads `exit_code` — a failing command here reports success. \

@@ -98,7 +98,7 @@ pub use lookup::{
     find_pricing_scoped,
 };
 #[cfg(feature = "providers")]
-pub use lookup::{find_provider, model_facts, model_interface};
+pub use lookup::{find_provider, is_mock_model, model_facts, model_interface};
 #[cfg(all(feature = "serde", feature = "providers", feature = "capabilities"))]
 pub use output::output_caps;
 #[cfg(all(feature = "providers", feature = "capabilities"))]

@@ -137,13 +137,15 @@ after the walk is not seen.
 
 `replace_file(path, body, mode, durability)` stages a whole file and publishes
 it by rename: a new temporary beside `path`, created with `O_CREAT | O_EXCL` (it
-never opens an entry already there and never follows a link at that name), its
-mode set at creation or through the open file before any byte, the bytes written
-through that file, then one `rename` over `path`; any failure removes the
-temporary. `O_EXCL` is the guarantee: the temporary's name is random and hard to
+never opens an entry already there and never follows a link at that name). A new
+file gets its mode at creation; one that takes a replaced file's mode, or exact
+bits, is created `0600` and takes them through the open file once every byte is
+written. Then one `rename` over `path`; any failure removes the temporary. `O_EXCL` is the guarantee: the temporary's name is random and hard to
 guess, which keeps collisions rare, but that is not promised. `ReplaceMode::New(bits)`
 gives a new file's mode under the umask, `KeepOr(bits)` keeps a replaced regular
-file's permission bits (never a set-id bit), `Exactly(bits)` sets them.
+file's permission bits (never a set-id bit), with its group and owner where the
+process may set them (where the group may not be, the group and other bits are
+those both held), `Exactly(bits)` sets them.
 `Durability::Unsynced` adds no sync, `Data` runs `sync_data` and `All` runs
 `sync_all` before the rename; each caller keeps the durability it had before it
 moved to this stage. A link at `path` is replaced, never written through;

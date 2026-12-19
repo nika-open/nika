@@ -835,6 +835,7 @@ pub nika_display::check_render::VerdictLayers::capacity_fit: bool
 pub nika_display::check_render::VerdictLayers::network_tasks: alloc::vec::Vec<alloc::string::String>
 pub nika_display::check_render::VerdictLayers::seat_served: alloc::vec::Vec<alloc::string::String>
 pub nika_display::check_render::VerdictLayers::valid: bool
+pub nika_display::check_render::VerdictLayers::warnings: alloc::vec::Vec<alloc::string::String>
 impl nika_display::check_render::VerdictLayers
 pub fn nika_display::check_render::VerdictLayers::new(valid: bool, access_ready: core::option::Option<bool>, access_lines: alloc::vec::Vec<alloc::string::String>, capacity_fit: bool, blockers: alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn nika_display::check_render::VerdictLayers::run_ready(&self) -> core::option::Option<bool>

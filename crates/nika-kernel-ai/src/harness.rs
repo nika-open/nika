@@ -1083,8 +1083,10 @@ pub enum HarnessError {
         /// that the app's sign-in expired or was revoked.
         reason: String,
     },
-    /// The session died mid-run (process exit · wire breakdown).
-    #[error("harness session failed: {reason}")]
+    /// The session died mid-run (process exit · wire breakdown). When the agent application
+    /// could not even start because the host's sandbox denied it a local port, the message says
+    /// so in plain words, with what was spent and what to do.
+    #[error("harness session failed: {reason}{}", host_sandbox_words(.reason))]
     Session {
         /// The transport-level cause.
         reason: String,
@@ -1180,7 +1182,9 @@ impl HarnessError {
     #[must_use]
     pub fn is_transient(&self) -> bool {
         match self {
-            Self::Session { .. } => true,
+            // A host sandbox that denies the application its local port denies it again on
+            // every retry: only a change of the host's policy heals it.
+            Self::Session { reason } => !host_denied_local_bind(reason),
             Self::TurnFailed { retry_offered, .. } => *retry_offered,
             Self::Unavailable { .. } | Self::Refused { .. } | Self::Selection { .. } => false,
         }
@@ -1198,6 +1202,32 @@ impl HarnessError {
             Self::Selection { .. } => "selection",
             Self::TurnFailed { .. } => "turn_failed",
         }
+    }
+}
+
+/// Whether a session failure says the host denied the agent application a local port, so the
+/// application never started. Measured on 16 December 2026: Antigravity CLI 1.5.29 started under
+/// a sandbox that denies `network-bind` (a Codex workspace sandbox, or `sandbox-exec` with
+/// `(deny network-bind)`) fails `session/new` with `Failed to start Antigravity: language server
+/// failed to start: listen tcp 127.0.0.1:0: bind: operation not permitted (jsonrpc -32603)`
+/// before any prompt. The words are the operating system's, so any application that listens on
+/// a local port is read the same way, whatever its name.
+#[must_use]
+fn host_denied_local_bind(reason: &str) -> bool {
+    let lower = reason.to_ascii_lowercase();
+    lower.contains("bind: operation not permitted") || lower.contains("bind: permission denied")
+}
+
+/// The words that follow a [`HarnessError::Session`] whose application the host's sandbox kept
+/// from starting: what happened, what it cost, and the actions that are actually available.
+fn host_sandbox_words(reason: &str) -> &'static str {
+    if host_denied_local_bind(reason) {
+        " · the agent application could not start: the sandbox this run is in denies it a local \
+         port. No prompt was sent and nothing was spent. Let this command open a local port \
+         (allow network access for the sandboxed workspace) or run it outside the sandbox, then \
+         run again; retrying in the same sandbox fails the same way"
+    } else {
+        ""
     }
 }
 

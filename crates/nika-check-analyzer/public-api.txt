@@ -348,6 +348,10 @@ pub mod nika_check_analyzer::exec_read_path
 pub const nika_check_analyzer::exec_read_path::RULE: &str
 pub fn nika_check_analyzer::exec_read_path::scan(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<nika_check_analyzer::exec_read_path::Site>
 pub type nika_check_analyzer::exec_read_path::Site = (alloc::string::String, &'static str, alloc::string::String)
+pub mod nika_check_analyzer::folder_grant
+pub const nika_check_analyzer::folder_grant::PLAIN_MKDIR_RULE: &str
+pub const nika_check_analyzer::folder_grant::RULE: &str
+pub fn nika_check_analyzer::folder_grant::scan(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<nika_check_analyzer::exec_read_path::Site>
 pub mod nika_check_analyzer::gates
 #[non_exhaustive] pub enum nika_check_analyzer::gates::Gate
 pub nika_check_analyzer::gates::Gate::Closed

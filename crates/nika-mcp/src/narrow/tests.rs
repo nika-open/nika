@@ -222,7 +222,17 @@ fn schema_answers_one_path_with_the_definitions_it_uses() {
     let infer = parsed("nika_schema", json!({ "path": "tasks.*.infer" }));
     assert_eq!(infer["schema"], root["$defs"]["infer"]);
     let used: Vec<&String> = infer["$defs"].as_object().expect("defs").keys().collect();
-    assert_eq!(used, ["promptText", "schemaContract"]);
+    // A task's own route and effort, and the alternatives of its `fallback:` list, come with it.
+    assert_eq!(
+        used,
+        [
+            "accessAlternative",
+            "accessSelection",
+            "promptText",
+            "reasoningSelection",
+            "schemaContract"
+        ]
+    );
     let classify = parsed("nika_schema", json!({ "path": "tasks.*.infer.classify" }));
     assert!(
         classify.to_string().contains("min_confidence"),

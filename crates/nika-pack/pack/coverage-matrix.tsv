@@ -229,6 +229,26 @@ envelope	NIKA-PARSE	check-reject	conformance/tests/core/envelope/099-agent-acces
 envelope	(positive)	positive-check	conformance/tests/core/envelope/100-run-access-via-input-profile-selects-acp-passes
 envelope	NIKA-PARSE	check-reject	conformance/tests/core/envelope/101-run-access-via-input-without-protocol-refused
 envelope	NIKA-PARSE	check-reject	conformance/tests/core/envelope/102-task-access-via-input-without-protocol-refused
+envelope	(positive)	positive-check	conformance/tests/core/envelope/103-run-access-fallback-list-passes
+envelope	(positive)	positive-check	conformance/tests/core/envelope/104-task-access-fallback-list-passes
+envelope	(positive)	positive-check	conformance/tests/core/envelope/105-access-fallback-via-from-input-passes
+envelope	(positive)	positive-check	conformance/tests/core/envelope/106-access-fallback-alternative-profile-passes
+envelope	(positive)	positive-check	conformance/tests/core/envelope/107-access-fallback-alternative-every-key-passes
+envelope	NIKA-PARSE	check-reject	conformance/tests/core/envelope/108-access-fallback-empty-list-refused
+envelope	NIKA-PARSE	check-reject	conformance/tests/core/envelope/109-access-fallback-five-alternatives-refused
+envelope	NIKA-PARSE	check-reject	conformance/tests/core/envelope/110-access-fallback-alternative-unknown-key-refused
+envelope	NIKA-PARSE	check-reject	conformance/tests/core/envelope/111-access-fallback-alternative-without-via-refused
+envelope	NIKA-PARSE	check-reject	conformance/tests/core/envelope/112-access-fallback-alternative-via-from-input-refused
+envelope	NIKA-PARSE	check-reject	conformance/tests/core/envelope/113-access-fallback-alternative-without-protocol-refused
+envelope	NIKA-PARSE	check-reject	conformance/tests/core/envelope/114-access-fallback-alternative-model-template-refused
+envelope	NIKA-PARSE	check-reject	conformance/tests/core/envelope/115-access-fallback-alternative-effort-template-refused
+envelope	NIKA-PARSE	check-reject	conformance/tests/core/envelope/116-access-fallback-inside-an-alternative-refused
+envelope	NIKA-PARSE	check-reject	conformance/tests/core/envelope/117-access-fallback-list-without-via-refused
+envelope	NIKA-PARSE	check-reject	conformance/tests/core/envelope/118-access-fallback-duplicate-alternative-refused
+envelope	NIKA-PARSE	check-reject	conformance/tests/core/envelope/119-access-fallback-alternative-equal-to-selection-refused
+envelope	NIKA-PARSE	check-reject	conformance/tests/core/envelope/120-access-fallback-alternative-profile-api-refused
+envelope	NIKA-PARSE	check-reject	conformance/tests/core/envelope/121-access-fallback-list-without-protocol-refused
+envelope	NIKA-PARSE	check-reject	conformance/tests/core/envelope/122-access-fallback-alternative-other-protocol-refused
 verbs	NIKA-AGENT-003	check-reject	conformance/tests/core/verbs-shape/023-agent-skill-missing-refused
 verbs	NIKA-AGENT-003	check-reject	conformance/tests/core/verbs-shape/026-agent-skill-templated-path-refused
 verbs	NIKA-SEC-004	check-reject	conformance/tests/deep/029-skill-outside-fs-read-boundary-refused
@@ -273,6 +293,14 @@ envelope	NIKA-INFER-001	run-fail	conformance/tests/runtime/access-harness/036-fi
 envelope	(positive)	positive-run	conformance/tests/runtime/access-harness/037-file-acp-profile-omitted-protocol-selects-acp
 envelope	(positive)	positive-run	conformance/tests/runtime/access-harness/038-file-task-route-beside-the-run-route
 envelope	(positive)	positive-run	conformance/tests/runtime/access-harness/039-file-input-picks-the-route
+envelope	(positive)	positive-run	conformance/tests/runtime/access-harness/040-file-fallback-unreachable-at-launch-second-serves
+envelope	(positive)	positive-run	conformance/tests/runtime/access-harness/041-file-fallback-model-not-offered-second-serves
+envelope	NIKA-INFER-001	run-fail	conformance/tests/runtime/access-harness/042-file-fallback-seat-quota-after-prompt-never-tries-second
+envelope	NIKA-TIMEOUT-001	run-fail	conformance/tests/runtime/access-harness/043-file-fallback-timeout-never-tries-second
+envelope	NIKA-INFER-001	run-fail	conformance/tests/runtime/access-harness/044-file-fallback-session-death-never-tries-second
+envelope	NIKA-1803	admission-refuse	conformance/tests/runtime/access-harness/045-file-fallback-no-route-admissible-refused
+envelope	(positive)	positive-run	conformance/tests/runtime/access-harness/046-file-fallback-rendered-selection-not-tried-twice
+envelope	NIKA-INFER-001	run-fail	conformance/tests/runtime/access-harness/047-file-fallback-quota-after-update-never-tries-second
 verbs	NIKA-BUILTIN	check-reject	conformance/tests/stdlib/hash/009-content-null-refused
 verbs	(positive)	positive-check	conformance/tests/stdlib/hash/010-empty-content-valid
 verbs	NIKA-BUILTIN	check-reject	conformance/tests/stdlib/hash/011-content-missing-refused
@@ -342,9 +370,11 @@ verbs	NIKA-INFER-008	check-reject	conformance/tests/core/infer-classify/028-deci
 verbs	NIKA-INFER-008	check-reject	conformance/tests/core/infer-classify/029-decision-model-with-vision-refused
 verbs	NIKA-VAR-003	check-reject	conformance/tests/core/infer-classify/030-binding-unoffered-probability-refused
 verbs	NIKA-PARSE	check-reject	conformance/tests/core/infer-classify/031-options-two-expressions-refused
+verbs	NIKA-INFER-008	check-reject	conformance/tests/core/infer-classify/032-decision-model-alternative-without-classify-refused
 verbs	(positive)	positive-check	conformance/tests/stdlib/providers/008-valid-decision-typesafe
 verbs	NIKA-INFER-008	check-reject	conformance/tests/stdlib/providers/009-typesafe-unlisted-version-refused
 verbs	NIKA-INFER-008	check-reject	conformance/tests/stdlib/providers/010-typesafe-without-classify-refused
+verbs	NIKA-PROVIDER	check-reject	conformance/tests/stdlib/providers/011-access-fallback-alternative-unknown-provider-refused
 verbs	NIKA-INFER-007	run-fail	DECLARED-UNQUALIFIED (engine-runtime; 02 §Classification: a validated answer whose confidence is below classify.min_confidence, or null under it, fails the task, not transient, the answer at error.details.classification beside error.details.min_confidence and never the task output; mock/echo under a floor is the offline case; no runtime fixture yet)
 verbs	NIKA-INFER-008	run-fail	DECLARED-UNQUALIFIED (engine-runtime; 02 §Classification: options that render at run to a value breaking the options law, and a model rendered at run that is a decision model on an infer: without classify:, on an agent: or beside temperature:, thinking: or vision:, each refused before any provider call; no runtime fixture yet)
 verbs	NIKA-INFER-002	run-fail	DECLARED-UNQUALIFIED (engine-runtime; 02 §Classification: an answer whose choice is not an offered key, whose probabilities do not map exactly the offered keys to numbers in [0, 1], or whose confidence is neither such a number nor null, never coerced and never the task output; no runtime fixture yet)
@@ -557,6 +587,9 @@ verbs	(positive)	positive-check	conformance/tests/core/verbs-shape/054-agent-ima
 verbs	NIKA-INFER-006	check-reject	conformance/tests/core/verbs-shape/055-agent-images-draw-own-codex-under-claude-code-run-refused
 verbs	NIKA-INFER-006	check-reject	conformance/tests/core/verbs-shape/056-agent-images-draw-input-may-pick-codex-refused
 verbs	NIKA-INFER-006	check-reject	conformance/tests/core/verbs-shape/057-agent-images-draw-own-input-may-pick-codex-refused
+verbs	(positive)	positive-check	conformance/tests/core/verbs-shape/058-agent-vision-alternatives-on-seats-valid
+verbs	NIKA-INFER-006	check-reject	conformance/tests/core/verbs-shape/059-agent-images-draw-alternative-codex-refused
+verbs	(positive)	positive-check	conformance/tests/core/verbs-shape/060-agent-images-draw-alternatives-claude-code-valid
 authority	NIKA-AUTH-006	check-reject	conformance/tests/core/authority/069-agent-images-draw-absent-permits-refused
 authority	NIKA-SEC-004	check-reject	conformance/tests/core/authority/070-agent-images-draw-outside-tools-refused
 authority	(positive)	positive-check	conformance/tests/core/authority/071-agent-images-draw-tools-glob-passes

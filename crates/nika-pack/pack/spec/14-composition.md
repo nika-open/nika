@@ -128,7 +128,8 @@ A composition is well-formed iff **all ten** hold:
 
 A child workflow reads its own file's `access:` and `reasoning:`, never its
 parent's. The parent's `run.access` and `run.reasoning`, and the selection of
-any of its tasks, stop at the `invoke:` that runs the child; a child that
+any of its tasks, their `fallback:` lists included, stop at the `invoke:` that
+runs the child; a child that
 declares neither runs as any file that declares neither
 ([01 §run](./01-envelope.md#runaccess--runreasoning--the-route-and-the-native-effort-normative)).
 

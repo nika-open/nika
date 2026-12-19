@@ -1115,7 +1115,39 @@
           }
         ]
       },
-      "description": "How a model is reached · the route, its protocol, the service tier asked of it and the application profile it runs, dimensions distinct from the model's identity (`model:` stays the `<provider>/<name>` string). One shape, two places: `run.access` serves every `infer:`/`agent:` task that selects none of its own, and a task's `access:` beside its `model:` replaces the run's whole, never merged key by key. Every key is optional; an empty declaration selects nothing and is refused. A named profile beside `protocol: api` selects nothing that exists and is refused here. Every value is a literal, except `via`, which may be one `${{ inputs.<name> }}` with its protocol fixed beside it: a `protocol:`, or a `profile:`, which selects acp. This shape is the static contract, with one rule no schema can state: the input that `via` reads declares a closed choice (`type: { enum: [...] }`) whose every member is a route id, and always has a value (`required: true`, or a `default:`). Whether the route exists, speaks the protocol, serves the model, defines the named profile or offers the tier is judged by the engine before any inference (spec/01-envelope.md §run).",
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "required": [
+              "fallback"
+            ],
+            "properties": {
+              "fallback": {
+                "type": "array"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "via"
+            ],
+            "anyOf": [
+              {
+                "required": [
+                  "protocol"
+                ]
+              },
+              {
+                "required": [
+                  "profile"
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "description": "How a model is reached · the route, its protocol, the service tier asked of it and the application profile it runs, dimensions distinct from the model's identity (`model:` stays the `<provider>/<name>` string). One shape, two places: `run.access` serves every `infer:`/`agent:` task that selects none of its own, and a task's `access:` beside its `model:` replaces the run's whole, never merged key by key. Every key is optional; an empty declaration selects nothing and is refused. A named profile beside `protocol: api` selects nothing that exists and is refused here. Every value is a literal, except `via`, which may be one `${{ inputs.<name> }}` with its protocol fixed beside it: a `protocol:`, or a `profile:`, which selects acp. `fallback` is `none`, or a list of 1 to 4 alternatives, which needs a `via` and its protocol beside it (a `protocol:`, or a `profile:`, which selects acp). This shape is the static contract, with rules no schema can state: the input that `via` reads declares a closed choice (`type: { enum: [...] }`) whose every member is a route id, and always has a value (`required: true`, or a `default:`); every alternative of a list states the selection's protocol, and no two routes of a list are equal. Whether the route exists, speaks the protocol, serves the model, defines the named profile or offers the tier is judged by the engine before any inference (spec/01-envelope.md §run).",
       "properties": {
         "via": {
           "type": "string",
@@ -1130,10 +1162,22 @@
           "description": "The connection protocol the route MUST use · api (the route's inference API) · acp (an Agent Client Protocol session with an agent application). Only an ACP session satisfies acp: a direct CLI invocation of the same application does not. There is no third value."
         },
         "fallback": {
-          "enum": [
-            "none"
-          ],
-          "description": "What may replace the declared selection · none, also the meaning of an omitted fallback once access is declared: no other route, protocol, profile, model, effort or service tier, before admission or after it — an unavailable route refuses before inference and a route failing mid-run fails its task, never re-routed. Declared alternatives are unspecified; a later value is additive."
+          "if": {
+            "type": "array"
+          },
+          "then": {
+            "minItems": 1,
+            "maxItems": 4,
+            "items": {
+              "$ref": "#/$defs/accessAlternative"
+            }
+          },
+          "else": {
+            "enum": [
+              "none"
+            ]
+          },
+          "description": "What may replace the declared selection · none, also the meaning of an omitted fallback once access is declared: no other route, protocol, profile, model, effort or service tier, before admission or after it. Or a list of 1 to 4 alternatives, tried in order, each a route of its own of the selection's protocol: one takes over only when the route before it served nothing (refused before the task's first request on it, or that request refused before any content by an answer the route types as one that hands over), never once work began or its outcome is unknown. Needs a `via` and its protocol beside it."
         },
         "service_tier": {
           "enum": [
@@ -1146,6 +1190,73 @@
           "type": "string",
           "pattern": "^[a-z][a-z0-9-]*(?![\\s\\S])",
           "description": "A named profile the selected agent application itself defines (an Antigravity custom agent, a Claude Code agent, a Codex profile where the route binds one), run for the session in place of its default · ASCII kebab-case, nothing after it · acp only: refused beside protocol: api · the engine never writes the definition and refuses a route that does not define the name before inference, never falling back to the default. A literal, never a `${{ }}` template."
+        }
+      }
+    },
+    "accessAlternative": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "via"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "protocol"
+          ]
+        },
+        {
+          "required": [
+            "profile"
+          ]
+        }
+      ],
+      "not": {
+        "type": "object",
+        "required": [
+          "profile",
+          "protocol"
+        ],
+        "properties": {
+          "protocol": {
+            "const": "api"
+          }
+        }
+      },
+      "description": "One alternative of an access `fallback:` list · a whole route of its own, judged as if it were the selection: what it can carry, its model and where the task's data goes. Every value is a literal. `via` is required; `protocol` is required unless a `profile` fixes acp, and it is the selection's: an alternative never turns an API call into an agent application's session, nor the reverse. `model` omitted is the task's effective model; `reasoning` omitted asks for no effort, since an effort is one route's native value. An alternative holds no `fallback` of its own. An alternative equal to the selection it follows, or to another alternative of the list, is refused by check (spec/01-envelope.md §run).",
+      "properties": {
+        "via": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*(?![\\s\\S])",
+          "description": "The alternative's route id · an agent application or an API provider id · ASCII kebab-case, nothing after it · a literal, never an input: the file names the route it falls back to."
+        },
+        "protocol": {
+          "enum": [
+            "api",
+            "acp"
+          ],
+          "description": "The connection protocol the alternative MUST use · the selection's own, api or acp. Required unless a `profile` fixes acp."
+        },
+        "service_tier": {
+          "enum": [
+            "standard",
+            "fast"
+          ],
+          "description": "The serving speed asked of this route · the selection's two words, bound by this route to its own control or refused. Omitted, this route keeps its own default."
+        },
+        "profile": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*(?![\\s\\S])",
+          "description": "A named profile this route's agent application defines · acp only, never beside protocol: api · a literal."
+        },
+        "model": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*/(?:(?!\\$\\{\\{)\\S)+(?![\\s\\S])",
+          "description": "The model this route serves the task with · a literal `<provider>/<name>`, never a `${{ }}` template · omitted, the task's effective model."
+        },
+        "reasoning": {
+          "$ref": "#/$defs/reasoningSelection",
+          "description": "The native effort asked of this route, `{ effort }` · omitted, none is asked."
         }
       }
     },

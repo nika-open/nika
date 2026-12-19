@@ -739,7 +739,7 @@ run:
   access:                   # how the run reaches its model · optional
     via: codex              # the route · an agent application or an API provider id · or ${{ inputs.<name> }}
     protocol: acp           # api | acp
-    fallback: none          # none · also what an omitted fallback means
+    fallback: none          # none (also what an omitted fallback means) · or a list of alternatives
     service_tier: fast      # standard | fast · omitted keeps the route's default
     profile: draw           # a named profile the application defines · acp only · optional
   reasoning:                # optional
@@ -758,7 +758,9 @@ default profile (the status quo). Each key is optional on its own: an
 absent key leaves its dimension exactly as it was. The key set is closed
 (`{entropy, clock, access, reasoning}` only — a typo'd declaration is refused
 in both parse modes, like `permits:`), and so are the nested sets
-(`access: {via, protocol, fallback, service_tier, profile}` · `reasoning: {effort}`).
+(`access: {via, protocol, fallback, service_tier, profile}` · `reasoning: {effort}` ·
+an alternative of a `fallback:` list:
+`{via, protocol, service_tier, profile, model, reasoning}`).
 
 - **`entropy: { seeded: N }`** forces the deterministic seams and pins the
   run's seed: two runs of the same file with the same `N` produce
@@ -797,7 +799,7 @@ configuration, never in the file.
 |---|---|---|
 | `access.via` | kebab-case id · or one `${{ inputs.<name> }}` | the route · an agent application (`codex` · `claude-code` · …) or an API provider id (`openai` · …) · an open set judged by the engine's route registry · this specification freezes no catalog of routes or models |
 | `access.protocol` | `api` \| `acp` | `api` · the route's inference API · `acp` · an Agent Client Protocol session with an agent application · there is no third value |
-| `access.fallback` | `none` | the declared selection is exact · an omitted `fallback` means `none` once `access:` is declared |
+| `access.fallback` | `none` \| a list of 1 to 4 alternatives | `none` · the declared selection is exact, and an omitted `fallback` means `none` once `access:` is declared · a list · the routes that take the selection's place, in order, when the route before served nothing (§Declared alternatives below) |
 | `access.service_tier` | `standard` \| `fast` | the serving speed asked of the route · `fast` is its faster tier for the selected model, `standard` its regular one · omitted, the route keeps its own default, which may stay unknown |
 | `access.profile` | kebab-case name | a named profile the selected agent application itself defines (an agent, with its tools, instructions and defaults), run for the session in place of the application's default · `protocol: acp` only · omitted, the application's default |
 | `reasoning.effort` | nonempty string | the EXACT native value the selected route advertises for the selected model |
@@ -847,14 +849,142 @@ An empty `access: {}` or `reasoning: {}` selects nothing and is refused;
   connection actually used. With `protocol` omitted, the route connects
   the way it did before this declaration existed, unless `profile` is
   declared, which selects `acp`.
-- **No substitution · `fallback: none`.** An explicit selection (route ·
+- **No substitution the file does not declare.** An explicit selection (route ·
   protocol · profile · model · service tier · effort) is honored exactly or
   refused. A route the engine cannot reach is refused before inference; a
   route that fails during the run fails its task, and a declared retry stays
   on that same route. Neither is replaced by another route, protocol,
   profile, model, service tier or effort — not even by an API key or a
-  direct CLI that happens to be configured on the same machine. Declared
-  alternatives are not specified; a later `fallback` value is additive.
+  direct CLI that happens to be configured on the same machine. The one
+  exception is written in the file: an alternative of the selection's
+  `fallback:` list, under the next rule. With `fallback: none`, or no
+  `fallback:`, nothing takes over.
+- **Declared alternatives · a `fallback:` list.** `fallback:` MAY be a list
+  of 1 to 4 alternatives instead of `none`, in `run.access` or in a task's
+  own `access:`. They are tried in order, after the selection, and each is
+  a whole route of its own:
+
+  ```yaml
+  tasks:
+    paint:
+      agent:
+        model: openai/gpt-6-sol
+        access:
+          via: codex
+          protocol: acp
+          fallback:
+            - via: claude-code                    # tried when codex served nothing
+              protocol: acp                       # the same protocol as the selection
+              model: anthropic/claude-sonnet-4-6  # this route's own model
+            - via: antigravity
+              protocol: acp
+              model: gemini/gemini-4-neon
+        prompt: "…"
+  ```
+
+  - *Its shape.* An alternative is a closed mapping
+    `{ via, protocol, service_tier, profile, model, reasoning }`, every
+    value a literal. `via:` is required and names a route id, never an
+    input. `protocol:` is required unless a `profile:` fixes `acp`.
+    `service_tier:` and `profile:` follow this section's rules for that
+    route. `model:` is a literal `<provider>/<name>`; omitted, it is the
+    task's effective model. `reasoning: { effort }` is this route's native
+    value; omitted, no effort is asked, since the selection's effort belongs
+    to another route. An alternative holds no `fallback:` of its own.
+  - *One protocol across a list.* A list needs a `via:` beside it in the
+    same block, a literal or one input, and its protocol fixed beside it,
+    as a `via:` that reads an input has: a literal `protocol:`, or a
+    `profile:`, which selects `acp`. Every alternative states that same
+    protocol. An alternative never turns an API call into an agent
+    application's session, nor the reverse: an agent application runs as the
+    person who started the run and reaches what an inference API cannot
+    ([10 §Connections carry private data](./10-authority.md#connections-carry-private-data-normative)),
+    so what a task can reach never depends on which route served. An
+    alternative equal to the selection it follows, or to an earlier
+    alternative, is refused: two routes are equal when their route,
+    protocol, model, profile, tier and effort are, read as written (a
+    `profile:` without `protocol:` reads `acp`, and a `via:` that reads an
+    input equals no literal). Each violation is `NIKA-PARSE` ·
+    `validation_error`.
+  - *When one takes over.* An alternative takes over only when the route
+    before it served nothing, on every attempt the task made on it. A route
+    served nothing in three cases, and in no other:
+    1. It was refused before the task's first request on it, for a reason
+       « Judged before inference » names: not reachable, not signed in, a
+       protocol, profile, model, tier or effort it does not offer or does
+       not hold once applied (« Applied, then confirmed »), an infer-grade
+       meet that failed. On a seat, « before the first request » means
+       before `session/prompt` is sent: the session or its configuration was
+       refused.
+    2. On an API route, its first request was refused before any content by
+       an answer the route types as one of these: a sign-in refusal, a
+       billing or quota refusal (a rate limit included), a region refusal, a
+       permission the credential lacks (never a policy gate on the request),
+       a model it does not serve, or a service that says
+       it is unavailable and that it dispatched nothing. The route's typed
+       error says which; a status code alone never does. An untyped 403 or
+       other 4xx, and a 503 that does not say nothing was dispatched, leave
+       the outcome unknown.
+    3. On a seat, its first turn, before any update, was answered in a way
+       the route documents as a turn not run ([02 §Harness images](./02-verbs.md#harness-images--images-normative) names
+       one: an `antigravity` `end_turn` without `usage`). Any other typed
+       failure once the prompt was sent fails the task on that route.
+
+    A refusal about the request's content (moderation, a content policy) is
+    a moderation refusal whatever its status and whatever it is typed as,
+    and never hands over: otherwise text in the prompt would choose the
+    route.
+  - *When none does.* No alternative takes over once the outcome is unknown
+    or work began: a timeout, a lost connection or session, a cancel, any
+    other server error, a turn that emitted anything, an answer that fails
+    `schema:`, `classify:` or an `images:` law, a moderation refusal, a cost
+    cap. The task fails on the route in force, with that route's code. The
+    reason is one: the same work is never paid twice, and the person never
+    gets two partial results.
+  - *Retry and time.* `retry:` stays on the route in force
+    ([05 §Retry policy](./05-errors.md#retry-policy)). The next alternative
+    takes over once `retry:` allows no further attempt on it (one attempt,
+    when the task declares no `retry:`). The task's `timeout:` bounds all its routes together: a
+    route that takes over never restarts the clock.
+  - *Known refusals.* Within one run, an engine MAY skip a route already
+    refused for a reason that holds for the whole run: no sign-in, or a
+    spent quota whose reset has not come. It records the skip with that
+    reason. Each `for_each` iteration starts at the first route of the list
+    not known refused.
+  - *Never the same route twice.* Check compares the routes of a list as
+    written, so a `via:` that reads an input equals no alternative there.
+    Once the input is rendered, an alternative equal to the rendered
+    selection (same route, protocol, model, profile, tier and effort, read
+    as « Its shape » reads them) is not tried a second time: the engine
+    skips it, and the record names it as skipped, for that reason.
+  - *At launch.* A route of a list that cannot be admitted does not refuse
+    the run while another route of the same list can. It is reported, and
+    the task starts at the first admissible route. A list none of whose
+    routes is admissible refuses the run, as a single route does. A launch
+    option (`--access <route>`) is judged against the selection's own
+    `via:`: naming it keeps the alternatives; naming an alternative or
+    another route is refused.
+  - *Judged as the selection.* `nika check` judges every alternative as if
+    it were the selection: what it can carry (`vision:`, `images:`,
+    `images.draw`, `classify:` with a decision model ·
+    [02 §Verbs](./02-verbs.md)), its model, and where the task's data goes,
+    each listed. A route that cannot carry the task as written refuses the
+    file. Check shows the cost ceiling as the highest any route of the list
+    can reach. A route that served nothing spent nothing, so no two routes
+    of one task are paid for one piece of work.
+  - *Recorded route by route.* The task records each route it tried, in
+    order, with why it left it, as a closed class of the failure and never
+    the provider's text alone, and the route that served: `routes_tried`
+    ([17 §Routes tried](./17-trace.md#routes-tried-additive)). The four
+    facts below are kept for each route tried, apart. A session or a
+    conversation never survives a change of route: the next route starts
+    its own.
+  - *Nothing else changes.* An alternative grants nothing: `permits:` and
+    the task's `tools:` bound it as they bound the selection. A child
+    workflow reads its own file
+    ([14 §The route of a child](./14-composition.md#the-route-of-a-child-normative)).
+    A selection whose `via:` reads an input keeps its rules, and an
+    alternative's `via:` never reads one.
 - **Two words for the tier, bound by each route.** `service_tier` is the
   one closed vocabulary of this declaration: `standard` and `fast` are the
   language's words, not a route's. A route that offers a speed control
@@ -903,7 +1033,9 @@ An empty `access: {}` or `reasoning: {}` selects nothing and is refused;
   offers such ids alone and always has a value, with a `protocol:` or a
   `profile:` beside it), a nonempty `effort` without surrounding whitespace
   (the Unicode White_Space property · inner characters stay as written), the
-  `protocol`, `fallback` and `service_tier` enums, a
+  `protocol` and `service_tier` enums, a `fallback` that is `none` or a
+  list of 1 to 4 alternatives of the closed shape above, beside a `via`
+  and its protocol, every route of it of that protocol and no two equal, a
   nonempty ASCII kebab-case `profile` that does not sit beside
   `protocol: api`, no other template · a violation is `NIKA-PARSE` ·
   `validation_error`, and an input the file does not declare stays
@@ -913,11 +1045,15 @@ An empty `access: {}` or `reasoning: {}` selects nothing and is refused;
   discovery, not inference) and MUST refuse a selection it cannot honor
   exactly before any inference request is sent on it — no prompt, no API
   inference call — with a diagnostic naming the failed field, the requested
-  value and the available choices wherever the route revealed them. There are
+  value and the available choices wherever the route revealed them. Where
+  the selection declares alternatives, that refusal hands the task to the
+  next route of its list (§Declared alternatives); it refuses the task, or
+  at launch the run, only when no route of the list is left. There are
   two moments, and « before inference » in this section names the one that
   applies. *At launch*, before any task runs, the engine judges every
   selection that serves at least one `infer:` or `agent:` task, the run's and
-  each task's, on what it can know without a session: the route exists, is
+  each task's, and each route of their lists, on what it can know without
+  a session: the route exists, is
   reachable and signed in, speaks the protocol, is infer-grade where it serves
   an `infer:` task, and takes a profile or a tier at all where one is asked. A
   `run.access` that no task uses refuses nothing here: only its shape is
@@ -934,11 +1070,12 @@ An empty `access: {}` or `reasoning: {}` selects nothing and is refused;
   session that can only acknowledge a model request yields accepted-request
   evidence, never a configured or served claim, and an effort or a tier it
   cannot apply is refused.
-- **One route for a task, never two.** The run's declaration serves every
+- **One route at a time for a task.** The run's declaration serves every
   `infer:` and `agent:` task that selects none of its own (§A task's own
   route), including a task carrying its own `model:` override; a task whose
-  effective model its route cannot serve is refused before inference, never
-  re-routed. For an `infer:` task the
+  effective model its route cannot serve is refused before inference on
+  that route, and only an alternative its selection declares takes over
+  (§Declared alternatives), never another route. For an `infer:` task the
   [subscription harness meet](./02-verbs.md#subscription-harness-access-normative)
   still holds: `protocol: acp` does not make an agent seat infer-grade, and
   an agent-grade success does not qualify `infer:`. A task's
@@ -956,10 +1093,14 @@ An empty `access: {}` or `reasoning: {}` selects nothing and is refused;
   that served. A run that declares no tier records none. For a declared
   profile the record keeps the name requested, the name sent and the name
   the session reported, where it reports one; a run that declares no
-  profile records none.
-  The declared selection is part of each model task's identity: a resume
-  never reuses a result obtained under a different route, protocol,
-  profile, model, service tier or effort.
+  profile records none. With a `fallback:` list, these facts are kept for
+  each route the task tried, apart, and a fact of one route is never read
+  as another's.
+  The declared selection, its `fallback:` list whole, is part of each model
+  task's identity: a resume never reuses a result obtained under a different
+  route, protocol, profile, model, service tier or effort, nor under a
+  different list. Under the same list it reuses a result whichever route of
+  that list gave it.
 - **Independent of entropy and clock.** `access:` and `reasoning:` take no
   part in the coupling above; the legal pairs and `NIKA-PARSE-026` ·
   `027` · `028` are judged identically with or without them.
@@ -981,8 +1122,9 @@ An empty `access: {}` or `reasoning: {}` selects nothing and is refused;
   ```
 
   - *It replaces, it never merges.* A task's `access:` takes the place of
-    `run.access` whole: a key it leaves out is absent, never read from the
-    run's. A task's `reasoning:` replaces `run.reasoning` the same way.
+    `run.access` whole, its `fallback:` list included: a key it leaves out
+    is absent, never read from the run's. A task's `reasoning:` replaces
+    `run.reasoning` the same way.
   - *An effort belongs to a route.* A task that declares its own `access:`
     and no `reasoning:` asks for no effort: the run's is another route's
     native value. A task that declares `reasoning:` alone keeps the run's
@@ -1357,7 +1499,7 @@ A v0.1-compliant engine MUST ·
 7. Mask resolved `secrets` values in all logs · traces · journal events
 8. Enforce a declared `permits:` block on both surfaces: refuse statically-detectable escapes at check time, and fail any runtime effect outside the boundary with `NIKA-SEC-004` · once `permits:` is present every category is default-deny unless listed
 9. Compose every child process environment (§permits env · NEP-0005): the runner env floor ∪ the declared `env:` passthrough ∪ the task `env:` map, minus the dangerous-name floor · never inherit the engine environment
-10. Accept `run.access` and `run.reasoning`, and the `access:` and `reasoning:` of an `infer:` or `agent:` task, only in their closed shapes, every value a literal but a `via:` that is one `${{ inputs.<name> }}` over a closed choice of route ids, its protocol fixed beside it (§run · `NIKA-PARSE` · `validation_error` otherwise) · serve each such task with its own selection, else the run's, never a merge of the two · honor a declared selection exactly — route, protocol (a direct CLI never satisfies `acp`), profile, model, service tier and native effort, applied before the first prompt and read back wherever the route exposes its configuration — and refuse a selection it cannot honor before any inference request is sent on it, at launch for what needs no session and before the task's first prompt for what only a session reveals, never substituting another route, protocol, profile, model, service tier or effort · an absent declaration leaves route resolution, default tier, default effort and default profile unchanged
+10. Accept `run.access` and `run.reasoning`, and the `access:` and `reasoning:` of an `infer:` or `agent:` task, only in their closed shapes, every value a literal but a `via:` that is one `${{ inputs.<name> }}` over a closed choice of route ids, its protocol fixed beside it (§run · `NIKA-PARSE` · `validation_error` otherwise) · serve each such task with its own selection, else the run's, never a merge of the two · honor a declared selection exactly — route, protocol (a direct CLI never satisfies `acp`), profile, model, service tier and native effort, applied before the first prompt and read back wherever the route exposes its configuration — and refuse a selection it cannot honor before any inference request is sent on it, at launch for what needs no session and before the task's first prompt for what only a session reveals, never substituting another route, protocol, profile, model, service tier or effort but an alternative of the selection's `fallback:` list, tried in order and only after the route before it served nothing (§run · Declared alternatives) · record each route a task tried, why it left it and the route that served · an absent declaration leaves route resolution, default tier, default effort and default profile unchanged
 
 ---
 

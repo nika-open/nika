@@ -787,7 +787,7 @@ where
                     total,
                     acc.recovered,
                     &acc.failed_items,
-                    &acc.recovered_items,
+                    &acc.recovered_reasons,
                 )
             },
             retries: acc.retries,

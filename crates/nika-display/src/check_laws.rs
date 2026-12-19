@@ -15,6 +15,7 @@ use nika_check::CheckReport;
 use nika_schema::raw::{RawAction, RawWorkflow};
 
 use crate::check_render::{section_list, section_or_skip};
+use crate::render::escape_controls;
 use crate::theme::Theme;
 
 /// ORDER rung (spec 10 · the unconditional order law · NIKA-SEC-015) ·
@@ -40,7 +41,10 @@ pub(crate) fn order_rung(out: &mut String, report: &CheckReport, t: Theme) {
         report
             .order_findings
             .iter()
-            .map(|f| format!("[{}] {}", nika_check::OrderFinding::WIRE_CODE, f.detail))
+            .map(|f| {
+                let row = format!("[{}] {}", nika_check::OrderFinding::WIRE_CODE, f.detail);
+                escape_controls(&row).into_owned()
+            })
             .collect(),
     );
 }

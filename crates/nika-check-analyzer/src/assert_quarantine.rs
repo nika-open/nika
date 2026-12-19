@@ -21,13 +21,15 @@
 //! A writer the assert waits for (through a `with:` read, an `after:` entry or
 //! a `group.<name>` fold, directly or through other tasks) has settled before
 //! the assert runs: no gate on the assert can apply to it, so it is not
-//! listed. A `nika:write` that only creates its file (no `overwrite:`, or a
-//! literal `false`), under the assert's own `when:`, the same expression over
-//! the same bound values, runs beside it under one condition: the pair is the
-//! form with no extra wave, and a red assert fails the run, whose teardown
-//! moves the file that writer created, so it is not listed either. A
-//! `nika:edit`, or a write that may replace a file, is still listed: a file
-//! that existed before the run stays in place with the failed run's bytes.
+//! listed. A `nika:write` that only creates its file (only a literal
+//! `overwrite: false`: the builtin's `overwrite` defaults to `true`), under
+//! the assert's own `when:`, the same expression over the same bound values,
+//! runs beside it under one condition: the pair is the form with no extra
+//! wave, and a red assert fails the run, whose teardown moves the file that
+//! writer created, so it is not listed either. A `nika:edit`, or a write that
+//! may replace a file (no `overwrite:`, or any other value), is still listed:
+//! a file that existed before the run stays in place with the failed run's
+//! bytes.
 //! When no writer is left, the hint is silent.
 //!
 //! The gate each listed writer is told to take must clear the hint and raise
@@ -163,15 +165,16 @@ fn guard(t: &RawTask) -> Option<(String, Vec<Option<&Value>>)> {
     Some((text, bound))
 }
 
-/// A `nika:write` that only creates its file: `overwrite:` absent or a literal `false`, so a
-/// write that settles `Success` made a new file, which the teardown of a failed run moves. An
-/// edit, or a write that may replace a file, leaves that file in place with its new bytes.
+/// A `nika:write` that only creates its file: only a literal `overwrite: false` (the builtin's
+/// default is `true`), so a write that settles `Success` made a new file, which the teardown of
+/// a failed run moves. An edit, or a write that may replace a file, leaves that file in place
+/// with its new bytes.
 fn creates_its_file(t: &RawTask) -> bool {
     let RawAction::Invoke(invoke) = &t.action else {
         return false;
     };
     let overwrite = (invoke.args.as_ref()).and_then(|args| args.value.get("overwrite"));
-    invokes(t, "nika:write") && overwrite.is_none_or(|value| value.as_bool() == Some(false))
+    invokes(t, "nika:write") && overwrite.is_some_and(|value| value.as_bool() == Some(false))
 }
 
 /// A writer whose created file the teardown moves when the run fails.
@@ -301,23 +304,22 @@ mod tests {
     const SAME_WITH: &str = "    with: { ok: \"${{ tasks.src.output }}\" }\n";
     const SAME_WHEN: &str = "    when: ${{ with.ok == 1 }}\n";
 
-    /// A write that creates its file beside its check, under the same `when:` over the same
-    /// value, needs no extra wave: a red check fails the run and the new file moves to
-    /// quarantine. The hint leaves it out.
+    /// A write that only creates its file (a literal `overwrite: false`) beside its check, under
+    /// the same `when:` over the same value, needs no extra wave: a red check fails the run and
+    /// the new file moves to quarantine. The hint leaves it out.
     #[test]
     fn a_write_under_the_check_s_own_when_is_not_listed() {
-        let same = save(SAME_WITH, "    when: ${{ with.ok  ==  1 }}\n");
-        assert!(rows(&format!("{CHECK}{same}")).is_empty());
         let refusing = writer(
             SAME_WITH,
-            SAME_WHEN,
+            "    when: ${{ with.ok  ==  1 }}\n",
             "tool: nika:write, args: { path: out/a.json, content: x, overwrite: false }",
         );
         assert!(rows(&format!("{CHECK}{refusing}")).is_empty());
     }
 
-    /// A write that may replace a file, or an edit, under the same `when:` is still listed: a
-    /// file that existed before the run stays in place with the failed run's bytes.
+    /// A write that may replace a file (no `overwrite:`, whose default is `true`, or any value
+    /// but a literal `false`), or an edit, under the same `when:` is still listed: a file that
+    /// existed before the run stays in place with the failed run's bytes.
     #[test]
     fn a_write_that_may_replace_a_file_under_the_check_s_when_is_listed() {
         for call in [
@@ -328,6 +330,8 @@ mod tests {
             let same = writer(SAME_WITH, SAME_WHEN, call);
             assert_eq!(rows(&format!("{CHECK}{same}")), ["check"], "{call}");
         }
+        let same = save(SAME_WITH, "    when: ${{ with.ok  ==  1 }}\n");
+        assert_eq!(rows(&format!("{CHECK}{same}")), ["check"]);
     }
 
     /// The hint still names a write the check does not stop: no `when:`, the

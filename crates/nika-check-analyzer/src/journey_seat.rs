@@ -17,7 +17,8 @@
 //! and its endpoint reads as it does with no seat. A model an input names may be any model at
 //! launch, whatever its default: its task stays on the seat as one that names no model, its terms
 //! unknown. A model the journey cannot resolve (a template it does not read) stays on the seat:
-//! the journey never drops a seat on a guess.
+//! the journey never drops a seat on a guess. Each alternative of a selection's `fallback:` list
+//! is a route the call may take, judged as if it were the selection, with the model it names.
 
 use nika_schema::raw::{RawAction, RawTask, RawWorkflow};
 use nika_schema::selection::Selection;
@@ -167,10 +168,43 @@ impl JourneySeats {
                     .extend(endpoint.clone().map(|ep| ep.over_route(route)));
             }
         }
+        // Each alternative of the list is placed after the routes of the selection.
+        let mut listed = RoutedCall::default();
+        let alternatives = selection.map_or_else(Vec::new, |selection| selection.alternatives());
+        let reached = (endpoint.as_ref(), named);
+        self.alternatives(&task.id.value, alternatives, reached, &mut listed);
         if call.endpoints.is_empty() {
             call.endpoints.extend(endpoint);
         }
+        call.endpoints.extend(listed.endpoints);
+        call.through.extend(listed.through);
         call
+    }
+
+    /// Each alternative of the task's `fallback:` list is a route its call may take (spec 01 §run ·
+    /// Declared alternatives), with the model it names, else the task's (`endpoint`, the model the
+    /// file `named`): a seat it names receives the prompt, and an API route is a destination of
+    /// its own, read with its own facts.
+    fn alternatives(
+        &mut self,
+        id: &str,
+        alternatives: Vec<(AccessRequirement, Option<&str>)>,
+        (endpoint, named): (Option<&ModelEndpoint>, Option<&ModelEndpoint>),
+        call: &mut RoutedCall,
+    ) {
+        for (route, model) in alternatives {
+            let own = model.map(|model| ModelEndpoint::resolved(id.to_owned(), model.to_owned()));
+            let reached = own.clone().or_else(|| endpoint.cloned());
+            if let Some(sits) = Sits::of(&route) {
+                let reference = self.note(sits.row(), id, own.as_ref().or(named));
+                call.through.push(reference.label());
+                call.endpoints
+                    .extend(reached.map(|ep| on_seat(ep, reference)));
+            } else if let Some(via) = &route.via {
+                call.through.push(via.clone());
+                call.endpoints.extend(reached.map(|ep| ep.over_route(via)));
+            }
+        }
     }
 
     /// Note the task `id`, whose model endpoint is `named` when the file names one, on `seat`.

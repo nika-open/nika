@@ -343,6 +343,9 @@ pub(super) fn ceiling(wf: &RawWorkflow) -> CostCeiling {
             model_override.or_else(|| default_model.clone()),
             output_price_per_million,
         );
+        // So is a `fallback:` list, at the route that costs the most: a route that served
+        // nothing spent nothing, so the ceiling is the highest one route can reach.
+        let model = dearest_route(wf, &task.value, model);
 
         let iterations = nika_check_analyzer::iteration_count(wf, &task.value);
         // every retry attempt can spend the full per-call budget
@@ -406,6 +409,29 @@ pub(super) fn ceiling(wf: &RawWorkflow) -> CostCeiling {
         media: media_costs(wf),
         mcp: Vec::new(),
     }
+}
+
+/// The model a task's ceiling is priced at once its `fallback:` list is read (spec 01 §run ·
+/// Declared alternatives): `model`, or the model an alternative names when it costs more. An
+/// alternative that names none runs `model`; a model with no price ranks above every price, so
+/// the ceiling reads unknown rather than low.
+fn dearest_route(wf: &RawWorkflow, task: &RawTask, model: Option<String>) -> Option<String> {
+    let Some(selection) = nika_schema::selection::Selection::of_task(wf, task) else {
+        return model;
+    };
+    let rank = |m: Option<&str>| {
+        m.map_or(f64::NEG_INFINITY, |m| {
+            output_price_per_million(m).map_or(f64::INFINITY, |usd| usd)
+        })
+    };
+    let named = (selection.alternatives().into_iter()).filter_map(|(_, model)| model);
+    named.fold(model, |dearest, alt| {
+        if rank(Some(alt)) > rank(dearest.as_deref()) {
+            Some(alt.to_owned())
+        } else {
+            dearest
+        }
+    })
 }
 
 /// The paid-media builtin calls of `wf` ([`MediaCost`]): a literal provider

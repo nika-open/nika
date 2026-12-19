@@ -3053,6 +3053,7 @@ pub fn nika_cli_host::probe::environment_json(probe: &nika_cli_host::probe::Prob
 pub fn nika_cli_host::probe::home_dir() -> core::option::Option<std::path::PathBuf>
 pub fn nika_cli_host::probe::operator_account() -> (u32, core::option::Option<alloc::string::String>)
 pub fn nika_cli_host::probe::print_seat_escape<'a, W: core::io::write::Write>(witnesses: impl core::iter::traits::collect::IntoIterator<Item = &'a str>, prefix: &str, out: &mut W)
+pub fn nika_cli_host::probe::print_seat_escape_with<'a, W: core::io::write::Write>(witnesses: impl core::iter::traits::collect::IntoIterator<Item = &'a str>, prefix: &str, out: &mut W, tail: impl core::ops::function::FnOnce() -> core::option::Option<alloc::string::String>)
 pub fn nika_cli_host::probe::sandbox_probe() -> nika_cli_host::probe::SandboxProbe
 pub fn nika_cli_host::probe::seat_escape_tail() -> core::option::Option<alloc::string::String>
 pub fn nika_cli_host::probe::train_differs(a: &str, b: &str) -> bool
@@ -3422,6 +3423,57 @@ pub fn nika_cli_host::run_settlement::sensitive_journey(report: &nika_check::Che
 pub fn nika_cli_host::run_settlement::settlement_error(outcome: &nika_runtime::RunOutcome) -> core::option::Option<nika_event::settlement::SettlementError>
 pub fn nika_cli_host::run_settlement::write_local_run_settlement<T: serde_core::ser::Serialize, W: core::io::write::Write>(writer: &mut nika_dap::journal::JsonSink<W>, settlement: &nika_event::settlement::RunSettlement, outputs: &T, execution: nika_types::id::ExecutionId, snapshot_digest: &str, evidence: nika_cli_host::run_settlement::LocalEvidence<'_>, access_plan: core::option::Option<&[serde_json::value::Value]>, resumed_from: core::option::Option<&str>, gc: &nika_cli_host::retention::RunStartGc) -> core::io::error::Result<()>
 pub fn nika_cli_host::run_settlement::write_run_settlement<T: serde_core::ser::Serialize>(writer: &mut impl core::io::write::Write, settlement: &nika_event::settlement::RunSettlement, outputs: &T, receipt: core::option::Option<nika_cli_host::run_settlement::LocalRunReceipt<'_>>) -> core::io::error::Result<()>
+pub mod nika_cli_host::seat_advice
+pub struct nika_cli_host::seat_advice::SeatAsk<'a>
+pub nika_cli_host::seat_advice::SeatAsk::model_override: core::option::Option<&'a str>
+pub nika_cli_host::seat_advice::SeatAsk::report: &'a nika_check::CheckReport
+pub nika_cli_host::seat_advice::SeatAsk::workflow: &'a nika_schema::raw::workflow::RawWorkflow
+impl<'a> nika_cli_host::seat_advice::SeatAsk<'a>
+pub const fn nika_cli_host::seat_advice::SeatAsk<'a>::new(workflow: &'a nika_schema::raw::workflow::RawWorkflow, report: &'a nika_check::CheckReport, model_override: core::option::Option<&'a str>) -> Self
+impl<'a> core::clone::Clone for nika_cli_host::seat_advice::SeatAsk<'a>
+pub fn nika_cli_host::seat_advice::SeatAsk<'a>::clone(&self) -> nika_cli_host::seat_advice::SeatAsk<'a>
+impl<'a> core::fmt::Debug for nika_cli_host::seat_advice::SeatAsk<'a>
+pub fn nika_cli_host::seat_advice::SeatAsk<'a>::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for nika_cli_host::seat_advice::SeatAsk<'a>
+impl<D> owo_colors::OwoColorize for nika_cli_host::seat_advice::SeatAsk<'a>
+impl<T, U> core::convert::Into<U> for nika_cli_host::seat_advice::SeatAsk<'a> where U: core::convert::From<T>
+pub fn nika_cli_host::seat_advice::SeatAsk<'a>::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_cli_host::seat_advice::SeatAsk<'a> where U: core::convert::Into<T>
+pub type nika_cli_host::seat_advice::SeatAsk<'a>::Error = core::convert::Infallible
+pub fn nika_cli_host::seat_advice::SeatAsk<'a>::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_cli_host::seat_advice::SeatAsk<'a> where U: core::convert::TryFrom<T>
+pub type nika_cli_host::seat_advice::SeatAsk<'a>::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_cli_host::seat_advice::SeatAsk<'a>::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_cli_host::seat_advice::SeatAsk<'a> where T: core::clone::Clone
+pub type nika_cli_host::seat_advice::SeatAsk<'a>::Owned = T
+pub fn nika_cli_host::seat_advice::SeatAsk<'a>::clone_into(&self, target: &mut T)
+pub fn nika_cli_host::seat_advice::SeatAsk<'a>::to_owned(&self) -> T
+impl<T> core::any::Any for nika_cli_host::seat_advice::SeatAsk<'a> where T: 'static + ?core::marker::Sized
+pub fn nika_cli_host::seat_advice::SeatAsk<'a>::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_cli_host::seat_advice::SeatAsk<'a> where T: ?core::marker::Sized
+pub fn nika_cli_host::seat_advice::SeatAsk<'a>::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_cli_host::seat_advice::SeatAsk<'a> where T: ?core::marker::Sized
+pub fn nika_cli_host::seat_advice::SeatAsk<'a>::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_cli_host::seat_advice::SeatAsk<'a> where T: core::clone::Clone
+pub unsafe fn nika_cli_host::seat_advice::SeatAsk<'a>::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_cli_host::seat_advice::SeatAsk<'a>
+pub fn nika_cli_host::seat_advice::SeatAsk<'a>::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_cli_host::seat_advice::SeatAsk<'a> where T: core::clone::Clone
+pub fn nika_cli_host::seat_advice::SeatAsk<'a>::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_cli_host::seat_advice::SeatAsk<'a> where T: 'static
+pub fn nika_cli_host::seat_advice::SeatAsk<'a>::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> outref::AsOut<T> for nika_cli_host::seat_advice::SeatAsk<'a> where T: core::marker::Copy
+pub fn nika_cli_host::seat_advice::SeatAsk<'a>::as_out(&mut self) -> outref::Out<'_, T>
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_cli_host::seat_advice::SeatAsk<'a> where T: ?core::marker::Sized
+pub fn nika_cli_host::seat_advice::SeatAsk<'a>::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_cli_host::seat_advice::SeatAsk<'a>::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_cli_host::seat_advice::SeatAsk<'a>
+impl<T> tracing::instrument::WithSubscriber for nika_cli_host::seat_advice::SeatAsk<'a>
+impl<T> typenum::type_operators::Same for nika_cli_host::seat_advice::SeatAsk<'a>
+pub type nika_cli_host::seat_advice::SeatAsk<'a>::Output = T
+pub fn nika_cli_host::seat_advice::admits(ask: &nika_cli_host::seat_advice::SeatAsk<'_>, seat: &str, probes: &[nika_providers_access::probe::ProviderProbe]) -> bool
+pub fn nika_cli_host::seat_advice::advice_over(ask: &nika_cli_host::seat_advice::SeatAsk<'_>, ready: &[&str], refused: core::option::Option<&str>, probes: &[nika_providers_access::probe::ProviderProbe]) -> core::option::Option<alloc::string::String>
+pub fn nika_cli_host::seat_advice::seat_advice(ask: &nika_cli_host::seat_advice::SeatAsk<'_>, refused: core::option::Option<&str>) -> core::option::Option<alloc::string::String>
 pub mod nika_cli_host::serve_args
 pub struct nika_cli_host::serve_args::NativeAuthoringArgs
 pub nika_cli_host::serve_args::NativeAuthoringArgs::deadline: core::option::Option<u64>

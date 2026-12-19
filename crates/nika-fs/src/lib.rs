@@ -44,12 +44,12 @@
 //! ([`Durability`]), so each writer keeps the durability it had.
 //!
 //! **Rename-replace semantics** (differ from a plain in-place write):
-//! an existing destination's permissions/xattrs are REPLACED by the
-//! fresh temp file's default mode (a `0600` file becomes umask-default
-//! after overwrite); other hardlinks to the old inode keep the OLD
-//! content; a symlink destination is REPLACED by a regular file, not
-//! followed. Callers needing preserved modes or follow-symlink writes
-//! gate that at the policy layer.
+//! a replaced regular file's permission bits are kept, and its group and
+//! owner where the process may set them ([`ReplaceMode::KeepOr`]); its
+//! set-id bits, ACLs and xattrs are not; other hardlinks to the old inode
+//! keep the OLD content; a symlink destination is REPLACED by a regular
+//! file with a new file's mode, not followed. Callers needing
+//! follow-symlink writes gate that at the policy layer.
 //!
 //! # Security posture
 //!
@@ -405,9 +405,9 @@ impl FsWriteDyn for TokioFs {
     /// Parent directories are created automatically (brouillon parity).
     /// Contents land in a temp file beside the destination, then one
     /// `rename` publishes them — readers never see a partial file.
-    /// Rename-replace does NOT preserve an existing destination's
-    /// permissions/xattrs, diverges other hardlinks, and replaces (does
-    /// not follow) a symlink destination — see the crate docs.
+    /// Rename-replace keeps a replaced file's permission bits but not its
+    /// xattrs, diverges other hardlinks, and replaces (does not follow) a
+    /// symlink destination — see the crate docs.
     ///
     /// # Errors
     ///
@@ -437,13 +437,18 @@ impl FsWriteDyn for TokioFs {
         // A new temporary under a random name (`replace`: created
         // exclusively, so it never opens a planted entry or follows a link
         // there), then one rename. Any failure removes the temporary at a
-        // single site; on success it no longer exists. The default mode of
-        // a new file, as `tokio::fs::write` gave: a replaced file's own
-        // mode is not kept (the contract above).
+        // single site; on success it no longer exists. A replaced file's
+        // permission bits are kept; a new file gets the default mode, as
+        // `tokio::fs::write` gave.
         let owned = path.to_path_buf();
         let body = contents.to_vec();
         tokio::task::spawn_blocking(move || {
-            replace_file(&owned, &body, ReplaceMode::New(0o666), Durability::Unsynced)
+            replace_file(
+                &owned,
+                &body,
+                ReplaceMode::KeepOr(0o666),
+                Durability::Unsynced,
+            )
         })
         .await
         .map_err(|error| FsError::Io {

@@ -1,5 +1,54 @@
 pub mod nika_exec_runner
 pub mod nika_exec_runner::sandbox_spec
+pub struct nika_exec_runner::sandbox_spec::FolderRefusal
+pub nika_exec_runner::sandbox_spec::FolderRefusal::found: alloc::string::String
+pub nika_exec_runner::sandbox_spec::FolderRefusal::path: alloc::string::String
+impl core::fmt::Debug for nika_exec_runner::sandbox_spec::FolderRefusal
+pub fn nika_exec_runner::sandbox_spec::FolderRefusal::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_exec_runner::sandbox_spec::FolderRefusal
+impl<T, U> core::convert::Into<U> for nika_exec_runner::sandbox_spec::FolderRefusal where U: core::convert::From<T>
+pub fn nika_exec_runner::sandbox_spec::FolderRefusal::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_exec_runner::sandbox_spec::FolderRefusal where U: core::convert::Into<T>
+pub type nika_exec_runner::sandbox_spec::FolderRefusal::Error = core::convert::Infallible
+pub fn nika_exec_runner::sandbox_spec::FolderRefusal::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_exec_runner::sandbox_spec::FolderRefusal where U: core::convert::TryFrom<T>
+pub type nika_exec_runner::sandbox_spec::FolderRefusal::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_exec_runner::sandbox_spec::FolderRefusal::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_exec_runner::sandbox_spec::FolderRefusal where T: 'static + ?core::marker::Sized
+pub fn nika_exec_runner::sandbox_spec::FolderRefusal::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_exec_runner::sandbox_spec::FolderRefusal where T: ?core::marker::Sized
+pub fn nika_exec_runner::sandbox_spec::FolderRefusal::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_exec_runner::sandbox_spec::FolderRefusal where T: ?core::marker::Sized
+pub fn nika_exec_runner::sandbox_spec::FolderRefusal::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_exec_runner::sandbox_spec::FolderRefusal
+pub fn nika_exec_runner::sandbox_spec::FolderRefusal::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_exec_runner::sandbox_spec::FolderRefusal where T: 'static
+pub fn nika_exec_runner::sandbox_spec::FolderRefusal::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_exec_runner::sandbox_spec::MadeFolders
+pub nika_exec_runner::sandbox_spec::MadeFolders::made: alloc::vec::Vec<alloc::string::String>
+pub nika_exec_runner::sandbox_spec::MadeFolders::not_made: alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
+pub nika_exec_runner::sandbox_spec::MadeFolders::refused: core::option::Option<nika_exec_runner::sandbox_spec::FolderRefusal>
+impl core::fmt::Debug for nika_exec_runner::sandbox_spec::MadeFolders
+pub fn nika_exec_runner::sandbox_spec::MadeFolders::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_exec_runner::sandbox_spec::MadeFolders
+impl<T, U> core::convert::Into<U> for nika_exec_runner::sandbox_spec::MadeFolders where U: core::convert::From<T>
+pub fn nika_exec_runner::sandbox_spec::MadeFolders::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_exec_runner::sandbox_spec::MadeFolders where U: core::convert::Into<T>
+pub type nika_exec_runner::sandbox_spec::MadeFolders::Error = core::convert::Infallible
+pub fn nika_exec_runner::sandbox_spec::MadeFolders::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_exec_runner::sandbox_spec::MadeFolders where U: core::convert::TryFrom<T>
+pub type nika_exec_runner::sandbox_spec::MadeFolders::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_exec_runner::sandbox_spec::MadeFolders::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_exec_runner::sandbox_spec::MadeFolders where T: 'static + ?core::marker::Sized
+pub fn nika_exec_runner::sandbox_spec::MadeFolders::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_exec_runner::sandbox_spec::MadeFolders where T: ?core::marker::Sized
+pub fn nika_exec_runner::sandbox_spec::MadeFolders::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_exec_runner::sandbox_spec::MadeFolders where T: ?core::marker::Sized
+pub fn nika_exec_runner::sandbox_spec::MadeFolders::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_exec_runner::sandbox_spec::MadeFolders
+pub fn nika_exec_runner::sandbox_spec::MadeFolders::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_exec_runner::sandbox_spec::MadeFolders where T: 'static
+pub fn nika_exec_runner::sandbox_spec::MadeFolders::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub struct nika_exec_runner::sandbox_spec::PathMismatch
 pub nika_exec_runner::sandbox_spec::PathMismatch::access: &'static str
 pub nika_exec_runner::sandbox_spec::PathMismatch::grant: alloc::string::String
@@ -27,6 +76,7 @@ impl<T> nika_error::traits::AsAny for nika_exec_runner::sandbox_spec::PathMismat
 pub fn nika_exec_runner::sandbox_spec::PathMismatch::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub fn nika_exec_runner::sandbox_spec::denied_folders(root: &std::path::Path, home: core::option::Option<&str>) -> alloc::vec::Vec<alloc::string::String>
 pub fn nika_exec_runner::sandbox_spec::jail_glob(root: &std::path::Path, glob: &str, home: core::option::Option<&str>) -> alloc::string::String
+pub fn nika_exec_runner::sandbox_spec::make_write_folders(root: &std::path::Path, spec: &nika_kernel_core::io::process::SandboxSpec) -> nika_exec_runner::sandbox_spec::MadeFolders
 pub fn nika_exec_runner::sandbox_spec::read_only_project_paths(folder: &str) -> alloc::vec::Vec<alloc::string::String>
 pub fn nika_exec_runner::sandbox_spec::spec_of(permits: &nika_cap::permits::Permits, root: &std::path::Path) -> core::result::Result<nika_kernel_core::io::process::SandboxSpec, alloc::boxed::Box<nika_exec_runner::sandbox_spec::PathMismatch>>
 pub fn nika_exec_runner::sandbox_spec::spec_of_with_home(permits: &nika_cap::permits::Permits, root: &std::path::Path, home: core::option::Option<&str>) -> core::result::Result<nika_kernel_core::io::process::SandboxSpec, alloc::boxed::Box<nika_exec_runner::sandbox_spec::PathMismatch>>

@@ -182,6 +182,7 @@ fn failed(code: &str, message: &str) -> RunVerdict {
         failure: Some(nika_runtime::TaskErrorRecord::new(code, message, false)),
         paused: None,
         trace: None,
+        settled: true,
     }
 }
 

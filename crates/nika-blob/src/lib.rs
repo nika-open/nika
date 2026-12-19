@@ -141,9 +141,9 @@ impl DiskBlobStore {
     /// The temporary is a new file under a random name
     /// (`nika_fs::replace_file`): two concurrent writers (dedup races on
     /// identical content) never collide, and no entry planted in the shard
-    /// folder catches the bytes. Any failure removes the temporary. The
-    /// mode is what `tokio::fs::write` gave a new file, and no sync is
-    /// added, as before.
+    /// folder catches the bytes. Any failure removes the temporary. A new
+    /// file gets the mode `tokio::fs::write` gives, a replaced one keeps its
+    /// own, and no sync is added, as before.
     async fn atomic_write(path: &Path, contents: &[u8]) -> std::io::Result<()> {
         let path = path.to_path_buf();
         let contents = contents.to_vec();
@@ -151,7 +151,7 @@ impl DiskBlobStore {
             nika_fs::replace_file(
                 &path,
                 &contents,
-                nika_fs::ReplaceMode::New(0o666),
+                nika_fs::ReplaceMode::KeepOr(0o666),
                 nika_fs::Durability::Unsynced,
             )
         })

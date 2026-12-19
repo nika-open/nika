@@ -1206,3 +1206,67 @@ fn a_seat_model_without_its_seat_starts_nothing_and_records_nothing() {
         }
     }
 }
+
+/// #2424 · a child on a signed-out seat is said before the first task, on every lane: by the
+/// parent's check, on the run's stderr, and on the first frame of the stream an agent reads,
+/// with the sign-in as a step it can hand on.
+#[test]
+fn a_signed_out_child_seat_is_said_before_the_first_task() {
+    const CHILD: &str = "nika: ask-codex\nmodel: openai/gpt-5.2\nrun:\n  access: { via: codex, protocol: acp }\ntasks:\n  answer:\n    agent: { prompt: \"say ok\", max_tokens_total: 2000 }\n";
+    const MAIN: &str =
+        "nika: main\npermits: {}\ntasks:\n  ask:\n    invoke: { workflow: \"./child.nika\" }\n";
+    const FALLBACK: &str = "nika: fallback\npermits: { tools: [\"nika:date\"] }\ntasks:\n  first:\n    invoke: { tool: \"nika:date\", args: { op: now } }\n  rescue:\n    after: { first: failure }\n    invoke: { workflow: \"./child.nika\" }\n";
+    let rig = Rig::new("signed-out-child", true);
+    let signed_out = FAKE_CODEX.replace(
+        "\"${2-}\" = status ]; then\n    exit 0",
+        "\"${2-}\" = status ]; then\n    exit 1",
+    );
+    assert_ne!(signed_out, FAKE_CODEX, "the shim now answers signed out");
+    for bin in ["codex", "codex-acp"] {
+        std::fs::write(rig.root.join("bin").join(bin), &signed_out).expect("fake body");
+    }
+    rig.write("child.nika", CHILD);
+    rig.write("main.nika", MAIN);
+    rig.write("fallback.nika", FALLBACK);
+    let sign_in = serde_json::json!([
+        { "kind": "sign_in", "seat": "codex", "command": "codex login" }
+    ]);
+    // (file, the key its line rides, RUN READY, the run's exit)
+    for (file, key, ready, exit) in [
+        ("main.nika", "blockers", false, 1),
+        ("fallback.nika", "warnings", true, 0),
+    ] {
+        let check = rig.nika(&["check", "--json", file], false);
+        let verdicts = json_object(&text(&check.stdout))["verdicts"].clone();
+        assert_eq!(verdicts["run_ready"], ready, "{file}: {verdicts}");
+        assert_eq!(verdicts["actions"], sign_in, "{file}: {verdicts}");
+        assert_eq!(
+            verdicts[key].as_array().map(Vec::len),
+            Some(1),
+            "{verdicts}"
+        );
+
+        let human = rig.nika(&["run", file], false);
+        assert_eq!(human.status.code(), Some(exit), "{}", text(&human.stderr));
+        let said = text(&human.stderr);
+        assert!(
+            said.contains("access: child `child.nika`") && said.contains("sign in: `codex login`"),
+            "{file}: {said}"
+        );
+
+        let stream = text(&rig.nika(&["run", file, "--json"], false).stdout);
+        let first = stream.lines().next().expect("a first frame");
+        assert!(first.contains("\"kind\":\"workflow_started\""), "{first}");
+        let fields = frame_fields(&stream, "workflow_started");
+        let told = field(&fields, "access_children")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_else(|| panic!("{file}: the first frame says nothing: {first}"));
+        let told: serde_json::Value = serde_json::from_str(told).expect("one JSON text");
+        assert_eq!(told["actions"], sign_in, "{told}");
+        assert_eq!(told[key], verdicts[key], "the run says what the check said");
+    }
+    assert!(
+        !rig.root.join("home").join("seat-invocations").exists(),
+        "a signed-out seat is never asked"
+    );
+}

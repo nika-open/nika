@@ -677,6 +677,12 @@ fn row_glyph(row: &TaskRow, (view, live): (&RunView, bool), theme: &Theme, tick:
     if (row.state == TaskState::Running || live) && theme.animate && !theme.ascii {
         return theme.verb_spin(row_verb(row), tick);
     }
+    // A row that succeeded only by recovering an error is not an unblemished tick, the stance
+    // `verdict_frame` takes for the whole run: it wears the warn glyph, so a fan-out that reads
+    // `0/4 ok · 4 recovered` is never painted as a green check (NIK-726).
+    if row.state == TaskState::Ok && row.recovered && !live {
+        return theme.paint(Role::Warn, if theme.ascii { "! " } else { "⚠ " });
+    }
     theme.glyph(if live { TaskState::Running } else { row.state }, tick)
 }
 

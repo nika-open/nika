@@ -440,3 +440,68 @@ tasks:
         "done on turn two, deterministically: {completed}"
     );
 }
+
+/// #2414 · the workflow's answer closes the human run: the plain close
+/// previews every `outputs:` key, a long value cut with its size, and
+/// `--no-outputs` hides the previews.
+#[test]
+fn the_plain_close_previews_the_workflow_outputs() {
+    let room = tempfile::tempdir().expect("isolated room");
+    let long = "x".repeat(600);
+    let yaml = format!(
+        "nika: outputs-card\npermits: {{ tools: [\"nika:jq\"] }}\ntasks:\n  pick:\n    \
+         invoke:\n      tool: \"nika:jq\"\n      args:\n        input: {{ title: \"Sunset over \
+         the bay\", n: 3, long: \"{long}\" }}\n        expression: \".\"\noutputs:\n  \
+         title: ${{{{ tasks.pick.output.title }}}}\n  n: ${{{{ tasks.pick.output.n }}}}\n  \
+         long: ${{{{ tasks.pick.output.long }}}}\n"
+    );
+    std::fs::write(room.path().join("card.nika"), yaml).expect("fixture");
+    let run = |extra: &[&str]| {
+        let out = bin()
+            .args([
+                "run",
+                "card.nika",
+                "--no-trace-file",
+                "--no-gc",
+                "--color",
+                "never",
+            ])
+            .args(extra)
+            .current_dir(room.path())
+            .output()
+            .expect("binary runs");
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).expect("utf8")
+    };
+    let stdout = run(&[]);
+    let row = |key: &str| {
+        stdout
+            .lines()
+            .map(str::trim)
+            .find(|line| line.starts_with(key))
+            .unwrap_or_else(|| panic!("a preview row for `{key}`: {stdout}"))
+            .to_owned()
+    };
+    assert!(
+        stdout.lines().any(|line| line.trim() == "outputs:"),
+        "{stdout}"
+    );
+    assert_eq!(row("title "), "title  \"Sunset over the bay\"", "{stdout}");
+    assert_eq!(row("n "), "n      3", "{stdout}");
+    let long_row = row("long ");
+    assert!(
+        long_row.starts_with("long   \"xxx") && long_row.ends_with("…\" (600B)"),
+        "a long value is cut and keeps its size: {long_row}"
+    );
+    assert!(long_row.chars().count() <= 52, "{long_row}");
+    let hidden = run(&["--no-outputs"]);
+    assert!(
+        !hidden.contains("Sunset over the bay") && !hidden.contains("(600B)"),
+        "--no-outputs hides the previews: {hidden}"
+    );
+}

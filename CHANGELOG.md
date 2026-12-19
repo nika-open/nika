@@ -16,6 +16,355 @@ section below at tag time (`bash scripts/release/changelog-assemble.sh --fold
 pull requests collided on 2026-08-24 with no source overlap between them, and
 `--check` refuses a hand-written bullet in this section.
 
+## [0.128.1](https://github.com/nika-open/nika/compare/v0.128.0..v0.128.1) - 2026-12-17
+
+Nika 0.128.1 is a corrective release on the 0.128 line. A run says why it stopped or recovered:
+a seat image its provider refuses names the cause (its image quota, or no capacity) and the reset
+time the seat estimates, a fan-out that recovered groups its reasons, and an agent application the
+host's sandbox keeps from starting is named instead of retried. `nika check` and `nika run` judge
+the seat of every child workflow a parent calls, so a signed-out seat is found before the run
+spends anything; `nika run --dry-run` prints the verdict the real run's budget gate will give, and
+the closing card shows the run's `outputs:`. The plugin kit's plain verdict says « ready to run »
+only when the run would admit the file and never reads a seat's subscription quota as a dollar
+maximum, and the kit asks for a yes only where a real risk needs the person. The engine makes the
+folders a workflow grants for writing, and a rewritten file keeps its permission bits.
+`nika:fetch` reads the headers and links of each answer and says why a request failed, `infer:`
+takes `classify:`, a bounded classification, and `nika:jq` regular expressions understand Unicode.
+
+### Added
+
+- **`nika run --json` names the traces its start removed.** The `run_settled` envelope of a local
+  run now carries `trace_gc`: whether the trace collection at the run's start ran, the folder, and
+  every trace it removed (empty when it removed nothing). A tool that keeps the trace paths
+  `nika run` printed learns which ones just went. The stderr line is unchanged.
+- **`nika:fetch` reads the response headers and the links of each answer.** `response: { accept:
+  [...], headers: true }` adds `headers`, as `[{name, value}]`, to the final answer and, with
+  `redirects:`, to every hop. Names are lowercase, a repeated header is kept apart (its values
+  together, at the place its name first appears), `set-cookie`, `www-authenticate` and other
+  credential headers read `[redacted]`, and one answer keeps at most 64 headers and 16 KiB
+  (`headers_left_out` counts the rest). The same switch adds `links`: the RFC 8288 links the
+  `Link` headers announce, `href` and `anchor` resolved against the answer's URL without its
+  credentials, query or fragment, `rel` as lowercase relation types, with `type`, `hreflang`,
+  `title` (`title*` decoded) and the other parameters. A linkset, the next page or a canonical
+  address can now be followed without leaving `nika:fetch`. The
+  published contract (`nika catalog --tools --json`, the MCP `nika_tools`
+  answer) names the switch.
+- **`task_started` names when the task began.** The frame is written when the task settles, so
+  its timestamp read as the task's end. It now carries `began_at`, the instant the task began in
+  the same Unix nanoseconds as every stamp: the run's opening frame plus the run clock's time to
+  the task's start (for a fan, the fan's start). A timeline reads `began_at` → the terminal
+  frame's timestamp as the task's span, instead of rebuilding the start from `duration_ms`. Under
+  `run: { clock: virtual }` it is as deterministic as the stamps.
+- **A failed `nika:fetch` says why.** Every `NIKA-BUILTIN-FETCH-001`
+  that follows a request now carries `error.details.failure`, one word of a
+  closed set: `status`, `timeout`, `dns`, `connect`, `tls`, `too_large`,
+  `loop`, `limit`, `extract` or `other`, chosen from what the engine
+  observed (the transport error's type, the status it judged, the
+  extraction it ran), never from what the server sent. It joins
+  `status_code`, `accepted` and `redirects`; the code and `transient` are
+  unchanged, and a refusal before any request or of a security rule
+  carries none. One gap stays open (#2388): the transport reads the
+  whole body before it hands the status over, so an unaccepted status
+  whose body is cut or passes the size cap still reads `connect` or
+  `too_large`, where the stdlib judges `status` at the head. The
+  transport tells a failed lookup (`HttpError::Dns`) and a failed
+  handshake (`HttpError::Tls`) from a failed connection. When the task's
+  own `timeout:` runs out while the request is out, the task now settles
+  `NIKA-TIMEOUT-001` whichever timer fires first.
+- **`infer:` takes `classify:`, a bounded classification, and `nika check`
+  judges it.** `classify: { options, none?, min_confidence? }` parses as a
+  closed shape: 1 to 32 options when `none` is offered (the default), 2 to
+  32 under `none: false`, each key matching `^[a-z][a-z0-9_]*$` and never
+  `none`, each criterion a non-empty string, or one whole `${{ }}`
+  expression; `min_confidence` is a literal in (0, 1]. `schema:` beside it
+  is refused at parse, `returns:` beside it is `NIKA-TYPE-003`. Check refuses
+  a decision model it can read on an `infer:` without `classify:`, on an
+  `agent:`, or beside `temperature:`, `thinking:` or `vision:`, and options
+  read through a constant that break the law (`NIKA-INFER-008`), each on a
+  CLASSIFY row of the report that names the model as the task asks it (its
+  own, or the one it inherits) and says where a decision model answers (an
+  `infer:` with `classify:`, `nika compile --decision-model` and the
+  Session), as the launch's and the run's refusals of one do; a decision
+  model named as a task's `model:` resolves on its own
+  seat, no longer refused for its provider alone; a criterion
+  is a provider-egress sink (`NIKA-SEC-006`); `.output` is the closed object
+  `{ choice, probabilities, confidence }` for the static path walk
+  (`NIKA-VAR-003`); a floor beside a literal generative model is hinted
+  (`classify-floor`). The catalog says how a model answers (`interface`,
+  `nika/llm-providers@1.3`), lists `typesafe/jev-1.14.0`, `jev-1.13.0` and
+  `mock/decision`, and the cost ceiling of a model whose output is free is
+  its request limit at the input rate.
+- **`infer:` with `classify:` runs: any model answers, and every answer is
+  recorded.** A generative model is asked through the `schema:` lane with
+  the closed schema `{ choice }` over the offered keys, the criteria after
+  the prompt; it answers `choice` alone, its `probabilities` and
+  `confidence` `null`. A decision model is asked through its choice
+  interface (`mock/decision` offline) and fills the three fields as it
+  reports them; the engine never makes up a number. Options that render to
+  a value the law refuses fail `NIKA-INFER-008` before any call. A decision model the run seats
+  (a const, a declared default, a binding, `--model`) on an `infer:`
+  without `classify:`, beside `temperature:`, `thinking:` or `vision:`, or
+  on an `agent:` is refused before the run starts, with zero events: by the
+  model admission of `nika run`, of a dry run and of the service, or by the
+  launch gate when a binding decides it. One only a task output decides
+  fails `NIKA-INFER-008` before its call. An answer that does not fit the
+  options as the model wrote it fails `NIKA-INFER-002` (`"Invoice"` is never read as
+  `invoice`); a confidence under `min_confidence`, or none,
+  fails `NIKA-INFER-007` with the answer at `error.details.classification`.
+  Each validated answer writes one `infer_classified` frame
+  (`nika/infer-classification@1`: the offered keys, the criteria digest,
+  the three fields, `reported_by`, the floor and its verdict).
+- **`typesafe` is a provider: the TypeSafe decision models answer
+  `classify:` natively.** `typesafe/jev-1.14.0` and `typesafe/jev-1.13.0`
+  (catalog interface `decision`, 64k tokens per request, $0.042 per million
+  input tokens, output free) are asked one choice question over System One,
+  the task's options as criteria and `none` sent as « none of the other
+  options fits »; the reported probabilities and confidence become the
+  answer's numbers. The key is `TYPESAFE_API_KEY` (or
+  `NIKA_TYPESAFE_API_KEY`), sent only in the `Authorization` header; a
+  refusal is read by its closed reason, never by its words, and no redirect
+  is followed. A call is priced from the input tokens it reports. The
+  transport-free wire form is shared with the compiler's decision seat.
+
+### Changed
+
+- **The plugin decides, does and shows; it asks only where a real risk needs
+  the person.** Asking for a run is the yes: `/nika:run` no longer adds
+  « Run it? » when the cost stays under the ceiling and nothing is sent that
+  was not asked for. The model is a default said in one line, never a
+  question: the route the file names, then a signed-in agent subscription the
+  check admits with the file's permits in force (Claude Code, Codex,
+  Antigravity and the others, in the binary's order), then a local model,
+  then an API key, which used to come first. The route is judged on every
+  child workflow too: a child billed per call is said and kept under the
+  ceiling, and one question remains for a seat whose own tools can act outside
+  the permits or a route the check cannot read. A run that stopped resumes by
+  itself when its effects stayed on the machine, and asks when a send would
+  repeat.
+- **The engine makes the folders a workflow grants for writing.** Just before an `exec:` command
+  starts, each missing folder a write grant names under the run root is made: the folder of a
+  pattern (`out/**` makes `out`), a grant written with a trailing `/`, `.` or `..` (`out/`), and a
+  grant that holds another one (`out` beside `out/report.json`). So `out/**` and `out/` work on a
+  fresh clone on Linux and macOS. Under such a grant, a plain `mkdir out` in the command now stops
+  at "File exists": drop that `mkdir`, or use `mkdir -p`. A bare grant (`out`) does not say it
+  names a folder, and nothing is made for it. Nothing is made through a symbolic link, at a
+  project path written as such (`.nika/x/`), or when the run root is not an absolute path or
+  cannot be opened: each folder not made is recorded with why, and the command runs. A link at
+  the folder itself, a file where a folder is to be made, a spelling the volume reads as a
+  project path or a state folder (another letter case, another Unicode form), the folder a
+  linked project path or state folder resolves to, or an error that leaves such a name
+  unjudged, refuses the task (`NIKA-SEC-004`), and nothing is replaced. Each folder made is recorded as a
+  `permit_checked` decision on the `fs` plane, under the path where it stands.
+  `nika check` hints
+  `folder-grant/001` at a literal `mkdir` on a bare write grant, and `folder-grant/002` at a
+  `mkdir` without `-p` on a folder the engine makes.
+- **A write grant's folder stays where it is.** On macOS, a folder granted
+  for writing (`permits.fs.write: ["out"]`) can be written inside and
+  emptied by an `exec:` task, but not removed, renamed or swapped as a
+  whole. So `rm -rf out && mkdir out` on a granted `out`, `go mod vendor` on a
+  granted `vendor`, or `cargo clean` on a granted `target` now fail at
+  the removal: empty the folder instead. An exact-file grant cannot be
+  removed or replaced by a rename. The task's own temporary folder is held
+  the same way. Measured on macOS 27.3 only.
+
+### Fixed
+
+- **`nika check` refuses a `nika:hash` content shape no substitution can make valid.** Under
+  `content_encoding`, a `content` holding a `${{ … }}` was left to the run whatever its shape.
+  An array under either encoding, a non-string under `hex`, and under `base64` an object whose
+  keys are not exactly `bytes_base64` and `len` are now refused at check, as a literal that does
+  not decode already was. A templated string, and a `{bytes_base64, len}` object, are still
+  judged at run time.
+- **The unconfigured MCP server refusal shows the registry's shape.** `NIKA-INVOKE-001` on an
+  `mcp:` call now gives the declaration the named server needs,
+  `{"mcp_servers_format": 1, "servers": {"<name>": {"command": "…", "args": []}}}`, and says
+  that a `.nika/mcp_servers.json` of another shape names no server.
+- **A jq program cut short by a `#` comment says so.** In a folded block (`expression: >-`)
+  YAML joins the lines with spaces, so a `#` comment line turns the rest of a `nika:jq` program
+  into a comment. When such a program is refused for ending early, `nika check` now adds where
+  the comment starts, the text jq never reads, and that a literal block (`|`) keeps the line
+  ends. A refusal with another cause, and a `#` inside a string, get no such line.
+- **The plugin's end-of-turn check leaves other work trees alone.** In a repository whose
+  worktrees sit below the session's folder, the Claude Code stop gate listed their changed
+  workflows as changed in this session and asked for them at every stop. A folder below the
+  session's that holds its own `.git` (a git worktree, a clone) is now another checkout: its
+  workflows are neither checked nor listed.
+- **`nika check` no longer ends on a NEXT line that points nowhere.** When no row of the report
+  carries a code and `--fix` has nothing to apply, for example a file whose only row is the
+  unbounded cost warning, the NEXT line is left out: each row already names its own lever. A
+  file with a coded row still ends with `see nika explain for coded findings`.
+- **`nika check` no longer notes a workflow name that carries its file's stem.** A name that
+  is the stem with a prefix or a suffix joined by `-` (`acme-report` in `report.nika`,
+  `report-v2`) is a project convention, and the note that the name differs from the file is
+  left out. A name that shares nothing with the stem, the header left over after a copy, is
+  still noted.
+- **The `glob-readme` hint fires only on a glob that can gather a README for a model.** A
+  `nika:glob` pattern whose last segment names its file (`./notes/*/SKILL.md`), or whose literal
+  text before or after its wildcards no `README.md` has (`2024-*.md`, `*-draft.md`), is no longer
+  hinted. A workflow with no `infer:` or `agent:` task that calls no child workflow is no longer
+  hinted either: no model reads what it gathers, and `paid_ready` no longer reads false because
+  of it.
+- **A YAML anchor or alias is refused with what to write instead.** `NIKA-PARSE-001` on an
+  anchor (`&name`) or an alias (`*name`) now adds that anchors and aliases are not part of the
+  language, and that in a workflow a value several tasks share is declared once under `const:`
+  and read as `${{ const.<name> }}`. An unquoted value that starts with `*`, as markdown
+  emphasis or a glob does, is read as an alias: the refusal says to quote it.
+- **`nika compile` names the `.gitignore` it writes.** A compile with a destination creates or
+  completes a `.gitignore` beside the workflow, so that the run traces and the `nika serve` token
+  stay out of git. The text result now says so on its own line, and the JSON result lists it under
+  `also_written`, with whether it was `created` or `appended` and the entries it holds. The list is
+  always present, and empty when no other file was written.
+- **A refusal before the first task carries a code.** `nika run --output json` printed
+  `"code": null` for a journal of another project, a changed or missing signature, an `--answer`
+  that does not bind, a workflow file that cannot be read and the other refusals of `--resume`.
+  Each now carries a stable code (`resume_foreign_project`, `signature_invalid`,
+  `answer_refused`, `workflow_unreadable` and their siblings), and `nika explain <code>` teaches
+  each one, as it now does the input codes (`unknown_input`, `input_type_mismatch` and the rest).
+- **`nika trace verify` says what it does not compare.** Every verdict now ends with a line, in
+  the text and in the JSON `lines`, that the files the run wrote are not read: verify judges the
+  journal, so a file changed after the run verifies the same. `nika trace verify --help` says it
+  too.
+- **`nika arm` refuses a beat in English, with a code `nika explain` teaches.** The refusals of
+  a project file's `arm:` beats (`nika arm`, `nika check nika.yaml`) were written in French, while
+  their siblings were in English: a suspension without `jusqu_au:` or `raison:`, a missing
+  `plafond:` or `manqué:`, a bad cron field, an unknown time zone and the others now read in
+  English. The beat keys do not change. `nika explain` now knows every `cadence.*` code these
+  refusals print, with what it means and what to write.
+- **A run the guard denies names the binary that judged it.** The plugin's run hook judges every
+  `nika run` with the `nika` found on `PATH`, also when the command names another `nika` binary.
+  The denial now names that judge by its path, and says it judges every `nika run` whatever binary
+  the command names, so a refusal from an older release no longer reads as a defect of the
+  workflow.
+- **The guard hook says why it could not make its temporary folder.** When the plugin's guard
+  could not make the folder for the judge's answer, it refused every shell command and pointed
+  at permissions, even on a full volume. The refusal now carries the reason the system gave
+  (`Permission denied`, `No space left on device`) and names free space beside write access.
+- **The hint after a failed run names the trace of that run.** In Claude
+  Code, the plugin's hint after a failed `nika run` named the newest trace
+  of the session's folder. A run started after a `cd` wrote its trace
+  elsewhere, so the hint named an older run's. It now follows each plain
+  `cd` the command line holds before the run, names no trace last written
+  long before the run, and says where to look when the folder cannot be read
+  from the command line.
+- **The rest of `nika arm` answers in English.** The lines and refusals of `nika arm --emit`,
+  `nika arm disarm`, `nika arm fire` and `nika arm migrate`, the proof words of the `nika arm`
+  status (`DECLARED`, `PROVEN`, `HISTORY`, `LEGACY`, `UNATTRIBUTED`) and the emit refusals were in
+  French. They now read in English, like the rest of the CLI; the beat keys do not change.
+- **`nika arm --emit` no longer calls a cron beat a webhook.** A beat `--emit` lists as `UNREADY`
+  ended with `no upcoming slot (a webhook beat fires on its event)`, whatever its cadence. The
+  refusal now shows no slot line, and the webhook reason is given only to an `on-webhook` beat.
+- **A parent's check names what its child's own check refuses.** A parent that calls a child
+  whose own check refuses it was refused with `NIKA-SEC-015`, saying only that the child does
+  not analyze. The line now names the child's first finding code and how many more (for example
+  `its own nika check refuses it with NIKA-VAR-005`), so the cause is found without checking
+  each child alone.
+- **`nika test` names a pinned output that no case file holds the inputs of.** With no `--case`,
+  a `<file>.<name>.golden.json` with no `<file>.<name>.case.json` beside it was run with no inputs
+  and failed on the workflow's required inputs, sending the reader to `--var`. It is now refused
+  before it runs, whether or not the workflow could run without inputs: the line names the pinned
+  file, the case file to write (`nika test <file> --case <name> --update --var …` writes it) or
+  removing the pinned file, and the case counts as failed (exit 2).
+- **A `nika test` expectation path reads a list element by a numeric segment.** `rules.2.found`
+  read nothing, so the case failed as if the output were wrong; it now reads the same element as
+  `rules[2].found`. On an object, a numeric segment is still the key of that name.
+- **`nika:jq` regular expressions understand Unicode.** `test`, `match`, `capture`, `scan`,
+  `split`, `splits`, `sub` and `gsub` ran on an ASCII-only engine: `\s` missed the no-break space
+  (U+00A0) and the em space (U+2003), and the `i` flag did not fold `É` to `é`. They now run on
+  the `regex` crate with Unicode on, as jq 1.7.1 does: `\s`, `\w`, `\d` and `\b` are
+  Unicode-aware, `i` folds by Unicode simple case folding, and `offset` and `length` count code
+  points. The flags are unchanged, and no pattern backtracks.
+- **`nika check` and `nika run` say when a workflow belongs to another project than the one they
+  take.** The project is found from the current directory, so a workflow of project A started from
+  inside project B ran under B's `ceiling:` and settings, and nothing said so. Both verbs now name
+  the two `nika.yaml` files in one line when they differ, and the check's `--json` carries them as
+  `project_elsewhere: {taken, own}`. The `BUDGET` line names its project file by its path from the
+  current directory (`../nika.yaml:8`), not only by its line.
+- **The hint after a failed run no longer reads another command's exit as the
+  run's.** In Claude Code, the plugin's hint read the exit code of the whole
+  shell line as the code of `nika run`: on `nika run job.nika; ls missing`,
+  the `ls` exit 2 was explained as a refusal that left no trace, and the trace
+  the run did write was not named. The hint now gives the code a meaning only
+  when the run ends the line (only its arguments and redirections after it).
+  A pipe gives the line the code of its last program, so a piped run is read
+  like any other line: the hint says the code may belong to another command
+  and names the trace written in the last minutes, if any. The running skill
+  states the same rule.
+- **The session map no longer promises a newer kit when the binary is ahead.**
+  When the `nika` binary was newer than the installed plugin kit, the
+  session-start hook told the agent to refresh the kit from the
+  marketplace, as if a newer kit surely existed; a refresh finds one only
+  once it is published. The notice now says the kit lags, that a refresh
+  that changes nothing is not a fault, and that the binary answers for
+  itself meanwhile: `nika spec --schema`, `nika explain <code>` and the MCP
+  oracle. `/nika:doctor` relays the same.
+- **`nika run --dry-run` says what the real run's budget gate will do.**
+  Under `--max-cost-usd` or a project `ceiling:`, the preview still
+  executes nothing and exits 0, and it now prints one `budget:` line: the
+  refusal the real run makes, in its own words (`NIKA-1709`), or that the
+  workflow's unavoidable cost floor is within the cap. `--dry-run --json`
+  carries the same verdict as a `budget` object in the plan. The preview
+  used to stay silent and the real run was then refused at start.
+- **The human close of `nika run` shows the workflow's outputs.** A run
+  that resolves `outputs:` ends with `outputs:` and one row per key: a
+  string quoted, a number or a boolean as written, an object or a list as
+  compact JSON, each value cut to its row with its size in bytes when
+  longer. Five keys are shown and the rest counted. The live card and the
+  piped close both carry the rows; the live card used to name each key and
+  its type only, and the piped close said nothing of the outputs.
+  `--no-outputs` hides the values, and the machine modes are unchanged.
+- **A refused seat image and a recovered fan-out say why.** `NIKA-AGENT-007` opens with the cause when the seat's image tool refused to draw (its image quota spent, HTTP 429, with the reset time the seat stated as its own estimate, or no capacity, HTTP 503); a fan-out's note groups its recovered items by cause with their names or positions instead of previewing their input, and takes the wrappers of a child workflow's failure off the cause; a task that succeeded only by recovering wears the warn glyph instead of a green check.
+- **`nika check` and `nika run` judge the seat of every child workflow a parent calls.** A parent that holds no seat of its own read `run_ready: true` while a child it calls through `invoke: { workflow: … }` sat on a signed-out seat, and the run found out only when it reached that child, after the seats before it had spent their turns. Each child a check reads from disk is now judged on this machine as a check of that child alone would judge it, under the same `--access` pin: a child the run reaches when every earlier task succeeds (a call behind a `when:` the check cannot decide counts as reached) turns `access_ready` and `run_ready` false with a blocker naming the child, the route down to it, the seat and the reason, and a child reached only after an earlier task fails (a fallback that reads `tasks.<id>.error`, an `after: { <id>: failure }`) is a warning, under `verdicts.warnings` and on a `⚠ ACCESS` line. `verdicts.actions` gives the sign-in of each signed-out seat, the file's own included, as `{"kind":"sign_in","seat":"codex","command":"codex login"}`. A run says the same lines on stderr before its first task, and carries them with their actions in the `access_children` field of its `workflow_started` event, which `nika run --json` prints first; the run still starts, since it may never reach that child.
+- **A rewritten file keeps its permission bits.** `nika:write`, `nika:edit`
+  and the builtins that save an image, a chart or a sound replace an existing
+  file with one that keeps its permission bits, where its group can be kept.
+  A new file still gets the bits the process umask leaves.
+- **An agent application the host's sandbox keeps from starting is named.** When the sandbox around a run denies the application a local port (`bind: operation not permitted`), the session failure says so, says that no prompt was sent and nothing was spent, and names the two ways out (allow the command a local port, or run it outside the sandbox); it is no longer retried, since a retry in the same sandbox fails the same way.
+- **On Linux, the refusal of a confined command says what the launcher reported.** It is one
+  fixed sentence, chosen by the first launcher line on stderr. When the launcher could not find
+  the command's program, it reads: stderr carries the launcher's report that it could not find
+  the command's program in the jail, which holds the system folders and the paths the workflow
+  grants; if the program is installed elsewhere, install it under one of them or grant its
+  folder for reading in `permits.fs.read`. When the program is not executable there, it says to
+  make it executable or to check that its folder is granted for reading. Any other launcher line
+  gives a sentence that says the task's stderr holds it. No refusal copies stderr. The line said
+  on stderr about a write grant that names nothing yet starts `nika sandbox:`.
+- **The mock is the mock under any letter case.** The run already reads
+  `Mock/echo` as the rehearsal backend; `nika check` and the compiler now
+  do too. Such a task costs a proven $0.00 instead of reading as an
+  unpriced model, gets no capacity claim and no reasoning-cap refusal or
+  hint, and the compiler sizes no reasoning cap for it (the catalog's mock
+  row claims every capability). The review row says it is a mock task, a
+  run's closing card calls it a rehearsal, and `nika init` names
+  `Mock/echo` the rehearsal seat. A task whose own model is the mock no
+  longer gets the thinking-budget hint either. `nika_catalog::is_mock_model`
+  names the mock as the run does, through the catalog's own
+  case-insensitive provider lookup.
+- **A file granted for writing beside its folder can be written.** With
+  `permits.fs.write: ["out", "out/x.png"]`, an `exec:` task creates
+  `out/x.png`, writes it in place and appends to it. It cannot remove it,
+  replace it by a rename, or make a folder, a link or a pipe at that path, so
+  a tool that writes atomically (a temporary file, then a rename onto the
+  target) fails once the file exists; granting the folder alone
+  (`write: ["out"]`) lets such a tool write it. Measured on macOS 27.3 only. A
+  grant written with a trailing `/` (`out/sub/`), or ending in `/.`, names a
+  folder. The rest stays held: the project file, the `.nika` folder and the
+  MCP state files at the top of each write grant, a grant that names one of
+  them included; the folder a grant written with a pattern (`out/sub/**`) or
+  a trailing `/` names inside another; each folder between a grant and the
+  wider one; the run root and the folders above it.
+
+### Security
+
+- **A credential-shaped header is treated as a credential.** Beside the
+  named list (which now also holds `set-cookie2`, `proxy-authenticate`,
+  `authentication-info`, `proxy-authentication-info`, `x-subject-token`,
+  `x-csrf-token`, `x-amzn-remapped-authorization` and `access-token`), a
+  header whose name contains `token`, `secret`, `session`, `api-key`,
+  `apikey`, `cookie`, `jwt`, `password`, `credential`, `access-key` or
+  `accesskey` (the CORS header `access-control-allow-credentials`
+  excepted), or `auth` outside `content-*`, reads `[redacted]` in the
+  headers `nika:fetch` shows and in debug output, and is dropped when a
+  redirect leaves the origin the request addressed.
 ## [0.128.0](https://github.com/nika-open/nika/compare/v0.127.0..v0.128.0) - 2026-12-14
 
 ### Added

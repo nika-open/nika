@@ -170,7 +170,6 @@ pub fn thinking_findings(wf: &RawWorkflow) -> Vec<ThinkingFinding> {
             && max.value < MIN_REASONING_MAX_TOKENS
             && let Some(judged) = judged_seat(wf, action)
             && let Some((provider, name)) = judged.split_once('/')
-            && provider != "mock"
             && catalog_knows(provider, name, &judged)
             && nika_catalog::model_capabilities(provider, name).reasoning
         {
@@ -233,8 +232,7 @@ pub fn reasoning_cap_hints(wf: &RawWorkflow) -> Vec<ThinkingFinding> {
         let Some((provider, name)) = judged.split_once('/') else {
             continue;
         };
-        if provider == "mock"
-            || !catalog_knows(provider, name, &judged)
+        if !catalog_knows(provider, name, &judged)
             || !nika_catalog::model_capabilities(provider, name).reasoning
         {
             continue;
@@ -334,8 +332,14 @@ fn adaptive_budget(wf: &RawWorkflow, id: &str, action: &RawInferAction) -> Optio
 /// pattern. See the module doc for why fuzzy matches never count.
 /// Shared by the thinking laws, the capacity laws and the hints: a
 /// seat the catalog never heard of gets NO claim from any of them.
+/// The mock, under any letter case as the run reads it
+/// ([`nika_catalog::is_mock_model`]), is no seat here: its fixture row
+/// lists `echo` and claims every capability, reasoning included.
 #[must_use]
 pub fn catalog_knows(provider: &str, name: &str, judged: &str) -> bool {
+    if nika_catalog::is_mock_model(judged) {
+        return false;
+    }
     let row_knows = nika_catalog::find_provider(provider)
         .is_some_and(|row| row.models.iter().any(|m| m.id == name || m.model == name));
     row_knows
@@ -615,6 +619,8 @@ mod tests {
             infer_wf("\"openai/gpt-4o-mini\"", "1200", "{ enabled: false }"),
             "nika: w\nmodel: mock/echo\ntasks:\n  t:\n    infer: { prompt: hi, max_tokens: 1200 }\n"
                 .to_owned(),
+            "nika: w\nmodel: Mock/echo\ntasks:\n  t:\n    infer: { prompt: hi, max_tokens: 1200 }\n"
+                .to_owned(),
             "nika: w\ninputs:\n  seat: { type: string, required: true }\ntasks:\n  t:\n    \
              infer:\n      prompt: hi\n      model: \"${{ inputs.seat }}\"\n      \
              max_tokens: 1200\n"
@@ -635,6 +641,8 @@ mod tests {
             infer_wf("\"openai/gpt-4o-mini\"", "16", "{ enabled: false }"),
             infer_wf("mock/echo", "16", "{ enabled: false }"),
             "nika: w\nmodel: mock/echo\ntasks:\n  t:\n    infer: { prompt: hi, max_tokens: 16 }\n"
+                .to_owned(),
+            "nika: w\nmodel: Mock/echo\ntasks:\n  t:\n    infer: { prompt: hi, max_tokens: 16 }\n"
                 .to_owned(),
             "nika: w\ninputs:\n  seat: { type: string, required: true }\ntasks:\n  t:\n    \
              infer:\n      prompt: hi\n      model: \"${{ inputs.seat }}\"\n      \
@@ -763,5 +771,16 @@ mod tests {
             let f = findings_of(&infer_wf(model, "16000", thinking));
             assert!(f.is_empty(), "{model} {thinking}: {f:?}");
         }
+    }
+
+    /// The mock is no known seat under any letter case, as the run reads it, though its fixture
+    /// row lists `echo`: no thinking, capacity or hint law judges it as a model.
+    #[test]
+    fn the_mock_is_no_known_seat_under_any_letter_case() {
+        for judged in ["mock/echo", "Mock/echo", "MOCK/Echo"] {
+            let (provider, name) = judged.split_once('/').unwrap_or_default();
+            assert!(!catalog_knows(provider, name, judged), "{judged}");
+        }
+        assert!(catalog_knows("openai", "o3", "openai/o3"));
     }
 }

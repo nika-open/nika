@@ -64,6 +64,19 @@ fn a_review_names_each_effect_class_then_the_spend() {
     );
 }
 
+/// The mock under any letter case is the mock, as the run reads it: a capped `Mock/echo` task
+/// spends a proven $0.
+#[test]
+fn a_mock_under_any_letter_case_spends_a_proven_zero() {
+    let rows = effect_rows(&report(
+        "nika: cased\nmodel: Mock/echo\npermits: {}\ntasks:\n  draft:\n    infer: { prompt: \"Say hello\", max_tokens: 50 }\n",
+    ));
+    assert_eq!(
+        rows.last().map(String::as_str),
+        Some("model output estimate · $0 · mock model tasks")
+    );
+}
+
 /// A workflow that computes its paths shows the grant in force, not the floor its literal paths
 /// leave, and says that it removes files (live gauntlet r05 B3).
 #[test]

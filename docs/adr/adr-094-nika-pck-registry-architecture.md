@@ -10,7 +10,7 @@ affects_crates: ["nika-pck", "nika-pck-manifest", "nika-pck-registry", "nika-git
 affects_layers: ["L0", "L1", "L2", "L4"]
 supersedes: []
 superseded_by: []
-related: ["ADR-092", "ADR-091", "ADR-003"]
+related: ["ADR-092", "ADR-091", "ADR-003", "ADR-161"]
 requires: ["ADR-092"]
 enables: []
 amends: []
@@ -23,6 +23,10 @@ follow_ups:
 ---
 
 # ADR-094: nika-pck — content-addressed sharing with trust in the artifact
+
+> **Amended 2026-12-17 by ADR-161.** `nika-pck-manifest` was removed: no crate depended on it
+> and no command read or wrote its types. The sharing suite below adds its manifest types back
+> when it is built.
 
 > **ACCEPTED 2026-07-08** (operator ratification · D-2026-07-08-N2): the D4
 > reserved-core taxonomy is LOCKED and FCI-004's pck-types list is amended to

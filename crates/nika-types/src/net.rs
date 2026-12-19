@@ -103,9 +103,9 @@ pub const HOST_EXTRACTION_VECTORS: &[(&str, Option<&str>)] = &[
 /// address (loopback · private · link-local/metadata · CGN · documentation ·
 /// reserved · and any of those smuggled inside an IPv4-mapped / NAT64 / 6to4
 /// v6 wrapper). Every egress boundary that has a resolved/literal IP funnels
-/// through this ONE predicate — the http effect (`nika-http`), the browser
-/// effect (`nika-browser` navigate), and any future resolver — so a host the
-/// one blocks another can never reach. Pure · `no_std` (`core::net`).
+/// through this ONE predicate — the http effect (`nika-http`) and any future
+/// resolver — so a host the one blocks another can never reach. Pure ·
+/// `no_std` (`core::net`).
 #[must_use]
 pub fn ip_is_blocked(ip: core::net::IpAddr) -> bool {
     match ip {
@@ -130,9 +130,9 @@ const BLOCKED_HOSTNAMES: &[&str] = &["metadata.google.internal", "metadata.goog"
 /// [`ip_is_blocked`] classifies as non-public. Case-insensitive and
 /// trailing-dot-normalized (`localhost.` is the absolute-FQDN spelling of
 /// `localhost`). Every egress boundary funnels its STATIC host knowledge
-/// through this one predicate — the http effect (`nika-http`'s `check_url`),
-/// the browser navigate gate (`nika-browser`), and the `nika check` floor
-/// parity pass (`nika-schema`) — so check and run cannot drift. A DNS name
+/// through this one predicate — the http effect (`nika-http`'s `check_url`)
+/// and the `nika check` floor parity pass (`nika-schema`) — so check and run
+/// cannot drift. A DNS name
 /// that merely RESOLVES to a private address is invisible statically; the
 /// runtime `GuardedResolver` owns that half.
 #[must_use]

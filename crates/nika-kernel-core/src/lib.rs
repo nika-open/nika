@@ -7,7 +7,8 @@
 //! (`docs/architecture/kernel-split-census-2026-06-10.md`) ·
 //!
 //! - [`io`] — filesystem, HTTP, shell process, blob storage, clock,
-//!   screen capture, OCR, accessibility, input, browser (19 traits)
+//!   command sandbox (14 traits), and the frame and text-region DTOs a
+//!   vision model reads
 //! - [`infra`] — audit, billing, events, metrics, tracing, IDs,
 //!   secrets (7 traits)
 //! - [`cancel`] · [`sealed`] · [`types`] — shared root primitives

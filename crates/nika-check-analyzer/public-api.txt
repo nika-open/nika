@@ -509,6 +509,59 @@ impl<T> dyn_clone::DynClone for nika_check_analyzer::journey_seat::JourneySeat w
 pub fn nika_check_analyzer::journey_seat::JourneySeat::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
 impl<T> nika_error::traits::AsAny for nika_check_analyzer::journey_seat::JourneySeat where T: 'static
 pub fn nika_check_analyzer::journey_seat::JourneySeat::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_check_analyzer::journey_seat::JourneySeats
+impl nika_check_analyzer::journey_seat::JourneySeats
+pub fn nika_check_analyzer::journey_seat::JourneySeats::finish(self) -> alloc::vec::Vec<nika_check_analyzer::journey_seat::JourneySeat>
+pub fn nika_check_analyzer::journey_seat::JourneySeats::route(&mut self, wf: &nika_schema::raw::workflow::RawWorkflow, task: &nika_schema::raw::task::RawTask, endpoint: core::option::Option<nika_check_analyzer::journey_types::ModelEndpoint>) -> nika_check_analyzer::journey_seat::RoutedCall
+impl core::default::Default for nika_check_analyzer::journey_seat::JourneySeats
+pub fn nika_check_analyzer::journey_seat::JourneySeats::default() -> nika_check_analyzer::journey_seat::JourneySeats
+impl core::fmt::Debug for nika_check_analyzer::journey_seat::JourneySeats
+pub fn nika_check_analyzer::journey_seat::JourneySeats::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_check_analyzer::journey_seat::JourneySeats
+impl<T, U> core::convert::Into<U> for nika_check_analyzer::journey_seat::JourneySeats where U: core::convert::From<T>
+pub fn nika_check_analyzer::journey_seat::JourneySeats::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_check_analyzer::journey_seat::JourneySeats where U: core::convert::Into<T>
+pub type nika_check_analyzer::journey_seat::JourneySeats::Error = core::convert::Infallible
+pub fn nika_check_analyzer::journey_seat::JourneySeats::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_check_analyzer::journey_seat::JourneySeats where U: core::convert::TryFrom<T>
+pub type nika_check_analyzer::journey_seat::JourneySeats::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_check_analyzer::journey_seat::JourneySeats::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_check_analyzer::journey_seat::JourneySeats where T: 'static + ?core::marker::Sized
+pub fn nika_check_analyzer::journey_seat::JourneySeats::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_check_analyzer::journey_seat::JourneySeats where T: ?core::marker::Sized
+pub fn nika_check_analyzer::journey_seat::JourneySeats::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_check_analyzer::journey_seat::JourneySeats where T: ?core::marker::Sized
+pub fn nika_check_analyzer::journey_seat::JourneySeats::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_check_analyzer::journey_seat::JourneySeats
+pub fn nika_check_analyzer::journey_seat::JourneySeats::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_check_analyzer::journey_seat::JourneySeats where T: 'static
+pub fn nika_check_analyzer::journey_seat::JourneySeats::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_check_analyzer::journey_seat::RoutedCall
+pub nika_check_analyzer::journey_seat::RoutedCall::endpoints: alloc::vec::Vec<nika_check_analyzer::journey_types::ModelEndpoint>
+pub nika_check_analyzer::journey_seat::RoutedCall::through: alloc::vec::Vec<alloc::string::String>
+impl core::default::Default for nika_check_analyzer::journey_seat::RoutedCall
+pub fn nika_check_analyzer::journey_seat::RoutedCall::default() -> nika_check_analyzer::journey_seat::RoutedCall
+impl core::fmt::Debug for nika_check_analyzer::journey_seat::RoutedCall
+pub fn nika_check_analyzer::journey_seat::RoutedCall::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_check_analyzer::journey_seat::RoutedCall
+impl<T, U> core::convert::Into<U> for nika_check_analyzer::journey_seat::RoutedCall where U: core::convert::From<T>
+pub fn nika_check_analyzer::journey_seat::RoutedCall::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_check_analyzer::journey_seat::RoutedCall where U: core::convert::Into<T>
+pub type nika_check_analyzer::journey_seat::RoutedCall::Error = core::convert::Infallible
+pub fn nika_check_analyzer::journey_seat::RoutedCall::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_check_analyzer::journey_seat::RoutedCall where U: core::convert::TryFrom<T>
+pub type nika_check_analyzer::journey_seat::RoutedCall::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_check_analyzer::journey_seat::RoutedCall::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_check_analyzer::journey_seat::RoutedCall where T: 'static + ?core::marker::Sized
+pub fn nika_check_analyzer::journey_seat::RoutedCall::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_check_analyzer::journey_seat::RoutedCall where T: ?core::marker::Sized
+pub fn nika_check_analyzer::journey_seat::RoutedCall::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_check_analyzer::journey_seat::RoutedCall where T: ?core::marker::Sized
+pub fn nika_check_analyzer::journey_seat::RoutedCall::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_check_analyzer::journey_seat::RoutedCall
+pub fn nika_check_analyzer::journey_seat::RoutedCall::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_check_analyzer::journey_seat::RoutedCall where T: 'static
+pub fn nika_check_analyzer::journey_seat::RoutedCall::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_check_analyzer::journey_seat::SeatTerms
 pub nika_check_analyzer::journey_seat::SeatTerms::model: alloc::string::String
 pub nika_check_analyzer::journey_seat::SeatTerms::read_on: alloc::string::String
@@ -555,33 +608,6 @@ impl<T> dyn_clone::DynClone for nika_check_analyzer::journey_seat::SeatTerms whe
 pub fn nika_check_analyzer::journey_seat::SeatTerms::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
 impl<T> nika_error::traits::AsAny for nika_check_analyzer::journey_seat::SeatTerms where T: 'static
 pub fn nika_check_analyzer::journey_seat::SeatTerms::as_any(&self) -> &(dyn core::any::Any + 'static)
-pub struct nika_check_analyzer::journey_seat::Seated
-impl nika_check_analyzer::journey_seat::Seated
-pub fn nika_check_analyzer::journey_seat::Seated::declared(wf: &nika_schema::raw::workflow::RawWorkflow) -> core::option::Option<Self>
-pub fn nika_check_analyzer::journey_seat::Seated::finish(self) -> alloc::vec::Vec<nika_check_analyzer::journey_seat::JourneySeat>
-pub fn nika_check_analyzer::journey_seat::Seated::note_on(seated: core::option::Option<&mut Self>, id: &str, action: &nika_schema::raw::action::RawAction, endpoint: core::option::Option<&nika_check_analyzer::journey_types::ModelEndpoint>) -> core::option::Option<alloc::string::String>
-pub fn nika_check_analyzer::journey_seat::Seated::place(seated: core::option::Option<&Self>, ep: nika_check_analyzer::journey_types::ModelEndpoint) -> nika_check_analyzer::journey_types::ModelEndpoint
-impl core::fmt::Debug for nika_check_analyzer::journey_seat::Seated
-pub fn nika_check_analyzer::journey_seat::Seated::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<D> owo_colors::OwoColorize for nika_check_analyzer::journey_seat::Seated
-impl<T, U> core::convert::Into<U> for nika_check_analyzer::journey_seat::Seated where U: core::convert::From<T>
-pub fn nika_check_analyzer::journey_seat::Seated::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_check_analyzer::journey_seat::Seated where U: core::convert::Into<T>
-pub type nika_check_analyzer::journey_seat::Seated::Error = core::convert::Infallible
-pub fn nika_check_analyzer::journey_seat::Seated::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_check_analyzer::journey_seat::Seated where U: core::convert::TryFrom<T>
-pub type nika_check_analyzer::journey_seat::Seated::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_check_analyzer::journey_seat::Seated::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> core::any::Any for nika_check_analyzer::journey_seat::Seated where T: 'static + ?core::marker::Sized
-pub fn nika_check_analyzer::journey_seat::Seated::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_check_analyzer::journey_seat::Seated where T: ?core::marker::Sized
-pub fn nika_check_analyzer::journey_seat::Seated::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_check_analyzer::journey_seat::Seated where T: ?core::marker::Sized
-pub fn nika_check_analyzer::journey_seat::Seated::borrow_mut(&mut self) -> &mut T
-impl<T> core::convert::From<T> for nika_check_analyzer::journey_seat::Seated
-pub fn nika_check_analyzer::journey_seat::Seated::from(t: T) -> T
-impl<T> nika_error::traits::AsAny for nika_check_analyzer::journey_seat::Seated where T: 'static
-pub fn nika_check_analyzer::journey_seat::Seated::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub mod nika_check_analyzer::journey_types
 #[non_exhaustive] pub enum nika_check_analyzer::journey_types::EndpointLocus
 pub nika_check_analyzer::journey_types::EndpointLocus::Cloud
@@ -644,6 +670,7 @@ pub nika_check_analyzer::journey_types::ModelEndpoint::seat: core::option::Optio
 pub nika_check_analyzer::journey_types::ModelEndpoint::task: alloc::string::String
 pub nika_check_analyzer::journey_types::ModelEndpoint::trains: core::option::Option<alloc::string::String>
 impl nika_check_analyzer::journey_types::ModelEndpoint
+pub fn nika_check_analyzer::journey_types::ModelEndpoint::over_route(self, route: &str) -> Self
 pub fn nika_check_analyzer::journey_types::ModelEndpoint::resolved(task: alloc::string::String, model: alloc::string::String) -> Self
 impl core::clone::Clone for nika_check_analyzer::journey_types::ModelEndpoint
 pub fn nika_check_analyzer::journey_types::ModelEndpoint::clone(&self) -> nika_check_analyzer::journey_types::ModelEndpoint
@@ -1852,12 +1879,15 @@ pub fn nika_check_analyzer::media_cap_refusal<'a>(tool: &str, args: &'a serde_js
 pub fn nika_check_analyzer::media_cap_remedy() -> alloc::string::String
 pub fn nika_check_analyzer::media_quote<'a>(tool: &str, args: &'a serde_json::value::Value) -> nika_check_analyzer::MediaQuote<'a>
 pub fn nika_check_analyzer::media_spend_unpriced(tool: &str, value: &serde_json::value::Value) -> core::option::Option<nika_types::cost::UnpricedReason>
+pub fn nika_check_analyzer::model_choice(expr: &str, wf: &nika_schema::raw::workflow::RawWorkflow) -> core::option::Option<alloc::vec::Vec<alloc::string::String>>
 pub fn nika_check_analyzer::priced_builtin_floor(wf: &nika_schema::raw::workflow::RawWorkflow) -> f64
+pub fn nika_check_analyzer::priciest_model(wf: &nika_schema::raw::workflow::RawWorkflow, model: core::option::Option<alloc::string::String>, price: impl core::ops::function::Fn(&str) -> core::option::Option<f64>) -> core::option::Option<alloc::string::String>
 pub fn nika_check_analyzer::reasoning_cap_hints(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<nika_check_analyzer::ThinkingFinding>
 pub fn nika_check_analyzer::rendered_collections(wf: &nika_schema::raw::workflow::RawWorkflow, overrides: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::option::Option<nika_schema::raw::workflow::RawWorkflow>
 pub fn nika_check_analyzer::rendered_models(wf: &nika_schema::raw::workflow::RawWorkflow, overrides: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::option::Option<nika_schema::raw::workflow::RawWorkflow>
 pub fn nika_check_analyzer::resolve_model_expr(expr: &str, wf: &nika_schema::raw::workflow::RawWorkflow, overrides: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>, task: core::option::Option<&nika_schema::raw::task::RawTask>) -> core::option::Option<alloc::string::String>
 pub fn nika_check_analyzer::resolved_infer_models(wf: &nika_schema::raw::workflow::RawWorkflow, model_override: core::option::Option<&str>, overrides: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> alloc::vec::Vec<alloc::string::String>
+pub fn nika_check_analyzer::resolved_task_models(wf: &nika_schema::raw::workflow::RawWorkflow, model_override: core::option::Option<&str>, overrides: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
 pub fn nika_check_analyzer::returns_type(task: &nika_schema::raw::task::RawTask, wf: &nika_schema::raw::workflow::RawWorkflow) -> core::option::Option<nika_types::types::NikaType>
 pub fn nika_check_analyzer::role_of_field(field: core::option::Option<&str>) -> nika_check_analyzer::edges::EdgeKind
 pub fn nika_check_analyzer::scope_to_task(wf: nika_schema::raw::workflow::RawWorkflow, target: &str) -> core::result::Result<nika_schema::raw::workflow::RawWorkflow, alloc::string::String>

@@ -26,7 +26,7 @@ use crate::settle::{S_ALL, S_CANCELLED, S_FAILURE, S_SKIPPED, S_SUCCESS, edge_ma
 pub type Site = (String, String);
 
 /// One line per producer whose edges to one reader (`incoming`: the producer's index and the edge)
-/// never admit together, in task order, saying why ([`no_common_state`]). `settles` gives the
+/// never admit together, in task order, saying why (`no_common_state`). `settles` gives the
 /// states a task can settle.
 pub fn disagreements<'a>(
     wf: &'a RawWorkflow,

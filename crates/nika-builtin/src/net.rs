@@ -407,11 +407,9 @@ async fn fetch_value<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn, K: C
     // Read on the injected clock the runtime times the task's budget on, which started before
     // this point: a request still out when the task's `timeout:` has run is the task timing out.
     let started = clock.now();
-    // MUTATION (equivalent under the mock): GET/HEAD route to .get(), all
-    // else to .post() — but a test double serves both identically and the
-    // recorded request carries its own method, so deleting this arm is
-    // behaviorally invisible in tests. Real transports differ (GET has no
-    // body); the per-method `request.method` mapping IS pinned below.
+    // MUTATION (equivalent under the mock): GET/HEAD route to .get(), all else to .post(); a test
+    // double serves both alike and the request carries its own method, so deleting this arm is
+    // invisible in tests. Real transports differ (GET has no body); `request.method` IS pinned.
     let response = match http_method {
         HttpMethod::Get | HttpMethod::Head => http.get(request).await,
         _ => http.post(request).await,

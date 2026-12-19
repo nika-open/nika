@@ -223,12 +223,12 @@ impl RequestSecrets {
     }
 
     /// `text` (an address a chain requested, a value an answer's header holds) with every secret in
-    /// it masked as `***`. A secret of at least [`URL_SECRET_MIN`] bytes is found as written,
-    /// percent-encoded once or twice (`%XX` in either hex case, `+` for a space) and in any ASCII
-    /// letter case, each of its forms (raw and JSON-escaped); a shorter one only exactly as given,
-    /// in each form, as the masker scrubs a payload. The length is the secret's as resolved
-    /// ([`Self::from_secrets`]), never a form's. Every hit is found before any is masked, and a run of masked characters reads
-    /// `***` once. `None` when none is in it.
+    /// it masked as `***`. A secret of at least eight bytes is found as written, percent-encoded
+    /// once or twice (`%XX` in either hex case, `+` for a space) and in any ASCII letter case, each
+    /// of its forms (raw and JSON-escaped); a shorter one only exactly as given, in each form, as
+    /// the masker scrubs a payload. The length is the secret's as resolved
+    /// ([`Self::from_secrets`]), never a form's. Every hit is found before any is masked, and a run
+    /// of masked characters reads `***` once. `None` when none is in it.
     #[must_use]
     pub fn masked(&self, text: &str) -> Option<String> {
         let written: View = (

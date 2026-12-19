@@ -81,6 +81,7 @@ struct Seated {
 /// ([`nika_schema::selection`]): two routes are two seats, and each member of a choice an input
 /// picks is one, since a run can take any of them.
 #[derive(Debug, Default)]
+#[non_exhaustive]
 pub struct JourneySeats {
     seats: Vec<Seated>,
 }

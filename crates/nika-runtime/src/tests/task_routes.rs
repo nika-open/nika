@@ -106,10 +106,14 @@ fn parse(yaml: &str) -> RawWorkflow {
 /// The plan the run door resolves for `wf`: the run's selection for the tasks that select
 /// none, each other task's own, every task an `agent:` on `MODEL`.
 fn plan(wf: &RawWorkflow) -> ExecutionAccessPlan {
-    let none = BTreeMap::new();
+    plan_for(wf, &BTreeMap::new())
+}
+
+/// [`plan`], the routes an input picks read from the caller's `inputs`.
+fn plan_for(wf: &RawWorkflow, inputs: &BTreeMap<String, Value>) -> ExecutionAccessPlan {
     let ask = |tasks: Vec<&RawTask>| {
         let task = tasks[0];
-        let asked = nika_schema::selection::task_requirement(wf, task, &none).expect("picked");
+        let asked = nika_schema::selection::task_requirement(wf, task, inputs).expect("picked");
         RouteAsk::new(
             vec![ModelNeed::new(MODEL, false, true)],
             VerbNeeds::new(false, true),
@@ -268,6 +272,53 @@ async fn two_tasks_on_one_model_ride_their_own_seats() {
         .find(|e| e.kind == EventKind::WorkflowStarted)
         .expect("an opening frame");
     assert_eq!(text(started, "harness_seat"), Some("codex,antigravity"));
+}
+
+/// The opening frame records the route an input picked, never the expression (spec 01 §run): a
+/// run whose `run.access.via` reads `inputs.seat` names the default it took, or the caller's
+/// value, and its task rides that seat alone.
+#[tokio::test]
+async fn the_opening_frame_names_the_route_an_input_picked() {
+    let wf = parse(
+        "nika: picked\nmodel: openai/gpt-6-astra\npermits: {}\ninputs:\n  seat: { type: { enum: \
+         [codex, antigravity] }, default: codex }\nrun:\n  access: { via: \"${{ inputs.seat }}\", \
+         protocol: acp }\ntasks:\n  write:\n    agent: { prompt: \"write the brief\" }\n",
+    );
+    for (value, seat) in [(None, "codex"), (Some("antigravity"), "antigravity")] {
+        let project = Project::new(seat);
+        let inputs: BTreeMap<String, Value> = value
+            .map(|value| ("seat".to_owned(), json!(value)))
+            .into_iter()
+            .collect();
+        let (codex, antigravity) = (Arc::new(Tape::default()), Arc::new(Tape::default()));
+        let runtime = runtime(&project.0)
+            .with_harness_backend(codex.clone(), "codex".into())
+            .and_then(|rt| rt.with_harness_backend(antigravity.clone(), "antigravity".into()))
+            .expect("seated")
+            .with_var_overrides(inputs.clone())
+            .with_access_plan(plan_for(&wf, &inputs));
+        let mut sink = VecSink::new();
+        let report = nika_check::check(&wf);
+        let outcome = runtime
+            .run(&wf, &report, &mut DeterministicStamper::new(), &mut sink)
+            .await
+            .expect("the run settles");
+        let events = sink.into_events();
+        assert!(outcome.ok, "{events:?}");
+        let started = events
+            .iter()
+            .find(|e| e.kind == EventKind::WorkflowStarted)
+            .expect("an opening frame");
+        let recorded: Value =
+            serde_json::from_str(text(started, "access_requirement").expect("the run's selection"))
+                .expect("json");
+        let picked = json!({"via": seat, "protocol": "acp"});
+        assert_eq!(recorded, picked, "{value:?}");
+        let rode = [("codex", &codex), ("antigravity", &antigravity)]
+            .map(|(id, tape)| (id, tape.asked.lock().expect("asked").len()));
+        let expected = ["codex", "antigravity"].map(|id| (id, usize::from(id == seat)));
+        assert_eq!(rode, expected, "{value:?}");
+    }
 }
 
 /// `vision:` is judged on the task's own route: `look`, whose own route resolves to the

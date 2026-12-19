@@ -150,9 +150,10 @@ impl RunClock {
 
 /// `access.via:` — the route, in the two forms the language has (spec 01 §run).
 ///
-/// Closed on purpose: a reader decides what each form means to it, and a third form would be a
-/// new law for every one of them.
+/// A reader asks for the form it handles ([`Self::route`], [`Self::input`]) rather than matching
+/// the enum whole: a third form the language may gain is then a `None` to it, never a route.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum AccessVia {
     /// One route id, as the file writes it.
     Route(String),

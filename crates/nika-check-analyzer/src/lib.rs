@@ -729,28 +729,39 @@ tasks:
     }
 
     /// The input an `access.via` reads must exist, under `run:` as in a task: an undeclared one
-    /// keeps the code every unresolved reference has (conformance envelope/082).
+    /// keeps the code every unresolved reference has (conformance envelope/082). The whole error,
+    /// its location and span included, is the one the analyzer gave before a task's own `via` was
+    /// read with the rest of its verb body (measured on the prior tree, 2026-12-17).
     #[test]
     fn an_undeclared_input_in_an_access_via_is_unresolved() {
-        for (body, place) in [
+        for (body, place, (start, end)) in [
             (
                 "run:\n  access: { via: \"${{ inputs.seat }}\", protocol: acp }\ntasks:\n  go:\n    \
                  infer: { prompt: hi }\n",
                 "run.access.via",
+                (21, 68),
             ),
             (
                 "tasks:\n  go:\n    agent: { prompt: hi, access: { via: \"${{ inputs.seat }}\", \
                  protocol: acp } }\n",
                 "task `go`",
+                (54, 97),
             ),
         ] {
             let errors = analyze_yaml(&format!("nika: t\n{body}")).expect_err("undeclared");
             assert_eq!(errors.len(), 1, "{errors:?}");
             assert_eq!(errors[0].spec_code().to_string(), "NIKA-VAR-001");
-            assert!(
-                matches!(&errors[0], SchemaError::UnresolvedNamespaceRef { reference, location, .. }
-                    if reference == "inputs.seat" && location == place),
-                "{errors:?}"
+            assert_eq!(
+                format!("{:?}", errors[0]),
+                format!(
+                    "UnresolvedNamespaceRef {{ reference: \"inputs.seat\", location: \"{place}\", \
+                     suggestion: None, span: Some(Span {{ file: FileId(0), start: \
+                     ByteOffset({start}), end: ByteOffset({end}) }}) }}"
+                )
+            );
+            assert_eq!(
+                errors[0].to_string(),
+                format!("unresolved reference `inputs.seat` in {place}")
             );
         }
     }

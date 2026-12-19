@@ -726,3 +726,91 @@ fn a_run_route_tasks_resume_identity_keeps_its_bytes() {
         ]
     );
 }
+
+/// A file with no `run:` block: its task's route is the pin's or the engine's own.
+fn undeclared(verb: &str) -> RawWorkflow {
+    let body = match verb {
+        "agent" => "    agent:\n      prompt: \"summarise the invariants\"\n",
+        _ => "    infer:\n      prompt: \"summarise the invariants\"\n",
+    };
+    let yaml =
+        format!("nika: declared-access\nmodel: {MODEL}\npermits: {{}}\ntasks:\n  ask:\n{body}");
+    nika_schema::parse(
+        &yaml,
+        nika_schema::FileId::new(0),
+        nika_schema::ParseMode::Strict,
+    )
+    .expect("the shape parses")
+}
+
+/// The resume hashes `(definition, input)` of the one task of `wf` under `plan`, an admitted one.
+fn stamp_under(wf: &RawWorkflow, plan: ExecutionAccessPlan) -> (String, String) {
+    assert!(plan.is_admitted(), "{plan:?}");
+    let runtime = runtime(Arc::new(MockProvider::new("mock"))).with_access_plan(plan);
+    let ctx = runtime.resume_context(wf, &BTreeMap::new());
+    let empty = BTreeMap::new();
+    let stamp = resume::stamp(&wf.tasks[0].value, &BTreeMap::new(), &empty, &empty, &ctx)
+        .expect("eligible");
+    (stamp.def_hash, stamp.input_hash)
+}
+
+/// The other routes a task the run serves can take, for each verb: an `--access` pin alone, a
+/// pin over a declared `run.access`, and the engine's own resolution with neither.
+fn other_route_stamps() -> Vec<(&'static str, &'static str, (String, String))> {
+    let mut out = Vec::new();
+    for verb in ["agent", "infer"] {
+        let infer = verb == "infer";
+        let needs = [ModelNeed::new(MODEL, infer, !infer)];
+        let bare = undeclared(verb);
+        let pinned = nika_providers::resolve_execution_plan(&needs, &probes(), Some("codex"));
+        out.push(("pin", verb, stamp_under(&bare, pinned)));
+        let declared = workflow("high", verb);
+        let requirement = (declared.run.as_ref())
+            .and_then(|run| run.value.access_requirement())
+            .expect("declared");
+        let both = nika_providers::resolve_execution_plan_declared(
+            &needs,
+            &probes(),
+            Some("codex"),
+            VerbNeeds::new(infer, !infer),
+            Some(&requirement),
+        );
+        out.push(("pin and run.access", verb, stamp_under(&declared, both)));
+        let resolved = nika_providers::resolve_execution_plan(&needs, &probes(), None);
+        out.push(("resolved", verb, stamp_under(&bare, resolved)));
+    }
+    out
+}
+
+/// The definition hashes of [`the_other_routes_resume_identities_keep_their_bytes`], computed by
+/// a build of `main` (452487ef3, 2026-12-17) before a task could select its own route: each case
+/// and verb, in [`other_route_stamps`] order. Every route keeps its verb's golden input hash.
+const GOLDEN_OTHER_DEFS: [&str; 6] = [
+    "deb9a67f3e666404fd98426461f00bb5aed69f17f861d763dc7db8ece57a3f41",
+    "9d39d844c06126f6d5a4e47793f5a9db158eecac034ab3256591deba8f286951",
+    "e893b74c8f942c1920f5a4ff9b4a5f667a09ba52d09c85e49a6063406b239d54",
+    "adfb959122a109caaea8690805dfbbc5fb06f35980017593400f69d705618643",
+    "c1a59a7b8df98440af32da8bd2707ec7a78fd556ebad299a20694cea3cf31839",
+    "fee1d5e7763f4a292f172cfc8e52e6761a57b6c41bc2590c18b633ae996fbd0f",
+];
+
+/// The resume identity of a task the run serves keeps its bytes on every other route it can take
+/// (an `--access` pin alone, a pin over a declared `run.access`, the engine's own resolution),
+/// pinned to the hashes `main` computed, so per-task routes move no resumed run's reuse.
+#[test]
+fn the_other_routes_resume_identities_keep_their_bytes() {
+    let measured: Vec<(&str, &str, (String, String))> = other_route_stamps();
+    let expected: Vec<(&str, &str, (String, String))> = (measured.iter())
+        .zip(GOLDEN_OTHER_DEFS)
+        .map(|((case, verb, _), def)| {
+            let input = if *verb == "agent" {
+                GOLDEN_AGENT_INPUT
+            } else {
+                GOLDEN_INFER_INPUT
+            };
+            (*case, *verb, (def.to_owned(), input.to_owned()))
+        })
+        .collect();
+    assert_eq!(measured.len(), 6);
+    assert_eq!(measured, expected);
+}

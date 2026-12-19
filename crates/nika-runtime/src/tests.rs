@@ -50,6 +50,8 @@ mod opaque_bytes;
 mod returns_contract;
 mod route_identity_trace;
 mod seated_receipt;
+#[cfg(feature = "access-harness")]
+mod task_routes;
 mod tool_warning;
 mod transport_receipt;
 mod unread_ready_spend;

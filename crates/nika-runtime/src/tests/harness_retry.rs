@@ -119,7 +119,7 @@ async fn run_traced(backend: Arc<dyn DynAgentBackend>) -> (TaskErrorRecord, Valu
     let report = nika_check::check(&wf);
     assert!(report.is_clean(), "{report:?}");
     let plan = plan(&wf);
-    assert!(plan.is_admitted(), "{:?}", plan.pin_refusal);
+    assert!(plan.is_admitted(), "{:?}", plan.pin_refusal());
     let api = Arc::new(MockProvider::new("mock").enqueue_text("never asked"));
     let invoke = Arc::new(InvokeVerb::new(Arc::new(MockToolExecutor::new())));
     let runtime = Runtime::new(
@@ -330,8 +330,12 @@ async fn run_naming_the_code(declared: bool, refusals: usize) -> (RunOutcome, Ve
     let report = nika_check::check(&wf);
     assert!(report.is_clean(), "{report:?}");
     let plan = if declared { plan(&wf) } else { pinned_plan() };
-    assert!(plan.is_admitted(), "{:?}", plan.pin_refusal);
-    assert_eq!(plan.seat.as_deref(), Some("codex"), "declared {declared}");
+    assert!(plan.is_admitted(), "{:?}", plan.pin_refusal());
+    assert_eq!(
+        plan.seats().first().copied(),
+        Some("codex"),
+        "declared {declared}"
+    );
     let seat = Arc::new(RefusingSeat {
         refusals,
         asked: std::sync::atomic::AtomicUsize::new(0),

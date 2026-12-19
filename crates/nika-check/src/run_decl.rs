@@ -33,11 +33,11 @@
 //! registered by the 87f764a pack resync — this lane's generic
 //! NIKA-PARSE-019 era ended when the spec-side follow-up landed).
 //!
-//! The same lane judges the route a file declares against an agent's
-//! `vision:` (spec 02 §Reference images): `run.access.protocol: api` is the
-//! engine's own loop, which has no session to send the images to, and
-//! `acp` is a seat, which takes no `source: url` entry because Nika never
-//! fetches the image. Each is `NIKA-INFER-006`, a request the declared route
+//! The same lane judges the route a file declares for a task, its own
+//! `access:` or else `run.access`, against an agent's `vision:` (spec 02
+//! §Reference images): `protocol: api` is the engine's own loop, which has no
+//! session to send the images to, and `acp` is a seat, which takes no
+//! `source: url` entry because Nika never fetches the image. Each is `NIKA-INFER-006`, a request the declared route
 //! cannot carry as written. With no protocol declared the route resolves at
 //! launch: the run refuses before the first request, never this lane.
 //!
@@ -47,12 +47,14 @@
 //! so on any other seat, and first on one whose application brings an image
 //! channel of its own (the registry's `image_channel`: `codex` sends image
 //! bytes on the session, `antigravity` keeps a session folder), the draw is
-//! `NIKA-INFER-006` when the file declares the route (`run.access.via`). A
-//! route the launch resolves is the run's.
+//! `NIKA-INFER-006` when the file declares the task's route (its `access.via`),
+//! each route an input can pick judged as if it were written there. A route the
+//! launch resolves is the run's.
 
-use nika_schema::raw::{RawAction, RawWorkflow, VisionInput};
+use nika_schema::raw::{RawAction, RawAgentAction, RawWorkflow, VisionInput};
+use nika_schema::selection::task_candidates;
 use nika_schema::types::RunEntropy;
-use nika_types::access::{AccessProtocol, HarnessRuntime};
+use nika_types::access::{AccessProtocol, AccessRequirement, HarnessRuntime};
 
 /// The wire code of a body-level run-declaration contradiction — the
 /// dedicated `entropy: none` × structural-source mint (NEP-0010).
@@ -104,132 +106,146 @@ pub(crate) fn scan(wf: &RawWorkflow) -> Vec<RunDeclFinding> {
     out
 }
 
-/// An agent's `images.draw` against the declared `run.access.via` (spec 02
+/// Every `agent:` task with each route its selection can take (its own `access:`, else the run's
+/// · [`nika_schema::selection`]): one for a literal, one per member of a choice an input picks,
+/// each judged as if it were written there. Nothing for a task the file selects no route for: its
+/// route resolves at launch, and the run judges it.
+fn agent_routes(
+    wf: &RawWorkflow,
+) -> impl Iterator<Item = (&str, &RawAgentAction, AccessRequirement)> {
+    (wf.tasks.iter())
+        .filter_map(|task| match &task.value.action {
+            RawAction::Agent(agent) => Some((&task.value, agent.as_ref())),
+            _ => None,
+        })
+        .flat_map(move |(task, agent)| {
+            (task_candidates(wf, task).into_iter())
+                .map(move |asked| (task.id.value.as_str(), agent, asked))
+        })
+}
+
+/// An agent's `images.draw` against the declared `access.via` of its route (spec 02
 /// §Harness images, module docs): every declared route but `claude-code`
 /// refuses it, whatever it names and whatever its protocol (a seat whose
 /// application brings an image channel of its own keeps that one path; a
 /// declared `protocol: api` seats no session; any other seat is served no
 /// tool of the engine's). On `claude-code` a declared `protocol: api` is the
 /// `images:` refusal's, not this lane's. A route only the launch resolves is
-/// the run's. One finding per task.
+/// the run's. One finding per task and refused route.
 fn scan_draw_route(wf: &RawWorkflow) -> Vec<RunDeclFinding> {
-    let Some(access) = (wf.run.as_ref()).and_then(|run| run.value.access.as_ref()) else {
-        return Vec::new();
-    };
+    agent_routes(wf)
+        .filter(|(_, agent, _)| (agent.images.as_ref()).is_some_and(|i| i.value.draw.is_some()))
+        .filter_map(|(task, _, asked)| {
+            let (detail, fix) = draw_refused(&asked)?;
+            Some(RunDeclFinding {
+                task: task.to_owned(),
+                source: "images draw",
+                detail,
+                fix,
+                code: VISION_ROUTE_CODE,
+            })
+        })
+        .collect()
+}
+
+/// Why the route `asked` serves no `images.draw`, with the repair; `None` when it may, or when
+/// the file names no route.
+fn draw_refused(asked: &AccessRequirement) -> Option<(String, String)> {
     // Any declared route but the served seat refuses the draw, one the registry does not know
     // and a declared `protocol: api` included: this judges `draw:` alone and keeps no list of
     // routes (01 fixes none).
-    let Some(via) = access.via.as_deref() else {
-        return Vec::new();
-    };
+    let via = asked.via.as_deref()?;
     let seat = HarnessRuntime::lookup(via);
-    let api = access.protocol == Some(AccessProtocol::Api);
-    let (detail, fix) = match seat.and_then(|seat| seat.image_channel) {
-        _ if api && !seat.is_some_and(|seat| seat.serves_engine_tools) => (
+    let served = seat.is_some_and(|seat| seat.serves_engine_tools);
+    let api = asked.protocol == Some(AccessProtocol::Api);
+    let (block, field) = (asked.access_block(), asked.access_field("via"));
+    let on_claude = format!(
+        "run the task on the `claude-code` seat (`{block}: {{ via: claude-code, \
+         protocol: acp }}`), or drop `images.draw:`"
+    );
+    match seat.and_then(|seat| seat.image_channel) {
+        _ if api && !served => Some((
             format!(
-                "`run.access: {{ via: {via}, protocol: api }}` seats no agent session, and \
+                "`{block}: {{ via: {via}, protocol: api }}` seats no agent session, and \
                  `images.draw` is served on the `claude-code` seat's session alone — the run \
                  refuses it before the first prompt, nothing sent"
             ),
-            "run the task on the `claude-code` seat (`run.access: { via: claude-code, \
-             protocol: acp }`), or drop `images.draw:`",
-        ),
-        Some(channel) => (
+            on_claude,
+        )),
+        Some(channel) => Some((
             format!(
-                "`run.access.via: {}` runs this `agent:` on a seat whose application brings an \
+                "`{field}: {via}` runs this `agent:` on a seat whose application brings an \
                  image channel of its own ({}), and a seat keeps one image path: \
                  `images.draw` would serve it a second one — the run refuses it before the \
                  first prompt, nothing sent",
-                via,
                 channel.describe()
             ),
-            "run the task on a seat that brings no image channel of its own \
-             (`run.access: { via: claude-code, protocol: acp }`), or drop `images.draw:` \
-             and keep the channel the seat has",
-        ),
-        None if !seat.is_some_and(|seat| seat.serves_engine_tools) => (
             format!(
-                "`run.access.via: {via}` runs this `agent:` on a seat the engine serves no tool \
+                "run the task on a seat that brings no image channel of its own \
+                 (`{block}: {{ via: claude-code, protocol: acp }}`), or drop `images.draw:` \
+                 and keep the channel the seat has"
+            ),
+        )),
+        None if !served => Some((
+            format!(
+                "`{field}: {via}` runs this `agent:` on a seat the engine serves no tool \
                  of its own: `images.draw` is served on the `claude-code` seat alone — the run \
                  refuses it before the first prompt, nothing sent"
             ),
-            "run the task on the `claude-code` seat (`run.access: { via: claude-code, \
-             protocol: acp }`), or drop `images.draw:`",
-        ),
-        None => return Vec::new(),
-    };
-    let mut out = Vec::new();
-    for task in &wf.tasks {
-        let RawAction::Agent(agent) = &task.value.action else {
-            continue;
-        };
-        let draws = (agent.images.as_ref()).is_some_and(|images| images.value.draw.is_some());
-        if !draws {
-            continue;
-        }
-        out.push(RunDeclFinding {
-            task: task.value.id.value.clone(),
-            source: "images draw",
-            detail: detail.clone(),
-            fix: fix.to_owned(),
-            code: VISION_ROUTE_CODE,
-        });
+            on_claude,
+        )),
+        None => None,
     }
-    out
 }
 
-/// An agent's `vision:` against the declared `run.access.protocol` (spec 02
+/// An agent's `vision:` against the declared `access.protocol` of its route (spec 02
 /// §Reference images, module docs): `api` refuses the field, `acp` a
-/// `source: url` entry. One finding per task.
+/// `source: url` entry. One finding per task: the members of a choice share
+/// the one protocol fixed beside it.
 fn scan_vision_route(wf: &RawWorkflow) -> Vec<RunDeclFinding> {
-    let access = (wf.run.as_ref()).and_then(|run| run.value.access.as_ref());
-    // A profile declared with no protocol selects `acp` (spec 01 §run).
-    let implied =
-        access.is_some_and(|access| access.protocol.is_none() && access.profile.is_some());
-    let protocol = access.and_then(|access| access.protocol);
-    let protocol = if implied {
-        Some(AccessProtocol::Acp)
-    } else {
-        protocol
-    };
-    let mut out = Vec::new();
-    for task in &wf.tasks {
-        let RawAction::Agent(agent) = &task.value.action else {
+    let mut out: Vec<RunDeclFinding> = Vec::new();
+    for (task, agent, asked) in agent_routes(wf) {
+        if agent.vision.is_empty() || out.iter().any(|known| known.task == task) {
             continue;
-        };
-        let id = task.value.id.value.as_str();
-        let url = agent
-            .vision
-            .iter()
-            .any(|entry| matches!(entry.value, VisionInput::Url { .. }));
-        let (detail, fix) = match protocol {
-            Some(AccessProtocol::Api) if !agent.vision.is_empty() => (
-                "`run.access.protocol: api` runs this `agent:` on the engine's own loop, which \
-                 has no session to send `vision:` images to — the run refuses it before the \
-                 first request, nothing sent",
-                "declare a seat (`run.access: { via: codex, protocol: acp }`), or drop `vision:`",
+        }
+        let url = (agent.vision.iter()).any(|entry| matches!(entry.value, VisionInput::Url { .. }));
+        let protocol = asked.access_field("protocol");
+        let (detail, fix) = match asked.effective_protocol() {
+            Some(AccessProtocol::Api) => (
+                format!(
+                    "`{protocol}: api` runs this `agent:` on the engine's own loop, which \
+                     has no session to send `vision:` images to — the run refuses it before the \
+                     first request, nothing sent"
+                ),
+                format!(
+                    "declare a seat (`{}: {{ via: codex, protocol: acp }}`), or drop `vision:`",
+                    asked.access_block()
+                ),
             ),
-            Some(AccessProtocol::Acp) if url && implied => (
-                "`run.access.profile` selects `acp`, which runs this `agent:` on a seat, and a \
-                 `vision:` `source: url` entry asks the application to fetch the image, which \
-                 Nika never does — the run refuses it before the session opens, nothing sent",
-                "point the entry at a file the engine reads (`{ source: file, path: <path> }`) \
-                 inside `permits.fs.read`, or drop it",
-            ),
-            Some(AccessProtocol::Acp) if url => (
-                "`run.access.protocol: acp` runs this `agent:` on a seat, and a `vision:` \
-                 `source: url` entry asks the application to fetch the image, which Nika never \
-                 does — the run refuses it before the session opens, nothing sent",
-                "point the entry at a file the engine reads (`{ source: file, path: <path> }`) \
-                 inside `permits.fs.read`, or drop it",
-            ),
+            Some(AccessProtocol::Acp) if url => {
+                // A profile declared with no protocol selects `acp` (spec 01 §run).
+                let seated = if asked.protocol.is_none() && asked.profile.is_some() {
+                    let profile = asked.access_field("profile");
+                    format!("`{profile}` selects `acp`, which runs")
+                } else {
+                    format!("`{protocol}: acp` runs")
+                };
+                let detail = format!(
+                    "{seated} this `agent:` on a seat, and a `vision:` `source: url` entry asks \
+                     the application to fetch the image, which Nika never does — the run refuses \
+                     it before the session opens, nothing sent"
+                );
+                let fix = "point the entry at a file the engine reads (`{ source: file, path: \
+                           <path> }`) inside `permits.fs.read`, or drop it";
+                (detail, fix.to_owned())
+            }
             _ => continue,
         };
         out.push(RunDeclFinding {
-            task: id.to_owned(),
+            task: task.to_owned(),
             source: "vision",
-            detail: detail.to_owned(),
-            fix: fix.to_owned(),
+            detail,
+            fix,
             code: VISION_ROUTE_CODE,
         });
     }
@@ -470,6 +486,75 @@ mod tests {
             "",
         ] {
             assert!(draw_findings(run).is_empty(), "{run}");
+        }
+    }
+
+    /// An agent task `look` with a file image under the run's `run` lines and its own `own` block.
+    fn looking(run: &str, own: &str) -> Vec<RunDeclFinding> {
+        let y = format!(
+            "nika: w\ninputs:\n  seat: {{ type: {{ enum: [claude-code, codex] }}, default: \
+             claude-code }}\n{run}permits:\n  tools: [\"nika:image_generate\"]\ntasks:\n  look:\n    \
+             agent:\n      prompt: \"x\"\n{own}"
+        );
+        scan(&parse(&y, FileId::new(0), ParseMode::Strict).expect("fixture parses"))
+    }
+
+    const SEES: &str = "      vision: [{ source: file, path: \"./a.png\" }]\n";
+    const DRAWS: &str = "      images: { draw: { model: \"openai/gpt-image-2\" } }\n";
+
+    /// `vision:` is judged on the task's own route, never the run's, and a key the task leaves
+    /// out is absent, never read from the run's (verbs-shape 051, 052, 053).
+    #[test]
+    fn vision_is_judged_on_the_tasks_own_route() {
+        let api = "run:\n  access: { via: openai, protocol: api }\n";
+        let seat = "run:\n  access: { via: codex, protocol: acp }\n";
+        let own = |access: &str| format!("      access: {access}\n{SEES}");
+        assert!(looking(api, &own("{ via: codex, protocol: acp }")).is_empty());
+        assert!(
+            looking(api, &own("{ via: codex }")).is_empty(),
+            "the run's `protocol: api` never merges in"
+        );
+        let f = looking(seat, &own("{ via: openai, protocol: api }"));
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!((f[0].task.as_str(), f[0].code), ("look", "NIKA-INFER-006"));
+        assert!(
+            f[0].detail.starts_with("`agent.access.protocol: api` runs"),
+            "the field the task wrote: {}",
+            f[0].detail
+        );
+        assert!(f[0].fix.contains("`agent.access: {"), "{}", f[0].fix);
+    }
+
+    /// `images.draw` is judged on the task's own route, and each route an input can pick as if
+    /// it were written there, whatever the default is (verbs-shape 054 to 057).
+    #[test]
+    fn a_draw_is_judged_on_the_tasks_own_route_and_on_every_member_of_a_choice() {
+        let codex = "run:\n  access: { via: codex, protocol: acp }\n";
+        let claude = "run:\n  access: { via: claude-code, protocol: acp }\n";
+        let own = |access: &str| format!("      access: {access}\n{DRAWS}");
+        assert!(looking(codex, &own("{ via: claude-code, protocol: acp }")).is_empty());
+        let picked = "{ via: \"${{ inputs.seat }}\", protocol: acp }";
+        for (run, body, field) in [
+            (
+                claude.to_owned(),
+                own("{ via: codex, protocol: acp }"),
+                "agent.access.via",
+            ),
+            (claude.to_owned(), own(picked), "agent.access.via"),
+            (
+                format!("run:\n  access: {picked}\n"),
+                DRAWS.to_owned(),
+                "run.access.via",
+            ),
+        ] {
+            let f = looking(&run, &body);
+            assert_eq!(f.len(), 1, "codex alone is refused: {f:?}");
+            assert_eq!(f[0].code, "NIKA-INFER-006");
+            assert!(
+                f[0].detail.starts_with(&format!("`{field}: codex` runs")),
+                "{}",
+                f[0].detail
+            );
         }
     }
 

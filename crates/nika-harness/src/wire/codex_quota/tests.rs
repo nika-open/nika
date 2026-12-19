@@ -10,7 +10,7 @@ use jiff::tz::{TimeZone, offset};
 use nika_kernel::ai::harness::{HarnessError, SeatQuota, TurnFailureCategory};
 use serde_json::{Value, json};
 
-use super::{Clock, marked_with, reset_of};
+use super::{Clock, marked_with, reset_of, titled_reset_with};
 
 /// Codex's sentence for a Plus plan with a reset on the day it is written.
 const SAME_DAY: &str = concat!(
@@ -454,4 +454,28 @@ fn another_adapter_or_release_stays_unattributed() {
         let (quota, _) = marked(limit(), &result, agent, release);
         assert_eq!(quota, None, "{agent:?} {release:?}");
     }
+}
+
+/// ACP's quota error names no instant on a session that has not read the account's allowance
+/// (codex-acp 2.16.1, measured 2026-12-19): Codex's own sentence dates the reset, read as a
+/// typed failure's title is. A sentence that names no time asks no clock.
+#[test]
+fn a_quota_sentence_dates_its_reset_when_the_answer_names_none() {
+    let said = "You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase \
+                more credits or try again at Dec 23rd, 2026 9:49 PM.";
+    assert_eq!(
+        titled_reset_with(said, || Some(plus_four("2026-12-19T18:49:00Z"))),
+        Some(SeatQuota::resetting(
+            "2026-12-23T17:49:00Z".to_owned(),
+            "Test/Zone".to_owned()
+        ))
+    );
+    for undated in [LATER, "You’ve hit your usage limit."] {
+        assert_eq!(
+            titled_reset_with(undated, || panic!("no sentence dates it")),
+            None,
+            "{undated}"
+        );
+    }
+    assert_eq!(titled_reset_with(said, || None), None, "no clock, no date");
 }

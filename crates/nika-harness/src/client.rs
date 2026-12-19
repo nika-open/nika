@@ -1316,7 +1316,8 @@ pub(crate) fn is_signed_out(error: &HarnessError) -> bool {
 /// `usageLimitExceeded` is a final refusal, never the retried `-32603` it rides. ACP's quota
 /// error (`-32003`), from a release that answers a spent quota with it (`air`: codex-acp 2.x,
 /// `HarnessBoundary::answers_air`), is a failed turn on a spent quota, no retry offered, with
-/// the instant the quota comes back when the answer named one (`resets_at`, in UTC): the record
+/// the instant the quota comes back when the answer named one (`resets_at`, in UTC), else when
+/// Codex's own sentence dates it (`wire::titled_reset`): the record
 /// a spent quota leaves on 1.13.1 too (`wire::with_codex_quota`). From any other adapter or
 /// release, `-32003` is a code like any other. Without one (no kind, or a
 /// kind this client does not know), the code decides, by the same table as an answer to a
@@ -1331,7 +1332,15 @@ fn answered_error(
     (resets_at, air): (Option<String>, bool),
 ) -> HarnessError {
     if air && code == wire::QUOTA_EXCEEDED && kind != Some(SIGN_IN_KIND) {
-        return spent_quota(&message, resets_at);
+        // An answer that names no instant is dated by Codex's own sentence, the words before
+        // Nika's code.
+        let quota = match resets_at {
+            Some(at) => nika_kernel::ai::harness::SeatQuota::resetting(at, "UTC".to_owned()),
+            None => (message.strip_suffix(&format!(" (jsonrpc {code})")))
+                .and_then(wire::titled_reset)
+                .unwrap_or_else(nika_kernel::ai::harness::SeatQuota::unread),
+        };
+        return spent_quota(&message, quota);
     }
     request_error(code, message, kind)
 }
@@ -1355,11 +1364,8 @@ where
 }
 
 /// The failed turn a spent quota is, in Nika's words around the adapter's: until when, when the
-/// answer said so.
-fn spent_quota(message: &str, resets_at: Option<String>) -> HarnessError {
-    let quota = resets_at.map_or_else(nika_kernel::ai::harness::SeatQuota::unread, |at| {
-        nika_kernel::ai::harness::SeatQuota::resetting(at, "UTC".to_owned())
-    });
+/// answer or its sentence said so.
+fn spent_quota(message: &str, quota: nika_kernel::ai::harness::SeatQuota) -> HarnessError {
     let until = quota
         .resets_at
         .as_deref()
@@ -1449,6 +1455,21 @@ mod tests {
                 "the harness reported its usage quota is spent until {at}; its report: \"{said}\""
             )
         );
+        // codex-acp 2.16.1's answer on a session that has not read the account's allowance
+        // names no instant (measured 2026-12-19): its sentence dates the reset, read as a title.
+        let live = "You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to \
+                    purchase more credits or try again at Dec 23rd, 2026 9:49 PM.";
+        let dated = answered_error(
+            wire::QUOTA_EXCEEDED,
+            format!("{live} (jsonrpc -32003)"),
+            None,
+            (None, true),
+        );
+        let HarnessError::TurnFailed { quota, .. } = dated else {
+            panic!("a failed turn");
+        };
+        let by_sentence = wire::titled_reset(live).unwrap_or_else(SeatQuota::unread);
+        assert_eq!(quota, Some(by_sentence));
         let unread = answered_error(wire::QUOTA_EXCEEDED, said.into(), None, (None, true));
         let HarnessError::TurnFailed { quota, reason, .. } = unread else {
             panic!("a failed turn");

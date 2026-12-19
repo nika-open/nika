@@ -442,9 +442,14 @@ direct command does not meet the task's grade or failed.
   organization budget) leaves `limit: quota`, with `resets_at` when the
   error names the instant the quota comes back (its `resetsAt`, recorded in
   UTC, `reset_zone` `UTC`), and the message `the harness reported its usage
-  quota is spent until <instant>; its report: "…"`. Read in codex-acp
-  2.16.1's source, not observed on a live spent quota. From any other
-  adapter or release, `-32003` is a refusal like any other code.
+  quota is spent until <instant>; its report: "…"`. codex-acp 2.16.1 names
+  that instant only once it has read the account's allowance: on a session
+  that has not, its answer names none (observed on a live spent weekly
+  quota, 2026-12-19), and Nika dates `resets_at` from Codex's own sentence
+  instead (`… or try again at Dec 23rd, 2026 9:49 PM.`), read as the
+  1.13.1 sentence below is: in the machine's time zone, which `reset_zone`
+  names. From any other adapter
+  or release, `-32003` is a refusal like any other code.
 - codex-acp 1.13.1, the release the Codex seat was first measured on, is the
   other exception: a `limit` it reports as an `error` that offers no action is
   its spent usage quota, and nothing else. The record reads

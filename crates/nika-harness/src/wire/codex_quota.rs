@@ -256,6 +256,24 @@ fn iana_name(target: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_owned())
 }
 
+/// The reset Codex's own sentence dates (`try again at {time}.`), read as a typed failure's
+/// title is ([`reset_of`]), against the system's clock and zone: the reset of ACP's quota error
+/// (`-32003`) when its answer names no instant. codex-acp 2.16.1 names one only once it has read
+/// the account's allowance; on a session that has not, the sentence alone dates it (measured
+/// 2026-12-19). `None` when the sentence dates none or the clock cannot be read.
+pub(crate) fn titled_reset(title: &str) -> Option<SeatQuota> {
+    titled_reset_with(title, system_clock)
+}
+
+/// [`titled_reset`], read against what `clock` gives, asked only for a sentence that says when
+/// to try again.
+fn titled_reset_with(title: &str, clock: impl FnOnce() -> Option<Clock>) -> Option<SeatQuota> {
+    if !title.to_ascii_lowercase().contains(AGAIN_AT) {
+        return None;
+    }
+    reset_of(title, &clock()?)
+}
+
 /// The quota's reset the title dates, read in the clock's zone on the day its instant falls on
 /// there: Codex's `try again at {time}.` with `{time}` one of its two forms. `None` for any
 /// other wording.

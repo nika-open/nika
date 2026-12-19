@@ -56,6 +56,7 @@ mod bags;
 pub mod child;
 pub mod compose;
 pub mod config;
+mod known_values;
 /// The one discovery of a workflow's project connections (ADR-157) and the credential stores a
 /// run withholds, re-exported from the `nika-runtime-guard` member (ADR-160) so every
 /// `nika_runtime::connections::…` path holds. The seams only the run calls stay crate-private.
@@ -197,6 +198,7 @@ pub use unused_answers::{AnswerUnused, UNUSED_ANSWERS_FIELD};
 // public types keep their `nika_runtime::…` paths below.
 // ADR-130 · the task vocabulary has ONE owner (nika-dataflow); the historical
 // `nika_runtime::…` paths are re-exports of it, never a twin.
+pub use known_values::{KnownValues, MAX_KNOWN_BYTES};
 use nika_dataflow::TaskRecord as DataflowTaskRecord;
 pub use nika_dataflow::{DataflowError, ValueBound};
 pub use nika_dataflow::{TaskErrorRecord, TaskRecord, TaskStatus, TerminalCause, legal};

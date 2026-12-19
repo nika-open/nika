@@ -12,6 +12,7 @@
 //! spent: the seat's own sign-in command, which Nika never runs.
 
 use nika_display::render::escape_controls;
+use nika_error::traits::NikaErrorCode as _;
 use nika_providers::ExecutionAccessPlan;
 use nika_providers::probe::ProviderProbe;
 use nika_service_execution::{ChildReach, ReachedChild};
@@ -66,6 +67,8 @@ pub struct ChildAccess {
     pub warnings: Vec<String>,
     /// One sign-in per signed-out seat, in the order the children name them.
     pub actions: Vec<Action>,
+    /// The code the first blocked child is refused with on its own (`NIKA-1800` · `NIKA-1803`).
+    pub code: Option<String>,
 }
 
 impl ChildAccess {
@@ -73,6 +76,34 @@ impl ChildAccess {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.blockers.is_empty() && self.warnings.is_empty()
+    }
+
+    /// Why a run stops before its first task (#2424): its code, and the words every lane says.
+    /// `None` when no child of its main path is blocked: a fallback only warns.
+    #[must_use]
+    pub fn refusal(&self) -> Option<(&str, String)> {
+        let code = self.code.as_deref().filter(|_| !self.blockers.is_empty())?;
+        let lines: Vec<&str> = (self.blockers.iter())
+            .map(|line| line.strip_prefix("access: ").unwrap_or(line))
+            .collect();
+        Some((
+            code,
+            format!(
+                "{code} · {} · the run stops before its first task: nothing was sent, nothing was \
+                 spent",
+                lines.join("\n")
+            ),
+        ))
+    }
+
+    /// The machine object: what is said, and the steps that clear it.
+    #[must_use]
+    pub fn json(&self) -> Value {
+        json!({
+            "blockers": self.blockers,
+            "warnings": self.warnings,
+            "actions": action_rows(&self.actions),
+        })
     }
 
     /// The run's boot-manifest field (`access_children`, one compact JSON text): what the run's
@@ -83,14 +114,9 @@ impl ChildAccess {
         if self.is_empty() {
             return None;
         }
-        let text = json!({
-            "blockers": self.blockers,
-            "warnings": self.warnings,
-            "actions": action_rows(&self.actions),
-        });
         Some((
             "access_children",
-            nika_types::resource::Value::String(text.to_string()),
+            nika_types::resource::Value::String(self.json().to_string()),
         ))
     }
 }
@@ -151,11 +177,16 @@ fn judge_child(
     // points here, once, and an escape sequence in a file never drives a terminal.
     let line = format!("child `{}` ({}) · {why}{fix}", child.path, child.route);
     let line = escape_controls(&line);
-    match child.reach {
-        ChildReach::OnFailure => out.warnings.push(format!(
+    if child.reach == ChildReach::OnFailure {
+        out.warnings.push(format!(
             "{line} · the run reaches it only after an earlier task fails, and it fails there"
-        )),
-        _ => out.blockers.push(format!("access: {line}")),
+        ));
+    } else {
+        let refused = nika_runtime::plan_refusal(&plan)
+            .or_else(|| nika_runtime::modelless_refusal(wf, &plan));
+        let code = refused.map_or_else(|| "NIKA-1800".to_owned(), |e| e.nika_code().to_string());
+        out.code.get_or_insert(code);
+        out.blockers.push(format!("access: {line}"));
     }
     for action in actions {
         if !out.actions.contains(&action) {
@@ -271,6 +302,7 @@ tasks:
     fn a_signed_out_fallback_seat_is_a_warning_with_its_sign_in_action() {
         let access = child_access(&children(PARENT), None, rows);
         assert!(access.blockers.is_empty(), "{access:?}");
+        assert!(access.refusal().is_none(), "a fallback never stops the run");
         assert_eq!(access.warnings.len(), 1, "{access:?}");
         let warning = &access.warnings[0];
         assert!(
@@ -362,6 +394,16 @@ tasks:
             "one child, one line: {access:?}"
         );
         assert_eq!(access.actions.len(), 1);
+        let (code, words) = access.refusal().expect("the run stops on it");
+        assert_eq!(code, "NIKA-1800");
+        assert!(
+            words.starts_with("NIKA-1800 · child `lib/draw-codex.nika`"),
+            "{words}"
+        );
+        assert!(
+            words.ends_with("nothing was sent, nothing was spent"),
+            "{words}"
+        );
         let field = access.boot_field().expect("the run's prologue says it");
         assert_eq!(field.0, "access_children");
     }

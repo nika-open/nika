@@ -2142,10 +2142,13 @@ pub fn nika_cli_host::oracle::AuditOptions<'a>::null_value() -> T
 #[non_exhaustive] pub struct nika_cli_host::oracle::ChildAccess
 pub nika_cli_host::oracle::ChildAccess::actions: alloc::vec::Vec<nika_cli_host::oracle::Action>
 pub nika_cli_host::oracle::ChildAccess::blockers: alloc::vec::Vec<alloc::string::String>
+pub nika_cli_host::oracle::ChildAccess::code: core::option::Option<alloc::string::String>
 pub nika_cli_host::oracle::ChildAccess::warnings: alloc::vec::Vec<alloc::string::String>
 impl nika_cli_host::oracle::ChildAccess
 pub fn nika_cli_host::oracle::ChildAccess::boot_field(&self) -> core::option::Option<(&'static str, nika_types::resource::Value)>
 pub fn nika_cli_host::oracle::ChildAccess::is_empty(&self) -> bool
+pub fn nika_cli_host::oracle::ChildAccess::json(&self) -> serde_json::value::Value
+pub fn nika_cli_host::oracle::ChildAccess::refusal(&self) -> core::option::Option<(&str, alloc::string::String)>
 impl core::clone::Clone for nika_cli_host::oracle::ChildAccess
 pub fn nika_cli_host::oracle::ChildAccess::clone(&self) -> nika_cli_host::oracle::ChildAccess
 impl core::cmp::Eq for nika_cli_host::oracle::ChildAccess

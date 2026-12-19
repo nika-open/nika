@@ -380,6 +380,25 @@ pub(super) fn say_typed_refusal(code: &str, message: &str, machine: bool) {
     }
 }
 
+/// [`say_typed_refusal`] with the steps that clear it beside the code (#2424), in the shape
+/// `check --json` gives them, so an agent hands one on without reading the sentence.
+pub(super) fn typed_refusal_with_actions(
+    code: &str,
+    message: &str,
+    actions: Vec<Value>,
+    machine: bool,
+) -> u8 {
+    eprintln!("nika run: {message}");
+    if machine {
+        let mut error = serde_json::json!({"code": code, "message": message});
+        if !actions.is_empty() {
+            error["actions"] = Value::Array(actions);
+        }
+        println!("{}", serde_json::json!({ "error": error }));
+    }
+    exit::ENV
+}
+
 /// An input-admission refusal with its typed code, never extracted from prose.
 pub(super) fn typed_env_refusal(code: &str, message: &str, machine: bool) -> u8 {
     say_typed_refusal(code, message, machine);

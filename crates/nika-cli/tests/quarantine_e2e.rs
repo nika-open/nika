@@ -359,9 +359,12 @@ tasks:
 /// (f) A refused restore: the person put their own `report.md` where the
 /// failed run's file must go back. The resumed run never counts `report`
 /// completed while the run's bytes sit in quarantine: it runs again, says
-/// so, and writes the run's report anew.
+/// so, and writes the run's report anew. #2509 · before anything writes
+/// there, the person's file is copied into the quarantine, and the resume
+/// names where each of the two files is: a green run that writes over the
+/// path never leaves the person's bytes without a copy.
 #[test]
-fn a_refused_restore_runs_its_task_again() {
+fn a_refused_restore_copies_the_persons_file_then_runs_its_task_again() {
     let dir = tempfile::tempdir().expect("tmpdir");
     std::fs::write(dir.path().join("w.nika"), GATE_WF).expect("workflow");
     let envs = signing_key(dir.path());
@@ -387,9 +390,19 @@ fn a_refused_restore_runs_its_task_again() {
         "the resumed run completes: {stderr}"
     );
     assert!(
-        stderr.contains(&format!("report.md stays in {qdir}"))
+        stderr.lines().any(|line| line
+            == format!(
+                "nika run: --resume: a file stands at report.md, so the run's file stays at \
+                 {qdir}/report.md; the file at the path is copied to {qdir}/standing/report.md \
+                 before any task writes there"
+            ))
             && stderr.contains("report runs again"),
-        "the refusal and the re-run are said: {stderr}"
+        "the conflict names both files, and the re-run is said: {stderr}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(&qdir).join("standing/report.md"))
+            .expect("the person's file was copied"),
+        "the person's own report"
     );
     let all = journals(dir.path());
     let second = all
@@ -407,11 +420,13 @@ fn a_refused_restore_runs_its_task_again() {
         [
             format!("{qdir}/manifest.json"),
             format!("{qdir}/report.md"),
+            format!("{qdir}/standing/report.md"),
             "go".to_owned(),
             "report.md".to_owned(),
             "w.nika".to_owned(),
         ],
-        "the first run's file stays in its quarantine; nothing staged is left"
+        "the first run's file stays in its quarantine, the person's beside it; nothing staged \
+         is left"
     );
 }
 

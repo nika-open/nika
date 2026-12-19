@@ -87,28 +87,34 @@ impl Root {
     pub(super) fn dir(&self, parts: &[&str], create: bool) -> io::Result<File> {
         let mut dir = self.0.try_clone()?;
         for part in parts {
-            if create {
-                match mkdirat(&dir, *part, DIR_MODE) {
-                    Ok(()) | Err(Errno::EEXIST) => {}
-                    Err(errno) => return Err(errno.into()),
-                }
-            }
-            let fd = openat(
-                &dir,
-                *part,
-                OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
-                Mode::empty(),
-            )
-            .map_err(|errno| match errno {
-                Errno::ELOOP | Errno::ENOTDIR => io::Error::other(
-                    "a directory on the path is a symbolic link or not a directory",
-                ),
-                other => other.into(),
-            })?;
-            dir = File::from(fd);
+            dir = subdir(&dir, part, create)?;
         }
         Ok(dir)
     }
+}
+
+/// The directory `part` in `dir`, opened without following a link; created
+/// first when `create` and missing.
+fn subdir(dir: &File, part: &str, create: bool) -> io::Result<File> {
+    if create {
+        match mkdirat(dir, part, DIR_MODE) {
+            Ok(()) | Err(Errno::EEXIST) => {}
+            Err(errno) => return Err(errno.into()),
+        }
+    }
+    let fd = openat(
+        dir,
+        part,
+        OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|errno| match errno {
+        Errno::ELOOP | Errno::ENOTDIR => {
+            io::Error::other("a directory on the path is a symbolic link or not a directory")
+        }
+        other => other.into(),
+    })?;
+    Ok(File::from(fd))
 }
 
 /// The regular file at `name` in `dir`, opened without following it;
@@ -281,6 +287,57 @@ pub(super) fn read_bounded(dir: &File, name: &str) -> io::Result<Option<Vec<u8>>
     Ok(Some(bytes))
 }
 
+/// The directory of a run's quarantine that holds the copies of the files a
+/// resume found standing where the run's files had to go back.
+pub(super) const STANDING: &str = "standing";
+/// How many names a copy tries in [`STANDING`] (`name`, `2-name`, ...).
+const COPY_NAMES: u32 = 64;
+
+/// Copy the regular file standing at `dest` into [`STANDING`] in
+/// `quarantine`, under the first of its names nothing holds yet, never
+/// through a link and never over an earlier copy: the person's bytes have a
+/// copy before any task of the resumed run writes there. The file at `dest`
+/// stays as it is. Returns the copy's path below the quarantine dir.
+pub(super) fn copy_standing(
+    root: &Root,
+    quarantine: &File,
+    dest: &Inside<'_>,
+) -> Result<String, String> {
+    let parent = root.dir(&dest.parents, false).map_err(|e| e.to_string())?;
+    let mut file = open_file(&parent, dest.name)
+        .map_err(|e| e.to_string())?
+        .ok_or("nothing stands at the path")?;
+    let standing = subdir(quarantine, STANDING, true).map_err(|e| e.to_string())?;
+    for n in 1..=COPY_NAMES {
+        let name = if n == 1 {
+            dest.name.to_owned()
+        } else {
+            format!("{n}-{}", dest.name)
+        };
+        let fd = match openat(
+            &standing,
+            name.as_str(),
+            OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_WRONLY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            FILE_MODE,
+        ) {
+            Ok(fd) => fd,
+            Err(Errno::EEXIST) => continue,
+            Err(errno) => return Err(io::Error::from(errno).to_string()),
+        };
+        let mut copy = File::from(fd);
+        return match io::copy(&mut file, &mut copy).and_then(|_| copy.sync_all()) {
+            Ok(()) => Ok(format!("{STANDING}/{name}")),
+            Err(e) => Err(
+                match unlinkat(&standing, name.as_str(), UnlinkatFlags::NoRemoveDir) {
+                    Ok(()) => e.to_string(),
+                    Err(_) => format!("{e}; the partial copy stays as {STANDING}/{name}"),
+                },
+            ),
+        };
+    }
+    Err("every name for its copy is taken".to_owned())
+}
+
 /// What became of one quarantined file a restore tried to put back.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum PutBack {
@@ -288,7 +345,8 @@ pub(super) enum PutBack {
     Restored,
     /// It is no longer in the quarantine (an earlier resume put it back).
     AlreadyBack,
-    /// Something stands at its path: both stay, the person's file untouched.
+    /// Something stands at its path: the moved file stays in the quarantine,
+    /// and what stands there is left as it is (a restore then copies it).
     Conflict,
     /// It stays in quarantine, for this reason.
     Refused(String),

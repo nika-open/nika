@@ -709,6 +709,7 @@ fn restore_at(root: &Path, prior_journal: &Path) -> Option<serde_json::Value> {
     let quarantine = held_root.dir(&parts, false).ok()?;
     let bytes = held::read_bounded(&quarantine, MANIFEST).ok()??;
     let manifest: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let stamp_dir = Path::new(crate::store::QUARANTINE_DIR).join(&stamp);
     let restored: Vec<serde_json::Value> = manifest
         .get("outputs")?
         .as_array()?
@@ -716,10 +717,15 @@ fn restore_at(root: &Path, prior_journal: &Path) -> Option<serde_json::Value> {
         .filter_map(|entry| {
             let path = entry.get("path")?.as_str()?;
             let moved = entry.get("quarantined_to")?.as_str()?;
-            put_back(&held_root, &quarantine, &parts, path, moved)
+            let at = Quarantined {
+                root: &held_root,
+                dir: &quarantine,
+                stamp: &parts,
+                stamp_dir: &stamp_dir,
+            };
+            put_back(&at, path, moved)
         })
         .collect();
-    let stamp_dir = Path::new(crate::store::QUARANTINE_DIR).join(&stamp);
     (!restored.is_empty()).then(|| {
         serde_json::json!({
             "dir": stamp_dir.to_string_lossy(),
@@ -728,18 +734,24 @@ fn restore_at(root: &Path, prior_journal: &Path) -> Option<serde_json::Value> {
     })
 }
 
+/// A failed run's quarantine, opened for a restore.
+struct Quarantined<'a> {
+    root: &'a held::Root,
+    dir: &'a File,
+    stamp: &'a [&'a str],
+    /// The quarantine dir as the project names it.
+    stamp_dir: &'a Path,
+}
+
 /// Return one moved file to its path, or state why it stays; `None` when
 /// it was already put back (a second resume of the same trace). Both ends
 /// are judged by name first: the moved file must sit directly in the run's
 /// quarantine dir, and the path must name a place inside the project. A
-/// file standing at the path now is a named conflict: both stay.
-fn put_back(
-    root: &held::Root,
-    quarantine: &File,
-    stamp: &[&str],
-    path: &str,
-    moved: &str,
-) -> Option<serde_json::Value> {
+/// file standing at the path now is a named conflict: the moved file stays
+/// in the quarantine, and what stands there is copied into it
+/// (`standing_copy`) before any task of the resumed run can write over it;
+/// what cannot be copied is named (`copy_refused`), and no copy is claimed.
+fn put_back(at: &Quarantined<'_>, path: &str, moved: &str) -> Option<serde_json::Value> {
     let left = |reason: &str| {
         Some(serde_json::json!({
             "path": path,
@@ -750,17 +762,49 @@ fn put_back(
     let (Ok(from), Ok(dest)) = (held::inside(moved), held::inside(path)) else {
         return left("outside the quarantine dir or the project");
     };
-    if from.parents != stamp {
+    if from.parents != at.stamp {
         return left("outside the quarantine dir or the project");
     }
-    match held::put_back(root, quarantine, from.name, &dest) {
+    match held::put_back(at.root, at.dir, from.name, &dest) {
         held::PutBack::Restored => {
             Some(serde_json::json!({ "path": path, "restored_from": moved }))
         }
         held::PutBack::AlreadyBack => None,
-        held::PutBack::Conflict => left("conflict: a file stands at the path; both are kept"),
+        held::PutBack::Conflict => {
+            let mut entry = serde_json::json!({
+                "path": path,
+                "action": "left_quarantined",
+                "reason": CONFLICT,
+                "quarantined_at": moved,
+            });
+            match held::copy_standing(at.root, at.dir, &dest) {
+                Ok(copy) => {
+                    entry["standing_copy"] = at.stamp_dir.join(copy).to_string_lossy().into();
+                }
+                Err(why) => entry["copy_refused"] = why.into(),
+            }
+            Some(entry)
+        }
         held::PutBack::Refused(reason) => left(&reason),
     }
+}
+
+/// Why a restore left a moved file in its quarantine when a file stood at
+/// its path.
+const CONFLICT: &str = "conflict: a file stands at the path";
+
+/// The paths where a [`restore`] found a file it could not copy aside, each
+/// with why: a task of the resumed run would write there with no copy of
+/// what stands there, so the resume must not start.
+#[must_use]
+pub fn left_uncopied(restored: &serde_json::Value) -> Vec<(String, String)> {
+    (restored["restored"].as_array().into_iter())
+        .flatten()
+        .filter_map(|entry| {
+            let why = entry["copy_refused"].as_str()?;
+            Some((entry["path"].as_str()?.to_owned(), why.to_owned()))
+        })
+        .collect()
 }
 
 /// The paths a [`restore`] left in quarantine (`action: left_quarantined`).

@@ -241,6 +241,85 @@ fn restore_never_overwrites_a_newer_person_file() {
     );
 }
 
+/// #2509 · The person's file at a put-back path is copied into the quarantine before the resumed
+/// run starts: the copy holds its bytes whatever later writes the path, and a second resume of
+/// the same run never writes over the first copy.
+#[test]
+fn a_person_file_at_a_put_back_path_is_copied_before_anything_writes_there() {
+    let layout = Layout::new();
+    let ledger = BTreeMap::from([("out.txt".to_owned(), layout.create("out.txt", "half"))]);
+    run(&layout, &ledger);
+    std::fs::write(layout.root.join("out.txt"), "the person's newer file").expect("newer");
+    let journal = Path::new(".nika/traces").join(format!("{STAMP}.ndjson"));
+    let qdir = format!("{}/{STAMP}", crate::store::QUARANTINE_DIR);
+
+    let restored = restore_at(&layout.root, &journal).expect("a restore was tried");
+    let entry = &restored["restored"][0];
+    assert_eq!(entry["action"], "left_quarantined", "{restored}");
+    assert_eq!(
+        entry["quarantined_at"],
+        format!("{qdir}/out.txt"),
+        "{restored}"
+    );
+    assert_eq!(
+        entry["standing_copy"],
+        format!("{qdir}/standing/out.txt"),
+        "{restored}"
+    );
+    // The resumed run's writer writes the path in place: the copy is no second name of the file.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(layout.root.join("out.txt"))
+        .and_then(|mut file| std::io::Write::write_all(&mut file, b"the run's"))
+        .expect("the writer runs again");
+    assert_eq!(
+        std::fs::read_to_string(layout.quarantined().join("standing/out.txt")).expect("copy"),
+        "the person's newer file"
+    );
+    assert_eq!(
+        std::fs::read_to_string(layout.quarantined().join("out.txt")).expect("ours"),
+        "half",
+        "the run's file stays in its quarantine"
+    );
+
+    let again = restore_at(&layout.root, &journal).expect("a second restore was tried");
+    assert_eq!(
+        again["restored"][0]["standing_copy"],
+        format!("{qdir}/standing/2-out.txt"),
+        "{again}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(layout.quarantined().join("standing/out.txt")).expect("first"),
+        "the person's newer file",
+        "the first copy is never written over"
+    );
+}
+
+/// #2509 · What stands at the path and cannot be copied (here a directory) is named, and no copy
+/// is claimed: the resume refuses to start rather than let a task write there.
+#[test]
+fn a_put_back_path_that_cannot_be_copied_says_why() {
+    let layout = Layout::new();
+    let ledger = BTreeMap::from([("out.txt".to_owned(), layout.create("out.txt", "half"))]);
+    run(&layout, &ledger);
+    std::fs::create_dir(layout.root.join("out.txt")).expect("a directory takes the path");
+    let journal = Path::new(".nika/traces").join(format!("{STAMP}.ndjson"));
+
+    let restored = restore_at(&layout.root, &journal).expect("a restore was tried");
+    let entry = &restored["restored"][0];
+    assert_eq!(entry["action"], "left_quarantined", "{restored}");
+    assert!(entry.get("standing_copy").is_none(), "{restored}");
+    assert_eq!(
+        entry["copy_refused"], "a directory stands at the path",
+        "{restored}"
+    );
+    assert!(left_uncopied(&restored).contains(&(
+        "out.txt".to_owned(),
+        "a directory stands at the path".to_owned()
+    )));
+}
+
 #[test]
 fn a_state_directory_replaced_by_a_symlink_takes_no_file() {
     let layout = Layout::new();

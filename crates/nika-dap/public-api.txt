@@ -4995,6 +4995,7 @@ pub fn nika_dap::quarantine::discard_staging(staging: &std::path::Path)
 pub fn nika_dap::quarantine::failure_path_outputs(wf: &nika_schema::raw::workflow::RawWorkflow, outcome: &nika_runtime::RunOutcome) -> alloc::vec::Vec<alloc::string::String>
 pub fn nika_dap::quarantine::journal_recorded(trace: &mut nika_dap::journal::TraceFileSink, fold: core::option::Option<&serde_json::value::Value>)
 pub fn nika_dap::quarantine::left_quarantined(restored: &serde_json::value::Value) -> alloc::collections::btree::set::BTreeSet<alloc::string::String>
+pub fn nika_dap::quarantine::left_uncopied(restored: &serde_json::value::Value) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
 pub fn nika_dap::quarantine::recorded_event(fold: &serde_json::value::Value) -> nika_event::event::Event
 pub fn nika_dap::quarantine::restore(prior_journal: &std::path::Path) -> core::option::Option<serde_json::value::Value>
 pub fn nika_dap::quarantine::settle_crashed(root: &std::path::Path) -> alloc::vec::Vec<serde_json::value::Value>

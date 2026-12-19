@@ -92,6 +92,17 @@ impl ResumeSetup {
         if let Some(journal) = self.restore_from.take() {
             let restored = nika_dap::quarantine::restore(&journal);
             say_restored(restored.as_ref());
+            // A task would write where a file stands with no copy of it: the person moves it.
+            let uncopied = restored.as_ref().map(nika_dap::quarantine::left_uncopied);
+            if let Some((path, why)) = uncopied.unwrap_or_default().into_iter().next() {
+                return Err(refuse_env(
+                    &format!(
+                        "--resume: a file stands at {path} and no copy of it could be made \
+                         ({why}): move it aside, then resume again"
+                    ),
+                    output_json,
+                ));
+            }
             if let Some(restored) = restored.as_ref() {
                 self.restored = restored_paths(restored);
                 if let Some(plan) = self.plan.as_mut() {
@@ -136,6 +147,19 @@ fn say_restored(restored: Option<&Value>) {
     let dir = restored["dir"].as_str().unwrap_or_default();
     for entry in restored["restored"].as_array().into_iter().flatten() {
         let path = entry["path"].as_str().unwrap_or_default();
+        if entry.get("copy_refused").is_some() {
+            continue; // the refusal says it
+        }
+        if let (Some(ours), Some(copy)) = (
+            entry["quarantined_at"].as_str(),
+            entry["standing_copy"].as_str(),
+        ) {
+            eprintln!(
+                "nika run: --resume: a file stands at {path}, so the run's file stays at {ours}; \
+                 the file at the path is copied to {copy} before any task writes there"
+            );
+            continue;
+        }
         match entry["reason"].as_str() {
             None => eprintln!("nika run: --resume: put back {path} from {dir}"),
             Some(reason) => eprintln!("nika run: --resume: {path} stays in {dir}: {reason}"),

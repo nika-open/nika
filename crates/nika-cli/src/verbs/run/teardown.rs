@@ -51,12 +51,21 @@ fn quarantine_lines(
     outcome: &RunOutcome,
 ) -> Vec<String> {
     let designed = nika_dap::quarantine::designed_refusal(wf, outcome);
+    // A failure-route writer's file stays only where the teardown did not attend its path: one
+    // a writer off that route created is moved or left in place, and is named as such.
+    let attended: Vec<&str> = (fold.and_then(|fold| fold["outputs"].as_array()).into_iter())
+        .flatten()
+        .filter_map(|entry| entry["path"].as_str())
+        .collect();
     let mut kept: Vec<String> = Vec::new();
+    let failure_route = nika_dap::quarantine::failure_path_outputs(wf, outcome)
+        .into_iter()
+        .filter(|path| !attended.contains(&path.as_str()));
     for path in fold
         .map(|fold| reported(fold).map(str::to_owned).collect::<Vec<_>>())
         .unwrap_or_default()
         .into_iter()
-        .chain(nika_dap::quarantine::failure_path_outputs(wf, outcome))
+        .chain(failure_route)
     {
         if !kept.contains(&path) {
             kept.push(path);
@@ -625,6 +634,38 @@ mod tests {
                 "nika run: failed as designed: m · kept: nothing · quarantined: out/clean.csv, \
                  out/report.md (not the bytes its marked write left) in {QDIR}"
             )
+        );
+    }
+
+    /// A failure-route writer keeps its file only where the teardown did not attend the path:
+    /// a file a writer off that route created moves, whoever wrote it last, and the end never
+    /// names one path both kept and quarantined.
+    #[test]
+    fn a_failure_route_file_the_teardown_moved_is_not_called_kept() {
+        let wf = parsed(
+            "nika: refusing\npermits:\n  tools: [\"nika:write\", \"nika:assert\"]\n  fs: { write: \
+             [\"out/**\"] }\ntasks:\n  clean:\n    invoke: { tool: \"nika:write\", args: { path: \
+             \"out/clean.csv\", content: \"x\" } }\n  threshold:\n    after: { clean: success }\n    \
+             invoke: { tool: \"nika:assert\", args: { condition: false, message: \"m\" } }\n  \
+             explain:\n    after: { threshold: failure }\n    invoke: { tool: \"nika:write\", args: \
+             { path: \"out/clean.csv\", content: \"why\" } }\n",
+        );
+        let mut outcome = refused_with("m");
+        if let Some(explain) = outcome.records.remove("report") {
+            outcome.records.insert("explain".to_owned(), explain);
+        }
+        if let Some(explain) = outcome.records.get_mut("explain") {
+            explain.output = serde_json::json!("out/clean.csv");
+        }
+        let fold = serde_json::json!({ "dir": QDIR, "outputs": [moved_clean()] });
+        let lines = quarantine_lines(Some(&fold), &wf, &outcome);
+        assert_eq!(
+            lines[0],
+            format!(
+                "nika run: failed as designed: m · kept: nothing · quarantined: out/clean.csv \
+                 in {QDIR}"
+            ),
+            "{lines:?}"
         );
     }
 

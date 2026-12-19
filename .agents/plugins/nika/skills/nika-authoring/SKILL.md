@@ -126,8 +126,10 @@ gate sits on such an effect, once, and only the person answers it.
 2. Draw the smallest graph that does the job asked, before any YAML: each task, the value it reads
    and from which task. A task the request does not need stays out. Phases are a way to think, not
    a chain of tasks.
-3. Check a value on the task that makes it (`schema:`, `returns:`), never with one more task. Only
-   an effect that leaves the machine waits for a check of its own.
+3. Check a value on the task that makes it (`schema:`, `returns:`) rather than with one more task.
+   An effect that leaves the machine, and a write that replaces an existing file, wait for their
+   check (`after: { <check>: success }`): a failed run moves a file it created to quarantine and
+   leaves a replaced one with its new bytes.
 4. `nika check <file> --native-strict` until clean; `--fix` applies the mechanical repairs. It
    prints the longest chain: cut each link that carries nothing, unless that order has a reason.
    `nika explain NIKA-XXXX` teaches a code. Never widen a grant to silence a finding.

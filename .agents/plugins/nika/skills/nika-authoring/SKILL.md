@@ -57,7 +57,7 @@ outputs: { new: "${{ tasks.fresh.output.new }}" }
   effect is `NIKA-AUTH-006`, so pure compute writes `permits: {}`. `nika check <file>
   --infer-permits` proposes the tightest. A value refused for where it came from crosses with
   `lift:` (`law: taint` or `law: data-as-code`), which grants no permit.
-- **Memory**: a job that fetches and repeats keeps its state as above, in
+- **Memory**: when the job must remember what it saw, it keeps its state as above, in
   `./.nika/state/<its nika: name>/`, with no gate. The file must be closed: no other read, no
   `inputs:`, `exec:`, `agent:`, `mcp:` or prompt, no validate, hash, convert or chart. Never add a
   gate for state.
@@ -123,8 +123,9 @@ gate sits on such an effect, once, and only the person answers it.
 1. Read what the project has: `nika list` lists candidates; it does not certify them, and
    `nika explain <file>` reads one. Then the closest example: `nika try --all`, then
    `nika try <name> --source`.
-2. Draw the graph before any YAML: each task, the value it reads and from which task. Phases are a
-   way to think, not a chain of tasks.
+2. Draw the smallest graph that does the job asked, before any YAML: each task, the value it reads
+   and from which task. A task the request does not need stays out. Phases are a way to think, not
+   a chain of tasks.
 3. Check a value on the task that makes it (`schema:`, `returns:`), never with one more task. Only
    an effect that leaves the machine waits for a check of its own.
 4. `nika check <file> --native-strict` until clean; `--fix` applies the mechanical repairs. It

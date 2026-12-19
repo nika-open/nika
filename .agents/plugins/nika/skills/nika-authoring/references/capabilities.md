@@ -6,18 +6,19 @@ Nika is an automation engine, not only a checker. One file can crawl a site,
 read a feed, fan out over a hundred items with a bounded pool, keep state
 between runs, let a model or an agent application judge, draw a chart or an
 image, and hand back a report of what it did and what it cost. Scan this map
-before you design a job, then build the richest honest version of it
-([job anatomy](job-anatomy.md)).
+before you design a job, then build the smallest graph that does what the
+request asks ([job anatomy](job-anatomy.md)).
 
-## Ambition in craft, fidelity in effects
+## A step for a reason, fidelity in effects
 
-- **Add by default, and name it in the hand-over**, every addition that does
-  not widen what the workflow touches: validation of external and model
-  values, state between runs (`nika:hash`, `nika:json_diff`,
-  `nika:json_merge_patch`), idempotency keys and dedupe, parallel fan-out with
-  `max_parallel`, retry and a marked degraded result for a dead source, typed
-  schemas with `max_tokens`, `nika:assert` budgets, a `nika:chart`, a run
-  report built as a value with the `nika:inspect` cost.
+- **Add a step only when the request or a real risk needs it**, and name it
+  in the hand-over: validation of an external or model value an effect relies
+  on, state when the job repeats and must remember (`nika:hash`,
+  `nika:json_diff`, `nika:json_merge_patch`), idempotency keys and dedupe, a
+  bounded fan-out, retry and a marked degraded result for a source that can
+  fail, typed schemas with `max_tokens`, `nika:assert` budgets for spend that
+  can run away. A report, a chart or a judge nobody asked for is padding: it
+  adds a wave, time and cost.
 - **Propose in one line, never add in silence**, every addition that widens
   effects: a new send, a new host, new paid inference, a seat route, a new
   program (`exec:`), a new MCP server, a new write outside the folder the

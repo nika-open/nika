@@ -44,12 +44,18 @@ subagents, do the step yourself with the skill; the steps do not change.
 1. **Facts first.** When the design depends on something not yet seen (the
    shape of a file, an existing workflow, which builtin fits), look it up
    before designing: the `nika-scout` role, or the oracle and a few reads.
-2. **Plan, approved once.** Show the phases, what the job reads, writes in
-   the project, sends out of the machine, spends and runs, and the cost per
-   run. Take those lines from `nika check` and `nika inspect`, never from
-   reading the file by eye. Three answers: build, revise, drop.
-3. **Build by phase.** Write one phase, `nika check`, repair, then the next:
-   the `nika-author` role, or the `nika-authoring` skill.
+2. **Plan, shown, then built.** Show the phases, what the job reads, writes
+   in the project, sends out of the machine, spends and runs, and the cost
+   per run. Take those lines from `nika check` and `nika inspect`, never from
+   reading the file by eye. Then build: a job that stays in the project waits
+   for nobody, and the person corrects the plan when they want to. Ask once,
+   naming it, only when the plan holds something they did not ask for and that
+   is a real risk: a send, an effect outside the project, a paid model with no
+   ceiling, something that cannot be undone, publishing.
+3. **Draw the graph, check it, repair.** Draw the whole graph with its waves,
+   run `nika check`, repair finding by finding; a phase is a way of thinking
+   about the job, not a unit you write: the `nika-author` role, or the
+   `nika-authoring` skill.
 4. **Review cold.** Above eight tasks, or when an effect leaves the machine,
    a reviewer that saw only the person's sentence and the file judges it:
    the `nika-reviewer` role, or the same five questions answered from the
@@ -66,14 +72,28 @@ nothing, and say in the hand-over that the job was not rehearsed.
 
 ## What needs the person, and what never does
 
-- **Needs their yes:** the plan (once); the answer to a human gate; an
-  effect they did not name (a send, a host, a program, an MCP server, a
-  write outside their folder); a paid model route; publishing anything.
+Nika decides, does and shows. The person is asked only where a real risk
+needs them.
+
+- **Needs their yes:** the answer to a human gate; an effect they did not ask
+  for (one that leaves the machine, a write outside the project, a new host,
+  program or MCP server); spending above the ceiling they or the project set,
+  or a paid model when nobody set one; a seat whose own tools could act
+  outside the file's permits, or a model route that cannot be read before the
+  run; something that cannot be undone, a resume that
+  would repeat one included; publishing anything.
 - **Never needs it:** checking; repairing a finding; adding validation,
-  state or a report; writing the workflow and its outputs under the
-  project's `out/`; a rehearsal on the mock model of a job that sends
+  state or a report; building a job that stays in the project; writing the
+  workflow and its outputs under the project's `out/`; choosing the model (a
+  signed-in agent subscription, then a local model, then a paid key, said in
+  one line); starting a run they asked for whose cost stays under the ceiling
+  and that sends nothing they did not ask for; resuming a run whose effects
+  stayed on this machine; a rehearsal on the mock model of a job that sends
   nothing, reaches no host and pins no model on a task;
   `nika run <file> --dry-run` of any job.
+
+Security boundaries (permits, taint, the sandbox, secrets, the guard) are
+enforced, never asked: do not offer to lift one.
 
 Do the second list without asking. A mock model replaces the workflow's own
 model only: tools, writes and sends stay real, and a model pinned on a task
@@ -109,13 +129,15 @@ available and authorized. A skill route does not require delegation.
 
 - `nika check <file>` must pass before ANY run is proposed — never
   hand over a file that does not check clean.
-- Running: complete execution requested and authorized in the conversation,
-  with its `--max-cost-usd` and declared effects. `nika guard` judges at the
-  configured hook. Never a spontaneous run. Do not ask again for the same
-  permission, or treat a green check as new authorization.
+- Running: a request to run is the permission. Start it with its
+  `--max-cost-usd` and say the ceiling; never add « Run it? » on top.
+  `nika guard` judges at the configured hook. Never a spontaneous run: a
+  green check is not a request.
 - A run that stopped (exit 1 or 130) is read before it is run again: its
   trace names the task that stopped and what already happened. A second run
-  from the start repeats every effect of the first. A run refused before it
+  from the start repeats every effect of the first; a resume skips what
+  settled. Resume on your own when everything the run did stayed on this
+  machine; ask when a send would repeat, or when the person stopped it. A run refused before it
   started (exit 2 or 3) ran nothing and left no trace: fix the file or the
   model route, and never read the latest trace for it, which is an older
   run's.

@@ -57,6 +57,10 @@ pub struct FoldSink<W: Write> {
     /// The explore teaching line (#1244) — set by the run verb, printed
     /// at the PLAIN close so a piped user learns the machine surfaces.
     explore: Option<String>,
+    /// The workflow's outputs previewed (#2414) — set by the run verb once
+    /// the run settled, printed among the PLAIN close's notes; empty under
+    /// `--no-outputs`.
+    output_previews: Vec<String>,
     /// The run's re-invocation flags (`--var` · `--model` …), for the
     /// taught line a paused `nika try` room speaks (#1633).
     resume_carry: String,
@@ -296,6 +300,7 @@ impl<W: Write> FoldSink<W> {
             trace_folder: None,
             source_path: None,
             explore: None,
+            output_previews: Vec::new(),
             resume_carry: String::new(),
             last_lines: 0,
             last_rows: 0,
@@ -429,6 +434,11 @@ impl<W: Write> FoldSink<W> {
         self.outputs = on;
     }
 
+    /// The workflow's outputs previewed (#2414), for the PLAIN close.
+    pub(super) fn set_output_previews(&mut self, previews: Vec<String>) {
+        self.output_previews = previews;
+    }
+
     /// Declare whether this run records a trace journal (default true) —
     /// the disabled-journal lanes (`examples run` · `--no-trace-file`)
     /// turn it off so the close never teaches a door to a file that was
@@ -498,13 +508,14 @@ impl<W: Write> FoldSink<W> {
             RenderMode::Plain => {
                 // Only a staged try room is a rehearsal to own — a workspace
                 // path printed « to own the file: nika compile <path> » (#1587).
-                let notes = super::epilogue::fruit_notes(
+                let mut notes = super::epilogue::fruit_notes(
                     &self.view,
                     self.recorded(),
                     self.source_path
                         .as_deref()
                         .and_then(super::example::try_rehearsal_slug),
                 );
+                notes.extend(self.output_previews.iter().cloned());
                 let mut lines = stream_summary(&self.view, &self.theme, &notes);
                 // #1244 · the explore hint closes the pipe story too.
                 lines.extend(self.explore.as_ref().map(|h| format!("  {h}")));

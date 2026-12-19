@@ -379,54 +379,95 @@ pub fn resolve_refusal_over(
     resolve_refusal_at(model, endpoint)
 }
 
-/// Judge ownership using the transport selected by the frozen execution plan.
-/// A configured API endpoint cannot justify a model on a selected harness or
-/// other non-direct path. Without a plan this remains a configuration-only
-/// judgment, as [`resolve_refusal_over`]; execution must judge its actual plan.
+/// Judge ownership using the transport the frozen plan selects for ONE task:
+/// its route ([`crate::ExecutionAccessPlan::task`]), since two tasks may run the
+/// same model on two. A configured API endpoint cannot justify a model on a
+/// selected harness or other non-direct path. Without a route this remains a
+/// configuration-only judgment, as [`resolve_refusal_over`]; execution must
+/// judge its actual plan.
 ///
 /// On a seat whose served id is a namespace of models of its own, a model named
 /// under that id (`opencode/big-pickle` on `opencode`) is the seat's: its session
 /// accepts or refuses the name, as it does any model it does not list, so it is
 /// not refused here. It carries no price: a seat's lane is billed by its seat.
 #[must_use]
-pub fn resolve_refusal_for_plan(
+pub fn resolve_refusal_on_route(
     model: &str,
     probes: &[crate::probe::ProviderProbe],
-    plan: Option<&crate::ExecutionAccessPlan>,
+    route: Option<&crate::RoutePlan>,
 ) -> Option<ResolveRefusal> {
     use nika_types::access::AccessClass;
 
-    let direct = plan.is_none_or(|plan| {
-        plan.seat_for(model).is_none()
-            && plan.lane(model).is_none_or(|lane| {
+    let direct = route.is_none_or(|route| {
+        route.seat_for(model).is_none()
+            && route.lane(model).is_none_or(|lane| {
                 matches!(lane.plan.chosen, AccessClass::Api | AccessClass::Local)
             })
     });
     if direct {
         resolve_refusal_over(model, probes)
-    } else if seat_names(model, probes, plan) {
+    } else if seat_names(model, probes, route) {
         None
     } else {
         resolve_refusal(model)
     }
 }
 
-/// Whether the seat `plan` runs `model` on serves `model`'s provider prefix as a namespace of
+/// The tasks of `tasks` that read `model` and cannot run it, with why: each judged on the route
+/// that serves it ([`resolve_refusal_on_route`]), the tasks one refusal covers together, in
+/// order. Two tasks on one model and two routes get two answers. A task a check found a choice
+/// of routes for is refused when none of them runs the model: the one picked is the run's to
+/// judge. Without a plan one configuration-only judgment covers every task.
+#[must_use]
+pub fn resolve_refusals_per_task(
+    model: &str,
+    tasks: &[String],
+    probes: &[crate::probe::ProviderProbe],
+    plan: Option<&crate::ExecutionAccessPlan>,
+) -> Vec<(ResolveRefusal, Vec<String>)> {
+    let Some(plan) = plan else {
+        return (resolve_refusal_on_route(model, probes, None))
+            .map(|refusal| (refusal, tasks.to_vec()))
+            .into_iter()
+            .collect();
+    };
+    let mut refused: Vec<(ResolveRefusal, Vec<String>)> = Vec::new();
+    for task in tasks {
+        let mut first = None;
+        let none_runs_it = plan.task_routes(task).all(|route| {
+            let refusal = resolve_refusal_on_route(model, probes, Some(route));
+            let blocks = refusal.is_some();
+            first = first.take().or(refusal);
+            blocks
+        });
+        let Some(refusal) = first.filter(|_| none_runs_it) else {
+            continue;
+        };
+        match refused.iter_mut().find(|(known, _)| *known == refusal) {
+            Some((_, named)) => named.push(task.clone()),
+            None => refused.push((refusal, vec![task.clone()])),
+        }
+    }
+    refused
+}
+
+/// Whether the seat `route` runs `model` on serves `model`'s provider prefix as a namespace of
 /// models of its own: its static row says its served id is one
 /// ([`nika_types::access::HarnessRuntime::served_id_is_model_namespace`]), and its probe serves
 /// that prefix.
 fn seat_names(
     model: &str,
     probes: &[crate::probe::ProviderProbe],
-    plan: Option<&crate::ExecutionAccessPlan>,
+    route: Option<&crate::RoutePlan>,
 ) -> bool {
     use nika_types::access::{AccessClass, HarnessRuntime};
 
-    let (Some((prefix, _)), Some(plan)) = (model.split_once('/'), plan) else {
+    let (Some((prefix, _)), Some(route)) = (model.split_once('/'), route) else {
         return false;
     };
-    let seat = plan.seat_for(model).or_else(|| {
-        plan.lane(model)
+    let seat = route.seat_for(model).or_else(|| {
+        route
+            .lane(model)
             .filter(|lane| lane.plan.chosen == AccessClass::Harness)
             .map(|lane| lane.plan.access.as_str())
     });
@@ -885,18 +926,23 @@ mod tests {
             let serves = [model.split_once('/').map_or("", |(prefix, _)| prefix)];
             let (plan, probe) = seated(seat, &serves);
             assert_eq!(
-                resolve_refusal_for_plan(model, std::slice::from_ref(&probe), Some(&plan)),
+                resolve_refusal_on_route(
+                    model,
+                    std::slice::from_ref(&probe),
+                    Some(plan.task("ask"))
+                ),
                 None,
                 "{model} on {seat}"
             );
             assert!(
-                resolve_refusal_for_plan(model, std::slice::from_ref(&probe), None).is_some(),
+                resolve_refusal_on_route(model, std::slice::from_ref(&probe), None).is_some(),
                 "{model} with no seat stays refused"
             );
         }
         let (codex, probe) = seated("codex", &["openai"]);
         assert!(
-            resolve_refusal_for_plan("opencode/big-pickle", &[probe], Some(&codex)).is_some(),
+            resolve_refusal_on_route("opencode/big-pickle", &[probe], Some(codex.task("ask")))
+                .is_some(),
             "another seat's namespace stays refused"
         );
     }
@@ -908,7 +954,12 @@ mod tests {
     fn the_antigravity_seat_still_refuses_a_model_named_after_it() {
         let (plan, probe) = seated("antigravity", &["antigravity"]);
         assert!(
-            resolve_refusal_for_plan("antigravity/gemini-4-neon", &[probe], Some(&plan)).is_some()
+            resolve_refusal_on_route(
+                "antigravity/gemini-4-neon",
+                &[probe],
+                Some(plan.task("ask"))
+            )
+            .is_some()
         );
         let antigravity = nika_types::access::HarnessRuntime::lookup("antigravity").expect("a row");
         assert!(!antigravity.served_id_is_model_namespace);
@@ -955,7 +1006,7 @@ mod tests {
             "https://compatible.example/v1/chat/completions",
         )];
         let refusal = resolve_refusal(model).expect("default wrong seat");
-        assert!(resolve_refusal_for_plan(model, &probes, None).is_none());
+        assert!(resolve_refusal_on_route(model, &probes, None).is_none());
         let harness = ExecutionAccessPlan::new(
             std::collections::BTreeMap::new(),
             Some("codex".into()),
@@ -963,15 +1014,18 @@ mod tests {
             None,
         );
         assert_eq!(
-            resolve_refusal_for_plan(model, &probes, Some(&harness)),
+            resolve_refusal_on_route(model, &probes, Some(harness.task("ask"))),
             Some(refusal.clone())
         );
         assert_eq!(
-            resolve_refusal_for_plan(model, &[], Some(&harness)),
+            resolve_refusal_on_route(model, &[], Some(harness.task("ask"))),
             Some(refusal),
             "changing an unused API config must not change a harness model verdict"
         );
-        assert!(resolve_refusal_for_plan("openai/gpt-4o-mini", &probes, Some(&harness)).is_none());
+        assert!(
+            resolve_refusal_on_route("openai/gpt-4o-mini", &probes, Some(harness.task("ask")))
+                .is_none()
+        );
     }
 
     #[test]
@@ -1015,14 +1069,14 @@ mod tests {
             AccessClass::Api,
             "https://compatible.example/v1/chat/completions",
         )];
-        assert!(resolve_refusal_for_plan(api_model, &probes, Some(&plan)).is_none());
+        assert!(resolve_refusal_on_route(api_model, &probes, Some(plan.task("ask"))).is_none());
         assert_eq!(
-            resolve_refusal_for_plan(harness_model, &probes, Some(&plan)),
+            resolve_refusal_on_route(harness_model, &probes, Some(plan.task("ask"))),
             resolve_refusal(harness_model)
         );
         for model in ["grok-3", "unknown/grok-3"] {
             assert_eq!(
-                resolve_refusal_for_plan(model, &probes, Some(&plan)),
+                resolve_refusal_on_route(model, &probes, Some(plan.task("ask"))),
                 resolve_refusal(model)
             );
         }

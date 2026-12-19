@@ -387,6 +387,62 @@ fn helper_script_hint(head: &str) -> (&'static str, String) {
     )
 }
 
+/// The operands of each bare `mkdir` the command runs, argv or shell segment,
+/// in order, each with whether that `mkdir` makes missing parents (`-p`,
+/// `--parents` or a prefix of it): its options aside, a mode's value too
+/// (`-m 755`, `-pm 755`, `--mode 755`), and every word after `--`. A `mkdir` reached by a path
+/// (`./mkdir`), a templated program, and every segment after a `cd`, `pushd`
+/// or `popd` of the same shell line, whose folder is no longer the task's,
+/// are not read.
+pub(crate) fn mkdir_operands(command: &RawCommand) -> Vec<(String, bool)> {
+    let mut out = Vec::new();
+    for segment in command_segments(command) {
+        if matches!(segment.head.as_str(), "cd" | "pushd" | "popd") {
+            break;
+        }
+        if segment.head != "mkdir" || segment.pathed {
+            continue;
+        }
+        let Some(at) = segment.fragments.iter().position(|word| word == "mkdir") else {
+            continue;
+        };
+        let mut words = segment.fragments.iter().skip(at + 1);
+        let (mut operands, mut parents, mut options) = (Vec::new(), false, true);
+        while let Some(word) = words.next() {
+            if !options || word == "-" || !word.starts_with('-') {
+                operands.push(word.clone());
+            } else if word == "--" {
+                options = false;
+            } else if let Some(long) = word.strip_prefix("--") {
+                // An unambiguous prefix names a long option (`--parent`).
+                parents |= !long.is_empty() && "parents".starts_with(long);
+                if !long.is_empty() && "mode".starts_with(long) {
+                    words.next();
+                }
+            } else if mode_takes_next(word, &mut parents) {
+                words.next();
+            }
+        }
+        out.extend(operands.into_iter().map(|operand| (operand, parents)));
+    }
+    out
+}
+
+/// One cluster of short `mkdir` options (`-p`, `-pv`, `-pm`, `-m755`): sets
+/// `parents` on a `p` before any `m`, and says whether the mode's value is the
+/// next word (an `m` that ends the cluster).
+fn mode_takes_next(cluster: &str, parents: &mut bool) -> bool {
+    let flags = cluster.trim_start_matches('-');
+    for (at, flag) in flags.char_indices() {
+        match flag {
+            'p' => *parents = true,
+            'm' => return at + flag.len_utf8() == flags.len(),
+            _ => {}
+        }
+    }
+    false
+}
+
 fn command_segments(command: &RawCommand) -> Vec<CommandSegment> {
     match command {
         RawCommand::Argv(_) => command

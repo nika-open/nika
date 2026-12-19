@@ -433,6 +433,51 @@ pub unsafe fn nika_types::access::SeatReadiness::clone_to_uninit(&self, dest: *m
 impl<T> core::convert::From<T> for nika_types::access::SeatReadiness
 pub fn nika_types::access::SeatReadiness::from(t: T) -> T
 impl<T> serde_core::de::DeserializeOwned for nika_types::access::SeatReadiness where T: for<'de> serde_core::de::Deserialize<'de>
+#[non_exhaustive] pub enum nika_types::access::SelectionSite
+pub nika_types::access::SelectionSite::Agent
+pub nika_types::access::SelectionSite::Infer
+pub nika_types::access::SelectionSite::Run
+impl nika_types::access::SelectionSite
+pub const fn nika_types::access::SelectionSite::as_str(self) -> &'static str
+impl core::clone::Clone for nika_types::access::SelectionSite
+pub fn nika_types::access::SelectionSite::clone(&self) -> nika_types::access::SelectionSite
+impl core::cmp::Eq for nika_types::access::SelectionSite
+impl core::cmp::PartialEq for nika_types::access::SelectionSite
+pub fn nika_types::access::SelectionSite::eq(&self, other: &nika_types::access::SelectionSite) -> bool
+impl core::default::Default for nika_types::access::SelectionSite
+pub fn nika_types::access::SelectionSite::default() -> nika_types::access::SelectionSite
+impl core::fmt::Debug for nika_types::access::SelectionSite
+pub fn nika_types::access::SelectionSite::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for nika_types::access::SelectionSite
+pub fn nika_types::access::SelectionSite::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for nika_types::access::SelectionSite
+pub fn nika_types::access::SelectionSite::hash<__H: core::hash::Hasher>(&self, state: &mut __H)
+impl core::marker::Copy for nika_types::access::SelectionSite
+impl core::marker::StructuralPartialEq for nika_types::access::SelectionSite
+impl<T, U> core::convert::Into<U> for nika_types::access::SelectionSite where U: core::convert::From<T>
+pub fn nika_types::access::SelectionSite::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_types::access::SelectionSite where U: core::convert::Into<T>
+pub type nika_types::access::SelectionSite::Error = core::convert::Infallible
+pub fn nika_types::access::SelectionSite::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_types::access::SelectionSite where U: core::convert::TryFrom<T>
+pub type nika_types::access::SelectionSite::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_types::access::SelectionSite::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_types::access::SelectionSite where T: core::clone::Clone
+pub type nika_types::access::SelectionSite::Owned = T
+pub fn nika_types::access::SelectionSite::clone_into(&self, target: &mut T)
+pub fn nika_types::access::SelectionSite::to_owned(&self) -> T
+impl<T> alloc::string::ToString for nika_types::access::SelectionSite where T: core::fmt::Display + ?core::marker::Sized
+pub fn nika_types::access::SelectionSite::to_string(&self) -> alloc::string::String
+impl<T> core::any::Any for nika_types::access::SelectionSite where T: 'static + ?core::marker::Sized
+pub fn nika_types::access::SelectionSite::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_types::access::SelectionSite where T: ?core::marker::Sized
+pub fn nika_types::access::SelectionSite::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_types::access::SelectionSite where T: ?core::marker::Sized
+pub fn nika_types::access::SelectionSite::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_types::access::SelectionSite where T: core::clone::Clone
+pub unsafe fn nika_types::access::SelectionSite::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_types::access::SelectionSite
+pub fn nika_types::access::SelectionSite::from(t: T) -> T
 #[non_exhaustive] pub enum nika_types::access::ServiceTier
 pub nika_types::access::ServiceTier::Fast
 pub nika_types::access::ServiceTier::Standard
@@ -717,14 +762,19 @@ impl<T> core::convert::From<T> for nika_types::access::AccessRejection
 pub fn nika_types::access::AccessRejection::from(t: T) -> T
 impl<T> serde_core::de::DeserializeOwned for nika_types::access::AccessRejection where T: for<'de> serde_core::de::Deserialize<'de>
 #[non_exhaustive] pub struct nika_types::access::AccessRequirement
+pub nika_types::access::AccessRequirement::access_site: nika_types::access::SelectionSite
 pub nika_types::access::AccessRequirement::effort: core::option::Option<alloc::string::String>
+pub nika_types::access::AccessRequirement::effort_site: nika_types::access::SelectionSite
 pub nika_types::access::AccessRequirement::fallback: core::option::Option<nika_types::access::AccessFallback>
 pub nika_types::access::AccessRequirement::profile: core::option::Option<alloc::string::String>
 pub nika_types::access::AccessRequirement::protocol: core::option::Option<nika_types::access::AccessProtocol>
 pub nika_types::access::AccessRequirement::service_tier: core::option::Option<nika_types::access::ServiceTier>
 pub nika_types::access::AccessRequirement::via: core::option::Option<alloc::string::String>
 impl nika_types::access::AccessRequirement
+pub fn nika_types::access::AccessRequirement::access_block(&self) -> alloc::string::String
+pub fn nika_types::access::AccessRequirement::access_field(&self, key: &str) -> alloc::string::String
 pub const fn nika_types::access::AccessRequirement::effective_protocol(&self) -> core::option::Option<nika_types::access::AccessProtocol>
+pub fn nika_types::access::AccessRequirement::effort_field(&self) -> alloc::string::String
 pub fn nika_types::access::AccessRequirement::identity(&self) -> alloc::string::String
 pub fn nika_types::access::AccessRequirement::new() -> Self
 pub const fn nika_types::access::AccessRequirement::selects_path(&self) -> bool
@@ -735,6 +785,7 @@ pub fn nika_types::access::AccessRequirement::with_profile(self, profile: core::
 pub const fn nika_types::access::AccessRequirement::with_protocol(self, protocol: core::option::Option<nika_types::access::AccessProtocol>) -> Self
 pub const fn nika_types::access::AccessRequirement::with_service_tier(self, service_tier: core::option::Option<nika_types::access::ServiceTier>) -> Self
 pub fn nika_types::access::AccessRequirement::with_via(self, via: core::option::Option<alloc::string::String>) -> Self
+pub const fn nika_types::access::AccessRequirement::written_in(self, access: nika_types::access::SelectionSite, effort: nika_types::access::SelectionSite) -> Self
 impl core::clone::Clone for nika_types::access::AccessRequirement
 pub fn nika_types::access::AccessRequirement::clone(&self) -> nika_types::access::AccessRequirement
 impl core::cmp::Eq for nika_types::access::AccessRequirement
@@ -944,6 +995,7 @@ pub nika_types::access::HarnessRuntime::not_installed: &'static str
 pub nika_types::access::HarnessRuntime::one_shot_effort: core::option::Option<nika_types::access::OneShotEffort>
 pub nika_types::access::HarnessRuntime::served_id_is_model_namespace: bool
 pub nika_types::access::HarnessRuntime::serves_engine_tools: bool
+pub nika_types::access::HarnessRuntime::sign_in: core::option::Option<&'static str>
 pub nika_types::access::HarnessRuntime::sign_in_unjudged: core::option::Option<&'static str>
 impl nika_types::access::HarnessRuntime
 pub const nika_types::access::HarnessRuntime::ALL: [Self; 9]

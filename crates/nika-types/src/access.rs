@@ -244,6 +244,12 @@ pub struct HarnessRuntime {
     /// it ([`OneShotEffort`]). `None`: its one-shot carries no effort (`grok-build`), or the seat
     /// has no one-shot, so an effort on an `infer:` there is refused before the run (#2372).
     pub one_shot_effort: Option<OneShotEffort>,
+    /// The command a person types to sign in to the seat itself, when the seat has one that
+    /// signs in and exits (`codex login`). `None` on a seat that needs no account (`opencode`)
+    /// and on one whose sign-in happens inside its own interactive session (`gemini-cli`,
+    /// `qwen-code`). A check or a run that finds the seat signed out hands it on as the action
+    /// beside its blocker (#2424); Nika never runs it.
+    pub sign_in: Option<&'static str>,
 }
 
 /// How a seat's direct one-shot carries a reasoning effort (#2372). The plan refuses a level
@@ -333,6 +339,7 @@ impl HarnessRuntime {
         served_id_is_model_namespace: true,
         sign_in_unjudged: Some(GEMINI_CLI_SERVED),
         one_shot_effort: None,
+        sign_in: None,
     };
     /// Qwen Code (native ACP).
     pub const QWEN_CODE: Self = Self {
@@ -348,6 +355,7 @@ impl HarnessRuntime {
         served_id_is_model_namespace: true,
         sign_in_unjudged: None,
         one_shot_effort: None,
+        sign_in: None,
     };
     /// Kimi Code (native ACP).
     pub const KIMI_CODE: Self = Self {
@@ -363,6 +371,7 @@ impl HarnessRuntime {
         served_id_is_model_namespace: true,
         sign_in_unjudged: None,
         one_shot_effort: None,
+        sign_in: Some("kimi login"),
     };
     /// `OpenCode` (native ACP · `opencode acp`).
     pub const OPENCODE: Self = Self {
@@ -378,6 +387,7 @@ impl HarnessRuntime {
         served_id_is_model_namespace: true,
         sign_in_unjudged: None,
         one_shot_effort: None,
+        sign_in: None,
     };
     /// Codex (ACP speaker is `codex-acp`).
     pub const CODEX: Self = Self {
@@ -393,6 +403,7 @@ impl HarnessRuntime {
         served_id_is_model_namespace: true,
         sign_in_unjudged: None,
         one_shot_effort: Some(CODEX_ONE_SHOT_EFFORT),
+        sign_in: Some("codex login"),
     };
     /// GitHub Copilot CLI (native ACP · `copilot --acp`).
     pub const COPILOT: Self = Self {
@@ -408,6 +419,7 @@ impl HarnessRuntime {
         served_id_is_model_namespace: true,
         sign_in_unjudged: None,
         one_shot_effort: Some(COPILOT_ONE_SHOT_EFFORT),
+        sign_in: Some("copilot login"),
     };
     /// Grok Build (native ACP · `grok agent stdio`).
     pub const GROK_BUILD: Self = Self {
@@ -423,6 +435,7 @@ impl HarnessRuntime {
         served_id_is_model_namespace: true,
         sign_in_unjudged: None,
         one_shot_effort: None,
+        sign_in: Some("grok login"),
     };
     /// Google Antigravity (native ACP · `agy acp`).
     pub const ANTIGRAVITY: Self = Self {
@@ -438,6 +451,7 @@ impl HarnessRuntime {
         served_id_is_model_namespace: false,
         sign_in_unjudged: None,
         one_shot_effort: None,
+        sign_in: Some("agy acp --login"),
     };
     /// Claude Code (ACP speaker is `claude-agent-acp`).
     pub const CLAUDE_CODE: Self = Self {
@@ -453,6 +467,7 @@ impl HarnessRuntime {
         served_id_is_model_namespace: true,
         sign_in_unjudged: None,
         one_shot_effort: Some(CLAUDE_ONE_SHOT_EFFORT),
+        sign_in: Some("claude auth login"),
     };
 
     /// Shipped runtimes in G-3 probe order (gemini first · Anthropic last of the seats a model
@@ -913,6 +928,7 @@ pub use adapter::AdapterIdentity;
 mod selection;
 pub use selection::{
     AccessFallback, AccessProtocol, AccessRequirement, SelectedValue, SelectionEvidence,
+    SelectionSite,
 };
 
 // The service tier a run asks of its route (`run.access.service_tier`): the language's two
@@ -1486,6 +1502,24 @@ mod tests {
             }
             let line = alloc::format!("(`npm i -g @agentclientprotocol/{}`)", runtime.acp_bin);
             assert!(runtime.acp_missing().contains(&line), "{}", runtime.id);
+        }
+    }
+
+    #[test]
+    fn a_seat_names_the_command_that_signs_it_in() {
+        let sign_in = |id: &str| HarnessRuntime::lookup(id).and_then(|row| row.sign_in);
+        assert_eq!(sign_in("codex"), Some("codex login"));
+        assert_eq!(sign_in("antigravity"), Some("agy acp --login"));
+        assert_eq!(sign_in("claude-code"), Some("claude auth login"));
+        // A seat that needs no account has nothing to sign in to.
+        for row in HarnessRuntime::ALL.iter().filter(|row| !row.needs_account) {
+            assert_eq!(row.sign_in, None, "{}", row.id);
+        }
+        // A command starts with the seat's own CLI, never with a wrapper or with nika.
+        for row in &HarnessRuntime::ALL {
+            if let Some(command) = row.sign_in {
+                assert!(command.starts_with(row.detect_bin), "{}: {command}", row.id);
+            }
         }
     }
 

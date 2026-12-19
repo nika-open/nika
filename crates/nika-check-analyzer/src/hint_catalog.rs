@@ -88,6 +88,13 @@ const ROWS: &[(&str, &str)] = &[
          grammars actually apply",
     ),
     (
+        "fetch-mode",
+        "a fetch takes a page or an API answer as text (`mode: raw`) and a \
+         `nika:jq` parses it by hand. `nika:fetch` returns that value itself: \
+         `mode: jq` for the fields of a JSON API, `feed` for RSS or Atom \
+         entries, `sitemap`, `links` or `metadata` for a page",
+    ),
+    (
         "redundant-gate",
         "`after: {x: terminal}` beside a value edge to `x` changes nothing \
          (edges compose by intersection). Tighten to `success` or drop the entry",
@@ -173,6 +180,31 @@ const ROWS: &[(&str, &str)] = &[
         "a `grep`/`rg`/`ag` argv names a literal path. If the program opens \
          it for reading, check the cwd-resolved path against `permits.fs.read`. \
          Advisory (`is_clean` ignores it)",
+    ),
+    (
+        "folder-grant",
+        "a literal `mkdir` on a write grant's folder. `folder-grant/001`: the \
+         grant is written without a trailing `/` (`out`) and does not say it \
+         names a folder: write `out/`, and the folder is made before the command \
+         starts; for a tool that must create the folder itself, grant the folder \
+         that holds it. `folder-grant/002`: the engine makes the folder, so a \
+         `mkdir` without `-p` stops at \"File exists\": drop it or use `mkdir -p`",
+    ),
+    (
+        "folder-grant/001",
+        "a `mkdir` argv or shell segment names the path of a bare write grant \
+         under the run root (no `*`, no trailing `/`, holding no other grant). \
+         Write the grant as `out/` and the folder is made before the command \
+         starts, or grant the folder that holds it when the tool must create the \
+         folder itself. Advisory (`is_clean` ignores it)",
+    ),
+    (
+        "folder-grant/002",
+        "a `mkdir` without `-p` names a folder a write grant names (`out/`, \
+         `out/**`, `out` holding another grant), at no project path: on Linux \
+         and macOS the engine makes it before the command runs, unless a link \
+         stands above it, so the `mkdir` stops at \"File exists\". Drop it, or \
+         use `mkdir -p`. Advisory (`is_clean` ignores it)",
     ),
     (
         "swallowed-exit",
@@ -349,7 +381,9 @@ const ROWS: &[(&str, &str)] = &[
          moves each file such a writer created into `.nika/quarantine/<run>/`; \
          a file that existed before stays in place and a writer admitted by \
          `after:` on `failure`/`terminal`/`unwind` keeps its file. Gate the \
-         writer with `after: { <assert>: success }` and the hint clears",
+         writer with `after: { <assert>: success }` and the hint clears. A \
+         `nika:write` that only creates its file, under the assert's own \
+         `when:` over the same values, runs beside it and is not named",
     ),
     (
         "silent-literal",

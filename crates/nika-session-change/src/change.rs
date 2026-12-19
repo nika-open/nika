@@ -941,10 +941,11 @@ fn model_places(
             EndpointLocus::Local => "model.local",
             _ => "model.undetermined",
         };
-        places
-            .entry((kind, endpoint.model.clone()))
-            .or_default()
-            .push(endpoint.task.clone());
+        let tasks = places.entry((kind, endpoint.model.clone())).or_default();
+        // A task whose route an input picks has one endpoint per member of the choice.
+        if !tasks.contains(&endpoint.task) {
+            tasks.push(endpoint.task.clone());
+        }
     }
     for declared in &report.requirements.models {
         let unresolved: Vec<String> = (declared.tasks.iter())

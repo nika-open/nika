@@ -74,8 +74,9 @@ fn unused_answer_line(task: &str, why: AnswerUnused, paused: bool) -> String {
 
 /// The TTY final-frame epilogue: the post-run waterfall (real durations ·
 /// real overlap · pure fold of the run's own event stream) then the
-/// shareable verdict card, its outputs note naming what left the run —
-/// closed by the explore hint. SEAM (stated, not faked): a live run
+/// shareable verdict card, its outputs previewed (#2414), or named only
+/// under `--no-outputs` (`previews` false) — closed by the explore hint.
+/// SEAM (stated, not faked): a live run
 /// writes no trace file today, so the hint teaches the two-step that
 /// works NOW (record with `--json`, then browse); when auto-trace
 /// recording ships, this collapses to the recorded path.
@@ -84,13 +85,18 @@ pub(super) fn print_flow_epilogue(
     outputs: &BTreeMap<String, Value>,
     theme: Theme,
     file: &str,
-    recorded: Recorded<'_>,
+    (recorded, previews): (Recorded<'_>, bool),
 ) {
     for line in crate::display::flow::waterfall(view, &theme) {
         println!("{line}");
     }
     let mut notes = fruit_notes(view, recorded, super::example::try_rehearsal_slug(file));
-    notes.extend(outputs_note(outputs));
+    if previews {
+        // The door names `nika trace outputs` only where that verb finds this run's trace.
+        notes.extend(output_previews(outputs, recorded == Recorded::Here));
+    } else {
+        notes.extend(outputs_note(outputs));
+    }
     for line in crate::display::flow::verdict_card(view, &theme, &notes) {
         println!("{line}");
     }
@@ -218,6 +224,98 @@ pub(super) fn fruit_notes<'a>(
 /// card's inner width beside its `said ` label.
 const SAID_CELLS: usize = 46;
 
+/// Most `outputs:` keys the human close previews (#2414); the others are
+/// counted.
+const OUTPUT_ROWS: usize = 5;
+
+/// Widest a preview row grows (characters): inside the verdict card's inner
+/// width, so the card never cuts the size a cut value keeps.
+const OUTPUT_ROW_CELLS: usize = 52;
+
+/// Widest a key grows in its column before it is cut.
+const OUTPUT_KEY_CELLS: usize = 16;
+
+/// The workflow's answer on the human close (#2414): `outputs:`, then one row
+/// per key, sorted, its value previewed by [`output_preview`]. Past
+/// [`OUTPUT_ROWS`] keys the rest are counted, with the door to them all when
+/// the run recorded a trace. Empty when the run resolved no output. No secret
+/// reaches these rows: a tainted value reaching `outputs:` is refused
+/// (NIKA-SEC-007).
+pub(super) fn output_previews(
+    outputs: &BTreeMap<String, Value>,
+    trace_recorded: bool,
+) -> Vec<String> {
+    use crate::display::render::{clip_escaped, escape_controls};
+    if outputs.is_empty() {
+        return Vec::new();
+    }
+    let shown: Vec<(String, &Value)> = (outputs.iter().take(OUTPUT_ROWS))
+        .map(|(key, value)| {
+            let key = escape_controls(key);
+            (clip_escaped(&key, OUTPUT_KEY_CELLS).to_owned(), value)
+        })
+        .collect();
+    let width = (shown.iter())
+        .map(|(key, _)| key.chars().count())
+        .max()
+        .unwrap_or(0);
+    let cells = OUTPUT_ROW_CELLS.saturating_sub(width + 4);
+    let mut notes = vec!["outputs:".to_owned()];
+    for (key, value) in &shown {
+        notes.push(format!("  {key:<width$}  {}", output_preview(value, cells)));
+    }
+    let more = outputs.len().saturating_sub(OUTPUT_ROWS);
+    if more > 0 {
+        let door = if trace_recorded {
+            " · nika trace outputs"
+        } else {
+            ""
+        };
+        notes.push(format!("  … +{more} more{door}"));
+    }
+    notes
+}
+
+/// One output value in at most `cells` characters: a string quoted, its line
+/// breaks folded, a number, a boolean or null as written, a list or an object
+/// as compact JSON. A longer value is cut and keeps its size in bytes, so the
+/// reader knows how much the cut left out. Every character a terminal would
+/// act on is written as its code point (#2050), and a cut keeps an escape
+/// whole or drops it (#2058).
+fn output_preview(value: &Value, cells: usize) -> String {
+    use crate::display::{render, shape};
+    let (text, bytes, quoted) = match value {
+        Value::String(s) => (
+            format!(
+                "\"{}\"",
+                render::escape_controls(&s.replace(['\n', '\r'], " "))
+            ),
+            s.len(),
+            true,
+        ),
+        other => {
+            let json = other.to_string();
+            (
+                render::escape_controls(&json).into_owned(),
+                json.len(),
+                false,
+            )
+        }
+    };
+    if text.chars().count() <= cells {
+        return text;
+    }
+    let size = format!(" ({})", shape::fmt_bytes(bytes));
+    let keep = cells.saturating_sub(size.chars().count() + 1 + usize::from(quoted));
+    let mut cut = render::clip_escaped(&text, keep).to_owned();
+    cut.push('…');
+    if quoted {
+        cut.push('"');
+    }
+    cut.push_str(&size);
+    cut
+}
+
 /// The verify door on a recorded run's card (#1651) — short enough that
 /// the card never widens for it.
 const VERIFY_NOTE: &str = "verify it: nika trace verify";
@@ -248,6 +346,12 @@ pub(super) fn emit_check_refusal(text: &str) {
 /// and an exit 0 would read as a run that happened (#2371).
 pub(super) const GATE_WITHOUT_FINDING: &str = "refused: the run's gate found a finding the check \
      above does not show, so nothing ran; please report it with `nika check <file> --json`";
+
+/// Said when a run would exit 0 though the runtime never drove it, and nothing before said
+/// why (#2450): exit 0 belongs to a run that settled.
+pub(super) const UNSETTLED: &str = "system: this run ended before it started and no refusal \
+     said why, so it exits 3, never 0; nothing ran; please report it with `nika check <file> \
+     --json`";
 
 /// The exit code of a refusal the clean gate rendered as a check report. A refusal never exits
 /// 0: when the rendered check passed, the run says once why it did not start and exits with the
@@ -287,6 +391,25 @@ pub(super) fn say_typed_refusal(code: &str, message: &str, machine: bool) {
             serde_json::json!({"error": {"code": code, "message": message}})
         );
     }
+}
+
+/// [`say_typed_refusal`] with the steps that clear it beside the code (#2424), in the shape
+/// `check --json` gives them, so an agent hands one on without reading the sentence.
+pub(super) fn typed_refusal_with_actions(
+    code: &str,
+    message: &str,
+    actions: Vec<Value>,
+    machine: bool,
+) -> u8 {
+    eprintln!("nika run: {message}");
+    if machine {
+        let mut error = serde_json::json!({"code": code, "message": message});
+        if !actions.is_empty() {
+            error["actions"] = Value::Array(actions);
+        }
+        println!("{}", serde_json::json!({ "error": error }));
+    }
+    exit::ENV
 }
 
 /// An input-admission refusal with its typed code, never extracted from prose.
@@ -354,12 +477,19 @@ pub(super) fn failure_witnesses<'v>(
     view: &'v crate::RunView,
     wf: &nika_schema::raw::RawWorkflow,
 ) -> Vec<&'v str> {
-    let names_its_seat = (wf.run.as_ref())
-        .and_then(|run| run.value.access_requirement())
-        .is_some_and(|requirement| requirement.via.is_some());
+    // The selection that serves the row's task names its seat: its own `access.via`, else the
+    // run's. Another seat is refused by that declaration, the same one changes nothing.
+    let names_its_seat = |id: &str| {
+        (wf.tasks.iter().map(|task| &task.value))
+            .find(|task| task.id.value == id)
+            .is_some_and(|task| {
+                (nika_schema::selection::task_candidates(wf, task).iter())
+                    .any(|asked| asked.via.is_some())
+            })
+    };
     let pin_cannot_change = |row: &crate::TaskRow| {
         row.seat_failure.as_deref() == Some("turn_failed")
-            || (names_its_seat && row.access.as_deref() == Some("harness"))
+            || (names_its_seat(&row.id) && row.access.as_deref() == Some("harness"))
     };
     view.workflow_detail
         .iter()
@@ -685,7 +815,7 @@ mod tests {
         let notes = super::fruit_notes(&said_view("\"ok.\""), false, Some("snippets-weekly-radar"));
         assert!(
             notes.iter().any(|n| n
-                == "rehearsal · snippets/weekly-radar. explore authoring skeletons: nika compile --list"),
+                == "rehearsal · snippets/weekly-radar. read its source: nika try snippets/weekly-radar --source · explore authoring skeletons: nika compile --list"),
             "{notes:?}"
         );
     }
@@ -696,13 +826,64 @@ mod tests {
         assert!(
             notes
                 .iter()
-                .any(|n| n == "rehearsal · competitor-radar. explore authoring skeletons: nika compile --list"),
+                .any(|n| n == "rehearsal · competitor-radar. read its source: nika try competitor-radar --source · explore authoring skeletons: nika compile --list"),
             "UX-3: {notes:?}"
         );
         assert!(
             notes.iter().all(|n| !n.starts_with("wrote ")),
             "C12: try must not name a discarded write: {notes:?}"
         );
+    }
+
+    /// #2414 · the human close previews each output: a string quoted, a number
+    /// as written, an object as compact JSON, keys in one column, every row
+    /// inside the card's width.
+    #[test]
+    fn the_close_previews_each_output_in_one_column() {
+        let outputs: BTreeMap<String, Value> = [
+            ("title".to_owned(), json!("Sunset\nover the bay")),
+            ("n".to_owned(), json!(3)),
+            (
+                "best".to_owned(),
+                json!({"path": "out/3.png", "score": 0.92}),
+            ),
+            ("ok".to_owned(), json!(true)),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(
+            super::output_previews(&outputs, true),
+            [
+                "outputs:",
+                "  best   {\"path\":\"out/3.png\",\"score\":0.92}",
+                "  n      3",
+                "  ok     true",
+                "  title  \"Sunset over the bay\"",
+            ]
+        );
+        assert!(super::output_previews(&BTreeMap::new(), true).is_empty());
+    }
+
+    /// #2414 · a long value is cut and keeps its size; a character a terminal
+    /// would act on is written as its code point; past five keys the rest are
+    /// counted, with the door to them all only when a trace was recorded.
+    #[test]
+    fn a_long_output_is_cut_with_its_size_and_the_rest_are_counted() {
+        let mut outputs: BTreeMap<String, Value> =
+            (0..7).map(|i| (format!("k{i}"), json!(i))).collect();
+        outputs.insert("k0".to_owned(), json!("x".repeat(600)));
+        outputs.insert("k1".to_owned(), json!({ "rows": vec![1; 400] }));
+        outputs.insert("k2".to_owned(), json!("bell\u{7} \u{202e}rtl"));
+        let rows = super::output_previews(&outputs, true);
+        assert_eq!(rows.len(), 7, "{rows:?}");
+        assert!(rows[1].starts_with("  k0  \"xxx") && rows[1].ends_with("…\" (600B)"));
+        assert!(rows[2].starts_with("  k1  {\"rows\":[1,1") && rows[2].ends_with("… (810B)"));
+        assert_eq!(rows[3], "  k2  \"bell\\u{7} \\u{202e}rtl\"");
+        assert_eq!(rows[6], "  … +2 more · nika trace outputs");
+        assert!(rows.iter().all(|row| row.chars().count() <= 52), "{rows:?}");
+        assert!(!rows.concat().chars().any(char::is_control), "{rows:?}");
+        let unrecorded = super::output_previews(&outputs, false);
+        assert_eq!(unrecorded[6], "  … +2 more");
     }
 
     /// #1588 · under `--task` the export is the cone's own results, keyed

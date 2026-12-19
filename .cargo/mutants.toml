@@ -23,11 +23,6 @@
 # conformance suites THERE ONLY, loudly — CI keeps the hard-fail.
 
 exclude_re = [
-  # nika-a11y · the AT-SPI (Linux) accessibility backend — role mapping + node
-  # builder. cfg(target_os = "linux"), tested by the ubuntu CI matrix.
-  "atspi_role_to_ax",
-  "build_node_atspi",
-  "build_raw_tree_atspi",
   # nika-check · analysis.rs graph-fixpoint fns, and the bipartite matching
   # it calls in nika-check-analyzer · matching.rs (`hopcroft_karp`, `hk_bfs`,
   # `hk_dfs`, `koenig_witness`). Mutating these breaks

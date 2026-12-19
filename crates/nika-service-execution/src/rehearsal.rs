@@ -76,8 +76,8 @@ impl ServiceExecutionDriver {
         if pin.is_some() {
             return Err(RehearsalPlanRefusal::Pin);
         }
-        let mut plan = self.resolve_access_plan_over(None, None, &[]);
-        if !plan.lanes.is_empty() {
+        let plan = self.resolve_access_plan_over(None, None, &[]);
+        if plan.lanes().next().is_some() {
             return Err(RehearsalPlanRefusal::ModelLane);
         }
         let verbs = crate::access::verb_needs(&self.workflow);
@@ -85,8 +85,7 @@ impl ServiceExecutionDriver {
             return Err(RehearsalPlanRefusal::ModelVerb);
         }
         // No model step remains, so the file's own route concerns nothing this rehearsal runs.
-        plan.pin_refusal = None;
-        Ok(plan)
+        Ok(plan.without_launch_judgment())
     }
 
     /// A replay trial's access plan: the pure resolver's, over no model override, no pin and
@@ -105,12 +104,11 @@ impl ServiceExecutionDriver {
         if pin.is_some() {
             return Err(RehearsalPlanRefusal::Pin);
         }
-        let mut plan = self.resolve_access_plan_over(None, None, &[]);
-        // No launch refusal for a model lane: its step fails where it stands.
-        plan.lanes.clear();
-        // Nor for the file's own route: the caller's pin is refused above, so only the authored
-        // requirement rides here, and it concerns the model steps this trial keeps out.
-        plan.pin_refusal = None;
-        Ok(plan)
+        // No launch refusal for a model lane: its step fails where it stands. Nor for a route
+        // the file selects: the caller's pin is refused above, so only the authored selections
+        // ride here, and they concern the model steps this trial keeps out.
+        Ok(self
+            .resolve_access_plan_over(None, None, &[])
+            .without_launch_judgment())
     }
 }

@@ -23,6 +23,7 @@ use std::path::Path;
 use nika_check::{CheckReport, RiskGrade};
 use nika_display::check_render::{ModelFinding, ModelsAudit, VerdictLayers};
 use nika_providers::ExecutionAccessPlan;
+use nika_providers::probe::ProviderProbe;
 use nika_schema::raw::RawWorkflow;
 use nika_schema::{ParseMode, ProjectFileRead, ResolvedSkills};
 use serde_json::{Map, Value};
@@ -310,9 +311,35 @@ pub struct Verdict {
     /// The `infer:`/`agent:` tasks a seat serves: their `cost` hints (declare `max_tokens` /
     /// `max_tokens_total`) are withheld — the field cannot ride an ACP session (D2).
     pub seated: std::collections::BTreeSet<String>,
+    /// The steps that clear a blocker or a warning, in the shape an agent acts on: the sign-in
+    /// of each seat the plan, or a child's, was refused on because it is signed out (#2424).
+    pub actions: Vec<Action>,
 }
 
 impl Verdict {
+    /// Fold what the seats of the file's children say (#2424): a child the run reaches on its
+    /// success path whose access is not ready turns ACCESS READY and RUN READY red with its
+    /// blocker; one reached only after a failure is a warning. Their sign-ins join the actions.
+    pub fn fold_children(&mut self, children: ChildAccess) {
+        if !children.blockers.is_empty() {
+            self.layers.access_ready = Some(false);
+            let lines = (children.blockers.iter()).map(|blocker| {
+                blocker
+                    .strip_prefix("access: ")
+                    .unwrap_or(blocker)
+                    .to_owned()
+            });
+            self.layers.access_lines.extend(lines);
+        }
+        self.layers.blockers.extend(children.blockers);
+        self.layers.warnings.extend(children.warnings);
+        for action in children.actions {
+            if !self.actions.contains(&action) {
+                self.actions.push(action);
+            }
+        }
+    }
+
     /// `report` with this verdict's `harness` hints appended (NIK-266), for a door that
     /// renders the report's hint block: borrowed unchanged when no task is seated.
     #[must_use]
@@ -452,15 +479,13 @@ pub fn native_hints(report: &CheckReport) -> usize {
         .count()
 }
 
-/// Whether the plan is judged over this machine's access rows: a task dials a model, the
-/// operator pins a route, or the file declares one (`run.access` naming a `via:` or a
-/// `protocol:`). The run door probes on the same facts (`lazy_plan`): a declared route judged
-/// over no rows reads as a binary built without agentic CLI adapters (measured on 0.123.2).
+/// Whether the plan is judged over this machine's access rows: a task dials a model (the only
+/// task a selection serves) or the operator pins a route. The run door probes on the same facts
+/// (`lazy_plan`): a declared route judged over no rows reads as a binary built without agentic
+/// CLI adapters (measured on 0.123.2). A `run.access` no task uses selects nothing: only its
+/// shape is judged, and neither door reads this machine's rows for it.
 fn needs_access_rows(wf: &RawWorkflow, access_pin: Option<&str>) -> bool {
-    dials_a_model(wf)
-        || access_pin.is_some()
-        || nika_service_execution::access::declared_requirement(wf)
-            .is_some_and(|requirement| requirement.selects_path())
+    dials_a_model(wf) || access_pin.is_some()
 }
 
 /// The MODELS rung exactly as [`judge`] reads it: over this machine's access rows and the plan
@@ -480,7 +505,7 @@ fn judged_models(
     wf: &RawWorkflow,
     report: &CheckReport,
     access_pin: Option<&str>,
-) -> (ExecutionAccessPlan, ModelsAudit) {
+) -> (ExecutionAccessPlan, ModelsAudit, Vec<ProviderProbe>) {
     let probes = if needs_access_rows(wf, access_pin) {
         nika_service_execution::access::access_probes_env()
     } else {
@@ -488,7 +513,7 @@ fn judged_models(
     };
     let plan = crate::access::resolve_plan_over(wf, report, None, access_pin, &probes);
     let models = crate::models_rung::unresolvable_models_for_plan(report, wf, &probes, Some(&plan));
-    (plan, models)
+    (plan, models, probes)
 }
 
 /// Judge an already-checked workflow — the fold every door shares: the
@@ -502,14 +527,17 @@ pub fn judge(
     judged: Judged,
     access_pin: Option<&str>,
 ) -> Verdict {
-    let (plan, mut models) = judged_models(wf, report, access_pin);
+    let (plan, mut models, probes) = judged_models(wf, report, access_pin);
+    let actions = child_access::signed_out(&plan, &probes);
     let valid = report.is_clean() && models.findings.is_empty() && skills.findings.is_empty();
     let mut capacity = thinking_findings(wf);
     capacity.extend(capacity_findings(wf));
     models.findings.extend(capacity.iter().cloned());
     // The effective workflow already carries any audit_source override.
     // An unrelated static lane does not supply a missing task model.
-    let modelless = nika_service_execution::access::first_modelless_task(wf);
+    // The model-less task the run would refuse: the first one its own route seats nothing for.
+    let modelless = nika_runtime::first_unseated_modelless_task(wf, &plan)
+        .or_else(|| nika_service_execution::access::first_modelless_task(wf));
     // The ACCESS question's premise: a file with no `infer:`/`agent:`
     // task is not waiting on a seat, it will never ask for one.
     let mut layers = verdict_layers_for(&plan, valid, &capacity, modelless)
@@ -531,9 +559,12 @@ pub fn judge(
     let grade = nika_check::risk_grade(report);
     // A harness seat's permission bridge judges its asks against permits.exec and
     // permits.fs: on a run that seats one, those grants are never drift (NIK-266).
-    let seated = nika_runtime::harness_agents(wf, report, &plan);
+    // The check door's effective run: no `--model`, the declared defaults.
+    let no_bindings = std::collections::BTreeMap::new();
+    let effective = (None, &no_bindings);
+    let seated = nika_runtime::harness_agents(wf, effective, &plan);
     // A seat reads files on its own: a file credential beside it is refused (ADR-157 · A4).
-    if let Some(detail) = nika_runtime::seated_file_credential(wf, report, &plan) {
+    if let Some(detail) = nika_runtime::seated_file_credential(wf, report, effective, &plan) {
         layers.blockers.push(format!("NIKA-AUTH-012 · {detail}"));
     }
     let bridged = nika_dap::drift::declares_harness_access(wf) || !seated.is_empty();
@@ -557,6 +588,7 @@ pub fn judge(
         judged,
         children,
         seated: seats.seated,
+        actions,
     }
 }
 
@@ -659,6 +691,24 @@ fn project_file_read(refusal: nika_fs::ContainedRead) -> ProjectFileRead {
     }
 }
 
+/// Read the child workflows `wf` may reach through `read` from `root` (the file's own path) and
+/// fold what their seats say on this machine into `verdict` (#2424): a door that reads no file
+/// cannot, and its verdict already says composition went unjudged.
+pub fn fold_reached_children(
+    verdict: &mut Verdict,
+    wf: &RawWorkflow,
+    root: &str,
+    read: Reader<'_>,
+    access_pin: Option<&str>,
+) {
+    let children = nika_service_execution::reached_children(wf, root, read);
+    verdict.fold_children(child_access(
+        &children,
+        access_pin,
+        nika_service_execution::access::access_probes_env,
+    ));
+}
+
 /// The child workflows a file names (`invoke: { workflow: … }`), in task
 /// order — what a child-blind audit did not read (W3-F2).
 #[must_use]
@@ -702,7 +752,7 @@ pub struct Audit {
 pub fn audit_source(
     source: &str,
     logical_path: &str,
-    read: Option<Reader<'_>>,
+    mut read: Option<Reader<'_>>,
     skills_base: Option<&Path>,
     opts: AuditOptions<'_>,
 ) -> Result<Audit, nika_schema::SchemaError> {
@@ -713,7 +763,7 @@ pub fn audit_source(
     };
     // Project files compose where the audit holds both the workflow's folder and a reader
     // (spec 02 §Project files); elsewhere they stay unread and the verdict says so.
-    let (wf, mut report, composition, files) = match (read, skills_base) {
+    let (wf, mut report, composition, files) = match (read.as_deref_mut(), skills_base) {
         (Some(read), Some(base)) => {
             let mut read_file = project_file_reader(base);
             // The project's connections (ADR-157), from the one discovery check and run call.
@@ -757,13 +807,16 @@ pub fn audit_source(
         }
         None => (ResolvedSkills::default(), false),
     };
-    let verdict = judge(
+    let mut verdict = judge(
         &wf,
         &report,
         &skills,
         Judged::new(composition, skills_judged).with_project_files(files),
         opts.access_pin,
     );
+    if let Some(read) = read {
+        fold_reached_children(&mut verdict, &wf, logical_path, read, opts.access_pin);
+    }
     Ok(Audit {
         wf,
         report,
@@ -957,6 +1010,35 @@ fn push_advisory_hints(
     }
 }
 
+/// The four layered verdicts and their blockers, as `verdicts` carries them. #2424 adds two
+/// keys, absent when empty: `warnings` (what fails only on a failure path) and `actions` (the
+/// step that clears a blocker or a warning: `{"kind":"sign_in","seat":…,"command":…}`).
+fn verdicts_json(verdict: &Verdict) -> Value {
+    let mut verdicts = serde_json::json!({
+        "valid": verdict.layers.valid,
+        "access_ready": verdict.layers.access_ready,
+        "capacity_fit": verdict.layers.capacity_fit,
+        "run_ready": verdict.layers.run_ready(),
+        "blockers": verdict.layers.blockers,
+        "network_tasks": verdict.layers.network_tasks,
+    });
+    if let Some(keys) = verdicts.as_object_mut() {
+        if !verdict.layers.warnings.is_empty() {
+            keys.insert(
+                "warnings".to_owned(),
+                serde_json::json!(verdict.layers.warnings),
+            );
+        }
+        if !verdict.actions.is_empty() {
+            keys.insert(
+                "actions".to_owned(),
+                Value::Array(action_rows(&verdict.actions)),
+            );
+        }
+    }
+    verdicts
+}
+
 /// The ONE verdict object every machine lane emits: the serialized
 /// report, the advisory hint rows, the lane rows folded into
 /// `findings[]` ([`LaneFinding`]), `clean` (the lane-folded verdict —
@@ -999,6 +1081,13 @@ pub fn audit_json(
     let strict_clean = verdict.strict_clean(report, lanes);
     obj.insert("clean".to_owned(), Value::Bool(strict_clean));
     obj.insert(
+        "longest_chain".to_owned(),
+        Value::Array(nika_check::analyzer::graph_advice::longest_chain(
+            wf,
+            &report.waves,
+        )),
+    );
+    obj.insert(
         "models_resolve".to_owned(),
         Value::Bool(verdict.models.findings.is_empty()),
     );
@@ -1007,17 +1096,7 @@ pub fn audit_json(
     if !access_rows.is_empty() {
         obj.insert("access_plan".to_owned(), Value::Array(access_rows));
     }
-    obj.insert(
-        "verdicts".to_owned(),
-        serde_json::json!({
-            "valid": verdict.layers.valid,
-            "access_ready": verdict.layers.access_ready,
-            "capacity_fit": verdict.layers.capacity_fit,
-            "run_ready": verdict.layers.run_ready(),
-            "blockers": verdict.layers.blockers,
-            "network_tasks": verdict.layers.network_tasks,
-        }),
-    );
+    obj.insert("verdicts".to_owned(), verdicts_json(verdict));
     obj.insert(
         "judged".to_owned(),
         serde_json::json!({
@@ -1115,12 +1194,16 @@ mod tests {
         );
     }
 
-    /// Measured on 0.123.2 · a file that declares its route and dials no model. `nika run`
-    /// resolves the declared route over this machine's rows and exits 0; check judged it over
-    /// NO rows, so the route read as a binary built without agentic CLI adapters.
+    /// A file that declares its route and dials no model: the route serves no task, so neither
+    /// door judges it over this machine's rows (measured on 0.123.2, check judged it over NO
+    /// rows and the route read as a binary built without agentic CLI adapters).
     const DECLARED_ROUTE_BUILTIN_ONLY: &str = "nika: declared\nrun:\n  access: { via: codex, protocol: acp, fallback: none }\npermits:\n  tools: [\"nika:jq\"]\ntasks:\n  shape:\n    invoke: { tool: nika:jq, args: { input: [1, 2], expression: length } }\n";
 
-    /// The run door's probe law (`lazy_plan`): a flag, a dial or a declared route.
+    /// The same route serving a model-less `agent:` task.
+    const DECLARED_ROUTE_AGENT: &str = "nika: declared\nrun:\n  access: { via: codex, protocol: acp, fallback: none }\npermits: {}\ntasks:\n  shape:\n    agent: { prompt: \"count to two\" }\n";
+
+    /// The run door's probe law (`lazy_plan`): a flag or a dial; a declared route is judged where
+    /// it serves a task, never where it serves none.
     #[test]
     fn a_declared_route_needs_this_machines_access_rows() {
         let parse = |source: &str| {
@@ -1128,7 +1211,11 @@ mod tests {
                 .expect("the fixture parses")
         };
         let declared = parse(DECLARED_ROUTE_BUILTIN_ONLY);
-        assert!(needs_access_rows(&declared, None), "a declared route");
+        assert!(!needs_access_rows(&declared, None), "a route no task uses");
+        assert!(
+            needs_access_rows(&parse(DECLARED_ROUTE_AGENT), None),
+            "a route a task uses"
+        );
         let undeclared = parse(&DECLARED_ROUTE_BUILTIN_ONLY.replace(
             "run:\n  access: { via: codex, protocol: acp, fallback: none }\n",
             "",
@@ -1145,9 +1232,9 @@ mod tests {
     #[test]
     fn a_declared_route_never_reads_as_a_binary_without_adapters() {
         const NOT_COMPILED: &str = "built without agentic CLI adapters";
-        let audit = audit(DECLARED_ROUTE_BUILTIN_ONLY);
+        let audit = audit(DECLARED_ROUTE_AGENT);
         assert!(
-            audit.verdict.plan.requirement.is_some(),
+            audit.verdict.plan.task("shape").requirement().is_some(),
             "the plan carries the declared route"
         );
         assert!(
@@ -1160,7 +1247,7 @@ mod tests {
             "{:?}",
             audit.verdict.layers.blockers
         );
-        let refusal = format!("{:?}", audit.verdict.plan.pin_refusal);
+        let refusal = format!("{:?}", audit.verdict.plan.pin_refusal());
         assert!(!refusal.contains(NOT_COMPILED), "{refusal}");
     }
 
@@ -1200,7 +1287,14 @@ mod tests {
                 audit.verdict.clean,
                 "model-less is legal, access is separate"
             );
-            assert!(audit.verdict.plan.lane("mock/echo").is_some());
+            assert!(
+                audit
+                    .verdict
+                    .plan
+                    .task("explicit")
+                    .lane("mock/echo")
+                    .is_some()
+            );
             assert!(audit.verdict.plan.is_admitted());
             assert_eq!(audit.verdict.layers.access_ready, Some(false));
             assert_eq!(audit.verdict.layers.run_ready(), Some(false));
@@ -1661,7 +1755,7 @@ mod tests {
                 AuditOptions::new(model_override, Some("not-a-real-access-pin")),
             )
             .expect("parses");
-            assert!(audit.verdict.plan.pin_refusal.is_some());
+            assert!(audit.verdict.plan.pin_refusal().is_some());
             assert_eq!(audit.verdict.layers.access_ready, Some(false));
             assert_eq!(audit.verdict.layers.run_ready(), Some(false));
             assert!(
@@ -1688,13 +1782,14 @@ mod tests {
                     AuditOptions::new(model_override, access_pin),
                 )
                 .expect("parses");
-                assert!(audit.verdict.plan.lane("mock/echo").is_some());
+                let plan = &audit.verdict.plan;
+                assert!(plan.task("explicit").lane("mock/echo").is_some());
                 assert!(matches!(
-                    audit.verdict.plan.lanes.get("unavailable-provider/model"),
+                    plan.task("refused").verdict("unavailable-provider/model"),
                     Some(nika_providers::LaneVerdict::Refused(_))
                 ));
                 assert_eq!(
-                    audit.verdict.plan.pin_refusal.is_some(),
+                    audit.verdict.plan.pin_refusal().is_some(),
                     access_pin.is_some()
                 );
                 assert_eq!(audit.verdict.layers.access_ready, Some(false));
@@ -1920,6 +2015,10 @@ pub use codex_project::codex_project_hint;
 
 #[cfg(test)]
 mod codex_project_tests;
+
+/// The seats of the child workflows a file calls, judged on this machine (#2424).
+mod child_access;
+pub use child_access::{Action, ChildAccess, action_rows, child_access, signed_out};
 
 /// What a seat cannot honour, judged from its declared capabilities (D2).
 mod seat_fields;

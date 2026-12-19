@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
-//! The authored access selection — `run.access` (route · protocol ·
-//! fallback · service tier) and `run.reasoning.effort` — and the receipt of
-//! how one call carried it (requested · transmitted · configured · responder
+//! The authored access selection — an `access:` block (route · protocol ·
+//! fallback · service tier · profile) and a `reasoning.effort`, the run's or a
+//! task's own — and the receipt of how one call carried it (requested · transmitted · configured · responder
 //! attested or unknown). The requirement and the observation are separate
 //! types, so a read-back is never mistaken for what the author asked.
 
@@ -99,10 +99,43 @@ impl AccessFallback {
     }
 }
 
-/// The authored requirement — `run.access` + `run.reasoning.effort`, the
-/// file's words through resolution, dispatch, receipts and resume. Never
-/// an observation (what a call sent and read back is
-/// [`SelectionEvidence`]); the effort is the route's NATIVE value.
+/// Where the file wrote a selection: the run's block, or a task's own, beside its `model:`
+/// (spec 01 §A task's own route). It names the field in a refusal and nothing else: two sites
+/// that ask the same thing share one identity and one receipt.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SelectionSite {
+    /// `run.access` · `run.reasoning`: every model task that selects none of its own.
+    #[default]
+    Run,
+    /// `infer.access` · `infer.reasoning`: that task alone.
+    Infer,
+    /// `agent.access` · `agent.reasoning`: that task alone.
+    Agent,
+}
+
+impl SelectionSite {
+    /// The block that holds the two keys, as a field path starts.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Run => "run",
+            Self::Infer => "infer",
+            Self::Agent => "agent",
+        }
+    }
+}
+
+impl fmt::Display for SelectionSite {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// The authored requirement — an `access:` block + a `reasoning.effort`, the
+/// run's or a task's own, the file's words through resolution, dispatch,
+/// receipts and resume. Never an observation (what a call sent and read back
+/// is [`SelectionEvidence`]); the effort is the route's NATIVE value.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[non_exhaustive]
@@ -136,6 +169,14 @@ pub struct AccessRequirement {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub profile: Option<alloc::string::String>,
+    /// Where the file wrote the `access:` block these keys come from. Names the field in a
+    /// refusal; never recorded, never part of the identity.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub access_site: SelectionSite,
+    /// Where the file wrote the `reasoning:` block the effort comes from, which may differ: a
+    /// task that declares `reasoning:` alone keeps the run's route. Never recorded.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub effort_site: SelectionSite,
 }
 
 impl AccessRequirement {
@@ -143,6 +184,32 @@ impl AccessRequirement {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Where the file wrote each half of the selection.
+    #[must_use]
+    pub const fn written_in(mut self, access: SelectionSite, effort: SelectionSite) -> Self {
+        self.access_site = access;
+        self.effort_site = effort;
+        self
+    }
+
+    /// The `access:` block as the file names it (`run.access` · `agent.access`).
+    #[must_use]
+    pub fn access_block(&self) -> alloc::string::String {
+        alloc::format!("{}.access", self.access_site)
+    }
+
+    /// One key of the `access:` block as the file names it (`run.access.via`).
+    #[must_use]
+    pub fn access_field(&self, key: &str) -> alloc::string::String {
+        alloc::format!("{}.access.{key}", self.access_site)
+    }
+
+    /// The effort as the file names it (`run.reasoning.effort`).
+    #[must_use]
+    pub fn effort_field(&self) -> alloc::string::String {
+        alloc::format!("{}.reasoning.effort", self.effort_site)
     }
 
     /// The route id.
@@ -734,6 +801,32 @@ mod tests {
             named.identity(),
             "an effort cannot spell a profile part"
         );
+    }
+
+    /// The site names the field in a refusal and enters nothing recorded: a task's own
+    /// selection has the identity and the receipt the same words have under `run:`.
+    #[test]
+    fn the_site_names_the_field_and_never_enters_the_identity() {
+        let run = AccessRequirement::new()
+            .with_via(Some("codex".into()))
+            .with_protocol(Some(AccessProtocol::Acp))
+            .with_effort(Some("high".into()));
+        assert_eq!(run.access_block(), "run.access");
+        assert_eq!(run.access_field("via"), "run.access.via");
+        assert_eq!(run.effort_field(), "run.reasoning.effort");
+        let own = run
+            .clone()
+            .written_in(SelectionSite::Agent, SelectionSite::Agent);
+        assert_eq!(own.access_field("profile"), "agent.access.profile");
+        assert_eq!(own.effort_field(), "agent.reasoning.effort");
+        assert_eq!(own.identity(), run.identity());
+        let mixed = run
+            .clone()
+            .written_in(SelectionSite::Run, SelectionSite::Infer);
+        assert_eq!(mixed.access_field("via"), "run.access.via");
+        assert_eq!(mixed.effort_field(), "infer.reasoning.effort");
+        #[cfg(feature = "serde")]
+        assert_eq!(own.to_json(), run.to_json());
     }
 
     /// A profile alone selects `acp` for the route resolution, while the requirement keeps

@@ -494,8 +494,11 @@ pub const NIKA_999: NikaCode = NikaCode {
     slug: "internal",
 };
 
-// ─── M2 computer-use L1 codes (ADR-081 ranges · consumed by the
-// nika-screen / nika-ocr / nika-a11y NikaErrorCode impls) ──────────────
+// ─── M2 computer-use codes · 1000-1499 · RESERVED (ADR-081 ranges) ──────
+// Screen capture, OCR, accessibility, synthetic input and browser automation.
+// Their kernel traits, error enums and effect crates were removed (ADR-161)
+// because nothing implemented or called them. The codes stay registered here
+// so no number is ever reused; a future need takes them back as they are.
 
 /// NIKA-1000: Screen-capture backend not wired (skeleton placeholder).
 pub const NIKA_1000: NikaCode = NikaCode {
@@ -697,7 +700,7 @@ pub const NIKA_1206: NikaCode = NikaCode {
     slug: "a11y-task-join-failed",
 };
 
-// ─── Synthetic input · 1300-1399 (M2.4 nika-input · ADR-081) ───────────────
+// ─── Synthetic input · 1300-1399 (reserved · ADR-081 · ADR-161) ────────────
 // NIKA-1300 reserved (skeleton placeholder slot · retired at admission).
 
 /// NIKA-1301: Synthetic input attempted without OS consent grant.
@@ -736,7 +739,7 @@ pub const NIKA_1305: NikaCode = NikaCode {
     slug: "input-task-join-failed",
 };
 
-// ─── Browser automation · 1400-1499 (nika-browser · ADR-081) ───────────────
+// ─── Browser automation · 1400-1499 (reserved · ADR-081 · ADR-161) ─────────
 // NIKA-1400 reserved (skeleton placeholder slot · retired at admission).
 
 /// NIKA-1401: Launching the browser session failed.

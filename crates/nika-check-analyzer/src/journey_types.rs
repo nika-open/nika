@@ -52,8 +52,8 @@ pub struct ModelEndpoint {
     pub seat: Option<SeatRef>,
 }
 
-/// The seat a model call goes through: the one the file names (`run.access.via`), or the one a
-/// launch chooses when the file holds the run to `acp` without naming a seat. Present only on a
+/// The seat a model call goes through: the one the task's selection names (its own `access.via`,
+/// else the run's), or the one a launch chooses when it is held to `acp` without naming a seat. Present only on a
 /// seated call, so a reader never takes a seat it cannot name for no seat at all.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
@@ -89,24 +89,33 @@ impl ModelEndpoint {
             .split_once('/')
             .map_or(model.as_str(), |(p, _)| p)
             .to_owned();
-        let known = nika_catalog::find_provider(&provider);
-        let locus = known.map_or(EndpointLocus::Unknown, locus_of);
         let priced = nika_catalog::find_pricing_for(&model).is_some();
         Self {
             task,
             model,
-            provider,
-            recognized: known.is_some(),
+            provider: String::new(),
+            recognized: false,
             priced,
-            locus,
-            retention: known
-                .and_then(|p| p.data_policy)
-                .map(|d| d.retention.to_owned()),
-            trains: known
-                .and_then(|p| p.data_policy)
-                .map(|d| d.trains.to_owned()),
+            locus: EndpointLocus::Unknown,
+            retention: None,
+            trains: None,
             seat: None,
         }
+        .over_route(&provider)
+    }
+
+    /// The same call over the provider `route`, with the catalog's sourced facts of it: one of
+    /// the routes a choice offers, which may not be the model's own prefix.
+    #[must_use]
+    pub fn over_route(mut self, route: &str) -> Self {
+        let known = nika_catalog::find_provider(route);
+        let policy = known.and_then(|p| p.data_policy);
+        route.clone_into(&mut self.provider);
+        self.recognized = known.is_some();
+        self.locus = known.map_or(EndpointLocus::Unknown, locus_of);
+        self.retention = policy.map(|d| d.retention.to_owned());
+        self.trains = policy.map(|d| d.trains.to_owned());
+        self
     }
 }
 

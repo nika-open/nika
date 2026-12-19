@@ -34,6 +34,9 @@ pub(super) struct AdmittedWorld {
     /// The standing consent records a fresh run may pass its gates on: the first leg only,
     /// never one that continues a run (spec 10, standing consent (k)).
     pub(super) held: Option<super::standing_door::Held>,
+    /// What the seats of the children the run may reach say (#2424), judged once on the first
+    /// leg; a continuation repeats nothing.
+    pub(super) children: nika_cli_host::oracle::ChildAccess,
 }
 
 impl AdmittedWorld {
@@ -89,6 +92,7 @@ impl AdmittedWorld {
             door: nika_cli_host::lane::RunDoor::Embedded,
             standing: None,
             held: None,
+            children: nika_cli_host::oracle::ChildAccess::default(),
         })
     }
 
@@ -143,6 +147,27 @@ impl AdmittedWorld {
             self.standing =
                 self.standing_witness(request.file, !request.no_trace_file, wf, inputs, plan);
         }
+        self
+    }
+
+    /// What the seats of the children a run on `inputs` may reach say (#2424), under the run's
+    /// pin and over the rows the root's own plan was resolved on. `served`: the tasks a resumed
+    /// run answers from its journal.
+    fn judge_children(
+        &self,
+        plan: &nika_providers::ExecutionAccessPlan,
+        inputs: &std::collections::BTreeMap<String, serde_json::Value>,
+        served: &std::collections::BTreeSet<String>,
+    ) -> nika_cli_host::oracle::ChildAccess {
+        let children = self.driver.reached_children(inputs, served);
+        nika_cli_host::oracle::child_access(&children, plan.pin.as_deref(), || {
+            self.driver.access_probes().to_vec()
+        })
+    }
+
+    /// The run's world with what its children's seats say, for its prologue.
+    fn with_children(mut self, children: nika_cli_host::oracle::ChildAccess) -> Self {
+        self.children = children;
         self
     }
 
@@ -339,6 +364,64 @@ impl CliExecutionRequest<'_> {
         example::try_reach_line(wf, self.model_override)
     }
 
+    /// The run stops before its first task when a child of its main path cannot start (#2424):
+    /// the exit and the code of any access refusal, after the budget gate as a root's own is, and
+    /// before a byte is sent. The root's own refusal speaks first, in the runtime's words.
+    fn children_refusal(
+        &self,
+        wf: &nika_schema::raw::RawWorkflow,
+        plan: &nika_providers::ExecutionAccessPlan,
+        children: &nika_cli_host::oracle::ChildAccess,
+    ) -> Option<RunVerdict> {
+        let modelless =
+            self.model_override.is_none() && nika_runtime::modelless_refusal(wf, plan).is_some();
+        if modelless || nika_runtime::plan_refusal(plan).is_some() {
+            return None;
+        }
+        let (code, message) = children.refusal()?;
+        let actions = nika_cli_host::oracle::action_rows(&children.actions);
+        let machine = self.json || self.output_json;
+        let exit = epilogue::typed_refusal_with_actions(code, &message, actions, machine);
+        Some(RunVerdict::bare(exit))
+    }
+
+    /// The unknown-cost review of a fresh run (split out of `run_admitted_context_over` at the
+    /// 100-line ratchet).
+    fn review_cost(
+        &self,
+        world: &AdmittedWorld,
+        (source, wf): (&str, &nika_schema::raw::RawWorkflow),
+        plan: &nika_providers::ExecutionAccessPlan,
+        inputs: &std::collections::BTreeMap<String, serde_json::Value>,
+    ) -> Result<Option<nika_cli_host::run_cost::RunCost>, u8> {
+        unknown_cost::review_with_model(
+            &world.display_root,
+            self.file,
+            source,
+            world.execution_id.to_string(),
+            wf,
+            self.model_override,
+            plan,
+            inputs,
+            self.invocation_cost,
+            self.review_channel,
+        )
+        .map_err(|why| {
+            epilogue::emit_diagnostic(&why, self.json || self.output_json);
+            exit::ENV
+        })
+    }
+
+    /// The access announce and what the seats of the children say (#2424), on the human
+    /// surfaces before the first frame.
+    fn announce_access(
+        &self,
+        plan: &nika_providers::ExecutionAccessPlan,
+        children: &nika_cli_host::oracle::ChildAccess,
+    ) {
+        announce_access(plan, children, (self.json, self.output_json), self.mode);
+    }
+
     fn announce_rehearsal_reach(&self, wf: &nika_schema::raw::RawWorkflow) {
         if let Some(reach) = self.rehearsal_reach_notice(wf) {
             eprintln!("{reach}");
@@ -346,13 +429,21 @@ impl CliExecutionRequest<'_> {
     }
 
     /// The `--dry-run` lane over the admitted world (split out of `run_admitted_context_over` at
-    /// the 100-line ratchet): what the run would do, nothing run.
+    /// the 100-line ratchet): what the run would do, nothing run. Under a cap it says what the
+    /// run's budget gate would (#2412), over the same plan, `--model` and bound `inputs`.
     fn dry_run_lane(
         &self,
         world: &AdmittedWorld,
         (source, wf, report): (&str, &nika_schema::raw::RawWorkflow, &CheckReport),
         plan: &nika_providers::ExecutionAccessPlan,
+        inputs: &std::collections::BTreeMap<String, serde_json::Value>,
     ) -> RunVerdict {
+        let children = world.judge_children(plan, inputs, &std::collections::BTreeSet::new());
+        if let Some(stopped) = self.children_refusal(wf, plan, &children) {
+            return stopped;
+        }
+        let effective = (self.model_override, inputs);
+        let budget = dry_run::BudgetVerdict::judge(wf, report, effective, self.max_cost_usd, plan);
         dry_run::lane(
             self.file,
             source,
@@ -361,7 +452,7 @@ impl CliExecutionRequest<'_> {
             world.driver.skills(),
             self.repair_target,
             self.model_override,
-            plan,
+            (plan, budget.as_ref(), &children),
             self.json,
             self.theme,
             self.output_json,
@@ -425,7 +516,9 @@ pub(crate) fn run_arm_context(
         door,
         gc: &gc,
     };
+    // A beat that would exit 0 without a settled run is refused as any run is (#2450).
     run_admitted_context(context, &request, shot.root().to_path_buf())
+        .settled_or_refused(false, false)
 }
 
 /// The slot an arm fire serves and the silence a catch-up covers, as the run
@@ -627,11 +720,10 @@ fn run_admitted_context_over(
     // One Door · wave 1: the access plan is resolved ONCE per attempt —
     // the dry-run preview, the composer, the announce, the resume
     // judgment and the admission belt all PROJECT this value.
-    let plan = world
-        .driver
-        .resolve_access_plan(request.model_override, request.access_pin);
+    let (model, pin) = (request.model_override, request.access_pin);
+    let plan = world.driver.resolve_access_plan(model, pin, &inputs.values);
     if request.dry_run {
-        return request.dry_run_lane(&world, (source, &wf, &report), &plan);
+        return request.dry_run_lane(&world, (source, &wf, &report), &plan, &inputs.values);
     }
     // Judge the trace and access change before monetary review. This phase reads
     // and folds only: durable approval claims stay untouched until cost admits.
@@ -639,23 +731,9 @@ fn run_admitted_context_over(
         Ok(setup) => setup,
         Err(code) => return RunVerdict::bare(code),
     };
-    let cost = match unknown_cost::review_with_model(
-        &world.display_root,
-        request.file,
-        source,
-        world.execution_id.to_string(),
-        &wf,
-        request.model_override,
-        &plan,
-        &inputs.values,
-        request.invocation_cost,
-        request.review_channel,
-    ) {
+    let cost = match request.review_cost(&world, (source, &wf), &plan, &inputs.values) {
         Ok(cost) => cost,
-        Err(why) => {
-            epilogue::emit_diagnostic(&why, machine);
-            return RunVerdict::bare(exit::ENV);
-        }
+        Err(code) => return RunVerdict::bare(code),
     };
     // Only a fresh unknown-cost choice replaces the Run's budget gate and cap.
     let unknown = matches!(&cost, Some(c) if !c.account.observes_declared_free_only());
@@ -674,11 +752,15 @@ fn run_admitted_context_over(
     {
         return RunVerdict::bare(code);
     }
+    let children = world.judge_children(&plan, &inputs.values, &setup.settled());
+    if let Some(stopped) = request.children_refusal(&wf, &plan, &children) {
+        return stopped;
+    }
     let setup = match setup.bind_durable(&wf, machine) {
         Ok(setup) => setup,
         Err(code) => return RunVerdict::bare(code),
     };
-    let world = world.witnessed(request, &wf, &inputs.values, &plan);
+    let world = (world.witnessed(request, &wf, &inputs.values, &plan)).with_children(children);
     let cancel = nika_types::cancel::CancelCtx::new();
     let runtime = match composed_runtime(
         request.model_override,
@@ -695,7 +777,7 @@ fn run_admitted_context_over(
         Ok(runtime) => runtime.with_cancel(cancel.clone()),
         Err(code) => return RunVerdict::bare(code),
     };
-    announce_access(&plan, (request.json, request.output_json), request.mode);
+    request.announce_access(&plan, &world.children);
     request.announce_rehearsal_reach(&wf);
     let verdict = execute_request(&runtime, request, &cancel, &world);
     finish_cost(cost.as_ref(), verdict, machine)

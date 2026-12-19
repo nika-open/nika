@@ -1007,6 +1007,10 @@ fn recovered_rows_and_meter_carry_the_repair_fact() {
         row.contains("1ms · recovered"),
         "the settled line says recovered: {row}"
     );
+    assert!(
+        row.contains("⚠ ") && !row.contains('✔'),
+        "a recovered row wears the warn glyph, never a green tick: {row}"
+    );
     let meter = lines.iter().find(|l| l.contains("done")).expect("meter");
     assert!(
         meter.contains("1/1 done · 1 recovered · "),

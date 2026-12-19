@@ -1103,6 +1103,7 @@ pub fn nika_catalog::export::CatalogExport::as_any(&self) -> &(dyn core::any::An
 pub nika_catalog::export::ModelExport::capabilities: nika_catalog::export::CapabilitiesExport
 pub nika_catalog::export::ModelExport::context_window_tokens: u32
 pub nika_catalog::export::ModelExport::id: &'static str
+pub nika_catalog::export::ModelExport::interface: core::option::Option<&'static str>
 pub nika_catalog::export::ModelExport::max_output_tokens: u32
 pub nika_catalog::export::ModelExport::model: &'static str
 pub nika_catalog::export::ModelExport::paste_id: alloc::string::String
@@ -1666,6 +1667,7 @@ pub fn nika_catalog::lookup::find_transform(name: &str) -> core::option::Option<
 pub fn nika_catalog::lookup::is_known_builtin(name: &str) -> bool
 pub fn nika_catalog::lookup::is_known_mcp_server(name: &str) -> bool
 pub fn nika_catalog::lookup::is_known_transform(name: &str) -> bool
+pub fn nika_catalog::lookup::is_mock_model(model: &str) -> bool
 pub fn nika_catalog::lookup::mcp_price_row_refusal(row: &nika_catalog::McpToolPrice, earlier: &[nika_catalog::McpToolPrice]) -> core::option::Option<alloc::string::String>
 pub fn nika_catalog::lookup::mcp_pricing_record() -> serde_json::value::Value
 pub fn nika_catalog::lookup::media_pricing_record() -> serde_json::value::Value
@@ -11536,6 +11538,7 @@ pub fn nika_catalog::generated_cap(provider: &str, name: &str, base: u32, room: 
 pub fn nika_catalog::is_known_builtin(name: &str) -> bool
 pub fn nika_catalog::is_known_mcp_server(name: &str) -> bool
 pub fn nika_catalog::is_known_transform(name: &str) -> bool
+pub fn nika_catalog::is_mock_model(model: &str) -> bool
 pub fn nika_catalog::mcp_price_row_refusal(row: &nika_catalog::McpToolPrice, earlier: &[nika_catalog::McpToolPrice]) -> core::option::Option<alloc::string::String>
 pub fn nika_catalog::mcp_pricing_record() -> serde_json::value::Value
 pub fn nika_catalog::media_pricing_record() -> serde_json::value::Value

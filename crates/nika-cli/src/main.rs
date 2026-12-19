@@ -185,11 +185,13 @@ enum Command {
     #[command(hide = true, display_order = 41)]
     Explain {
         /// An error code (`NIKA-440` · bare `440` · `DAG-003`), a hint
-        /// identity (`jq-as-map` · `native-first/006`), or a workflow
-        /// file path (`*.nika` · `-` reads stdin).
+        /// identity (`jq-as-map` · `native-first/006`), a builtin
+        /// (`nika:fetch`), or a workflow file path (`*.nika` · `-` reads
+        /// stdin).
         code: String,
-        /// File form only: emit the versioned machine projection
+        /// File form: emit the versioned machine projection
         /// (`explain_version: 1` · the check report's own vocabulary).
+        /// Builtin form: the same page as data.
         #[arg(long)]
         json: bool,
         /// File form only: include the learned-truth forecast — duration/
@@ -218,7 +220,8 @@ enum Command {
     Arm(arm_args::ArmOptions),
     /// Resident ARM firer by default (the SAME `fire`, wall clock in place of the OS).
     /// `--bind` + `--workflows` + `--token-file` opens authenticated loopback HTTP.
-    /// Exit `0` clean · `1` otherwise.
+    /// Exit `0` clean · `1` otherwise · `--once` exits with the code of the first due beat
+    /// that failed, and names it.
     #[command(hide = true, display_order = 73)]
     Serve(verbs::serve::ServeArgs),
     /// Sign a workflow file (S3 · author-binding): mint `<file>.minisig` · `--check` verifies.
@@ -481,7 +484,9 @@ struct RunArgs {
     #[arg(long, conflicts_with_all = ["no_progress", "json", "output"])]
     quiet: bool,
     /// Plan only — show the static plan and execute ZERO effects (spec §10).
-    /// This preview does not judge --max-cost-usd; the real run judges the budget.
+    /// Under a budget (`--max-cost-usd` or the project `ceiling:`) it still exits
+    /// 0, and says on a `budget:` line whether the real run's budget gate
+    /// (NIKA-1709) admits or refuses it (`budget` in the JSON plan).
     /// With `--json`: ONE versioned plan object (`plan_version: 1` — waves ·
     /// cost ceiling · permits · requirements) instead of the human preview.
     /// `--output` stays refused (an outputs export of a run that never
@@ -579,9 +584,10 @@ struct RunArgs {
     /// `NIKA_NO_TRACE_FILE` (any non-empty value) opts out globally.
     #[arg(long)]
     no_trace_file: bool,
-    /// Hide the per-task output summaries (`→ {…} · 312B`) on the live
-    /// storyboard. Interactive TTY only — pipes · CI · the machine modes
-    /// never carry them anyway.
+    /// Hide the output previews: the per-task summaries (`→ {…} · 312B`)
+    /// on the live storyboard, and the workflow `outputs:` values the human
+    /// close ends with (the card then names their keys only). The machine
+    /// modes never carry them anyway.
     #[arg(long)]
     no_outputs: bool,
     /// Operator run budget over METERED spend (USD). Refuses to start

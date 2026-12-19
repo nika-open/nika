@@ -155,9 +155,56 @@ fn refuse_source(out: &crate::verbs::VerbOutput, output_json: bool, json: bool) 
     Box::new(RunVerdict::bare(out.code))
 }
 
+/// Every door's one run: [`attempt`], then the one guard on its exit (#2450). Exit 0 says a
+/// run settled; a run that never started exits non-zero whatever path it took, with its
+/// refusal said, and `--dry-run` alone keeps the 0 of a preview.
 #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
 #[must_use]
 pub(crate) fn run_verdict(
+    file: &str,
+    json: bool,
+    output: Option<&str>,
+    theme: Theme,
+    mode: RenderMode,
+    dry_run: bool,
+    model_override: Option<&str>,
+    access_pin: Option<&str>,
+    binding: inputs::InputBindings<'_>,
+    resume: Option<&ResumeRequest>,
+    no_trace_file: bool,
+    task_filter: Option<&str>,
+    no_outputs: bool,
+    max_cost_usd: Option<f64>,
+    no_gc: bool,
+    require_signature: bool,
+    host: impl Into<nika_cli_host::lane::RunHostOptions>,
+) -> RunVerdict {
+    let machine = json || output == Some("json");
+    attempt(
+        file,
+        json,
+        output,
+        theme,
+        mode,
+        dry_run,
+        model_override,
+        access_pin,
+        binding,
+        resume,
+        no_trace_file,
+        task_filter,
+        no_outputs,
+        max_cost_usd,
+        no_gc,
+        require_signature,
+        host,
+    )
+    .settled_or_refused(dry_run, machine)
+}
+
+/// One run attempt, from the captured source to the settled run or its refusal.
+#[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
+fn attempt(
     file: &str,
     json: bool,
     output: Option<&str>,

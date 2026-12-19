@@ -2036,3 +2036,73 @@ tasks:
         assert!(state_row(&out).is_none(), "{out}");
     }
 }
+
+/// A child's target is the file's own word: the PLAN, COMPOSITION and ORDER rows show its control
+/// characters, a newline among them, and its bidi overrides as code points, and a plain name,
+/// accents included, as it is written.
+#[test]
+fn the_rows_that_quote_a_target_show_its_special_characters_escaped() {
+    let rows = |target: &str| {
+        let source = format!("nika: w\ntasks:\n  a:\n    invoke: {{ workflow: \"{target}\" }}\n");
+        let wf = nika_schema::parse(
+            &source,
+            nika_schema::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("fixture parses");
+        let report = nika_check::check_composed(&wf, "w.nika", &mut |_| Err("none".to_owned()));
+        let theme = crate::theme::Theme::new(false, false, false);
+        let (mut plan, mut composition, mut order) = (String::new(), String::new(), String::new());
+        super::plan(&mut plan, &report, &wf, theme);
+        super::composition_rung(&mut composition, &report, &wf, theme);
+        crate::check_laws::order_rung(&mut order, &report, theme);
+        [plan, composition, order]
+    };
+    for row in rows("./x\\x1b]0;t\\x07\\x9b31m\\u202e\\n ok.txt") {
+        assert!(
+            row.contains("./x\\u{1b}]0;t\\u{7}\\u{9b}31m\\u{202e}\\u{a} ok.txt"),
+            "{row:?}"
+        );
+        assert!(
+            !row.chars()
+                .any(|c| (c.is_control() && c != '\n') || crate::render::is_format_char(c)),
+            "{row:?}"
+        );
+    }
+    for row in rows("./été 1.txt") {
+        assert!(row.contains("./été 1.txt"), "{row:?}");
+    }
+}
+
+/// `check` says how long the graph is without being asked: the longest
+/// chain, what each link carries, and the link that carries nothing.
+#[test]
+fn the_longest_chain_is_printed_with_what_it_carries() {
+    use nika_schema::parser::{ParseMode, parse};
+    use nika_schema::source::FileId;
+    let rows = |tasks: &str| {
+        let wf = parse(
+            &format!("nika: chain\ntasks:\n{tasks}"),
+            FileId::new(0),
+            ParseMode::Strict,
+        )
+        .expect("fixture");
+        super::chain_rows(&nika_check::check(&wf), &wf)
+    };
+    let jq = "invoke: { tool: nika:jq, args: { input: 1, expression: . } }";
+    let head = format!(
+        "  a:\n    {jq}\n  b:\n    with: {{ x: \"${{{{ tasks.a.output }}}}\" }}\n    {jq}\n"
+    );
+    // Two waves: the plan above already says it.
+    assert!(rows(&head).is_empty());
+    assert_eq!(
+        rows(&format!(
+            "{head}  c:\n    after: {{ b: success }}\n    {jq}\n"
+        )),
+        [
+            "longest chain · 3 waves · a ─output→ b ─nothing→ c",
+            "nothing passes from `b` to `c` (`after: { b: success }`): drop the entry unless that \
+             order has a reason",
+        ]
+    );
+}

@@ -6,7 +6,8 @@
 //!
 //! Everything before this module made a workflow *checkable*; this one makes
 //! a run *provable*: the hash of what a workflow MEANS (not how it is
-//! spelled), a single lock that pins by digest (`nika_pck_manifest`), the
+//! spelled), a single lock that pins by digest (spec 15 `nika.lock` · no
+//! engine type reads or writes it yet), the
 //! `assert:` obligations judged at an honest level (`nika_vocab::assert`),
 //! and the one [`receipt`] into which the certificate, the trace verdict, the
 //! assertions and the lock digest fold.

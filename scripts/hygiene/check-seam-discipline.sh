@@ -14,7 +14,7 @@
 #
 # Scope: L1.5/L2/L3 crates (the ones that COMPOSE effects and must go
 # through the injected seams). The L1 effect crates (nika-fs, nika-http,
-# nika-clock, nika-blob, nika-exec-runner, nika-screen, ...) ARE the seams
+# nika-clock, nika-blob, nika-exec-runner, ...) ARE the seams
 # / effects and legitimately touch the OS — they are NOT scanned.
 #
 # The L4 gap, named and sized (2026-08-02). The header said "L1.5+" while

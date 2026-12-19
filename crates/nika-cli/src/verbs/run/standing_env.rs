@@ -81,8 +81,8 @@ pub(crate) fn bound_names(
             names.insert(conventional.to_owned());
         }
     };
-    for verdict in plan.lanes.values() {
-        if let LaneVerdict::Admitted(lane) = verdict {
+    for row in plan.lanes() {
+        if let LaneVerdict::Admitted(lane) = row.verdict {
             let id = lane.plan.provider.as_str();
             let row = (nika_catalog::all_providers().iter()).find(|row| row.id == id);
             ladder(&mut names, id, row.map_or("", |row| row.env_var));
@@ -116,10 +116,8 @@ fn unbindable(
             .get(name)
             .is_some_and(|c| !matches!(c.credential, ConnectionCredential::Env { .. }))
     });
-    let seat = plan.seat.is_some()
-        || (plan.lanes.values()).any(|verdict| {
-            matches!(verdict, LaneVerdict::Admitted(lane) if lane.plan.chosen == AccessClass::Harness)
-        });
+    let seat = !plan.seats().is_empty()
+        || (plan.admitted()).any(|(_, lane)| lane.plan.chosen == AccessClass::Harness);
     secret || connection || seat
 }
 

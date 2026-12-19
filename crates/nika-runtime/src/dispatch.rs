@@ -609,6 +609,8 @@ fn temp_f32(t: Option<&nika_schema::Spanned<f64>>) -> Option<f32> {
 /// 8-argument clippy wall · an additive knob lands HERE, never as a new
 /// parameter).
 pub(crate) struct DispatchCtx<'a> {
+    /// The task's id: what the frozen plan is asked for its route.
+    pub task: &'a str,
     /// The task's ONE `timeout:` (03-dag) — enforced at dispatch too.
     pub deadline: Option<std::time::Duration>,
     /// Law 6 · the ledger's remaining budget AT CALL TIME (a child
@@ -654,6 +656,7 @@ impl<'a> DispatchCtx<'a> {
         witness: &'a crate::witness::PermitWitness,
     ) -> Self {
         Self {
+            task: task.id.value.as_str(),
             deadline,
             child_budget,
             inert: task.data_as_code_because().map(|s| s.value.as_str()),
@@ -798,30 +801,33 @@ where
         dispatched.masked(&scope.guarded())
     }
 
-    /// B9 phase C · a seat only the run decides, refused before any provider
-    /// or seat request when the launch gates' own laws refuse it
-    /// ([`crate::admit::run_decided_refusal`]). Never transient and never
-    /// retried: it spent nothing and records no provider attempt.
-    /// The lane a task's EFFECTIVE model rides: its static lane, or the one
-    /// the frozen plan resolves for a model rendered now — refused before
-    /// any request when the declared route cannot serve it (NIK-13).
+    /// The lane `task`'s EFFECTIVE model rides on the route that serves the
+    /// task: its static lane, or the one the frozen plan resolves for a model
+    /// rendered now — refused before any request when the declared route
+    /// cannot serve it.
     fn task_lane(
         &self,
+        task: &str,
         model: &str,
         verb: &str,
     ) -> Result<Option<nika_types::access::AccessPlan>, Box<Dispatched>> {
         let Some(plan) = &self.access_plan else {
             return Ok(None);
         };
+        let route = plan.task(task);
         let verbs = nika_providers::VerbNeeds::new(verb == "infer", verb == "agent");
-        plan.task_lane(model, verbs).map_err(|refusal| {
+        route.task_lane(model, verbs).map_err(|refusal| {
             let err = crate::admit::map_pin_refusal(refusal);
             let note = format!("{verb} · {model}");
-            let declared = plan.requirement().is_some();
+            let declared = route.requirement().is_some();
             Box::new(verb_outcome::lane_refusal(&note, &err, declared).with_retry_forbidden(true))
         })
     }
 
+    /// B9 phase C · a seat only the run decides, refused before any provider
+    /// or seat request when the launch gates' own laws refuse it
+    /// ([`crate::admit::run_decided_refusal`]). Never transient and never
+    /// retried: it spent nothing and records no provider attempt.
     fn pre_send_refusal(
         &self,
         seat: &str,
@@ -829,7 +835,7 @@ where
         ctx: &DispatchCtx<'_>,
     ) -> Option<Dispatched> {
         let (_, wf, task) = ctx.attempt?;
-        let on_harness = self.seat_for(seat).is_some();
+        let on_harness = self.seat_for(ctx.task, seat).is_some();
         let (code, why) = crate::admit::run_decided_refusal(
             (wf, task),
             (&self.var_overrides, self.model_override.as_deref()),
@@ -977,6 +983,16 @@ where
         crate::admit::media_dispatch_hold(tool, args, ctx)
     }
 
+    /// The run root an exec jail binds from and the folders of its write grants are made
+    /// under: the configured sandbox root, else the launch folder.
+    pub(super) fn exec_root(&self) -> std::path::PathBuf {
+        self.config
+            .sandbox_root
+            .clone()
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_default()
+    }
+
     /// ADR-095 Layer 6 — derive the OS jail from the declared boundary. F-O8
     /// maps absent permits to empty fs + denied net, under `check_exec_permits`.
     /// Since NEP-0009 (LAW-AUTH-0330), an effective path escape refuses before
@@ -1001,12 +1017,7 @@ where
         }
         let zero = nika_schema::types::Permits::new();
         let permits = permits.unwrap_or(&zero);
-        let root = self
-            .config
-            .sandbox_root
-            .clone()
-            .or_else(|| std::env::current_dir().ok())
-            .unwrap_or_default();
+        let root = self.exec_root();
         // The home the door passed, else an absolute `HOME` (issue 1025): the one the write
         // grants were judged against.
         let home = self.operator_home();
@@ -1164,13 +1175,14 @@ where
             Err(refused) => return *refused,
         };
         // One Door · wave 1: the lane decides the adapter — the frozen
-        // plan's seat for THIS task's model (a pinned seat serves every
-        // model), never a run-wide « a seat exists » flag.
+        // plan's seat for THIS task (a pinned seat serves every model of
+        // its route), never a run-wide « a seat exists » flag, and never
+        // the seat another task rides with the same model.
         let lane_model = input
             .model
             .clone()
             .unwrap_or_else(|| self.infer.default_model().to_owned());
-        let access = match self.task_lane(&lane_model, "infer") {
+        let access = match self.task_lane(ctx.task, &lane_model, "infer") {
             Ok(access) => access,
             Err(refused) => return *refused,
         };
@@ -1188,9 +1200,9 @@ where
         if let Some(sample) = self.sampled(ctx, false) {
             return verb_outcome::sample_success("infer", sample);
         }
-        let input = input.with_requirement(self.requirement());
+        let input = input.with_requirement(self.requirement(ctx.task));
         #[cfg(feature = "access-harness")]
-        if let Some(seat_id) = self.seat_for(&lane_model) {
+        if let Some(seat_id) = self.seat_for(ctx.task, &lane_model) {
             if let Some(refused) = state_folder_seat_refusal(ctx, seat_id, &note) {
                 return refused;
             }
@@ -1277,11 +1289,9 @@ where
         // lane is a provider path runs the native loop even when a seat
         // is attached for another lane (the plan, never the seat's mere
         // presence, routes the task).
-        let lane_model = input
-            .model
-            .clone()
-            .unwrap_or_else(|| self.agent.default_model().to_owned());
-        let access = match self.task_lane(&lane_model, "agent") {
+        let lane_model =
+            (input.model.clone()).unwrap_or_else(|| self.agent.default_model().to_owned());
+        let access = match self.task_lane(ctx.task, &lane_model, "agent") {
             Ok(access) => access,
             Err(refused) => return *refused,
         };
@@ -1294,9 +1304,11 @@ where
         if let Some(sample) = self.sampled(ctx, true) {
             return verb_outcome::sample_success("agent", sample);
         }
-        let seat = self.seat_for(&lane_model).map(str::to_owned);
+        let seat = self.seat_for(ctx.task, &lane_model).map(str::to_owned);
         input.native_only = self.access_plan.is_some() && seat.is_none();
-        input.requirement = self.requirement().cloned();
+        // Under a plan the task rides the seat its own route names and no other attached one.
+        input.seat = seat.clone().filter(|_| self.access_plan.is_some());
+        input.requirement = self.requirement(ctx.task).cloned();
         Self::bridge_inputs(&mut input, scope, ctx);
         input.cancel.clone_from(&self.cancel);
         input.max_turns = action.max_turns.as_ref().map(|t| t.value);
@@ -1398,6 +1410,57 @@ where
         }
         Ok(docs)
     }
+}
+
+/// Why a folder the engine made is witnessed: its own effect, never the command's.
+const MADE_FOLDER: &str = "made just before the command starts: a write grant names this folder, \
+                           and the jail holds it · the engine's own effect, never the command's";
+
+/// Make the folders the write grants of `spec` name under `root`, just before the command
+/// starts, so the jail holds them from the first run. Every folder made is witnessed whatever
+/// comes after it, and so is each folder not made, with why: behind a link, at a path no write
+/// reaches, or under a run root that cannot be opened. A link at the folder itself, a file or
+/// another entry where a folder is to be made, another spelling of a name no write reaches, or a
+/// name left unjudged, refuses the dispatch (`NIKA-SEC-004`): nothing is made through it, and
+/// nothing that stands there is replaced.
+/// The walk runs on the dispatching thread, as the identity judgment of the same grants does in
+/// `exec_sandbox_spec` (a few system calls per folder): a blocking task would also let a paused
+/// test clock advance while it runs.
+pub(super) fn made_write_folders(
+    root: &std::path::Path,
+    spec: &nika_kernel::process::SandboxSpec,
+    note: &str,
+    witness: &crate::witness::PermitWitness,
+) -> Result<(), Box<Dispatched>> {
+    let done = nika_exec_runner::sandbox_spec::make_write_folders(root, spec);
+    for folder in done.made {
+        witness.record("fs", folder, "allow", MADE_FOLDER);
+    }
+    for (folder, why) in done.not_made {
+        witness.record("fs", folder, "allow", format!("not made: {why}"));
+    }
+    let Some(refusal) = done.refused else {
+        return Ok(());
+    };
+    witness.record(
+        "fs",
+        &refusal.path,
+        "deny",
+        format!(
+            "not made: `{}` is {} · a write grant's folder is made through real folders only, \
+             and nothing is replaced",
+            refusal.path, refusal.found
+        ),
+    );
+    Err(Box::new(Dispatched::security_err(
+        note,
+        format!(
+            "the folders the write grants name are made just before the command starts, and \
+             `{}` is {} · a folder is made through real folders only, and nothing is replaced: \
+             remove what stands there, or grant another folder",
+            refusal.path, refusal.found
+        ),
+    )))
 }
 
 /// NIKA-SEC-004 before any render, seat or provider call, one refusal for the whole task: the

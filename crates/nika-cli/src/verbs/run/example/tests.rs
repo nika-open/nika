@@ -20,7 +20,7 @@ fn try_rehearsal_slug_reads_the_staged_room() {
     );
     assert_eq!(
         try_own_file_line("competitor-radar"),
-        "rehearsal · competitor-radar. explore authoring skeletons: nika compile --list"
+        "rehearsal · competitor-radar. read its source: nika try competitor-radar --source · explore authoring skeletons: nika compile --list"
     );
 }
 
@@ -182,6 +182,7 @@ fn failed(code: &str, message: &str) -> RunVerdict {
         failure: Some(nika_runtime::TaskErrorRecord::new(code, message, false)),
         paused: None,
         trace: None,
+        settled: true,
     }
 }
 

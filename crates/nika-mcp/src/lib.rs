@@ -57,6 +57,7 @@ pub mod conversation;
 pub mod dispatch;
 mod http;
 mod learn;
+mod narrow;
 pub mod pin;
 mod prompts;
 mod protocol;

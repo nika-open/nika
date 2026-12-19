@@ -157,7 +157,7 @@ try:
 except Exception:
     rows = []
 routes = ["%s/%s%s" % (p.get("id"), p.get("cheap_model") or p.get("default_model"), " (local)" if p.get("local") else "") for p in rows]
-print("- model names this binary knows, one per provider (its cheaper model; `nika catalog` lists every model). A name here is not a key on this machine: `access_plan` in `nika check <file> --json` says which route is ready: " + ("; ".join(routes)[:1500] if routes else "not listed here; read `nika catalog`"))'
+print("- models, the cheaper one per provider (`nika catalog` lists all; `access_plan` in `nika check <file> --json` says which route is ready here): " + ("; ".join(routes)[:1500] if routes else "not listed here; read `nika catalog`"))'
   waiting="$(limited python3 -I "$here/nika-pending.py" "$project" --json | python3 -I -c 'import json, sys
 try:
     listed = json.load(sys.stdin)
@@ -169,7 +169,7 @@ else
   echo "- model routes and waiting runs: python3 is absent; read \`nika catalog\` and \`nika trace ls\`"
 fi
 if limited "$bin" catalog --help | grep -q -- '--mcp'; then
-  echo "- MCP shelf: $(limited "$bin" catalog --mcp | head -n 20 | tr '\n' ' ' | cut -c1-900)"
+  echo "- MCP shelf: $(limited "$bin" catalog --mcp | head -n 1 | cut -c1-300) · one server: \`nika catalog --mcp\`, or the oracle's \`nika_catalog\` with \`mcp: true\` and a \`query\`"
 else
   echo "- MCP shelf: this binary prints no list of it; take a server's launch command from its own documentation"
 fi

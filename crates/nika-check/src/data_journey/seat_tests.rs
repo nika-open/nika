@@ -215,6 +215,7 @@ fn a_mock_model_never_goes_through_a_seat() {
         "model: mock/echo\n",
         "model: MOCK/Echo\n",
         "const:\n  m: mock/echo\nmodel: \"${{ const.m }}\"\n",
+        "const:\n  m: mock/echo\nmodel: \"${{ const['m'] }}\"\n",
     ] {
         let unseated = journey_of(&format!(
             "nika: seat\n{model_line}permits: {{}}\ntasks:\n  ask:\n    agent:\n      \
@@ -249,6 +250,23 @@ fn a_mock_model_never_goes_through_a_seat() {
         "a secret in a mock prompt flows to no seat"
     );
     assert_eq!(j.classification, DataClassification::Sensitive);
+}
+
+/// A task's own `model:` that names the mock through a bare `const.` reference never goes through
+/// the seat either.
+#[test]
+fn a_task_level_const_mock_never_goes_through_a_seat() {
+    let j = journey_of(concat!(
+        "nika: seat\nconst:\n  m: mock/echo\npermits: {}\n",
+        "run:\n  access:\n    via: codex\n    protocol: acp\n",
+        "tasks:\n  ask:\n    agent:\n      model: \"${{ const.m }}\"\n      prompt: \"audit\"\n",
+    ));
+    let [ep] = j.model_endpoints.as_slice() else {
+        panic!("one endpoint: {:?}", j.model_endpoints);
+    };
+    assert_eq!(ep.model, "mock/echo");
+    assert_eq!(wire(ep).get("seat"), None);
+    assert!(j.seats.is_empty(), "{:?}", j.seats);
 }
 
 /// A model the journey cannot resolve, such as a template it does not read, stays on the seat as
@@ -286,7 +304,18 @@ fn a_mock_default_of_an_input_stays_on_the_seat() {
         "run:\n  access:\n    via: codex\n    protocol: acp\n",
         "tasks:\n  ask:\n    agent:\n      prompt: \"use ${{ secrets.tok }}\"\n",
     );
-    for (label, yaml) in [("task", task_level), ("workflow", workflow_level)] {
+    let index_form = concat!(
+        "nika: seat\nmodel: \"${{ inputs['model'] }}\"\n",
+        "inputs:\n  model: { type: string, default: \"mock/echo\" }\npermits: {}\n",
+        "secrets:\n  tok: { source: env, key: TOK, egress: [{ to: agent }] }\n",
+        "run:\n  access:\n    via: codex\n    protocol: acp\n",
+        "tasks:\n  ask:\n    agent:\n      prompt: \"use ${{ secrets.tok }}\"\n",
+    );
+    for (label, yaml) in [
+        ("task", task_level),
+        ("workflow", workflow_level),
+        ("index form", index_form),
+    ] {
         let j = journey_of(yaml);
         let [ep] = j.model_endpoints.as_slice() else {
             panic!("{label}: one endpoint: {:?}", j.model_endpoints);
@@ -361,4 +390,75 @@ fn a_journey_without_a_seat_keeps_its_wire() {
             r#""writes":[]}"#,
         )
     );
+}
+
+/// Two tasks on two routes are two seats, each with its own tasks and its own destination for a
+/// secret; a task on an API route of its own is on no seat and keeps its provider's facts.
+#[test]
+fn each_task_is_on_the_seat_its_own_selection_names() {
+    let j = journey_of(concat!(
+        "nika: routes\nmodel: openai/gpt-5.5\npermits: {}\n",
+        "secrets:\n  tok: { source: env, key: TOK, egress: [{ to: agent }] }\n",
+        "run:\n  access: { via: codex, protocol: acp }\n",
+        "tasks:\n  write:\n    agent: { prompt: \"write\" }\n",
+        "  paint:\n    agent:\n      prompt: \"use ${{ secrets.tok }}\"\n",
+        "      access: { via: antigravity, protocol: acp }\n",
+        "  ask:\n    infer:\n      prompt: \"ask\"\n      max_tokens: 9\n",
+        "      access: { via: openai, protocol: api }\n",
+    ));
+    assert_eq!(
+        wire(&j.seats),
+        json!([
+            {"seat": {"id": "codex"}, "tasks": ["write"], "terms_unknown_for": ["write"]},
+            {"seat": {"id": "antigravity"}, "tasks": ["paint"], "terms_unknown_for": ["paint"]},
+        ])
+    );
+    let seats: Vec<_> = (j.model_endpoints.iter())
+        .map(|ep| (ep.task.as_str(), ep.seat.clone().and_then(|seat| seat.id)))
+        .collect();
+    assert_eq!(
+        seats,
+        [
+            ("write", Some("codex".to_owned())),
+            ("paint", Some("antigravity".to_owned())),
+            ("ask", None),
+        ],
+        "one model, three routes"
+    );
+    let [used] = j.secrets_used.as_slice() else {
+        panic!("expected exactly one used secret");
+    };
+    assert!(
+        used.flows_to.contains(&"seat antigravity".to_owned())
+            && !used.flows_to.contains(&"seat codex".to_owned()),
+        "a secret in `paint` goes through its own seat alone"
+    );
+}
+
+/// Every member of a choice is a destination, whatever the default is: the seats an input can
+/// pick, and the providers of a choice of API routes.
+#[test]
+fn every_member_of_a_choice_is_a_destination() {
+    let picked = |members: &str, protocol: &str| {
+        journey_of(&format!(
+            "nika: pick\nmodel: openai/gpt-5.5\npermits: {{}}\ninputs:\n  seat: {{ type: {{ enum: \
+             [{members}] }}, required: true }}\ntasks:\n  ask:\n    agent:\n      prompt: \
+             \"hi\"\n      access: {{ via: \"${{{{ inputs.seat }}}}\", protocol: {protocol} }}\n"
+        ))
+    };
+    let seats = picked("codex, antigravity", "acp");
+    assert_eq!(
+        wire(&seats.seats),
+        json!([
+            {"seat": {"id": "codex"}, "tasks": ["ask"], "terms_unknown_for": ["ask"]},
+            {"seat": {"id": "antigravity"}, "tasks": ["ask"], "terms_unknown_for": ["ask"]},
+        ])
+    );
+    assert_eq!(seats.model_endpoints.len(), 2);
+    let providers = picked("openai, deepseek", "api");
+    assert!(providers.seats.is_empty());
+    let named: Vec<_> = (providers.model_endpoints.iter())
+        .map(|ep| (ep.provider.as_str(), ep.retention.is_some()))
+        .collect();
+    assert_eq!(named, [("openai", true), ("deepseek", true)]);
 }

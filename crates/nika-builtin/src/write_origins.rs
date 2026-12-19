@@ -231,9 +231,39 @@ impl WriteOrigins {
         let name = source
             .file_name()
             .map_or_else(|| "file".to_owned(), |n| n.to_string_lossy().into_owned());
-        let copy = self.staging.join(format!("{number}-{name}"));
-        fs.write(&copy, &bytes).await.map_err(|e| e.to_string())?;
-        Ok(copy)
+        let name = format!("{number}-{name}");
+        self.keep(fs, &name, &bytes).await?;
+        Ok(self.staging.join(name))
+    }
+
+    /// Keep `bytes` as the entry `name` of the staging directory, `0600` in folders made `0700`
+    /// ([`FsWriteDyn::write_in_folder`]). That write follows no link, and a project is often
+    /// reached through one, so the folder is named by its real place.
+    async fn keep<F>(&self, fs: &F, name: &str, bytes: &[u8]) -> Result<(), String>
+    where
+        F: FsReadDyn + FsWriteDyn,
+    {
+        let folder = self.real_staging(fs).await;
+        fs.write_in_folder(&folder, name, bytes, false)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    /// Where the staging directory really is: the links of its deepest part that exists
+    /// resolved, then the folders still to be made. As spelled when nothing resolves.
+    async fn real_staging<F: FsReadDyn>(&self, fs: &F) -> PathBuf {
+        for known in self.staging.ancestors() {
+            let at = if known.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                known
+            };
+            if let Ok(real) = fs.canonicalize(at).await {
+                let missing = self.staging.strip_prefix(known).into_iter().flatten();
+                return missing.fold(real, |place, part| place.join(part));
+            }
+        }
+        self.staging.clone()
     }
 
     /// Write sighting `number`'s record (`<n>.json`): the path, `created`
@@ -249,7 +279,7 @@ impl WriteOrigins {
         origin: &WriteOrigin,
         sha256: Option<&str>,
     ) where
-        F: FsWriteDyn,
+        F: FsReadDyn + FsWriteDyn,
     {
         let mut record = serde_json::Map::new();
         record.insert("path".to_owned(), path.into());
@@ -285,9 +315,13 @@ impl WriteOrigins {
         let Ok(bytes) = serde_json::to_vec(&serde_json::Value::Object(record)) else {
             return;
         };
-        let _ = fs
-            .write(&self.staging.join(format!("{number}.json")), &bytes)
-            .await;
+        let name = format!("{number}.json");
+        // The entry that makes the staging directory makes it as `keep` does.
+        if fs.exists(&self.staging).await {
+            let _ = fs.write(&self.staging.join(name), &bytes).await;
+        } else {
+            let _ = self.keep(fs, &name, &bytes).await;
+        }
     }
 }
 

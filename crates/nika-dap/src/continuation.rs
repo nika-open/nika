@@ -589,14 +589,15 @@ fn judge_given_inputs(ask: &ResumeAsk<'_>, events: &[Event]) -> Result<(), Resum
 }
 
 /// The lane a resolved access plan runs each model on, as a journal's boot
-/// manifest records it: the access and the pin that names it. What
+/// manifest records it: the access and the pin that names it, keyed by the
+/// model, with the task when the route is that task's own. What
 /// [`ResumeAsk::with_access`] judges the recorded lanes against.
 #[must_use]
 pub fn live_lanes(plan: &nika_providers::ExecutionAccessPlan) -> BTreeMap<String, LaneCarry> {
     plan.admitted()
-        .map(|(model, lane)| {
+        .map(|(row, lane)| {
             let flag = crate::resume::pin_flag(&lane.plan.access, Some(lane.plan.chosen.as_str()));
-            (model.to_owned(), (lane.plan.access.clone(), flag))
+            (row.label(), (lane.plan.access.clone(), flag))
         })
         .collect()
 }

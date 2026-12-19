@@ -61,7 +61,8 @@ impl<'de> serde::Deserialize<'de> for NikaCode {
 /// Shield 380-429 (reserved · crate not yet admitted), Verb 430-479,
 /// Runtime 480-529, Memory 600-649, `WasmPlugin` 700-749,
 /// Sandbox 750-799, Observability 800-819, Screen 1000-1099,
-/// Ocr 1100-1199, A11y 1200-1299 (M2 computer-use L1 ranges per ADR-081),
+/// Ocr 1100-1199, A11y 1200-1299, Input 1300-1399, Browser 1400-1499
+/// (M2 computer-use ranges per ADR-081 · reserved since ADR-161),
 /// Access 1800-1849 (execution access · D-2026-08-04-N1).
 /// `Binding` is a reserved category variant with no allocated range yet
 /// (its original 330-379 slot was reassigned to Provider on 2026-05-11).
@@ -89,15 +90,15 @@ pub enum Category {
     Sandbox,
     /// Observability/telemetry sinks (800-819).
     Observability,
-    /// Screen capture (1000-1099 · M2.1 nika-screen · ADR-081).
+    /// Screen capture (1000-1099 · ADR-081 · reserved: the surface was removed, ADR-161).
     Screen,
-    /// OCR text extraction (1100-1199 · M2.2 nika-ocr · ADR-081).
+    /// OCR text extraction (1100-1199 · ADR-081 · reserved: the surface was removed, ADR-161).
     Ocr,
-    /// Accessibility-tree query (1200-1299 · M2.3 nika-a11y · ADR-081).
+    /// Accessibility-tree query (1200-1299 · ADR-081 · reserved: the surface was removed, ADR-161).
     A11y,
-    /// Synthetic input dispatch (1300-1399 · M2.4 nika-input · ADR-081).
+    /// Synthetic input dispatch (1300-1399 · ADR-081 · reserved: the surface was removed, ADR-161).
     Input,
-    /// Browser automation (1400-1499 · nika-browser · ADR-081).
+    /// Browser automation (1400-1499 · ADR-081 · reserved: the surface was removed, ADR-161).
     Browser,
     /// Vision inference (NIKA-1500..1599 · `VisionModel` · `nika-vision-local` M2.6).
     Vision,
@@ -314,20 +315,8 @@ pub fn code_help(code: NikaCode) -> &'static str {
         600 | 606..=649 => {
             "Memory subsystem reported an error. Check store availability, embedding provider, and tenant quotas."
         }
-        1000..=1099 => {
-            "Screen capture failed. Check display connectivity, capture consent (ConsentState · guard 7), and the OS screen-recording permission."
-        }
-        1100..=1199 => {
-            "OCR failed. Check the model files (with_models path), frame format, and region bounds."
-        }
-        1200..=1299 => {
-            "Accessibility-tree query failed. Check the OS accessibility permission and that a focused application exists."
-        }
-        1300..=1399 => {
-            "Synthetic input failed. Check input/accessibility consent (ConsentProof TTL) and the OS input-monitoring permission."
-        }
-        1400..=1499 => {
-            "Browser automation failed. Check the browser session, the target URL/selector, and the automation backend."
+        1000..=1499 => {
+            "Reserved computer-use code (screen capture, OCR, accessibility, synthetic input, browser automation). No engine emits it: those surfaces were removed because nothing used them, and the number stays reserved so it is never reused."
         }
         1500..=1599 => {
             "Vision inference failed. Check the model is available, the frame is valid RGBA8, and a vision backend is installed."
@@ -1950,8 +1939,8 @@ mod tests {
 
     #[test]
     fn computer_use_codes_have_their_categories() {
-        // M2 computer-use L1 ranges (ADR-081) · Screen 1000-1099 ·
-        // Ocr 1100-1199 · A11y 1200-1299.
+        // M2 computer-use ranges (ADR-081 · reserved since ADR-161) ·
+        // Screen 1000-1099 · Ocr 1100-1199 · A11y 1200-1299.
         for c in [
             NIKA_1000, NIKA_1001, NIKA_1002, NIKA_1003, NIKA_1004, NIKA_1005, NIKA_1006, NIKA_1007,
             NIKA_1008, NIKA_1009,

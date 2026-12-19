@@ -291,3 +291,105 @@ fn a_call_to_a_child_that_holds_another_workflows_folder_is_refused() {
     assert!(!report.is_clean());
     assert!(has_security_code(&report, "NIKA-AUTH-013"));
 }
+
+/// The page watch keeping its memory in one file outside its state folder: every file it may
+/// read is one it writes.
+fn memory_watch() -> String {
+    PAGE_WATCH
+        .replace(
+            r#"read: ["./.nika/state/page-watch/**"]"#,
+            r#"read: ["./state/last.json"]"#,
+        )
+        .replace(
+            r#"write: ["./.nika/state/page-watch/**"]"#,
+            r#"write: ["./state/last.json"]"#,
+        )
+        .replace("./.nika/state/page-watch/last.json", "./state/last.json")
+}
+
+/// Whether the `NIKA-SEC-009` refusals propose the state folder before the gate: all of them,
+/// or none, which mentions no state folder at all. The workflow must be refused.
+fn proposes_the_state_folder(yaml: &str) -> bool {
+    let report = crate::check(&parsed(yaml));
+    let refusals = &report.trifecta_findings;
+    assert!(!refusals.is_empty(), "the fixture is a trifecta: {yaml}");
+    let first = |detail: &str| {
+        let folder = detail.find("./.nika/state/page-watch/");
+        folder.is_some() && folder < detail.find("a blocking `invoke: nika:prompt`")
+    };
+    let every = refusals.iter().all(|v| first(&v.detail));
+    let none = !refusals.iter().any(|v| v.detail.contains(".nika/state"));
+    assert!(every || none, "{refusals:?}");
+    every
+}
+
+/// A workflow that could be closed and keeps one file of memory is told its own state folder
+/// first, by its name, and where the binary says what closed means.
+#[test]
+fn a_workflow_that_could_be_closed_is_told_its_state_folder_first() {
+    let yaml = memory_watch();
+    assert!(proposes_the_state_folder(&yaml));
+    let report = crate::check(&parsed(&yaml));
+    let detail = &report.trifecta_findings[0].detail;
+    assert!(
+        detail.contains("(`./state/last.json`) is what it writes"),
+        "{detail}"
+    );
+    assert!(detail.contains("nika explain NIKA-AUTH-013"), "{detail}");
+}
+
+/// The state folder is proposed to no workflow that could not be closed, nor for a person's
+/// folder: there the refusal names the gate alone.
+#[test]
+fn a_workflow_that_cannot_be_closed_is_told_the_gate_alone() {
+    let yaml = memory_watch();
+    let with_task = |task: &str, tool: Option<&str>| {
+        let added = yaml.replacen("tasks:\n", &format!("tasks:\n{task}"), 1);
+        match tool {
+            Some(tool) => {
+                added.replace(r#""nika:notify"]"#, &format!(r#""nika:notify", "{tool}"]"#))
+            }
+            None => added,
+        }
+    };
+    let cases = [
+        (
+            "inputs:",
+            yaml.replacen(
+                "tasks:\n",
+                "inputs:\n  since: { type: string, default: \"x\" }\ntasks:\n",
+                1,
+            ),
+        ),
+        (
+            "a prompt",
+            with_task(
+                "  ask:\n    invoke:\n      tool: \"nika:prompt\"\n      args: { message: \"go?\", \
+                 mode: confirm, default: true }\n",
+                Some("nika:prompt"),
+            ),
+        ),
+        (
+            "an agent",
+            with_task(
+                "  think:\n    agent: { prompt: \"go\", tools: [\"nika:read\"], max_turns: 2 }\n",
+                None,
+            ),
+        ),
+        (
+            "a builtin outside the closed list",
+            with_task(
+                "  stamp:\n    invoke:\n      tool: \"nika:hash\"\n      args: { content: \"x\" }\n",
+                Some("nika:hash"),
+            ),
+        ),
+        (
+            "a person's folder",
+            yaml.replace(r#"["./state/last.json"]"#, r#"["./notes/**"]"#)
+                .replace("./state/last.json", "./notes/last.json"),
+        ),
+    ];
+    for (case, workflow) in cases {
+        assert!(!proposes_the_state_folder(&workflow), "{case}");
+    }
+}

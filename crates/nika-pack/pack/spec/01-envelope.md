@@ -220,8 +220,8 @@ its own `model:`.
 The string names WHICH model answers. HOW the run reaches it (an agent
 application or an API, over which protocol, at which service tier) and the
 native reasoning effort it is asked for are separate declarations under [`run`](#run--optional--the-runs-entropy-clock-access-and-reasoning-declaration)
-· `run.access` and `run.reasoning`. Absent, the engine resolves the route as it
-always has.
+· `run.access` and `run.reasoning`, or a task's own `access:` and `reasoning:`
+beside its `model:`. Absent, the engine resolves the route as it always has.
 
 ### `inputs` · *optional · typed workflow inputs*
 
@@ -737,7 +737,7 @@ run:
   entropy: ambient          # none | ambient | { seeded: <u64> }
   clock: system             # system | virtual
   access:                   # how the run reaches its model · optional
-    via: codex              # the route · an agent application or an API provider id
+    via: codex              # the route · an agent application or an API provider id · or ${{ inputs.<name> }}
     protocol: acp           # api | acp
     fallback: none          # none · also what an omitted fallback means
     service_tier: fast      # standard | fast · omitted keeps the route's default
@@ -750,7 +750,8 @@ Every source of randomness and time a run consumes is **declared, never
 ambient** (normative · NEP-0010). The same block MAY declare the route that
 reaches the run's model, the service tier asked of that route, the profile
 an agent application runs and the native effort it asks for (§`run.access` ·
-`run.reasoning` below). The block is optional; absent, the run behaves
+`run.reasoning` below). A model task MAY select its own, beside its
+`model:` (§A task's own route). The block is optional; absent, the run behaves
 exactly as `entropy: ambient` + `clock: system` with the engine's own route
 resolution, each route's default tier and effort and each application's
 default profile (the status quo). Each key is optional on its own: an
@@ -794,7 +795,7 @@ configuration, never in the file.
 
 | key | value | meaning |
 |---|---|---|
-| `access.via` | kebab-case id | the route · an agent application (`codex` · `claude-code` · …) or an API provider id (`openai` · …) · an open set judged by the engine's route registry · this specification freezes no catalog of routes or models |
+| `access.via` | kebab-case id · or one `${{ inputs.<name> }}` | the route · an agent application (`codex` · `claude-code` · …) or an API provider id (`openai` · …) · an open set judged by the engine's route registry · this specification freezes no catalog of routes or models |
 | `access.protocol` | `api` \| `acp` | `api` · the route's inference API · `acp` · an Agent Client Protocol session with an agent application · there is no third value |
 | `access.fallback` | `none` | the declared selection is exact · an omitted `fallback` means `none` once `access:` is declared |
 | `access.service_tier` | `standard` \| `fast` | the serving speed asked of the route · `fast` is its faster tier for the selected model, `standard` its regular one · omitted, the route keeps its own default, which may stay unknown |
@@ -804,11 +805,41 @@ configuration, never in the file.
 An empty `access: {}` or `reasoning: {}` selects nothing and is refused;
 `reasoning:` carries `effort:`.
 
-- **Literal, from the file alone.** Every `access:` / `reasoning:` value is
-  a literal (no `${{ }}`): the selection is resolved before the first task
-  and an ordinary run honors it with no extra launch option. A launch
-  option that contradicts a declared selection MUST be refused before
-  inference, never silently preferred.
+- **Readable from the file alone.** Every `access:` / `reasoning:` value is
+  a literal, with one exception, `via:` (the next rule). The selection is
+  resolved before the first task and an ordinary run honors it with no extra
+  launch option. A launch option that contradicts a declared selection that
+  serves a task, the run's or a task's own, MUST be refused before inference,
+  never silently preferred.
+- **A route chosen by the caller, among the ones the file names.** `via:` MAY
+  be exactly one `${{ inputs.<name> }}` and nothing around it. The input MUST
+  declare a closed choice (`type: { enum: [...] }`), every member MUST be a
+  route id as `via:` takes it, and the input MUST always have a value: it is
+  `required: true`, or it carries a `default:`. So the file still names every
+  route a run can take, and `nika check` judges each member as if it were
+  written there, whatever the default is: a member that the file alone shows
+  cannot carry what it declares (`vision:`, `images:`) refuses the file, and
+  is left out of the choice. Whether a route serves the model,
+  or offers the profile, the effort or the tier, is judged for the route
+  picked, as for a literal one. Check lists every route the choice offers as
+  a destination, and the cost ceiling is the highest any of them can reach.
+  The input is rendered once, before the first task, and the rendered word is
+  the selection requested: it is what the record names and what a resume
+  compares. Any other expression in `via:` is refused (text around it · a
+  `const`, a task or an item reference), and so is an input without a closed
+  choice, one that offers a member that is not a route id, and an optional
+  one without a `default:`. `model:` and `via:` stay two choices: when both
+  vary, the caller names a pair, and a pair no route serves is refused before
+  inference.
+- **A choice keeps one protocol.** A `via:` that reads an input MUST have its
+  protocol fixed beside it, in the same block: a literal `protocol:`, or a
+  `profile:`, which selects `acp`. Without one it is refused. The reason is
+  what each kind of route can reach. An agent application runs as the person
+  who started the run, and reaches what an inference API cannot
+  ([10 §Connections carry private data](./10-authority.md#connections-carry-private-data-normative)).
+  And the caller of a child workflow is its parent, whose `args:` can carry a
+  task's result or an item. So the choice stays among routes of one kind, all
+  named in the file, and never turns an API call into an agent's session.
 - **ACP is the protocol, not the program.** An agent application MAY be
   reached through an ACP adapter that launches its CLI · that is the
   adapter's implementation. A direct CLI invocation that is not an ACP
@@ -868,18 +899,31 @@ An empty `access: {}` or `reasoning: {}` selects nothing and is refused;
   may remain unknown.
 - **Judged before inference.** The static contract (the schema · `nika
   check`) is the shape only: the closed key sets, string values, a
-  nonempty ASCII kebab-case `via`, a nonempty `effort` without surrounding
-  whitespace (the Unicode White_Space property · inner characters stay as
-  written), the `protocol`, `fallback` and `service_tier` enums, a
+  nonempty ASCII kebab-case `via` (or one `${{ inputs.<name> }}` whose input
+  offers such ids alone and always has a value, with a `protocol:` or a
+  `profile:` beside it), a nonempty `effort` without surrounding whitespace
+  (the Unicode White_Space property · inner characters stay as written), the
+  `protocol`, `fallback` and `service_tier` enums, a
   nonempty ASCII kebab-case `profile` that does not sit beside
-  `protocol: api`, no template · a violation is `NIKA-PARSE` ·
-  `validation_error`. Whether a route exists, speaks the protocol, serves
+  `protocol: api`, no other template · a violation is `NIKA-PARSE` ·
+  `validation_error`, and an input the file does not declare stays
+  `NIKA-VAR-001`. Whether a route exists, speaks the protocol, serves
   the model, defines the named profile or offers the tier or the effort is a
   runtime fact. The engine discovers it (an ACP handshake or a capability query is
   discovery, not inference) and MUST refuse a selection it cannot honor
-  exactly before any inference request is sent — no prompt, no API
+  exactly before any inference request is sent on it — no prompt, no API
   inference call — with a diagnostic naming the failed field, the requested
-  value and the available choices wherever the route revealed them.
+  value and the available choices wherever the route revealed them. There are
+  two moments, and « before inference » in this section names the one that
+  applies. *At launch*, before any task runs, the engine judges every
+  selection that serves at least one `infer:` or `agent:` task, the run's and
+  each task's, on what it can know without a session: the route exists, is
+  reachable and signed in, speaks the protocol, is infer-grade where it serves
+  an `infer:` task, and takes a profile or a tier at all where one is asked. A
+  `run.access` that no task uses refuses nothing here: only its shape is
+  judged. *Before the first prompt of the task that uses it*, the engine
+  refuses what only a session reveals: a model, a profile, an effort or a tier
+  the route does not offer. An earlier task may have run by then.
 - **Applied, then confirmed.** Over `acp`, a declared profile is applied
   first, the way the route offers it; the model, the effort and the
   service tier follow, in that order, through the session's own
@@ -890,11 +934,11 @@ An empty `access: {}` or `reasoning: {}` selects nothing and is refused;
   session that can only acknowledge a model request yields accepted-request
   evidence, never a configured or served claim, and an effort or a tier it
   cannot apply is refused.
-- **One run, one route.** The declaration serves every `infer:` and
-  `agent:` task of the run, including a task carrying its own `model:`
-  override; a task whose effective model the declared route cannot serve is
-  refused before inference, never re-routed. There is no task-level
-  `access:` or `reasoning:` key. For an `infer:` task the
+- **One route for a task, never two.** The run's declaration serves every
+  `infer:` and `agent:` task that selects none of its own (§A task's own
+  route), including a task carrying its own `model:` override; a task whose
+  effective model its route cannot serve is refused before inference, never
+  re-routed. For an `infer:` task the
   [subscription harness meet](./02-verbs.md#subscription-harness-access-normative)
   still holds: `protocol: acp` does not make an agent seat infer-grade, and
   an agent-grade success does not qualify `infer:`. A task's
@@ -919,6 +963,48 @@ An empty `access: {}` or `reasoning: {}` selects nothing and is refused;
 - **Independent of entropy and clock.** `access:` and `reasoning:` take no
   part in the coupling above; the legal pairs and `NIKA-PARSE-026` ·
   `027` · `028` are judged identically with or without them.
+- **A task's own route.** `infer:` and `agent:` MAY carry `access:` and
+  `reasoning:` beside `model:`, in the shapes of `run.access` and
+  `run.reasoning` and under every rule of this section:
+
+  ```yaml
+  run:
+    access: { via: codex, protocol: acp }
+  tasks:
+    write:
+      agent: { model: openai/gpt-6-sol, prompt: "…" }     # the run's route
+    paint:
+      agent:
+        model: gemini/gemini-4-neon
+        access: { via: antigravity, protocol: acp }       # this task's own
+        prompt: "…"
+  ```
+
+  - *It replaces, it never merges.* A task's `access:` takes the place of
+    `run.access` whole: a key it leaves out is absent, never read from the
+    run's. A task's `reasoning:` replaces `run.reasoning` the same way.
+  - *An effort belongs to a route.* A task that declares its own `access:`
+    and no `reasoning:` asks for no effort: the run's is another route's
+    native value. A task that declares `reasoning:` alone keeps the run's
+    route and asks it for that effort.
+  - *Beside the model, nowhere else.* The two keys are fields of `infer:` and
+    `agent:`. Beside the verb, at the task's own level, they stay unknown
+    keys, as they are under `exec:` and `invoke:`, which call no model.
+  - *Judged per task.* Whatever this specification judges against the run's
+    selection is judged, for such a task, against its own: what a route can
+    carry (`vision:` · `images:` · [02 §Verbs](./02-verbs.md)), what it
+    costs, where the task's data goes, and the identity a resume compares.
+  - *Not an authority.* A selection adds nothing to `permits:` or to the
+    task's `tools:`, which bound the task as they did. What a seat brings of
+    its own stays outside them, as chapter 10 says: « The tools an application
+    on a seat brings of its own (a shell, a web search) are outside this
+    reading of `tools:`: the ruling on them is still owed »
+    ([10 §The credited gate](./10-authority.md#the-credited-gate-normative)), and
+    « A harness seat runs as the user, unconfined »
+    ([10 §Connections carry private data](./10-authority.md#connections-carry-private-data-normative)).
+  - *A child workflow reads its own file.* Neither a task's selection nor the
+    run's reaches a workflow an `invoke:` runs
+    ([14 §The route of a child](./14-composition.md#the-route-of-a-child-normative)).
 - **Where a route runs is deployment, not syntax.** An ACP application may
   run as a local process and delegate to remote intelligence; a local model
   is selected like any other, and nothing in this declaration makes local
@@ -1042,7 +1128,7 @@ these files) should quote-by-default for the four ambiguous-scalar cases above.
 ## What the envelope is NOT
 
 - It is NOT a place to inline credentials. Use `secrets:` with a `source` reference.
-- It is NOT a place for a route's account, sign-in or adapter path. `run.access` names the route; how to authenticate to it stays in that route's own configuration.
+- It is NOT a place for a route's account, sign-in or adapter path. An `access:` names the route; how to authenticate to it stays in that route's own configuration.
 - It is NOT a place for engine runtime config (global timeouts · concurrency limits). Those live in engine config files, out of scope of the spec.
 - It is NOT a place for imports / includes. v1 is single-file workflows. (Static composition is a candidate for a later additive minor: see [08-out-of-scope.md](./08-out-of-scope.md).)
 
@@ -1271,7 +1357,7 @@ A v0.1-compliant engine MUST ·
 7. Mask resolved `secrets` values in all logs · traces · journal events
 8. Enforce a declared `permits:` block on both surfaces: refuse statically-detectable escapes at check time, and fail any runtime effect outside the boundary with `NIKA-SEC-004` · once `permits:` is present every category is default-deny unless listed
 9. Compose every child process environment (§permits env · NEP-0005): the runner env floor ∪ the declared `env:` passthrough ∪ the task `env:` map, minus the dangerous-name floor · never inherit the engine environment
-10. Accept `run.access` and `run.reasoning` only in their closed literal shapes (§run · `NIKA-PARSE` · `validation_error` otherwise) · honor a declared selection exactly — route, protocol (a direct CLI never satisfies `acp`), profile, model, service tier and native effort, applied before the first prompt and read back wherever the route exposes its configuration — and refuse a selection it cannot honor before any inference request is sent, never substituting another route, protocol, profile, model, service tier or effort · an absent declaration leaves route resolution, default tier, default effort and default profile unchanged
+10. Accept `run.access` and `run.reasoning`, and the `access:` and `reasoning:` of an `infer:` or `agent:` task, only in their closed shapes, every value a literal but a `via:` that is one `${{ inputs.<name> }}` over a closed choice of route ids, its protocol fixed beside it (§run · `NIKA-PARSE` · `validation_error` otherwise) · serve each such task with its own selection, else the run's, never a merge of the two · honor a declared selection exactly — route, protocol (a direct CLI never satisfies `acp`), profile, model, service tier and native effort, applied before the first prompt and read back wherever the route exposes its configuration — and refuse a selection it cannot honor before any inference request is sent on it, at launch for what needs no session and before the task's first prompt for what only a session reveals, never substituting another route, protocol, profile, model, service tier or effort · an absent declaration leaves route resolution, default tier, default effort and default profile unchanged
 
 ---
 

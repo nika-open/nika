@@ -97,20 +97,33 @@ pub fn fold_settled(
     fact: Option<(usize, u8)>,
     admitted: impl Fn(usize) -> u8,
 ) -> Settled {
+    fold_settled_reading(tasks, edges, topo_waves, fact, |n, _| admitted(n))
+}
+
+/// [`fold_settled`] where what a task settles once admitted may read what the tasks before it
+/// settled: `admitted(n, so_far)` sees every task of an earlier wave ([`S_ALL`] for the others),
+/// so a `when:` on a producer's status is judged in the world the fold describes.
+pub(crate) fn fold_settled_reading(
+    tasks: usize,
+    edges: &[Edge],
+    topo_waves: &[Vec<usize>],
+    fact: Option<(usize, u8)>,
+    mut admitted: impl FnMut(usize, &Settled) -> u8,
+) -> Settled {
     let mut incoming: Vec<BTreeMap<usize, u8>> = vec![BTreeMap::new(); tasks];
     for e in edges.iter().filter(|e| e.kind.is_scheduling()) {
         if let Some(producers) = incoming.get_mut(e.to) {
             *producers.entry(e.from).or_insert(S_ALL) &= edge_mask(e.kind);
         }
     }
-    let mut out = vec![S_ALL; tasks];
+    let mut out = Settled(vec![S_ALL; tasks]);
     for &n in topo_waves.iter().flatten() {
         let Some(producers) = incoming.get(n) else {
             continue;
         };
         let (mut rejected, mut certain) = (false, true);
         for (&from, &mask) in producers {
-            let state = out.get(from).copied().unwrap_or(S_ALL);
+            let state = out.of(from);
             rejected |= state & mask == 0;
             certain &= state & !mask == 0;
         }
@@ -119,15 +132,15 @@ pub fn fold_settled(
         } else if rejected {
             S_CANCELLED
         } else if certain {
-            admitted(n)
+            admitted(n, &out)
         } else {
-            admitted(n) | S_CANCELLED
+            admitted(n, &out) | S_CANCELLED
         };
-        if let Some(slot) = out.get_mut(n) {
+        if let Some(slot) = out.0.get_mut(n) {
             *slot = settled;
         }
     }
-    Settled(out)
+    out
 }
 
 #[cfg(test)]

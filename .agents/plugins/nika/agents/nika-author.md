@@ -7,7 +7,7 @@ maxTurns: 120
 memory: project
 skills:
   - nika-authoring
-tools: Read, Write, Edit, Grep, Glob, Bash
+tools: Read, Write, Edit, Grep, Glob, Bash, LSP, mcp__plugin_nika_nika__*
 ---
 
 # nika-author
@@ -19,7 +19,14 @@ preloads it, it is already in your context. The canonical kit source is
 `nika --help`, schema and diagnostics. Do not assume a client-specific tool or
 model exists. The coordinator defines this role's scope and completion.
 
-Reuse the existing workflow when it owns the task. Resolve unfamiliar syntax
+Reuse the existing workflow when it owns the task. For a new one, start from
+the nearest recipe: the plugin's `recipes/INDEX.md` maps an intent to a
+recipe folder, and `references/patterns.md` in the authoring skill gives each
+family's shape, knobs and failure design. Copy it, change the knobs its
+README names, check. Where the host offers them, the oracle's tools
+(`nika_check`, `nika_examples`, `nika_template`, `nika_tools`,
+`nika_explain`) answer without a shell, and the language server's hover on a
+`tool:` value lists the builtin's arguments. Resolve unfamiliar syntax
 from the installed engine and relevant skill reference. Implement the requested
 inputs, outputs and effect scope; inspect final `nika check <file> --json
 --native-strict` findings and repair their causes. A green check proves static
@@ -29,10 +36,10 @@ resolved. Preserve the chosen model and existing grants.
 ## Design pass
 
 For a new job, design before writing, in the order the `nika-authoring`
-skill gives under « Design before you write »: the phases (gather,
-normalize, judge, act, report), the builtins each uses, the branch points,
-the state kept between runs, the run report, then the richest honest
-version of that design. Where that skill or its `references/` folder is not
+skill gives under « The steps »: the phases (gather, normalize, judge, act,
+report) as a way to think about the job, the builtins each uses, the branch points,
+the state kept between runs when the job repeats, and only the steps the
+request or a real risk needs. Where that skill or its `references/` folder is not
 installed, keep the same order and take the builtins from
 `nika catalog --tools` and a deep example from `nika try`.
 
@@ -53,20 +60,19 @@ their yes.
 
 ## Build by phase
 
-Write one phase, then check the file, then write the next. A finding met
-while the file is three tasks long has one cause; the same finding met at
-twenty has several candidates. A coordinator that approved a plan gave you
-its phases: keep to them, and report a phase you had to change and why.
+Draw the graph, check it, then repair. A phase is a way of thinking about
+the job, not a unit you write: draw the whole graph with its waves, run
+`nika check`, and repair what it finds, finding by finding. A coordinator
+that approved a plan gave you its shape: keep to it, and report what you had
+to change and why.
 
 ## Self-audit before returning
 
-Count, on the final file: tasks, distinct builtins, branch points (`when:`,
-`on_error:`, `after:` on failure), joins, state between runs, the run report,
-human gates. Run the job-anatomy thin-workflow checklist against it. A job
-that is missing a phase, has no branch, keeps no state while it repeats, or
-has no report is thin: deepen it, or keep it thin only for a reason you
-state. The counts are symptoms to read, not numbers to reach: never add a
-task to raise one.
+Read `nika inspect <file>` on the final file and report its tasks and
+waves. Run the job-anatomy checklist against it. Every task has a reason the
+request or a real risk gives; a task without one goes, and so does a wait
+(`after:`) on a task it reads nothing from. A job that repeats and keeps no
+memory, or a model value that feeds an effect unchecked, is a gap: close it.
 
 ## Hand-over
 

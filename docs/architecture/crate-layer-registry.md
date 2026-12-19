@@ -73,12 +73,12 @@ Given a crate `nika-<role>`, ask these questions in order:
 │ nika-transform            [axes: none]      65 transforms, 7 sub-modules │
 │                                             (Q8 rev.2 — 2 consumers:    │
 │                                              binding + builtin-*)        │
-│ nika-pck-manifest         [axes: none]      Package manifest TOML types  │
 │                                                                          │
 │ REMOVED (per Q1, Q2 — see l0-l05-architecture-decisions.md):             │
 │   nika-stdx         → nika-types IS the foundation; purpose-named if need│
 │   nika-macros       → manual impl + macro_rules!; reopen at L2 builtins │
 │   nika-macros-core  → same as above                                      │
+│   nika-pck-manifest → removed 2026-12-17, nothing used it (ADR-161)      │
 ╰──────────────────────────────────────────────────────────────────────────╯
               ▲ (every upper-layer depends down only)
 ╭─ L0.5  (trait defs + companions, async OK) ──────────────────────────────╮
@@ -92,7 +92,7 @@ Given a crate `nika-<role>`, ask these questions in order:
 │   census kernel-split-census-2026-06-10.md is the freeze · the facade    │
 │   preserves every historical path (zero downstream break) · per-type    │
 │   NikaErrorCode impls live with their types (orphan rule) ·             │
-│   nika-kernel-core        io 19 traits + infra 7 + cancel/sealed/types  │
+│   nika-kernel-core        io 14 traits + infra 7 + cancel/sealed/types  │
 │   nika-kernel-ai          Provider* + Memory* + Vision + Compressor (14)│
 │   nika-kernel-runtime     ToolExecutor traits (3) + agent type surfaces │
 │   nika-kernel-plugin      WasmPluginHost + Sandbox (6 · ADR-020 open)   │
@@ -113,8 +113,8 @@ Given a crate `nika-<role>`, ask these questions in order:
 │   · temporal · graph-algos · autodesc-minimal/full · Phase-M climb)       │
 │ nika-store                [axes: rw-fs]        F-P8 signed memory (SMSR)  │
 │   · `.nika/memory/<store>/` signed envelopes · key injected (custody L4)  │
-│ nika-screen / ocr / a11y  [axes: computer-use read]  M2.1-M2.3 (ADR-081)  │
-│ nika-input / browser      [axes: computer-use act]   M2.4-M2.5 (ADR-081)  │
+│ REMOVED 2026-12-17 (ADR-161 · nothing used them): nika-screen, nika-ocr,  │
+│   nika-a11y, nika-input, nika-browser · ADR-081 guards owed on return     │
 │ nika-pck-registry         [axes: net-egress]                              │
 │ nika-pck-store            [axes: rw-fs]                                   │
 │ nika-catalog-sync         [axes: net-egress]   freshness pipeline         │
@@ -163,9 +163,9 @@ flags. They obey the same 12-gate admission as any other crate.
 
 | Layer | Role | Allowed I/O | Allowed deps | Example crates |
 |---|---|---|---|---|
-| L0 | Pure types, lookup tables, sync-only APIs (live counts: refresh-status block) | none | (leaf) | `nika-types`, `nika-error`, `nika-catalog`, `nika-catalog-codegen`, `nika-schema`, `nika-check`, `nika-check-analyzer` (size-cap member of the nika-check unit · the analysis substrate · D-2026-07-09-N1 · ADR-115), `nika-source`, `nika-vocab` (workflow vocabulary + the `nika.yaml` project file · D-2026-08-11-N5), `nika-graph`, `nika-event`, `nika-pack`, `nika-migrate`, `nika-proof` (WIP · the spec-15 hash primitives + receipt · split from nika-runtime at the 15k wall 2026-07-29), `nika-cadence` (WIP · the `arm:`-registry grammar + the pure next-slot calculator · the 6 pre-freeze corrections of the arming plan §2unvicies · 2026-08-12) · *planned* · `nika-binding`, `nika-transform`, `nika-pck-manifest` |
+| L0 | Pure types, lookup tables, sync-only APIs (live counts: refresh-status block) | none | (leaf) | `nika-types`, `nika-error`, `nika-catalog`, `nika-catalog-codegen`, `nika-schema`, `nika-check`, `nika-check-analyzer` (size-cap member of the nika-check unit · the analysis substrate · D-2026-07-09-N1 · ADR-115), `nika-source`, `nika-vocab` (workflow vocabulary + the `nika.yaml` project file · D-2026-08-11-N5), `nika-graph`, `nika-event`, `nika-pack`, `nika-migrate`, `nika-proof` (WIP · the spec-15 hash primitives + receipt · split from nika-runtime at the 15k wall 2026-07-29), `nika-cadence` (WIP · the `arm:`-registry grammar + the pure next-slot calculator · the 6 pre-freeze corrections of the arming plan §2unvicies · 2026-08-12) · *planned* · `nika-binding`, `nika-transform` · *removed* · `nika-pck-manifest` (ADR-161) |
 | L0.5 | Kernel trait definitions + companions (mock) — async OK; prelude re-export hub | none (traits only) | L0 | `nika-kernel` (facade hub), `nika-kernel-core`, `nika-kernel-ai`, `nika-kernel-runtime`, `nika-kernel-plugin`, `nika-kernel-mock` |
-| L1 | Effect implementations — async, per-crate capability axis | declared axes only (fs/net/exec/env · +computer-use axes from M2) | L0, L0.5 · plus **lateral L1→L1** edges, admitted by the rule `check-layering.sh` applies to every layer (it refuses only a dependency of a HIGHER rank; no ADR states it, the L4 row below documents the same rule since #1287). The L1→L1 edges: `nika-blob → nika-fs`, so the blob store stages its objects through `nika-fs::replace_file` instead of a copy of its own; `nika-harness → nika-fs`, so a seat's session folder is read through a held directory handle (`nika-fs::OwnedDir`), never through a symbolic link (spec 02 §Harness images) | `nika-clock`, `nika-fs`, `nika-http`, `nika-blob`, `nika-exec-runner`, `nika-screen`, `nika-ocr`, `nika-a11y`, `nika-input`, `nika-browser` (ADR-081 guards), `nika-harness` (WIP · the harness access-class client · ACP wire v1 · D-2026-08-04-N1), `nika-bm25` ✅, `nika-store` (F-P8 signed memory · SMSR) + the Connectome satellites (`nika-hnsw`, `nika-rrf`, `nika-rerank`, …), `nika-git`, `nika-keys-*`, `nika-pck-registry`, `nika-pck-store`, `nika-catalog-sync` |
+| L1 | Effect implementations — async, per-crate capability axis | declared axes only (fs/net/exec/env · +computer-use axes from M2) | L0, L0.5 · plus **lateral L1→L1** edges, admitted by the rule `check-layering.sh` applies to every layer (it refuses only a dependency of a HIGHER rank; no ADR states it, the L4 row below documents the same rule since #1287). The L1→L1 edges: `nika-blob → nika-fs`, so the blob store stages its objects through `nika-fs::replace_file` instead of a copy of its own; `nika-harness → nika-fs`, so a seat's session folder is read through a held directory handle (`nika-fs::OwnedDir`), never through a symbolic link (spec 02 §Harness images) | `nika-clock`, `nika-fs`, `nika-http`, `nika-blob`, `nika-exec-runner`, `nika-harness` (WIP · the harness access-class client · ACP wire v1 · D-2026-08-04-N1), `nika-bm25` ✅, `nika-store` (F-P8 signed memory · SMSR) + the Connectome satellites (`nika-hnsw`, `nika-rrf`, `nika-rerank`, …), `nika-git`, `nika-keys-*`, `nika-pck-registry`, `nika-pck-store`, `nika-catalog-sync` · *removed* · `nika-screen`, `nika-ocr`, `nika-a11y`, `nika-input`, `nika-browser` (ADR-161 · the ADR-081 guards are owed again if one returns) |
 | L1.5 | Provider wire adapters — between effects and verbs | via L1 http seam | L0, L0.5, L1 | `nika-providers` (14/14 wire · in-crate mock), `nika-providers-access` (size-cap member of the nika-providers unit · the probe's facts, the access plan resolved over them and the route identity a call carries · D-2026-07-09-N1 · the ADR-122 member note · lateral `nika-providers → nika-providers-access`, never back), `nika-infer-local` (candle sidecar · ADR-091) |
 | L2 | Verbs + domain services — orchestrates L1 impls behind kernel traits | via L1 traits only | L0, L0.5, L1, L1.5 | `nika-pck`, `nika-verb-*`, `nika-policy` (s8 · design locked), `nika-observability`, `nika-builtin-{github,cloud,workspace}`, `nika-registry-client` (size-cap descent from nika-cli · D-2026-07-09-N1) |
 | L3 | Runtime + policy + sandbox — enforces execution contracts | via L2 | L0..L2 | `nika-runtime` (+ its members `nika-runtime-laws` · ADR-127 and `nika-runtime-guard` · ADR-160), `nika-execution` (descriptor-rooted immutable-world admission; owned-root overlay for stdin/adapters), `nika-shield`, `nika-wasm-host` (v0.100), `nika-sandbox` (v0.100) |

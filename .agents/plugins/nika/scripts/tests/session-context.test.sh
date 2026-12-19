@@ -81,6 +81,25 @@ need valid-payload-cwd "$ws_resolved"
 need valid-payload-cwd 'payload_cwd'
 need valid-payload-cwd 'One file can crawl sites and read feeds, fan out over many items'
 need valid-payload-cwd 'ideas, capture'
+# The map is paid in every session: it stays under 3 KB.
+if [ "${#OUT}" -le 3072 ]; then pass "[valid-payload-cwd] ${#OUT} characters"; else
+  fail "[valid-payload-cwd] the map weighs ${#OUT} characters, over 3072"
+fi
+
+# 3b · a project file alone makes a Nika project; a folder with no trace of
+# Nika gets one line, never the map.
+PROJECT="$ROOT/project"
+mkdir -p "$PROJECT" "$ROOT/plain"
+printf 'nika: demo\n' >"$PROJECT/nika.yaml"
+play "$ROOT" "{\"cwd\":\"$PROJECT\"}"
+need project-file 'This workspace uses Nika'
+if command -v nika >/dev/null 2>&1; then
+  play "$ROOT" "{\"cwd\":\"$ROOT/plain\"}"
+  need plain-folder 'Nika is installed'
+  deny plain-folder 'This workspace uses Nika'
+fi
+play "$ROOT" '{}'
+deny chat-only 'Nika is installed'
 
 # 4 · payload cwd = a SUBDIR of a git workspace — the map must name the
 # resolved git root (the subdir law, proven lost 2026-07-12), with the

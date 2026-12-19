@@ -154,6 +154,8 @@ bin_ok=""
 
 install_teach='Nika kit note: the nika binary is not on PATH. Every surface of this kit (MCP oracle · /nika: commands · hooks · subagents) invokes it and stays dead until it lands. Install: brew install nika-open/tap/nika (other paths: nika.sh) · then restart the session.'
 
+one_line='Nika is installed: work that repeats, fans out over many items or runs on a schedule can live in a checked .nika file (skills nika-running, nika-authoring).'
+
 # The payload's cwd, when the envelope carries one. The value is then
 # stripped of control characters (POSIX allows a newline in a path):
 # a control byte would break the JSON envelope we later emit, and a
@@ -198,7 +200,7 @@ if [ -n "$cwd" ] && [ -d "$cwd" ] && cd "$cwd" 2>/dev/null; then
   root="$(pwd)"
 fi
 
-# Nika-enabled = a .nika/ store, an equipped repo (`nika init` wrote
+# Nika-enabled = a .nika/ store, a nika.yaml, an equipped repo (`nika init` wrote
 # .cursor/rules/nika.mdc — the session right after init is exactly
 # when the map matters, before any workflow exists), or any workflow
 # file near the root. Bounded probe (depth 3 · prune the heavy dirs)
@@ -207,7 +209,7 @@ fi
 # not a workspace.
 enabled=""
 if [ -n "$evidence" ]; then
-  if [ -d .nika ] || [ -f .cursor/rules/nika.mdc ]; then
+  if [ -d .nika ] || [ -f nika.yaml ] || [ -f .cursor/rules/nika.mdc ]; then
     enabled=1
   else
     hit="$(find . -maxdepth 3 \( -name node_modules -o -name .git -o -name target -o -name dist \) -prune -o \( -name '*.nika' -o -name '*.nika' \) -print -quit 2>/dev/null || true)"
@@ -216,9 +218,13 @@ if [ -n "$evidence" ]; then
 fi
 
 if [ -z "$enabled" ]; then
-  # No workspace map — but a dead kit still teaches its own repair.
+  # No workspace map — but a dead kit still teaches its own repair, and a
+  # folder the payload named gets one line: the map waits for a project
+  # that uses Nika.
   if [ -z "$bin_ok" ]; then
     emit "$install_teach"
+  elif [ -n "$evidence" ]; then
+    emit "$one_line"
   else
     printf '{}\n'
   fi
@@ -227,7 +233,7 @@ fi
 
 # The map is STATIC — fixed content, hand-escaped once, zero
 # interpolation. Both envelopes carry the SAME text.
-map='This workspace uses Nika (nika.sh): repeatable AI work lives in .nika workflow files, audited BEFORE they run (nika check), metered while they run, with recording enabled by default (.nika/traces/). Missing recording does not prove no effects. Laws: (1) nika check <file> must pass before any run. When the human asks you to run it, run it yourself with --max-cost-usd (announce the ceiling first); nika guard judges every run at the hook. NEVER answer a human gate for them: when a run pauses (exit 4), surface the gate'"'"'s question in the conversation verbatim, wait for their answer, then resume with --resume <trace> --answer <task>=<their answer> and every --var the first run was given (a resume that leaves one out is refused, exit 3, and names it). (2) Cost honesty: report the output-token estimate and unpriced input billing; a local model is unpriced, never free. Already admitted calls may overshoot a metered cap. Ask the human for: the plan of a new job (once), the answer to a gate, an effect they did not name, a paid model route, publishing. Never make them wait for: a check, a repair of a finding, added validation, a --dry-run, a mock rehearsal of a job that sends nothing. A mock model does not remove real tools or effects. (3) The boundary: an absent permits: block is ZERO authority, not a floor · with no block, any effect refuses NIKA-AUTH-006 at check; under a declared block, an effect it does not grant refuses NIKA-SEC-004 (the finding names tools, fs, net or exec). (4) Values ride three authorities · inputs (caller-supplied, and deployment-supplied via required: false + a default:) · const (baked in the file) · secrets (store references) · vars: and env: are dead envelope fields, and config: is not a field at all (NIKA-PARSE-005). One file can crawl sites and read feeds, fan out over many items with a bounded pool, keep state between runs, compare models, drive agent seats (Codex, Claude Code) and keep their images, draw charts and images, run on a schedule and report its own cost: scan the nika-authoring capability map before designing a job. Kit surfaces (availability depends on the installation): read-only MCP oracle (nika_check, nika_inspect, nika_explain, nika_schema, nika_examples, nika_template, nika_canon, nika_catalog, nika_tools) · subagents nika-author (write a workflow), nika-reviewer (judge one against the request, editing nothing), nika-scout (gather facts first), nika-debugger (root-cause a run from its trace), nika-migrator (port a script) · skills nika-authoring, nika-debugging, nika-operating, nika-migration · commands check, explain, compile, trace, permits, doctor, ideas, capture (slash-prefixed per your client). CLI: nika check|run|try|test|trace|explain|inspect|compile|catalog|doctor|welcome|wire|model|init|spec|sign|key|mcp|lsp|dap|completions|arm|serve. A schedule is an arm: beat in nika.yaml (zone inside the cadence, plafond, manqué); nika arm reads it and fires nothing (reference: https://docs.nika.sh/reference/arm). Use the relevant skill for requested repeatable workflow work, not unrelated code edits or one-off answers. Read only the references needed for the task. Preserve existing authorization and continue through the requested outcome; the selected model does not change engine contracts.'
+map='This workspace uses Nika (nika.sh): repeatable AI work lives in .nika workflow files, checked BEFORE they run, metered while they run, recorded in .nika/traces/. Laws: (1) nika check <file> must pass before any run. When the human asks you to run it, run it yourself with --max-cost-usd (announce the ceiling first); nika guard judges every run at the hook. NEVER answer a human gate for them: when a run pauses (exit 4), surface the gate'"'"'s question in the conversation verbatim, wait for their answer, then resume with --resume <trace> --answer <task>=<their answer> and every --var the first run was given (one left out is refused, exit 3, and named). (2) Cost honesty: report the estimate and its unpriced part; a local model is unpriced, never free. A mock model does not remove real tools or effects. (3) An absent permits: block is ZERO authority (NIKA-AUTH-006 on any effect); an effect a declared block does not grant is NIKA-SEC-004. You decide, do and show: names, formats, the output folder (out/<workflow>/), repairs, retries and rehearsals are yours. Ask the human for: the answer to a gate, an effect outside the machine or one they did not ask for, a write outside the project, spending past their ceiling or a paid model when none is set, what cannot be undone, publishing. Never make them wait for: a check, a repair of a finding, added validation, a --dry-run, a mock rehearsal of a job that sends nothing. One file can crawl sites and read feeds, fan out over many items in parallel, keep state between runs, classify with any model, drive agent seats (Codex, Claude Code), draw charts and images, run on a schedule and report its own cost. Before writing or changing one, load the skill nika-authoring: the language in one example and every builtin by need. Kit surfaces (availability depends on the installation): skills nika-authoring, nika-running, nika-debugging, nika-operating, nika-migration · subagents nika-author, nika-reviewer, nika-scout, nika-debugger, nika-migrator · commands check, explain, compile, trace, permits, doctor, ideas, capture (slash-prefixed per your client) · read-only MCP oracle (nika_check, nika_inspect, nika_explain, nika_schema, nika_examples, nika_template, nika_canon, nika_catalog, nika_tools). CLI: nika check|run|try|test|trace|explain|inspect|compile|catalog|doctor|welcome|wire|model|init|spec|sign|key|mcp|lsp|dap|completions|arm|serve. Not for unrelated code edits or one-off answers.'
 
 # A claim names its proof: the resolved root and the evidence source
 # (P0-14 — an unnamed "this workspace" taught the agent to trust a

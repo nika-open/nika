@@ -341,6 +341,114 @@ pub unsafe fn nika_types::access::RejectionLayer::clone_to_uninit(&self, dest: *
 impl<T> core::convert::From<T> for nika_types::access::RejectionLayer
 pub fn nika_types::access::RejectionLayer::from(t: T) -> T
 impl<T> serde_core::de::DeserializeOwned for nika_types::access::RejectionLayer where T: for<'de> serde_core::de::Deserialize<'de>
+#[non_exhaustive] pub enum nika_types::access::RouteLeft
+pub nika_types::access::RouteLeft::Billing
+pub nika_types::access::RouteLeft::NotInferGrade
+pub nika_types::access::RouteLeft::NotOffered
+pub nika_types::access::RouteLeft::Permission
+pub nika_types::access::RouteLeft::Quota
+pub nika_types::access::RouteLeft::RateLimited
+pub nika_types::access::RouteLeft::Region
+pub nika_types::access::RouteLeft::SameRoute
+pub nika_types::access::RouteLeft::SignedOut
+pub nika_types::access::RouteLeft::TurnNotRun
+pub nika_types::access::RouteLeft::Unavailable
+pub nika_types::access::RouteLeft::Unreachable
+impl nika_types::access::RouteLeft
+pub const nika_types::access::RouteLeft::ALL: [Self; 12]
+pub const fn nika_types::access::RouteLeft::as_str(self) -> &'static str
+pub const fn nika_types::access::RouteLeft::holds_for_the_run(self) -> bool
+impl core::clone::Clone for nika_types::access::RouteLeft
+pub fn nika_types::access::RouteLeft::clone(&self) -> nika_types::access::RouteLeft
+impl core::cmp::Eq for nika_types::access::RouteLeft
+impl core::cmp::PartialEq for nika_types::access::RouteLeft
+pub fn nika_types::access::RouteLeft::eq(&self, other: &nika_types::access::RouteLeft) -> bool
+impl core::fmt::Debug for nika_types::access::RouteLeft
+pub fn nika_types::access::RouteLeft::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for nika_types::access::RouteLeft
+pub fn nika_types::access::RouteLeft::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for nika_types::access::RouteLeft
+pub fn nika_types::access::RouteLeft::hash<__H: core::hash::Hasher>(&self, state: &mut __H)
+impl core::marker::Copy for nika_types::access::RouteLeft
+impl core::marker::StructuralPartialEq for nika_types::access::RouteLeft
+impl serde_core::ser::Serialize for nika_types::access::RouteLeft
+pub fn nika_types::access::RouteLeft::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for nika_types::access::RouteLeft
+pub fn nika_types::access::RouteLeft::deserialize<__D>(__deserializer: __D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl<T, U> core::convert::Into<U> for nika_types::access::RouteLeft where U: core::convert::From<T>
+pub fn nika_types::access::RouteLeft::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_types::access::RouteLeft where U: core::convert::Into<T>
+pub type nika_types::access::RouteLeft::Error = core::convert::Infallible
+pub fn nika_types::access::RouteLeft::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_types::access::RouteLeft where U: core::convert::TryFrom<T>
+pub type nika_types::access::RouteLeft::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_types::access::RouteLeft::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_types::access::RouteLeft where T: core::clone::Clone
+pub type nika_types::access::RouteLeft::Owned = T
+pub fn nika_types::access::RouteLeft::clone_into(&self, target: &mut T)
+pub fn nika_types::access::RouteLeft::to_owned(&self) -> T
+impl<T> alloc::string::ToString for nika_types::access::RouteLeft where T: core::fmt::Display + ?core::marker::Sized
+pub fn nika_types::access::RouteLeft::to_string(&self) -> alloc::string::String
+impl<T> core::any::Any for nika_types::access::RouteLeft where T: 'static + ?core::marker::Sized
+pub fn nika_types::access::RouteLeft::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_types::access::RouteLeft where T: ?core::marker::Sized
+pub fn nika_types::access::RouteLeft::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_types::access::RouteLeft where T: ?core::marker::Sized
+pub fn nika_types::access::RouteLeft::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_types::access::RouteLeft where T: core::clone::Clone
+pub unsafe fn nika_types::access::RouteLeft::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_types::access::RouteLeft
+pub fn nika_types::access::RouteLeft::from(t: T) -> T
+impl<T> serde_core::de::DeserializeOwned for nika_types::access::RouteLeft where T: for<'de> serde_core::de::Deserialize<'de>
+#[non_exhaustive] pub enum nika_types::access::RouteLeftAt
+pub nika_types::access::RouteLeftAt::FirstRequest
+pub nika_types::access::RouteLeftAt::Launch
+pub nika_types::access::RouteLeftAt::Session
+pub nika_types::access::RouteLeftAt::Skipped
+impl nika_types::access::RouteLeftAt
+pub const fn nika_types::access::RouteLeftAt::as_str(self) -> &'static str
+impl core::clone::Clone for nika_types::access::RouteLeftAt
+pub fn nika_types::access::RouteLeftAt::clone(&self) -> nika_types::access::RouteLeftAt
+impl core::cmp::Eq for nika_types::access::RouteLeftAt
+impl core::cmp::PartialEq for nika_types::access::RouteLeftAt
+pub fn nika_types::access::RouteLeftAt::eq(&self, other: &nika_types::access::RouteLeftAt) -> bool
+impl core::fmt::Debug for nika_types::access::RouteLeftAt
+pub fn nika_types::access::RouteLeftAt::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for nika_types::access::RouteLeftAt
+pub fn nika_types::access::RouteLeftAt::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for nika_types::access::RouteLeftAt
+pub fn nika_types::access::RouteLeftAt::hash<__H: core::hash::Hasher>(&self, state: &mut __H)
+impl core::marker::Copy for nika_types::access::RouteLeftAt
+impl core::marker::StructuralPartialEq for nika_types::access::RouteLeftAt
+impl serde_core::ser::Serialize for nika_types::access::RouteLeftAt
+pub fn nika_types::access::RouteLeftAt::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for nika_types::access::RouteLeftAt
+pub fn nika_types::access::RouteLeftAt::deserialize<__D>(__deserializer: __D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl<T, U> core::convert::Into<U> for nika_types::access::RouteLeftAt where U: core::convert::From<T>
+pub fn nika_types::access::RouteLeftAt::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_types::access::RouteLeftAt where U: core::convert::Into<T>
+pub type nika_types::access::RouteLeftAt::Error = core::convert::Infallible
+pub fn nika_types::access::RouteLeftAt::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_types::access::RouteLeftAt where U: core::convert::TryFrom<T>
+pub type nika_types::access::RouteLeftAt::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_types::access::RouteLeftAt::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_types::access::RouteLeftAt where T: core::clone::Clone
+pub type nika_types::access::RouteLeftAt::Owned = T
+pub fn nika_types::access::RouteLeftAt::clone_into(&self, target: &mut T)
+pub fn nika_types::access::RouteLeftAt::to_owned(&self) -> T
+impl<T> alloc::string::ToString for nika_types::access::RouteLeftAt where T: core::fmt::Display + ?core::marker::Sized
+pub fn nika_types::access::RouteLeftAt::to_string(&self) -> alloc::string::String
+impl<T> core::any::Any for nika_types::access::RouteLeftAt where T: 'static + ?core::marker::Sized
+pub fn nika_types::access::RouteLeftAt::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_types::access::RouteLeftAt where T: ?core::marker::Sized
+pub fn nika_types::access::RouteLeftAt::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_types::access::RouteLeftAt where T: ?core::marker::Sized
+pub fn nika_types::access::RouteLeftAt::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_types::access::RouteLeftAt where T: core::clone::Clone
+pub unsafe fn nika_types::access::RouteLeftAt::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_types::access::RouteLeftAt
+pub fn nika_types::access::RouteLeftAt::from(t: T) -> T
+impl<T> serde_core::de::DeserializeOwned for nika_types::access::RouteLeftAt where T: for<'de> serde_core::de::Deserialize<'de>
 #[non_exhaustive] pub enum nika_types::access::SeatImageChannel
 pub nika_types::access::SeatImageChannel::SessionBytes
 pub nika_types::access::SeatImageChannel::SessionFolder
@@ -618,6 +726,61 @@ pub unsafe fn nika_types::access::Trust::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_types::access::Trust
 pub fn nika_types::access::Trust::from(t: T) -> T
 impl<T> serde_core::de::DeserializeOwned for nika_types::access::Trust where T: for<'de> serde_core::de::Deserialize<'de>
+#[non_exhaustive] pub struct nika_types::access::AccessAlternative
+pub nika_types::access::AccessAlternative::effort: core::option::Option<alloc::string::String>
+pub nika_types::access::AccessAlternative::model: core::option::Option<alloc::string::String>
+pub nika_types::access::AccessAlternative::profile: core::option::Option<alloc::string::String>
+pub nika_types::access::AccessAlternative::protocol: core::option::Option<nika_types::access::AccessProtocol>
+pub nika_types::access::AccessAlternative::service_tier: core::option::Option<nika_types::access::ServiceTier>
+pub nika_types::access::AccessAlternative::via: alloc::string::String
+impl nika_types::access::AccessAlternative
+pub const fn nika_types::access::AccessAlternative::effective_protocol(&self) -> core::option::Option<nika_types::access::AccessProtocol>
+pub fn nika_types::access::AccessAlternative::new(via: impl core::convert::Into<alloc::string::String>) -> Self
+pub fn nika_types::access::AccessAlternative::requirement(&self, site: nika_types::access::SelectionSite, index: usize) -> nika_types::access::AccessRequirement
+pub fn nika_types::access::AccessAlternative::with_effort(self, effort: core::option::Option<alloc::string::String>) -> Self
+pub fn nika_types::access::AccessAlternative::with_model(self, model: core::option::Option<alloc::string::String>) -> Self
+pub fn nika_types::access::AccessAlternative::with_profile(self, profile: core::option::Option<alloc::string::String>) -> Self
+pub const fn nika_types::access::AccessAlternative::with_protocol(self, protocol: core::option::Option<nika_types::access::AccessProtocol>) -> Self
+pub const fn nika_types::access::AccessAlternative::with_service_tier(self, service_tier: core::option::Option<nika_types::access::ServiceTier>) -> Self
+impl core::clone::Clone for nika_types::access::AccessAlternative
+pub fn nika_types::access::AccessAlternative::clone(&self) -> nika_types::access::AccessAlternative
+impl core::cmp::Eq for nika_types::access::AccessAlternative
+impl core::cmp::PartialEq for nika_types::access::AccessAlternative
+pub fn nika_types::access::AccessAlternative::eq(&self, other: &nika_types::access::AccessAlternative) -> bool
+impl core::default::Default for nika_types::access::AccessAlternative
+pub fn nika_types::access::AccessAlternative::default() -> nika_types::access::AccessAlternative
+impl core::fmt::Debug for nika_types::access::AccessAlternative
+pub fn nika_types::access::AccessAlternative::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for nika_types::access::AccessAlternative
+pub fn nika_types::access::AccessAlternative::hash<__H: core::hash::Hasher>(&self, state: &mut __H)
+impl core::marker::StructuralPartialEq for nika_types::access::AccessAlternative
+impl serde_core::ser::Serialize for nika_types::access::AccessAlternative
+pub fn nika_types::access::AccessAlternative::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for nika_types::access::AccessAlternative
+pub fn nika_types::access::AccessAlternative::deserialize<__D>(__deserializer: __D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl<T, U> core::convert::Into<U> for nika_types::access::AccessAlternative where U: core::convert::From<T>
+pub fn nika_types::access::AccessAlternative::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_types::access::AccessAlternative where U: core::convert::Into<T>
+pub type nika_types::access::AccessAlternative::Error = core::convert::Infallible
+pub fn nika_types::access::AccessAlternative::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_types::access::AccessAlternative where U: core::convert::TryFrom<T>
+pub type nika_types::access::AccessAlternative::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_types::access::AccessAlternative::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_types::access::AccessAlternative where T: core::clone::Clone
+pub type nika_types::access::AccessAlternative::Owned = T
+pub fn nika_types::access::AccessAlternative::clone_into(&self, target: &mut T)
+pub fn nika_types::access::AccessAlternative::to_owned(&self) -> T
+impl<T> core::any::Any for nika_types::access::AccessAlternative where T: 'static + ?core::marker::Sized
+pub fn nika_types::access::AccessAlternative::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_types::access::AccessAlternative where T: ?core::marker::Sized
+pub fn nika_types::access::AccessAlternative::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_types::access::AccessAlternative where T: ?core::marker::Sized
+pub fn nika_types::access::AccessAlternative::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_types::access::AccessAlternative where T: core::clone::Clone
+pub unsafe fn nika_types::access::AccessAlternative::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_types::access::AccessAlternative
+pub fn nika_types::access::AccessAlternative::from(t: T) -> T
+impl<T> serde_core::de::DeserializeOwned for nika_types::access::AccessAlternative where T: for<'de> serde_core::de::Deserialize<'de>
 #[non_exhaustive] pub struct nika_types::access::AccessPlan
 pub nika_types::access::AccessPlan::access: alloc::string::String
 pub nika_types::access::AccessPlan::adapter: core::option::Option<alloc::boxed::Box<nika_types::access::AdapterIdentity>>
@@ -763,6 +926,8 @@ pub fn nika_types::access::AccessRejection::from(t: T) -> T
 impl<T> serde_core::de::DeserializeOwned for nika_types::access::AccessRejection where T: for<'de> serde_core::de::Deserialize<'de>
 #[non_exhaustive] pub struct nika_types::access::AccessRequirement
 pub nika_types::access::AccessRequirement::access_site: nika_types::access::SelectionSite
+pub nika_types::access::AccessRequirement::alternative: core::option::Option<usize>
+pub nika_types::access::AccessRequirement::alternatives: alloc::vec::Vec<nika_types::access::AccessAlternative>
 pub nika_types::access::AccessRequirement::effort: core::option::Option<alloc::string::String>
 pub nika_types::access::AccessRequirement::effort_site: nika_types::access::SelectionSite
 pub nika_types::access::AccessRequirement::fallback: core::option::Option<nika_types::access::AccessFallback>
@@ -773,12 +938,14 @@ pub nika_types::access::AccessRequirement::via: core::option::Option<alloc::stri
 impl nika_types::access::AccessRequirement
 pub fn nika_types::access::AccessRequirement::access_block(&self) -> alloc::string::String
 pub fn nika_types::access::AccessRequirement::access_field(&self, key: &str) -> alloc::string::String
+pub fn nika_types::access::AccessRequirement::alternative_route(&self, index: usize) -> core::option::Option<nika_types::access::AccessRequirement>
 pub const fn nika_types::access::AccessRequirement::effective_protocol(&self) -> core::option::Option<nika_types::access::AccessProtocol>
 pub fn nika_types::access::AccessRequirement::effort_field(&self) -> alloc::string::String
 pub fn nika_types::access::AccessRequirement::identity(&self) -> alloc::string::String
 pub fn nika_types::access::AccessRequirement::new() -> Self
 pub const fn nika_types::access::AccessRequirement::selects_path(&self) -> bool
 pub fn nika_types::access::AccessRequirement::to_json(&self) -> serde_json::value::Value
+pub fn nika_types::access::AccessRequirement::with_alternatives(self, alternatives: alloc::vec::Vec<nika_types::access::AccessAlternative>) -> Self
 pub fn nika_types::access::AccessRequirement::with_effort(self, effort: core::option::Option<alloc::string::String>) -> Self
 pub const fn nika_types::access::AccessRequirement::with_fallback(self, fallback: core::option::Option<nika_types::access::AccessFallback>) -> Self
 pub fn nika_types::access::AccessRequirement::with_profile(self, profile: core::option::Option<alloc::string::String>) -> Self
@@ -1130,6 +1297,49 @@ impl<T> core::clone::CloneToUninit for nika_types::access::ProfileBinding where 
 pub unsafe fn nika_types::access::ProfileBinding::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_types::access::ProfileBinding
 pub fn nika_types::access::ProfileBinding::from(t: T) -> T
+#[non_exhaustive] pub struct nika_types::access::RouteTried
+pub nika_types::access::RouteTried::index: usize
+pub nika_types::access::RouteTried::left: core::option::Option<(nika_types::access::RouteLeft, nika_types::access::RouteLeftAt)>
+pub nika_types::access::RouteTried::model: core::option::Option<alloc::string::String>
+pub nika_types::access::RouteTried::protocol: core::option::Option<nika_types::access::AccessProtocol>
+pub nika_types::access::RouteTried::via: core::option::Option<alloc::string::String>
+impl nika_types::access::RouteTried
+pub const fn nika_types::access::RouteTried::left(self, class: nika_types::access::RouteLeft, at: nika_types::access::RouteLeftAt) -> Self
+pub const fn nika_types::access::RouteTried::new(index: usize, via: core::option::Option<alloc::string::String>, protocol: core::option::Option<nika_types::access::AccessProtocol>, model: core::option::Option<alloc::string::String>) -> Self
+pub fn nika_types::access::RouteTried::record(entries: &[Self]) -> alloc::string::String
+pub fn nika_types::access::RouteTried::to_json(&self) -> serde_json::value::Value
+impl core::clone::Clone for nika_types::access::RouteTried
+pub fn nika_types::access::RouteTried::clone(&self) -> nika_types::access::RouteTried
+impl core::cmp::Eq for nika_types::access::RouteTried
+impl core::cmp::PartialEq for nika_types::access::RouteTried
+pub fn nika_types::access::RouteTried::eq(&self, other: &nika_types::access::RouteTried) -> bool
+impl core::fmt::Debug for nika_types::access::RouteTried
+pub fn nika_types::access::RouteTried::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for nika_types::access::RouteTried
+pub fn nika_types::access::RouteTried::hash<__H: core::hash::Hasher>(&self, state: &mut __H)
+impl core::marker::StructuralPartialEq for nika_types::access::RouteTried
+impl<T, U> core::convert::Into<U> for nika_types::access::RouteTried where U: core::convert::From<T>
+pub fn nika_types::access::RouteTried::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_types::access::RouteTried where U: core::convert::Into<T>
+pub type nika_types::access::RouteTried::Error = core::convert::Infallible
+pub fn nika_types::access::RouteTried::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_types::access::RouteTried where U: core::convert::TryFrom<T>
+pub type nika_types::access::RouteTried::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_types::access::RouteTried::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_types::access::RouteTried where T: core::clone::Clone
+pub type nika_types::access::RouteTried::Owned = T
+pub fn nika_types::access::RouteTried::clone_into(&self, target: &mut T)
+pub fn nika_types::access::RouteTried::to_owned(&self) -> T
+impl<T> core::any::Any for nika_types::access::RouteTried where T: 'static + ?core::marker::Sized
+pub fn nika_types::access::RouteTried::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_types::access::RouteTried where T: ?core::marker::Sized
+pub fn nika_types::access::RouteTried::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_types::access::RouteTried where T: ?core::marker::Sized
+pub fn nika_types::access::RouteTried::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_types::access::RouteTried where T: core::clone::Clone
+pub unsafe fn nika_types::access::RouteTried::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_types::access::RouteTried
+pub fn nika_types::access::RouteTried::from(t: T) -> T
 #[non_exhaustive] pub struct nika_types::access::SeatModelTerms
 pub nika_types::access::SeatModelTerms::models: &'static [&'static str]
 pub nika_types::access::SeatModelTerms::read_on: &'static str
@@ -1390,6 +1600,7 @@ impl<T> serde_core::de::DeserializeOwned for nika_types::access::ServiceTierEvid
 pub const nika_types::access::HARNESS_IMAGES_ADVICE: &str
 pub const nika_types::access::HARNESS_SHARED_RESIDUAL: &str
 pub const nika_types::access::HARNESS_UNRESOLVED_PATH: &str
+pub const nika_types::access::MAX_ALTERNATIVES: usize
 pub const nika_types::access::MAX_HARNESS_IMAGES: usize
 pub const nika_types::access::UNMEASURED_HARNESS_UNASKED: &str
 pub fn nika_types::access::harness_image_path(save: &str, index: usize) -> alloc::string::String

@@ -132,7 +132,7 @@ fn malformed_shapes_are_refused_with_the_failed_field() {
         ("  access: { protocol: native }\n", "`api` or `acp`"),
         ("  access: { protocol: cli }\n", "`api` or `acp`"),
         ("  access: { protocol: ACP }\n", "`api` or `acp`"),
-        ("  access: { fallback: api }\n", "only `none`"),
+        ("  access: { fallback: api }\n", "a list of 1 to 4"),
         ("  reasoning: { effort: 3 }\n", "YAML number"),
         ("  reasoning: { effort: true }\n", "YAML boolean"),
         ("  reasoning: { effort: \"  \" }\n", "non-empty"),

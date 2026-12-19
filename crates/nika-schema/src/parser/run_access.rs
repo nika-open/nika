@@ -20,10 +20,17 @@
 //! Whether a route, model, tier, profile or effort is AVAILABLE is never judged
 //! here: the access resolver refuses before task 1, and a live session refuses
 //! an unoffered model, effort or tier before its first prompt.
+//!
+//! `fallback:` is `none`, or a list of 1 to 4 alternatives ([`alternatives`]): each a whole
+//! route, every value a literal, of the selection's protocol, which the list fixes beside its
+//! `via:`. Two routes of a list that are equal are judged once the tasks are read, since an
+//! omitted model is the task's ([`alternatives::judge_lists`]).
 
 use marked_yaml::Node;
 use marked_yaml::types::MarkedMappingNode;
 use nika_types::access::{AccessFallback, AccessProtocol, SelectionSite, ServiceTier};
+
+pub(super) mod alternatives;
 use nika_vocab::keys::{RUN_ACCESS_KEYS, RUN_REASONING_KEYS};
 
 use crate::error::SchemaError;
@@ -64,44 +71,68 @@ pub(super) fn parse_access(
     }
     let via = parse_via(cx, mapping, &at)?;
     let protocol = parse_protocol(cx, mapping, &at)?;
-    let fallback = match literal(cx, mapping, "fallback", &at)? {
-        Some((word, node)) => Some(AccessFallback::parse(&word).ok_or_else(|| {
-            invalid(
-                cx,
-                node,
-                format!(
-                    "`{at}.fallback` admits only `none` — got `{word}` (declared \
-                     alternatives are not part of the language; an explicit selection is exact)"
-                ),
-            )
-        })?),
-        None => None,
-    };
-    let service_tier = match literal(cx, mapping, "service_tier", &at)? {
-        Some((word, node)) => Some(ServiceTier::parse(&word).ok_or_else(|| {
-            invalid(
-                cx,
-                node,
-                format!(
-                    "`{at}.service_tier` must be `standard` or `fast` — got `{word}` (a \
-                     route's own word for its speed control, such as `on` or `priority`, is \
-                     never a value here; remove the key to keep the route's default tier)"
-                ),
-            )
-        })?),
-        None => None,
-    };
+    let (fallback, list) = alternatives::parse_fallback(cx, mapping, &at)?;
+    let service_tier = parse_tier(cx, mapping, &at)?;
     let profile = parse_profile(cx, mapping, protocol, &at)?;
     if let Some((AccessVia::Input(name), node)) = &via {
         judge_choice(cx, node, &at, name, protocol.is_some() || profile.is_some())?;
     }
+    let block = RunAccess::new(None, protocol, fallback)
+        .with_via(via.map(|(via, _)| via))
+        .with_service_tier(service_tier)
+        .with_profile(profile);
+    let listed = match list {
+        Some(list) => alternatives::judge_beside(cx, &block, list, &at)?,
+        None => Vec::new(),
+    };
     Ok(Some(Spanned::new(
-        RunAccess::new(None, protocol, fallback)
-            .with_via(via.map(|(via, _)| via))
-            .with_service_tier(service_tier)
-            .with_profile(profile),
+        block.with_alternatives(listed),
         cx.span_or_zero(node.span()),
     )))
+}
+
+/// `access.service_tier` — `standard` or `fast`.
+fn parse_tier(
+    cx: &Cx<'_>,
+    mapping: &MarkedMappingNode,
+    at: &str,
+) -> Result<Option<ServiceTier>, SchemaError> {
+    let Some((word, node)) = literal(cx, mapping, "service_tier", at)? else {
+        return Ok(None);
+    };
+    ServiceTier::parse(&word).map(Some).ok_or_else(|| {
+        invalid(
+            cx,
+            node,
+            format!(
+                "`{at}.service_tier` must be `standard` or `fast` — got `{word}` (a \
+                 route's own word for its speed control, such as `on` or `priority`, is \
+                 never a value here; remove the key to keep the route's default tier)"
+            ),
+        )
+    })
+}
+
+/// `fallback: none`, the word: any other word is refused (a list is the other form).
+fn parse_fallback_word(
+    cx: &Cx<'_>,
+    mapping: &MarkedMappingNode,
+    at: &str,
+) -> Result<Option<AccessFallback>, SchemaError> {
+    let Some((word, node)) = literal(cx, mapping, "fallback", at)? else {
+        return Ok(None);
+    };
+    AccessFallback::parse(&word).map(Some).ok_or_else(|| {
+        invalid(
+            cx,
+            node,
+            format!(
+                "`{at}.fallback` is `none`, or a list of 1 to 4 alternatives, each a whole \
+                 route (`- {{ via: claude-code, protocol: acp }}`) — got `{word}` (a bare route \
+                 name is neither)"
+            ),
+        )
+    })
 }
 
 /// `access.via` — one route id, or exactly one `${{ inputs.<name> }}` and nothing around it.
@@ -286,10 +317,19 @@ pub(super) fn parse_reasoning(
     block: &MarkedMappingNode,
     site: SelectionSite,
 ) -> Result<Option<RunReasoning>, SchemaError> {
+    reasoning_at(cx, block, &format!("{site}.reasoning"))
+}
+
+/// The `reasoning:` of `block`, which the file names `at`.
+fn reasoning_at(
+    cx: &Cx<'_>,
+    block: &MarkedMappingNode,
+    at: &str,
+) -> Result<Option<RunReasoning>, SchemaError> {
     let Some(node) = block.get_node("reasoning") else {
         return Ok(None);
     };
-    let at = format!("{site}.reasoning");
+    let at = at.to_owned();
     let mapping = require_mapping(cx, node, &at)?;
     cx.check_unknown_keys_always(mapping, RUN_REASONING_KEYS, &format!("`{at}`"))?;
     let Some((effort, _)) = literal(cx, mapping, "effort", &at)? else {

@@ -12,7 +12,10 @@ use core::fmt;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
+use alloc::vec::Vec;
+
 use super::AccessClass;
+use super::fallback::AccessAlternative;
 use super::tier::{ServiceTier, ServiceTierEvidence};
 
 /// `run.access.protocol` — HOW the engine talks to the route, apart from
@@ -71,9 +74,9 @@ impl fmt::Display for AccessProtocol {
     }
 }
 
-/// `run.access.fallback` — only `none`: an explicit selection is exact and
-/// a failure refuses, never another route, protocol, model or effort.
-/// Alternatives are not in the language, so omitted behaves as `none`.
+/// `run.access.fallback: none` — the word that keeps an explicit selection exact: a failure
+/// refuses, never another route, protocol, model or effort. Omitted behaves as `none`. A list of
+/// alternatives is the other form of the key ([`AccessRequirement::alternatives`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
@@ -177,6 +180,19 @@ pub struct AccessRequirement {
     /// task that declares `reasoning:` alone keeps the run's route. Never recorded.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub effort_site: SelectionSite,
+    /// `run.access.fallback` as a list: the alternatives that take this route's place, in
+    /// order, when the route before served nothing (spec 01 §run · Declared alternatives).
+    /// Empty when the file declares none, which leaves the identity and the receipt as they
+    /// were.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub alternatives: Vec<AccessAlternative>,
+    /// Which alternative of a list this requirement is, when it is one: its place among the
+    /// alternatives, from `0`. Names the field in a refusal; never recorded.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub alternative: Option<usize>,
 }
 
 impl AccessRequirement {
@@ -200,16 +216,27 @@ impl AccessRequirement {
         alloc::format!("{}.access", self.access_site)
     }
 
-    /// One key of the `access:` block as the file names it (`run.access.via`).
+    /// One key of the `access:` block as the file names it (`run.access.via`), inside its
+    /// alternative when the requirement is one (`run.access.fallback[0].via`).
     #[must_use]
     pub fn access_field(&self, key: &str) -> alloc::string::String {
-        alloc::format!("{}.access.{key}", self.access_site)
+        match self.alternative {
+            Some(at) => alloc::format!("{}.access.fallback[{at}].{key}", self.access_site),
+            None => alloc::format!("{}.access.{key}", self.access_site),
+        }
     }
 
-    /// The effort as the file names it (`run.reasoning.effort`).
+    /// The effort as the file names it (`run.reasoning.effort`), inside its alternative when the
+    /// requirement is one (`run.access.fallback[0].reasoning.effort`).
     #[must_use]
     pub fn effort_field(&self) -> alloc::string::String {
-        alloc::format!("{}.reasoning.effort", self.effort_site)
+        match self.alternative {
+            Some(at) => alloc::format!(
+                "{}.access.fallback[{at}].reasoning.effort",
+                self.access_site
+            ),
+            None => alloc::format!("{}.reasoning.effort", self.effort_site),
+        }
     }
 
     /// The route id.
@@ -254,6 +281,20 @@ impl AccessRequirement {
         self
     }
 
+    /// The `fallback:` list, as authored.
+    #[must_use]
+    pub fn with_alternatives(mut self, alternatives: Vec<AccessAlternative>) -> Self {
+        self.alternatives = alternatives;
+        self
+    }
+
+    /// The route the alternative at `index` of this requirement's list asks
+    /// ([`AccessAlternative::requirement`]), written in this requirement's `access:` block.
+    #[must_use]
+    pub fn alternative_route(&self, index: usize) -> Option<AccessRequirement> {
+        (self.alternatives.get(index)).map(|alt| alt.requirement(self.access_site, index))
+    }
+
     /// The protocol the run is held to: the declared one, else `acp` when a profile is declared
     /// (spec 01 §run · only an agent application reached over `acp` runs a named profile, so a
     /// profile with `protocol` omitted selects it), else none. Route resolution reads this; the
@@ -279,9 +320,12 @@ impl AccessRequirement {
     /// omitted, so a requirement that declares no tier and no profile keeps
     /// the identity it had. A profile name is kebab-case, so it holds no `;`.
     /// The effort is the route's own free word and may hold a `;`, so it
-    /// stays last: every part before it is a closed word, and no effort can
-    /// spell another requirement's parts. `fallback` has one behavior today,
-    /// so it changes nothing a task produces.
+    /// stays last: every part before it is a closed word or the `fallback:`
+    /// list as one JSON array, which delimits itself, so no effort can spell
+    /// another requirement's parts. `fallback: none` changes nothing a task
+    /// produces; a list enters whole (spec 01 §run: a resume never reuses a
+    /// result obtained under another list), and a file that declares none
+    /// keeps the identity it had.
     #[must_use]
     pub fn identity(&self) -> alloc::string::String {
         let mut parts = alloc::vec::Vec::new();
@@ -297,6 +341,12 @@ impl AccessRequirement {
         if let Some(profile) = &self.profile {
             parts.push(alloc::format!("profile={profile}"));
         }
+        if !self.alternatives.is_empty() {
+            parts.push(alloc::format!(
+                "fallback={}",
+                alternatives_identity(&self.alternatives)
+            ));
+        }
         if let Some(effort) = &self.effort {
             parts.push(alloc::format!("effort={effort}"));
         }
@@ -309,6 +359,41 @@ impl AccessRequirement {
     pub fn to_json(&self) -> serde_json::Value {
         serde_json::to_value(self).unwrap_or_default()
     }
+}
+
+/// The `fallback:` list as one self-delimiting array: each alternative's words in a fixed order,
+/// every free word (a model, an effort) quoted, so two lists share it only when they are equal.
+fn alternatives_identity(alternatives: &[AccessAlternative]) -> alloc::string::String {
+    let quoted = |word: &str| {
+        let mut out = alloc::string::String::from("\"");
+        for c in word.chars() {
+            if matches!(c, '"' | '\\') {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+        out.push('"');
+        out
+    };
+    let rows: Vec<alloc::string::String> = alternatives
+        .iter()
+        .map(|alt| {
+            let fields = [
+                Some(quoted(&alt.via)),
+                alt.protocol.map(|p| quoted(p.as_str())),
+                alt.service_tier.map(|t| quoted(t.as_str())),
+                alt.profile.as_deref().map(quoted),
+                alt.model.as_deref().map(quoted),
+                alt.effort.as_deref().map(quoted),
+            ];
+            let cells: Vec<alloc::string::String> = fields
+                .into_iter()
+                .map(|cell| cell.unwrap_or_else(|| "null".into()))
+                .collect();
+            alloc::format!("[{}]", cells.join(","))
+        })
+        .collect();
+    alloc::format!("[{}]", rows.join(","))
 }
 
 /// One dimension (model or effort) as one call carried it, the facts kept

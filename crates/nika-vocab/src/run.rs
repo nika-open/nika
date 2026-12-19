@@ -71,7 +71,9 @@
 //! here — the access resolver refuses before task 1, and a live session
 //! refuses an unoffered model, effort or tier before its first prompt.
 
-use nika_types::access::{AccessFallback, AccessProtocol, AccessRequirement, ServiceTier};
+use nika_types::access::{
+    AccessAlternative, AccessFallback, AccessProtocol, AccessRequirement, ServiceTier,
+};
 
 /// The `run.entropy` declaration (F-P3) — where the run's randomness
 /// comes from.
@@ -230,7 +232,7 @@ pub struct RunAccess {
     pub via: Option<AccessVia>,
     /// `protocol:` — `acp` | `api`.
     pub protocol: Option<AccessProtocol>,
-    /// `fallback:` — `none` (the only value; absent behaves the same).
+    /// `fallback: none` — the word (absent behaves the same). A list is [`Self::alternatives`].
     pub fallback: Option<AccessFallback>,
     /// `service_tier:` — `standard` | `fast` (absent keeps the route's own
     /// default tier, which is not `standard`).
@@ -239,6 +241,10 @@ pub struct RunAccess {
     /// verbatim (kebab-case, shape-checked at parse; absent runs the
     /// application's default profile).
     pub profile: Option<String>,
+    /// `fallback:` as a list — the alternatives that take this route's place, in order, when
+    /// the route before served nothing (spec 01 §run · Declared alternatives). Empty when the
+    /// file declares none.
+    pub alternatives: Vec<AccessAlternative>,
 }
 
 impl RunAccess {
@@ -260,7 +266,15 @@ impl RunAccess {
             fallback,
             service_tier: None,
             profile: None,
+            alternatives: Vec::new(),
         }
+    }
+
+    /// Attach the authored `fallback:` list.
+    #[must_use]
+    pub fn with_alternatives(mut self, alternatives: Vec<AccessAlternative>) -> Self {
+        self.alternatives = alternatives;
+        self
     }
 
     /// Attach the authored `via:`, in either form.
@@ -294,6 +308,7 @@ impl RunAccess {
             .with_fallback(self.fallback)
             .with_service_tier(self.service_tier)
             .with_profile(self.profile.clone())
+            .with_alternatives(self.alternatives.clone())
     }
 }
 

@@ -19,6 +19,11 @@
 //! - [`Selection::candidates`] lists one requirement per member of the closed
 //!   choice, « as if it were written there », and is what `nika check` judges
 //!   when no caller has picked yet.
+//!
+//! A selection may also list the alternatives that take its place when it serves nothing (its
+//! `fallback:` list): [`Selection::alternatives`] gives each as a route of its own with the
+//! model it names, and [`Selection::routes`] every route a check judges as if it were the
+//! selection.
 
 use std::collections::BTreeMap;
 
@@ -206,6 +211,29 @@ impl<'w> Selection<'w> {
         }
     }
 
+    /// The alternatives of the selection's `fallback:` list, in order (spec 01 §run · Declared
+    /// alternatives): each as the route it asks, written in the selection's block, and the
+    /// model it names (`None`: the task's own). Empty when the file declares none.
+    #[must_use]
+    pub fn alternatives(&self) -> Vec<(AccessRequirement, Option<&'w str>)> {
+        let Some(access) = self.access else {
+            return Vec::new();
+        };
+        (access.alternatives.iter().enumerate())
+            .map(|(at, alt)| (alt.requirement(self.access_site, at), alt.model.as_deref()))
+            .collect()
+    }
+
+    /// Every route a check judges for this task « as if it were the selection »: each candidate
+    /// ([`Self::candidates`]), then each alternative of its `fallback:` list. A run takes one at
+    /// a time, in that order.
+    #[must_use]
+    pub fn routes(&self) -> Vec<AccessRequirement> {
+        let mut routes = self.candidates();
+        routes.extend(self.alternatives().into_iter().map(|(route, _)| route));
+        routes
+    }
+
     /// The declared selection over the route `via`.
     fn asking(&self, via: Option<String>) -> Option<AccessRequirement> {
         self.is_declared().then(|| {
@@ -261,6 +289,12 @@ pub fn task_requirement(
 #[must_use]
 pub fn task_candidates(wf: &RawWorkflow, task: &RawTask) -> Vec<AccessRequirement> {
     Selection::of_task(wf, task).map_or_else(Vec::new, |selection| selection.candidates())
+}
+
+/// Every route a check judges for `task`, its alternatives included ([`Selection::routes`]).
+#[must_use]
+pub fn task_routes(wf: &RawWorkflow, task: &RawTask) -> Vec<AccessRequirement> {
+    Selection::of_task(wf, task).map_or_else(Vec::new, |selection| selection.routes())
 }
 
 #[cfg(test)]

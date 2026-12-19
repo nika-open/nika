@@ -2836,6 +2836,7 @@ impl<T> nika_error::traits::AsAny for nika_schema::selection::UnpickedRoute wher
 pub fn nika_schema::selection::UnpickedRoute::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_schema::selection::Selection<'w>
 impl<'w> nika_schema::selection::Selection<'w>
+pub fn nika_schema::selection::Selection<'w>::alternatives(&self) -> alloc::vec::Vec<(nika_types::access::selection::AccessRequirement, core::option::Option<&'w str>)>
 pub const fn nika_schema::selection::Selection<'w>::asks_its_own(&self) -> bool
 pub fn nika_schema::selection::Selection<'w>::candidates(&self) -> alloc::vec::Vec<nika_types::access::selection::AccessRequirement>
 pub fn nika_schema::selection::Selection<'w>::input(&self) -> core::option::Option<&'w str>
@@ -2845,6 +2846,7 @@ pub fn nika_schema::selection::Selection<'w>::of_run(wf: &'w nika_schema::raw::w
 pub fn nika_schema::selection::Selection<'w>::of_task(wf: &'w nika_schema::raw::workflow::RawWorkflow, task: &'w nika_schema::raw::task::RawTask) -> core::option::Option<Self>
 pub const fn nika_schema::selection::Selection<'w>::own_effort(&self) -> core::option::Option<(core::option::Option<&'w str>, nika_types::access::selection::SelectionSite)>
 pub fn nika_schema::selection::Selection<'w>::requirement(&self, inputs: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::result::Result<core::option::Option<nika_types::access::selection::AccessRequirement>, nika_schema::selection::UnpickedRoute>
+pub fn nika_schema::selection::Selection<'w>::routes(&self) -> alloc::vec::Vec<nika_types::access::selection::AccessRequirement>
 impl<'w> core::clone::Clone for nika_schema::selection::Selection<'w>
 pub fn nika_schema::selection::Selection<'w>::clone(&self) -> nika_schema::selection::Selection<'w>
 impl<'w> core::fmt::Debug for nika_schema::selection::Selection<'w>
@@ -2877,6 +2879,7 @@ impl<T> nika_error::traits::AsAny for nika_schema::selection::Selection<'w> wher
 pub fn nika_schema::selection::Selection<'w>::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub fn nika_schema::selection::task_candidates(wf: &nika_schema::raw::workflow::RawWorkflow, task: &nika_schema::raw::task::RawTask) -> alloc::vec::Vec<nika_types::access::selection::AccessRequirement>
 pub fn nika_schema::selection::task_requirement(wf: &nika_schema::raw::workflow::RawWorkflow, task: &nika_schema::raw::task::RawTask, inputs: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::result::Result<core::option::Option<nika_types::access::selection::AccessRequirement>, nika_schema::selection::UnpickedRoute>
+pub fn nika_schema::selection::task_routes(wf: &nika_schema::raw::workflow::RawWorkflow, task: &nika_schema::raw::task::RawTask) -> alloc::vec::Vec<nika_types::access::selection::AccessRequirement>
 pub mod nika_schema::skill
 #[non_exhaustive] pub enum nika_schema::skill::SkillDefect
 pub nika_schema::skill::SkillDefect::FrontmatterNotAMapping

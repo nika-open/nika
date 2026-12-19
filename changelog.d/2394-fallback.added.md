@@ -1,0 +1,27 @@
+- **A route can name the ones that take its place when it serves nothing.**
+  `fallback:` in `run.access` or a task's own `access:` takes `none` or a
+  list of 1 to 4 alternatives, each a closed `{ via, protocol, service_tier,
+  profile, model, reasoning }` whose every value is a literal: `via:` is
+  required and never reads an input, `protocol:` is required unless a
+  `profile:` fixes `acp`, and an omitted `model:` is the task's while an
+  omitted `reasoning:` asks no effort. A list needs a `via:` and its protocol
+  beside it, every alternative states that protocol, and no two routes of a
+  list are equal; each violation is `NIKA-PARSE`. `nika check` judges every
+  alternative as if it were the selection (`vision:`, `images.draw`, a
+  decision model), lists each as a destination, and prices the ceiling at the
+  dearest route. At launch a route that cannot be admitted for a reason the
+  engine can name no longer refuses the run while another route of its list
+  can, and an `--access` is judged against the selection's own `via:`. A run
+  takes the next route only when the route in force served nothing on every
+  attempt: refused at launch, a session that refused the selection before its
+  prompt, or an API's first request refused before any content by a typed
+  answer (a spent quota, a rate limit, a refused key, a permission the key
+  lacks, a model the route does not serve) on the status its provider
+  documents for it. A timeout, a lost session, any output, a seat's failure
+  once its prompt went out, a status alone, an answer that fails a schema and
+  a refusal about the request's content hand nothing over. `retry:` stays on
+  the route in force, the task's `timeout:` bounds all its routes, and an
+  alternative equal to the selection an input rendered is skipped. The task's
+  terminal frame carries `routes_tried`, each route it reached with why it
+  left it, and each `for_each` row carries its own; the whole list enters the
+  task's resume identity.

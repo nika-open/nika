@@ -67,7 +67,7 @@ grep -qF 'On yes, run' "$note" || bad "the engine's intent note writes the workf
 # One list of what needs the person, the same wherever the kit states it.
 for page in skills/nika-authoring/SKILL.md \
   skills/nika-authoring/references/decisions-and-effects.md \
-  scripts/session-context.sh scripts/intent-hint.sh; do
+  scripts/session-context.sh scripts/intent-hint.sh scripts/nika-intent.py; do
   folded="$(tr '\n' ' ' <"$KIT/$page" | tr -s ' ')"
   for item in 'outside the machine or one' 'a write outside the project' \
     'or a paid model when none is set' 'cannot be undone' 'publishing'; do

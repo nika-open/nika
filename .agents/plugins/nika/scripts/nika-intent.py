@@ -369,7 +369,7 @@ def from_hook():
         + plain(reading, helper, compact=True)
         + "\nIf keeping this as a checked workflow would help the user, offer it ONCE: show the pieces above in plain words, "
         "in the user's language, and ask the questions listed, together (never answer them yourself). "
-        "A file name or a folder inside the project is yours to choose. "
+        "On yes, the file name, the output folder and the formats are yours to choose; ask again only before an effect outside the machine or one they did not ask for, a write outside the project, spending past their ceiling or a paid model when none is set, what cannot be undone, or publishing. "
         'On yes, run "%s" "<their sentence, unchanged>" --write workflows/<name>.nika --answer KEY=VALUE ... in the project, '
         "then give the plain verdict. If they decline, do the task normally and do not offer again in this session." % helper
     )

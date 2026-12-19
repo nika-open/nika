@@ -785,6 +785,27 @@ fn clean_gate_renders_the_report_that_refused_without_rechecking_files() {
     assert!(matches!(result, Err(code) if code == exit::FILE));
 }
 
+/// #2450 · exit 0 belongs to a run the runtime drove to its terminal frame. A verdict of 0
+/// that no lane settled is refused with the environment code, on the human and on both
+/// machine faces; a settled 0, a non-zero verdict and a dry run keep their exit.
+#[test]
+fn a_run_that_never_settled_never_exits_zero() {
+    for machine in [false, true] {
+        let unsettled = super::RunVerdict::bare(exit::OK).settled_or_refused(false, machine);
+        assert_eq!(unsettled.code, exit::ENV, "machine {machine}");
+        let settled = super::RunVerdict {
+            settled: true,
+            ..super::RunVerdict::bare(exit::OK)
+        };
+        assert_eq!(settled.settled_or_refused(false, machine).code, exit::OK);
+        let failed = super::RunVerdict::bare(exit::WORKFLOW).settled_or_refused(false, machine);
+        assert_eq!(failed.code, exit::WORKFLOW);
+        let preview = super::RunVerdict::bare(exit::OK).settled_or_refused(true, machine);
+        assert_eq!(preview.code, exit::OK, "a dry run is a preview, not a run");
+    }
+    assert!(super::epilogue::UNSETTLED.contains("nothing ran"));
+}
+
 /// #2371 · a refusal the gate renders as a passing check keeps a refusal's exit: never 0.
 #[test]
 fn a_gate_refusal_never_exits_zero() {
@@ -831,7 +852,7 @@ fn a_changed_guarded_file_is_an_operator_fix() {
     };
     assert!(super::operator_can_fix(&changed()));
     assert!(!super::operator_can_fix(&super::RuntimeError::DirtyReport));
-    let (code, outcome) = super::map_run_result(Err(changed()));
+    let (code, outcome) = super::map_run_result(Err(changed()), || None);
     assert_eq!(code, exit::ENV);
     assert!(!outcome.ok);
     let settlement = &outcome.settlement;
@@ -859,12 +880,14 @@ fn a_changed_guarded_file_exits_the_environment_code_on_its_terminal_frame() {
         let settlement = RunSettlement::new(RunState::Failed, cause).with_error(Some(error));
         super::RunOutcome::new(false, BTreeMap::new(), BTreeMap::new()).with_settlement(settlement)
     };
-    let (settled_code, _) = super::map_run_result(Ok(settled(RunCause::Refused, "NIKA-1713")));
+    let (settled_code, _) =
+        super::map_run_result(Ok(settled(RunCause::Refused, "NIKA-1713")), || None);
     let returned = super::RuntimeError::GuardedFileChanged {
         detail: "`nika.yaml` was created".to_owned(),
     };
-    let (returned_code, _) = super::map_run_result(Err(returned));
+    let (returned_code, _) = super::map_run_result(Err(returned), || None);
     assert_eq!((settled_code, returned_code), (exit::ENV, exit::ENV));
-    let (failed, _) = super::map_run_result(Ok(settled(RunCause::TaskFailed, "NIKA-EXEC-001")));
+    let (failed, _) =
+        super::map_run_result(Ok(settled(RunCause::TaskFailed, "NIKA-EXEC-001")), || None);
     assert_eq!(failed, exit::WORKFLOW);
 }

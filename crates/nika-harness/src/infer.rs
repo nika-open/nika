@@ -35,6 +35,7 @@ use tokio::io::AsyncWriteExt;
 
 pub(crate) mod catalog;
 mod route;
+mod strict_schema;
 pub(crate) mod tool_free;
 
 pub use route::{codex_native_refusal, codex_preflight_sync};
@@ -473,7 +474,10 @@ impl CodexExec {
         attested.admit_model(model)?;
         let scratch = crate::scratch::private("nika-infer-", None)
             .map_err(|e| execution(format!("scratch dir: {e}")))?;
-        let schema_path = write_schema(scratch.path(), request.schema.as_ref())?;
+        // The seat takes a strict response format only: every property required, every listed
+        // object closed (#2451). Its answer comes back judged against the authored schema.
+        let sent = request.schema.as_ref().map(strict_schema::for_codex);
+        let schema_path = write_schema(scratch.path(), sent.as_ref())?;
         self.admit(&self.command.display().to_string())?;
         let mut command = tokio::process::Command::new(&self.command);
         command
@@ -531,8 +535,12 @@ impl CodexExec {
         }
         let observed = parse_events(&output.stdout, attested.profile)?;
         let transmitted_effort = effort.map(str::to_owned);
+        let answer = match request.schema.as_ref() {
+            Some(schema) => strict_schema::restored(&observed.final_text, schema),
+            None => observed.final_text,
+        };
         Ok(HarnessInferOutcome {
-            output: observed.final_text,
+            output: answer,
             requested_model: request.requested_model,
             usage_observed: true,
             attested_version: attested.version,
@@ -729,11 +737,15 @@ fn meet_with_adapter(
     })
 }
 
+/// A seat with no one-shot command at all (an `agent:` seat): refused, whatever the need, in the
+/// sentence the plan speaks for it (#2453), which says what to do instead, then the proof it
+/// lacks: every conjunct of the infer grade, unproven. The witness is a contract an agent and a
+/// test read for the missing proof.
 fn unattested(seat: &str, need: StructuredOutputGrade) -> InferGradeError {
     InferGradeError::Refused {
         witness: format!(
-            "seat `{seat}` is not infer-grade for {}: unproven single_turn ∧ no_implicit_tools ∧ structured_output ≥ {} ∧ model_identity observable",
-            need.as_str(),
+            "seat `{seat}` is not infer-grade for a one-shot infer: (pin it for agent: only) · \
+             unproven: single_turn, no_implicit_tools, structured_output ≥ {}, model_identity",
             need.as_str()
         ),
     }
@@ -1064,19 +1076,25 @@ mod tests {
         request
     }
 
+    /// #2453 · an `agent:` seat is refused for `infer:` in the plan's plain sentence that says what
+    /// to do, then every conjunct it leaves unproven, whatever the grade asked.
     #[test]
-    fn an_acp_only_seat_refuses_infer_with_every_unproven_conjunct() {
-        let err = meet_infer_grade("kimi-code", StructuredOutputGrade::JsonSchema)
-            .expect_err("ACP alone is not infer-grade");
-        let witness = err.to_string();
-        for term in [
-            "kimi-code",
-            "single_turn",
-            "no_implicit_tools",
-            "structured_output",
-            "model_identity",
+    fn an_acp_only_seat_refuses_infer_in_one_plain_sentence() {
+        for need in [
+            StructuredOutputGrade::Text,
+            StructuredOutputGrade::JsonSchema,
         ] {
-            assert!(witness.contains(term), "missing {term}: {witness}");
+            let err =
+                meet_infer_grade("kimi-code", need).expect_err("ACP alone is not infer-grade");
+            assert_eq!(
+                err.to_string(),
+                format!(
+                    "seat `kimi-code` is not infer-grade for a one-shot infer: (pin it for agent: \
+                     only) · unproven: single_turn, no_implicit_tools, structured_output ≥ {}, \
+                     model_identity",
+                    need.as_str()
+                )
+            );
         }
     }
     #[test]

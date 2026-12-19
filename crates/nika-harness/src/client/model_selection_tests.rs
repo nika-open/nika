@@ -765,3 +765,51 @@ async fn another_seat_keeps_the_legacy_model_fallback() {
         );
     }
 }
+
+/// The model option of a Kimi Code session (2.7.3, measured 2026-12-16): every id carries the
+/// seat's own `kimi-code/` prefix.
+fn kimi_models(current: &str) -> Value {
+    let ids = [
+        "kimi-code/kimi-for-coding",
+        "kimi-code/k3",
+        "kimi-code/k3.1-pro",
+    ];
+    serde_json::json!({"configOptions":[{"id":"model","category":"model","currentValue":current,
+        "options":ids.iter().map(|id| serde_json::json!({"value":id,"name":id}))
+            .collect::<Vec<_>>()}]})
+}
+
+/// #2454 · on a seat double whose ids carry a prefix, `moonshot/kimi-code/k3.1-pro` (the id
+/// `nika doctor --seats` lists, after the provider) selects `kimi-code/k3.1-pro` before the
+/// prompt; the engine used to strip it to `k3.1-pro` and refuse a model the seat lists.
+#[tokio::test]
+async fn a_seat_id_that_carries_its_own_prefix_is_selected_whole() {
+    for id in ["kimi-code/k3.1-pro", "kimi-code/k3"] {
+        let (ours, theirs) = tokio::io::duplex(64 * 1024);
+        let (client_read, client_write) = tokio::io::split(ours);
+        let (peer_read, mut peer_write) = tokio::io::split(theirs);
+        let peer = tokio::spawn(async move {
+            let mut reader = BufReader::new(peer_read);
+            offer(
+                &mut reader,
+                &mut peer_write,
+                kimi_models("kimi-code/kimi-for-coding"),
+            )
+            .await;
+            let select = read(&mut reader).await.expect("the listed id is selected");
+            assert_eq!(select["method"], "session/set_config_option");
+            assert_eq!(select["params"]["value"], id);
+            reply(&mut peer_write, &select, kimi_models(id)).await;
+            end(&mut reader, &mut peer_write).await;
+        });
+        let outcome = result(drive(
+            client_read,
+            client_write,
+            HarnessRequest::new("hello", "/tmp").with_requested_model(format!("moonshot/{id}")),
+        ))
+        .await
+        .expect("a listed id is selected");
+        peer.await.expect("scripted peer");
+        assert_eq!(outcome.observed_model.as_deref(), Some(id));
+    }
+}

@@ -334,6 +334,12 @@ pub(super) fn emit_check_refusal(text: &str) {
 pub(super) const GATE_WITHOUT_FINDING: &str = "refused: the run's gate found a finding the check \
      above does not show, so nothing ran; please report it with `nika check <file> --json`";
 
+/// Said when a run would exit 0 though the runtime never drove it, and nothing before said
+/// why (#2450): exit 0 belongs to a run that settled.
+pub(super) const UNSETTLED: &str = "system: this run ended before it started and no refusal \
+     said why, so it exits 3, never 0; nothing ran; please report it with `nika check <file> \
+     --json`";
+
 /// The exit code of a refusal the clean gate rendered as a check report. A refusal never exits
 /// 0: when the rendered check passed, the run says once why it did not start and exits with the
 /// file-findings class.

@@ -218,7 +218,8 @@ enum Command {
     Arm(arm_args::ArmOptions),
     /// Resident ARM firer by default (the SAME `fire`, wall clock in place of the OS).
     /// `--bind` + `--workflows` + `--token-file` opens authenticated loopback HTTP.
-    /// Exit `0` clean · `1` otherwise.
+    /// Exit `0` clean · `1` otherwise · `--once` exits with the code of the first due beat
+    /// that failed, and names it.
     #[command(hide = true, display_order = 73)]
     Serve(verbs::serve::ServeArgs),
     /// Sign a workflow file (S3 · author-binding): mint `<file>.minisig` · `--check` verifies.

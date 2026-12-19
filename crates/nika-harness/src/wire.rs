@@ -989,6 +989,8 @@ pub(crate) use unreported::{EndedTurn, unreported_failure};
 
 /// The Codex seat's spent usage quota, read from a failed turn's shape and dated by its title.
 mod codex_quota;
+#[cfg(test)]
+pub(crate) use codex_quota::titled_reset_on;
 pub(crate) use codex_quota::{marked as with_codex_quota, titled_reset};
 
 // ─── Wire error ─────────────────────────────────────────────────────

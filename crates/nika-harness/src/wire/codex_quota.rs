@@ -265,6 +265,18 @@ pub(crate) fn titled_reset(title: &str) -> Option<SeatQuota> {
     titled_reset_with(title, system_clock)
 }
 
+/// [`titled_reset`] read at `now` (RFC 3339) in a fixed zone `hours` east of UTC, named
+/// `Test/Zone`: a sentence dated on a fixed clock, for the client's own tests.
+#[cfg(test)]
+pub(crate) fn titled_reset_on(title: &str, now: &str, hours: i8) -> Option<SeatQuota> {
+    let clock = Clock {
+        now: now.parse().ok()?,
+        zone: TimeZone::fixed(jiff::tz::offset(hours)),
+        zone_name: "Test/Zone".to_owned(),
+    };
+    titled_reset_with(title, || Some(clock))
+}
+
 /// [`titled_reset`], read against what `clock` gives, asked only for a sentence that says when
 /// to try again.
 fn titled_reset_with(title: &str, clock: impl FnOnce() -> Option<Clock>) -> Option<SeatQuota> {

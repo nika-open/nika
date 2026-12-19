@@ -121,13 +121,16 @@ release: the `codex` seat's 2.x row for a 2.x release and its 1.x row for a
 0.x release. It selects and reads back the same mode, refuses to start when
 the adapter does not offer or keep it, and still reads a Codex command ask
 as one that leaves its sandbox. A release of a major no row was measured on
-gets no row, never the newest: a `codex` 0.x release (the older
-`@zed-industries/codex-acp` package) runs like an unmeasured adapter (no
-mode is selected, a current mode that visibly approves on its own refuses
-the run, and Nika judges only what it asks), and so does a `codex` session
-whose adapter reports no release Nika can read, since its two rows differ.
-On the `claude-code` and `gemini-cli` seats, a session whose adapter
-reports no release, or one Nika cannot read, keeps the seat's one row. What it says changes: after the row's text, the `permit_checked`
+gets no row, never the newest, and so does a `codex` session whose adapter
+reports no release Nika can read, since its two rows differ. Its adapter's
+name still keeps the hold: on a `codex` 0.x or 3.x release, or one with no
+readable release, Nika selects and reads back `read-only`, the mode both
+`codex` rows share, or refuses before the prompt when the adapter does not
+offer or keep it, and a command ask still leaves the sandbox. What the
+session states it does without asking is the unmeasured sentence, after one
+naming the release no row holds, never a row's text. On the `claude-code`
+and `gemini-cli` seats, a session whose adapter reports no release, or one
+Nika cannot read, keeps the seat's one row. What it says changes: after the row's text, the `permit_checked`
 record adds one sentence, for example "What the harness does without asking
 was measured on claude-agent-acp 0.81.1; this session's adapter reports
 release `0.112.0`, on which it was not measured." When the adapter does not
@@ -367,8 +370,10 @@ same `agentInfo.name`. Measured on 2.16.1 (codex 0.178.0) on 2026-12-17:
   2.16.1, an ask that names no kind takes the kind its call was announced
   with (an ACP ask is an update of that call): a command ask still asks to
   leave the sandbox, and an edit ask is judged against `permits.fs.write`.
-  From any other release or adapter, an ask that names no kind is judged as
-  one: Nika cannot verify it, so the run pauses on it.
+  A call announced as a thought (`think`, the one kind that needs no grant)
+  passes no kind on: an ask to act is never read as a thought. From any
+  other release or adapter, an ask that names no kind is judged as one:
+  Nika cannot verify it, so the run pauses on it.
 - **Its images.** An `Image generation` call carries no `rawOutput`: its one
   image block (`data`, `mimeType`, and a `uri` naming Codex's own copy) is
   the image, and its `completed` status confirms it, on a 2.x release only.

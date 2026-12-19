@@ -272,9 +272,12 @@ row's `agents` (`@agentclientprotocol/codex-acp` for both codex rows, and `codex
 older `@zed-industries/codex-acp` answers, for the 1.13.1 row; `@agentclientprotocol/claude-agent-acp`;
 `gemini-cli`). A name with several rows (codex) is measured on the row whose release it reports,
 else carried on its row of the same major release; a release of a major no row was measured on,
-and one it cannot read or none, gets no row and runs unmeasured, never on the newest row. A name
-with one row carries it for a release it cannot read, or none, and for any release of that row's
-major. `ServiceTierBinding::for_release` picks a speed binding by the release, then its major,
+and one it cannot read or none, gets no row, never the newest row. Such a session still holds
+the mode its name's measured rows share (`read-only` for codex), selected and read back or
+refused before the prompt, and its witness is the unmeasured text after a sentence naming the
+release; a command ask on it still leaves the sandbox (`commands_escalate` follows the name).
+A name with one row carries it for a release it cannot read, or none, and for any release of
+that row's major. `ServiceTierBinding::for_release` picks a speed binding by the release, then its major,
 else the newest row, which only names in its refusal the release it was measured on. A
 seat's handshake judgment (`HarnessAdapter::answers_as`) admits more names than its row holds,
 such as `Codex`, `Claude Agent` or the deprecated `@zed-industries/claude-agent-acp`, which

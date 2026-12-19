@@ -603,17 +603,18 @@ where
         // ACP: an ask's `toolCall` is an update of the call it names, and a field it leaves out
         // is unchanged. codex-acp 2.16.1 asks with no `kind` (measured 2026-12-17: a command
         // and an edit both), so on that release, and only there, the kind is the one the call
-        // itself was announced with. Only a kind the call named is taken: a call never
-        // announced, or announced as `other`, keeps the ask unverifiable, as does an ask with
-        // no kind from any other adapter or release. Its paths are never taken from the call,
-        // whose kept list is bounded: an ask that names none is judged as naming none.
+        // itself was announced with. Only an effect kind the call named is taken: a call never
+        // announced, or announced as `other` or `think` (a call that asks to act is no thought,
+        // and a thought needs no grant), keeps the ask unverifiable, as does an ask with no kind
+        // from any other adapter or release. Its paths are never taken from the call, whose
+        // kept list is bounded: an ask that names none is judged as naming none.
         let kind = kind.or_else(|| {
+            use nika_kernel::ai::harness::ToolCallKind;
             if !self.asks_as_measured_air() {
                 return None;
             }
-            let call = self.tool_calls.open_call(about.as_deref()?)?;
-            let named = call.kind();
-            (named != nika_kernel::ai::harness::ToolCallKind::Other)
+            let named = self.tool_calls.open_call(about.as_deref()?)?.kind();
+            (!matches!(named, ToolCallKind::Other | ToolCallKind::Think))
                 .then(|| named.as_str().to_owned())
         });
         // NIK-266: network access, a wider harness sandbox or one of the harness's own MCP tool
@@ -1331,13 +1332,23 @@ fn answered_error(
     kind: Option<&str>,
     (resets_at, air): (Option<String>, bool),
 ) -> HarnessError {
+    answered_error_dated(code, message, kind, (resets_at, air), wire::titled_reset)
+}
+
+/// [`answered_error`], a spent quota whose answer names no instant dated by `dated` from
+/// Codex's own sentence, the words before Nika's code.
+fn answered_error_dated(
+    code: i64,
+    message: String,
+    kind: Option<&str>,
+    (resets_at, air): (Option<String>, bool),
+    dated: impl FnOnce(&str) -> Option<nika_kernel::ai::harness::SeatQuota>,
+) -> HarnessError {
     if air && code == wire::QUOTA_EXCEEDED && kind != Some(SIGN_IN_KIND) {
-        // An answer that names no instant is dated by Codex's own sentence, the words before
-        // Nika's code.
         let quota = match resets_at {
             Some(at) => nika_kernel::ai::harness::SeatQuota::resetting(at, "UTC".to_owned()),
             None => (message.strip_suffix(&format!(" (jsonrpc {code})")))
-                .and_then(wire::titled_reset)
+                .and_then(dated)
                 .unwrap_or_else(nika_kernel::ai::harness::SeatQuota::unread),
         };
         return spent_quota(&message, quota);
@@ -1459,17 +1470,30 @@ mod tests {
         // names no instant (measured 2026-12-19): its sentence dates the reset, read as a title.
         let live = "You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to \
                     purchase more credits or try again at Dec 23rd, 2026 9:49 PM.";
-        let dated = answered_error(
+        let dated = answered_error_dated(
             wire::QUOTA_EXCEEDED,
             format!("{live} (jsonrpc -32003)"),
             None,
             (None, true),
+            // Paris in December, read on the day the run failed.
+            |said| wire::titled_reset_on(said, "2026-12-19T18:49:00Z", 1),
         );
-        let HarnessError::TurnFailed { quota, .. } = dated else {
+        let HarnessError::TurnFailed { quota, reason, .. } = dated else {
             panic!("a failed turn");
         };
-        let by_sentence = wire::titled_reset(live).unwrap_or_else(SeatQuota::unread);
-        assert_eq!(quota, Some(by_sentence));
+        assert_eq!(
+            quota,
+            Some(SeatQuota::resetting(
+                "2026-12-23T20:49:00Z".to_owned(),
+                "Test/Zone".to_owned()
+            ))
+        );
+        assert!(
+            reason.starts_with(
+                "the harness reported its usage quota is spent until 2026-12-23T20:49:00Z; "
+            ),
+            "{reason}"
+        );
         let unread = answered_error(wire::QUOTA_EXCEEDED, said.into(), None, (None, true));
         let HarnessError::TurnFailed { quota, reason, .. } = unread else {
             panic!("a failed turn");

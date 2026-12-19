@@ -28,12 +28,19 @@ request asks ([job anatomy](job-anatomy.md)).
   once, then let it run »), and a cost assertion instead of a gate when the
   risk is cost.
 
-A craft addition can bring a gate with it. In a job that fetches or calls an
-MCP tool, an addition that needs a new `fs.read` entry (state, a read-back, a
-config file) or a new program completes the lethal trifecta, and check then
-requires a root gate that asks at every run ([job anatomy](job-anatomy.md),
-« When an addition brings a gate »). Offer that addition instead of adding it,
-and if one you added makes check demand a gate, take it back out.
+A craft addition can bring a gate with it; state kept in the workflow's own
+state folder does not. A closed workflow keeps its state in
+`./.nika/state/<its nika: name>/`, and reading that folder is not a private
+read (spec 10 §The state folder): check marks its STATE row ✔ and asks for no
+gate. Closed means every `fs.read` entry names that folder, no `inputs:`, no
+project connection, `exec:`, `mcp:`, `agent:`, child workflow or `nika:prompt`,
+and only the builtins that section lists (`nika explain NIKA-AUTH-013` says
+them all). In a job that fetches or calls an MCP tool, any other new `fs.read`
+entry (a read-back elsewhere, a config file) or a new program completes the
+lethal trifecta, and check then requires a root gate that asks at every run
+([job anatomy](job-anatomy.md), « When an addition brings a gate »). Offer
+that addition instead of adding it, and if one you added makes check demand a
+gate, take it back out.
 
 ## How to read the map
 

@@ -310,6 +310,41 @@ fn seated_infer_records_quota_without_any_numeric_meter_or_responder_claim() {
     );
 }
 
+/// #2474 · a seated `infer:` whose schema never validated keeps the counts its turns reported:
+/// split as a seated success's are, with their source, named the subscription's, never priced.
+/// A seated failure that kept none carries no counts.
+#[cfg(feature = "access-harness")]
+#[test]
+fn a_seated_schema_failure_keeps_the_counts_its_turns_reported() {
+    let err = nika_verb_infer::VerbInferError::SchemaValidation {
+        attempts: 2,
+        detail: "missing field".to_owned(),
+        spend: Box::new(nika_types::cost::SpendOnFailure::new(
+            nika_kernel::provider::TokenUsage::new(220, 15),
+            None,
+            None,
+        )),
+    };
+    let (split, (cost, source, unpriced)) = super::verb_outcome::harness_infer_failure_spend(&err);
+    let split = split.expect("the counts ride");
+    assert_eq!((split.input, split.output), (220, 15));
+    assert_eq!(
+        split.seat.as_ref().and_then(|seat| seat.usage_source),
+        Some(nika_kernel::ai::harness::AdapterReport::PromptResult.as_str())
+    );
+    assert_eq!((cost, source), (None, None));
+    assert_eq!(
+        unpriced,
+        Some(nika_types::cost::UnpricedReason::SubscriptionQuota)
+    );
+    let refused = nika_verb_infer::VerbInferError::HarnessAccess {
+        detail: "not infer-grade".to_owned(),
+    };
+    let (split, spend) = super::verb_outcome::harness_infer_failure_spend(&refused);
+    assert!(split.is_none());
+    assert_eq!(spend, (None, None, None));
+}
+
 /// #2474 · a seat `infer:` records the counts its adapter reported in the prompt result (the
 /// task's turns summed), with where they came from; still no price, the subscription absorbs it.
 #[cfg(feature = "access-harness")]

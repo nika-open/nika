@@ -224,6 +224,26 @@ pub(super) fn harness_infer_success(
     .with_access(access.map(|lane| lane.with_selection(out.selection).with_adapter(out.adapter)))
 }
 
+/// A seated `infer:` task that failed: the counts its error kept of the turns the seat ran (a
+/// schema failure keeps every turn's, #2474) ride the frame split as a seated success's are,
+/// with where they came from, and the call is the subscription's, named unpriced (never a
+/// fabricated $0). A failure that kept none carries no counts and no spend.
+#[cfg(feature = "access-harness")]
+pub(super) fn harness_infer_failure_spend(
+    err: &nika_verb_infer::VerbInferError,
+) -> (Option<Box<UsageSplit>>, FailedSpend) {
+    let Some(spend) = err.spend() else {
+        return (None, (None, None, None));
+    };
+    let mut split = UsageSplit::of(&spend.usage);
+    split.seat = Some(crate::usage::SeatFacts {
+        usage_source: Some(nika_kernel::ai::harness::AdapterReport::PromptResult.as_str()),
+        ..crate::usage::SeatFacts::default()
+    });
+    let unpriced = (None, None, Some(UnpricedReason::SubscriptionQuota));
+    (split.carried(), unpriced)
+}
+
 /// An `agent:` loop that settled — BOTH spend channels ride: the loop's
 /// TOOL spend (exact · tool-reported — an agent-driven $0.02 render must
 /// never show as $0.00) PLUS the LLM turns priced from the loop's

@@ -752,7 +752,11 @@ prompt reported the same way: `tokens`, `tokens_in`, `tokens_out`,
 `tokens_cache_read` and `tokens_reasoning` when reported, summed over a
 schema repair's turns, with `usage_source: adapter_prompt_result`, and the
 run's end card counts them. A seat that reported none records
-`usage_source: unreported` and no `tokens`. Both measured Codex releases
+`usage_source: unreported` and no `tokens`, and so does a task one of whose
+turns (the first, or a repair) reported none: a sum that leaves out a turn
+is never recorded as the adapter's report. A task whose `schema:` never
+validated keeps on its failure the counts its turns reported, unpriced
+(`cost_unpriced: subscription_quota`). Both measured Codex releases
 (codex-acp 1.13.1 and 2.16.1) report them.
 
 A task that fails after its prompt went out asked the seat on your

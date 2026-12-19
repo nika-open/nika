@@ -11,7 +11,9 @@
 //!   `on_codes` matches, retaining their error and fired evidence;
 //! - with an `idempotency-key` header the declared retry fires under the
 //!   existing name-based law; this mock does not prove receiver deduplication;
-//! - GET retry behavior is unchanged (read-only methods retry free).
+//! - GET retry behavior is unchanged (read-only methods retry free);
+//! - a seat's rate limit (#2458) waits for its reset through the same retry decision, or is
+//!   not retried when it lifts past the retry's longest wait.
 
 #![allow(clippy::expect_used, clippy::panic)]
 
@@ -484,4 +486,119 @@ fn replay_veto_debits_the_attempt_and_preserves_its_failure() {
     assert_eq!(failure.record.code, "NIKA-BUILTIN-FETCH-001");
     assert_eq!(failure.record.message, "recorded failure");
     assert_eq!(failure.evidence, Some(evidence));
+}
+
+/// RFC 3339 in UTC, to the millisecond, of the Unix milliseconds `ms`: the form a seat's reset
+/// is recorded in (Howard Hinnant's civil-from-days).
+fn utc(ms: i64) -> String {
+    let (days, rem) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000));
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    let (hour, minute) = (rem / 3_600_000, rem / 60_000 % 60);
+    let (second, milli) = (rem / 1000 % 60, rem % 1000);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{milli:03}Z")
+}
+
+/// A seat task's failed attempt on a rate limit the seat attributed, lifting at `resets_at`.
+fn seat_rate_limit(resets_at: Option<&str>) -> crate::dispatch::FailedDispatch {
+    let mut access = serde_json::json!({"class": "turn_failed", "category": "limit",
+        "limit": "rate", "retry_offered": true});
+    if let Some(at) = resets_at {
+        access["resets_at"] = serde_json::json!(at);
+    }
+    let mut record = crate::record::TaskErrorRecord::new("NIKA-INFER-001", "the seat failed", true);
+    let mut details = serde_json::Map::new();
+    details.insert("access".to_owned(), access);
+    record.details = Some(details);
+    crate::dispatch::FailedDispatch {
+        operator_cancelled: false,
+        usage: None,
+        access_refused: None,
+        record,
+        retry_forbidden: false,
+        cost_usd: None,
+        cost_source: None,
+        cost_unpriced: None,
+        unpriced_inner_calls: 0,
+        evidence: None,
+        access: None,
+        child: None,
+    }
+}
+
+/// #2458 · a seat's rate limit through the attempt loop's own retry decision
+/// (`failed_attempt_retry`, then `retry_delay`): the retry it schedules waits until the limit
+/// lifts when the seat named when, never less than the declared backoff, and full jitter never
+/// draws under it; a limit that lifts later than the retry's longest wait leaves the failure
+/// final, its message saying why.
+#[test]
+fn a_seat_rate_limit_waits_for_its_reset_through_the_retry_decision() {
+    let task = |jitter: bool| {
+        let yaml = format!(
+            "nika: w\nmodel: openai/gpt-4o-mini\ntasks:\n  seat:\n    retry: {{ max_attempts: 3, \
+             backoff_ms: 1000, backoff_max_ms: 60000, backoff_strategy: fixed, jitter: {jitter} }}\n    \
+             infer: {{ prompt: \"hello\" }}\n"
+        );
+        let wf = nika_schema::parse(
+            &yaml,
+            nika_schema::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("fixture parses");
+        wf.tasks.into_iter().next().expect("one task").value
+    };
+    let runtime = fetch_runtime(&MockHttp::new());
+    let retry = |task: &nika_schema::raw::RawTask, failed| {
+        let ledger = crate::ledger::RunLedger::new(None);
+        let (mut cost, mut unpriced) = (None, None);
+        runtime.failed_attempt_retry(
+            task,
+            failed,
+            &ledger,
+            &mut cost,
+            &mut unpriced,
+            1,
+            3,
+            "seat",
+        )
+    };
+    let now = runtime.now_unix_ms();
+    let soon = utc(now + 20_000);
+    let stamp = retry(&task(false), seat_rate_limit(Some(&soon)))
+        .unwrap_or_else(|_| panic!("a limit that lifts within the longest wait is retried"));
+    assert_eq!(
+        stamp.delay_ms, 20_000,
+        "the retry waits until the limit lifts"
+    );
+    let stamp = retry(&task(true), seat_rate_limit(None))
+        .unwrap_or_else(|_| panic!("an undated rate limit is retried"));
+    assert_eq!(
+        stamp.delay_ms, 1_000,
+        "full jitter never draws under the backoff"
+    );
+    let past = utc(now - 5_000);
+    let stamp = retry(&task(true), seat_rate_limit(Some(&past)))
+        .unwrap_or_else(|_| panic!("a reset already past is retried"));
+    assert_eq!(
+        stamp.delay_ms, 1_000,
+        "a reset already past waits the backoff"
+    );
+    let later = utc(now + 6 * 86_400_000);
+    let Err(failure) = retry(&task(false), seat_rate_limit(Some(&later))) else {
+        panic!("a limit that lifts in six days is past the longest wait");
+    };
+    assert_eq!(
+        failure.record.message,
+        format!(
+            "the seat failed; not retried: the seat's limit lifts at {later}, later than the \
+             retry's longest wait (backoff_max_ms 60000)"
+        )
+    );
 }

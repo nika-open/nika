@@ -8,13 +8,14 @@ When a value is missing:
 
 | Form | Who decides, and when | Use it for |
 |---|---|---|
-| A question while authoring | the person, once, before the file exists | a recipient, a host or an account outside the machine, a write outside the project, a paid route, a value that changes the result itself; all in one question |
+| A question while authoring | the person, once, before the file exists | an effect outside the machine or one nobody asked for (a recipient, a host, an account), a write outside the project, spending past the ceiling they set or a paid model when none is set, what cannot be undone, publishing; all in one question |
 | A default you choose and show | you, in the file | everything else inside the project: the output folder (`out/<workflow>/`), names, formats, a limit. Show it; what the person says wins |
 | An optional `inputs:` entry with its `default:` | the person, for every run | a value a caller may want to change; never a guessed recipient or host |
 | A `nika:prompt` gate | a human, at run time, on every run | a decision taken when the run reaches it, above all before an irreversible effect |
 
 - A fact the person gave or the project keeps is not a question: use it.
-- Never invent a recipient, a host or an account, in a `default:` either.
+- Never invent a recipient, a host or an account, in a `default:` either. A model the person
+  named wins over any default.
 - Headless, a gate with no `default:` pauses the run (exit 4) and names its resume line:
   `nika run <file> --resume <trace> --answer <task>=<value>` continues with the person's
   answer. Nobody else answers it for them. The resume gives again every `--var` the first

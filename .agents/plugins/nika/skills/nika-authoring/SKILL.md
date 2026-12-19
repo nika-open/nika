@@ -61,8 +61,9 @@ outputs: { new: "${{ tasks.fresh.output.new }}" }
   `./.nika/state/<its nika: name>/`, with no gate. The file must be closed: no other read, no
   `inputs:`, `exec:`, `agent:`, `mcp:` or prompt, no validate, hash, convert or chart. Never add a
   gate for state.
-- **Model**: choose it and say which: a signed-in application's seat, else a local model, else a
-  paid key (`nika doctor` shows what is ready).
+- **Model**: the one the person named wins. Otherwise choose it and say which: a signed-in
+  application's seat whose own tools stay inside the permits, else a local model, else a paid key
+  under a ceiling (`nika doctor` shows what is ready).
 
 ## Need, builtin, option
 
@@ -114,9 +115,10 @@ agent `done` and `compose`.
 ## What needs the person, and what never does
 
 You decide, do and show: names, formats, `out/<workflow>/`, the model, repairs, rehearsals. Ask, in
-one question, only before an effect outside the machine nobody asked for (a recipient, a host), a
-write outside the project, spending past what they set, what cannot be undone, or publishing. A
-gate sits on such an effect, once, and only the person answers it.
+one question, only before an effect outside the machine or one nobody asked for (a recipient, a
+host), a write outside the project, spending past the ceiling they set or a paid model when none
+is set, what cannot be undone, or publishing. A gate sits on such an effect, once, and only the
+person answers it.
 
 ## The steps
 

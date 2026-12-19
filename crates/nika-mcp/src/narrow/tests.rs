@@ -49,7 +49,7 @@ fn whole() -> [(&'static str, Value, String); 5] {
     ]
 }
 
-/// `full: true` is the old answer, byte for byte; the bare call is a list a
+/// `full: true` is the old answer; the bare call is a list a
 /// fifth of its size at most, says how to get one entry and the whole, and
 /// parses as neither JSON nor the canon's YAML.
 #[test]

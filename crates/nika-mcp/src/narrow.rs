@@ -4,8 +4,7 @@
 //! The four large answers of the oracle (`nika_tools` · `nika_schema` ·
 //! `nika_canon` · `nika_catalog`), in three sizes: a list with one line per
 //! entry when nothing is asked, the entry an argument names, and the whole
-//! document under `full: true`, byte for byte what a bare call answered
-//! before the list.
+//! document under `full: true`, what a bare call answered before the list.
 //!
 //! The list is plain text on purpose. A program that still parses a bare
 //! answer as JSON or YAML stops on it; a list in the same envelope would

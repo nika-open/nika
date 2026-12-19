@@ -58,8 +58,8 @@ to write back. nika_explain teaches a code, nika_schema the shape of one field (
 the locked names (section:). nika_inspect shows the waves: a chain there that carries no value \
 should run in parallel.
 A bare nika_tools, nika_schema, nika_canon or nika_catalog answers a short list; ask for one entry \
-next. Never invent a field, a builtin, a model or a permission. This server is read-only: it reads \
-and writes no file and will never run a workflow. To execute, `nika run` after a clean check.";
+next. Never invent a field, a builtin, a model or a permission. This server is read-only: it writes \
+no file and will never run a workflow. To execute, `nika run` after a clean check.";
 
 /// Dispatch one INCOMING stdio message — a single request/notification (a JSON
 /// object) OR a JSON-RPC 2.0 BATCH (an array · the 2024-11-05 / 2025-03-26

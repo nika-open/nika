@@ -200,8 +200,9 @@ pub(crate) enum CommitEvidence {
 }
 
 impl super::Dispatched {
-    /// Attach the F-P6 attestation to whichever outcome fired — success
-    /// AND post-gate verb failure alike (the refusal never passes here).
+    /// Attach the F-P6 attestation to whichever outcome fired — success,
+    /// post-gate verb failure and a refusal at the write grants' folders
+    /// alike (the commit refusal never passes here).
     pub(super) fn with_commit(mut self, attestation: CommitAttestation) -> Self {
         match &mut self.result {
             Ok(ok) => ok.commit = Some(Box::new(attestation)),
@@ -442,12 +443,21 @@ where
         #[cfg(test)]
         test_tamper::exec(&mut input);
         match exec_request(&input).and_then(|r| gate(&preview, &r)) {
-            Some(CommitGate::Fire(attestation)) => match self.shell.run(input).await {
-                Ok(out) => {
-                    super::settle_exec_out(&note, out, decode, contract).with_commit(attestation)
+            Some(CommitGate::Fire(attestation)) => {
+                // The folders the write grants name: made once the request is committed, just
+                // before the spawn, so a refused request leaves none behind.
+                if let Some(spec) = input.sandbox.as_ref()
+                    && let Err(refusal) =
+                        super::made_write_folders(&self.exec_root(), spec, &note, witness)
+                {
+                    return (*refusal).with_commit(attestation);
                 }
-                Err(err) => super::Dispatched::verb_err(note, &err).with_commit(attestation),
-            },
+                match self.shell.run(input).await {
+                    Ok(out) => super::settle_exec_out(&note, out, decode, contract)
+                        .with_commit(attestation),
+                    Err(err) => super::Dispatched::verb_err(note, &err).with_commit(attestation),
+                }
+            }
             Some(CommitGate::Divergence(divergence)) => {
                 super::Dispatched::divergence_refusal(&note, divergence)
             }
@@ -1083,6 +1093,14 @@ mod e2e {
     /// Run one check-clean workflow on the mock plane; the mocks come
     /// back for the side-effect counts (zero = the refusal is pre-fire).
     async fn run(yaml: &str) -> (RunOutcome, VecSink, MockShell, Arc<MockToolExecutor>) {
+        run_with(yaml, RuntimeConfig::default()).await
+    }
+
+    /// [`run`] under `config` (a run root, for the folders a write grant names).
+    async fn run_with(
+        yaml: &str,
+        config: RuntimeConfig,
+    ) -> (RunOutcome, VecSink, MockShell, Arc<MockToolExecutor>) {
         let wf = nika_schema::parse(
             yaml,
             nika_schema::FileId::new(0),
@@ -1112,7 +1130,7 @@ mod e2e {
                 "mock/echo",
             ),
             MockClock::new(),
-            RuntimeConfig::default(),
+            config,
         );
         let mut stamper = DeterministicStamper::new();
         let mut sink = VecSink::new();
@@ -1181,6 +1199,32 @@ mod e2e {
             .expect("the frame");
         assert!(str_field(frame, "preview_digest").is_none());
         assert!(str_field(frame, "commit_digest").is_none());
+    }
+
+    /// A request the commit gate refuses never starts its command, and the
+    /// folders its write grants name are not made for it either.
+    #[tokio::test]
+    async fn a_refused_commit_makes_no_write_grant_folder() {
+        let base = std::env::temp_dir().join(format!("nika-fp6-folders-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).expect("run root");
+        let root = std::fs::canonicalize(&base).expect("canonical run root");
+        let yaml = format!(
+            "nika: fp6\npermits:\n  exec: [\"{EXEC_MARKER}\"]\n  fs: {{ write: [\"out/\"] }}\ntasks:\n  fire:\n    exec: {{ command: [\"{EXEC_MARKER}\", \"safe-token\"] }}\n"
+        );
+        let config = RuntimeConfig::default().with_sandbox_root(root.clone());
+        let (outcome, _, shell, _) = run_with(&yaml, config).await;
+        let err = outcome.records["fire"].error.as_ref().expect("the refusal");
+        assert_eq!(err.code, DIVERGENCE_CODE);
+        assert!(
+            shell.executed_commands().is_empty(),
+            "nothing reached the runner"
+        );
+        assert!(
+            std::fs::symlink_metadata(root.join("out")).is_err(),
+            "no folder is made for a refused request"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Design §4 (c) — the zero-arg tool whose ctx alone mutates

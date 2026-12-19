@@ -320,7 +320,7 @@
     "diagnostics": [],
     "provenance": {
       "cognition": "deterministicOnly",
-      "compiler_version": "0.128.0",
+      "compiler_version": "0.128.1",
       "skeleton": "classify-and-route",
       "spec_pin": "3202c03ebf4b8b30d81f36d60fd33ea4cd6662cf",
       "strategy": "skeleton",

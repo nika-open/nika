@@ -173,6 +173,7 @@ pub struct Hint {
     /// · `fail-open-consent`
     /// · `unproven-law` · `silent-literal` · `documentation-host`
     /// · `exec-read-path` · `mcp-pins` · `mcp-catalog` · `mcp-roles` · `skipped-read`
+    /// · `folder-grant`
     /// · `branch-steering`
     /// · `fs-literal-chars`
     /// · `harness` (composed by the check doors from the access plan —

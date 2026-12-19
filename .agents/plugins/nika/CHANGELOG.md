@@ -236,6 +236,10 @@ mock, which can only be an input's default, reads as the default a launch
 replaces. A report with a value of an odd shape, in any field the verdict
 reads, no longer stops it.
 
+## 0.128.1 — 2026-12-17
+
+Lockstep on the engine wave.
+
 ## 0.128.0 — 2026-12-14
 
 Lockstep on the engine wave.

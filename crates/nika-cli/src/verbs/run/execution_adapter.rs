@@ -436,7 +436,9 @@ pub(crate) fn run_arm_context(
         door,
         gc: &gc,
     };
+    // A beat that would exit 0 without a settled run is refused as any run is (#2450).
     run_admitted_context(context, &request, shot.root().to_path_buf())
+        .settled_or_refused(false, false)
 }
 
 /// The slot an arm fire serves and the silence a catch-up covers, as the run

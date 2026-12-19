@@ -124,7 +124,7 @@ fn go(args: &ServeArgs) -> Result<VerbOutput, VerbOutput> {
     if bounded_rehearsal {
         let run = ResidentRun::Direct(std::rc::Rc::new(arm::fire::prod_run_chosen));
         let lifecycle = ResidentLifecycle::process().map_err(&fail)?;
-        serve(
+        let fired = serve(
             &root,
             registry,
             args,
@@ -134,13 +134,13 @@ fn go(args: &ServeArgs) -> Result<VerbOutput, VerbOutput> {
             &lifecycle,
         )
         .map_err(fail)?;
-    } else {
-        let state_root = args
-            .state_root
-            .clone()
-            .unwrap_or_else(|| cwd.join(".nika/serve"));
-        nika_serve::serve_resident_process_with(&root, state_root, http, &options).map_err(fail)?;
+        return Ok(rehearsal_verdict(&fired));
     }
+    let state_root = args
+        .state_root
+        .clone()
+        .unwrap_or_else(|| cwd.join(".nika/serve"));
+    nika_serve::serve_resident_process_with(&root, state_root, http, &options).map_err(fail)?;
     Ok(VerbOutput::ok(String::new()))
 }
 
@@ -408,9 +408,41 @@ fn reload_on_change(
         }
     }
 }
+/// What a bounded rehearsal exits with (#2455): `0` when every due beat it fired ended clean
+/// (fired or skipped), else the code of the first beat that failed, or `4` when the only ones
+/// left unclean paused, after every due beat was fired. One line names each beat that did not
+/// end clean: the exit tells a cron line or a supervisor, the line tells the person which beat.
+fn rehearsal_verdict(fired: &[(String, u8)]) -> VerbOutput {
+    let unclean: Vec<&(String, u8)> = fired.iter().filter(|(_, code)| *code != exit::OK).collect();
+    let failed = unclean.iter().find(|(_, code)| *code != exit::PAUSED);
+    let Some((first, code)) = failed.or_else(|| unclean.first()).copied() else {
+        return VerbOutput::ok(String::new());
+    };
+    let named: Vec<String> = (unclean.iter())
+        .map(|(label, code)| {
+            let how = if *code == exit::PAUSED {
+                "paused"
+            } else {
+                "failed"
+            };
+            format!("{label} {how} (exit {code})")
+        })
+        .collect();
+    VerbOutput {
+        text: format!(
+            "serve · {} of {} due beat(s) did not end clean: {} · the exit is {first}'s",
+            unclean.len(),
+            fired.len(),
+            named.join(" · ")
+        ),
+        code: *code,
+    }
+}
+
 /// One due beat through the one firer: the line prints (D8), the
-/// registry comes back (a reload may have swapped it), and `true` says
-/// a signal broke the beat's overlap wait — the caller stops the loop.
+/// registry comes back (a reload may have swapped it), `true` says
+/// a signal broke the beat's overlap wait — the caller stops the loop —
+/// and the fire's exit code rides beside them (#2455).
 fn fire_due(
     root: &Path,
     reg: ArmRegistry,
@@ -419,7 +451,7 @@ fn fire_due(
     wait: WaitSeam,
     run: &ResidentRun,
     stop: &std::rc::Rc<std::cell::Cell<bool>>,
-) -> (ArmRegistry, bool) {
+) -> (ArmRegistry, bool, u8) {
     let context = match run {
         ResidentRun::Direct(run) => FireCtx::new_with_execution(
             root.to_path_buf(),
@@ -436,12 +468,12 @@ fn fire_due(
             .with_provider_probes(nika_service_execution::access::provider_probes_env()),
         Err(error) => {
             println!("failed serve · {error}");
-            return (error.into_registry(), false);
+            return (error.into_registry(), false, exit::FILE);
         }
     };
-    let (line, _) = fire_beat(&ctx).into_parts();
+    let (line, code) = fire_beat(&ctx).into_parts();
     println!("{line}");
-    (ctx.into_registry(), stop.get())
+    (ctx.into_registry(), stop.get(), code)
 }
 /// The loop: the clock, the reload on change (« le fichier propose » —
 /// re-read, never cache; a broken edit is told and the last-good registry
@@ -507,7 +539,9 @@ fn serve(
     clock: &Clock,
     run: &ResidentRun,
     lifecycle: &ResidentLifecycle,
-) -> Result<(), String> {
+) -> Result<Vec<(String, u8)>, String> {
+    // Every due beat this rehearsal fired, with its fire's exit code (#2455).
+    let mut fired: Vec<(String, u8)> = Vec::new();
     // Set when a signal broke an overlap wait — the loop stops after
     // the current beat's line (a beat mid-run still finishes first).
     let stop = std::rc::Rc::new(std::cell::Cell::new(false));
@@ -543,7 +577,7 @@ fn serve(
     loop {
         let now = (clock.now)();
         if until.is_some_and(|u| now >= *u) {
-            return Ok(());
+            return Ok(fired);
         }
         let (reloaded, fresh_mtime) = reload_on_change(root, &path, reg, mtime);
         reg = reloaded;
@@ -561,18 +595,20 @@ fn serve(
                 println!("would fire {label} · slot {}", slot.at.timestamp());
                 continue;
             }
-            let (returned, broken) = fire_due(root, reg, index, &now, make_wait(), run, &stop);
+            let (returned, broken, code) =
+                fire_due(root, reg, index, &now, make_wait(), run, &stop);
             reg = returned;
+            fired.push((label, code));
             if broken {
-                return Ok(());
+                return Ok(fired);
             }
         }
         if args.once {
-            return Ok(());
+            return Ok(fired);
         }
         let secs = next_sleep_seconds(&reg, &now)?;
         if lifecycle.wait(SignedDuration::from_secs(secs), &clock.sleep) {
-            return Ok(());
+            return Ok(fired);
         }
     }
 }
@@ -959,6 +995,31 @@ mod tests {
         let nightly = history(dir.path(), "nightly");
         assert_eq!(nightly.lines().count(), 2, "seed + reload: {nightly}");
         assert!(nightly.contains("\"reason\":\"missed:3\""), "{nightly}");
+    }
+
+    /// #2455 · a rehearsal whose due beats all ended clean exits 0 and says nothing more; one
+    /// that fired a failing beat exits with that beat's code, after the others, and names it; a
+    /// failure outranks a pause, which alone exits 4.
+    #[test]
+    fn a_rehearsal_exits_with_the_first_failed_beat_and_names_it() {
+        let beat = |label: &str, code: u8| (label.to_owned(), code);
+        let clean = rehearsal_verdict(&[beat("doctor", exit::OK), beat("nightly", exit::OK)]);
+        assert_eq!((clean.code, clean.text.as_str()), (exit::OK, ""));
+        assert_eq!(rehearsal_verdict(&[]).code, exit::OK);
+        let out = rehearsal_verdict(&[
+            beat("doctor", exit::OK),
+            beat("ask", exit::PAUSED),
+            beat("bad", exit::WORKFLOW),
+            beat("unready", exit::ENV),
+        ]);
+        assert_eq!(out.code, exit::WORKFLOW, "{}", out.text);
+        assert_eq!(
+            out.text,
+            "serve · 3 of 4 due beat(s) did not end clean: ask paused (exit 4) · bad failed \
+             (exit 1) · unready failed (exit 3) · the exit is bad's"
+        );
+        let paused = rehearsal_verdict(&[beat("ask", exit::PAUSED)]);
+        assert_eq!(paused.code, exit::PAUSED, "{}", paused.text);
     }
 
     #[test]

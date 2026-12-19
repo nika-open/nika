@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 
 use nika_kernel::fs::FsWriteDyn;
 
+use crate::replace::kept_bits;
 use crate::{Durability, OwnedDir, ReplaceMode, TokioFs, replace_file};
 
 const VICTIM: &[u8] = b"export KEEP=1\n";
@@ -373,4 +374,92 @@ fn an_owned_directory_write_is_never_blocked_by_a_planted_name() {
         assert_eq!(std::fs::read_to_string(&destination).expect("read"), round);
         room.untouched(&planted, &destination);
     }
+}
+
+/// [`TokioFs`]'s write keeps a replaced file's bits and gives a new file,
+/// and one put in the place of a link, what the umask leaves.
+#[tokio::test]
+async fn the_kernel_write_keeps_a_replaced_files_mode() {
+    let room = Room::new();
+    let reference = room.folder.join("reference");
+    std::fs::write(&reference, b"x").expect("reference");
+    for mode in [0o600, 0o640, 0o444, 0o755] {
+        let path = room.folder.join(format!("kept-{mode:o}"));
+        std::fs::write(&path, b"old").expect("seed");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).expect("mode");
+        TokioFs.write(&path, b"new").await.expect("write");
+        assert_eq!(std::fs::read(&path).expect("read"), b"new");
+        assert_eq!(mode_of(&path), mode, "{mode:o}");
+    }
+    let link = room.folder.join("link");
+    symlink(&room.victim, &link).expect("link");
+    for path in [room.folder.join("fresh"), link] {
+        TokioFs.write(&path, b"new").await.expect("write");
+        assert_eq!(mode_of(&path), mode_of(&reference), "{}", path.display());
+    }
+    assert_eq!(std::fs::read(&room.victim).expect("victim"), VICTIM);
+}
+
+#[test]
+fn bits_kept_without_the_group_are_those_both_classes_had() {
+    for mode in 0..=0o7777 {
+        assert_eq!(kept_bits(mode, true), mode & 0o777, "{mode:o}");
+        let narrowed = kept_bits(mode, false);
+        let (group, others) = ((mode >> 3) & 0o7, mode & 0o7);
+        assert_eq!(narrowed & !0o777, 0, "{mode:o}");
+        assert_eq!(narrowed >> 6, (mode >> 6) & 0o7, "the owner's: {mode:o}");
+        for class in [(narrowed >> 3) & 0o7, narrowed & 0o7] {
+            assert_eq!(class, group & others, "{mode:o}");
+        }
+    }
+    assert_eq!(kept_bits(0o640, false), 0o600);
+    assert_eq!(kept_bits(0o755, false), 0o755);
+}
+
+/// A file of another group this account may give files to keeps that group
+/// with its bits; an account in one group only keeps its own.
+#[test]
+fn a_replaced_files_group_is_kept() {
+    use std::os::unix::fs::{MetadataExt as _, chown};
+    let room = Room::new();
+    let path = room.folder.join("shared");
+    std::fs::write(&path, b"old").expect("seed");
+    let own = std::fs::metadata(&path).expect("stat").gid();
+    let other = (0..=2000).find(|gid| *gid != own && chown(&path, None, Some(*gid)).is_ok());
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).expect("mode");
+    replace_file(
+        &path,
+        b"new",
+        ReplaceMode::KeepOr(0o666),
+        Durability::Unsynced,
+    )
+    .expect("replace");
+    let meta = std::fs::metadata(&path).expect("stat");
+    assert_eq!(meta.gid(), other.unwrap_or(own));
+    assert_eq!(mode_of(&path), 0o640);
+}
+
+/// On macOS a new file takes its folder's group, so a file made in the
+/// shared temporary folder carries a group an ordinary account cannot give.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_group_the_process_cannot_give_narrows_the_bits() {
+    use std::os::unix::fs::MetadataExt as _;
+    let room = Room::new();
+    let path = room.folder.join("foreign");
+    let shared = tempfile::Builder::new()
+        .tempfile_in("/private/tmp")
+        .expect("shared");
+    std::fs::set_permissions(shared.path(), std::fs::Permissions::from_mode(0o640)).expect("mode");
+    let foreign = shared.as_file().metadata().expect("stat").gid();
+    shared.persist(&path).expect("same volume");
+    replace_file(
+        &path,
+        b"new",
+        ReplaceMode::KeepOr(0o666),
+        Durability::Unsynced,
+    )
+    .expect("the write goes on");
+    let kept = std::fs::metadata(&path).expect("stat").gid() == foreign;
+    assert_eq!(mode_of(&path), if kept { 0o640 } else { 0o600 });
 }

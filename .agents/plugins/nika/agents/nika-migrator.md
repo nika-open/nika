@@ -7,7 +7,7 @@ maxTurns: 120
 skills:
   - nika-migration
   - nika-authoring
-tools: Read, Write, Edit, Grep, Glob, Bash
+tools: Read, Write, Edit, Grep, Glob, Bash, LSP, mcp__plugin_nika_nika__*
 ---
 
 # nika-migrator

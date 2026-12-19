@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 /// targets cannot be staged; a body that does not parse stages no child
 /// (its own check refuses it first).
 #[must_use]
-fn composition_siblings(body: &str) -> Vec<String> {
+pub fn composition_siblings(body: &str) -> Vec<String> {
     use nika_schema::raw::{RawAction, RawInvokeTarget};
     let Ok(wf) = nika_schema::parse(
         body,

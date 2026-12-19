@@ -80,7 +80,28 @@ need valid-payload-cwd 'This workspace uses Nika'
 need valid-payload-cwd "$ws_resolved"
 need valid-payload-cwd 'payload_cwd'
 need valid-payload-cwd 'One file can crawl sites and read feeds, fan out over many items'
-need valid-payload-cwd 'ideas, capture'
+need valid-payload-cwd 'load the skill nika-authoring'
+# The client lists the kit's surfaces itself: the map does not repeat them.
+deny valid-payload-cwd 'subagents nika-author'
+# The map is paid in every session: it stays under 3 KB.
+if [ "${#OUT}" -le 3072 ]; then pass "[valid-payload-cwd] ${#OUT} characters"; else
+  fail "[valid-payload-cwd] the map weighs ${#OUT} characters, over 3072"
+fi
+
+# 3b · a project file alone makes a Nika project; a folder with no trace of
+# Nika gets one line, never the map.
+PROJECT="$ROOT/project"
+mkdir -p "$PROJECT" "$ROOT/plain"
+printf 'nika: demo\n' >"$PROJECT/nika.yaml"
+play "$ROOT" "{\"cwd\":\"$PROJECT\"}"
+need project-file 'This workspace uses Nika'
+if command -v nika >/dev/null 2>&1; then
+  play "$ROOT" "{\"cwd\":\"$ROOT/plain\"}"
+  need plain-folder 'Nika is installed'
+  deny plain-folder 'This workspace uses Nika'
+fi
+play "$ROOT" '{}'
+deny chat-only 'Nika is installed'
 
 # 4 · payload cwd = a SUBDIR of a git workspace — the map must name the
 # resolved git root (the subdir law, proven lost 2026-07-12), with the
@@ -174,6 +195,27 @@ need plugin-behind 'nika spec --schema'
 need plugin-behind 'nika explain <code>'
 need plugin-behind 'the MCP oracle'
 deny plugin-behind 'Refresh the kit from your marketplace'
+deny plugin-behind 'marketplace copy on this machine'
+
+# 6b · a kit installed from a marketplace copy on this disk: the notice says
+# what that copy holds, so « refresh » is never the whole advice.
+SHELF="$HOME/.claude/plugins/marketplaces/nika/.agents/plugins/nika/.claude-plugin"
+INSTALLED="$HOME/.claude/plugins/cache/nika/nika/0.118.7"
+mkdir -p "$SHELF" "$INSTALLED/scripts" "$INSTALLED/.claude-plugin"
+cp "$REAL_HOOK" "$INSTALLED/scripts/session-context.sh"
+printf '%s\n' '{"version":"0.118.7"}' >"$INSTALLED/.claude-plugin/plugin.json"
+printf '%s\n' '{"version":"0.118.7"}' >"$SHELF/plugin.json"
+HOOK="$INSTALLED/scripts/session-context.sh"
+play "$ROOT" "{\"cwd\":\"$WS\"}"
+need nothing-newer-here 'holds 0.118.7 too: no newer kit is here'
+need nothing-newer-here 'nika spec --schema'
+need nothing-newer-here 'nika explain <code> (every finding), nika explain nika:<builtin>'
+printf '%s\n' '{"version":"0.119.0"}' >"$SHELF/plugin.json"
+play "$ROOT" "{\"cwd\":\"$WS\"}"
+need newer-here 'The marketplace copy on this machine holds 0.119.0.'
+need newer-here 'claude plugin update nika@nika'
+deny newer-here 'no newer kit is here'
+HOOK="$KIT/scripts/session-context.sh"
 
 # 7 · init's project copy has no plugin manifest. The producer stamps a
 # version in the copied hook; a newer binary must route to scaffold refresh,

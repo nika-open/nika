@@ -10,6 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use nika_check::CheckReport;
+use nika_cli_host::oracle::ChildAccess;
 use nika_providers::ExecutionAccessPlan;
 use nika_schema::raw::RawWorkflow;
 use nika_types::access::AccessClass;
@@ -103,7 +104,8 @@ impl BudgetVerdict {
 /// Preview the overridden pair, or emit the same refusal as `nika check`.
 /// `plan` is the run's frozen access plan, already resolved over the
 /// effective models (the `--model` override applied by the resolver);
-/// `budget` is what the real run's budget gate says, under a cap.
+/// `budget` is what the real run's budget gate says, under a cap; `children` what the seats of
+/// the children say (a blocked one stopped the preview before this, as it stops the run).
 #[allow(clippy::fn_params_excessive_bools, clippy::too_many_arguments)]
 pub(super) fn lane(
     file: &str,
@@ -113,7 +115,7 @@ pub(super) fn lane(
     skills: &nika_schema::ResolvedSkills,
     repair_target: nika_display::check_render::RepairTarget,
     model_override: Option<&str>,
-    (plan, budget): (&ExecutionAccessPlan, Option<&BudgetVerdict>),
+    (plan, budget, children): (&ExecutionAccessPlan, Option<&BudgetVerdict>, &ChildAccess),
     json: bool,
     theme: Theme,
     output_json: bool,
@@ -137,7 +139,7 @@ pub(super) fn lane(
                 if let Some(verdict) = seat_refusal(&wf, &report, plan, output_json || json) {
                     return verdict;
                 }
-                let shown = verdict(file, (&wf, &report), (plan, budget), json, theme);
+                let shown = verdict(file, (&wf, &report), (plan, budget, children), json, theme);
                 return RunVerdict::bare(shown);
             }
             Err(refused) => {
@@ -168,7 +170,13 @@ pub(super) fn lane(
     if let Some(verdict) = seat_refusal(wf, report, plan, output_json || json) {
         return verdict;
     }
-    RunVerdict::bare(verdict(file, (wf, report), (plan, budget), json, theme))
+    RunVerdict::bare(verdict(
+        file,
+        (wf, report),
+        (plan, budget, children),
+        json,
+        theme,
+    ))
 }
 
 /// The SAME refusal the runtime's admission belt speaks
@@ -217,7 +225,7 @@ fn seat_lines(
 fn verdict(
     file: &str,
     (wf, report): (&RawWorkflow, &CheckReport),
-    (plan, budget): (&ExecutionAccessPlan, Option<&BudgetVerdict>),
+    (plan, budget, children): (&ExecutionAccessPlan, Option<&BudgetVerdict>, &ChildAccess),
     json: bool,
     theme: Theme,
 ) -> u8 {
@@ -225,6 +233,9 @@ fn verdict(
         let mut payload = project_access(nika_check::plan::payload(file, wf, report), plan);
         if let Some(budget) = budget {
             payload["budget"] = budget.json();
+        }
+        if !children.is_empty() {
+            payload["access_children"] = children.json();
         }
         println!("{payload:#}");
         return exit::OK;
@@ -272,6 +283,10 @@ fn verdict(
     }
     for line in super::seat_terms_lines(plan) {
         println!("{line}");
+    }
+    // #2424 · the fallback children the run would warn about, in the run's own words.
+    for warning in &children.warnings {
+        println!("access: {warning}");
     }
     if let Some(budget) = budget {
         println!("{}", budget.line());
@@ -413,7 +428,7 @@ mod tests {
                 &nika_schema::ResolvedSkills::default(),
                 nika_display::check_render::RepairTarget::Stdin,
                 model_override,
-                (&seated_plan(), None),
+                (&seated_plan(), None, &super::ChildAccess::default()),
                 false,
                 crate::Theme::new(false, true, false),
                 false,
@@ -501,7 +516,7 @@ mod tests {
                     &nika_schema::ResolvedSkills::default(),
                     nika_display::check_render::RepairTarget::Stdin,
                     model_override,
-                    (&seated_plan(), None),
+                    (&seated_plan(), None, &super::ChildAccess::default()),
                     false,
                     crate::Theme::new(false, true, false),
                     false,
@@ -540,7 +555,7 @@ mod tests {
             &nika_schema::ResolvedSkills::default(),
             nika_display::check_render::RepairTarget::Stdin,
             None,
-            (&plan, None),
+            (&plan, None, &super::ChildAccess::default()),
             false,
             crate::Theme::new(false, true, false),
             false,

@@ -1,0 +1,180 @@
+# Recipe · review one pull request: four reviewers read the same diff at once, each through its
+# own lens (logic, contracts between files, data and security, runtime), on the strong model; one
+# referee of the same strength checks every finding against the diff and merges duplicates.
+#
+#   diff ─┐
+#   about ─┴─ review ×4 (one wave) ── grounded (jq) ── referee ── ranked (jq) ── save_json
+#
+# Prepare the input: gh pr diff <n> -R <owner/repo> > in/pr/pr.diff, and the title and body in
+# in/pr/pr.md. Run: nika run workflow.nika --max-cost-usd 20 (it runs on the Codex seat).
+# Measured: the strong model in every lens is what wins; the same lenses on a fast model, or
+# eleven fast reviewers split by files, lost to one strong agent.
+nika: pr-review
+
+model: openai/gpt-6-astra
+
+run:
+  clock: system
+  access: { via: codex, protocol: acp }
+
+inputs:
+  dir:
+    type: string
+    required: false
+    default: "./in/pr"
+    description: "Folder holding pr.diff (a unified diff) and pr.md (title and description)."
+  out:
+    type: string
+    required: false
+    default: "./out/pr-review"
+
+const:
+  lenses:
+    - { name: logic, look: "Logic inside each changed function: inverted or incomplete conditions, wrong boolean operator, wrong variable or argument passed, off-by-one and boundary values, missing return, null and empty cases, values that are compared without being normalised the same way." }
+    - { name: contracts, look: "Contracts between files: for every function, route, schema or type the diff adds or changes, list its callers and consumers in the diff and compare what is returned with what they read; parameter names against the route that fills them; a wrapper that returns a different shape in one of its branches; a test whose request does not match the route or the behaviour it names." }
+    - { name: data_security, look: "Data and security: who is allowed to do this and is the check right; input that is trusted, not validated, not deduplicated or not normalised; what is written to the database or to a token store and whether the next reader can use it; parse errors that become a 500; secrets and personal data." }
+    - { name: runtime, look: "Runtime behaviour over time: promises not awaited or not handled, state read before it is loaded, stale values kept after a refresh, configuration and feature flags the new path forgets, side effects such as emails sent to the wrong people or twice, failures that are swallowed." }
+
+permits:
+  tools: ["nika:jq", "nika:read", "nika:write"]
+  fs:
+    read: ["./in/**"]
+    write: ["./out/**"]
+
+tasks:
+  diff:
+    invoke:
+      tool: "nika:read"
+      args: { path: "${{ inputs.dir }}/pr.diff" }
+
+  about:
+    invoke:
+      tool: "nika:read"
+      args: { path: "${{ inputs.dir }}/pr.md" }
+
+  review:
+    with:
+      diff: ${{ tasks.diff.output }}
+      about: ${{ tasks.about.output }}
+    for_each:
+      items: ${{ const.lenses }}
+      max_parallel: 4
+      fail_fast: false
+    timeout: "15m"
+    on_error:
+      recover: null
+    returns:
+      object:
+        findings:
+          array:
+            object:
+              file: string
+              quote: string
+              severity: { enum: [low, medium, high, critical] }
+              title: string
+              why: string
+              fix: string
+    infer:
+      system: |
+        You are a senior engineer reviewing a pull request before it is merged. Other reviewers
+        cover the other angles: stay on yours and go deep. Report every real defect this change
+        introduces that your angle shows. Go through the diff file by file, then across files.
+        For each defect copy one line of the diff, character for character, as evidence, without
+        its leading + or -. Say the concrete failure: which input or state, what goes wrong. No
+        style remark, no praise, no finding you cannot show in the diff.
+      prompt: |
+        Your angle (${{ item.name }}): ${{ item.look }}
+
+        The pull request:
+        ----------
+        ${{ with.about }}
+        ----------
+        Its complete diff:
+        ----------
+        ${{ with.diff }}
+        ----------
+
+  # Every finding keeps its evidence: a quote that is not in the diff is marked, never hidden.
+  grounded:
+    with:
+      r: ${{ tasks.review.output }}
+      diff: ${{ tasks.diff.output }}
+      lenses: ${{ const.lenses }}
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: { r: "${{ with.r }}", diff: "${{ with.diff }}", lenses: "${{ with.lenses }}" }
+        expression: >-
+          .diff as $d | .lenses as $l
+          | [.r | to_entries[] | select(.value != null) | .key as $k
+             | .value.findings[] | . + {lens: $l[$k].name,
+                 quoted: ((.quote | gsub("^[+\\- \\t]+|\\s+$"; "")) as $q
+                          | ($q | length) > 3 and ($d | contains($q)))}]
+          | to_entries | map({id: (.key + 1)} + .value)
+
+  referee:
+    with:
+      g: ${{ tasks.grounded.output }}
+      diff: ${{ tasks.diff.output }}
+    timeout: "15m"
+    returns:
+      object:
+        summary: string
+        kept:
+          array:
+            object:
+              ids: { array: integer }
+              severity: { enum: [low, medium, high, critical] }
+              title: string
+              why: string
+              fix: string
+        dropped:
+          array:
+            object: { id: integer, reason: string }
+    infer:
+      system: |
+        You are the lead reviewer. Four reviewers read the same diff and their findings overlap.
+        For each finding, open the diff at the quoted line and try to refute it. Drop it only when
+        the diff shows it is wrong, when it is a style remark, or when it describes no failure;
+        say why in one sentence. Merge findings that name the same defect into one entry that
+        lists all their ids. Two defects on the same line stay two entries. Keep a low severity
+        defect that is real. Order from most to least severe. The summary is two sentences: can
+        this be merged, and what must change first.
+      prompt: |
+        Findings: ${{ with.g }}
+
+        The diff:
+        ----------
+        ${{ with.diff }}
+        ----------
+
+  ranked:
+    with:
+      ref: ${{ tasks.referee.output }}
+      g: ${{ tasks.grounded.output }}
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: { ref: "${{ with.ref }}", g: "${{ with.g }}" }
+        expression: >-
+          . as $in
+          | (.g | map({key: (.id | tostring), value: .}) | from_entries) as $by
+          | {critical: 0, high: 1, medium: 2, low: 3} as $rank
+          | [.ref.kept[] | . as $k | ([.ids[] | $by[tostring] | select(. != null)]) as $src
+             | select($src | length > 0)
+             | {file: $src[0].file, quote: ([$src[] | select(.quoted)] + $src)[0].quote,
+                severity, title, why, fix, lenses: ([$src[].lens] | unique)}]
+          | sort_by($rank[.severity]) as $f
+          | {summary: $in.ref.summary, findings: $f}
+    extract:
+      n: ".findings | length"
+
+  save_json:
+    with:
+      r: ${{ tasks.ranked.output }}
+    invoke:
+      tool: "nika:write"
+      args: { path: "${{ inputs.out }}/review.json", content: "${{ with.r }}", create_dirs: true, overwrite: true }
+
+outputs:
+  review: ${{ tasks.ranked.output }}

@@ -1683,7 +1683,7 @@ pub const fn nika_service_execution::ServiceExecutionDriver::execution_id(&self)
 pub fn nika_service_execution::ServiceExecutionDriver::for_local_interface(context: nika_execution::service::ExecutionContext<'_>, display_root: impl core::convert::Into<std::path::PathBuf>) -> core::option::Option<Self>
 pub const fn nika_service_execution::ServiceExecutionDriver::guard_home(&self) -> core::option::Option<&nika_runtime_guard::guard_ledger::GuardHome>
 pub fn nika_service_execution::ServiceExecutionDriver::new(context: nika_execution::service::ExecutionContext<'_>, display_root: impl core::convert::Into<std::path::PathBuf>) -> core::option::Option<Self>
-pub fn nika_service_execution::ServiceExecutionDriver::reached_children(&self) -> alloc::vec::Vec<nika_service_execution::ReachedChild>
+pub fn nika_service_execution::ServiceExecutionDriver::reached_children(&self, inputs: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>, served: &alloc::collections::btree::set::BTreeSet<alloc::string::String>) -> alloc::vec::Vec<nika_service_execution::ReachedChild>
 pub const fn nika_service_execution::ServiceExecutionDriver::report(&self) -> &nika_check::CheckReport
 pub fn nika_service_execution::ServiceExecutionDriver::resolve_access_plan(&self, model_override: core::option::Option<&str>, pin: core::option::Option<&str>) -> nika_providers::plan::ExecutionAccessPlan
 pub fn nika_service_execution::ServiceExecutionDriver::resolve_access_plan_over(&self, model_override: core::option::Option<&str>, pin: core::option::Option<&str>, probes: &[nika_providers_access::probe::ProviderProbe]) -> nika_providers::plan::ExecutionAccessPlan

@@ -1103,6 +1103,7 @@ pub fn nika_catalog::export::CatalogExport::as_any(&self) -> &(dyn core::any::An
 pub nika_catalog::export::ModelExport::capabilities: nika_catalog::export::CapabilitiesExport
 pub nika_catalog::export::ModelExport::context_window_tokens: u32
 pub nika_catalog::export::ModelExport::id: &'static str
+pub nika_catalog::export::ModelExport::interface: core::option::Option<&'static str>
 pub nika_catalog::export::ModelExport::max_output_tokens: u32
 pub nika_catalog::export::ModelExport::model: &'static str
 pub nika_catalog::export::ModelExport::paste_id: alloc::string::String

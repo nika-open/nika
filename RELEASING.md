@@ -339,6 +339,12 @@ without an explicit operator decision.
    `python3 scripts/resync-mirror.py --ref v<NEXT>` in `nika-plugins` and
    opens a reviewable PR. Never copy `nika-plugins@main` back into `.agents/`:
    that reverses ownership and can downgrade a prepared engine release.
+   A fresh install gets the kit of its binary only once that PR is merged, so
+   the release waits for it. Dispatch `release-heal` instead of waiting for
+   its daily run, approve the PR's workflow run (a bot opened the PR, so its
+   required checks do not start alone), merge on green, then confirm that
+   `engine_ref` in `mirror.json` names the new tag. The kit a tag carries is
+   the one on `main` when it is cut: merge the teaching of a feature first.
 
 6. **Close the release record.** Add the engine release entry to the pinned
    `nika-spec/timeline/timeline.yaml`, let its timeline CI re-prove the tag and

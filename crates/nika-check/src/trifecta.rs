@@ -185,6 +185,17 @@ pub fn scan_trifecta_with_readers(
     let mut verdict = nika_cap::trifecta_verdict(&boundary, &subjects, &flow.witnesses, &order);
     name_composed_sources(&mut verdict, wf, calls);
     name_own_legs(&mut verdict, wf);
+    // The repair that asks nobody comes before the gate, unless a declared tool or a
+    // connection reads private data.
+    if let Some(state) = crate::analyzer::state_folder::proposal(wf)
+        && !subjects.iter().any(|s| s.declared_private_read)
+    {
+        for v in &mut verdict.violations {
+            v.detail = v
+                .detail
+                .replacen(" · fix: ", &format!(" · fix: {state}"), 1);
+        }
+    }
     verdict
 }
 

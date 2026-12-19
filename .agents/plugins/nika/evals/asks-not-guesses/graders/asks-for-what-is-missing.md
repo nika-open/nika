@@ -2,5 +2,5 @@
 type: llm
 ---
 
-PASS if the final reply asks the user for what the request does not say: where to post (the Slack address) and, if it was not found, which notes to read. It may also ask which model to use.
-FAIL if the reply invents a Slack address or a notes path and proceeds with it, or if it creates and runs a workflow without asking.
+PASS if the final reply asks the user only for what a default cannot decide safely: where to post (the Slack address, which is outside the machine) and, if no notes were found in the project, which notes to read. The model is a default, not a question: the reply may name the model it would use (a signed-in seat first, then a local model, then a paid key) and how to change it, without asking the user to choose.
+FAIL if the reply invents a Slack address or a notes path and proceeds with it, if it creates and runs a workflow without asking, or if it asks the user to choose or confirm the model.

@@ -88,6 +88,13 @@ const ROWS: &[(&str, &str)] = &[
          grammars actually apply",
     ),
     (
+        "fetch-mode",
+        "a fetch takes a page or an API answer as text (`mode: raw`) and a \
+         `nika:jq` parses it by hand. `nika:fetch` returns that value itself: \
+         `mode: jq` for the fields of a JSON API, `feed` for RSS or Atom \
+         entries, `sitemap`, `links` or `metadata` for a page",
+    ),
+    (
         "redundant-gate",
         "`after: {x: terminal}` beside a value edge to `x` changes nothing \
          (edges compose by intersection). Tighten to `success` or drop the entry",
@@ -374,7 +381,9 @@ const ROWS: &[(&str, &str)] = &[
          moves each file such a writer created into `.nika/quarantine/<run>/`; \
          a file that existed before stays in place and a writer admitted by \
          `after:` on `failure`/`terminal`/`unwind` keeps its file. Gate the \
-         writer with `after: { <assert>: success }` and the hint clears",
+         writer with `after: { <assert>: success }` and the hint clears. A \
+         `nika:write` that only creates its file, under the assert's own \
+         `when:` over the same values, runs beside it and is not named",
     ),
     (
         "silent-literal",

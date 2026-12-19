@@ -29,12 +29,13 @@ path; an edit `nika:edit`. A program with no builtin twin (a test runner,
 git) stays an `exec:` with `permits.exec` naming that one program and its
 row in the file's exec ledger. Your own
 judgement becomes an `infer:` with `schema:` when its output is data and
-`max_tokens:` always, and no model: step 4 chooses it. A value you typed
+`max_tokens:` always, and no `model:` yet: step 4 picks the model and says
+which one; the model is never a question here. A value you typed
 becomes an `inputs:` entry when it changes from run to run, a `const:` when
 it does not. A key or token seen in the conversation never enters the file: it is
 a `secrets:` entry naming its store, and you say which variable to set.
 
-**3 · Make it the richest honest version.** The kit ships two guides for this, `capabilities.md` and
+**3 · Make the smallest graph that does the job.** The kit ships two guides for this, `capabilities.md` and
 `job-anatomy.md`, in the `nika-authoring` skill's `references/` folder where
 the plugin is installed. A project where `nika init` ran holds the
 references its binary carried, under
@@ -49,11 +50,12 @@ Offer `nika init` for what it gives, the references of the installed binary,
 whatever they are, and not as the way to get these two guides; do not run it
 unasked, since it writes files in the project.
 
-Add by default what does not widen the effects the conversation had:
-validation of what it reads, state between runs when it will repeat,
-dedupe, a bounded fan-out where you did items one by one, retry and a
-marked degraded result for a dead source, typed schemas, a `nika:assert`
-budget, a run report. The effects stay exactly the conversation's: the
+Add only what running this work again needs, and nothing that widens the
+effects the conversation had: state between runs when it will repeat, a
+bounded fan-out where you did items one by one, a retry and a marked result
+for a source that can fail, a typed schema where a model value feeds an
+effect. Steps the conversation did one after another but that need nothing
+from each other share a wave. The effects stay exactly the conversation's: the
 same hosts, paths, programs and kind of model. Name in one line each the
 upgrades that would widen them (a new send, a new host, paid inference, a
 seat route, a new program or MCP server, a write outside those paths);

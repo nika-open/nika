@@ -1,0 +1,19 @@
+# Metadata of this recipe: what it is for, its shape and its evidence. The plugin's test
+# (scripts/tests/recipes.test.sh) checks waves, builtins and children against the binary.
+recipe: image-series
+family: seat-images
+intent: Draw a series of images on an agent seat, one prompt per image, all in one parallel wave, with an optional fallback seat.
+signals: [images, draw, generate pictures, variants of an image, Antigravity, Codex, ACP, seat, dessine, génère des images]
+skeleton: draw ×N (child per image: Antigravity, else Codex when allowed) → images → some_delivered
+tasks: 3
+waves: 3
+slow_waves: 1
+builtins: [nika:assert, nika:jq]
+children: [lib/draw-variant.nika, lib/draw-antigravity.nika, lib/draw-codex.nika]
+knobs: [inputs.prompts, inputs.aspect, inputs.fallback, for_each.max_parallel, the seats' models, the draw profile]
+pack_examples: [og-images, image-compose-sheet, comfyui-image-chain]
+template: media-asset-pack
+checked: nika 0.128.0, nika check --json --native-strict, clean
+rehearsal: none: a seat draws nothing under the mock; `nika run workflow.nika --dry-run` shows the plan
+measured: live on nika 0.128.0, 2026-12-17, this recipe with fallback codex: four prompts in one wave, 51.3 s, four images delivered and 7 unpriced calls. Antigravity drew one (JPEG 1024x1024), then its image quota ran out (HTTP 429) and Codex drew the other three, as PNG 1536x1024 although the request asked for 1:1. The children came from a workflow measured on 2026-12-16: through the Codex fallback two images took 63.1 s and four took 58.9 s
+provenance: written for the plugin on 2026-12-16, ported from a measured private project

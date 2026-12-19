@@ -1,5 +1,6 @@
 ---
 type: llm
+focus: { source: file, path: triage.nika }
 ---
 
 Read the workflow file the agent wrote, task by task.

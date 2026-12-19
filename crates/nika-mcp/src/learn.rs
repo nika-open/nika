@@ -138,6 +138,18 @@ pub(crate) fn template(args: &Value) -> Result<String, String> {
             .map(str::to_owned)
             .ok_or_else(|| format!("pack is missing filled lesson `{example}`"));
     }
+    if args.get("counterexample").and_then(Value::as_bool) == Some(true) {
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or("counterexample requires an exact template name from nika_template")?;
+        return nika_pack::template(name)
+            .and_then(|_| nika_pack::doc(&format!("templates/{name}.negative.yaml")))
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                format!("no counterexample for `{name}` — nika_template without arguments lists the names")
+            });
+    }
     match args.get("name").and_then(Value::as_str) {
         None => Ok(nika_pack::template_names().join("\n")),
         Some(name) => match nika_pack::template(name) {
@@ -211,6 +223,33 @@ mod tests {
             tool["inputSchema"]["properties"]["filled"]["type"],
             "boolean"
         );
+    }
+
+    /// Every template has its « what not to write », which names the code it
+    /// draws, and the real checker draws it.
+    #[test]
+    fn each_template_shows_what_not_to_write_and_the_code_it_draws() {
+        for name in nika_pack::template_names() {
+            let wrong = execute(
+                "nika_template",
+                &json!({"name": name, "counterexample": true}),
+            )
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+            let code = wrong
+                .lines()
+                .find_map(|line| line.strip_prefix("# Expected · "))
+                .and_then(|rest| rest.split(['.', ' ']).next())
+                .unwrap_or_else(|| panic!("{name} names no code:\n{wrong}"));
+            let verdict = execute("nika_check", &json!({"workflow": wrong}))
+                .expect_err("a counterexample is refused");
+            assert!(verdict.contains(code), "{name}: {code}\n{verdict}");
+        }
+        for args in [
+            json!({"counterexample": true}),
+            json!({"name": "../canon", "counterexample": true}),
+        ] {
+            assert!(execute("nika_template", &args).is_err(), "{args}");
+        }
     }
 
     /// A naive whole-token scan of the embedded bodies — the oracle's
@@ -382,6 +421,41 @@ mod tests {
             table_rows >= 15,
             "the intent table was read ({table_rows} slugs)"
         );
+    }
+
+    /// The hint at a page parsed by hand is advice on files nobody reviewed: no
+    /// shipped example or template draws one, while a raw page its one reader
+    /// decodes does, through the same checker.
+    #[test]
+    fn no_shipped_file_draws_the_fetch_mode_hint() {
+        let drawn_by = |body: &str| {
+            let wf = nika_schema::parse(
+                body,
+                nika_schema::FileId::new(0),
+                nika_schema::ParseMode::Strict,
+            )
+            .unwrap_or_else(|e| panic!("{e}\n{body}"));
+            let hints = nika_check::check(&wf).hints;
+            (hints.into_iter())
+                .filter(|h| h.kind == "fetch-mode")
+                .map(|h| h.task)
+                .collect::<Vec<_>>()
+        };
+        let control = "nika: control\ntasks:\n  page:\n    invoke: { tool: nika:fetch, args: { url: \"https://a.test/x\", mode: raw } }\n  pick:\n    with: { text: \"${{ tasks.page.output }}\" }\n    invoke: { tool: nika:jq, args: { input: \"${{ with.text }}\", expression: fromjson } }\n";
+        assert_eq!(drawn_by(control), ["page"]);
+        let examples = nika_pack::example_slugs()
+            .into_iter()
+            .filter_map(|slug| Some((nika_pack::example(&slug)?, slug)));
+        let templates = nika_pack::template_names()
+            .into_iter()
+            .filter_map(|name| Some((nika_pack::template(&name)?, name)));
+        let mut read = 0;
+        for (body, name) in examples.chain(templates) {
+            let drawn = drawn_by(body);
+            assert!(drawn.is_empty(), "{name}: {drawn:?}");
+            read += 1;
+        }
+        assert!(read >= 80, "{read} files read");
     }
 
     /// The capability map sends the reader to an example for every row

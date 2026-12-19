@@ -1,0 +1,19 @@
+# Metadata of this recipe: what it is for, its shape and its evidence. The plugin's test
+# (scripts/tests/recipes.test.sh) checks waves, builtins and children against the binary.
+recipe: fan-out-map
+family: fan-out
+intent: Do the same typed step for every item of a list, all at once, and report what failed.
+signals: [for each, every item, each of, batch, all of these, list of, pour chaque, chacun, en lot]
+skeleton: each ×N (one wave) → joined → some_answered → save (always)
+tasks: 4
+waves: 4
+slow_waves: 1
+builtins: [nika:assert, nika:jq, nika:write]
+children: []
+knobs: [for_each.max_parallel, for_each.max_items, for_each.fail_fast, for_each.deadline, on_error.recover, retry.on_codes]
+pack_examples: [07-for-each-locales, 18-bounded-batch, competitor-radar]
+template: fanout
+checked: nika 0.128.0, nika check --json --native-strict, clean
+rehearsal: passes end to end (3 items, 4 tasks); an empty list skips the fan and some_answered fails, the report is still written
+measured: no live run yet: only the rehearsal above
+provenance: written for the plugin on 2026-12-16

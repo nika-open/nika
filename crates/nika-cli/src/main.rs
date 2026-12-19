@@ -185,11 +185,13 @@ enum Command {
     #[command(hide = true, display_order = 41)]
     Explain {
         /// An error code (`NIKA-440` · bare `440` · `DAG-003`), a hint
-        /// identity (`jq-as-map` · `native-first/006`), or a workflow
-        /// file path (`*.nika` · `-` reads stdin).
+        /// identity (`jq-as-map` · `native-first/006`), a builtin
+        /// (`nika:fetch`), or a workflow file path (`*.nika` · `-` reads
+        /// stdin).
         code: String,
-        /// File form only: emit the versioned machine projection
+        /// File form: emit the versioned machine projection
         /// (`explain_version: 1` · the check report's own vocabulary).
+        /// Builtin form: the same page as data.
         #[arg(long)]
         json: bool,
         /// File form only: include the learned-truth forecast — duration/

@@ -1,0 +1,19 @@
+# Metadata of this recipe: what it is for, its shape and its evidence. The plugin's test
+# (scripts/tests/recipes.test.sh) checks waves, builtins and children against the binary.
+recipe: fallback-route
+family: fallback
+intent: Answer through a first model route, fall back to a second only when the first fails, and say which answered and why.
+signals: [fallback, if it fails, backup model, failover, retry with another, sinon, en repli, si ça échoue]
+skeleton: primary (retried) → why_primary (only on failure) → fallback → picked (group fold) → admit_answer → save
+tasks: 6
+waves: 6
+slow_waves: 2
+builtins: [nika:assert, nika:jq, nika:write]
+children: []
+knobs: [retry.on_codes, on_error.skip, on_error.on_codes, infer.model on the fallback, group]
+pack_examples: [12-failure-routing, 24-recover-optional-file]
+template: 
+checked: nika 0.128.0, nika check --json --native-strict, clean
+rehearsal: passes: route A becomes the mock and answers, the fallback is cancelled; route B's pin is called for real only when route A fails
+measured: no live run yet: only the rehearsal above
+provenance: written for the plugin on 2026-12-16

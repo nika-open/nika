@@ -116,6 +116,11 @@ pub struct ModelExport {
     pub model: &'static str,
     /// Pasteable workflow id (`xai/grok-3`) — canonical provider + wire id.
     pub paste_id: String,
+    /// `decision` for a model that answers a bounded choice natively and
+    /// only an `infer:` with `classify:`; absent for a model that answers
+    /// with text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interface: Option<&'static str>,
     /// Maximum context window in tokens (input + output combined).
     pub context_window_tokens: u32,
     /// Maximum tokens the model can emit in one response.
@@ -229,6 +234,7 @@ fn model_export(provider_id: &str, m: &ProviderModel) -> ModelExport {
         id: m.id,
         model: m.model,
         paste_id: format!("{provider_id}/{}", m.model),
+        interface: (!m.interface.is_generative()).then(|| m.interface.as_str()),
         context_window_tokens: m.context_window_tokens,
         max_output_tokens: m.max_output_tokens,
         capabilities: CapabilitiesExport {

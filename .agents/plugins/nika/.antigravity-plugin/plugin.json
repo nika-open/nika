@@ -1,0 +1,30 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "nika",
+  "displayName": "Nika",
+  "version": "0.128.1",
+  "description": "Turn a task you repeat into a checked Nika workflow: checked before it runs, run with the model you choose, proven afterwards. 5 skills, the 14 commands as skills, 4 hooks (session context, the guard before a nika run, the check after a workflow edit, the stop gate) and the read-only Nika MCP oracle. Requires the nika binary: brew install nika-open/tap/nika",
+  "logo": "assets/nika-logo.png",
+  "suggestedPrompts": [
+    "Turn one task I repeat into a checked Nika workflow: restate it, show the plan, and ask me once before writing the file.",
+    "Explain what this Nika workflow does, what it can reach and what a run would cost, without running it.",
+    "Check every Nika workflow in this project and tell me which one is not ready to run, and why."
+  ],
+  "author": {
+    "name": "Nika",
+    "email": "nika@supernovae.studio",
+    "url": "https://nika.sh"
+  },
+  "homepage": "https://docs.nika.sh",
+  "repository": "https://github.com/nika-open/nika",
+  "license": "Apache-2.0",
+  "keywords": [
+    "nika",
+    "workflow",
+    "yaml",
+    "ai-workflows",
+    "agent",
+    "audit",
+    "mcp"
+  ]
+}

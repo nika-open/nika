@@ -1007,6 +1007,9 @@ impl<T> tracing::instrument::WithSubscriber for nika_cli_host::door::DoorId
 impl<T> typenum::type_operators::Same for nika_cli_host::door::DoorId
 pub type nika_cli_host::door::DoorId::Output = T
 pub mod nika_cli_host::explain
+pub mod nika_cli_host::explain::builtin
+pub fn nika_cli_host::explain::builtin::is_builtin(wire: &str) -> bool
+pub fn nika_cli_host::explain::builtin::run(wire: &str, json: bool, theme: nika_display::theme::Theme) -> nika_cli_host::output::VerbOutput
 #[non_exhaustive] pub enum nika_cli_host::explain::Door
 pub nika_cli_host::explain::Door::Cli
 pub nika_cli_host::explain::Door::Oracle
@@ -2139,10 +2142,13 @@ pub fn nika_cli_host::oracle::AuditOptions<'a>::null_value() -> T
 #[non_exhaustive] pub struct nika_cli_host::oracle::ChildAccess
 pub nika_cli_host::oracle::ChildAccess::actions: alloc::vec::Vec<nika_cli_host::oracle::Action>
 pub nika_cli_host::oracle::ChildAccess::blockers: alloc::vec::Vec<alloc::string::String>
+pub nika_cli_host::oracle::ChildAccess::code: core::option::Option<alloc::string::String>
 pub nika_cli_host::oracle::ChildAccess::warnings: alloc::vec::Vec<alloc::string::String>
 impl nika_cli_host::oracle::ChildAccess
 pub fn nika_cli_host::oracle::ChildAccess::boot_field(&self) -> core::option::Option<(&'static str, nika_types::resource::Value)>
 pub fn nika_cli_host::oracle::ChildAccess::is_empty(&self) -> bool
+pub fn nika_cli_host::oracle::ChildAccess::json(&self) -> serde_json::value::Value
+pub fn nika_cli_host::oracle::ChildAccess::refusal(&self) -> core::option::Option<(&str, alloc::string::String)>
 impl core::clone::Clone for nika_cli_host::oracle::ChildAccess
 pub fn nika_cli_host::oracle::ChildAccess::clone(&self) -> nika_cli_host::oracle::ChildAccess
 impl core::cmp::Eq for nika_cli_host::oracle::ChildAccess
@@ -2769,6 +2775,7 @@ pub type nika_cli_host::probe::ImageProbe::NoneType = T
 pub fn nika_cli_host::probe::ImageProbe::null_value() -> T
 pub struct nika_cli_host::probe::KitProbe
 pub nika_cli_host::probe::KitProbe::client: alloc::string::String
+pub nika_cli_host::probe::KitProbe::offered: core::option::Option<alloc::string::String>
 pub nika_cli_host::probe::KitProbe::version: alloc::string::String
 impl core::clone::Clone for nika_cli_host::probe::KitProbe
 pub fn nika_cli_host::probe::KitProbe::clone(&self) -> nika_cli_host::probe::KitProbe

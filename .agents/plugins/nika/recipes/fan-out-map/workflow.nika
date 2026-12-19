@@ -1,0 +1,110 @@
+# Recipe · fan-out / fan-in: the same typed step for every item of a list, all at once.
+#
+#   each ×N (one wave, max_parallel 4) ── joined ── some_answered ── save (always)
+#
+# One `for_each` task is the whole fan: its items start together up to `max_parallel`, a list
+# longer than `max_items` is refused before the first call (never truncated, so no separate
+# guard task is needed), an empty list skips the fan, and
+# `fail_fast: false` with `recover: null` lets one bad item become `null` instead of killing
+# the batch. The join zips the inputs with the answers, drops the failures and counts them, so
+# a run where every item died never reads as a quiet one.
+#
+# Adapt: the item step (an `infer:` here; a `nika:fetch`, a child workflow, an `agent:`);
+# `returns:`; `max_parallel` (a host or a rate limit decides it); `model:`.
+# Rehearse with no model call: nika run workflow.nika --model mock/echo --max-cost-usd 0.10
+nika: fan-out-map
+
+model: ollama/qwen3.5:4b # zero key; put the person's own route here (`nika catalog` lists them)
+
+run:
+  clock: system
+
+inputs:
+  items:
+    type: { array: string }
+    required: false
+    default:
+      - "The app crashes when I rotate my phone during checkout."
+      - "Can I pay by bank transfer instead of card?"
+      - "Love the new dark mode, but the icons are hard to see."
+    description: "The items to process, 1 to 50."
+  out:
+    type: string
+    required: false
+    default: "./out/fan-out-map"
+    description: "The folder the results go to; keep it under ./out/ or widen permits.fs.write."
+
+permits:
+  tools: ["nika:assert", "nika:jq", "nika:write"]
+  fs:
+    write: ["./out/**"]
+
+tasks:
+  # The one slow wave: every item at once, bounded.
+  each:
+    for_each:
+      items: ${{ inputs.items }}
+      max_parallel: 4
+      max_items: 50
+      fail_fast: false
+      deadline: "10m"
+    timeout: "90s"
+    retry:
+      max_attempts: 2
+      backoff_ms: 2000
+      on_codes: [NIKA-INFER-001, NIKA-INFER-002]
+    on_error:
+      recover: null
+    returns:
+      object:
+        kind: { enum: ["bug", "question", "praise", "request", "other"] }
+        reply: { string: { min_len: 1, max_len: 280 } }
+    infer:
+      temperature: 0
+      max_tokens: 2048
+      system: |
+        You triage one customer message. kind is the single best label. reply is the first
+        answer a support agent would send: at most 280 characters, specific to the message,
+        no greeting formula, no promise the message does not justify.
+      prompt: |
+        Message, between the two rows of dashes:
+        ----------
+        ${{ item }}
+        ----------
+
+  joined:
+    with:
+      items: ${{ inputs.items }}
+      got: ${{ tasks.each.output }}
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: { items: "${{ with.items }}", got: "${{ with.got }}" }
+        expression: >-
+          [.items, (.got // [])] | transpose
+          | {rows: [.[] | select(.[1] != null) | {item: .[0]} + .[1]],
+             failed: [.[] | select(.[1] == null) | .[0]]}
+          | . + {asked: ((.rows | length) + (.failed | length)), answered: (.rows | length)}
+
+  # The run fails when no item came back; the report below is still written.
+  some_answered:
+    with:
+      j: ${{ tasks.joined.output }}
+    invoke:
+      tool: "nika:assert"
+      args:
+        condition: ${{ with.j.answered > 0 }}
+        message: "no item was answered: see failed in the report and the trace"
+
+  save:
+    after: { some_answered: terminal }
+    with:
+      j: ${{ tasks.joined.output }}
+    invoke:
+      tool: "nika:write"
+      args: { path: "${{ inputs.out }}/report.json", content: "${{ with.j }}", create_dirs: true, overwrite: true }
+
+outputs:
+  answered: ${{ tasks.joined.output.answered }}
+  failed: ${{ tasks.joined.output.failed }}
+  rows: ${{ tasks.joined.output.rows }}

@@ -185,7 +185,7 @@ fn each_seat_lists_its_models_its_current_one_and_its_efforts() {
 }
 
 /// #2475 · the models a seat lists are its adapter's own: a seat whose adapter is older than
-/// the newest release this nika measured is a warning whose fix names that release and the
+/// the newest release measured for this engine is a warning whose fix names that release and the
 /// command that installs it; on that release the row is ready and teaches nothing.
 #[test]
 fn an_older_adapter_row_names_the_release_and_the_command_to_install() {
@@ -196,7 +196,11 @@ fn an_older_adapter_row_names_the_release_and_the_command_to_install() {
         fix.starts_with(
             "this seat's adapter is @agentclientprotocol/codex-acp 1.13.1, which lists only the \
              models its own release knows"
-        ) && fix.ends_with("`npm i -g @agentclientprotocol/codex-acp@2.16.1`"),
+        ) && fix.ends_with(
+            "`npm i -g @agentclientprotocol/codex-acp@2.16.1`; 2.16.1 serves `agent:` and \
+             `infer:`; a Session conversation is measured only on 1.13.1 and refuses on 2.16.1, \
+             so it stays on 1.13.1 until a newer release is measured for it"
+        ),
         "{fix}"
     );
     let mut current = codex_offer();

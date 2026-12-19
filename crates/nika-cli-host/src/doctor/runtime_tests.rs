@@ -260,9 +260,13 @@ fn a_runtime_the_host_switch_hides_says_it_was_not_looked_for() {
     }
 }
 
-/// #2475 · a signed-in seat whose adapter is older than the newest release this nika measured
-/// is a warning whose fix names that release and the command that installs it: the models the
-/// seat lists are its adapter's own. On the newest release, or a later one, it is ready.
+/// #2475 · a signed-in seat whose adapter is older than the newest release measured for this
+/// engine is a warning whose fix names that release and the command that installs it: the
+/// models the seat lists are its adapter's own. On Codex it also says what each release
+/// serves: 2.16.1 runs `agent:` and `infer:`, and a Session conversation stays on 1.13.1, the
+/// one release it was measured on. On the newest release, or a later one, it is ready. On
+/// Claude Code, a release older than the one measured (which the seat still accepts) is told
+/// the same.
 #[cfg(feature = "access-harness")]
 #[test]
 fn an_older_seat_adapter_is_told_the_release_and_the_command_to_update_it() {
@@ -274,8 +278,28 @@ fn an_older_seat_adapter_is_told_the_release_and_the_command_to_update_it() {
         older.fix.as_deref(),
         Some(
             "its adapter lists only the models its own release knows; update it to \
-             @agentclientprotocol/codex-acp 2.16.1, the newest release this nika measured: \
-             `npm i -g @agentclientprotocol/codex-acp@2.16.1`"
+             @agentclientprotocol/codex-acp 2.16.1, the newest release measured for this \
+             engine: `npm i -g @agentclientprotocol/codex-acp@2.16.1`; 2.16.1 serves `agent:` and \
+             `infer:`; a Session conversation is measured only on 1.13.1 and refuses on \
+             2.16.1, so it stays on 1.13.1 until a newer release is measured for it"
+        )
+    );
+    let claude = "@agentclientprotocol/claude-agent-acp";
+    let behind = super::harness_finding_from_parts(
+        "claude-code",
+        Some((0, 79)),
+        Some(true),
+        claude,
+        true,
+        None,
+    );
+    assert!(matches!(behind.level, super::Level::Warn), "{behind:?}");
+    assert_eq!(
+        behind.fix.as_deref(),
+        Some(
+            "its adapter lists only the models its own release knows; update it to \
+             @agentclientprotocol/claude-agent-acp 0.81.1, the newest release measured \
+             for this engine: `npm i -g @agentclientprotocol/claude-agent-acp@0.81.1`"
         )
     );
     assert!(

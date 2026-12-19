@@ -891,3 +891,20 @@ fn the_codex_profile_admits_each_measured_release_for_its_roles() {
         "a minor no measured release bundles"
     );
 }
+
+/// Codex's measured releases serve different roles: 2.16.1 one-shots (`agent:`, `infer:`), a
+/// Session conversation only 1.13.1, so the advice to update says where a conversation stays.
+/// Claude Code's one release serves both, and a seat with no audited profile says nothing.
+#[test]
+fn the_conversation_note_says_where_a_conversation_stays() {
+    assert_eq!(
+        super::conversation_note("codex").as_deref(),
+        Some(
+            "2.16.1 serves `agent:` and `infer:`; a Session conversation is measured only on \
+             1.13.1 and refuses on 2.16.1, so it stays on 1.13.1 until a newer release is \
+             measured for it"
+        )
+    );
+    assert_eq!(super::conversation_note("claude-code"), None);
+    assert_eq!(super::conversation_note("gemini-cli"), None);
+}

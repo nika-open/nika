@@ -1684,18 +1684,35 @@ fn harness_finding_from_parts(
 
 /// The fix of a seat whose adapter, at `version`, is older than the newest release its seat
 /// was measured on (#2475): the models a seat lists are its adapter's own, so an older one can
-/// hide newer ones. `None` on the newest release, a later one, or no version read.
+/// hide newer ones. When a Session conversation was not measured on that newest release, the
+/// fix says what each release serves ([`with_conversation_note`]). `None` on the newest release,
+/// a later one, or no version read.
 #[cfg(feature = "access-harness")]
 fn newer_adapter_fix(id: &str, version: Option<(u32, u32)>) -> Option<String> {
     let (major, minor) = version?;
     let newer = nika_types::access::HarnessBoundary::newer_release(id, (major, minor, None))?;
-    Some(format!(
-        "its adapter lists only the models its own release knows; update it to {} {}, the \
-         newest release this nika measured: `{}`",
-        newer.package,
-        newer.release,
-        newer.install()
+    Some(with_conversation_note(
+        id,
+        format!(
+            "its adapter lists only the models its own release knows; update it to {} {}, the \
+             newest release measured for this engine: `{}`",
+            newer.package,
+            newer.release,
+            newer.install()
+        ),
     ))
+}
+
+/// An advice to update the seat `id`'s adapter, followed by what its measured releases serve
+/// when a Session conversation was not measured on all of them
+/// ([`nika_harness::conversation_note`]): the update serves `agent:` and `infer:`, and a
+/// conversation stays on the release it was measured on.
+#[cfg(feature = "access-harness")]
+pub(crate) fn with_conversation_note(id: &str, advice: String) -> String {
+    match nika_harness::conversation_note(id) {
+        Some(note) => format!("{advice}; {note}"),
+        None => advice,
+    }
 }
 
 /// The runtime row of one seat, its sign-in told by the `witness` that read it.

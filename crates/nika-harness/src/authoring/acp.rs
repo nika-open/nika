@@ -131,6 +131,31 @@ impl Profile {
     }
 }
 
+/// What the measured releases of the seat `seat`'s adapter serve, when a Session conversation
+/// was not measured on all of them: the releases measured for one-shots only serve `agent:` and
+/// `infer:`, and a Session conversation refuses there, so it stays on a release it was measured
+/// on. The sentence `nika doctor` adds to its advice to update an adapter. `None` for a seat
+/// with no audited profile, one whose every measured release serves a conversation, and one
+/// with no release measured for a conversation.
+#[must_use]
+pub fn conversation_note(seat: &str) -> Option<String> {
+    let profile = Profile::for_seat(seat)?;
+    let conversing = profile.versions(Completion::Conversation);
+    let one_shots: Vec<&str> = (profile.versions(Completion::Infer).into_iter())
+        .filter(|release| !conversing.contains(release))
+        .collect();
+    let kept = *conversing.first()?;
+    if one_shots.is_empty() {
+        return None;
+    }
+    let (one_shots, conversing) = (one_shots.join(" and "), conversing.join(" and "));
+    Some(format!(
+        "{one_shots} serves `agent:` and `infer:`; a Session conversation is measured only on \
+         {conversing} and refuses on {one_shots}, so it stays on {kept} until a newer release is \
+         measured for it"
+    ))
+}
+
 /// One audited one-shot: the role that asked and the adapter profile it runs under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OneShot {

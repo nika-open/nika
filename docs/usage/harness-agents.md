@@ -1041,9 +1041,15 @@ nika doctor --seats --json       # the nika/seat-offers@1 document
   behind it serves. When the adapter is older than the newest release this
   `nika` measured for the seat, the row is a warning whose fix names that
   release and the command that installs it, for example on codex-acp
-  1.13.1: `npm i -g @agentclientprotocol/codex-acp@2.16.1`. Plain
+  1.13.1: `npm i -g @agentclientprotocol/codex-acp@2.16.1`. On the `codex`
+  seat the fix adds what each release serves: 2.16.1 serves `agent:` and
+  `infer:`, and a Session conversation, measured only on 1.13.1, refuses on
+  2.16.1 and stays on 1.13.1 until a newer release is measured for it. Plain
   `nika doctor` says the same on the seat's row, and a run whose model the
-  session does not list ends its refusal with the same sentence.
+  session does not list ends its refusal with the same sentence. On the
+  `claude-code` seat, an adapter older than the measured 0.81.1 (the seat
+  still accepts every release from 0.23) is told the same way to install
+  0.81.1.
 - `--seats` refuses beside `--ping` and `--verbose`, and a build of `nika`
   without agent seats refuses `--seats` instead of running the plain doctor.
 

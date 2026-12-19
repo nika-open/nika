@@ -4,5 +4,7 @@
   behind it serves. `nika doctor` and `nika doctor --seats` now mark such a
   seat as a warning and name the release to install with its exact command
   (for the Codex seat on codex-acp 1.13.1:
-  `npm i -g @agentclientprotocol/codex-acp@2.16.1`), and a model the session
+  `npm i -g @agentclientprotocol/codex-acp@2.16.1`, adding that 2.16.1 serves
+  `agent:` and `infer:` while a Session conversation stays on 1.13.1 until a
+  newer release is measured for it), and a model the session
   does not list is refused with the same sentence after the models it offers.

@@ -407,9 +407,11 @@ fn findings(readings: &[SeatReading], named: bool) -> Vec<Finding> {
             // The models are the adapter's own list: an adapter older than the newest release
             // its seat was measured on can hide newer ones, so the row says which to install.
             Ok(offer) => {
-                let newer = (offer.agent_name.as_deref()).and_then(|agent| {
-                    HarnessBoundary::newer_release_hint(agent, offer.agent_version.as_deref())
-                });
+                let newer = (offer.agent_name.as_deref())
+                    .and_then(|agent| {
+                        HarnessBoundary::newer_release_hint(agent, offer.agent_version.as_deref())
+                    })
+                    .map(|hint| super::with_conversation_note(&reading.seat, hint));
                 Finding {
                     level: if newer.is_some() {
                         Level::Warn

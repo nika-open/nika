@@ -89,47 +89,35 @@ fn validate_tools() -> Value {
         {
             "name": "nika_check",
             "description": "Statically audit a Nika workflow (schema · DAG · CEL · \
-                            effects · permits · cost) BEFORE running it. Returns the \
-                            findings, or a clean verdict — auditable before a token is spent. \
-                            With `fix: true`: apply the machine-applicable repairs (the same \
-                            ladder as `nika check --fix`) in memory, re-audit, and return the \
-                            repaired source for you to write back. It reads no file: \
-                            child workflows and skills are not judged here, `nika check \
-                            <file>` judges them.",
+                            effects · permits · cost) BEFORE running it: the findings, or a \
+                            clean verdict. With `fix: true`: the repairs of `nika check \
+                            --fix`, applied in memory, and the repaired source to write back. \
+                            It reads no file: child workflows and skills are not judged here, \
+                            `nika check <file>` judges them.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "fix": {
                         "type": "boolean",
                         "default": false,
-                        "description": "Apply the typed renames and dead-form migrations \
-                                        `nika check --fix` applies — in memory, never to a \
-                                        file — then re-audit. The answer is JSON: `repairs`, \
-                                        `applied`, `changed`, the repaired `workflow` text \
-                                        (write it back verbatim) and the plain `verdict` of \
-                                        that text. Codes that prescribe `nika check --fix` \
-                                        (NIKA-VAR-021 · NIKA-PARSE-024) are repaired here."
+                        "description": "Apply the repairs of `nika check --fix` in memory, \
+                                        then re-audit. The answer is JSON: `repairs`, \
+                                        `applied`, `changed`, the repaired `workflow` (write \
+                                        it back verbatim) and its `verdict`."
                     },
                     "native_strict": {
                         "type": "boolean",
                         "default": true,
-                        "description": "Fail on native-first hints — an `exec` of a \
-                                        helper script that a builtin already covers. \
-                                        ON by default: this oracle is what an agent \
-                                        consults before handing a file to a human, and \
-                                        the gate in front of `nika run` uses the same \
-                                        posture. Pass false to see the advisory verdict."
+                        "description": "Fail on native-first hints (an `exec` a builtin \
+                                        covers), as the gate in front of `nika run` does. \
+                                        Pass false for the advisory verdict."
                     },
                     "verbose": {
                         "type": "boolean",
                         "default": false,
-                        "description": "Return the full verdict object even when clean — the \
-                                        same keys a dirty answer carries: `clean` · \
-                                        `verdicts.{valid,access_ready,capacity_fit,run_ready}` · \
-                                        `judged.{composition,skills,children}` (this oracle \
-                                        reads no files: children and skills are never judged \
-                                        here) · `model_findings[]` · `access_plan[]` · \
-                                        `risk_grade` · `hints[]` · `next_actions[]`."
+                        "description": "Return the verdict object even when clean, with \
+                                        the keys a dirty answer carries (`verdicts`, \
+                                        `judged`, `access_plan`, `hints`, `next_actions`…)."
                     },
                     "workflow": {
                         "type": "string",
@@ -196,7 +184,7 @@ fn learn_tools() -> Value {
                                         `tasks.*.infer.classify`, `permits.net`. `*` is any \
                                         task or any entry."
                     },
-                    "full": full_switch("the whole JSON Schema")
+                    "full": full_switch("The whole JSON Schema")
                 }
             }
         },
@@ -239,7 +227,7 @@ fn learn_tools() -> Value {
                         "description": "A section from the list (`extract_modes`), or one \
                                         family of error codes (`NIKA-VAR`)."
                     },
-                    "full": full_switch("the whole canon.yaml")
+                    "full": full_switch("The whole canon.yaml")
                 }
             }
         },
@@ -302,7 +290,7 @@ fn builtin_tool() -> Value {
                     "description": "A builtin (`nika:fetch` or `fetch`), or a glob \
                                     (`nika:image_*`)."
                 },
-                "full": full_switch("every contract (`tools_version: 1`)")
+                "full": full_switch("Every contract (`tools_version: 1`)")
             }
         }
     })
@@ -310,7 +298,7 @@ fn builtin_tool() -> Value {
 
 /// The switch of the large answers: the whole document instead of the list.
 fn full_switch(what: &str) -> Value {
-    json!({ "type": "boolean", "description": format!("Return {what} at once (50 to 60 KB).") })
+    json!({ "type": "boolean", "description": format!("{what} (50 to 60 KB)") })
 }
 
 /// The `nika_catalog` tool: the provider/model catalog, or the MCP server
@@ -341,7 +329,7 @@ fn catalog_tool() -> Value {
                     "type": "boolean",
                     "description": "The MCP server shelf instead of the providers."
                 },
-                "full": full_switch("every row (`catalog_version: 1`)")
+                "full": full_switch("Every row (`catalog_version: 1`)")
             }
         }
     })

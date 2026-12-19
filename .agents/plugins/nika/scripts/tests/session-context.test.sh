@@ -80,7 +80,9 @@ need valid-payload-cwd 'This workspace uses Nika'
 need valid-payload-cwd "$ws_resolved"
 need valid-payload-cwd 'payload_cwd'
 need valid-payload-cwd 'One file can crawl sites and read feeds, fan out over many items'
-need valid-payload-cwd 'ideas, capture'
+need valid-payload-cwd 'load the skill nika-authoring'
+# The client lists the kit's surfaces itself: the map does not repeat them.
+deny valid-payload-cwd 'subagents nika-author'
 # The map is paid in every session: it stays under 3 KB.
 if [ "${#OUT}" -le 3072 ]; then pass "[valid-payload-cwd] ${#OUT} characters"; else
   fail "[valid-payload-cwd] the map weighs ${#OUT} characters, over 3072"

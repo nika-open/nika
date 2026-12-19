@@ -206,7 +206,7 @@ refuse "picker never prints the key value" "$out" "sk-test-value"
 PICK="$(mktemp -d)"
 cat >"$PICK/nika" <<'EOF_PICK'
 #!/usr/bin/env bash
-[ "$1 $2" = "catalog --json" ] && echo '{"providers":[{"id":"openai","strongest_model":"from-the-catalog","default_model":"middle-one","cheap_model":"small-one"},{"id":"mistral","default_model":"middle-mistral","cheap_model":"small-mistral"},{"id":"deepseek","default_model":"only-one","cheap_model":"only-one"},{"id":"gemini","strongest_model":"bad name; touch pwned","default_model":"plain-default"}]}'
+[ "$1 $2" = "catalog --json" ] && echo '{"providers":[{"id":"openai","strongest_model":"from-the-catalog","default_model":"middle-one","cheap_model":"small-one"},{"id":"mistral","default_model":"middle-mistral","cheap_model":"small-mistral"},{"id":"deepseek","default_model":"only-one","cheap_model":"only-one"},{"id":"gemini","strongest_model":"bad name; touch pwned","default_model":"plain-default"},{"id":"xai","strongest_model":"top-grok","default_model":"top-grok","cheap_model":"small-grok"}]}'
 exit 0
 EOF_PICK
 chmod +x "$PICK/nika"
@@ -226,6 +226,10 @@ refuse "picker names no cheaper tier when there is none" "$out" "costs less"
 out="$(env -i PATH="$NO_SERVER" NIKA_BIN="$PICK/nika" GEMINI_API_KEY=sk-test-value "$HERE/nika-pick-model.sh" || true)"
 check "picker drops a model name that is not a plain name" "$out" "--model gemini/plain-default"
 refuse "picker prints no model name that is not a plain name" "$out" "touch pwned"
+out="$(env -i PATH="$NO_SERVER" NIKA_BIN="$PICK/nika" XAI_API_KEY=sk-test-value "$HERE/nika-pick-model.sh" || true)"
+check "picker reads an xAI key as a key route" "$out" "paid · xai/top-grok, on your XAI_API_KEY · the strongest model of this provider · billed per call · xai/small-grok costs less"
+out="$(env -i PATH="$NO_SERVER" NIKA_BIN="$PICK/nika" MISTRAL_API_KEY=sk-test-value XAI_API_KEY=sk-test-value "$HERE/nika-pick-model.sh" || true)"
+check "picker keeps the earlier key routes ahead of an xAI key" "$out" "--model mistral/middle-mistral"
 out="$(env -i PATH="$NO_SERVER" NIKA_BIN="$PICK/nika" GROQ_API_KEY=sk-test-value "$HERE/nika-pick-model.sh" || true)"
 check "picker passes over a key whose provider the catalog does not list" "$out" "No model is ready"
 check "picker names that key in its advice" "$out" "GROQ_API_KEY is set, but this binary's catalog names no model for it"

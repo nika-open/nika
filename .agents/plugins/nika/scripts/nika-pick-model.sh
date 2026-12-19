@@ -359,6 +359,7 @@ EOF_TIERS
 [ -n "${MISTRAL_API_KEY:-}" ] && key mistral MISTRAL_API_KEY
 [ -n "${GROQ_API_KEY:-}" ] && key groq GROQ_API_KEY
 [ -n "${DEEPSEEK_API_KEY:-}" ] && key deepseek DEEPSEEK_API_KEY
+[ -n "${XAI_API_KEY:-}" ] && key xai XAI_API_KEY
 
 # 5 · the route kept aside; without a file, the engine takes the seat
 [ -n "$kept" ] && pick "$kept_flags" "$kept"

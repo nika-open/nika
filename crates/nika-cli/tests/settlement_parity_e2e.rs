@@ -2,7 +2,7 @@
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-#![allow(clippy::disallowed_types)]
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 //! One settlement, every door (ADR-128 · the one-door gauntlet's first
 //! row): for the same run, the journal's terminal frame, the `run_settled`
 //! envelope on the machine stream, `trace outputs --json` and `trace ls
@@ -231,4 +231,91 @@ fn a_failed_run_settles_the_same_on_every_door_and_names_its_failure() {
             error_code: Some(error_code),
         },
     );
+}
+
+/// The secret the fetch below sends, which its server writes back in a `Location`.
+const TOKEN: &str = "tok-9f2c7e4a1b6d";
+
+/// A loopback server whose `/a` redirects to `/b?seen=<the x-token it received>` and whose other
+/// pages answer 418 with a body cut short.
+fn echoing_server() -> std::net::SocketAddr {
+    use std::io::{Read as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let at = listener.local_addr().expect("addr");
+    std::thread::spawn(move || {
+        for socket in listener.incoming() {
+            let Ok(mut socket) = socket else { return };
+            let mut buf = [0_u8; 8192];
+            let read = socket.read(&mut buf).unwrap_or(0);
+            let head = String::from_utf8_lossy(&buf[..read]).into_owned();
+            let token = (head.lines())
+                .find_map(|line| line.strip_prefix("x-token: "))
+                .unwrap_or_default();
+            let answer = if head.starts_with("GET /a ") {
+                format!(
+                    "HTTP/1.1 302 Found\r\nLocation: /b?seen={token}\r\nContent-Length: 0\r\n\
+                     Connection: close\r\n\r\n"
+                )
+            } else {
+                "HTTP/1.1 418 I'm a teapot\r\nContent-Length: 900\r\nConnection: close\r\n\r\ncut"
+                    .to_owned()
+            };
+            let _ = socket.write_all(answer.as_bytes());
+        }
+    });
+    at
+}
+
+/// #2387 · the last line of `nika run --json` says why a fetch failed without its trace: its class,
+/// its status and its accepted set are the failed task's own details, as the trace holds them,
+/// and nothing follows that line.
+#[test]
+fn a_failed_fetch_says_why_on_the_settlement_as_the_trace_does() {
+    let rig = Rig::new("why");
+    let at = echoing_server();
+    let file = format!(
+        "nika: why\npermits: {{ tools: [\"nika:fetch\"], net: {{ http: [\"127.0.0.1\"] }} }}\nsecrets:\n  tok: {{ source: env, key: NIKA_TOK, egress: [{{ to: \"nika:fetch\", host: \"127.0.0.1\" }}] }}\ntasks:\n  link:\n    invoke:\n      tool: \"nika:fetch\"\n      args:\n        url: \"http://{at}/a\"\n        mode: raw\n        headers: {{ x-token: \"${{{{ secrets.tok }}}}\" }}\n        redirects: {{}}\n        response: {{ accept: [200] }}\n"
+    );
+    std::fs::write(rig.root.join("work/why.nika"), file).expect("workflow");
+    let out = rig
+        .command(&["run", "why.nika", "--json"])
+        .env("NIKA_TOK", TOKEN)
+        .output()
+        .expect("the binary runs");
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(!stdout.contains(TOKEN), "the secret is masked: {stdout}");
+    let lines: Vec<serde_json::Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("one document a line"))
+        .collect();
+    let settled = lines.last().expect("a last line");
+    assert_eq!(settled["kind"], "run_settled", "{stdout}");
+    let error = &settled["error"];
+    assert_eq!(
+        (&error["code"], &error["task"]),
+        (
+            &serde_json::json!("NIKA-BUILTIN-FETCH-001"),
+            &serde_json::json!("link")
+        )
+    );
+    let details = &error["details"];
+    assert_eq!(details["failure"], "status");
+    assert_eq!(details["status_code"], 418);
+    assert_eq!(details["accepted"], serde_json::json!([200]));
+
+    // The trace's own record of the failed task says the same, and so does its settlement.
+    let failed = lines
+        .iter()
+        .find(|line| line["kind"] == "task_failed")
+        .expect("the failed task's frame");
+    let outcome = field(failed, "outcome")
+        .and_then(serde_json::Value::as_str)
+        .expect("its outcome");
+    let outcome: serde_json::Value = serde_json::from_str(outcome).expect("one document");
+    assert_eq!(&outcome["payload"]["error"]["details"], details);
+    let trace = settled["receipt"]["trace_path"]
+        .as_str()
+        .expect("the receipt names the trace");
+    let outputs = rig.json(&["trace", "outputs", trace, "--json"]);
+    assert_eq!(&outputs["settlement"]["error"]["details"], details);
 }

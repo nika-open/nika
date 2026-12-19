@@ -1032,6 +1032,51 @@ fn plan(out: &mut String, report: &CheckReport, wf: &RawWorkflow, t: Theme) {
             );
         }
     }
+    for row in chain_rows(report, wf) {
+        let _ = writeln!(out, "      {}", t.paint(Role::Dim, &row));
+    }
+}
+
+/// The longest chain of a file with three waves or more, as text: the tasks
+/// that set how long a run takes, what each link carries, and one row per
+/// link that carries nothing. `nika check` and the MCP `nika_check` tool
+/// both print it.
+#[must_use]
+pub fn chain_rows(report: &CheckReport, wf: &RawWorkflow) -> Vec<String> {
+    let links = nika_check::analyzer::graph_advice::longest_chain(wf, &report.waves);
+    if links.len() < 2 {
+        return Vec::new();
+    }
+    let text =
+        |link: &serde_json::Value, key: &str| link[key].as_str().unwrap_or_default().to_owned();
+    let mut chain = format!(
+        "longest chain · {} · {}",
+        crate::vocab::count(links.len() + 1, "wave"),
+        text(&links[0], "from")
+    );
+    let mut idle = Vec::new();
+    for link in &links {
+        let (from, to) = (text(link, "from"), text(link, "to"));
+        let own = format!("tasks.{from}.");
+        let carries: Vec<&str> = link["carries"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+            .map(|name| name.strip_prefix(&own).unwrap_or(name))
+            .collect();
+        if carries.is_empty() {
+            let after = text(link, "after");
+            idle.push(format!(
+                "nothing passes from `{from}` to `{to}` (`after: {{ {from}: {after} }}`): drop the \
+                 entry unless that order has a reason"
+            ));
+            let _ = write!(chain, " ─nothing→ {to}");
+        } else {
+            let _ = write!(chain, " ─{}→ {to}", carries.join(", "));
+        }
+    }
+    std::iter::once(chain).chain(idle).collect()
 }
 
 /// A task's verb + dispatch target (model · tool · `argv[0]`) for the plan.

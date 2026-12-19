@@ -1,0 +1,82 @@
+# One image of the series: Antigravity first, then Codex when the caller allowed it.
+#
+# Antigravity is asked first (its image quota is the cheapest seat measured). When it delivers
+# nothing (its image quota spent, no capacity, a session that could not start), Codex draws the
+# same variant, and the variant keeps why Antigravity failed. When both fail, this run fails
+# with both reasons. No other seat and no metered API is ever called.
+#
+# This file holds no seat itself: each seat is its own child (one `run.access` per workflow on
+# nika 0.128.0), and `on_error: skip` keeps Antigravity's error readable at `tasks.agy.error`.
+nika: draw-variant
+
+inputs:
+  prompt: { type: string, required: true }
+  aspect: { type: string, required: false, default: "1:1" }
+  save: { type: string, required: true, description: "The path without its extension." }
+  # The seat asked when Antigravity delivers nothing: codex, or none to stay on Antigravity.
+  fallback: { type: string, required: false, default: "none" }
+
+permits:
+  tools: ["nika:jq", "nika:assert"]
+  fs:
+    write: ["./out/**"]
+
+tasks:
+  agy:
+    on_error:
+      skip: true
+    invoke:
+      workflow: "./draw-antigravity.nika"
+      args:
+        prompt: "${{ inputs.prompt }}"
+        aspect: "${{ inputs.aspect }}"
+        save: "${{ inputs.save }}"
+
+  # Runs only when Antigravity failed: its own words, reduced to a kind and a reset time.
+  why_agy:
+    with: { e: "${{ tasks.agy.error }}" }
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: "${{ with.e }}"
+        expression: >-
+          ((.message // "") + " " + ((.details.partial_output? // "") | tostring)) as $all
+          | ([$all | scan("reset after ([0-9hms]+)")] | first // null
+             | if . == null then null else .[0] end) as $reset
+          | {seat: "antigravity",
+             kind: (if ($all | test("429|quota|RESOURCE_EXHAUSTED"; "i")) then "quota"
+                    elif ($all | test("503|capacity|overload"; "i")) then "capacity"
+                    elif ($all | test("bind: operation not permitted"; "i")) then "sandbox"
+                    elif ($all | test("sign.?in|login|licen"; "i")) then "sign-in"
+                    else "error" end),
+             reset_after: $reset,
+             code: (.code // ""),
+             said: ($all | .[0:300])}
+
+  codex:
+    with: { failed: "${{ tasks.why_agy.output }}" }
+    when: ${{ inputs.fallback == "codex" }}
+    on_error:
+      skip: true
+    invoke:
+      workflow: "./draw-codex.nika"
+      args:
+        prompt: "${{ inputs.prompt }}"
+        aspect: "${{ inputs.aspect }}"
+        save: "${{ inputs.save }}"
+
+  # Runs only when Codex was asked and failed too: the variant fails with both reasons.
+  both_failed:
+    with:
+      agy: ${{ tasks.why_agy.output }}
+      e: ${{ tasks.codex.error }}
+    invoke:
+      tool: "nika:assert"
+      args:
+        condition: false
+        message: "no seat drew this variant: antigravity ${{ with.agy.kind }} (${{ with.agy.said }}); codex ${{ with.e.code }}: ${{ with.e.message }}"
+
+outputs:
+  agy: ${{ tasks.agy.output }}
+  codex: ${{ tasks.codex.output }}
+  agy_failure: ${{ tasks.why_agy.output }}

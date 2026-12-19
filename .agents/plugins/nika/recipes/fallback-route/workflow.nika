@@ -1,0 +1,127 @@
+# Recipe · fallback across model routes: the first route answers, a second route answers only
+# when the first could not, and the result says which route answered and why.
+#
+#   primary (route A, retried) ──────────────────────────────┐ group: route
+#   why_primary (runs only when primary failed) ── fallback (route B) ┘
+#   picked (folds the group: the first member that answered) ── admit_answer ── save
+#
+# Three engine facts make it one file. `on_error: skip` keeps a failed task's error readable at
+# `tasks.<id>.error`; a task that binds that error runs only when the task failed (otherwise it
+# is cancelled, and so is everything that binds its output); a `group:` fold runs whatever
+# each member's state, so `picked` sees the answer that exists. Retries run before the
+# fallback: a transient provider error (NIKA-INFER-001) is retried on route A first.
+#
+# A race (both routes at once, the first answer wins) does not exist as a construct: put both
+# routes in one wave and pick by preference in the fold, which pays for both. A fallback across
+# seats needs one child workflow per seat (one `run.access` per file): see `image-series`.
+#
+# Adapt: the two routes (two providers, so one outage does not take both); the prompt and
+# `returns:`; which codes fall back (`on_error.on_codes` narrows it).
+# Rehearse: nika run workflow.nika --model mock/echo --max-cost-usd 0.10 (route A becomes the
+# mock and answers, so route B is never called; route B's pin is called for real whenever
+# route A fails, mock or not: `--dry-run` shows the plan without calling anything).
+nika: fallback-route
+
+model: ollama/qwen3.5:4b # route A: the person's own route (`nika catalog` lists them)
+
+run:
+  clock: system
+
+inputs:
+  question:
+    type: string
+    required: false
+    default: "In two sentences, what does an idempotency key protect against?"
+  out:
+    type: string
+    required: false
+    default: "./out/fallback-route"
+    description: "The folder the results go to; keep it under ./out/ or widen permits.fs.write."
+
+permits:
+  tools: ["nika:assert", "nika:jq", "nika:write"]
+  fs:
+    write: ["./out/**"]
+
+tasks:
+  primary:
+    group: route
+    timeout: "60s"
+    retry:
+      max_attempts: 2
+      backoff_ms: 2000
+      on_codes: [NIKA-INFER-001]
+    on_error:
+      skip: true
+    returns:
+      object:
+        answer: { string: { min_len: 1, max_len: 600 } }
+    infer:
+      temperature: 0
+      max_tokens: 2048
+      prompt: "${{ inputs.question }}"
+
+  # Runs only when primary failed: its error reduced to a code and a short reason.
+  why_primary:
+    with:
+      e: ${{ tasks.primary.error }}
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: "${{ with.e }}"
+        expression: '{code: (.code // "unknown"), said: ((.message // "") | .[0:300])}'
+
+  fallback:
+    group: route
+    with:
+      why: ${{ tasks.why_primary.output }}
+    timeout: "60s"
+    on_error:
+      skip: true
+    returns:
+      object:
+        answer: { string: { min_len: 1, max_len: 600 } }
+    infer:
+      model: lmstudio/qwen3.5-4b # route B: another provider, so one outage does not take both
+      temperature: 0
+      max_tokens: 2048
+      prompt: "${{ inputs.question }}"
+
+  # The fold runs whatever each member's state: the first member that answered wins.
+  picked:
+    with:
+      all: ${{ group.route }}
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: "${{ with.all }}"
+        expression: >-
+          (map(select(.output != null)) | first) as $w
+          | {route: ($w.id // null), answer: ($w.output.answer // null),
+             tried: map({id, status, code: (.error.code? // null)})}
+
+  admit_answer:
+    with:
+      p: ${{ tasks.picked.output }}
+    invoke:
+      tool: "nika:assert"
+      args:
+        condition: ${{ with.p.answer != null }}
+        message: "neither route answered: see tried in the trace"
+
+  save:
+    after: { admit_answer: terminal }
+    with:
+      p: ${{ tasks.picked.output }}
+    invoke:
+      tool: "nika:write"
+      args:
+        path: "${{ inputs.out }}/answer.json"
+        content: { question: "${{ inputs.question }}", picked: "${{ with.p }}" }
+        create_dirs: true
+        overwrite: true
+
+outputs:
+  route: ${{ tasks.picked.output.route }}
+  answer: ${{ tasks.picked.output.answer }}
+  tried: ${{ tasks.picked.output.tried }}

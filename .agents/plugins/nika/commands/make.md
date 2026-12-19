@@ -1,5 +1,5 @@
 ---
-description: Turn the user's own sentence into a checked workflow — the engine reads the sentence first, the plan is approved once, the file is built phase by phase, reviewed cold and handed over with its verdict
+description: Turn the user's own sentence into a checked workflow — the engine reads the sentence first, the nearest recipe is copied, the plan card is shown (and approved only when the job sends, writes outside the project or spends past the ceiling), the file is built phase by phase, reviewed cold and handed over with its verdict
 argument-hint: <what the workflow should do, in the user's words>
 allowed-tools: Bash(nika check:*), Bash(nika inspect:*), Bash(nika compile:*), Bash(nika catalog:*), Bash(nika list:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/nika-intent.py *), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/nika-pick-model.sh *), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/nika-card.py *), Read, Write, Edit, Glob
 ---
@@ -9,15 +9,20 @@ translate or "improve" it before the engine has read it. The engine reads
 English and French, and its reading is what the user will check.
 
 **What needs the person, and what never does.** Their yes is needed for
-five things: the plan (once), the answer to a gate, an effect their sentence
-did not name (a send, a host, a program, an MCP server, a write outside
-their folder), a paid model route, and publishing anything. Nothing else
-waits for them: checking, drawing the card, repairing a finding, adding
-validation, state or a report, writing the workflow and what it produces
-under the project's `out/`, a rehearsal on the mock model of a job whose
-card shows nothing leaving the machine and no model called even on mock,
-and a `--dry-run` of any job (it shows the plan and executes no effect). Do the second list without asking;
-never do the first without a yes.
+three things: the answer to a gate, an effect their sentence did not name (a
+send, a host, a program, an MCP server, a write outside the project folder,
+a paid route past the ceiling they set), and publishing anything. A plan
+whose card shows something leaving the machine, a write outside the project
+or a paid route past the ceiling is such an effect, so that plan takes one
+yes (step 6). Nothing else waits for them: the plan of a job that stays on
+the machine (the card is shown and the build goes on), a paid route under
+the ceiling they set, checking, drawing the card, repairing a finding,
+adding validation, state or a report, writing the workflow and what it
+produces under the project's `out/`, a rehearsal on the mock model of a job
+whose card shows nothing leaving the machine and no model called even on
+mock (a job that pins a model on a task is read with a dry run), and a
+`--dry-run` of any job (it shows the plan and executes no effect). Do the
+second list without asking; never do the first without a yes.
 
 **Without the kit's scripts** (a host that does not resolve
 `${CLAUDE_PLUGIN_ROOT}`), every step below still holds with the binary
@@ -25,7 +30,7 @@ alone: `nika compile --json -- "<the sentence>"` is the engine's reading,
 `nika catalog` lists the model routes, and the card is
 `nika check <file> --json --native-strict` read beside
 `nika inspect <file> --format json`. Write down what the job reads, writes,
-sends, spends and runs from those two, keep that list as the approved plan,
+sends, spends and runs from those two, keep that list as the plan,
 and compare it again before the hand-over.
 
 **1 · Let the engine read it.** Run
@@ -41,12 +46,25 @@ was left out. This is the moment the user sees that nothing was dropped
 and no effect was added.
 
 **3 · Ask only what the engine asks (exit 2).** Put the required questions
-in ONE message (use the question tool when there is one). For `model`, run
-`"${CLAUDE_PLUGIN_ROOT}/scripts/nika-pick-model.sh"` and propose its
-answer; the user confirms. Add no question of your own. Leave the optional
+in ONE message (use the question tool when there is one). The model is a
+default, not a question: run
+`"${CLAUDE_PLUGIN_ROOT}/scripts/nika-pick-model.sh"` (with the file once it
+exists) and take the route it prints, the same rule as `/nika:run` and
+`/nika:capture`: the file's own route; else a signed-in seat on which the
+permits hold, left out of the file (the run takes `--access harness`); else
+a local model, then a key, each written as `model:`, a key said to be billed
+per call. Name the route on the plan card; the person changes it by saying
+so. Ask only what an `ask` line states, or when a key is the one left and
+nobody set a ceiling. Add no question of your own. Leave the optional
 schedule questions alone unless the user wants the schedule switched on.
-Never answer a question yourself: a missing address or path is asked, not
-guessed.
+Never answer a question yourself: an address outside the machine (a
+recipient, a host, an account), a write outside the project folder, a paid
+route or effect nobody asked for, and a value that changes the result itself
+are asked, not guessed. Local choices are not questions: take a sensible
+default the way a coding agent would (results in `out/<workflow-name>/`
+through an `out` input, plain file names, JSON or Markdown), grant it in
+`permits.fs.write`, and show it on the plan card and in the hand-over; the
+person overrides it by saying so.
 
 **4 · Get the facts before the design.** When the design depends on
 something you have not seen (the shape of a file the job reads, a workflow
@@ -55,16 +73,26 @@ question to the `nika-scout` role where the host has subagents, or make the
 same lookups yourself (`nika list`, `nika catalog --tools`, the first lines
 of a file). A design built on a guessed shape is repaired three times.
 
-**5 · Write the first version.** Run the helper again with
-`--answer KEY=VALUE` for each answer and `--write workflows/<kebab-name>.nika`;
-exit 0 writes the file. When the engine could not read the sentence
-(exit 3), write a first version by hand with the `nika-authoring` skill:
-the pieces the helper listed are your checklist, every piece gets a step,
-and `permits:` stays at what the steps really touch. If "The model will be
+**5 · Write the first version from the nearest Praxis recipe.** Read
+`${CLAUDE_PLUGIN_ROOT}/recipes/INDEX.md` (one line per intent family; the
+authoring skill's `references/patterns.md`, the Praxis pattern map, gives each family's shape,
+knobs, failure design and numbers). When a recipe matches the job by its
+intent and by its shape (the waves the job needs), copy its `workflow.nika`
+to `workflows/<kebab-name>.nika` (and its `lib/` children beside it),
+change only the knobs its `README.md` names, and check it: a sentence to a
+clean check in under five calls. Keep its parallel waves, its laws
+(`nika:jq` then `nika:assert`) and its failure design; a version with more
+slow waves than the data needs is a defect. When no recipe fits, run the
+helper again with `--answer KEY=VALUE` for each answer and
+`--write workflows/<kebab-name>.nika` (exit 0 writes the file), or, when the
+engine could not read the sentence (exit 3), write a first version by hand
+with the `nika-authoring` skill: the pieces the helper listed are your
+checklist, every piece gets a step, independent pieces share a wave, and
+`permits:` stays at what the steps really touch. If "The model will be
 told" flags a verb of the request that the instruction lost, put it back.
-Say plainly which mapping is the engine's and which is yours.
+Say plainly which mapping is the recipe's, the engine's and yours.
 
-**6 · Plan gate: one yes for the whole job.** Run
+**6 · The plan card: shown, and a yes only when it leaves the machine.** Run
 `"${CLAUDE_PLUGIN_ROOT}/scripts/nika-card.py" <file> --plan` and show, in
 the user's language:
 
@@ -79,19 +107,24 @@ the user's language:
   model, seat route, program or MCP server, a write outside their folder):
   offers, each added only on its own yes.
 
-Then three answers: **build**, **revise**, **drop**. Ask nothing the
-checker already settled. `--plan` remembers the card the user approved.
+When the card shows nothing leaving the machine, no write outside the
+project and no paid route past the ceiling, show it and build: the person
+stops you by saying so. Otherwise ask for three answers: **build**,
+**revise**, **drop**. Ask nothing the checker already settled. `--plan`
+remembers the card that was shown or approved.
 
-**7 · Build by phase.** Add one phase, run `nika check`, repair what it
-finds, then add the next: validation of what the job reads, state between
-runs and only-new reporting when it repeats, dedupe, a bounded fan-out,
-retry and a marked degraded result for a dead source, typed schemas with
-`max_tokens`, a `nika:assert` budget, a `nika:chart` when there are numbers,
-a run report built as a value with its `nika:inspect` cost. Each stays
-inside the hosts, files, folders and models the user approved. If an
+**7 · Draw the graph, check it, repair.** Draw the whole graph with its waves,
+run `nika check`, and repair what it finds, finding by finding. A phase is a
+way of thinking about the job, not a unit you write. Add a step only when the request or a real risk
+needs it (the job anatomy's « Add a step only for a reason »): a typed
+answer with `max_tokens` where a model value feeds an effect, a retry and a
+marked result for a source that can fail, memory for a job that repeats, a
+bound on a fan-out. Add no report, chart, judge or prompt rewrite the request
+did not ask for. Before the hand-over, read `nika inspect <file>`: no wave
+waits for a task it reads nothing from. Each step stays inside the hosts, files, folders and models the user approved. If an
 addition turns a clean check into `NIKA-SEC-009`, take it back out and
 offer it: do not repair it with a gate. On a long job the `nika-author`
-role can do this step; give it the approved plan.
+role can do this step; give it the plan.
 
 **The gate rule** is stated once, in the authoring skill's
 `references/job-anatomy.md` under « Approve once, then let it run »: follow
@@ -112,7 +145,7 @@ says its effects were not exercised. When the person said not to run it, do not 
 either: read the plan with `nika run <file> --dry-run`, which executes
 nothing, and say in the hand-over that the job was not rehearsed. Then run
 `"${CLAUDE_PLUGIN_ROOT}/scripts/nika-card.py" <file> --since-plan`: an
-effect the approved card did not show (exit 4) comes back out, or is asked.
+effect the card of step 6 did not show (exit 4) comes back out, or is asked.
 
 **9 · Review, when the card asks for it.** The card ends with « Review
 needed » above eight tasks, or when an effect leaves the machine or a
@@ -126,7 +159,10 @@ threshold, the check and the rehearsal are the review.
 
 **10 · Repair, at most two rounds.** Each finding of the review goes back
 with its evidence line; repair, check, review again. After the second
-round, stop repairing and hand over with what is left, named.
+round, stop repairing: when the file drifted from every recipe, start once
+more from the nearest recipe in a clean context (the sentence, the plan
+and the recipe, nothing of the failed attempts); otherwise hand over
+with what is left, named.
 
 **11 · Two files, not thirty.** A new project needs the workflow and
 `nika.yaml` (one cost ceiling, in the exact shape the authoring skill's

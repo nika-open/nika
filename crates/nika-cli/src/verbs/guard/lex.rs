@@ -29,11 +29,18 @@ pub(super) enum Op {
 
 /// One lexed token. `dynamic` marks an UNEXPANDED dynamic form (a
 /// variable · a command substitution · a glob outside quotes) — the
-/// guard judges what a run names, it never guesses an expansion.
+/// guard judges what a run names, it never guesses an expansion. The
+/// text holds each of them as the line writes it, a substitution between
+/// its marks (`$(-u)` · `` `-h` ``): what it would run is no word the
+/// shell writes, and no reader of a word takes it for one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Tok {
     pub(super) text: String,
     pub(super) dynamic: bool,
+    /// The word holds a quoted span or an escaped character: the shell
+    /// writes a word for it whatever its expansions give, an empty one at
+    /// least (`"$X"`).
+    pub(super) quoted: bool,
     pub(super) op: Option<Op>,
     /// The command substitutions the word carries, as the text the shell
     /// would run — each is judged like a line of its own
@@ -46,6 +53,7 @@ impl Tok {
         Self {
             text,
             dynamic,
+            quoted: false,
             op: None,
             subs,
         }
@@ -55,9 +63,18 @@ impl Tok {
         Self {
             text,
             dynamic: false,
+            quoted: false,
             op: Some(op),
             subs: Vec::new(),
         }
+    }
+
+    /// Whether the shell may write no word at all where this one stands:
+    /// a word of unquoted expansions alone (`$X`), or a quoted list, which
+    /// is as many words as it holds and none when it is empty (`"$@"` ·
+    /// `"${a[@]}"`). Never `"$X"`.
+    pub(super) fn may_be_gone(&self) -> bool {
+        self.dynamic && (!self.quoted || self.text.contains('@'))
     }
 }
 
@@ -366,6 +383,7 @@ fn lex_double_quote(
             }
             '$' if chars.get(i + 1) == Some(&'(') => {
                 dynamic = true;
+                text.push('$');
                 i = push_substitution(chars, i + 1, text, subs);
             }
             '`' => {
@@ -387,7 +405,10 @@ fn lex_double_quote(
 /// substitutions still run), an ANSI-C string (`$'…'`), or a variable.
 fn lex_dollar(chars: &[char], i: usize, text: &mut String, subs: &mut Vec<String>) -> usize {
     match chars.get(i + 1) {
-        Some('(') => push_substitution(chars, i + 1, text, subs),
+        Some('(') => {
+            text.push('$');
+            push_substitution(chars, i + 1, text, subs)
+        }
         Some(&open @ ('{' | '[')) => {
             let (body, after) = substitution_body(chars, i + 1);
             subs.extend(body_subs(&body.chars().collect::<Vec<_>>()));
@@ -422,7 +443,8 @@ fn lex_ansi_c(chars: &[char], mut i: usize, text: &mut String) -> usize {
 }
 
 /// The parenthesised substitution opening at `open`: one dynamic span
-/// of the word's text, and a line of its own in `subs`.
+/// of the word's text, kept between its parens, and a line of its own in
+/// `subs`. The caller writes what stands before the `(` (`$` · `<`).
 fn push_substitution(
     chars: &[char],
     open: usize,
@@ -430,7 +452,9 @@ fn push_substitution(
     subs: &mut Vec<String>,
 ) -> usize {
     let (body, after) = substitution_body(chars, open);
+    text.push('(');
     text.push_str(&body);
+    text.push(')');
     subs.push(body);
     after
 }
@@ -513,8 +537,8 @@ fn word_start(chars: &[char], i: usize) -> bool {
     i == 0 || is_blank(chars[i - 1]) || matches!(chars[i - 1], ';' | '&' | '|' | '(' | ')')
 }
 
-/// A backtick command substitution — one dynamic span; its body joins
-/// `subs` for judging.
+/// A backtick command substitution — one dynamic span, kept between
+/// its backticks; its body joins `subs` for judging.
 fn lex_backtick(chars: &[char], mut i: usize, text: &mut String, subs: &mut Vec<String>) -> usize {
     i += 1;
     let mut body = String::new();
@@ -522,7 +546,9 @@ fn lex_backtick(chars: &[char], mut i: usize, text: &mut String, subs: &mut Vec<
         body.push(chars[i]);
         i += 1;
     }
+    text.push('`');
     text.push_str(&body);
+    text.push('`');
     subs.push(body);
     (i + 1).min(chars.len())
 }
@@ -534,6 +560,7 @@ fn lex_backtick(chars: &[char], mut i: usize, text: &mut String, subs: &mut Vec<
 fn lex_word(chars: &[char], start: usize) -> (Tok, usize) {
     let mut text = String::new();
     let mut dynamic = false;
+    let mut quoted = false;
     let mut subs = Vec::new();
     let mut i = start;
     while i < chars.len() {
@@ -569,8 +596,12 @@ fn lex_word(chars: &[char], start: usize) -> (Tok, usize) {
                 text.push(')');
                 i = after;
             }
-            '\'' => i = lex_single_quote(chars, i, &mut text),
+            '\'' => {
+                quoted = true;
+                i = lex_single_quote(chars, i, &mut text);
+            }
             '"' => {
+                quoted = true;
                 let (after, span_dynamic) = lex_double_quote(chars, i, &mut text, &mut subs);
                 dynamic |= span_dynamic;
                 i = after;
@@ -578,6 +609,7 @@ fn lex_word(chars: &[char], start: usize) -> (Tok, usize) {
             // A backslash-newline inside a word joins the two lines.
             '\\' if next == Some('\n') => i += 2,
             '\\' if next.is_some() => {
+                quoted = true;
                 text.push(chars[i + 1]);
                 i += 2;
             }
@@ -604,7 +636,9 @@ fn lex_word(chars: &[char], start: usize) -> (Tok, usize) {
     if matches!(text.as_str(), "[" | "[[") {
         dynamic = false;
     }
-    (Tok::word(text, dynamic, subs), i)
+    let mut tok = Tok::word(text, dynamic, subs);
+    tok.quoted = quoted;
+    (tok, i)
 }
 
 /// Split the token stream into simple commands, remembering the joining

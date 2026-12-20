@@ -13,6 +13,13 @@
 //! welcome.rs `run_gate` pattern) on the EXACT file the run names. The
 //! shim is a thin pipe. The run belongs to the human: guard JUDGES, it
 //! never executes.
+//!
+//! The guard reads the commands a line names, ahead of the run; it is no
+//! boundary. A command the shell writes from a value the line does not
+//! show is no command the line names: the guard says so where the words
+//! around it could make a run, and otherwise leaves the line alone rather
+//! than refuse every variable. What such a line holds stays the affair of
+//! the engine's own permits, which hold whatever a line says.
 
 use std::path::{Path, PathBuf};
 
@@ -20,9 +27,14 @@ use crate::display::theme::{Role, Theme};
 use crate::verbs::{VerbOutput, exit};
 
 mod arm;
+mod computed;
+mod count;
 mod cwd;
 mod lex;
+mod wrap;
 
+use computed::dynamic_command;
+use count::{ONE_READING, reads_on, too_long};
 use lex::{Op, Seg, Tok, lex, segments, strip_redirects};
 
 /// The judge's four answers. `NotOurs` and `Allow` share the hook wire
@@ -111,6 +123,7 @@ fn basename(t: &str) -> &str {
 /// must pass — the worst verdict wins (a deny anywhere denies; an
 /// unjudgeable run is visible; a judged-clean run flows).
 fn judge_line(line: &str, cwd: Option<&Path>) -> Verdict {
+    count::start();
     judge_line_at(line, cwd, 0, Within::default())
 }
 
@@ -150,6 +163,10 @@ fn judge_line_in(line: &str, eff: &mut Option<PathBuf>, depth: usize, within: Wi
     if depth > MAX_NESTING {
         *eff = None;
         return too_deep();
+    }
+    if !reads_on(line.len()) {
+        *eff = None;
+        return too_long();
     }
     let segs = segments(&lex(line));
     let shape = cwd::Shape::of(line, &segs, within.posix);
@@ -219,6 +236,46 @@ struct SegCtx {
     /// follows ([`cwd`]).
     plain: bool,
     within: Within,
+    reading: Reading,
+    written: Written,
+}
+
+/// Which reading of a wrapper's words a command is met in ([`wrap`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    /// As the wrapper reads them.
+    First,
+    /// Once more, behind an option the guard does not know: every later
+    /// word is taken as the command it may be, and a wrapper met there
+    /// reads once.
+    Second,
+}
+
+/// Which of a wrapper's words a reading takes ([`wrap`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Written {
+    /// Every word the line writes.
+    Whole,
+    /// All but a word the shell may leave out, where the wrapper wants a
+    /// duration or a number and the next word is one (`timeout $T 5 …`):
+    /// the wrapper reads on, and the guard reads as strictly as it reads
+    /// the whole line.
+    Fitted,
+    /// All but such a word where any word may take its place (`env -u $X
+    /// FOO …`): a guess, in which only a run the line shows counts.
+    Guessed,
+}
+
+impl Written {
+    /// The reading that leaves one more word out: a guess, unless the next
+    /// word fits the place and no guess was made on the way.
+    fn less(self, fitted: bool) -> Self {
+        if fitted && self != Self::Guessed {
+            Self::Fitted
+        } else {
+            Self::Guessed
+        }
+    }
 }
 
 impl SegCtx {
@@ -274,6 +331,8 @@ fn analyze_segment(
         depth,
         plain: cwd::sure_redirects(&seg.toks),
         within,
+        reading: Reading::First,
+        written: Written::Whole,
     };
     let words = strip_redirects(&seg.toks);
     analyze_command(&words, ctx, cwd)
@@ -293,6 +352,10 @@ fn analyze_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Op
         *cwd = None;
         return Some(too_deep());
     }
+    if !reads_on(words.len().saturating_add(ONE_READING)) {
+        *cwd = None;
+        return Some(too_long());
+    }
     let mut ctx = SegCtx {
         depth: ctx.depth + 1,
         ..ctx
@@ -302,24 +365,17 @@ fn analyze_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Op
     }
     let mut words = words;
     let name = loop {
-        while words.first().is_some_and(|w| is_assignment(&w.text)) {
+        let first = words.first()?;
+        if is_assignment(&first.text) {
             // A prefix assignment can stop the command (a readonly name).
             ctx = ctx.wrapped();
             words = &words[1..];
+            continue;
         }
-        let first = words.first()?;
-        // A dynamic command word (`$(echo nika) run x` · `$N run x`) is
-        // UNKNOWABLE — the guard never guesses an expansion into an allow.
-        // It stays no affair of the guard's only when nothing after it
-        // could make a run: no `run` word, no other expansion, no script
-        // fed by a pipe, a heredoc or a redirect (`"$EDITOR" notes.txt` ·
-        // `"$N" check wf.nika` were refused, and the refusal taught agents
-        // to hide their commands in script files the guard never sees).
         if first.dynamic {
             // It may be a `cd`: the directory is unknown after it.
             *cwd = None;
-            let may_run = ctx.fed_by_pipe || ctx.feed.is_some() || may_carry_a_run(&words[1..]);
-            return may_run.then(|| rides_an_expansion(&first.text));
+            return dynamic_command(first, &words[1..], ctx);
         }
         // The basename compare is case-insensitive: APFS runs `NIKA` as
         // nika, so the match must see it (a literal `NIKA` binary on a
@@ -371,71 +427,96 @@ fn analyze_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Op
     dispatch(&name, &words[..close], ctx, cwd).or_else(|| trailing_body(words, ctx, cwd))
 }
 
-/// Whether the words after a dynamic command word could make it a run:
-/// another expansion, or a `run` word.
-fn may_carry_a_run(words: &[&Tok]) -> bool {
-    words
-        .iter()
-        .any(|w| w.dynamic || w.text.to_ascii_lowercase().contains("run"))
+/// The commands whose own words the guard reads.
+#[derive(Clone, Copy)]
+enum Known {
+    /// Tracked, never judged ([`cwd`]).
+    Dir,
+    /// A file the shell runs: the directory is unknown after it.
+    Sourced,
+    Builtin,
+    Shell,
+    /// `nika-cli` is the same binary under its cargo target name —
+    /// a dev-shop agent invoking the debug build rode straight past
+    /// the guard as `{}` no-opinion (gauntlet 08-01, Marc: P0-15's
+    /// uncapped-priced-run deny never fired, and nothing engine-side
+    /// caps an advisory-profile run). Same judge, both spellings.
+    Nika,
+    /// The wrappers — the first word their own options and settings
+    /// leave is the real command ([`wrap`]), under the program's name
+    /// or the `g`-prefixed one Homebrew gives the GNU program. `op` and
+    /// `mise` are wrappers through one command of theirs (`op run` · `mise
+    /// exec`), and start nothing else; `dotenv` is python-dotenv's or npm's,
+    /// and both readings are judged.
+    /// `time` is a keyword in one place and a program in another;
+    /// `command` runs a builtin in bash and the program of that name in
+    /// zsh; the others start another program.
+    Wrapper,
+    /// `exec` replaces the shell or changes its descriptors: the
+    /// directory is unknown after it.
+    Exec,
+    /// zsh's `repeat N cmd …` — the command follows one value.
+    Repeat,
+    Eval,
+    /// Executors whose argv rides stdin or a find expression.
+    Xargs,
+    Find,
 }
 
-/// The answer to a command word that rides an expansion: the guard never
-/// guesses one into an allow.
-fn rides_an_expansion(word: &str) -> Verdict {
-    Verdict::Unavailable(format!(
-        "the command word rides an expansion (`{word}`) — the guard judges the command a line names, it never guesses an expansion"
-    ))
+impl Known {
+    fn of(name: &str) -> Option<Self> {
+        Some(match name {
+            "cd" | "pushd" | "popd" | "chdir" => Self::Dir,
+            "source" | "." => Self::Sourced,
+            "builtin" => Self::Builtin,
+            "sh" | "bash" | "zsh" | "dash" => Self::Shell,
+            "nika" | "nika-cli" => Self::Nika,
+            "env" | "genv" | "command" | "nice" | "gnice" | "nohup" | "gnohup" | "sudo"
+            | "stdbuf" | "gstdbuf" | "setsid" | "time" | "gtime" | "timeout" | "gtimeout"
+            | "caffeinate" | "doas" | "arch" | "op" | "dotenv" | "mise" => Self::Wrapper,
+            "exec" => Self::Exec,
+            "repeat" => Self::Repeat,
+            "eval" => Self::Eval,
+            "xargs" => Self::Xargs,
+            "find" => Self::Find,
+            _ => return None,
+        })
+    }
 }
 
 /// The dispatch on the command's basename — `None` when the command is
 /// no affair of the guard's (a loop header · a `case` header · any
 /// non-nika command: their bodies are segments of their own).
 fn dispatch(name: &str, words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Option<Verdict> {
-    match name {
-        // Tracked, never judged ([`cwd`]).
-        "cd" | "pushd" | "popd" | "chdir" => {
+    let known = Known::of(name)?;
+    // The guard reads on from this command's own words, once for every
+    // command a wrapper's words may hold: their bytes count.
+    if !reads_on(count::bytes(words)) {
+        *cwd = None;
+        return Some(too_long());
+    }
+    match known {
+        Known::Dir => {
             cwd::apply_dir(name, words, ctx, cwd);
             None
         }
-        // A file the shell runs: the directory is unknown after it.
-        "source" | "." => {
+        Known::Sourced => {
             *cwd = None;
             None
         }
-        "builtin" => builtin_command(words, ctx, cwd),
-        "sh" | "bash" | "zsh" | "dash" => shell_script(words, ctx, cwd),
-        "env" => env_command(words, ctx, cwd),
-        // `nika-cli` is the same binary under its cargo target name —
-        // a dev-shop agent invoking the debug build rode straight past
-        // the guard as `{}` no-opinion (gauntlet 08-01, Marc: P0-15's
-        // uncapped-priced-run deny never fired, and nothing engine-side
-        // caps an advisory-profile run). Same judge, both spellings.
-        "nika" | "nika-cli" => nika_command(words, cwd),
-        // The value-free wrappers — the first non-option word is the
-        // real command (the `env` unwrap's sibling).
-        // `time` is a keyword in one place and a program in another;
-        // `command` runs a builtin in bash and the program of that name in
-        // zsh; the others start another program.
-        // `exec` replaces the shell or changes its descriptors: the
-        // directory is unknown after it.
-        "exec" => {
-            let verdict = wrapper_command(words, ctx.wrapped(), cwd);
+        Known::Builtin => builtin_command(words, ctx, cwd),
+        Known::Shell => shell_script(words, ctx, cwd),
+        Known::Nika => nika_command(words, cwd),
+        Known::Wrapper => wrap::command(name, words, ctx.wrapped(), cwd),
+        Known::Exec => {
+            let verdict = wrap::command(name, words, ctx.wrapped(), cwd);
             *cwd = None;
             verdict
         }
-        "time" => time_command(words, ctx.wrapped(), cwd),
-        "command" | "nice" | "nohup" | "sudo" | "stdbuf" | "setsid" => {
-            wrapper_command(words, ctx.wrapped(), cwd)
-        }
-        // `timeout DURATION cmd …` (`gtimeout`: Homebrew coreutils) and
-        // zsh's `repeat N cmd …` — the command follows one value.
-        "timeout" | "gtimeout" => timeout_command(words, ctx.wrapped(), cwd),
-        "repeat" => analyze_command(words.get(2..).unwrap_or_default(), ctx.wrapped(), cwd),
-        "eval" => eval_command(words, ctx, cwd),
-        // Executors whose argv rides stdin or a find expression.
-        "xargs" => xargs_command(words, ctx, cwd.as_deref()),
-        "find" => find_command(words, ctx, cwd.as_deref()),
-        _ => None,
+        Known::Repeat => analyze_command(words.get(2..).unwrap_or_default(), ctx.wrapped(), cwd),
+        Known::Eval => eval_command(words, ctx, cwd),
+        Known::Xargs => xargs_command(words, ctx, cwd.as_deref()),
+        Known::Find => find_command(words, ctx, cwd.as_deref()),
     }
 }
 
@@ -455,38 +536,6 @@ fn trailing_body(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Opti
         *cwd = None;
     }
     verdict
-}
-
-/// `timeout [opts] DURATION cmd …` — the options with a value (`-s` ·
-/// `-k` and their long forms) swallow the next word; the command
-/// follows the duration.
-/// `time [opts] cmd …` — the keyword's `-p`, and the `time` program's
-/// options, of which `-f` · `-o` and their long forms take a value.
-fn time_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Option<Verdict> {
-    let mut k = 1;
-    while let Some(w) = words.get(k) {
-        match w.text.as_str() {
-            "--" => {
-                k += 1;
-                break;
-            }
-            "-f" | "-o" | "--format" | "--output" => k += 2,
-            t if t.starts_with('-') => k += 1,
-            _ => break,
-        }
-    }
-    analyze_command(words.get(k..).unwrap_or_default(), ctx, cwd)
-}
-
-fn timeout_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Option<Verdict> {
-    let mut k = 1;
-    while let Some(w) = words.get(k)
-        && w.text.starts_with('-')
-    {
-        let valued = matches!(w.text.as_str(), "-s" | "-k" | "--signal" | "--kill-after");
-        k += if valued { 2 } else { 1 };
-    }
-    analyze_command(words.get(k + 1..).unwrap_or_default(), ctx, cwd)
 }
 
 /// Whether `words`, run as a command, would be the guard's affair — the
@@ -755,110 +804,6 @@ fn names_stdin(operand: &str, cwd: Option<&Path>) -> bool {
         || matches!(segments.as_slice(), [.., "stdin"] | [.., "fd", _])
 }
 
-/// `env [opts] [VAR=x …] cmd …` — the real command sits after the
-/// environment prefix. `-S`/`--split-string` splits its argument into
-/// the argv itself, so that word's content is judged recursively
-/// (macOS ships BSD env — the split is real). A short-flag CLUSTER
-/// (`-iS'cmd'`) hides the same split: real getopt rides the letters in
-/// one word, so `S` anywhere in the cluster opens it.
-fn env_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Option<Verdict> {
-    let mut k = 1;
-    while k < words.len() {
-        let t = words[k].text.as_str();
-        if t == "-u" || t == "--unset" {
-            k += 2;
-        } else if t == "-S" || t == "--split-string" {
-            // The NEXT word is the split string — judge its content.
-            let script = words.get(k + 1)?;
-            return Some(judge_line_at(
-                &script.text,
-                cwd.as_deref(),
-                ctx.depth,
-                ctx.within,
-            ));
-        } else if let Some(split) = t.strip_prefix("--split-string=") {
-            return Some(judge_line_at(split, cwd.as_deref(), ctx.depth, ctx.within));
-        } else if t.starts_with('-')
-            && !t.starts_with("--")
-            && let Some(pos) = t[1..].find('S')
-        {
-            // A short-flag cluster hiding `S` (real getopt semantics:
-            // the letters ride one word) — the rest of the cluster
-            // after `S` IS the split string (`-iS'cmd'` · the lexer
-            // already merged any quotes), or the NEXT word when `S`
-            // closes the cluster (`-iS 'cmd'`).
-            let attached = &t[1..][pos + 1..];
-            if !attached.is_empty() {
-                return Some(judge_line_at(
-                    attached,
-                    cwd.as_deref(),
-                    ctx.depth,
-                    ctx.within,
-                ));
-            }
-            let script = words.get(k + 1)?;
-            return Some(judge_line_at(
-                &script.text,
-                cwd.as_deref(),
-                ctx.depth,
-                ctx.within,
-            ));
-        } else if t.starts_with('-') || is_assignment(t) {
-            k += 1;
-        } else {
-            break;
-        }
-    }
-    // `env` starts the program it names: never the shell's own builtin.
-    analyze_command(&words[k..], ctx.wrapped(), cwd)
-}
-
-/// The wrapper options that swallow the NEXT word as their value
-/// (`sudo -u root …` · `nice -n 10 …` · `stdbuf -o L …`). Attached and
-/// `--long=value` forms need no table: the value rides the flag's own
-/// word and is skipped with it.
-const WRAPPER_VALUE_FLAGS: &[&str] = &[
-    "-n",           // nice (adjustment)
-    "--adjustment", // nice
-    "-u",
-    "--user", // sudo
-    "-g",
-    "--group", // sudo
-    "-h",
-    "--host", // sudo
-    "-p",
-    "--prompt", // sudo
-    "-C",
-    "-T",
-    "-t",
-    "-r", // sudo (close-from · timeout · SELinux)
-    "-o",
-    "-e",
-    "-i", // stdbuf
-    "-a", // exec -a NAME
-    "-f", // GNU time --format (short)
-    "--output",
-    "--format", // GNU time
-];
-
-/// The value-free wrappers (`sudo` · `nice` · `time` · `command` …):
-/// the first non-option word is the real command — re-dispatch from
-/// there, mirroring the `env` unwrap.
-fn wrapper_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Option<Verdict> {
-    let mut k = 1;
-    while k < words.len() {
-        let t = words[k].text.as_str();
-        if WRAPPER_VALUE_FLAGS.contains(&t) {
-            k += 2; // the flag swallows the next word (`sudo -u root`)
-        } else if t.starts_with('-') {
-            k += 1; // boolean and attached forms ride one word (`-n10` · `--user=root`)
-        } else {
-            break;
-        }
-    }
-    analyze_command(&words[k..], ctx, cwd)
-}
-
 /// `eval` with static text judges the text itself — the same bytes the
 /// shell would re-parse (the arguments join on spaces, as eval does). A
 /// dynamic or missing string is unknowable, VISIBLE. The directory is
@@ -886,7 +831,10 @@ fn eval_command(words: &[&Tok], ctx: SegCtx, cwd: &mut Option<PathBuf>) -> Optio
 
 /// A `nika …` invocation: skip the global flags (`--plain` · `--color
 /// never` — the options-before-`run` bypass), then only `run` is gated —
-/// every other verb flows (the guard's whole jurisdiction is the run).
+/// every other verb flows (the guard's whole jurisdiction is the run). A
+/// word the shell computes where the verb stands may be `run`, or no word
+/// at all with `run` behind it (`nika $V wf.nika` · `nika $X run
+/// wf.nika`): the guard never guesses it.
 fn nika_command(words: &[&Tok], cwd: &mut Option<PathBuf>) -> Option<Verdict> {
     let mut idx = 1;
     while idx < words.len() {
@@ -899,7 +847,14 @@ fn nika_command(words: &[&Tok], cwd: &mut Option<PathBuf>) -> Option<Verdict> {
             break;
         }
     }
-    if words.get(idx).is_none_or(|w| w.text != "run") {
+    let verb = words.get(idx)?;
+    if verb.dynamic {
+        return Some(Verdict::Unavailable(format!(
+            "nika's verb rides an expansion (`{}`) — the guard judges the run a line names, it never guesses an expansion",
+            verb.text
+        )));
+    }
+    if verb.text != "run" {
         return None;
     }
     Some(parse_run(&words[idx + 1..], cwd))
@@ -918,6 +873,13 @@ const VALUE_FLAGS: &[&str] = &[
     "--task",
     "--output",
     "--max-cost-usd",
+    "--access",
+    "--inputs-json",
+    "--expect-source",
+    "--expect-world",
+    // Global options, read after `run` as before it.
+    "--color",
+    "--hyperlink",
 ];
 
 /// What the run parser saw: the file token (None = the bare lazy door),
@@ -949,8 +911,23 @@ fn scan_run<'a>(args: &[&'a Tok]) -> Result<RunSeen<'a>, Verdict> {
         capped: false,
     };
     let mut k = 0;
+    // A lone `--` ends the options: every word after it is a positional,
+    // whatever it starts with (`nika run -- --odd/wf.nika`).
+    let mut options = true;
     while k < args.len() {
         let text = args[k].text.as_str();
+        if !options {
+            if seen.file.is_none() {
+                seen.file = Some(args[k]);
+            }
+            k += 1;
+            continue;
+        }
+        if text == "--" && !args[k].dynamic {
+            options = false;
+            k += 1;
+            continue;
+        }
         // `nika run --help` (and `-h` · `--version`) prints and exits: no
         // workflow runs, so there is nothing to judge and everything to
         // allow. Three gauntlet personas (2026-09-02) hit the bare-run
@@ -1052,7 +1029,7 @@ fn resolve_path(file: &str, cwd: Option<&Path>) -> Result<PathBuf, Verdict> {
     match cwd {
         Some(base) => Ok(base.join(p)),
         None => Err(Verdict::Unavailable(
-            "the cwd is unknown (a `cd` the guard cannot follow) — a relative workflow path resolves to nothing"
+            "the cwd is unknown (a `cd` the guard cannot follow, or a wrapper that starts the command elsewhere) — a relative workflow path resolves to nothing"
                 .to_owned(),
         )),
     }
@@ -1068,9 +1045,19 @@ fn bare_run(cwd: Option<&Path>) -> Verdict {
             "bare `nika run` with an unknown cwd — the lazy door cannot be mirrored".to_owned(),
         );
     };
-    let mut budget = 4000usize;
+    count::folder_once(dir, || lazy_door(dir))
+}
+
+/// The one workflow of `dir`, judged, or why there is none to judge.
+fn lazy_door(dir: &Path) -> Verdict {
+    let entries = 4000usize;
+    let mut budget = entries;
     let mut paths = Vec::new();
     crate::verbs::probe::collect_workflow_paths(dir, dir, 4, &mut budget, &mut paths);
+    // The folder is read as the line is: the entries walked count.
+    if !reads_on(entries - budget) {
+        return too_long();
+    }
     paths.sort();
     match paths.len() {
         1 => {
@@ -1096,6 +1083,13 @@ fn bare_run(cwd: Option<&Path>) -> Verdict {
 /// findings · priced without the cap = deny (P0-7) · anything else
 /// flows. The guard JUDGES — it never executes the run.
 fn judge_file(path: &Path, display: &str, model: Option<&str>, capped: bool) -> Verdict {
+    count::file_once(path, display, model, capped, || {
+        check_file(path, display, model, capped)
+    })
+}
+
+/// [`judge_file`], asked of the disk.
+fn check_file(path: &Path, display: &str, model: Option<&str>, capped: bool) -> Verdict {
     let yaml = match read_workflow(path) {
         Ok(y) => y,
         Err(why) => {
@@ -1104,6 +1098,10 @@ fn judge_file(path: &Path, display: &str, model: Option<&str>, capped: bool) -> 
             ));
         }
     };
+    // The file is read as the line is: its bytes count.
+    if !reads_on(yaml.len()) {
+        return too_long();
+    }
     let wf = match nika_schema::parse(
         &yaml,
         nika_schema::FileId::new(0),
@@ -1462,4 +1460,12 @@ mod case_tests;
 #[cfg(test)]
 mod cwd_tests;
 #[cfg(test)]
+mod scan_tests;
+#[cfg(test)]
+mod subst_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod verb_tests;
+#[cfg(test)]
+mod wrap_tests;

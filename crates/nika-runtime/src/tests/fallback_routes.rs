@@ -839,6 +839,65 @@ async fn a_route_left_keeps_what_its_session_was_sent_and_reported() {
     assert_eq!(left[0]["access_selection"]["model"], codex_model, "{left}");
 }
 
+/// A model only a render decides (the output of the task before it) is named on the record of
+/// the route that served it on its first attempt (spec 17 §Routes tried, `model`: the model
+/// asked of it), never `null`.
+#[tokio::test]
+async fn a_first_answer_records_the_model_its_render_decided() {
+    let project = Project::new("decided");
+    let wf = parse(
+        "nika: decided\npermits: { exec: [\"true\"] }\nrun:\n  access:\n    via: codex\n    \
+         protocol: acp\n    fallback:\n      - { via: claude-code, protocol: acp, model: \
+         anthropic/claude-sonnet-4-6 }\ntasks:\n  pick:\n    exec: { command: [\"true\"] }\n  \
+         write:\n    with: { m: \"${{ tasks.pick.output }}\" }\n    agent: { prompt: \"write \
+         the brief\", model: \"${{ with.m }}\" }\n",
+    );
+    let task = &wf.tasks[1].value;
+    let selection = nika_schema::selection::Selection::of_task(&wf, task).expect("a model task");
+    let alternatives = (selection.alternatives().into_iter())
+        .map(|(route, model)| (route, model.map(str::to_owned)))
+        .collect();
+    let asked = (selection.requirement(&std::collections::BTreeMap::new())).expect("literal");
+    let ask = RouteAsk::new(Vec::new(), VerbNeeds::new(false, true))
+        .asking(asked)
+        .with_alternatives(alternatives);
+    let plan = ExecutionAccessPlan::resolve(Some(&ask), &[], &both_seats(), None);
+    assert!(plan.is_admitted(), "{:?}", plan.refusal());
+    let invoke = Arc::new(InvokeVerb::new(Arc::new(MockToolExecutor::new())));
+    let registry =
+        nika_providers::ProviderRegistry::without_http(nika_providers::ProvidersConfig::new());
+    let codex = Seat::new(Answer::Serves);
+    let runtime: Seated = Runtime::new(
+        ExecVerb::new(Arc::new(MockShell::new().enqueue_ok(MODEL))),
+        Arc::clone(&invoke),
+        InferVerb::new(Arc::new(registry), "mock/echo"),
+        AgentVerb::new(
+            Arc::new(MockProvider::new("mock")),
+            invoke,
+            Arc::new(MockToolDefinitionProvider::new()),
+            MODEL,
+        ),
+        MockClock::new(),
+        RuntimeConfig::default().with_sandbox_root(project.0.clone()),
+    );
+    let runtime = (runtime.with_harness_backend(codex.clone(), "codex".into()))
+        .expect("seated")
+        .with_access_plan(plan);
+    let mut sink = VecSink::new();
+    let report = nika_check::check(&wf);
+    let outcome = runtime
+        .run(&wf, &report, &mut DeterministicStamper::new(), &mut sink)
+        .await
+        .expect("the run settles");
+    let events = sink.into_events();
+    assert!(outcome.ok, "{events:?}");
+    assert_eq!(codex.asked().len(), 1, "codex served on its first attempt");
+    let write = terminal_of(&events, "write");
+    let record: Value =
+        serde_json::from_str(text(write, "routes_tried").expect("a list records")).expect("JSON");
+    assert_eq!(record, json!([entry(0, "codex", MODEL, None)]));
+}
+
 #[tokio::test]
 async fn a_list_with_no_admissible_route_refuses_the_run() {
     let wf = parse(SEATS);

@@ -2404,6 +2404,7 @@ pub fn nika_providers::RouteWalk::record(&self) -> core::option::Option<alloc::s
 pub fn nika_providers::RouteWalk::rendered(&mut self, model: core::option::Option<&str>)
 pub const fn nika_providers::RouteWalk::route(&self) -> usize
 pub fn nika_providers::RouteWalk::served(&mut self)
+pub fn nika_providers::RouteWalk::served_on(&mut self, lane: core::option::Option<&nika_types::access::AccessPlan>)
 pub const fn nika_providers::RouteWalk::stays(&mut self)
 pub fn nika_providers::RouteWalk::unsettled(&mut self)
 impl core::default::Default for nika_providers::RouteWalk
@@ -4434,6 +4435,7 @@ pub fn nika_providers::RouteWalk::record(&self) -> core::option::Option<alloc::s
 pub fn nika_providers::RouteWalk::rendered(&mut self, model: core::option::Option<&str>)
 pub const fn nika_providers::RouteWalk::route(&self) -> usize
 pub fn nika_providers::RouteWalk::served(&mut self)
+pub fn nika_providers::RouteWalk::served_on(&mut self, lane: core::option::Option<&nika_types::access::AccessPlan>)
 pub const fn nika_providers::RouteWalk::stays(&mut self)
 pub fn nika_providers::RouteWalk::unsettled(&mut self)
 impl core::default::Default for nika_providers::RouteWalk

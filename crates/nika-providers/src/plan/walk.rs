@@ -261,6 +261,14 @@ impl RouteWalk {
         true
     }
 
+    /// The route in force served the task on `lane`, the lane its attempt rode: its model
+    /// decides the task's effective model where only a render could ([`Self::rendered`]), so the
+    /// record names the model asked of the route that served (spec 17 §Routes tried, `model`).
+    pub fn served_on(&mut self, lane: Option<&nika_types::access::AccessPlan>) {
+        self.rendered(lane.map(|lane| lane.model.as_str()));
+        self.served();
+    }
+
     /// The route in force served the task.
     pub fn served(&mut self) {
         if self.count > 0 {

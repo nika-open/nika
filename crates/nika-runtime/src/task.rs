@@ -1022,7 +1022,7 @@ where
                     attempt_marks.push(agent_buffer.len());
                     match dispatched.result {
                         Ok(mut ok) => {
-                            walked(&walk, RouteWalk::served);
+                            walked(&walk, |walk| walk.served_on(ok.access.as_deref()));
                             // THE leaf debit site (its OWN spend — failed
                             // attempts debited theirs; frame reports all).
                             ledger.debit_ok(&ok);

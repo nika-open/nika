@@ -28,6 +28,7 @@ use nika_kernel_mock::{
 use nika_providers::probe::{ExecutionLocus, ProviderProbe, ProviderReadiness};
 use nika_providers::{ExecutionAccessPlan, ModelNeed, RouteAsk, VerbNeeds};
 use nika_types::access::AccessClass;
+use nika_types::cancel::CancelCtx;
 use nika_verb_agent::AgentVerb;
 use nika_verb_exec::ExecVerb;
 use nika_verb_infer::InferVerb;
@@ -59,10 +60,12 @@ enum Answer {
 }
 
 /// A seat that records each session's prompt and model, and answers each session as its script
-/// says, the last answer for every later one.
+/// says, the last answer for every later one. A seat that `stops` asks the operator's Stop as it
+/// sets each session up, before it answers.
 struct Seat {
     script: Vec<Answer>,
     asked: Mutex<Vec<(String, Option<String>)>>,
+    stops: Option<CancelCtx>,
 }
 
 impl Seat {
@@ -74,6 +77,15 @@ impl Seat {
         Arc::new(Self {
             script,
             asked: Mutex::new(Vec::new()),
+            stops: None,
+        })
+    }
+
+    fn stopping(operator: &CancelCtx, answer: Answer) -> Arc<Self> {
+        Arc::new(Self {
+            script: vec![answer],
+            asked: Mutex::new(Vec::new()),
+            stops: Some(operator.clone()),
         })
     }
 
@@ -97,6 +109,9 @@ impl DynAgentBackend for Seat {
         request: HarnessRequest,
     ) -> Pin<Box<dyn Future<Output = Result<HarnessEventStream, HarnessError>> + Send + '_>> {
         let asked = (request.prompt.clone(), request.requested_model.clone());
+        if let Some(operator) = &self.stops {
+            operator.cancel();
+        }
         let mut seen = self.asked.lock().expect("asked");
         seen.push(asked);
         let answer = (self.script.get(seen.len() - 1).or(self.script.last()))
@@ -267,7 +282,12 @@ fn text<'a>(event: &'a Event, key: &str) -> Option<&'a str> {
 
 fn terminal(events: &[Event]) -> &Event {
     (events.iter())
-        .find(|e| matches!(e.kind, EventKind::TaskCompleted | EventKind::TaskFailed))
+        .find(|e| {
+            matches!(
+                e.kind,
+                EventKind::TaskCompleted | EventKind::TaskFailed | EventKind::TaskCancelled
+            )
+        })
         .unwrap_or_else(|| panic!("no terminal frame: {events:?}"))
 }
 
@@ -315,16 +335,32 @@ async fn run_listed(
     Vec<(String, Option<String>)>,
     Vec<(String, Option<String>)>,
 ) {
+    run_with(tag, yaml, (Seat::new(codex), probes), |runtime| runtime).await
+}
+
+/// [`run_listed`] with the codex seat `codex`, the runtime as `shaped` leaves it.
+async fn run_with(
+    tag: &str,
+    yaml: &str,
+    (codex, probes): (Arc<Seat>, &[ProviderProbe]),
+    shaped: impl FnOnce(Seated) -> Seated,
+) -> (
+    bool,
+    Vec<Event>,
+    Vec<(String, Option<String>)>,
+    Vec<(String, Option<String>)>,
+) {
     let project = Project::new(tag);
     let wf = parse(yaml);
     let plan = plan(&wf, probes);
     assert!(plan.is_admitted(), "{:?}", plan.refusal());
-    let (codex, claude) = (Seat::new(codex), Seat::new(Answer::Serves));
+    let claude = Seat::new(Answer::Serves);
     let runtime = runtime(&project.0, MockProvider::new("mock"))
         .with_harness_backend(codex.clone(), "codex".into())
         .and_then(|rt| rt.with_harness_backend(claude.clone(), "claude-code".into()))
         .expect("seated")
         .with_access_plan(plan);
+    let runtime = shaped(runtime);
     let mut sink = VecSink::new();
     let report = nika_check::check(&wf);
     let outcome = runtime
@@ -425,6 +461,220 @@ async fn an_agent_whose_seat_moved_its_selection_during_the_turn_never_hands_ove
         routes_tried(&events),
         Some(json!([entry(0, "codex", MODEL, None)]))
     );
+}
+
+/// The operator's Stop, asked while the codex session is set up, ends the task on that route
+/// though its session then refuses the selection before any prompt: the claude-code alternative
+/// never gets a prompt after a Stop, and the record leaves codex with no class (spec 01 §run ·
+/// When none does: a cancel).
+#[tokio::test]
+async fn a_stop_while_the_session_is_set_up_never_hands_over() {
+    let operator = CancelCtx::new();
+    let codex = Seat::stopping(&operator, Answer::RefusesBeforePrompt);
+    let (ok, events, codex, claude) = run_with("stop", SEATS, (codex, &both_seats()), |rt| {
+        rt.with_cancel(operator.clone())
+    })
+    .await;
+    assert!(!ok, "{events:?}");
+    assert!(operator.is_cancelled());
+    assert_eq!(codex.len(), 1, "the selection's session was set up once");
+    assert!(
+        claude.is_empty(),
+        "no prompt reaches the alternative after a Stop"
+    );
+    assert_eq!(
+        routes_tried(&events),
+        Some(json!([entry(0, "codex", MODEL, None)]))
+    );
+}
+
+/// The terminal frame of task `id`.
+fn terminal_of<'e>(events: &'e [Event], id: &str) -> &'e Event {
+    (events.iter())
+        .filter(|e| matches!(e.kind, EventKind::TaskCompleted | EventKind::TaskFailed))
+        .find(|e| text(e, "task") == Some(id))
+        .unwrap_or_else(|| panic!("no terminal frame for {id}: {events:?}"))
+}
+
+/// A seat whose session refuses the selection before any prompt only once the run's standing
+/// world changed: a read of its wave found the change while this session was set up.
+struct HeldSeat {
+    world: nika_builtin::StandingWorld,
+    asked: Mutex<usize>,
+}
+
+impl DynAgentBackend for HeldSeat {
+    fn run_agent_boxed(
+        &self,
+        _request: HarnessRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<HarnessEventStream, HarnessError>> + Send + '_>> {
+        *self.asked.lock().expect("asked") += 1;
+        Box::pin(async move {
+            for _ in 0..10_000 {
+                if self.world.has_changed() {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+            assert!(self.world.has_changed(), "the read beside it ran");
+            Err(HarnessError::Selection {
+                reason: "the session offers no such model".to_owned(),
+            })
+        })
+    }
+}
+
+/// `write` on the codex and claude-code seats beside `look`, a read of a file a standing record
+/// holds, in one wave.
+const HELD: &str = "nika: held-list\nmodel: openai/gpt-6-astra\npermits:\n  tools: [\"nika:read\"]\n  \
+    fs: { read: [\"./data/**\"] }\nrun:\n  access:\n    via: codex\n    protocol: acp\n    \
+    fallback:\n      - { via: claude-code, protocol: acp, model: anthropic/claude-sonnet-4-6 }\n\
+    tasks:\n  write:\n    agent: { prompt: \"write the brief\" }\n  look:\n    invoke: { tool: \
+    \"nika:read\", args: { path: \"./data/notes.txt\" } }\n";
+
+/// A run held to a standing consent record whose world a read beside the task found changed
+/// while its route's session was set up: that session's refusal before the prompt hands nothing
+/// over, since a changed world stops the run (spec 13 `world_changed`), and the record leaves
+/// codex with no class. No operator token is handed: the record alone stops the run.
+#[tokio::test]
+async fn a_changed_world_keeps_the_task_on_the_route_in_force() {
+    let project = Project::new("world");
+    let root = project.0.clone();
+    std::fs::create_dir_all(root.join("data")).expect("data");
+    std::fs::write(root.join("data/notes.txt"), b"beta\n").expect("notes");
+    let mut inventory = nika_builtin::Inventory::new();
+    inventory.insert_bytes("data/notes.txt", b"alpha\n");
+    let reach = ["./data/**".to_owned()];
+    let world = nika_builtin::StandingWorld::enforce(root.clone(), &reach, inventory, [])
+        .expect("a reach this build judges");
+    assert!(world.try_pass(), "a gate passed on the record");
+    let wf = parse(HELD);
+    let plane = nika_builtin::BuiltinDispatcher::new(
+        Arc::new(nika_fs::AnchoredFs::new(root.clone())),
+        Arc::new(nika_kernel_mock::MockHttp::new()),
+        Arc::new(MockClock::new()),
+        Arc::new(nika_builtin::NullEmitter::default()),
+        Arc::new(nika_builtin::NonInteractive::default()),
+        Arc::new(nika_builtin::NoWorkflow::default()),
+    )
+    .with_fs_boundary(crate::compose::fs_boundary_of(&wf))
+    .with_standing_world(&world);
+    let invoke = Arc::new(InvokeVerb::new(Arc::new(plane)));
+    let codex = Arc::new(HeldSeat {
+        world: world.clone(),
+        asked: Mutex::new(0),
+    });
+    let claude = Seat::new(Answer::Serves);
+    let registry =
+        nika_providers::ProviderRegistry::without_http(nika_providers::ProvidersConfig::new());
+    let config = RuntimeConfig::default()
+        .with_sandbox_root(root.clone())
+        .with_standing_world(world.clone());
+    let runtime = Runtime::new(
+        ExecVerb::new(Arc::new(MockShell::new())),
+        Arc::clone(&invoke),
+        InferVerb::new(Arc::new(registry), "mock/echo"),
+        AgentVerb::new(
+            Arc::new(MockProvider::new("mock")),
+            invoke,
+            Arc::new(MockToolDefinitionProvider::new()),
+            MODEL,
+        ),
+        MockClock::new(),
+        config,
+    )
+    .with_harness_backend(codex.clone(), "codex".into())
+    .and_then(|rt| rt.with_harness_backend(claude.clone(), "claude-code".into()))
+    .expect("seated")
+    .with_access_plan(plan(&wf, &both_seats()));
+    let mut sink = VecSink::new();
+    let report = nika_check::check(&wf);
+    let outcome = runtime
+        .run(&wf, &report, &mut DeterministicStamper::new(), &mut sink)
+        .await
+        .expect("the run settles");
+    let events = sink.into_events();
+    assert!(world.has_changed());
+    assert_eq!(
+        outcome.records["look"]
+            .error
+            .as_ref()
+            .map(|e| e.code.as_str()),
+        Some("NIKA-SEC-010"),
+        "the read found the world changed"
+    );
+    assert_eq!(*codex.asked.lock().expect("asked"), 1);
+    assert!(claude.asked().is_empty(), "the alternative is never asked");
+    let write = terminal_of(&events, "write");
+    let record = text(write, "routes_tried").expect("a list records");
+    assert_eq!(
+        serde_json::from_str::<Value>(record).expect("JSON text"),
+        json!([entry(0, "codex", MODEL, None)])
+    );
+}
+
+/// The run's cost cap crossed while a route is in force keeps the task there: a failure that
+/// served nothing hands the task to the next route only while the ledger has not tripped (spec 01
+/// §run · When none does: a cost cap). The mock models price no turn, so the ledger is crossed
+/// by hand, as a sibling's debit would cross it.
+#[test]
+fn a_crossed_cost_cap_keeps_the_task_on_the_route_in_force() {
+    use nika_types::access::{RouteLeft, RouteLeftAt};
+    let project = Project::new("tripped");
+    let wf = parse(SEATS);
+    let plan = plan(&wf, &both_seats());
+    let task = &wf.tasks[0].value;
+    let runtime = runtime(&project.0, MockProvider::new("mock")).with_access_plan(plan.clone());
+    let failed = || crate::dispatch::FailedDispatch {
+        record: nika_dataflow::TaskErrorRecord::new(
+            "NIKA-INFER-001",
+            "harness refused: the session offers no such model",
+            false,
+        ),
+        operator_cancelled: false,
+        retry_forbidden: false,
+        cost_usd: None,
+        cost_source: None,
+        cost_unpriced: None,
+        unpriced_inner_calls: 0,
+        evidence: None,
+        access: None,
+        usage: None,
+        access_refused: None,
+        child: None,
+        served_nothing: Some((RouteLeft::NotOffered, RouteLeftAt::Session)),
+    };
+    for (spent, hands_over) in [(0.004, true), (0.02, false)] {
+        let ledger = crate::ledger::RunLedger::new(Some(0.01));
+        ledger.debit(Some("sibling"), Some(spent), false);
+        assert_eq!(ledger.tripped(), !hands_over, "${spent}");
+        let walk = Mutex::new(nika_providers::RouteWalk::of(
+            Some(&plan),
+            "write",
+            Some(MODEL),
+        ));
+        let (mut cost, mut unpriced, mut calls) = (None, None, Vec::new());
+        let settled = runtime.after_failed_attempt(
+            (task, &walk, 1, "write"),
+            failed(),
+            &ledger,
+            (&mut cost, &mut unpriced, &mut calls),
+        );
+        let walk = walk.into_inner().expect("walk");
+        if hands_over {
+            assert!(matches!(settled, Ok(None)), "${spent}: hands over");
+            assert_eq!(walk.route(), 1);
+        } else {
+            let Err(failed) = settled else {
+                panic!("${spent}: the task fails on codex");
+            };
+            assert_eq!(failed.record.code, "NIKA-INFER-001", "the route's own code");
+            assert_eq!(walk.route(), 0);
+            let record: Value =
+                serde_json::from_str(&walk.record().expect("a list records")).expect("JSON");
+            assert_eq!(record, json!([entry(0, "codex", MODEL, None)]));
+        }
+    }
 }
 
 const INFER_SEATS: &str = "nika: listed-infer\nmodel: openai/gpt-6-astra\npermits: {}\nrun:\n  \

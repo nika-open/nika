@@ -816,14 +816,17 @@ where
         if ledger.tripped() {
             return false;
         }
-        let stopped = self
-            .cancel
-            .as_ref()
-            .is_some_and(nika_error::CancelCtx::is_cancelled);
+        let stopped = self.stop_asked();
         if stopped {
             queued_stop.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         !stopped
+    }
+
+    /// Whether the operator's Stop reached the run: its own token, or the one a record's latch
+    /// cancels.
+    fn stop_asked(&self) -> bool {
+        (self.cancel.as_ref()).is_some_and(nika_error::CancelCtx::is_cancelled)
     }
 
     /// The outcome of a fan-out whose root Stop withheld an item before it could start:
@@ -1070,7 +1073,7 @@ where
     /// `retry:` allows no further attempt on this one and every attempt on it served nothing,
     /// `Err` is the task's failure, with every failed call kept. Split out of `attempt_loop` at
     /// the 100-line ratchet.
-    fn after_failed_attempt(
+    pub(crate) fn after_failed_attempt(
         &self,
         (task, walk, max_attempts, jitter_key): (&RawTask, &Mutex<RouteWalk>, u32, &str),
         failed: crate::dispatch::FailedDispatch,
@@ -1088,7 +1091,8 @@ where
         let rendered = failed.access.as_ref().map(|lane| lane.model.clone());
         walked(walk, |walk| walk.rendered(rendered.as_deref()));
         // A route changes as a retry starts: never once the run stopped (01 « When none does »).
-        let stopped = failed.operator_cancelled || self.world_stopped() || ledger.tripped();
+        let stopped = failed.operator_cancelled || self.stop_asked() || self.world_stopped();
+        let stopped = stopped || ledger.tripped();
         let served = unless_stopped(failed.served_nothing, (stopped, failed.retry_forbidden));
         let route_attempt = walked(walk, |walk| walk.attempt_failed(served));
         let retry = self.failed_attempt_retry(

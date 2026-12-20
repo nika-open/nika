@@ -226,9 +226,9 @@ pub(super) fn agent_success(mut out: AgentOutput, access: Option<AccessPlan>) ->
         }
     };
     let warning = not_offered_warning(&out.tools_not_offered);
-    // A seat that reported no counts leaves the tokens unknown, never a counted zero.
+    // The completion count, as on `infer:` (#2502); a seat with no counts leaves it unknown.
     let reported = (out.seat.as_ref()).is_none_or(|seat| seat.usage_source.is_some());
-    let tokens = reported.then(|| i64::try_from(out.total_tokens).unwrap_or(i64::MAX));
+    let tokens = reported.then(|| i64::try_from(out.usage.output_tokens).unwrap_or(i64::MAX));
     let (llm_cost, llm_unpriced) = if out.inference_calls.is_empty() {
         match out.model_resolved.as_deref() {
             Some(model) => spend_for_model(model, &out.usage),
@@ -598,5 +598,34 @@ mod not_offered_tests {
             panic!("success");
         };
         assert_eq!(ok.warning, None);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::panic)]
+mod tokens_tests {
+    use nika_verb_agent::{AgentOutput, AgentValue};
+
+    /// #2502 · an API loop's `tokens` is its completion count, summed over its round-trips as
+    /// on an `infer:` frame, never the budget weight its `max_tokens_total` is judged on.
+    #[test]
+    fn an_agent_loop_counts_its_completion_as_its_tokens() {
+        let mut usage = nika_kernel::provider::TokenUsage::new(5_015, 9);
+        usage.cache_read_tokens = Some(4_992);
+        let out = AgentOutput::new(
+            AgentValue::Text("done".into()),
+            nika_kernel::runtime::agent::AgentStopReason::Completed,
+            2,
+            32,
+        )
+        .with_spend_identity(usage, "mock/echo".into());
+        let Ok(ok) = super::agent_success(out, None).result else {
+            panic!("success");
+        };
+        assert_eq!(ok.tokens, Some(9));
+        let Some(split) = ok.usage.as_deref() else {
+            panic!("the split rides beside the count");
+        };
+        assert_eq!((split.input, split.output), (5_015, 9));
     }
 }

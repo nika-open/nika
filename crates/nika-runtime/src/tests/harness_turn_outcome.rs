@@ -237,7 +237,7 @@ const SCHEMA: &str = "      schema: { type: object, required: [title, tags], pro
 
 /// claude-agent-acp 0.81.1's frames: narration that repeats a key, a tool call, the JSON
 /// answer, then its end-of-turn update and the recorded prompt-result counts. The value is the
-/// answer; the frame keeps the whole text with the key masked, the exact token total with its
+/// answer; the frame keeps the whole text with the key masked, the exact counts with their
 /// source, the context, and the cost as the adapter's estimate beside no `cost_usd`.
 #[tokio::test]
 async fn a_seat_turn_records_its_text_counts_context_and_estimate() {
@@ -266,7 +266,12 @@ async fn a_seat_turn_records_its_text_counts_context_and_estimate() {
         json!({"title": "Anchoring", "tags": []})
     );
     let done = terminal(&events, EventKind::TaskCompleted);
-    assert_eq!(done.int_field("tokens"), Some(3));
+    // `tokens` is the completion count, the `tokens_out` beside it (#2502).
+    assert_eq!(
+        (done.int_field("tokens"), done.int_field("tokens_out")),
+        (Some(0), Some(0))
+    );
+    assert_eq!(done.int_field("tokens_in"), Some(3));
     assert_eq!(
         done.str_field("usage_source"),
         Some("adapter_prompt_result")
@@ -305,6 +310,31 @@ async fn a_seat_turn_records_its_text_counts_context_and_estimate() {
         "no notice arrived"
     );
     no_frame_carries_the_secret(&events);
+}
+
+/// #2502 · `tokens` on a seat's frame is the completion count, as on an `infer:` frame. The
+/// measured Codex turn of the issue (129 fresh prompt tokens, 33,928 read from the cache, 5
+/// produced) reads `tokens: 5`, the `tokens_out` beside it, never the 134 of its fresh prompt
+/// plus output; the other meters keep their values.
+#[tokio::test]
+async fn a_seat_turn_counts_its_completion_as_its_tokens() {
+    let result = json!({"stopReason":"end_turn",
+        "usage":{"inputTokens":129,"outputTokens":5,"cachedReadTokens":33_928,
+                 "cachedWriteTokens":0,"totalTokens":34_062}});
+    let (outcome, events) = run_seat("", (vec![text("7")], result)).await;
+    assert!(outcome.ok, "{events:?}");
+    let done = terminal(&events, EventKind::TaskCompleted);
+    assert_eq!(
+        (done.int_field("tokens"), done.int_field("tokens_out")),
+        (Some(5), Some(5))
+    );
+    assert_eq!(done.int_field("tokens_in"), Some(34_057));
+    assert_eq!(done.int_field("tokens_cache_read"), Some(33_928));
+    assert_eq!(done.int_field("tokens_cache_write"), Some(0));
+    assert_eq!(
+        done.str_field("usage_source"),
+        Some("adapter_prompt_result")
+    );
 }
 
 /// codex-acp's turn without counts (`usage: null`): `tokens` is unknown, not 0, the frame

@@ -231,10 +231,14 @@ async fn agent_decisions_ride_the_canonical_event_stream() {
         );
     }
 
-    // ── and the task's terminal frame still carries the loop totals ──
+    // ── and the task's terminal frame still carries the loop totals: `tokens` is the
+    //    completion count of both turns, as on an `infer:` frame (#2502), while the
+    //    checkpoints above keep the budget weight ──
     let terminal = &events[completed];
     assert_eq!(str_field(terminal, "note"), Some("agent · 2 turns"));
-    assert_eq!(int_field(terminal, "tokens"), Some(30));
+    assert_eq!(int_field(terminal, "tokens"), Some(10));
+    assert_eq!(int_field(terminal, "tokens_out"), Some(10));
+    assert_eq!(int_field(terminal, "tokens_in"), Some(20));
 }
 
 /// A tool that never completes — the timeout-evidence fixture.

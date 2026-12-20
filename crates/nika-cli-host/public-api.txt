@@ -3076,10 +3076,12 @@ pub use nika_cli_host::retention::collect
 pub use nika_cli_host::retention::collect_resuming
 pub use nika_cli_host::retention::newest_per_workflow
 #[non_exhaustive] pub struct nika_cli_host::retention::RunStartGc
+pub nika_cli_host::retention::RunStartGc::dir: core::option::Option<std::path::PathBuf>
 pub nika_cli_host::retention::RunStartGc::ran: bool
 pub nika_cli_host::retention::RunStartGc::report: core::option::Option<nika_dap::retention::GcReport>
 impl nika_cli_host::retention::RunStartGc
 pub fn nika_cli_host::retention::RunStartGc::line(&self) -> core::option::Option<alloc::string::String>
+pub fn nika_cli_host::retention::RunStartGc::none_in(dir: &std::path::Path) -> Self
 pub fn nika_cli_host::retention::RunStartGc::removed(&self) -> &[alloc::string::String]
 impl core::cmp::Eq for nika_cli_host::retention::RunStartGc
 impl core::cmp::PartialEq for nika_cli_host::retention::RunStartGc

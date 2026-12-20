@@ -912,10 +912,13 @@ impl<T> typenum::type_operators::Same for nika_event::settlement::RunSettlement
 pub type nika_event::settlement::RunSettlement::Output = T
 #[non_exhaustive] pub struct nika_event::prelude::SettlementError
 pub nika_event::prelude::SettlementError::code: alloc::string::String
+pub nika_event::prelude::SettlementError::details: core::option::Option<serde_json::map::Map<alloc::string::String, serde_json::value::Value>>
+pub nika_event::prelude::SettlementError::details_left_out: alloc::vec::Vec<alloc::string::String>
 pub nika_event::prelude::SettlementError::message: alloc::string::String
 pub nika_event::prelude::SettlementError::task: core::option::Option<alloc::string::String>
 impl nika_event::settlement::SettlementError
 pub fn nika_event::settlement::SettlementError::new(code: impl core::convert::Into<alloc::string::String>, message: impl core::convert::Into<alloc::string::String>, task: core::option::Option<alloc::string::String>) -> Self
+pub fn nika_event::settlement::SettlementError::with_details(self, details: core::option::Option<serde_json::map::Map<alloc::string::String, serde_json::value::Value>>) -> Self
 impl core::clone::Clone for nika_event::settlement::SettlementError
 pub fn nika_event::settlement::SettlementError::clone(&self) -> nika_event::settlement::SettlementError
 impl core::cmp::Eq for nika_event::settlement::SettlementError
@@ -1336,10 +1339,13 @@ impl<T> typenum::type_operators::Same for nika_event::settlement::RunSettlement
 pub type nika_event::settlement::RunSettlement::Output = T
 #[non_exhaustive] pub struct nika_event::settlement::SettlementError
 pub nika_event::settlement::SettlementError::code: alloc::string::String
+pub nika_event::settlement::SettlementError::details: core::option::Option<serde_json::map::Map<alloc::string::String, serde_json::value::Value>>
+pub nika_event::settlement::SettlementError::details_left_out: alloc::vec::Vec<alloc::string::String>
 pub nika_event::settlement::SettlementError::message: alloc::string::String
 pub nika_event::settlement::SettlementError::task: core::option::Option<alloc::string::String>
 impl nika_event::settlement::SettlementError
 pub fn nika_event::settlement::SettlementError::new(code: impl core::convert::Into<alloc::string::String>, message: impl core::convert::Into<alloc::string::String>, task: core::option::Option<alloc::string::String>) -> Self
+pub fn nika_event::settlement::SettlementError::with_details(self, details: core::option::Option<serde_json::map::Map<alloc::string::String, serde_json::value::Value>>) -> Self
 impl core::clone::Clone for nika_event::settlement::SettlementError
 pub fn nika_event::settlement::SettlementError::clone(&self) -> nika_event::settlement::SettlementError
 impl core::cmp::Eq for nika_event::settlement::SettlementError
@@ -1560,6 +1566,8 @@ impl<T> nika_error::traits::AsAny for nika_event::settlement::TerminalDiagnostic
 pub fn nika_event::settlement::TerminalDiagnostic::as_any(&self) -> &(dyn core::any::Any + 'static)
 impl<T> typenum::type_operators::Same for nika_event::settlement::TerminalDiagnostic
 pub type nika_event::settlement::TerminalDiagnostic::Output = T
+pub const nika_event::settlement::DETAILS_KEPT: usize
+pub const nika_event::settlement::ERROR_DETAILS_FIELD: &str
 pub const nika_event::settlement::OUTPUTS_BYTES_FIELD: &str
 pub const nika_event::settlement::OUTPUTS_FIELD: &str
 pub const nika_event::settlement::OUTPUTS_KEPT: usize

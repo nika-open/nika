@@ -379,9 +379,18 @@ jobs:
           sudo timeout 300 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends bubblewrap
           sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict 2>/dev/null || true
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # The fallback fixtures of the pinned spec run among nika-runtime's lib
+      # tests: this leg reads them at SPEC_PIN, as the tests leg does.
+      - name: Checkout nika-spec (the access-harness fixtures)
+        run: |
+          set -euo pipefail
+          pin="$(grep -v '^#' SPEC_PIN | head -1 | tr -d '[:space:]')"
+          git clone --filter=blob:none https://github.com/nika-open/nika-spec "$GITHUB_WORKSPACE/nika-spec"
+          git -C "$GITHUB_WORKSPACE/nika-spec" checkout --detach "$pin"
       - name: test the harness feature (the release config)
         env:
           NIKA_KEYCHAIN: "off"
+          NIKA_SPEC_DIR: ${{ github.workspace }}/nika-spec
         run: >
           cargo nextest run --lib
           -p nika-cli -p nika-cli-host -p nika-runtime -p nika-verb-agent

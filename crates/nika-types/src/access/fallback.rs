@@ -10,6 +10,8 @@
 //! a failure the engine cannot place in one of them hands nothing over.
 
 use alloc::string::String;
+#[cfg(feature = "serde")]
+use alloc::string::ToString;
 use alloc::vec::Vec;
 use core::fmt;
 

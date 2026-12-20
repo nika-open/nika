@@ -298,8 +298,8 @@ fn an_older_seat_adapter_is_told_the_release_and_the_command_to_update_it() {
         behind.fix.as_deref(),
         Some(
             "its adapter lists only the models its own release knows; update it to \
-             @agentclientprotocol/claude-agent-acp 0.81.1, the newest release measured \
-             for this engine: `npm i -g @agentclientprotocol/claude-agent-acp@0.81.1`"
+             @agentclientprotocol/claude-agent-acp 0.118.1, the newest release measured \
+             for this engine: `npm i -g @agentclientprotocol/claude-agent-acp@0.118.1`"
         )
     );
     assert!(

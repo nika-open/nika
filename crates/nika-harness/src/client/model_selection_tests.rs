@@ -813,6 +813,191 @@ async fn another_seat_keeps_the_legacy_model_fallback() {
     }
 }
 
+/// The claude-agent-acp 0.118.1 model option, as measured on 2026-12-17 (trimmed): Fable 5.2 is
+/// listed only by its alias `fable`.
+fn claude_0118_option() -> Value {
+    serde_json::json!({"configOptions":[{"id":"model","category":"model","type":"select",
+        "currentValue":"default","options":[
+            {"value":"default","name":"Default (recommended)"},
+            {"value":"opus","name":"Opus 5.5"},
+            {"value":"fable","name":"Fable 5.2"},
+            {"value":"claude-fable-5-1","name":"Fable 5.1"}]}]})
+}
+
+/// Answer `initialize` as claude-agent-acp 0.118.1, its AIR capabilities with or without
+/// `knownModels`, then `session/new` with `choices`.
+async fn offer_0118(
+    peer: &mut PeerReader,
+    writer: &mut PeerWriter,
+    known: bool,
+    mut choices: Value,
+) {
+    let initialize = read(peer).await.expect("initialize");
+    let capabilities = if known {
+        serde_json::json!(["sessionFailure", "modelList", "knownModels"])
+    } else {
+        serde_json::json!(["sessionFailure"])
+    };
+    let answer = serde_json::json!({"protocolVersion":1,
+        "agentInfo":{"name":"@agentclientprotocol/claude-agent-acp","version":"0.118.1"},
+        "_meta":{"jetbrains":{"air":{"version":1,"capabilities":capabilities}}}});
+    reply(writer, &initialize, answer).await;
+    let session = read(peer).await.expect("session/new");
+    assert_eq!(session["method"], "session/new");
+    choices["sessionId"] = Value::String("model-choice".to_owned());
+    reply(writer, &session, choices).await;
+}
+
+/// #2475 on 0.118.1: `claude-fable-5-2` is not a value of the model option, so the client asks
+/// the adapter's known models, which name it `Fable 5.2`, and selects the one row shown that
+/// way (`fable`), reading it back before the prompt. The receipt records the value sent.
+#[tokio::test]
+async fn a_model_listed_by_its_alias_is_selected_through_the_adapters_known_models() {
+    let (ours, theirs) = tokio::io::duplex(64 * 1024);
+    let (client_read, client_write) = tokio::io::split(ours);
+    let (peer_read, mut peer_write) = tokio::io::split(theirs);
+    let peer = tokio::spawn(async move {
+        let mut reader = BufReader::new(peer_read);
+        offer_0118(&mut reader, &mut peer_write, true, claude_0118_option()).await;
+        let asked = read(&mut reader).await.expect("the known models are asked");
+        assert_eq!(asked["method"], "_providers/models");
+        assert_eq!(
+            asked["params"],
+            serde_json::json!({"candidateModels":["claude-fable-5-2"]})
+        );
+        let known = serde_json::json!({
+            "knownModels":[{"id":"claude-opus-5-5","name":"Opus 5.5"},
+                {"id":"claude-fable-5-2","name":"Fable 5.2"},
+                {"id":"claude-fable-5-1","name":"Fable 5.1"}],
+            "knownCandidates":[{"id":"claude-fable-5-2","knownId":"claude-fable-5-2"}]});
+        reply(&mut peer_write, &asked, known).await;
+        let select = read(&mut reader).await.expect("the alias row is selected");
+        assert_eq!(select["method"], "session/set_config_option");
+        assert_eq!(select["params"]["configId"], "model");
+        assert_eq!(select["params"]["value"], "fable");
+        let mut config = claude_0118_option();
+        config["configOptions"][0]["currentValue"] = Value::String("fable".to_owned());
+        reply(&mut peer_write, &select, config).await;
+        end(&mut reader, &mut peer_write).await;
+    });
+    let outcome = result(drive(
+        client_read,
+        client_write,
+        HarnessRequest::new("hello", "/tmp")
+            .with_requested_model("anthropic/claude-fable-5-2".to_owned()),
+    ))
+    .await
+    .expect("the model the adapter names is selected");
+    peer.await.expect("scripted peer");
+    assert_eq!(
+        outcome.selection.transmitted_model.as_deref(),
+        Some("fable")
+    );
+    assert_eq!(outcome.observed_model.as_deref(), Some("fable"));
+    assert_eq!(
+        outcome.observed_model_source,
+        Some(ModelProvenance::ConfirmedSelection)
+    );
+}
+
+/// Nothing is guessed from the alias: when the known models name the request after no row of
+/// the option, or the adapter does not serve them, the request is refused before any
+/// selection or prompt, naming what the session offers.
+#[tokio::test]
+async fn an_alias_the_adapter_does_not_name_refuses_before_the_prompt() {
+    for known in [true, false] {
+        let (ours, theirs) = tokio::io::duplex(64 * 1024);
+        let (client_read, client_write) = tokio::io::split(ours);
+        let (peer_read, mut peer_write) = tokio::io::split(theirs);
+        let peer = tokio::spawn(async move {
+            let mut reader = BufReader::new(peer_read);
+            offer_0118(&mut reader, &mut peer_write, known, claude_0118_option()).await;
+            if known {
+                let asked = read(&mut reader).await.expect("the known models are asked");
+                assert_eq!(asked["method"], "_providers/models");
+                let answer = serde_json::json!({
+                    "knownModels":[{"id":"claude-fable-5-3","name":"Fable 5.3"}],
+                    "knownCandidates":[{"id":"claude-fable-5-3","knownId":"claude-fable-5-3"}]});
+                reply(&mut peer_write, &asked, answer).await;
+            }
+            assert!(
+                read(&mut reader).await.is_none(),
+                "no selection and no prompt"
+            );
+        });
+        let error = result(drive(
+            client_read,
+            client_write,
+            HarnessRequest::new("hello", "/tmp")
+                .with_requested_model("anthropic/claude-fable-5-3".to_owned()),
+        ))
+        .await
+        .expect_err("an unnamed model refuses");
+        peer.await.expect("scripted peer sees EOF");
+        let HarnessError::Selection { reason, .. } = error else {
+            panic!("a selection refusal");
+        };
+        assert!(
+            reason.contains("offers no model `claude-fable-5-3`")
+                && reason.contains("fable · claude-fable-5-1"),
+            "{reason}"
+        );
+    }
+}
+
+/// #2476: the Claude Code seat flips between listing `claude-fable-5-1` and
+/// `claude-fable-5-1[1m]`; a workflow that pins either spelling selects the one the session
+/// lists, without asking the known models, and records the value sent.
+#[tokio::test]
+async fn a_pinned_id_selects_the_context_size_spelling_the_session_lists() {
+    let listing = |offered: &str, current: &str| {
+        serde_json::json!({"configOptions":[{"id":"model","category":"model",
+            "currentValue":current,"options":[{"value":"default"},{"value":"opus[1m]"},
+            {"value":offered},{"value":"sonnet"},{"value":"haiku"}]}]})
+    };
+    for (pinned, offered) in [
+        ("claude-fable-5-1", "claude-fable-5-1[1m]"),
+        ("claude-fable-5-1[1m]", "claude-fable-5-1"),
+    ] {
+        let (ours, theirs) = tokio::io::duplex(64 * 1024);
+        let (client_read, client_write) = tokio::io::split(ours);
+        let (peer_read, mut peer_write) = tokio::io::split(theirs);
+        let peer = tokio::spawn(async move {
+            let mut reader = BufReader::new(peer_read);
+            let agent = ("@agentclientprotocol/claude-agent-acp", "0.81.1");
+            offer_at(
+                &mut reader,
+                &mut peer_write,
+                agent,
+                listing(offered, "opus[1m]"),
+            )
+            .await;
+            let select = read(&mut reader)
+                .await
+                .expect("the offered spelling is selected");
+            assert_eq!(select["method"], "session/set_config_option");
+            assert_eq!(select["params"]["value"], offered);
+            reply(&mut peer_write, &select, listing(offered, offered)).await;
+            end(&mut reader, &mut peer_write).await;
+        });
+        let outcome = result(drive(
+            client_read,
+            client_write,
+            HarnessRequest::new("hello", "/tmp")
+                .with_requested_model(format!("anthropic/{pinned}")),
+        ))
+        .await
+        .expect("the pinned model runs");
+        peer.await.expect("scripted peer");
+        assert_eq!(
+            outcome.selection.transmitted_model.as_deref(),
+            Some(offered),
+            "{pinned}"
+        );
+        assert_eq!(outcome.observed_model.as_deref(), Some(offered));
+    }
+}
+
 /// The model option of a Kimi Code session (2.7.3, measured 2026-12-16): every id carries the
 /// seat's own `kimi-code/` prefix.
 fn kimi_models(current: &str) -> Value {

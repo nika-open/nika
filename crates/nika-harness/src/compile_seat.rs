@@ -406,7 +406,7 @@ mod tests {
         assert_eq!(
             receipt["observed"],
             json!([
-                {"denied_ask": crate::client::refusal_tests::ASKED},
+                {"denied_ask": crate::client::refusal_tests::ASKED_HEAD},
                 {"observed_model": null, "usage_reported": false, "asks_denied": 1}
             ]),
             "{receipt}"
@@ -492,7 +492,7 @@ mod tests {
             assert_eq!(
                 seat.descriptor()["observed"],
                 json!([
-                    {"denied_ask": crate::client::refusal_tests::ASKED},
+                    {"denied_ask": crate::client::refusal_tests::ASKED_HEAD},
                     {"observed_model": null, "usage_reported": false, "asks_denied": 1}
                 ]),
                 "{stop}"
@@ -533,7 +533,7 @@ mod tests {
         assert_eq!(
             seat.descriptor()["observed"],
             json!([
-                {"denied_ask": crate::client::refusal_tests::ASKED},
+                {"denied_ask": crate::client::refusal_tests::ASKED_HEAD},
                 {"observed_model": null, "usage_reported": false, "asks_denied": 1}
             ])
         );

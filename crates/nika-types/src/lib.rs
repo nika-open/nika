@@ -60,6 +60,7 @@ pub mod origins;
 pub mod role;
 pub mod sandbox_policy;
 pub mod suggest;
+pub mod text;
 pub mod timestamp;
 pub mod token_usage;
 

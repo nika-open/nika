@@ -252,6 +252,11 @@ fn rows() -> Result<Vec<AdapterRow>, HarnessError> {
             // permissions.defaultMode: auto. »; the pin accepts both, the refusal rides
             // verbatim). Auth is Claude Code's own login: a credential-shaped variable never
             // crosses, so a seat runs on the subscription, never on an ambient API key.
+            // 0.118.1 measured 2026-12-17 (it bundles Claude Code 2.1.347): the same name, title
+            // and modes, one-shots admitted (`authoring::acp`); it lists the newest model of a
+            // family by its alias only (`fable` for Fable 5.2), which its `_providers/models`
+            // names (`client::known`). The pin's 0.x already accepts it; an older one is told
+            // to update, with the command (`HarnessBoundary::newer_release_hint`).
             adapter: HarnessAdapter::new("claude-code", "claude-agent-acp")?
                 .with_identities(vec!["Claude Agent".to_owned()])
                 .with_handshake_probe()

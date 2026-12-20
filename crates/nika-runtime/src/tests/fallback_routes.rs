@@ -132,7 +132,13 @@ impl DynAgentBackend for Seat {
         &self,
         request: HarnessRequest,
     ) -> Pin<Box<dyn Future<Output = Result<HarnessEventStream, HarnessError>> + Send + '_>> {
-        let asked = (request.prompt.clone(), request.requested_model.clone());
+        // The task's own text: on a workflow with `permits:`, the boundary the agent is told
+        // comes first (`nika_cap::seat_preamble`), then a blank line.
+        let prompt = (request.prompt.split_once("\n\n"))
+            .filter(|(told, _)| told.starts_with("Nika answers every permission"))
+            .map_or(request.prompt.as_str(), |(_, own)| own)
+            .to_owned();
+        let asked = (prompt, request.requested_model.clone());
         if let Some(operator) = &self.stops {
             operator.cancel();
         }

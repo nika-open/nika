@@ -1342,6 +1342,10 @@ mod tests {
                 ("codex", "@agentclientprotocol/codex-acp 1.13.1".to_owned()),
                 (
                     "claude-code",
+                    "@agentclientprotocol/claude-agent-acp 0.118.1".to_owned()
+                ),
+                (
+                    "claude-code",
                     "@agentclientprotocol/claude-agent-acp 0.81.1".to_owned()
                 ),
             ]
@@ -1385,7 +1389,7 @@ mod tests {
             ),
             "adapter `claude-code`: handshake version 1.0 is outside the pin (>= 0.23 · major \
              <= 0); install the release its boundary was measured on, \
-             @agentclientprotocol/claude-agent-acp 0.81.1"
+             @agentclientprotocol/claude-agent-acp 0.118.1"
         );
         // A seat with no measured boundary is told what it was told before.
         assert_eq!(

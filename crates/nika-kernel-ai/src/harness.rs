@@ -475,6 +475,16 @@ pub enum HarnessEvent {
         command: Vec<String>,
         /// The URL of a `fetch` ask (`rawInput.url`).
         url: Option<String>,
+        /// The query of a web search the harness runs through its provider and asks about as a
+        /// `fetch` that names no URL (Claude Code's `WebSearch`): it reaches hosts no one names
+        /// in advance. `None` for every other ask.
+        search: Option<String>,
+        /// A command the ask names that its `command` argv does not carry:
+        /// `rawInput.command` as prose (a string a shell reads), or in any shape but a list of
+        /// words, on one line. The judge never matches it against a program list; beside a
+        /// fetch, it keeps the ask from being judged as that page alone. `None` when the ask
+        /// names no command, or names it as an argv.
+        command_prose: Option<String>,
     },
     /// An ask that reaches beyond its own kind (NIK-266): it opens network access (a fetch, or
     /// a command the harness says needs the network), asks the harness to widen its own
@@ -492,6 +502,10 @@ pub enum HarnessEvent {
         kind: Option<String>,
         /// The argv of the command (`rawInput.command`, array form), empty for a shell string.
         command: Vec<String>,
+        /// The command as prose, or in any shape but an argv, as in [`Self::PermissionAsked`].
+        command_prose: Option<String>,
+        /// The URL the ask or its call names.
+        url: Option<String>,
         /// The paths the ask names, anchored like [`Self::PermissionAsked`]'s `locations`.
         locations: Vec<String>,
         /// What the ask reaches beyond its kind.
@@ -631,8 +645,9 @@ pub enum HarnessEvent {
 }
 
 /// What an ask reaches beyond its own kind (NIK-266), read by the wire client from every
-/// structured signal the ask carries. Never covered by a grant: the bridge pauses it for the
-/// operator, the target in view.
+/// structured signal the ask carries, and the two ends of a move, carried apart from its
+/// locations. Only the harness's own MCP tool approval is put to the operator; the judge refuses
+/// every other reach beyond the kind.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct HarnessEscalation {
@@ -655,6 +670,20 @@ pub struct HarnessEscalation {
     /// command the widened or disabled sandbox is asked for. No grant covers either, `exec:
     /// true` included.
     pub escalated_command: Option<String>,
+    /// What the ask names that the client cannot read whole (an argv member that is no word, a
+    /// location with no path), or where it contradicts what its call announced (another kind,
+    /// tool, command or URL; a file its call's diff names that its locations leave out). No
+    /// grant can judge such an ask: only the operator does.
+    pub unverifiable: Option<String>,
+    /// Why the ask must be asked another way before anything can judge it, with how (a glob
+    /// with braces, a `..` after a wildcard, a folder too large to search): the harness is told
+    /// no and goes on, and no operator is asked, since an answer could not make it judgeable.
+    pub refusal: Option<String>,
+    /// A move's source, as the client placed it (its path, and the file it reaches when a link
+    /// or `..` moves it). Empty: the ask names none apart.
+    pub source: Vec<String>,
+    /// A move's destination, placed as [`Self::source`] is. Empty: the ask names none apart.
+    pub destination: Vec<String>,
 }
 
 impl HarnessEscalation {
@@ -692,13 +721,39 @@ impl HarnessEscalation {
         self
     }
 
-    /// Whether the ask reaches nothing beyond its kind.
+    /// What the ask names that no grant can judge, in words.
+    #[must_use]
+    pub fn with_unverifiable(mut self, what: impl Into<String>) -> Self {
+        self.unverifiable = Some(what.into());
+        self
+    }
+
+    /// Why the ask must be asked another way, with how.
+    #[must_use]
+    pub fn with_refusal(mut self, why: impl Into<String>) -> Self {
+        self.refusal = Some(why.into());
+        self
+    }
+
+    /// A move's two ends, each as the client placed it.
+    #[must_use]
+    pub fn with_move(mut self, source: Vec<String>, destination: Vec<String>) -> Self {
+        self.source = source;
+        self.destination = destination;
+        self
+    }
+
+    /// Whether the ask reaches nothing beyond its kind and names no move's ends apart.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.network.is_none()
             && self.widens.is_none()
             && self.mcp.is_none()
             && self.escalated_command.is_none()
+            && self.unverifiable.is_none()
+            && self.refusal.is_none()
+            && self.source.is_empty()
+            && self.destination.is_empty()
     }
 }
 

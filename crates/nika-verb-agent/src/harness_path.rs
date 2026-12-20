@@ -48,6 +48,12 @@ mod settle;
 
 /// The engine's own image tool on the session (`images.draw:`).
 mod draw;
+
+/// The host a seat's fetch names, read by the shared WHATWG parser.
+mod web;
+
+/// What a person and the run's record are shown of an ask: its judged facts, never its words.
+mod shown;
 pub(crate) use draw::DrawTools;
 
 /// The configured harness seat — the backend plus the session facts
@@ -258,6 +264,7 @@ pub(crate) async fn run_on_harness_drawing(
     };
     let mut session = Session {
         input: &input,
+        roots: session_roots(&seat.cwd),
         typed,
         repair,
         // B5 · the operator's bound verdict is CONSUMED by the first
@@ -296,9 +303,27 @@ pub(crate) async fn run_on_harness_drawing(
     }
 }
 
-/// The task's text as its first prompt carries it: with a `schema:`, the instruction to answer
-/// with a JSON value that satisfies it.
+/// The boundary a seat agent is told before its first prompt, on a workflow that declares
+/// `permits:` (`nika_cap::seat_preamble`): read from the permits alone, and carried word for word
+/// by the session's confinement witness.
+fn told(input: &AgentInput) -> Option<String> {
+    input.permits.as_ref().map(nika_cap::seat_preamble)
+}
+
+/// The task's text as its first prompt carries it: after the boundary the agent is told
+/// ([`told`]), and with a `schema:`, the instruction to answer with a JSON value that satisfies
+/// it.
 fn prompt_text(input: &AgentInput) -> String {
+    let asked = asked_text(input);
+    match told(input) {
+        Some(told) => format!("{told}\n\n{asked}"),
+        None => asked,
+    }
+}
+
+/// The task's own text: with a `schema:`, the instruction to answer with a JSON value that
+/// satisfies it.
+fn asked_text(input: &AgentInput) -> String {
     match &input.schema {
         Some(schema) => format!(
             "{}\n\nWhen you finish, your final message must be ONLY a JSON value that satisfies \
@@ -314,6 +339,8 @@ fn prompt_text(input: &AgentInput) -> String {
 /// operator's bound answer, the images received, and what its prompts reported.
 struct Session<'a> {
     input: &'a AgentInput,
+    /// The seat's root, as named and with its links resolved: where a search's root is placed.
+    roots: Vec<String>,
     typed: bool,
     repair: crate::harness_repair::SchemaRepair<'a>,
     gate_answer: Option<serde_json::Value>,
@@ -358,10 +385,7 @@ impl Session<'_> {
                     mode,
                     selected,
                     unasked,
-                })) => {
-                    observer.on_event(&confinement_witness(mode.as_deref(), selected, unasked));
-                    vision_sent(input, observer);
-                }
+                })) => confined(input, (mode.as_deref(), selected, unasked), observer),
                 Some(Ok(HarnessEvent::SessionOpened { session })) => {
                     observer.on_event(&AgentEvent::HarnessSessionOpened { session });
                 }
@@ -454,7 +478,12 @@ impl Session<'_> {
             return Ok(());
         }
         self.spent.prompted();
-        answer_ask(ask, self.input, &mut self.gate_answer, observer)
+        answer_ask(
+            ask,
+            (self.input, &self.roots),
+            &mut self.gate_answer,
+            observer,
+        )
     }
 
     /// The task's failure for the stream's error `e`, or for its end without a terminal beat.
@@ -521,29 +550,70 @@ impl Session<'_> {
 /// One ask beat, through the B5 AUTHORITY BRIDGE (extracted under the fn-length law): judged
 /// against the workflow's declared `permits:` — answered ONCE and witnessed inside, the
 /// operator's bound verdict outside, and absent one the run PAUSES (the reply lane drops
-/// unanswered: the harness hears `cancelled`). Once the runtime asked the turn to stop, nothing
-/// is judged or granted: the ask is witnessed refused and its lane dropped (`harness_stop`).
+/// unanswered: the harness hears `cancelled`). A web search and a fetch whose host was read are
+/// settled by the grants alone: inside, or refused with the harness told no, never a pause.
+/// Once the runtime asked the turn to stop, nothing is judged or granted: the ask is witnessed
+/// refused and its lane dropped (`harness_stop`).
 fn answer_ask(
     ask: HarnessEvent,
-    input: &AgentInput,
+    (input, roots): (&AgentInput, &[String]),
     gate_answer: &mut Option<serde_json::Value>,
     observer: &dyn AgentObserver,
 ) -> Result<(), VerbAgentError> {
-    let Some((facts, question, reply)) = asked(ask) else {
+    let Some((facts, head, reply)) = asked(ask) else {
         return Ok(());
     };
+    let facts = facts.with_session_roots(roots.to_vec());
     let permits = input.permits.as_ref();
+    // Refused at once, before anything else, whatever else the ask carries: a program or a
+    // host shaped like a key (never shown, nor masked into a question), or more targets than a
+    // question can list (never put to a person in part).
+    let refused = if shown::suspect(&facts) {
+        Some(
+            "the ask names a program or a host shaped like a key, which Nika never shows: the \
+             harness is told no and goes on; run it as a workflow task (`nika:exec`, \
+             `nika:fetch`)",
+        )
+    } else if shown::too_many(&facts) {
+        Some(
+            "the ask names more files or targets than a question can show whole: the harness is \
+             told no and goes on; ask about fewer at once",
+        )
+    } else {
+        None
+    };
+    if let Some(why) = refused {
+        observer.on_event(&AgentEvent::PermissionJudged {
+            plane: if facts.kind.as_deref() == Some("execute") {
+                "exec"
+            } else {
+                "fs"
+            },
+            gate: gate_label(&facts),
+            decision: "deny",
+            why: why.to_owned(),
+            tool_call_id: reply.tool_call_id().map(str::to_owned),
+        });
+        reply.respond(PermissionDecision::Deny);
+        return Ok(());
+    }
+    let question = shown::question(&head, &facts);
+    // The label reads the facts as the client read them (each network target apart), before
+    // the reason's text is made of them.
+    let gate = gate_label(&facts);
+    let facts = shown::described(facts);
     if crate::harness_stop::asked(input) {
         let judged = judge_harness_ask(&facts, permits);
         observer.on_event(&crate::harness_stop::refused_ask(
-            gate_label(&facts),
+            gate,
             &judged,
             reply.tool_call_id(),
         ));
         drop(reply);
         return Ok(());
     }
-    bridge_ask(&facts, question, reply, permits, gate_answer, observer)
+    let judged = judge_harness_ask(&facts, permits);
+    bridge_ask((gate, judged), question, reply, gate_answer, observer)
 }
 
 /// A notice the seat's harness sent, as its observer reads it: never the value (the outcome's
@@ -610,6 +680,23 @@ pub(crate) fn confinement_for(permits: Option<&nika_schema::types::Permits>) -> 
     }
 }
 
+/// The session's confinement, witnessed with what the agent is told before its first prompt,
+/// then the images sent with that prompt.
+fn confined(
+    input: &AgentInput,
+    (mode, selected, unasked): (Option<&str>, bool, String),
+    observer: &dyn AgentObserver,
+) {
+    let told = told(input);
+    observer.on_event(&confinement_witness_told(
+        mode,
+        selected,
+        unasked,
+        told.as_deref(),
+    ));
+    vision_sent(input, observer);
+}
+
 /// The session opened on a seat whose `initialize` advertised image prompts (the client refuses
 /// any other before `session/new`), and its first prompt is next: each `vision:` image it carries
 /// is said sent, before any beat of the turn (spec 17 §Agent vision records).
@@ -626,12 +713,23 @@ fn vision_sent(input: &AgentInput, observer: &dyn AgentObserver) {
 /// and what it still does without asking. `confine` when the client selected a
 /// measured mode and read it back; `unmeasured` when only the harness's own
 /// mode could be observed — the residual then names that nothing is selected.
-fn confinement_witness(mode: Option<&str>, selected: bool, unasked: String) -> AgentEvent {
+/// Followed by the boundary the agent was told before its first prompt, word for
+/// word, when it was told one ([`told`]).
+fn confinement_witness_told(
+    mode: Option<&str>,
+    selected: bool,
+    unasked: String,
+    told: Option<&str>,
+) -> AgentEvent {
+    let why = match told {
+        Some(told) => format!("{unasked} Told to the agent before its first prompt: «{told}»"),
+        None => unasked,
+    };
     AgentEvent::PermissionJudged {
         plane: "agent",
         gate: format!("session mode · {}", mode.unwrap_or("<none advertised>")),
         decision: if selected { "confine" } else { "unmeasured" },
-        why: unasked,
+        why,
         tool_call_id: None,
     }
 }
@@ -721,6 +819,22 @@ async fn store_image(
         .map_err(|reason| harness_err(HarnessError::Refused { reason }, false))
 }
 
+/// The seat's root `cwd`, as named and, when it differs, with its links resolved: the spellings
+/// an ask's absolute paths may name it by.
+fn session_roots(cwd: &std::path::Path) -> Vec<String> {
+    let mut roots = vec![cwd.to_string_lossy().into_owned()];
+    // The seat's own process resolves its root through the OS, not through Nika's fs seam: its
+    // spelling with links resolved is read the same way, path identity only.
+    let real = std::fs::canonicalize(cwd); // seam-bypass-ok: the seat's root as the OS resolves it
+    if let Ok(real) = real {
+        let real = real.to_string_lossy().into_owned();
+        if !roots.contains(&real) {
+            roots.push(real);
+        }
+    }
+    roots
+}
+
 /// The judged facts of one ask beat, with its question and reply lane (B5): a plain ask's
 /// kind, paths, command and URL; an escalation's beside the network target and
 /// the sandbox widening it asks, which no grant covers. `None` for every other beat.
@@ -733,12 +847,18 @@ fn asked(event: HarnessEvent) -> Option<(HarnessAskFacts, String, PermissionRepl
             locations,
             command,
             url,
+            search,
+            command_prose,
         } => {
+            let host = url.as_deref().and_then(web::host_of);
             let facts = HarnessAskFacts::new()
                 .with_kind(kind)
                 .with_locations(locations)
                 .with_command(command)
-                .with_url(url);
+                .with_url(url)
+                .with_host(host)
+                .with_search(search)
+                .with_command_prose(command_prose);
             Some((facts, question, reply))
         }
         HarnessEvent::EscalationAsked {
@@ -746,6 +866,8 @@ fn asked(event: HarnessEvent) -> Option<(HarnessAskFacts, String, PermissionRepl
             reply,
             kind,
             command,
+            command_prose,
+            url,
             locations,
             escalation,
         } => {
@@ -753,10 +875,16 @@ fn asked(event: HarnessEvent) -> Option<(HarnessAskFacts, String, PermissionRepl
                 .with_kind(kind)
                 .with_locations(locations)
                 .with_command(command)
+                .with_command_prose(command_prose)
+                .with_url(url)
                 .with_network(escalation.network)
                 .with_widens(escalation.widens)
                 .with_mcp(escalation.mcp)
-                .with_escalated_command(escalation.escalated_command);
+                .with_escalated_command(escalation.escalated_command)
+                .with_unverifiable(escalation.unverifiable)
+                .with_refusal(escalation.refusal)
+                .with_source(escalation.source)
+                .with_destination(escalation.destination);
             Some((facts, question, reply))
         }
         _ => None,
@@ -769,32 +897,46 @@ fn asked(event: HarnessEvent) -> Option<(HarnessAskFacts, String, PermissionRepl
 /// kind): an auditor reads WHICH authority was exercised without
 /// re-parsing wire facts.
 fn gate_label(facts: &HarnessAskFacts) -> String {
+    let kind = shown::kind(facts.kind.as_deref());
+    // Nothing of an ask whose program or host is shaped like a key is ever written.
+    if shown::suspect(facts) {
+        return format!("{kind} · shaped like a key");
+    }
     if let Some(call) = &facts.mcp {
-        return format!("mcp · {call}");
+        return format!("mcp · {}", shown::escaped(call));
     }
     if let Some(target) = &facts.network {
-        return format!("network · {target}");
+        return format!("network · {}", shown::network(target));
     }
     if let Some(widens) = &facts.widens {
-        return format!("sandbox · {widens}");
+        return format!("sandbox · {}", shown::escaped(widens));
     }
     if facts.escalated_command.is_some() {
         return "sandbox · command".to_owned();
     }
-    let kind = facts.kind.as_deref().unwrap_or("<undeclared>");
-    match kind {
-        "execute" => match facts.command.first() {
-            Some(program) => format!("execute · {program}"),
-            None => "execute · <prose>".to_owned(),
+    if facts.unverifiable.is_some() {
+        return format!("unverifiable · {kind}");
+    }
+    match facts.kind.as_deref() {
+        // The program and the hosts its URLs reach, never the command's words.
+        Some("execute") => match shown::command(facts) {
+            Some(command) => format!("execute · {command}"),
+            None => "execute · <no command>".to_owned(),
         },
-        "read" | "search" | "edit" | "delete" | "move" => {
-            format!("{kind} · {}", facts.locations.join(","))
+        Some("read" | "search" | "edit" | "delete" | "move") => {
+            format!("{kind} · {}", shown::paths(facts).unwrap_or_default())
         }
-        "fetch" => match &facts.url {
-            Some(url) => format!("fetch · {url}"),
-            None => "fetch · <no url>".to_owned(),
+        // A fetch's host as the WHATWG parser reads it, a web search's length: never the URL
+        // or the query.
+        Some("fetch") => match (&facts.host, &facts.url, &facts.search) {
+            (Some(host), _, _) => format!("fetch · {}", shown::escaped(host)),
+            (None, Some(_), _) => "fetch · <a URL with no http(s) host>".to_owned(),
+            (None, None, Some(query)) => {
+                format!("web search · {} characters", query.chars().count())
+            }
+            (None, None, None) => "fetch · <no url>".to_owned(),
         },
-        other => other.to_owned(),
+        _ => kind.to_owned(),
     }
 }
 
@@ -878,16 +1020,26 @@ fn completed_output(
 /// Every decision rides the observer as `PermissionJudged` (NEP-0007's
 /// harness row).
 fn bridge_ask(
-    facts: &HarnessAskFacts,
+    (gate, judged): (String, HarnessGate),
     question: String,
     reply: PermissionReply,
-    permits: Option<&nika_schema::types::Permits>,
     gate_answer: &mut Option<serde_json::Value>,
     observer: &dyn AgentObserver,
 ) -> Result<(), VerbAgentError> {
-    let gate = gate_label(facts);
     let tool_call_id = reply.tool_call_id().map(str::to_owned);
-    match judge_harness_ask(facts, permits) {
+    match judged {
+        // Settled by the grants: the harness is told no and goes on; no operator answer
+        // reopens it, and none is spent on it.
+        HarnessGate::Refused { plane, why } => {
+            observer.on_event(&AgentEvent::PermissionJudged {
+                plane,
+                gate,
+                decision: "deny",
+                why,
+                tool_call_id: tool_call_id.clone(),
+            });
+            reply.respond(PermissionDecision::Deny);
+        }
         HarnessGate::Inside { plane, why } => {
             observer.on_event(&AgentEvent::PermissionJudged {
                 plane,
@@ -941,6 +1093,16 @@ fn bridge_ask(
                     });
                 }
             }
+        }
+        // A verdict this bridge does not know: told no, fail-closed.
+        other => {
+            observer.on_event(&crate::harness_stop::refused(
+                gate,
+                &other,
+                "a verdict this bridge does not know: the harness is told no and goes on",
+                tool_call_id.as_deref(),
+            ));
+            reply.respond(PermissionDecision::Deny);
         }
     }
     Ok(())
@@ -1000,6 +1162,12 @@ mod tests {
 
     /// The bridge's escalation asks (network · sandbox widening).
     mod escalation;
+
+    /// The web asks the grants settle (a web search · a fetch whose host was read).
+    mod web_asks;
+
+    /// The commands the grants settle, and the boundary the agent is told first.
+    mod exec_asks;
 
     async fn run_on_harness(
         seat: &HarnessSeat,
@@ -1534,17 +1702,24 @@ mod tests {
         let exec = HarnessAskFacts::new()
             .with_kind(Some("execute".to_owned()))
             .with_command(vec!["git".to_owned(), "status".to_owned()]);
-        assert_eq!(gate_label(&exec), "execute · git");
-        let prose = HarnessAskFacts::new().with_kind(Some("execute".to_owned()));
-        assert_eq!(gate_label(&prose), "execute · <prose>");
+        assert_eq!(gate_label(&exec), "execute · `git`");
+        let prose = HarnessAskFacts::new()
+            .with_kind(Some("execute".to_owned()))
+            .with_command_prose(Some(
+                "git status && curl https://x.example/a?k=v".to_owned(),
+            ));
+        assert_eq!(gate_label(&prose), "execute · a command in prose");
+        let none = HarnessAskFacts::new().with_kind(Some("execute".to_owned()));
+        assert_eq!(gate_label(&none), "execute · <no command>");
         let edit = HarnessAskFacts::new()
             .with_kind(Some("edit".to_owned()))
             .with_locations(vec!["a.rs".to_owned(), "b.rs".to_owned()]);
-        assert_eq!(gate_label(&edit), "edit · a.rs,b.rs");
+        assert_eq!(gate_label(&edit), "edit · a.rs, b.rs");
         let fetch = HarnessAskFacts::new()
             .with_kind(Some("fetch".to_owned()))
-            .with_url(Some("https://x.sh".to_owned()));
-        assert_eq!(gate_label(&fetch), "fetch · https://x.sh");
+            .with_url(Some("https://u:p@x.sh/a?token=t".to_owned()))
+            .with_host(Some("x.sh".to_owned()));
+        assert_eq!(gate_label(&fetch), "fetch · x.sh");
         let no_url = HarnessAskFacts::new().with_kind(Some("fetch".to_owned()));
         assert_eq!(gate_label(&no_url), "fetch · <no url>");
         let think = HarnessAskFacts::new().with_kind(Some("think".to_owned()));
@@ -1570,6 +1745,16 @@ mod tests {
             .with_kind(Some("execute".to_owned()))
             .with_escalated_command(Some("curl -sS https://example.com".to_owned()));
         assert_eq!(gate_label(&unsandboxed), "sandbox · command");
+        // Every network target is named by its host, two or more alike.
+        let two = HarnessAskFacts::new()
+            .with_kind(Some("other".to_owned()))
+            .with_network(Some(
+                "https://user:pw@a.example/x · socks5Tcp://b.example · c.example".to_owned(),
+            ));
+        assert_eq!(
+            gate_label(&two),
+            "network · https://a.example, socks5Tcp://b.example, c.example"
+        );
     }
 
     /// The seat's Debug shows the cwd and never the backend (the
@@ -1632,6 +1817,31 @@ mod tests {
         assert_eq!(r.provider.captured_requests().len(), 1);
     }
 
+    /// `input` under a `permits:` block that grants nothing: an MCP approval pauses only where a
+    /// block is declared (an absent one is zero authority).
+    fn permitted(mut input: AgentInput) -> AgentInput {
+        input.permits = Some(nika_schema::types::Permits::new());
+        input
+    }
+
+    /// The harness's own MCP tool approval naming `server`, the one ask a person answers, whose
+    /// reply closure records the verdict.
+    fn mcp_ask(server: &str, verdicts: Arc<Mutex<Vec<PermissionDecision>>>) -> HarnessEvent {
+        HarnessEvent::EscalationAsked {
+            question: "no tool named · execute".to_owned(),
+            reply: PermissionReply::new(Box::new(move |d| {
+                verdicts.lock().expect("verdict lock").push(d);
+            })),
+            kind: Some("execute".to_owned()),
+            command: Vec::new(),
+            command_prose: None,
+            url: None,
+            locations: Vec::new(),
+            escalation: nika_kernel::ai::harness::HarnessEscalation::new()
+                .with_mcp(format!("server `{server}`, tool `run`")),
+        }
+    }
+
     /// A permission ask event whose reply closure records the verdict.
     fn ask(
         question: &str,
@@ -1648,6 +1858,8 @@ mod tests {
             locations: Vec::new(),
             command,
             url: None,
+            search: None,
+            command_prose: None,
         }
     }
 
@@ -1713,19 +1925,30 @@ mod tests {
     #[tokio::test]
     async fn an_ask_inside_the_grants_is_allowed_once_and_witnessed() {
         let verdicts = Arc::new(Mutex::new(Vec::new()));
+        // An edit inside the write grant (a seat's shell command never is inside: refused).
+        let reply_verdicts = Arc::clone(&verdicts);
         let tape = vec![
-            ask(
-                "run `git status`",
-                Some("execute"),
-                vec!["git".to_owned(), "status".to_owned()],
-                Arc::clone(&verdicts),
-            ),
+            HarnessEvent::PermissionAsked {
+                question: "edit `out/a.md`".to_owned(),
+                reply: PermissionReply::new(Box::new(move |d| {
+                    reply_verdicts.lock().expect("verdict lock").push(d);
+                })),
+                kind: Some("edit".to_owned()),
+                locations: vec!["out/a.md".to_owned()],
+                command: Vec::new(),
+                url: None,
+                search: None,
+                command_prose: None,
+            },
             completed("done"),
         ];
         let mut input = AgentInput::new("try");
         input.permits = Some({
             let mut p = nika_schema::types::Permits::new();
-            p.exec = Some(nika_schema::types::ExecPermit::Any);
+            p.fs = Some(nika_schema::types::FsPermits::new(
+                Vec::new(),
+                vec!["./out/**".to_owned()],
+            ));
             p
         });
         let observer = VecObserver::default();
@@ -1746,7 +1969,7 @@ mod tests {
             events.iter().any(|e| matches!(
                 e,
                 AgentEvent::PermissionJudged {
-                    plane: "exec",
+                    plane: "fs",
                     decision: "allow",
                     ..
                 }
@@ -1755,65 +1978,86 @@ mod tests {
         );
     }
 
-    /// B5 · outside the grants with NO operator answer: the run pauses
-    /// (`HarnessGate` error), the question rides VERBATIM, and the reply
-    /// lane was never answered — zero harness action before a human.
+    /// B5 · the one ask the grants cannot settle (one of the harness's own MCP tool calls), with
+    /// NO operator answer: the run pauses (`HarnessGate` error), the question names the head and
+    /// the call, and the reply lane was never answered — zero harness action before a human. An
+    /// ask of a kind with no grant mapping is refused instead, never paused.
     #[tokio::test]
-    async fn an_ask_outside_the_grants_pauses_with_the_question_verbatim() {
+    async fn an_mcp_approval_pauses_with_its_question_and_any_other_ask_is_refused() {
         let verdicts = Arc::new(Mutex::new(Vec::new()));
         let tape = vec![
             ask(
                 "run `rm -rf /`",
-                Some("execute"),
-                vec!["rm".to_owned(), "-rf".to_owned(), "/".to_owned()],
+                Some("other"),
+                Vec::new(),
                 Arc::clone(&verdicts),
             ),
+            mcp_ask("deploy", Arc::clone(&verdicts)),
             completed("never reached"),
         ];
         let observer = VecObserver::default();
-        let err = run_on_harness(&seat_with(tape), AgentInput::new("try"), &observer)
-            .await
-            .expect_err("an out-of-grants ask pauses the run");
+        let err = run_on_harness(
+            &seat_with(tape),
+            permitted(AgentInput::new("try")),
+            &observer,
+        )
+        .await
+        .expect_err("an MCP approval pauses the run");
         let VerbAgentError::HarnessGate { question, .. } = &err else {
             panic!("the gate error is the pause branch, got {err:?}");
         };
-        assert_eq!(question, "run `rm -rf /`", "the question rides verbatim");
+        assert_eq!(
+            question,
+            "no tool named · execute: the harness's own MCP call server `deploy`, tool `run`"
+        );
         assert_eq!(
             err.nika_code(),
             nika_error::codes::NIKA_1806,
             "the gate speaks the access family's code"
         );
-        assert!(
-            verdicts.lock().expect("verdict lock").is_empty(),
-            "the ask was NEVER answered — the dropped lane reads cancelled fail-closed"
+        assert_eq!(
+            verdicts.lock().expect("verdict lock").as_slice(),
+            &[PermissionDecision::Deny],
+            "the `other` ask was refused, the approval NEVER answered"
         );
         let events = observer.0.lock().expect("observer lock");
-        let allows = events
-            .iter()
-            .filter(|e| {
-                matches!(
-                    e,
-                    AgentEvent::PermissionJudged {
-                        decision: "allow",
-                        ..
-                    }
-                )
-            })
-            .count();
-        assert_eq!(allows, 0, "zero allow before the refusal");
-        assert!(
-            events.iter().any(|e| matches!(
-                e,
+        let decisions: Vec<(&str, &str)> = (events.iter())
+            .filter_map(|e| match e {
                 AgentEvent::PermissionJudged {
-                    decision: "escalate",
-                    ..
-                }
-            )),
-            "the escalation itself is witnessed: {events:?}"
+                    plane, decision, ..
+                } => Some((*plane, *decision)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(decisions, [("agent", "deny"), ("tools", "escalate")]);
+    }
+
+    /// B5 · under an absent `permits:` block (zero authority), the MCP approval is refused,
+    /// never put to a person, and no bound answer is spent on it.
+    #[tokio::test]
+    async fn an_mcp_approval_under_absent_permits_is_refused() {
+        let verdicts = Arc::new(Mutex::new(Vec::new()));
+        let tape = vec![mcp_ask("deploy", Arc::clone(&verdicts)), completed("done")];
+        let mut input = AgentInput::new("try");
+        input.gate_answer = Some(serde_json::Value::Bool(true));
+        let observer = VecObserver::default();
+        run_on_harness(&seat_with(tape), input, &observer)
+            .await
+            .expect("a refused approval never pauses the run");
+        assert_eq!(
+            verdicts.lock().expect("verdict lock").as_slice(),
+            &[PermissionDecision::Deny]
+        );
+        let events = observer.0.lock().expect("observer lock");
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, AgentEvent::GateAnswerSpent)),
+            "{events:?}"
         );
     }
 
-    /// B5 · the operator's bound `--answer` decides: `true` grants ONCE
+    /// B5 · the operator's bound `--answer` decides the MCP approval: `true` grants ONCE
     /// (witnessed as operator-granted), `false` denies.
     #[tokio::test]
     async fn the_operators_bound_answer_decides_the_ask() {
@@ -1822,16 +2066,8 @@ mod tests {
             (false, PermissionDecision::Deny, "operator denied"),
         ] {
             let verdicts = Arc::new(Mutex::new(Vec::new()));
-            let tape = vec![
-                ask(
-                    "run `make deploy`",
-                    Some("execute"),
-                    vec!["make".to_owned(), "deploy".to_owned()],
-                    Arc::clone(&verdicts),
-                ),
-                completed("done"),
-            ];
-            let mut input = AgentInput::new("try");
+            let tape = vec![mcp_ask("deploy", Arc::clone(&verdicts)), completed("done")];
+            let mut input = permitted(AgentInput::new("try"));
             input.gate_answer = Some(serde_json::Value::Bool(answer));
             let observer = VecObserver::default();
             run_on_harness(&seat_with(tape), input, &observer)
@@ -1852,37 +2088,29 @@ mod tests {
         }
     }
 
-    /// B5 · the bound answer is CONSUMED by the first out-of-grants ask:
-    /// a second ask pauses again rather than ride a stale grant (the
-    /// human answered ONE question).
+    /// B5 · the bound answer is CONSUMED by the first MCP approval: a second one pauses again
+    /// rather than ride a stale grant (the human answered ONE question).
     #[tokio::test]
     async fn the_bound_answer_is_consumed_by_the_first_ask_only() {
         let verdicts = Arc::new(Mutex::new(Vec::new()));
         let tape = vec![
-            ask(
-                "run `make deploy`",
-                Some("execute"),
-                vec!["make".to_owned(), "deploy".to_owned()],
-                Arc::clone(&verdicts),
-            ),
-            ask(
-                "run `make clean`",
-                Some("execute"),
-                vec!["make".to_owned(), "clean".to_owned()],
-                Arc::clone(&verdicts),
-            ),
+            mcp_ask("deploy", Arc::clone(&verdicts)),
+            mcp_ask("clean", Arc::clone(&verdicts)),
             completed("never reached"),
         ];
-        let mut input = AgentInput::new("try");
+        let mut input = permitted(AgentInput::new("try"));
         input.gate_answer = Some(serde_json::Value::Bool(true));
         let observer = VecObserver::default();
         let err = run_on_harness(&seat_with(tape), input, &observer)
             .await
-            .expect_err("the SECOND out-of-grants ask pauses again");
+            .expect_err("the SECOND approval pauses again");
         let VerbAgentError::HarnessGate { question, .. } = &err else {
             panic!("the second ask hits the gate, got {err:?}");
         };
-        assert_eq!(question, "run `make clean`");
+        assert_eq!(
+            question,
+            "no tool named · execute: the harness's own MCP call server `clean`, tool `run`"
+        );
         assert_eq!(
             verdicts.lock().expect("verdict lock").as_slice(),
             &[PermissionDecision::AllowOnce],

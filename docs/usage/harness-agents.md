@@ -39,56 +39,67 @@ every such task as a `[harness]` hint (`nika explain harness`).
   fails on a seat](#the-code-of-a-task-that-fails-on-a-seat) says what the
   task records.
 
-**On every permission the harness asks** (journaled as `permit_checked`):
+**On every permission the harness asks** (journaled as `permit_checked`), Nika
+settles what your `permits:` refuse first, then what they allow, and puts one
+kind of ask alone to you:
 
 - Inside your `permits:` grants: allowed once, never "allow always".
-- Outside them: the run pauses with the harness's question, followed by the
-  command it names unless the title shows it, and by the reason it gives
-  (`NIKA-1806`). The question is one line: control characters become spaces
-  and invisible ones (direction overrides, zero-width characters) are removed,
-  so the harness cannot rewrite or hide the line you answer. A title or
-  command over 2,000 bytes shows its beginning and its end around the number
-  of bytes left out and their SHA-256. Answer with
-  `nika run --resume <trace> --answer <task>=true` (or `false`). The harness
-  is shut down at the pause; the resumed run starts the task again in a new
-  session, and your answer decides its first ask outside the grants, once for
-  the task: an attempt that `retry:` replays never reuses it, so an ask outside
-  the grants there pauses again.
-- An answer of `false` refuses the request: Nika selects the harness's own
-  one-time refusal ("reject once"), the first one it offers, never "reject
-  always". What happens next is the harness's: some refusal options let the
-  agent go on without the action, others end the turn, which then fails
-  `NIKA-INFER-001`. In the codex-acp 1.13.1 source, as read, a command's
-  default options put "No, continue without running it" before "No, and tell
-  Codex what to do differently", which by its label interrupts the turn, and a
-  file change or a command that asks for more permissions offers only the second. A harness
-  that offers no one-time refusal is answered `cancelled`, the protocol's word
-  for calling the turn off, so the turn may end there too.
+- Outside them, or not readable whole: refused, never paused. The harness is
+  told no ("reject once", the first one-time refusal it offers, never "reject
+  always") and goes on, and `permit_checked` says why. What happens next is the
+  harness's: some refusal options let the agent go on without the action,
+  others end the turn, which then fails `NIKA-INFER-001`. A harness that offers
+  no one-time refusal is answered `cancelled`, the protocol's word for calling
+  the turn off, so the turn may end there too.
+- The one pause: an approval of one of the harness's own MCP tool calls, under
+  a declared `permits:` block (an absent one grants nothing, so it is refused),
+  which no grant settles (`permits.tools` names your workflow's MCP tools, not the
+  harness's). The run pauses with a one-line question that shows the ask's tool
+  and kind and the MCP server and tool it names, each by a name made of
+  letters, digits, `_`, `-` and `.` (an approval that does not name both, or
+  names either otherwise, is refused instead) (`NIKA-1806`). Answer with
+  `nika run --resume <trace> --answer <task>=true` (or `false`). The harness is
+  shut down at the pause; the resumed run starts the task again in a new
+  session, and your answer decides its first such ask, once for the task: an
+  attempt that `retry:` replays never reuses it.
 - Paths are judged in your project's terms (`./out/**` matches the absolute path
   the harness names) and where the operating system will land: each path is
   walked from the root, component by component, through every symlink (a
   dangling one included) and every `..`. `out/link/../notes.md` with `out/link`
   pointing outside the project is judged outside, beside the link's target. A
-  path that cannot be resolved (a symlink loop, an unreadable directory) pauses
-  for you.
-- A command is matched against `permits.exec` by its program. A harness that
-  asks with a shell string (Codex, Claude Code) or without any command line
-  (Gemini CLI) can only be admitted by `permits.exec: true`; otherwise the ask
-  pauses for you.
-- In `read-only`, Codex runs ordinary commands in its sandbox without asking,
-  so a command it asks about asks to leave that sandbox, and Codex would run it
-  with no sandbox at all. Such an ask always pauses for you, `permits.exec:
-  true` included, with the command and Codex's reason in the question.
-- An ask for network access is never answered automatically, whatever
-  `permits.exec` grants: a fetch, or a command the harness says needs the
-  network (Codex: an http or https URL, a SOCKS target such as
-  `socks5Tcp network access to <host>`, or a network permission). It pauses for
-  you with the target in view.
-- A command that asks the harness to widen its own sandbox (Codex
-  `additionalPermissions`, Claude Code `dangerouslyDisableSandbox`) pauses for
-  you: no grant covers it, `permits.exec: true` included.
-- An MCP tool call the harness asks you to approve always pauses for you,
-  because `permits.tools` names your workflow's MCP tools, not the harness's.
+  file the grants do not cover, an ask under no `permits:` block, and a path
+  that cannot be resolved (a symlink loop, an unreadable directory) are refused.
+  A move is judged at both its ends, named apart from its other paths: one
+  that does not name both, or names one file as both, is refused. A relative
+  path, and a search that names no folder, are refused with how to ask again
+  (give an absolute path inside the project): the harness may resolve them from
+  a folder Nika does not see, after a `cd` it ran without asking.
+- Every command a seat asks to run in its own shell is refused, whatever else it
+  asks (to leave Codex's sandbox, network access, a wider sandbox) and whatever
+  `permits.exec` holds, `exec: true` included: that shell runs outside Nika's
+  sandbox, and a program list cannot bound what its arguments reach.
+  `permits.exec` is for workflow tasks (`nika:exec`), which run inside it, and
+  `permit_checked` says to run the command as one and names what the permits
+  allow instead.
+- Before its first prompt, an `agent:` task on a seat is told, from the
+  workflow's `permits:` alone, that its own shell runs no command, which files
+  it may write, which files in the project it may read and search, which files
+  outside the project it may read, and which web it may reach: the same rules
+  the judge applies (a grant from a home folder, which admits nothing on a seat,
+  is not told). `nika inspect` prints that text, and the session's first
+  `permit_checked` record carries it word for word.
+- A fetch of an http or https URL is answered by `permits.net.http` alone:
+  allowed once when an entry names the URL's host exactly (read by the same
+  parser `nika:fetch` connects with) and the SSRF floor admits it; refused
+  otherwise. A host only `*` covers, a literal address included, is refused:
+  the harness resolves it itself when it fetches, where the floor cannot hold
+  it. Name the host, or bring the page into the workflow with `nika:fetch`,
+  which holds the floor when it connects. A web search Claude Code runs
+  through its provider reaches hosts no one names in advance, so only
+  `net: { http: ["*"] }` allows it.
+- A fetch whose host cannot be read (a `file:` URL, a URL with no scheme), any
+  other ask for network access, and a widening of the harness's own sandbox
+  are refused: no grant covers them.
 
 ## What `permits:` does not cover
 
@@ -99,8 +110,9 @@ but a record is not a decision:
 
 | Seat (measured on) | Its default | Mode Nika holds | Still done without asking |
 |---|---|---|---|
-| `codex` (codex-acp 2.16.1, codex 0.178.0) | the mode your Codex configuration names (`agent-full-access` under `sandbox_mode = "danger-full-access"`), else `agent`: Codex's own reviewer approves | `read-only`: a read-only sandbox, every approval goes to Nika | reads any file; writes only its own `~/.codex` (generated images, session logs, state); runs any program inside its read-only sandbox, and runs its tools through a JavaScript "code mode"; calls its configured MCP tools marked `readOnlyHint: true` (not measured on this release, stated as on 1.13.1); opens pages with its hosted web tool, even under `permits: {}`, so untrusted web content reaches the model; starts every configured MCP server when the session begins; applies your global `~/.codex/AGENTS.md` and your Codex plugins. Every write asks: an edit (`apply_patch`) asks with its paths, which Nika judges against `permits.fs.write`; a command that writes, to the project or to `/tmp`, fails in the sandbox and asks to run outside it, which always pauses. A write to `$TMPDIR` fails in the sandbox. Network stays off for its commands unless it asks. |
+| `codex` (codex-acp 2.16.1, codex 0.178.0) | the mode your Codex configuration names (`agent-full-access` under `sandbox_mode = "danger-full-access"`), else `agent`: Codex's own reviewer approves | `read-only`: a read-only sandbox, every approval goes to Nika | reads any file; writes only its own `~/.codex` (generated images, session logs, state); runs any program inside its read-only sandbox, and runs its tools through a JavaScript "code mode"; calls its configured MCP tools marked `readOnlyHint: true` (not measured on this release, stated as on 1.13.1); opens pages with its hosted web tool, even under `permits: {}`, so untrusted web content reaches the model; starts every configured MCP server when the session begins; applies your global `~/.codex/AGENTS.md` and your Codex plugins. Every write asks: an edit (`apply_patch`) asks with its paths, which Nika judges against `permits.fs.write`; a command that writes, to the project or to `/tmp`, fails in the sandbox and asks to run outside it, which is refused. A write to `$TMPDIR` fails in the sandbox. Network stays off for its commands unless it asks. |
 | `codex` (codex-acp 1.13.1, codex 0.156.1) | `agent`: Codex's own reviewer approves | `read-only`: every approval goes to Nika | reads any file; writes the project, `/tmp`, `$TMPDIR` and its own `~/.codex` (generated images, session logs, state); runs any program inside its own sandbox, and runs its tools through a JavaScript "code mode"; calls its configured MCP tools marked `readOnlyHint: true`, remote ones included, so a Codex MCP approval rarely reaches Nika; opens pages with its hosted web tool, even under `permits: {}`, so untrusted web content reaches the model; starts every configured MCP server when the session begins; applies your global `~/.codex/AGENTS.md` and your Codex plugins. This adapter has no read-only sandbox: **even with no `fs.write` grant, the project stays writable.** Network stays off for its commands unless it asks. |
+| `claude-code` (claude-agent-acp 0.118.1, Claude Code 2.1.347) | your `permissions.defaultMode` (`auto` lets a classifier decide) | `default` ("Manual"): edits and commands ask | reads files in the project; runs commands Claude Code classifies as read-only (`ls` measured); fetches documentation hosts it pre-approves (not measured on this release: `docs.anthropic.com` asked); applies a managed Claude Code policy when the machine has one. `bypassPermissions` is withheld, and your own Claude configuration is not loaded (see below). A read outside the project, a write, `curl`, a web search and a fetch ask. |
 | `claude-code` (claude-agent-acp 0.81.1, Claude Code 2.1.280) | your `permissions.defaultMode` (`auto` lets a classifier decide) | `default` ("Manual"): edits and commands ask | reads files in the project; runs commands Claude Code classifies as read-only; fetches documentation hosts it pre-approves; applies a managed Claude Code policy when the machine has one. `bypassPermissions` is withheld, and your own Claude configuration is not loaded (see below). |
 | `gemini-cli` (0.62.0) | `default`, or your `--approval-mode` / settings | `default` | reads files in the project (its file tools refuse paths outside it); runs shell commands it judges safe reads; Google web searches. |
 | `qwen-code`, `kimi-code`, `opencode`, `copilot`, `grok-build`, `antigravity` | — | none: no mode is measured, so none is selected; a current mode that visibly approves on its own refuses the run | everything it does without asking. Nika judges only what it asks. |
@@ -373,7 +385,7 @@ same `agentInfo.name`. Measured on 2.16.1 (codex 0.178.0) on 2026-12-17:
   A call announced as a thought (`think`, the one kind that needs no grant)
   passes no kind on: an ask to act is never read as a thought. From any
   other release or adapter, an ask that names no kind is judged as one:
-  Nika cannot verify it, so the run pauses on it.
+  Nika cannot verify it, so it is refused.
 - **Its images.** An `Image generation` call carries no `rawOutput`: its one
   image block (`data`, `mimeType`, and a `uri` naming Codex's own copy) is
   the image, and its `completed` status confirms it, on a 2.x release only.

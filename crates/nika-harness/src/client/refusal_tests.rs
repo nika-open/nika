@@ -36,6 +36,9 @@ async fn receive(reader: &mut BufReader<tokio::io::ReadHalf<tokio::io::DuplexStr
 /// The title of the one tool call the scripted agent asks about.
 pub(crate) const ASKED: &str = "Remove the build folder";
 
+/// The ask as it is recorded: its tool and kind, never its title (the agent's own words).
+pub(crate) const ASKED_HEAD: &str = "no tool named · delete";
+
 /// The scripted agent of one turn, on the far end of a duplex pipe: it answers the handshake,
 /// asks once about [`ASKED`] offering `options`, then says `then` and ends `end_turn`. It
 /// returns the outcome it heard for its ask.

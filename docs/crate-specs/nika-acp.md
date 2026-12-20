@@ -261,6 +261,7 @@ or `current_mode_update` away from the held mode ends the session. The table is
 |---|---|---|---|
 | codex (codex-acp 2.16.1 · codex 0.178.0) | the mode the user's Codex configuration names, else `agent` | `read-only` (approval `on-request`, reviewed by the client, over a `readOnly` sandbox with no network) | reads any file; writes only its own `~/.codex`; runs any program in that sandbox; an edit asks with its paths, a write by a command fails in the sandbox and asks to leave it; network off unless it asks. Its ask names no `kind` (on 2.16.1 itself the client takes the kind of the call the ask updates; from any other release an ask with no kind stays unverifiable) and carries its title and reason under `_meta.jetbrains.air.permission` |
 | codex (codex-acp 1.13.1 · codex 0.156.1) | `agent` (Codex's auto-reviewer approves for the client) | `read-only` (approval `on-request`, reviewed by the client, over a `workspaceWrite` sandbox) | reads any file; writes the project, `/tmp` and `$TMPDIR`; runs any program in that sandbox; network off unless it asks. No mode is a read-only sandbox: without an `fs.write` grant the project stays writable |
+| claude-code (claude-agent-acp 0.118.1 · Claude Code 2.1.347) | the user's `permissions.defaultMode` (`auto`: a classifier decides) | `default` ("Manual": edits and non-read-only commands ask) | reads files in the project; runs commands it classifies read-only; fetches documentation hosts it pre-approves (carried from 0.81.1: `docs.anthropic.com` asked). A read outside the project, a write, `curl`, a web search and a fetch ask. Its ask names only what changed of the call: the client judges it on every fact the call's announcements stated (kind, tool, locations, raw-input paths, diff files, command, URL, query, sandbox widening, MCP marker) together with the ask's own. Announcements only add facts, and an ask never writes them. Each raw input is held to the keys its tool is measured to send (Claude Code 2.1.347's tool input types; codex-acp's shell calls, measured), at every depth. Where a call runs (`cwd`) and a glob are context, held inside the grants but never a target: a read or write that names no file is refused, and so are a relative path (the harness may resolve it from a folder Nika does not see, after a `cd` it ran unasked) and a search that names no folder, with the guidance to give an absolute path inside the project. A fact outside the ask's kind, two kinds, tools, commands, URLs or queries for one call, a call the session no longer follows, a path from a home folder, and anything the client cannot read whole make the ask refused; its record names the facts it was judged on, never the agent's own words. Its model option names the newest model of a family by its alias (`fable`, shown `Fable 5.2`), resolved through its `_providers/models` |
 | claude-code (claude-agent-acp 0.81.1 · Claude Code 2.1.280) | the user's `permissions.defaultMode` (`auto`: a classifier decides) | `default` ("Manual": edits and non-read-only commands ask) | reads files in the project; runs commands it classifies read-only; fetches documentation hosts it pre-approves. `bypassPermissions` is withheld (`_meta.claudeCode.options.allowDangerouslySkipPermissions: false`); the session loads nothing of the user's or the project's Claude configuration (below); a managed policy still applies |
 | gemini-cli (0.62.0) | `default`, or `--approval-mode` / settings | `default` (legacy `session/set_mode`: its success is the only acknowledgement; gemini-cli announces a later mode change only as message text, which Nika does not read) | reads files in the workspace (its file tools refuse paths outside it); runs shell commands it judges safe reads; Google web searches |
 | qwen-code · kimi-code · opencode · copilot · grok-build · antigravity | — | none measured: nothing is selected; a current mode that visibly approves on its own (`auto`, `accept`, `full`, `yolo`, `bypass` …) refuses the session | everything it does without asking |
@@ -363,28 +364,44 @@ that states no current value, and a session that states its model only through t
 model list, get no request. The three profiles are built from one function, so their shared
 keys cannot drift.
 
-**2 · Every permission ask, judged against `permits:`** (`nika_cap::judge_harness_ask`):
+**2 · Every permission ask, judged against `permits:`** (`nika_cap::judge_harness_ask`).
+An approval may happen only when the person sees everything that decides it, so the
+order is fixed: what the grants refuse, then what they admit, then the one pause.
 
+- refused first, whatever else the ask carries → the first `reject_once` the harness
+  offers, in its order (`reject_always` NEVER), else `cancelled` · `permit_checked
+  deny` · the run never pauses: a command (an argv, a command in prose, a command the
+  client could not read as one, an escalated command, or an `execute` that is not one
+  of the harness's own MCP tool approvals), refused on plane `exec` whatever it asks
+  (network access, a wider sandbox, leaving the harness's own) and told to run as a
+  `nika:exec` task; an ask the client could not read whole (`unverifiable`); one the
+  client refuses as asked; a wider harness sandbox; network access beside no URL a
+  grant judges; a fact beyond the ask's kind (a URL or a search on a non-fetch, files
+  on a fetch or a think);
 - inside a grant → `allow_once` (`allow_always` NEVER · the GOOSE_MODE=auto
-  anti-pattern · A-5) · `permit_checked allow`;
-- outside every grant → the EXISTING pause (NIKA-1806 · exit 4 · question
-  verbatim · `--resume --answer`): the ask is left unanswered and the session ends,
+  anti-pattern · A-5) · `permit_checked allow`; outside it → refused, as above: a file
+  the grants leave out, an ask under absent `permits:`, a fetch whose host was not
+  read, a host only `*` covers, a kind the judge does not know (`switch_mode`,
+  `other`, none);
+- the one pause → one of the harness's own MCP tool approvals (codex-acp: an
+  `execute` with no command and `_meta.is_mcp_tool_approval: true`), which carries
+  nothing else, under a declared `permits:` block (an absent one is zero authority:
+  refused), on plane `tools`: no grant settles it, since `permits.tools` names
+  the workflow's MCP tools, not the harness's. It is the EXISTING pause (NIKA-1806 ·
+  exit 4 · `--resume --answer`): the ask is left unanswered and the session ends,
   its adapter's process group killed; `--resume --answer` runs the task again in a
-  new session, where the bound answer decides the first ask outside the grants,
-  once for the task: the verb reports it spent (`AgentEvent::GateAnswerSpent`) and
-  the runtime never hands it to an attempt `retry:` replays, whose ask pauses ·
-  `permit_checked escalate`, journaled before the `workflow_paused` frame although
-  the paused task never settles; the human gate is never answered by the engine;
-- a bound answer `false` refuses its ask → the first `reject_once` the harness
-  offers, in its order (`reject_always` NEVER), else `cancelled`, the protocol's
-  word for a client calling the turn off · `permit_checked deny`. What follows is
-  the harness's: a `reject_once` may let the agent go on without the action or end
-  the turn (codex-acp 1.13.1, as read: a command's default `decline` comes before
-  `cancel`, which by its label interrupts the turn, and a file change or a command
-  asking for more permissions offers only `cancel`); a turn that ends `cancelled` fails
-  `NIKA-INFER-001`. The rule is the conversation path's
-  (`nika_harness::conversation::answer`). An ask left unanswered (the pause, a
-  session torn down) hears `cancelled` whatever it offers;
+  new session, where the bound answer decides the first such ask, once for the task:
+  the verb reports it spent (`AgentEvent::GateAnswerSpent`) and the runtime never
+  hands it to an attempt `retry:` replays · `permit_checked escalate`, journaled
+  before the `workflow_paused` frame although the paused task never settles; the
+  human gate is never answered by the engine. A bound answer `false` refuses it as
+  above. Its question is the ask's tool and kind (one of the eight kinds the judge
+  knows, else a fixed phrase) and the MCP server and tool it names, each by a
+  name of ASCII letters, digits, `_`, `-` and `.`, at most 64 characters, never
+  shaped like a key (codex-acp names the tool only in its own question, read in
+  its measured form); an approval that does not name both so (a server alone,
+  a tool not read whole, the generic elicitation marker, only its tool call's
+  id) is unverifiable and refused;
 - the paths an ask names are anchored on the session root (root-relative inside
   it, the vocabulary `permits.fs` is authored in; absolute outside it), and each
   path's physical identity is judged too (`nika_harness::client::anchor`): the raw
@@ -396,47 +413,34 @@ keys cannot drift.
   A walk that cannot complete (a loop, an unreadable component), that does not
   answer within the session's idle deadline, or that is not started (a
   session's reads, below) yields a `<unresolved>` location no grant admits,
-  its marker naming why: the ask pauses, never judged on the raw `..` text. The
-  lexical fold only names the displayed location;
-- a command is judged by its argv program against `permits.exec`; a shell-string
-  command (codex-acp, claude-agent-acp) or an ask with no `rawInput` (gemini-cli)
-  is admitted only by `exec: true` (the shell-form law's bridge twin);
-- on a seat whose held mode runs ordinary commands in its own sandbox unasked
-  (`HarnessBoundary::asked_command_leaves_sandbox`: codex-acp `read-only`), a command
-  ask with no other escalation asks to LEAVE that sandbox (`require_escalated`):
-  it is an escalation with `escalated_command` set to the command
-  (`rawInput.command`, a string or an argv) and the reason
-  (`_meta.permission.description`), judged on plane `exec` with gate
-  `sandbox · command`, never covered by a grant. Beside a sandbox widening, an
-  `execute` ask's `escalated_command` names the command the widening is for, so
-  its witness records what ran. The witness keeps the command whole up to 16 KiB,
-  then its head and tail around the bytes left out and their SHA-256;
-- the pause question is the toolCall title, then the command the ask names unless
-  the title shows it, then the request's reason, on one line: every run of
-  controls and whitespace becomes one space and invisible characters (direction
-  marks, overrides and isolates, zero-width characters, tags) are dropped, so a
-  title such as claude-agent-acp's, which is the model's own command, cannot
-  rewrite the operator's terminal. A title or command over 2,000 bytes shows its
-  head and tail around the bytes left out and their SHA-256;
-- an ask that reaches beyond its kind arrives as `HarnessEvent::EscalationAsked`
-  and is judged before its kind, never answered within the grants (`exec: true`
-  included): NETWORK access, read from every structured signal codex-acp 1.13.1
-  emits (`rawInput.url`, set only for http and https; the toolCall title
+  its marker naming why: the ask is refused, never judged on the raw `..` text.
+  A move's two ends ride apart from its locations (`HarnessEscalation::source`,
+  `destination`), each its call's targets placed on its own, never a context
+  path; the judge requires both, different, each inside the write grants, and
+  refuses a move that does not name both so;
+- a record names only judged facts from closed sets: the kind from the eight the
+  judge knows, an argv command by its program alone (the names of the variables it
+  sets first, never their values, and no program for a first word a shell reads), a
+  command in prose by the fixed phrase `a command in prose` (a shell splits it by its
+  own quoting, so no part of it is named), a
+  fetch's host as the WHATWG parser reads it (never a userinfo), network targets as
+  the hosts they reach (a domain a command allows read as a host under `https`), a
+  widening as a closed summary (`network`, how many paths it opens), every class of
+  fact listed: an ask naming more than 8 of one class, or one longer than 256
+  characters, is refused. The toolCall title is the agent's own text and is never
+  shown; an ask whose program, variable or host is shaped like a key is refused;
+- the facts are read from every structured signal the measured adapters emit:
+  NETWORK access (`rawInput.url`; the toolCall title
   `<protocol> network access to <host>`, which a `socks5Tcp` or `socks5Udp`
   approval carries without any URL; the request `_meta.permission.title`
   `Allow network access?` with the content text `<protocol> access to <host>`;
-  a `network.enabled` additional permission), witnessed on plane `net` with gate
-  `network · <target>`, and a `fetch` ask; a WIDER HARNESS SANDBOX
+  a `network.enabled` additional permission), a WIDER HARNESS SANDBOX
   (`rawInput.additionalPermissions`, the `rawInput.permissions` of codex-acp's
-  `request_permissions` ask, claude-agent-acp's `dangerouslyDisableSandbox: true`),
-  witnessed with gate `sandbox · <widening>`. claude-agent-acp's other Bash keys
-  (`command`, `description`, `timeout`, `run_in_background`) and gemini-cli's
-  bare asks carry none of these and are judged as before;
-- codex-acp's approval of its own MCP tool call (an `execute` ask with no command
-  and the request `_meta.is_mcp_tool_approval: true`) is an escalation judged on
-  plane `tools` with gate `mcp · <server or tool call>`, never answered by a grant
-  because `permits.tools` names the workflow's MCP tools, not the harness's
-  (claude-agent-acp and gemini-cli ask theirs as kind `other`, which pauses too).
+  `request_permissions` ask, each held to its measured keys at every depth;
+  claude-agent-acp's `dangerouslyDisableSandbox: true`), a command under any key one
+  rides (`command`, `cmd`, `script`) and in any shape. A call's top-level keys are
+  ACP v1's; a known tool asks with its one kind (another is unverifiable), and a tool
+  with no measured table is unverifiable whether or not the ask carries a raw input.
 
 **What the bridge does not cover**, stated by `nika check` as the `[harness]`
 hint and in [docs/usage/harness-agents.md](../usage/harness-agents.md): whatever
@@ -509,8 +513,10 @@ beside the one-shot profile, which is unchanged.
   names (`NIKA_MCP_BEARER`, never the configuration or a command line), and keeps the `read-only`
   mode applied and read back. A user server already named like Nika's refuses the conversation.
 - **Admission and transport.** Only claude-agent-acp 0.81.1 and codex-acp 1.13.1 are admitted,
-  judged on `initialize` as the one-shot judges them; codex-acp 2.16.1 is admitted for one-shots
-  only, no conversation having been measured on it. The transport follows the agent: HTTP when
+  judged on `initialize` as the one-shot judges them; claude-agent-acp 0.118.1 is admitted too,
+  its MCP tool asks naming Nika's server and no tool read by the call's announcement
+  (`conversation::claude_update_ask`); codex-acp 2.16.1 is admitted for one-shots only, no
+  conversation having been measured on it. The transport follows the agent: HTTP when
   Claude Code advertises `agentCapabilities.mcpCapabilities.http` (Codex's configuration speaks
   Streamable HTTP) and Nika offers its endpoint, else Nika's stdio bridge when offered;
   otherwise the conversation is refused after `initialize`, before any session, and nothing falls
@@ -618,7 +624,7 @@ group.
   had started was gone after the run; those in groups of their own (Codex's shell and its MCP
   servers) ended with their parent, not by the group kill. The crate supports Unix targets.
 - **What the stop does not reach.** A sibling's failure under `fail_fast`, an operator's stop and
-  a pause on an ask outside the grants (§6, 2) drop the session: the group ends at once, no
+  a pause on an MCP tool approval (§6, 2) drop the session: the group ends at once, no
   `session/cancel` or `session/close` is sent and no text is kept.
 - **Measured live, and read in the adapters' source.** With claude-agent-acp 0.81.1 and
   codex-acp 1.13.1, a stopped seat's `session/cancel` was answered within the turn bound: each
@@ -731,7 +737,7 @@ runtime waits for as it shuts down, and is awaited within the session's idle
 deadline. Past it nothing waits for that thread, neither the session nor the
 runtime as it shuts down, and the read counts as one that failed: the folder
 read reports `unreadable`, each path of an ask gives its `<unresolved>`
-location and the ask pauses, a request's references count outside.
+location and the ask is refused, a request's references count outside.
 
 Each kind has its own stall and its own bound. Once a read of a kind did not
 answer in time, the session starts no other read of that kind: each later

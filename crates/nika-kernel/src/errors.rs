@@ -47,16 +47,13 @@
 //!   `errors.rs` · constant `nika_error::codes::NIKA_750`
 //! - 800–819: Observability range (reserved for v0.100 `OTel` adapter; no
 //!   kernel type maps to it today — `ObservabilitySink` was dropped per Q12)
-//! - 1000–1099: Screen capture (`ScreenError`) — `nika-kernel-core` `io/screen`
-//!   (constants in `nika_error::codes::NIKA_1000..1009` · ADR-081 computer-use)
-//! - 1100–1199: OCR (`OcrError`) — `nika-kernel-core` `io/ocr`
-//!   (constants in `nika_error::codes::NIKA_1101..1109`)
-//! - 1200–1299: Accessibility (`A11yError`) — `nika-kernel-core` `io/a11y`
-//!   (constants in `nika_error::codes::NIKA_1201..1206`)
-//! - 1300–1399: Synthetic input (`InputError`) — `nika-kernel-core` `io/input`
-//!   (constants in `nika_error::codes::NIKA_1301..1305` · M2.4 nika-input)
-//! - 1400–1499: Browser automation (`BrowserError`) — `nika-kernel-core`
-//!   `io/browser` (constants in `nika_error::codes::NIKA_1401..1406`)
+//! - 1000–1499: computer use — RESERVED. Screen capture 1000–1099
+//!   (`NIKA_1000..1009`), OCR 1100–1199 (`NIKA_1101..1109`), accessibility
+//!   1200–1299 (`NIKA_1201..1206`), synthetic input 1300–1399
+//!   (`NIKA_1301..1305`), browser automation 1400–1499 (`NIKA_1401..1406`).
+//!   Their traits, error enums and effect crates were removed (ADR-161)
+//!   because nothing implemented or called them; the constants stay in
+//!   `nika_error::codes` so no number is ever reused.
 //! - 1500–1599: Vision inference (`VisionError`) — `nika-kernel-ai`
 //!   `vision.rs` (constants in `nika_error::codes::NIKA_1501..1505` · M2.6)
 //! - 1600–1699: Audio inference (`AudioError`) — `nika-kernel-ai`

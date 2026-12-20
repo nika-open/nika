@@ -73,7 +73,11 @@
 //! refuses the same tokens when undeclared, so this pass must never name
 //! the corresponding grant dead (the F15 two-lanes contradiction class);
 //! a shell-form exec — or a dynamic/unparseable token — poisons the host
-//! set (no provable completeness · no claim, never wrong).
+//! set (no provable completeness · no claim, never wrong). A redirect is
+//! judged by the same permits, and where it leads is known only at run
+//! (#2379): while a `nika:fetch` declares `redirects:` and follows them, no
+//! net entry is named, and while a call follows them by default an entry no
+//! URL names is said unused unless a redirect leads there, never removable.
 //!
 //! The harness bridge (NIK-266): an `agent:` task on a harness seat runs the
 //! harness's OWN tools, and every permission the harness asks is judged
@@ -184,20 +188,23 @@ fn held_by_calls(wf: &RawWorkflow, calls: &[nika_check::ComposedCall]) -> Permit
     held
 }
 
-/// Whether the run declares an ACP access: `protocol: acp`, a `profile:`
-/// (which selects `acp`), or a `via:` that names a shipped harness seat
-/// (`codex` · `claude-code` · …).
+/// Whether the file declares an ACP access, under `run:` or in a task's own
+/// `access:`: `protocol: acp`, a `profile:` (which selects `acp`), or a
+/// `via:` that names a shipped harness seat (`codex` · `claude-code` · …).
 #[must_use]
 pub fn declares_harness_access(wf: &RawWorkflow) -> bool {
-    let Some(access) = wf.run.as_ref().and_then(|run| run.value.access.as_ref()) else {
-        return false;
+    let acp = |access: &nika_schema::types::RunAccess| {
+        access.protocol == Some(nika_types::access::AccessProtocol::Acp)
+            || (access.protocol.is_none() && access.profile.is_some())
+            || (access.via.as_ref())
+                .and_then(nika_schema::types::AccessVia::route)
+                .is_some_and(|via| nika_types::access::HarnessRuntime::lookup(via).is_some())
     };
-    access.protocol == Some(nika_types::access::AccessProtocol::Acp)
-        || (access.protocol.is_none() && access.profile.is_some())
-        || access
-            .via
-            .as_deref()
-            .is_some_and(|via| nika_types::access::HarnessRuntime::lookup(via).is_some())
+    let run = (wf.run.as_ref()).and_then(|run| run.value.access.as_ref());
+    run.is_some_and(acp)
+        || (wf.tasks.iter())
+            .filter_map(|task| task.value.action.own_access())
+            .any(|access| acp(&access.value))
 }
 
 /// Every `inputs./const./secrets.` name the body references (module-doc parity set).
@@ -237,7 +244,18 @@ impl UsedNames {
         if let Some(model) = &wf.model {
             used.eat(&model.value); // the one templated envelope field
         }
+        // The one expression a selection admits: the input its `via:` reads picks the route
+        // (spec 01 §run), under `run:` and beside a task's `model:` alike.
+        let via = (wf.run.as_ref()).and_then(|run| run.value.access.as_ref());
+        used.eat_via(via);
         used
+    }
+
+    /// The input an `access.via` reads, when it reads one.
+    fn eat_via(&mut self, access: Option<&nika_schema::types::RunAccess>) {
+        if let Some(name) = access.and_then(|access| access.via.as_ref()?.input()) {
+            self.inputs.insert(name.to_owned());
+        }
     }
 
     fn eat_gate(&mut self, gate: Option<&nika_schema::source::Spanned<WhenGate>>) {
@@ -307,6 +325,7 @@ impl UsedNames {
                 for s in [&a.system, &a.model].into_iter().flatten() {
                     self.eat(&s.value);
                 }
+                self.eat_via(a.access.as_ref().map(|access| &access.value));
                 for vision in &a.vision {
                     match &vision.value {
                         VisionInput::File { path } => self.eat(&path.value),
@@ -341,10 +360,19 @@ impl UsedNames {
                 for s in [&a.system, &a.model].into_iter().flatten() {
                     self.eat(&s.value);
                 }
+                self.eat_via(a.access.as_ref().map(|access| &access.value));
                 // The run renders `images.save` with the same scope as the prompt, so a
                 // name read only there is used.
                 if let Some(save) = a.images.as_ref().and_then(|i| i.value.save.as_ref()) {
                     self.eat(&save.value);
+                }
+                // So it renders each `vision:` entry: the path of the image it reads.
+                for vision in &a.vision {
+                    match &vision.value {
+                        VisionInput::File { path } => self.eat(&path.value),
+                        VisionInput::Url { url } => self.eat(&url.value),
+                        _ => {}
+                    }
                 }
             }
             _ => {}
@@ -406,6 +434,8 @@ struct BodyUsage {
     tools: BTreeSet<String>,
     /// Literal hosts from net-effect invokes.
     hosts: Option<BTreeSet<String>>,
+    /// Whether a net call of the body can be led elsewhere by a redirect.
+    redirects: Redirects,
     /// Literal fs read paths (`nika:glob`'s walk root · fetch `multipart:`
     /// file parts included) · `None` when a dynamic consumer — ANY `exec:`
     /// task included — hides the set.
@@ -413,6 +443,37 @@ struct BodyUsage {
     /// Literal fs write paths (incl. `nika:chart`'s `vega_lite` sibling) ·
     /// poisoned alongside `reads`.
     writes: Option<BTreeSet<String>>,
+}
+
+/// Whether a net call can reach a host no URL of the body names, led there by a redirect (every
+/// hop is judged by `permits.net.http`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Redirects {
+    /// No call follows one.
+    #[default]
+    None,
+    /// A call follows them, as the engine does by default.
+    Followed,
+    /// A `nika:fetch` declares `redirects:` and follows them: its author expects a chain.
+    Asked,
+}
+
+impl Redirects {
+    /// Of one net call. A connection's request never leaves its origin. A `redirects:` only the
+    /// run can read follows.
+    fn of(a: &RawInvokeAction) -> Self {
+        let arg = |name: &str| a.args.as_ref().and_then(|args| args.value.get(name));
+        if arg("connection").is_some() {
+            return Self::None;
+        }
+        let Some(declared) = arg("redirects") else {
+            return Self::Followed;
+        };
+        match nika_cap::fetch_redirects(declared) {
+            Ok(policy) if !policy.follow || policy.max == Some(0) => Self::None,
+            _ => Self::Asked,
+        }
+    }
 }
 
 impl BodyUsage {
@@ -469,6 +530,7 @@ impl BodyUsage {
                             &mut self.hosts,
                             literal_arg(a, url_arg).as_deref().and_then(url_host),
                         );
+                        self.redirects = self.redirects.max(Redirects::of(a));
                     }
                     Some(BuiltinEffect::Fs {
                         path_arg,
@@ -720,6 +782,15 @@ fn push_net_drift(permits: &Permits, usage: &BodyUsage, held: &Permits, out: &mu
     let Some(hosts) = &usage.hosts else {
         return; // a dynamic URL hides the host set — no claim
     };
+    let advice = match usage.redirects {
+        Redirects::None => "matches no host the body reaches — remove the entry",
+        Redirects::Followed => {
+            "matches no host a URL of the body names — it is unused unless a redirect leads \
+             there (a call follows redirects by default, and the run judges every hop)"
+        }
+        // The author asked to follow a chain: where it leads is the run's to say.
+        Redirects::Asked => return,
+    };
     for entry in &net.http {
         let floor_dead = !entry.contains('*')
             && nika_types::net::host_is_blocked(entry)
@@ -731,10 +802,7 @@ fn push_net_drift(permits: &Permits, usage: &BodyUsage, held: &Permits, out: &mu
             .iter()
             .any(|h| nika_types::net::host_glob_matches(entry, h))
         {
-            out.push(format!(
-                "`permits.net.http` entry `{entry}` matches no host the body reaches \
-                 — remove the entry"
-            ));
+            out.push(format!("`permits.net.http` entry `{entry}` {advice}"));
         }
     }
 }
@@ -967,6 +1035,53 @@ mod tests {
             "nika: w\nmodel: \"${{ inputs.backend }}\"\ninputs:\n  backend: { type: string, required: true }\n  gate: { type: string, required: true }\n  recovered: { type: string, required: true }\n  REGION: { type: string, required: false, default: \"eu\" }\nconst:\n  topic: \"x\"\nsecrets:\n  k: { source: env, key: K }\ntasks:\n  a:\n    when: ${{ inputs.gate == \"yes\" }}\n    with: { token: \"${{ secrets.k }}\" }\n    on_error: { recover: \"${{ inputs.recovered }}\" }\n    exec:\n      command: [\"echo\", \"${{ const.topic }}\"]\n      env: { R: \"${{ inputs.REGION }}\" }\noutputs:\n  out: \"${{ const.topic }}\"\n",
         );
         assert!(advice.is_empty(), "used everything stays silent");
+    }
+
+    /// An input a `via:` reads picks the route: it is used, under `run:` and in a task, and an
+    /// input nothing reads beside it is still named.
+    #[test]
+    fn an_input_a_via_reads_is_used() {
+        let seat = "seat: { type: { enum: [codex, antigravity] }, default: codex }";
+        for (run, own) in [
+            (
+                "run:\n  access: { via: \"${{ inputs.seat }}\", protocol: acp }\n",
+                "",
+            ),
+            (
+                "",
+                ", access: { via: \"${{ inputs.seat }}\", protocol: acp }",
+            ),
+        ] {
+            for verb in ["infer", "agent"] {
+                let advice = drifted(&format!(
+                    "nika: w\ninputs:\n  {seat}\n  spare: {{ type: string, default: x }}\n{run}\
+                     tasks:\n  a:\n    {verb}: {{ prompt: hi{own} }}\n"
+                ));
+                assert_eq!(advice.len(), 1, "{verb} {run}{own}: {advice:?}");
+                assert!(advice[0].contains("`inputs.spare`"), "{advice:?}");
+            }
+        }
+    }
+
+    /// An input read only in the path of an agent's `vision:` entry is used: without it the
+    /// path has nothing to resolve.
+    #[test]
+    fn an_input_read_in_an_agents_vision_path_is_used() {
+        let advice = drifted(
+            "nika: look\nmodel: openai/gpt-6-sol\nrun:\n  access: { via: codex, protocol: acp }\n\
+             inputs:\n  name: { type: string, required: true }\n  spare: { type: string, \
+             default: x }\npermits:\n  fs:\n    read: [\"pictures/*.png\"]\ntasks:\n  look:\n    \
+             agent:\n      vision:\n        - { source: file, path: \"pictures/${{ inputs.name \
+             }}\" }\n      prompt: say what it shows\n",
+        );
+        assert!(
+            !advice.iter().any(|row| row.contains("`inputs.name`")),
+            "{advice:?}"
+        );
+        assert!(
+            advice.iter().any(|row| row.contains("`inputs.spare`")),
+            "the scan still names an input nothing reads: {advice:?}"
+        );
     }
 
     #[test]
@@ -1219,6 +1334,14 @@ mod tests {
             declares_harness_access(&profiled),
             "a profile alone selects acp"
         );
+        // So is a task that selects its own ACP route.
+        let own = BRIDGED.replace("RUN", "").replace(
+            "      max_turns: 6\n",
+            "      max_turns: 6\n      access: { via: codex, protocol: acp }\n",
+        );
+        let own = parse(&own, FileId::new(0), ParseMode::Strict).expect("fixture parses");
+        assert!(declares_harness_access(&own), "a task's own route");
+        assert!(scan(&own) == advice, "the same grants are kept and judged");
         // An undeclared route a machine plan seats is bridged by the caller.
         let plain = bridged("");
         assert!(!declares_harness_access(&plain));
@@ -1294,6 +1417,48 @@ mod tests {
             !advice.iter().any(|a| a.contains("entry `api.example.com`")),
             "net entry matching no literal host is hinted"
         );
+    }
+
+    /// #2379 · a redirect leads where no URL says, and the run judges every hop by the permits: the
+    /// hint never orders the removal of a host a redirect may reach. A fetch that declares
+    /// `redirects:` and follows them silences it; one that follows by default gets the condition;
+    /// only a body that follows none is told to remove the entry.
+    #[test]
+    fn a_host_a_redirect_may_reach_is_never_ordered_removed() {
+        let body = |args: &str| {
+            drifted(&format!(
+                "nika: w\npermits:\n  net: {{ http: [\"www.example.com\", \"example.com\"] }}\n  tools: [\"nika:fetch\"]\ntasks:\n  a:\n    invoke: {{ tool: \"nika:fetch\", args: {{ url: \"https://www.example.com/\"{args} }} }}\n"
+            ))
+        };
+        let net = |advice: Vec<String>| -> Vec<String> {
+            let net = |a: &String| a.starts_with("`permits.net.http`");
+            advice.into_iter().filter(net).collect()
+        };
+        for asked in [
+            ", redirects: {}",
+            ", redirects: { follow: true }",
+            ", redirects: { max: 3 }",
+        ] {
+            assert_eq!(net(body(asked)), Vec::<String>::new(), "{asked}");
+        }
+        assert_eq!(
+            net(body("")),
+            [
+                "`permits.net.http` entry `example.com` matches no host a URL of the body names — \
+                 it is unused unless a redirect leads there (a call follows redirects by default, \
+                 and the run judges every hop)"
+            ]
+        );
+        for none in [", redirects: { follow: false }", ", redirects: { max: 0 }"] {
+            assert_eq!(
+                net(body(none)),
+                [
+                    "`permits.net.http` entry `example.com` matches no host the body reaches — \
+                     remove the entry"
+                ],
+                "{none}"
+            );
+        }
     }
 
     #[test]

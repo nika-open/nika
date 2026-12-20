@@ -942,9 +942,10 @@ pub struct HarnessSelection {
 
 impl HarnessSelection {
     /// The refusal an EXACT selection owes an answer during which the agent moved a model, an
-    /// effort or a service tier the client had applied (`fallback: none` — the answer was not
-    /// produced under it). `None` when nothing applied moved: a move of a dimension nobody
-    /// set, or of a model the client only held, stays a fact of the receipt, never a refusal.
+    /// effort or a service tier the client had applied (the answer was not produced under it):
+    /// [`HarnessError::SelectionAfterPrompt`], since the turn ran. `None` when nothing applied
+    /// moved: a move of a dimension nobody set, or of a model the client only held, stays a
+    /// fact of the receipt, never a refusal.
     #[must_use]
     pub fn moved_refusal(&self) -> Option<HarnessError> {
         let moved: Vec<&str> = self
@@ -960,7 +961,7 @@ impl HarnessSelection {
             })
             .map(String::as_str)
             .collect();
-        (!moved.is_empty()).then(|| HarnessError::Selection {
+        (!moved.is_empty()).then(|| HarnessError::SelectionAfterPrompt {
             reason: format!(
                 "the route moved {} during the turn; an explicit selection is exact, so no \
                  answer is accepted",
@@ -1161,6 +1162,20 @@ pub enum HarnessError {
     Selection {
         /// The refusal, naming the option, the value and the offer.
         reason: String,
+        /// What the client had sent the session and what the session reported back when it
+        /// refused (its `configured_*` values are that read-back), so the route left keeps its
+        /// own facts; `None` when no session was configured (a launch refused before one).
+        selection: Option<Box<HarnessSelection>>,
+    },
+    /// An explicit selection that did not hold once the task's prompt was sent on the route:
+    /// the agent moved a model, an effort or a tier the client had applied during its turn
+    /// ([`HarnessSelection::moved_refusal`]), or a later turn of the same task met a selection
+    /// its session refused. A turn ran, so work began on the route: unlike [`Self::Selection`],
+    /// it never says the route served nothing. The words are Nika's.
+    #[error("harness refused: {reason}")]
+    SelectionAfterPrompt {
+        /// The refusal, naming what moved or what was refused.
+        reason: String,
     },
     /// The harness served the turn and reported that it failed: the typed failure an adapter
     /// attaches to a prompt's result (a limit it reached, a request the provider rejected, a
@@ -1258,20 +1273,23 @@ impl HarnessError {
             // every retry: only a change of the host's policy heals it.
             Self::Session { reason } => !host_denied_local_bind(reason),
             Self::TurnFailed { retry_offered, .. } => *retry_offered,
-            Self::Unavailable { .. } | Self::Refused { .. } | Self::Selection { .. } => false,
+            Self::Unavailable { .. }
+            | Self::Refused { .. }
+            | Self::Selection { .. }
+            | Self::SelectionAfterPrompt { .. } => false,
         }
     }
 
     /// The failure's class, one closed word: `unavailable`, `session`, `refused`, `selection`
-    /// or `turn_failed`. A task that fails on a declared access records it at
-    /// `error.details.access.class`.
+    /// (a selection refused before the prompt, or not held after it) or `turn_failed`. A task
+    /// that fails on a declared access records it at `error.details.access.class`.
     #[must_use]
     pub fn class(&self) -> &'static str {
         match self {
             Self::Unavailable { .. } => "unavailable",
             Self::Session { .. } => "session",
             Self::Refused { .. } => "refused",
-            Self::Selection { .. } => "selection",
+            Self::Selection { .. } | Self::SelectionAfterPrompt { .. } => "selection",
             Self::TurnFailed { .. } => "turn_failed",
         }
     }

@@ -567,6 +567,7 @@ pub mod nika_cli::verbs::examples
 pub fn nika_cli::verbs::examples::list(theme: nika_display::theme::Theme) -> nika_cli_host::output::VerbOutput
 pub fn nika_cli::verbs::examples::rehearsal_seat(model: core::option::Option<&str>) -> core::option::Option<&str>
 pub fn nika_cli::verbs::examples::shelf_or_front(all: bool, theme: nika_display::theme::Theme) -> nika_cli_host::output::VerbOutput
+pub fn nika_cli::verbs::examples::source(slug: &str) -> nika_cli_host::output::VerbOutput
 pub fn nika_cli::verbs::examples::storefront(theme: nika_display::theme::Theme) -> nika_cli_host::output::VerbOutput
 pub mod nika_cli::verbs::explain_file
 pub fn nika_cli::verbs::explain_file::dispatch(query: &str, json: bool, forecast: bool, theme: nika_display::theme::Theme) -> nika_cli_host::output::VerbOutput
@@ -961,6 +962,7 @@ pub fn nika_cli::verbs::run::FoldSink<W>::set_explore_hint(&mut self, line: allo
 pub fn nika_cli::verbs::run::FoldSink<W>::set_map(&mut self, doc: nika_graph::GraphDoc, waves: alloc::vec::Vec<alloc::vec::Vec<usize>>)
 pub fn nika_cli::verbs::run::FoldSink<W>::set_plan(&mut self, waves: alloc::vec::Vec<alloc::vec::Vec<alloc::string::String>>)
 pub fn nika_cli::verbs::run::FoldSink<W>::set_source_path(&mut self, path: impl core::convert::Into<alloc::string::String>)
+pub fn nika_cli::verbs::run::FoldSink<W>::set_trace_folder(&mut self, folder: core::option::Option<&std::path::Path>)
 pub fn nika_cli::verbs::run::FoldSink<W>::set_trace_recorded(&mut self, on: bool)
 pub fn nika_cli::verbs::run::FoldSink<W>::show_outputs(&mut self, on: bool)
 pub fn nika_cli::verbs::run::FoldSink<W>::view(&self) -> &nika_display::state::RunView

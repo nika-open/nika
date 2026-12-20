@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
-//! The FROZEN execution-access plan (One Door · wave 1) — every static
-//! model lane resolved ONCE at composition, then CONSUMED, never
-//! re-derived: the runtime seats from it and routes each task by its
-//! lane, the human announce projects it, the boot manifest records it,
-//! the task terminal stamps the lane that actually served.
+//! The FROZEN execution-access plan (One Door · wave 1) — the route of every
+//! model task resolved ONCE at composition, then CONSUMED, never re-derived:
+//! the runtime seats from it and routes each task by its lane, the human
+//! announce projects it, the boot manifest records it, the task terminal
+//! stamps the lane that actually served.
 //!
 //! Before this module the same question was answered five times on one
 //! run path (check · boot manifest · admission · announce · dispatch),
@@ -15,108 +15,490 @@
 //! module makes structural: **resolve once · execute that exact plan
 //! or refuse before task 1**. Run time may re-verify liveness; it never
 //! re-plans (`nika_types::access::RejectionLayer::Liveness`).
+//!
+//! The plan answers for a TASK, never for a model: a task may select its own
+//! route beside its `model:` (spec 01 §A task's own route), so two tasks on
+//! one model can ride two routes, and « which seat serves this model » has no
+//! one answer. [`ExecutionAccessPlan::task`] gives the one route of a task, a
+//! [`RoutePlan`], and only a route can be asked about a model. Nothing on the
+//! plan itself takes a model name: the rows it lists ([`PlanLane`]) are for a
+//! reader to show, each saying which task it is for.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use nika_types::access::{AccessClass, AccessPlan, AccessRequirement, HarnessRuntime};
+use nika_types::access::{AccessClass, AccessPlan, AccessRequirement};
 
 use crate::probe::ProviderProbe;
-use crate::resolve_access::{
-    AccessCandidate, AccessRefusal, PinRefusal, VerbNeeds, access_plan_map, candidates_for,
-    provider_of, refuse_pin_for_verbs, resolve_access,
-};
+use crate::resolve_access::{AccessRefusal, PinRefusal, VerbNeeds};
 
 mod declared;
-pub use declared::resolve_execution_plan_declared;
+mod route;
+mod walk;
+pub use route::{LaneVerdict, ModelNeed, ResolvedLane, RoutePlan};
+pub use walk::RouteWalk;
 
-/// What ONE static model is asked to do — the verbs that read it. A
-/// harness candidate is judged against these: an ACP-only seat drives
-/// `agent:`, never a one-shot `infer:` (the infer-grade attestation).
+/// What one route is asked: the models and verbs of the tasks it serves, and the selection they
+/// share. [`ExecutionAccessPlan::resolve`] judges it over this machine's rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct ModelNeed {
-    /// The requested `provider/name` (templated models never reach here).
-    pub model: String,
-    /// At least one `infer:` task runs on it.
-    pub infer: bool,
-    /// At least one `agent:` task runs on it.
-    pub agent: bool,
+pub struct RouteAsk {
+    needs: Vec<ModelNeed>,
+    verbs: VerbNeeds,
+    asked: Asked,
+    riders: Vec<Rider>,
+    offered: std::collections::BTreeSet<String>,
+    alternatives: Vec<(AccessRequirement, Option<String>)>,
 }
 
-impl ModelNeed {
-    /// Construct (INV-019).
+/// A task that rides a route with an effort of its own ([`RouteAsk::ridden_by`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Rider {
+    task: String,
+    needs: Vec<ModelNeed>,
+    verbs: VerbNeeds,
+    effort: Option<String>,
+    site: nika_types::access::SelectionSite,
+}
+
+/// The selection a [`RouteAsk`] carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Asked {
+    /// The file selects nothing: the engine's own resolution.
+    Nothing,
+    /// One requirement, a literal's or the one an input picked.
+    Exactly(Box<AccessRequirement>),
+    /// An input picks the route and gave none the file offers: the witness. Never another route.
+    Unpicked(String),
+    /// A check, with no caller to pick: every member of the choice, and the one a run takes when
+    /// its caller says nothing, when the input has a default.
+    OneOf {
+        members: Vec<AccessRequirement>,
+        default: Option<usize>,
+    },
+}
+
+impl RouteAsk {
+    /// Tasks that read `needs` under `verbs` (a model-less task yields no need, and its verb
+    /// still counts), whose file selects nothing.
     #[must_use]
-    pub fn new(model: impl Into<String>, infer: bool, agent: bool) -> Self {
+    pub const fn new(needs: Vec<ModelNeed>, verbs: VerbNeeds) -> Self {
         Self {
-            model: model.into(),
-            infer,
-            agent,
+            needs,
+            verbs,
+            asked: Asked::Nothing,
+            riders: Vec::new(),
+            offered: std::collections::BTreeSet::new(),
+            alternatives: Vec::new(),
+        }
+    }
+
+    /// The routes the selection's `fallback:` list declares, in order (spec 01 §run · Declared
+    /// alternatives): each the route it asks and the model it names (`None`: the tasks' own).
+    /// Each is resolved as a route of its own, never under the operator's `--access`, which is
+    /// judged against the selection's own `via:`.
+    #[must_use]
+    pub fn with_alternatives(
+        mut self,
+        alternatives: Vec<(AccessRequirement, Option<String>)>,
+    ) -> Self {
+        self.alternatives = alternatives;
+        self
+    }
+
+    /// Of these needs, `models` only a closed `model:` choice offers, which no run takes unless
+    /// its inputs pick them: a check lists their lanes and refuses no route for them.
+    #[must_use]
+    pub fn offering(mut self, models: impl IntoIterator<Item = String>) -> Self {
+        self.offered.extend(models);
+        self
+    }
+
+    /// The same route also serves `task`, which writes `reasoning:` and no `access:` (spec 01
+    /// §run): its models and verb (`tasks` · its [`RouteAsk::new`]) join the route's choice, so
+    /// it rides the route the others ride, and it asks the route for `effort`, written in the
+    /// block `site`, judged for its own models. `effort: None` asks for none.
+    #[must_use]
+    pub fn ridden_by(
+        mut self,
+        task: impl Into<String>,
+        tasks: Self,
+        (effort, site): (Option<String>, nika_types::access::SelectionSite),
+    ) -> Self {
+        self.riders.push(Rider {
+            task: task.into(),
+            needs: tasks.needs,
+            verbs: tasks.verbs,
+            effort,
+            site,
+        });
+        self
+    }
+
+    /// Every model and verb the route serves: its own tasks' and its riders'.
+    fn route_needs(&self) -> (Vec<ModelNeed>, VerbNeeds) {
+        let mut needs = self.needs.clone();
+        let mut verbs = self.verbs;
+        for rider in &self.riders {
+            for need in &rider.needs {
+                match needs.iter_mut().find(|known| known.model == need.model) {
+                    Some(known) => {
+                        known.infer |= need.infer;
+                        known.agent |= need.agent;
+                    }
+                    None => needs.push(need.clone()),
+                }
+            }
+            verbs = VerbNeeds::new(
+                verbs.infer || rider.verbs.infer,
+                verbs.agent || rider.verbs.agent,
+            );
+        }
+        (needs, verbs)
+    }
+
+    /// The same tasks under one declared selection (`None`: the file selects nothing).
+    #[must_use]
+    pub fn asking(mut self, requirement: Option<AccessRequirement>) -> Self {
+        self.asked = requirement.map_or(Asked::Nothing, |asked| Asked::Exactly(Box::new(asked)));
+        self
+    }
+
+    /// The same tasks under a selection whose input picked no route the file offers: refused at
+    /// launch and at dispatch, with `witness` as the reason.
+    #[must_use]
+    pub fn unpicked(mut self, witness: impl Into<String>) -> Self {
+        self.asked = Asked::Unpicked(witness.into());
+        self
+    }
+
+    /// The same tasks under a choice no caller has picked from yet: `members` as if each were
+    /// written there, and `default` the index of the one a run takes when its caller says
+    /// nothing. For a check; a run asks for one route ([`ExecutionAccessPlan::is_settled`]).
+    #[must_use]
+    pub fn one_of(mut self, members: Vec<AccessRequirement>, default: Option<usize>) -> Self {
+        self.asked = Asked::OneOf { members, default };
+        self
+    }
+}
+
+/// Every route one selection can take. A run has one. A check of a choice an input picks from has
+/// one per member.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Routes {
+    /// The route a run takes: the literal one, the one the caller's input picked, or the
+    /// declared default's. The first member when nothing picks (`open`).
+    taken: RoutePlan,
+    /// The other members of the choice, in the file's order (a check only).
+    others: Vec<RoutePlan>,
+    /// No caller and no default: whichever member a caller picks.
+    open: bool,
+    /// The routes of the selection's `fallback:` list, in order: each takes the place of the
+    /// route before it when that one served nothing.
+    alternatives: Vec<RoutePlan>,
+}
+
+impl Routes {
+    fn resolve(ask: &RouteAsk, probes: &[ProviderProbe], pin: Option<&str>) -> Self {
+        let (needs, verbs) = ask.route_needs();
+        let route = |asked: Option<&AccessRequirement>| {
+            let scope = (ask.needs.as_slice(), ask.verbs);
+            let mut route = RoutePlan::resolve((&needs, verbs), scope, probes, pin, asked);
+            route.offered.clone_from(&ask.offered);
+            route
+        };
+        let mut routes = match &ask.asked {
+            Asked::Nothing => Self::of(route(None)),
+            Asked::Exactly(asked) => Self::of(route(Some(asked))),
+            Asked::Unpicked(witness) => return Self::of(RoutePlan::unpicked(pin, witness)),
+            Asked::OneOf { members, default } => {
+                let mut routes: Vec<RoutePlan> =
+                    members.iter().map(|member| route(Some(member))).collect();
+                let at = default.unwrap_or(0);
+                if at >= routes.len() {
+                    let witness = "the choice offers no route";
+                    return Self::of(RoutePlan::unpicked(pin, witness));
+                }
+                Self {
+                    taken: routes.remove(at),
+                    others: routes,
+                    open: default.is_none(),
+                    alternatives: Vec::new(),
+                }
+            }
+        };
+        if !pin_names_another(pin, routes.taken.requirement.as_ref()) {
+            routes.alternatives = (ask.alternatives.iter())
+                .map(|(asked, model)| {
+                    let needs = model.as_ref().map_or_else(
+                        || needs.clone(),
+                        |model| vec![ModelNeed::new(model.clone(), verbs.infer, verbs.agent)],
+                    );
+                    let scope = (needs.as_slice(), verbs);
+                    RoutePlan::resolve(scope, scope, probes, None, Some(asked))
+                })
+                .collect();
+            routes.name_every_route();
+        }
+        routes
+    }
+
+    /// A list none of whose routes a launch admits refuses the run as a single route does, its
+    /// refusal naming each route and why (spec 01 §run · Declared alternatives, « At launch »;
+    /// 17 §Routes tried): it rides the selection's own refusal, whose class, and so whose code,
+    /// it keeps.
+    fn name_every_route(&mut self) {
+        let listed = std::iter::once(&self.taken).chain(&self.alternatives);
+        if self.alternatives.is_empty() || listed.clone().any(RoutePlan::is_admitted) {
+            return;
+        }
+        let named: Vec<String> = (listed.enumerate())
+            .map(|(at, route)| {
+                let place = match at {
+                    0 => "the selection".to_owned(),
+                    _ => format!("fallback[{}]", at - 1),
+                };
+                let why = refusal_words(route).unwrap_or_else(|| "refused".to_owned());
+                format!("{place}: {why}")
+            })
+            .collect();
+        let message = format!(
+            "no route of the `fallback:` list can be admitted here (nothing ran) — {}",
+            named.join(" · ")
+        );
+        self.taken.pin_refusal = Some(match self.taken.pin_refusal.take() {
+            Some(refusal) => declared::reworded(refusal, |_| message.clone()),
+            None => PinRefusal::NoPath { message },
+        });
+    }
+
+    fn of(taken: RoutePlan) -> Self {
+        Self {
+            taken,
+            ..Self::default()
+        }
+    }
+
+    /// These routes as `rider` takes them, member for member. The alternatives ask their own
+    /// effort, never the rider's, so they stay as they are.
+    fn ridden(&self, rider: &Rider) -> Self {
+        let ride = |route: &RoutePlan| {
+            let scope = (rider.needs.as_slice(), rider.verbs);
+            route.ridden(&rider.task, scope, (rider.effort.as_deref(), rider.site))
+        };
+        Self {
+            taken: ride(&self.taken),
+            others: self.others.iter().map(ride).collect(),
+            open: self.open,
+            alternatives: self.alternatives.clone(),
+        }
+    }
+
+    fn all(&self) -> impl Iterator<Item = &RoutePlan> {
+        std::iter::once(&self.taken).chain(&self.others)
+    }
+
+    /// Every route a task can take, each with the model it asks when it names its own: the
+    /// members of a choice, then the alternatives of the selection's `fallback:` list with the
+    /// `model:` each names (`None`: the task's). The one list every gate that judges a route
+    /// reads (spec 01 §run · Declared alternatives: each is judged as if it were the selection).
+    fn every(&self) -> impl Iterator<Item = (&RoutePlan, Option<&str>)> {
+        let listed = (self.taken.requirement.as_ref())
+            .map_or(&[][..], |asked| asked.alternatives.as_slice());
+        let models = (0..self.alternatives.len())
+            .map(move |at| listed.get(at).and_then(|alt| alt.model.as_deref()));
+        (self.all().map(|route| (route, None))).chain(self.alternatives.iter().zip(models))
+    }
+
+    fn all_mut(&mut self) -> impl Iterator<Item = &mut RoutePlan> {
+        std::iter::once(&mut self.taken)
+            .chain(&mut self.others)
+            .chain(&mut self.alternatives)
+    }
+
+    /// The route whose refusal stops a run: the one taken, or, while nothing picks, the first
+    /// member once no member is admitted. With a `fallback:` list, a route a launch refuses for
+    /// a class of « served nothing » hands over to the next ([`RoutePlan::launch_left`]), so the
+    /// run is refused only when no route of the list is admitted before one that refuses for a
+    /// reason the engine cannot class, or after the last.
+    fn refused(&self) -> Option<&RoutePlan> {
+        let admitted = if self.open {
+            self.all().any(RoutePlan::is_admitted)
+        } else {
+            self.taken.is_admitted()
+        };
+        if admitted {
+            return None;
+        }
+        if self.taken.launch_left().is_none() {
+            return Some(&self.taken);
+        }
+        for alternative in &self.alternatives {
+            if alternative.is_admitted() {
+                return None;
+            }
+            if alternative.launch_left().is_none() {
+                return Some(alternative);
+            }
+        }
+        Some(&self.taken)
+    }
+
+    /// Whether the route a run takes is refused at launch and an alternative of its list takes
+    /// its place ([`Self::refused`]): the refused route is then listed, never a blocker.
+    fn rescued(&self) -> bool {
+        !self.alternatives.is_empty() && !self.taken.is_admitted() && self.refused().is_none()
+    }
+
+    /// The route at `index` of the list: `0` the one a run takes, `i` the alternative `i - 1`.
+    fn at(&self, index: usize) -> Option<&RoutePlan> {
+        match index {
+            0 => Some(&self.taken),
+            _ => self.alternatives.get(index - 1),
         }
     }
 }
 
-/// One admitted lane — the plan for one static model plus how many
-/// paths competed for it. The announce's « chosen over … » tail NAMES
-/// the outranked paths from `plan.outranked`; this count is its
-/// fallback when no outranked row was recorded — never a second
-/// enumeration.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct ResolvedLane {
-    /// The admitted access decision.
-    pub plan: AccessPlan,
-    /// Every path this machine offered for the model (admitted + rejected).
-    pub candidates: usize,
+/// What refuses `route`, in its own words: its pin or selection refusal, else the witnesses of its
+/// first refused lane.
+fn refusal_words(route: &RoutePlan) -> Option<String> {
+    if let Some(refusal) = route.pin_refusal() {
+        return Some(match refusal {
+            PinRefusal::UnknownToken { message }
+            | PinRefusal::PinUnsatisfied { message }
+            | PinRefusal::NoPath { message }
+            | PinRefusal::Unavailable { message } => message.clone(),
+            // `#[non_exhaustive]` · a class this build does not know still refuses.
+            _ => "refused".to_owned(),
+        });
+    }
+    let (model, refused) = route.first_refused()?;
+    let witnesses = refused.rejected.iter();
+    Some(
+        witnesses
+            .map(nika_types::access::AccessRejection::witness_line)
+            .fold(format!("`{model}` → no path"), |line, w| {
+                format!("{line} · {w}")
+            }),
+    )
 }
 
-/// The verdict for one static model.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum LaneVerdict {
-    /// A path was admitted.
-    Admitted(ResolvedLane),
-    /// No path survived — every candidate carries its witness.
-    Refused(AccessRefusal),
-}
-
-/// The frozen plan for one execution attempt.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct ExecutionAccessPlan {
-    /// Every static model → its verdict (`BTreeMap` · deterministic order).
-    pub lanes: BTreeMap<String, LaneVerdict>,
-    /// The operator's `--access` pin, verbatim.
-    pub pin: Option<String>,
-    /// The ONE harness seat this run may spawn (a pinned seat serves
-    /// every model; a resolved seat serves its own harness lanes).
-    pub seat: Option<String>,
-    /// A refused pin (NIKA-1800..1803) — the plan is not runnable. A
-    /// refused authored requirement rides here too: the file's `via` is
-    /// judged exactly as the same `--access` token would be.
-    pub pin_refusal: Option<PinRefusal>,
-    /// The workflow's authored access requirement (`run.access` ·
-    /// `run.reasoning`) this plan was resolved under — `None` when the
-    /// file declares none. `pin` stays the operator's flag alone, so a
-    /// child workflow never inherits its parent file's route.
-    pub requirement: Option<AccessRequirement>,
-    /// The probe rows a pinned or declared plan was resolved over, kept so
-    /// a model rendered at dispatch is judged by the same resolver on the
-    /// same rows ([`Self::task_lane`]); empty for an unpinned, undeclared
-    /// plan.
-    rows: Vec<ProviderProbe>,
-}
-
-impl ResolvedLane {
-    /// Construct (INV-019).
-    #[must_use]
-    pub fn new(plan: AccessPlan, candidates: usize) -> Self {
-        Self { plan, candidates }
+/// Whether the operator's `--access` names another route than the selection's own `via:`: the
+/// flag is judged against that one route, and a flag that names an alternative or another route
+/// refuses the run, so no alternative is resolved behind it (spec 01 §run · At launch).
+fn pin_names_another(pin: Option<&str>, asked: Option<&AccessRequirement>) -> bool {
+    match (pin, asked.and_then(|asked| asked.via.as_deref())) {
+        (Some(flag), Some(via)) => flag != via,
+        _ => false,
     }
 }
 
+/// The frozen plan for one execution attempt: one route for the tasks the run's selection
+/// serves, and one for each task that selects its own.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ExecutionAccessPlan {
+    /// The operator's `--access` pin, verbatim. It is the flag alone, so a child workflow never
+    /// inherits its parent file's route.
+    pub pin: Option<String>,
+    /// The route of every task that selects none of its own.
+    run: Routes,
+    /// The tasks that select their own, in file order.
+    own: Vec<(String, Routes)>,
+}
+
+/// One row of the plan, for a surface that lists its lanes: the model, the verdict, and the task
+/// it is for when that task selects its own route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PlanLane<'p> {
+    /// The task that selects this route for itself; `None` for the tasks the run's serves.
+    pub task: Option<&'p str>,
+    /// The requested `provider/name`.
+    pub model: &'p str,
+    /// The path admitted for it, or the refusal.
+    pub verdict: &'p LaneVerdict,
+    /// Whether a run takes this route. `false` for the other members of a choice a check lists,
+    /// and for an alternative of a `fallback:` list, which a run reaches only when the route
+    /// before it served nothing.
+    pub taken: bool,
+    /// The place of the route among the alternatives of its selection's `fallback:` list, from
+    /// `0`; `None` for the selection itself.
+    pub alternative: Option<usize>,
+}
+
+impl<'p> PlanLane<'p> {
+    /// The admitted lane; `None` when no path serves it.
+    #[must_use]
+    pub const fn admitted(&self) -> Option<&'p ResolvedLane> {
+        match self.verdict {
+            LaneVerdict::Admitted(lane) => Some(lane),
+            LaneVerdict::Refused(_) => None,
+        }
+    }
+
+    /// How a line or a recorded lane names it: the model, and the task when the route is that
+    /// task's own, so two routes of one model never share a name; an alternative's lane says
+    /// which one it is.
+    #[must_use]
+    pub fn label(&self) -> String {
+        let label = lane_label(self.model, self.task);
+        match self.alternative {
+            Some(at) => format!("{label} (fallback[{at}])"),
+            None => label,
+        }
+    }
+}
+
+/// A route the plan holds and refuses whole (its pin or its selection), for a surface that lists
+/// every route: the run's, a task's own, each member of a choice, each alternative of a
+/// `fallback:` list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RefusedRoute<'p> {
+    /// The task that selects the route for itself; `None` for the run's.
+    pub task: Option<&'p str>,
+    /// Why the route is refused, its message naming the task when the route is its own.
+    pub refusal: &'p PinRefusal,
+    /// Whether a run takes this route ([`PlanLane::taken`]): its refusal blocks. An alternative
+    /// of a `fallback:` list never does (spec 01 §run · Declared alternatives, « At launch »):
+    /// it is named, as the route a run would pass.
+    pub taken: bool,
+    /// The route's place in its `fallback:` list: `0` the selection, `i` the alternative
+    /// `fallback[i - 1]`; `None` for a route that declares no list.
+    pub listed: Option<usize>,
+}
+
+/// How one lane is named where a model alone is not enough ([`PlanLane::label`]): a reader of a
+/// recorded row names it the same way.
+#[must_use]
+pub fn lane_label(model: &str, task: Option<&str>) -> String {
+    task.map_or_else(
+        || model.to_owned(),
+        |task| format!("{model} (task `{task}`)"),
+    )
+}
+
+/// Why the plan is not runnable: the first route that refuses, the run's before a task's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PlanRefusal<'p> {
+    /// The pin or the authored selection refuses the whole route (NIKA-1800..1803), its message
+    /// naming the task when the route is that task's own.
+    Pin(&'p PinRefusal),
+    /// No path survived for one model of the route.
+    Lane {
+        /// The task that selects the route for itself.
+        task: Option<&'p str>,
+        /// The requested `provider/name`.
+        model: &'p str,
+        /// Every candidate with its witness.
+        refusal: &'p AccessRefusal,
+    },
+}
+
 impl ExecutionAccessPlan {
-    /// Construct (INV-019) — tests and embedders that carry their own
-    /// resolution; production plans come from [`resolve_execution_plan`].
+    /// A plan whose one route serves every task (INV-019) — tests and embedders that carry
+    /// their own resolution; production plans come from [`Self::resolve`].
     #[must_use]
     pub fn new(
         lanes: BTreeMap<String, LaneVerdict>,
@@ -124,102 +506,220 @@ impl ExecutionAccessPlan {
         seat: Option<String>,
         pin_refusal: Option<PinRefusal>,
     ) -> Self {
-        Self {
-            lanes,
-            pin,
-            seat,
-            pin_refusal,
-            requirement: None,
-            rows: Vec::new(),
-        }
+        Self::of_run(RoutePlan::new(lanes, pin, seat, pin_refusal))
     }
 
-    /// Record the authored requirement the plan was resolved under.
+    /// The same plan, the route of the tasks the run's selection serves resolved under the
+    /// authored `requirement` (an embedder that carries its own resolution).
     #[must_use]
     pub fn with_requirement(mut self, requirement: Option<AccessRequirement>) -> Self {
-        self.requirement = requirement;
+        self.run.taken.requirement = requirement;
         self
     }
 
-    /// The authored requirement, when the workflow declared one — the
-    /// accessor dispatch reads (`Option::and_then` over an attached plan).
-    #[must_use]
-    pub fn requirement(&self) -> Option<&AccessRequirement> {
-        self.requirement.as_ref()
-    }
-
-    /// The route token the plan was resolved under: the operator's
-    /// `--access`, else the file's `via`, else the class its declared
-    /// protocol names (`acp` → `harness` · `api` → `api`).
-    #[must_use]
-    pub fn route_pin(&self) -> Option<&str> {
-        self.pin
-            .as_deref()
-            .or_else(|| self.requirement.as_ref().and_then(declared::route_of))
-    }
-
-    /// The resume identity's pin half: the operator's flag, joined with
-    /// the authored requirement's behavior-bearing identity when there is
-    /// one (a run resumed under another route, protocol, service tier or
-    /// effort re-runs its intelligence tasks instead of reusing their output). A plan
-    /// without a requirement answers the flag alone, exactly as before.
-    #[must_use]
-    pub fn resume_pin(&self) -> Option<String> {
-        let identity = self
-            .requirement
-            .as_ref()
-            .map(AccessRequirement::identity)
-            .filter(|id| !id.is_empty());
-        match (self.pin.as_deref(), identity) {
-            (pin, None) => pin.map(str::to_owned),
-            (None, Some(id)) => Some(format!("run.access[{id}]")),
-            (Some(pin), Some(id)) => Some(format!("{pin} · run.access[{id}]")),
+    fn of_run(run: RoutePlan) -> Self {
+        Self {
+            pin: run.pin.clone(),
+            run: Routes::of(run),
+            own: Vec::new(),
         }
     }
 
-    /// The admitted lane per model (`model → access id`, the resume
-    /// identity's chosen-access half · wave 1b) — empty for a planless
-    /// embedder.
+    /// Resolve the plan for one execution attempt — the ONE derivation. `run` is what the tasks
+    /// the run's selection serves ask, `None` when it serves none: a `run.access` no task uses
+    /// refuses nothing. `own` holds each task that selects its own route, which is judged on
+    /// its own. `pin` is the operator's `--access`, judged against every selection that serves
+    /// a task: one it contradicts refuses the run.
     #[must_use]
-    pub fn lane_identity(plan: Option<&Self>) -> BTreeMap<String, String> {
-        plan.map(|plan| {
-            plan.admitted()
-                .map(|(model, lane)| (model.to_owned(), lane.plan.access.clone()))
-                .collect()
+    pub fn resolve(
+        run: Option<&RouteAsk>,
+        own: &[(String, RouteAsk)],
+        probes: &[ProviderProbe],
+        pin: Option<&str>,
+    ) -> Self {
+        let idle = RouteAsk::new(Vec::new(), VerbNeeds::new(false, false));
+        let run_routes = match run {
+            Some(ask) => Routes::resolve(ask, probes, pin),
+            // No model task at all: an explicit pin keeps its own judgment.
+            None if own.is_empty() => Routes::resolve(&idle, probes, pin),
+            None => Routes::default(),
+        };
+        // A task that asks the run's route for an effort of its own rides it: its entry is that
+        // route as it takes it.
+        let riders = (run.into_iter().flat_map(|ask| &ask.riders))
+            .map(|rider| (rider.task.clone(), run_routes.ridden(rider)));
+        let own: Vec<(String, Routes)> = (own.iter())
+            .map(|(task, ask)| {
+                let mut routes = Routes::resolve(ask, probes, pin);
+                (routes.all_mut()).for_each(|route| route.name_task(task));
+                (task.clone(), routes)
+            })
+            .chain(riders)
+            .collect();
+        let run = run_routes;
+        Self {
+            pin: pin.map(str::to_owned),
+            run,
+            own,
+        }
+    }
+
+    /// The route that serves `task`: its own when it selects one, else the run's. The ONE door
+    /// to a seat, a lane or a requirement.
+    #[must_use]
+    pub fn task(&self, task: &str) -> &RoutePlan {
+        &self.routes(task).taken
+    }
+
+    /// The route `task` starts on: the first route of its `fallback:` list a launch admits, where
+    /// [`RouteWalk::of`] stands before any dispatch, else [`Self::task`]. A task that names no
+    /// model rides that route's seat or nothing.
+    #[must_use]
+    pub fn task_start(&self, task: &str) -> &RoutePlan {
+        let at = RouteWalk::of(Some(self), task, None).route();
+        self.task_route_at(task, at)
+            .unwrap_or_else(|| self.task(task))
+    }
+
+    /// Every route `task` can take: one in a run, one per member where a check found a choice an
+    /// input picks from, the one a run takes by default first, then each alternative of its
+    /// `fallback:` list. A gate that judges a route judges each of them; one that judges a model
+    /// on it reads [`Self::task_routes_with_models`].
+    pub fn task_routes(&self, task: &str) -> impl Iterator<Item = &RoutePlan> {
+        self.routes(task).every().map(|(route, _)| route)
+    }
+
+    /// [`Self::task_routes`], each route with the model it asks when it names its own (an
+    /// alternative's `model:`); `None` asks the task's own.
+    pub fn task_routes_with_models(
+        &self,
+        task: &str,
+    ) -> impl Iterator<Item = (&RoutePlan, Option<&str>)> {
+        self.routes(task).every()
+    }
+
+    /// The route at `index` of `task`'s list (spec 01 §run · Declared alternatives): `0` the
+    /// selection a run takes ([`Self::task`]), `i` the alternative `i - 1` of its `fallback:`
+    /// list. `None` past the last.
+    #[must_use]
+    pub fn task_route_at(&self, task: &str, index: usize) -> Option<&RoutePlan> {
+        self.routes(task).at(index)
+    }
+
+    /// How many routes `task`'s list holds: `1` without a `fallback:` list.
+    #[must_use]
+    pub fn task_route_count(&self, task: &str) -> usize {
+        1 + self.routes(task).alternatives.len()
+    }
+
+    /// Every route of the plan, for a reader that judges each one: the run's, then each task's
+    /// own, every member of a choice included.
+    pub fn all_routes(&self) -> impl Iterator<Item = &RoutePlan> {
+        (self.every_routes()).flat_map(|(_, routes)| routes.every().map(|(route, _)| route))
+    }
+
+    fn routes(&self, task: &str) -> &Routes {
+        (self.own.iter())
+            .find(|(id, _)| id == task)
+            .map_or(&self.run, |(_, routes)| routes)
+    }
+
+    /// The tasks whose own route this plan holds, in file order. A run refuses a plan whose list
+    /// is not its file's: a plan resolved for another file would seat a task on another route.
+    pub fn own_tasks(&self) -> impl Iterator<Item = &str> {
+        self.own.iter().map(|(task, _)| task.as_str())
+    }
+
+    /// Whether every task has ONE route: `false` for a check's plan of a choice no caller has
+    /// picked from, which no run may execute.
+    #[must_use]
+    pub fn is_settled(&self) -> bool {
+        self.every_routes()
+            .all(|(_, routes)| routes.others.is_empty() && !routes.open)
+    }
+
+    fn every_routes(&self) -> impl Iterator<Item = (Option<&str>, &Routes)> {
+        std::iter::once((None, &self.run))
+            .chain((self.own.iter()).map(|(task, routes)| (Some(task.as_str()), routes)))
+    }
+
+    /// Every lane of the plan, for a surface that lists them: the run's in model order, then each
+    /// task's own, every member of a choice included.
+    pub fn lanes(&self) -> impl Iterator<Item = PlanLane<'_>> {
+        self.every_routes().flat_map(|(task, routes)| {
+            let members = (routes.all().enumerate()).flat_map(move |(at, route)| {
+                let taken = at == 0 && !routes.open && !routes.rescued();
+                (route.lanes.iter()).map(move |(model, verdict)| PlanLane {
+                    task,
+                    model,
+                    verdict,
+                    taken: taken && !route.offered.contains(model),
+                    alternative: None,
+                })
+            });
+            let listed = (routes.alternatives.iter().enumerate()).flat_map(move |(at, route)| {
+                (route.lanes.iter()).map(move |(model, verdict)| PlanLane {
+                    task,
+                    model,
+                    verdict,
+                    taken: false,
+                    alternative: Some(at),
+                })
+            });
+            members.chain(listed)
         })
-        .unwrap_or_default()
     }
 
-    /// The per-model decisions as the `check --json` rows read them
-    /// (admitted plan · or the refusal with every witness).
+    /// Every route a refusal stops, each refusal once: the run's, then each task's own, every
+    /// member of a choice and every alternative of a `fallback:` list included, so a surface
+    /// names a route a launch would pass. A task that rides the run's route shares its refusal.
     #[must_use]
-    pub fn into_decisions(self) -> Vec<(String, Result<AccessPlan, AccessRefusal>)> {
-        self.lanes
-            .into_iter()
-            .map(|(model, verdict)| match verdict {
-                LaneVerdict::Admitted(lane) => (model, Ok(lane.plan)),
-                LaneVerdict::Refused(refusal) => (model, Err(refusal)),
-            })
-            .collect()
-    }
-
-    /// The admitted lane for `model`, when there is one.
-    #[must_use]
-    pub fn lane(&self, model: &str) -> Option<&ResolvedLane> {
-        match self.lanes.get(model) {
-            Some(LaneVerdict::Admitted(lane)) => Some(lane),
-            _ => None,
+    pub fn refused_routes(&self) -> Vec<RefusedRoute<'_>> {
+        let mut listed: Vec<RefusedRoute<'_>> = Vec::new();
+        for (task, routes) in self.every_routes() {
+            let list = !routes.alternatives.is_empty();
+            let taken = (routes.all().enumerate()).map(|(at, route)| {
+                let taken = at == 0 && !routes.open && !routes.rescued();
+                (route, taken, (list && at == 0).then_some(0))
+            });
+            let alternatives = (routes.alternatives.iter().enumerate())
+                .map(|(at, route)| (route, false, Some(at + 1)));
+            for (route, taken, at) in taken.chain(alternatives) {
+                let Some(refusal) = route.pin_refusal.as_ref() else {
+                    continue;
+                };
+                match listed.iter_mut().find(|known| known.refusal == refusal) {
+                    Some(known) => known.taken |= taken,
+                    None => listed.push(RefusedRoute {
+                        task,
+                        refusal,
+                        taken,
+                        listed: at,
+                    }),
+                }
+            }
         }
+        listed
     }
 
-    /// Every admitted lane, in model order.
-    pub fn admitted(&self) -> impl Iterator<Item = (&str, &ResolvedLane)> {
-        self.lanes
-            .iter()
-            .filter_map(|(model, verdict)| match verdict {
-                LaneVerdict::Admitted(lane) => Some((model.as_str(), lane)),
-                LaneVerdict::Refused(_) => None,
+    /// The lanes a path was admitted for ([`Self::lanes`]).
+    pub fn admitted(&self) -> impl Iterator<Item = (PlanLane<'_>, &ResolvedLane)> {
+        (self.lanes()).filter_map(|lane| Some((lane, lane.admitted()?)))
+    }
+
+    /// Every harness seat a run of this plan may spawn, each once, in the order its tasks name
+    /// them: two routes are two seats, each serving its own tasks alone.
+    #[must_use]
+    pub fn seats(&self) -> Vec<&str> {
+        let mut seen = BTreeSet::new();
+        (self.every_routes())
+            .flat_map(|(_, routes)| {
+                std::iter::once(&routes.taken)
+                    .chain(&routes.alternatives)
+                    .filter_map(RoutePlan::seat)
             })
+            .filter(|seat| seen.insert(*seat))
+            .collect()
     }
 
     /// Whether an admitted lane serves `provider` (a canonical provider id,
@@ -227,58 +727,83 @@ impl ExecutionAccessPlan {
     /// whose key the executing process itself reads.
     #[must_use]
     pub fn admits_api_lane(&self, provider: &str) -> bool {
-        self.admitted().any(|(model, lane)| {
-            model
+        self.admitted().any(|(row, lane)| {
+            row.model
                 .split_once('/')
                 .is_some_and(|(id, _)| crate::canonical_provider(id) == provider)
                 && lane.plan.chosen == AccessClass::Api
         })
     }
 
-    /// The first refused lane, in model order.
-    #[must_use]
-    pub fn first_refused(&self) -> Option<(&str, &AccessRefusal)> {
-        self.lanes
-            .iter()
-            .find_map(|(model, verdict)| match verdict {
-                LaneVerdict::Refused(refusal) => Some((model.as_str(), refusal)),
-                LaneVerdict::Admitted(_) => None,
-            })
-    }
-
-    /// Every static model has an admitted path and no pin was refused —
-    /// the run may start. Anything else refuses before task 1.
+    /// Every static model has an admitted path and no pin was refused, on every route a task of
+    /// the run takes — the run may start. Anything else refuses before task 1.
     #[must_use]
     pub fn is_admitted(&self) -> bool {
-        self.pin_refusal.is_none() && self.first_refused().is_none()
+        self.refusal().is_none()
     }
 
-    /// The harness seat that serves `model`: a pinned seat serves every
-    /// model (the envelope `model:` is a hint under a seat pin, never a
-    /// serves-filter); a resolved seat serves only the lanes that chose
-    /// it. `None` = the provider path (API · local · mock).
+    /// The first refusal of the plan ([`PlanRefusal`]), `None` when it is admitted.
     #[must_use]
-    pub fn seat_for(&self, model: &str) -> Option<&str> {
-        let seat = self.seat.as_deref()?;
-        if self.pin_is_seat() {
-            return Some(seat);
-        }
-        self.lane(model)
-            .filter(|lane| lane.plan.chosen == AccessClass::Harness && lane.plan.access == seat)
-            .map(|_| seat)
+    pub fn refusal(&self) -> Option<PlanRefusal<'_>> {
+        self.every_routes().find_map(|(task, routes)| {
+            let route = routes.refused()?;
+            match (&route.pin_refusal, route.first_refused()) {
+                (Some(refusal), _) => Some(PlanRefusal::Pin(refusal)),
+                (None, Some((model, refusal))) => Some(PlanRefusal::Lane {
+                    task,
+                    model,
+                    refusal,
+                }),
+                (None, None) => None,
+            }
+        })
     }
 
-    fn pin_is_seat(&self) -> bool {
-        self.route_pin().is_some_and(|pin| {
-            HarnessRuntime::lookup(pin).is_some() || pin == AccessClass::Harness.as_str()
-        })
+    /// The pin or selection refusal the plan stops on, when that is what refuses it.
+    #[must_use]
+    pub fn pin_refusal(&self) -> Option<&PinRefusal> {
+        match self.refusal()? {
+            PlanRefusal::Pin(refusal) => Some(refusal),
+            PlanRefusal::Lane { .. } => None,
+        }
+    }
+
+    /// The decisions as `nika explain` reads them, one per lane a run takes
+    /// (admitted plan · or the refusal with every witness).
+    #[must_use]
+    pub fn into_decisions(self) -> Vec<(String, Result<AccessPlan, AccessRefusal>)> {
+        self.lanes()
+            .map(|lane| {
+                let decision = match lane.verdict {
+                    LaneVerdict::Admitted(admitted) => Ok(admitted.plan.clone()),
+                    LaneVerdict::Refused(refusal) => Err(refusal.clone()),
+                };
+                (lane.label(), decision)
+            })
+            .collect()
+    }
+
+    /// The same plan with its launch judgment dropped, for a trial whose runtime has no provider
+    /// transport and no key: no lane and no refusal stops it at launch, and a model step fails
+    /// where it stands, refused by the same route at its dispatch.
+    #[must_use]
+    pub fn without_launch_judgment(mut self) -> Self {
+        let own = self.own.iter_mut().map(|(_, routes)| routes);
+        for route in std::iter::once(&mut self.run)
+            .chain(own)
+            .flat_map(Routes::all_mut)
+        {
+            route.lanes.clear();
+            route.pin_refusal = None;
+        }
+        self
     }
 }
 
-/// Resolve the plan for one execution attempt — the ONE derivation.
-/// `needs` are the EFFECTIVE models (a `--model` override already
-/// applied) with the verbs that read each; templated models (`${{ }}`)
-/// are dispatch-time facts and never appear in the plan.
+/// Resolve a plan whose one route serves every task. `needs` are the
+/// EFFECTIVE models (a `--model` override already applied) with the verbs
+/// that read each; templated models (`${{ }}`) are dispatch-time facts and
+/// never appear in the plan.
 #[must_use]
 pub fn resolve_execution_plan(
     needs: &[ModelNeed],
@@ -299,650 +824,24 @@ pub fn resolve_execution_plan_for(
     pin: Option<&str>,
     verbs: VerbNeeds,
 ) -> ExecutionAccessPlan {
-    let statics: Vec<&ModelNeed> = needs.iter().filter(|n| !n.model.contains("${{")).collect();
-    match pin {
-        // A pinned plan keeps its rows: a model rendered at dispatch is then
-        // judged under the same pin on the same rows (`task_lane`).
-        Some(pin) => ExecutionAccessPlan {
-            rows: probes.to_vec(),
-            ..pinned_plan(&statics, probes, pin, verbs)
-        },
-        None => resolved_plan(&statics, probes),
-    }
+    resolve_execution_plan_declared(needs, probes, pin, verbs, None)
 }
 
-/// A pin is a pin: the pin judge (NIKA-180x · the same teaching the
-/// admission gate speaks) decides first; the lanes are the pinned
-/// resolution the boot manifest already stamped before this module.
-fn pinned_plan(
-    needs: &[&ModelNeed],
+/// [`resolve_execution_plan_for`] under one authored selection that serves
+/// every task. `None` (no `access:`/`reasoning:`) is the existing resolution,
+/// byte-identical; `pin` is the operator's `--access` alone.
+#[must_use]
+pub fn resolve_execution_plan_declared(
+    needs: &[ModelNeed],
     probes: &[ProviderProbe],
-    pin: &str,
+    pin: Option<&str>,
     verbs: VerbNeeds,
+    requirement: Option<&AccessRequirement>,
 ) -> ExecutionAccessPlan {
-    let models: Vec<&str> = needs.iter().map(|n| n.model.as_str()).collect();
-    let has_infer = verbs.infer || needs.iter().any(|n| n.infer);
-    let has_agent = verbs.agent || needs.iter().any(|n| n.agent);
-    let pin_refusal =
-        refuse_pin_for_verbs(models.iter().copied(), probes, pin, has_infer, has_agent);
-    // The admitted lanes come from the ONE pinned resolver (a ready seat
-    // pin serves EVERY static model — the envelope `model:` is a hint
-    // there); every static model the resolver dropped keeps its lane as
-    // REFUSED with the witnesses (wave 2: a refused lane must reach
-    // `check`'s ACCESS rung; the map used to drop it silently).
-    let owned: Vec<String> = models.iter().map(|m| (*m).to_owned()).collect();
-    let mut lanes: BTreeMap<String, LaneVerdict> = access_plan_map(&owned, probes, Some(pin))
-        .into_iter()
-        .map(|(model, plan)| {
-            let candidates = candidates_for(probes, provider_of(&model)).len();
-            (
-                model,
-                LaneVerdict::Admitted(ResolvedLane { plan, candidates }),
-            )
-        })
-        .collect();
-    for model in &models {
-        if lanes.contains_key(*model) {
-            continue;
-        }
-        let candidates = candidates_for(probes, provider_of(model));
-        let verdict = match resolve_access(model, &candidates, None, Some(pin)) {
-            Ok(plan) => LaneVerdict::Admitted(ResolvedLane {
-                plan,
-                candidates: candidates.len(),
-            }),
-            Err(refusal) => LaneVerdict::Refused(refusal),
-        };
-        lanes.insert((*model).to_owned(), verdict);
-    }
-    let seat = if pin_refusal.is_none() {
-        pinned_seat(pin, probes)
-    } else {
-        None
-    };
-    ExecutionAccessPlan::new(lanes, Some(pin.to_owned()), seat, pin_refusal)
-}
-
-fn pinned_seat(pin: &str, probes: &[ProviderProbe]) -> Option<String> {
-    if let Some(rt) = HarnessRuntime::lookup(pin) {
-        return Some(rt.id.to_owned());
-    }
-    (pin == AccessClass::Harness.as_str())
-        .then(|| first_ready_seat(probes).map(str::to_owned))
-        .flatten()
-}
-
-#[cfg(feature = "access-harness")]
-fn first_ready_seat(probes: &[ProviderProbe]) -> Option<&str> {
-    crate::resolve_access::first_ready_infer_harness(probes)
-        .or_else(|| crate::resolve_access::first_ready_harness(probes))
-}
-
-#[cfg(not(feature = "access-harness"))]
-fn first_ready_seat(probes: &[ProviderProbe]) -> Option<&str> {
-    crate::resolve_access::first_ready_harness(probes)
-}
-
-/// The unpinned resolution: every model through the ONE resolver over
-/// the candidates this machine offers, with the verb-eligibility law
-/// applied to harness rows, and ONE seat per run.
-fn resolved_plan(needs: &[&ModelNeed], probes: &[ProviderProbe]) -> ExecutionAccessPlan {
-    let mut lanes = BTreeMap::new();
-    let mut seat: Option<String> = None;
-    for need in needs {
-        let candidates: Vec<AccessCandidate> = candidates_for(probes, provider_of(&need.model))
-            .into_iter()
-            .map(|c| eligible(c, need, seat.as_deref(), probes))
-            .collect();
-        let verdict = match resolve_access(&need.model, &candidates, None, None) {
-            Ok(plan) => {
-                if plan.chosen == AccessClass::Harness && seat.is_none() {
-                    seat = Some(plan.access.clone());
-                }
-                LaneVerdict::Admitted(ResolvedLane {
-                    plan,
-                    candidates: candidates.len(),
-                })
-            }
-            Err(refusal) => LaneVerdict::Refused(refusal),
-        };
-        lanes.insert(need.model.clone(), verdict);
-    }
-    ExecutionAccessPlan::new(lanes, None, seat, None)
-}
-
-/// A harness row stays a candidate but loses its admissibility (with a
-/// witness the judge prints verbatim) when it cannot honor the verbs
-/// that read the model — an ACP-only seat never serves a one-shot
-/// `infer:` — or when another seat already holds this run (one seat per
-/// run; a second adapter would be a second execution boundary).
-fn eligible(
-    c: AccessCandidate,
-    need: &ModelNeed,
-    seat: Option<&str>,
-    probes: &[ProviderProbe],
-) -> AccessCandidate {
-    if c.class != AccessClass::Harness || !c.configured {
-        return c;
-    }
-    if let Some(seated) = seat
-        && seated != c.access
-    {
-        let id = c.access.clone();
-        return ineligible(
-            c,
-            format!(
-                "one seat per run · `{seated}` already holds it (pin `--access {id}` to choose)"
-            ),
-        );
-    }
-    if need.infer && !infer_grade_ready(&c.access, probes) {
-        let id = c.access.clone();
-        return ineligible(
-            c,
-            format!("`{id}` is not infer-grade for a one-shot infer: (pin it for agent: only)"),
-        );
-    }
-    c
-}
-
-fn ineligible(c: AccessCandidate, witness: String) -> AccessCandidate {
-    AccessCandidate::new(c.access, c.class, false)
-        .with_billing(c.billing)
-        .with_fix_var(witness)
-}
-
-fn infer_grade_ready(id: &str, probes: &[ProviderProbe]) -> bool {
-    HarnessRuntime::lookup(id)
-        .is_some_and(|rt| crate::resolve_access::named_infer_grade_ready(rt, probes))
+    let asked = (needs, verbs);
+    ExecutionAccessPlan::of_run(RoutePlan::resolve(asked, asked, probes, pin, requirement))
 }
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-mod tests {
-    #[cfg(feature = "access-harness")]
-    use nika_types::access::BillingClass;
-
-    use super::*;
-    use crate::probe::{ExecutionLocus, ProviderReadiness};
-
-    fn api_probe(id: &str, key_present: bool) -> ProviderProbe {
-        ProviderProbe::new(
-            id,
-            true,
-            key_present,
-            format!("{}_API_KEY", id.to_uppercase()),
-            false,
-            ProviderReadiness::new(
-                true,
-                key_present,
-                None,
-                None,
-                true,
-                ExecutionLocus::Cloud,
-                AccessClass::Api,
-            ),
-            "https://api.example.com",
-        )
-    }
-
-    #[cfg(feature = "access-harness")]
-    fn harness_probe(id: &str, serves: &[&str], signed_in: bool) -> ProviderProbe {
-        ProviderProbe::new(
-            id,
-            false,
-            true,
-            "",
-            false,
-            ProviderReadiness::new(
-                true,
-                signed_in,
-                None,
-                None,
-                false,
-                ExecutionLocus::Loopback,
-                AccessClass::Harness,
-            ),
-            "",
-        )
-        .with_serves(serves.iter().map(|s| (*s).to_owned()).collect())
-    }
-
-    fn infer(model: &str) -> ModelNeed {
-        ModelNeed::new(model, true, false)
-    }
-
-    /// C6 · the API-lane predicate: only an admitted lane on the API class
-    /// counts, matched by the canonical provider its model names; a local
-    /// lane, a refused lane and another provider do not.
-    #[test]
-    fn an_api_lane_is_admitted_only_for_its_own_provider_on_the_api_class() {
-        let lane = |model: &str, provider: &str, chosen: AccessClass| {
-            let billing = chosen.default_billing();
-            let plan = AccessPlan::new(
-                model,
-                provider,
-                provider,
-                chosen,
-                billing,
-                false,
-                Vec::new(),
-            );
-            LaneVerdict::Admitted(ResolvedLane::new(plan, 1))
-        };
-        let mut lanes = BTreeMap::new();
-        lanes.insert(
-            "openai/gpt-4.1-mini".to_owned(),
-            lane("openai/gpt-4.1-mini", "openai", AccessClass::Api),
-        );
-        lanes.insert(
-            "ollama/llama3".to_owned(),
-            lane("ollama/llama3", "ollama", AccessClass::Local),
-        );
-        let plan = ExecutionAccessPlan::new(lanes, None, None, None);
-        assert!(plan.admits_api_lane("openai"));
-        assert!(
-            !plan.admits_api_lane("ollama"),
-            "a local lane is not an API lane"
-        );
-        assert!(
-            !plan.admits_api_lane("anthropic"),
-            "no lane names this provider"
-        );
-        let empty = ExecutionAccessPlan::new(BTreeMap::new(), None, None, None);
-        assert!(!empty.admits_api_lane("openai"));
-    }
-
-    /// The S18 shape (measured on 0.118.7): the operator's key is set
-    /// and a SIGNED-IN codex row serves the same provider. The login
-    /// answered for the account, not for `gpt-5-mini` — the seat is not
-    /// proven for the model, so the unpinned plan keeps the key, spawns
-    /// no seat, and the outranked row names the seat with the flag that
-    /// pins it. Revert `harness_candidate`'s `from_signed_in` to
-    /// `SeatReadiness::Proven` and the seat wins the lane again.
-    #[cfg(feature = "access-harness")]
-    #[test]
-    fn a_signed_in_but_unproven_seat_yields_the_lane_to_the_key() {
-        let probes = vec![
-            api_probe("openai", true),
-            harness_probe("codex", &["openai"], true),
-        ];
-        let plan = resolve_execution_plan(&[infer("openai/gpt-5-mini")], &probes, None);
-        assert!(plan.is_admitted());
-        let lane = plan.lane("openai/gpt-5-mini").expect("admitted");
-        assert_eq!(lane.plan.access, "openai");
-        assert_eq!(lane.plan.chosen, AccessClass::Api);
-        assert_eq!(lane.plan.billing, BillingClass::ApiMetered);
-        assert_eq!(
-            lane.candidates, 2,
-            "the announce counts the seat it outranked"
-        );
-        let seat = &lane.plan.outranked[0];
-        assert_eq!(seat.access, "codex");
-        assert!(
-            seat.witness.contains("not proven for `gpt-5-mini`")
-                && seat.witness.contains("`--access codex` pins it"),
-            "{}",
-            seat.witness
-        );
-        assert_eq!(plan.seat, None, "no seat is spawned for a key lane");
-        assert_eq!(plan.seat_for("openai/gpt-5-mini"), None);
-    }
-
-    /// A pin is a pin: `--access codex` on a seat that is installed but
-    /// NOT signed in refuses the whole plan with the seat's own gesture
-    /// (NIKA-1800 `NoPath`) — the ready key beside it is never substituted
-    /// (no admitted api lane, no seat). Revert `refuse_named_runtime`'s
-    /// `!row.readiness.configured` arm and the pin is admitted.
-    #[cfg(feature = "access-harness")]
-    #[test]
-    fn a_pinned_signed_out_seat_is_refused_never_substituted() {
-        let probes = vec![
-            api_probe("openai", true),
-            harness_probe("codex", &["openai"], false),
-        ];
-        let plan = resolve_execution_plan(&[infer("openai/gpt-5-mini")], &probes, Some("codex"));
-        assert!(!plan.is_admitted(), "a failing pinned seat is the refusal");
-        match &plan.pin_refusal {
-            Some(PinRefusal::NoPath { message }) => {
-                assert!(message.contains("not signed in"), "{message}");
-            }
-            other => panic!("expected NoPath, got {other:?}"),
-        }
-        assert_eq!(plan.seat, None);
-        assert!(
-            plan.admitted()
-                .all(|(_, lane)| lane.plan.chosen != AccessClass::Api),
-            "the key must never be substituted under a seat pin: {:?}",
-            plan.lanes
-        );
-    }
-
-    /// An ACP-only seat (claude-code · gemini-cli …) is a candidate for
-    /// an `agent:` lane but never for a one-shot `infer:` — the API path
-    /// wins the infer lane and the witness says why the seat stepped
-    /// aside. This is the lane the shipped 0.116.2 announced as
-    /// `→ gemini-cli (harness)` while executing over the API.
-    #[cfg(feature = "access-harness")]
-    #[test]
-    fn an_acp_only_seat_never_serves_an_infer_lane() {
-        let probes = vec![
-            api_probe("gemini", true),
-            harness_probe("gemini-cli", &["gemini"], true),
-        ];
-        let plan = resolve_execution_plan(&[infer("gemini/gemini-2.5-flash")], &probes, None);
-        let lane = plan
-            .lane("gemini/gemini-2.5-flash")
-            .expect("the api lane admits");
-        assert_eq!(lane.plan.chosen, AccessClass::Api);
-        assert_eq!(lane.candidates, 2);
-        let witness = lane.plan.rejected.iter().find(|r| r.access == "gemini-cli");
-        let witness = witness.expect("the seat is rejected with a witness, never silently dropped");
-        assert!(
-            witness.witness.contains("not infer-grade"),
-            "{}",
-            witness.witness
-        );
-        assert_eq!(plan.seat, None, "no harness lane → no seat is spawned");
-        assert_eq!(plan.seat_for("gemini/gemini-2.5-flash"), None);
-    }
-
-    /// The same ACP-only seat DOES serve an `agent:` lane — when no
-    /// key-backed path outranks it. A signed-in seat is unproven for the
-    /// model asked, so a ready key wins the unpinned agent lane too, and
-    /// the seat stays available to a pin.
-    #[cfg(feature = "access-harness")]
-    #[test]
-    fn an_acp_seat_serves_an_agent_lane() {
-        let need = ModelNeed::new("anthropic/claude-sonnet-4-6", false, true);
-        let alone = vec![harness_probe("claude-code", &["anthropic"], true)];
-        let plan = resolve_execution_plan(std::slice::from_ref(&need), &alone, None);
-        let lane = plan.lane("anthropic/claude-sonnet-4-6").expect("admitted");
-        assert_eq!(lane.plan.access, "claude-code");
-        assert_eq!(plan.seat.as_deref(), Some("claude-code"));
-        let with_key = vec![
-            api_probe("anthropic", true),
-            harness_probe("claude-code", &["anthropic"], true),
-        ];
-        let plan = resolve_execution_plan(&[need], &with_key, None);
-        let lane = plan.lane("anthropic/claude-sonnet-4-6").expect("admitted");
-        assert_eq!(
-            lane.plan.access, "anthropic",
-            "a ready key outranks an unproven seat on an agent lane too"
-        );
-        assert_eq!(plan.seat, None);
-    }
-
-    /// The Antigravity seat serves its own name, not `gemini`: two unproven seats of one
-    /// provider are ordered by id, where `antigravity` would come before `gemini-cli`. Beside
-    /// a signed-in Gemini CLI seat, a `gemini/…` agent lane stays that seat's with no other
-    /// candidate. The name `antigravity` bridges to this seat alone, and no model carries it:
-    /// the models rung refuses that prefix, so the seat is reached by a pin
-    /// (`a_pin_seats_a_gemini_model_on_antigravity`).
-    #[cfg(feature = "access-harness")]
-    #[test]
-    fn the_antigravity_seat_never_shadows_the_gemini_cli_seat() {
-        let probes = vec![
-            harness_probe("antigravity", &["antigravity"], true),
-            harness_probe("gemini-cli", &["gemini"], true),
-        ];
-        for (model, seat) in [
-            ("gemini/gemini-2.5-flash", "gemini-cli"),
-            ("antigravity/a-model-it-offers", "antigravity"),
-        ] {
-            let need = ModelNeed::new(model, false, true);
-            let plan = resolve_execution_plan(&[need], &probes, None);
-            let lane = plan.lane(model).expect("admitted");
-            assert_eq!(lane.plan.access, seat, "{model}");
-            assert_eq!(lane.candidates, 1, "{model}: one seat serves the name");
-            assert_eq!(plan.seat.as_deref(), Some(seat), "{model}");
-        }
-        let refusal = crate::profile::resolve_refusal("antigravity/a-model-it-offers")
-            .expect("`antigravity` is a seat, not a model provider");
-        assert!(
-            refusal
-                .why
-                .contains("provider `antigravity` does not resolve"),
-            "{}",
-            refusal.why
-        );
-    }
-
-    /// The way onto the Antigravity seat is a pin: the model keeps its provider's name, and
-    /// the pin seats it there with the signed-in Gemini CLI seat left aside.
-    #[cfg(feature = "access-harness")]
-    #[test]
-    fn a_pin_seats_a_gemini_model_on_antigravity() {
-        let probes = vec![
-            harness_probe("antigravity", &["antigravity"], true),
-            harness_probe("gemini-cli", &["gemini"], true),
-        ];
-        let model = "gemini/gemini-2.5-flash";
-        let need = ModelNeed::new(model, false, true);
-        let plan = resolve_execution_plan(&[need], &probes, Some("antigravity"));
-        assert!(plan.is_admitted(), "{:?}", plan.pin_refusal);
-        let lane = plan.lane(model).expect("admitted");
-        assert_eq!(lane.plan.access, "antigravity");
-        assert_eq!(lane.plan.chosen, AccessClass::Harness);
-        assert_eq!(plan.seat.as_deref(), Some("antigravity"));
-    }
-
-    /// No configured path at all: the lane is REFUSED with the env-var
-    /// witness — the plan is not admitted, the run stops before task 1
-    /// (the key used to « sail to the endpoint »).
-    #[test]
-    fn an_unconfigured_only_path_refuses_the_lane_before_task_one() {
-        let probes = vec![api_probe("mistral", false)];
-        let plan = resolve_execution_plan(&[infer("mistral/mistral-small-latest")], &probes, None);
-        assert!(!plan.is_admitted());
-        let (model, refusal) = plan.first_refused().expect("refused");
-        assert_eq!(model, "mistral/mistral-small-latest");
-        assert!(
-            refusal.rejected[0]
-                .witness
-                .contains("MISTRAL_API_KEY unset"),
-            "{}",
-            refusal.rejected[0].witness
-        );
-    }
-
-    /// The mock rehearsal always resolves — probes exclude it, the
-    /// bridge synthesizes its keyless candidate (one candidate: the
-    /// announce stays silent).
-    #[test]
-    fn mock_resolves_keyless_on_every_machine() {
-        let plan = resolve_execution_plan(&[infer("mock/echo")], &[], None);
-        let lane = plan.lane("mock/echo").expect("mock admits");
-        assert_eq!(lane.plan.chosen, AccessClass::Mock);
-        assert_eq!(lane.candidates, 1);
-        assert!(plan.is_admitted());
-    }
-
-    /// A templated model is not a static fact — absent from the plan,
-    /// never guessed (the dispatch layer judges it).
-    #[test]
-    fn templated_models_never_enter_the_plan() {
-        let plan = resolve_execution_plan(
-            &[infer("mock/echo"), infer("${{ inputs.model }}")],
-            &[],
-            None,
-        );
-        assert_eq!(plan.lanes.len(), 1);
-        assert!(plan.is_admitted());
-    }
-
-    /// An explicit `--access api` keeps the metered path even when a
-    /// ready seat outranks it — a pin is a pin (never a substitute), and
-    /// the plan spawns no seat.
-    #[cfg(feature = "access-harness")]
-    #[test]
-    fn an_api_pin_keeps_the_key_path_and_spawns_no_seat() {
-        let probes = vec![
-            api_probe("openai", true),
-            harness_probe("codex", &["openai"], true),
-        ];
-        let plan = resolve_execution_plan(&[infer("openai/gpt-5-mini")], &probes, Some("api"));
-        assert!(plan.is_admitted(), "{:?}", plan.pin_refusal);
-        let lane = plan.lane("openai/gpt-5-mini").expect("pinned api lane");
-        assert_eq!(lane.plan.chosen, AccessClass::Api);
-        assert!(lane.plan.pinned);
-        assert_eq!(plan.seat, None);
-        assert_eq!(plan.seat_for("openai/gpt-5-mini"), None);
-    }
-
-    /// A seat pin serves EVERY static model (the envelope `model:` is a
-    /// hint under a seat pin) and the seat is the pinned product token.
-    #[cfg(feature = "access-harness")]
-    #[test]
-    fn a_seat_pin_serves_every_model() {
-        let probes = vec![harness_probe("codex", &["openai"], true)];
-        let plan = resolve_execution_plan(
-            &[
-                infer("openai/gpt-5-mini"),
-                infer("anthropic/claude-sonnet-4-6"),
-            ],
-            &probes,
-            Some("codex"),
-        );
-        assert!(plan.is_admitted(), "{:?}", plan.pin_refusal);
-        assert_eq!(plan.seat.as_deref(), Some("codex"));
-        assert_eq!(plan.seat_for("anthropic/claude-sonnet-4-6"), Some("codex"));
-        for (_, lane) in plan.admitted() {
-            assert_eq!(
-                lane.plan.billing,
-                BillingClass::Unknown,
-                "a seat's lane is never priced"
-            );
-        }
-    }
-
-    /// An unsatisfied pin refuses the whole plan with the pin judge's
-    /// own teaching (NIKA-180x) — the runtime never sees it.
-    #[test]
-    fn an_unknown_pin_token_refuses_the_plan() {
-        let plan = resolve_execution_plan(&[infer("mock/echo")], &[], Some("locale"));
-        assert!(!plan.is_admitted());
-        assert!(matches!(
-            plan.pin_refusal,
-            Some(PinRefusal::UnknownToken { .. })
-        ));
-        assert_eq!(plan.seat, None);
-    }
-
-    /// One seat per run: once a lane rides a seat (the sole path for its
-    /// provider), another ready seat that serves a second provider steps
-    /// aside with a witness, and the second lane falls to its next path.
-    #[cfg(feature = "access-harness")]
-    #[test]
-    fn one_seat_per_run_the_second_harness_row_steps_aside() {
-        let probes = vec![
-            api_probe("openai", true),
-            api_probe("anthropic", false),
-            harness_probe("codex", &["openai"], true),
-            harness_probe("claude-code", &["anthropic"], true),
-        ];
-        let needs = [
-            ModelNeed::new("anthropic/claude-sonnet-4-6", false, true),
-            infer("openai/gpt-5-mini"),
-        ];
-        let plan = resolve_execution_plan(&needs, &probes, None);
-        assert!(plan.is_admitted());
-        assert_eq!(
-            plan.seat.as_deref(),
-            Some("claude-code"),
-            "the first harness lane seats"
-        );
-        let second = plan.lane("openai/gpt-5-mini").expect("admitted");
-        assert_eq!(
-            second.plan.chosen,
-            AccessClass::Api,
-            "codex steps aside · api serves"
-        );
-        let witness = second
-            .plan
-            .rejected
-            .iter()
-            .find(|r| r.access == "codex")
-            .expect("witness");
-        assert!(
-            witness.witness.contains("one seat per run"),
-            "{}",
-            witness.witness
-        );
-        assert_eq!(plan.seat_for("openai/gpt-5-mini"), None);
-        assert_eq!(
-            plan.seat_for("anthropic/claude-sonnet-4-6"),
-            Some("claude-code")
-        );
-    }
-
-    /// W3-F1 · a seat is TWO binaries: with the product gone and only the
-    /// ACP speaker on PATH, a pin serving an `infer:` refuses (the
-    /// infer-grade seat spawns the product); a pin serving an `agent:`
-    /// still stands (ACP is the agent's door).
-    #[cfg(feature = "access-harness")]
-    #[test]
-    fn a_pinned_seat_without_its_product_binary_refuses_an_infer_workflow() {
-        let probes = vec![
-            api_probe("openai", true),
-            harness_probe("codex", &["openai"], true).with_product_present(false),
-        ];
-        let infer_only =
-            resolve_execution_plan_for(&[], &probes, Some("codex"), VerbNeeds::new(true, false));
-        assert!(
-            matches!(infer_only.pin_refusal, Some(PinRefusal::Unavailable { .. })),
-            "{:?}",
-            infer_only.pin_refusal
-        );
-        assert!(infer_only.seat.is_none(), "a refused pin seats nothing");
-        let agent_only =
-            resolve_execution_plan_for(&[], &probes, Some("codex"), VerbNeeds::new(false, true));
-        assert!(
-            agent_only.pin_refusal.is_none(),
-            "{:?}",
-            agent_only.pin_refusal
-        );
-        assert_eq!(agent_only.seat.as_deref(), Some("codex"));
-        // A static model does not change the verdict: the pin still refuses.
-        let seated = resolve_execution_plan(&[infer("openai/gpt-5.2")], &probes, Some("codex"));
-        assert!(seated.pin_refusal.is_some(), "{:?}", seated.pin_refusal);
-        assert!(!seated.is_admitted());
-    }
-
-    /// W3-F3 · a READY path that lost the ranking rides the lane's
-    /// outranked rows, so the machine row says a choice happened — the
-    /// signed-in seat that the key outranks, with its witness.
-    #[cfg(feature = "access-harness")]
-    #[test]
-    fn an_outranked_ready_path_rides_the_lane_outranked_rows() {
-        let probes = vec![
-            api_probe("openai", true),
-            harness_probe("codex", &["openai"], true),
-        ];
-        let plan = resolve_execution_plan(&[infer("openai/gpt-5-mini")], &probes, None);
-        let lane = plan.lane("openai/gpt-5-mini").expect("admitted");
-        assert_eq!(lane.plan.access, "openai");
-        assert!(
-            lane.plan.rejected.is_empty(),
-            "available to a pin: {:?}",
-            lane.plan.rejected
-        );
-        assert_eq!(lane.plan.outranked.len(), 1, "{:?}", lane.plan.outranked);
-        let loser = &lane.plan.outranked[0];
-        assert_eq!(loser.access, "codex");
-        assert_eq!(
-            loser.dimension,
-            nika_types::access::RejectionDimension::Outranked
-        );
-        assert!(
-            loser.witness.contains("not proven for `gpt-5-mini` → api"),
-            "{}",
-            loser.witness
-        );
-        assert_eq!(
-            lane.candidates,
-            lane.plan.outranked.len() + 1,
-            "one winner, the rest named"
-        );
-    }
-}
+mod tests;

@@ -150,6 +150,7 @@ mod mcp_cost;
 pub mod mcp_roles;
 pub mod native_first;
 mod order;
+mod output_and_error;
 mod permit_taint;
 pub mod permits_fit;
 mod permits_infer;
@@ -186,7 +187,9 @@ pub use connections::{
     mcp_server_sites,
 };
 pub use consent::ConsentFinding;
-pub use cost::{ComposedCost, CostCeiling, MediaCost, TaskCost, UnboundedReason, floor_refusal};
+pub use cost::{
+    ComposedCost, CostCeiling, MediaCost, TaskCost, UnboundedReason, floor_refusal, route_call_usd,
+};
 pub use data_journey::{
     DataClassification, DataJourney, EndpointLocus, JourneyConsent, JourneyEndpoint, JourneySeat,
     ModelEndpoint, RetentionFact, SeatRef, SeatTerms, SecretUse,
@@ -840,6 +843,10 @@ fn judge(
         gated_scans(wf, conforms, &edges, &topo_waves, &composed_calls, &legs);
     hints.extend(std::mem::take(&mut consent_scan.hints));
     hints.extend(skipped_read::hints(wf, conforms, &edges, &topo_waves));
+    // gate reachability shares the IFC gating: a valid wave order or
+    // nothing (skipped, never wrong)
+    let gate_findings = reach::scan_gates(wf, &topo_waves, &edges);
+    hints.extend(output_and_error::hints(wf, &edges, &gate_findings));
     let mut hints = trifecta::advise(hints, wf, &edges, &topo_waves, &composed_calls, &trifecta);
     let capability_escapes = permits_fit::scan_escapes_with(wf, &flow);
     let effective = boundary_offer::lane(wf, &flow, &capability_escapes, conforms, &mut hints);
@@ -881,9 +888,7 @@ fn judge(
         schema_lints: authored_schema::scan_schemas(wf),
         // #1066 — an unfilled scaffold is not yet a workflow.
         slot_findings: slots::scan(wf),
-        // gate reachability shares the IFC gating: a valid wave order or
-        // nothing (skipped, never wrong)
-        gate_findings: reach::scan_gates(wf, &topo_waves, &edges),
+        gate_findings,
         // F-P3 · the run: declaration's body-level law (entropy: none ×
         // a structural entropy source used)
         run_decl_findings: run_decl::scan(wf),

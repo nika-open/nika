@@ -359,6 +359,7 @@ pub mod nika_vocab::glossary
 pub const nika_vocab::glossary::GLOSSARY: &[(&str, &str)]
 pub fn nika_vocab::glossary::entry(word: &str) -> core::option::Option<(&'static str, &'static str)>
 pub mod nika_vocab::keys
+pub const nika_vocab::keys::ACCESS_ALTERNATIVE_KEYS: &[&str]
 pub const nika_vocab::keys::AGENT_IMAGES_DRAW_KEYS: &[&str]
 pub const nika_vocab::keys::AGENT_IMAGES_KEYS: &[&str]
 pub const nika_vocab::keys::AGENT_KEYS: &[&str]
@@ -1616,6 +1617,51 @@ pub fn nika_vocab::retry::RetryConfig::from(t: T) -> T
 impl<T> serde_core::de::DeserializeOwned for nika_vocab::retry::RetryConfig where T: for<'de> serde_core::de::Deserialize<'de>
 pub fn nika_vocab::retry::is_valid_error_code(code: &str) -> bool
 pub mod nika_vocab::run
+#[non_exhaustive] pub enum nika_vocab::run::AccessVia
+pub nika_vocab::run::AccessVia::Input(alloc::string::String)
+pub nika_vocab::run::AccessVia::Route(alloc::string::String)
+impl nika_vocab::run::AccessVia
+pub fn nika_vocab::run::AccessVia::input(&self) -> core::option::Option<&str>
+pub fn nika_vocab::run::AccessVia::parse(text: &str) -> core::option::Option<Self>
+pub fn nika_vocab::run::AccessVia::route(&self) -> core::option::Option<&str>
+impl core::clone::Clone for nika_vocab::run::AccessVia
+pub fn nika_vocab::run::AccessVia::clone(&self) -> nika_vocab::run::AccessVia
+impl core::cmp::Eq for nika_vocab::run::AccessVia
+impl core::cmp::PartialEq for nika_vocab::run::AccessVia
+pub fn nika_vocab::run::AccessVia::eq(&self, other: &nika_vocab::run::AccessVia) -> bool
+impl core::fmt::Debug for nika_vocab::run::AccessVia
+pub fn nika_vocab::run::AccessVia::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for nika_vocab::run::AccessVia
+pub fn nika_vocab::run::AccessVia::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for nika_vocab::run::AccessVia
+pub fn nika_vocab::run::AccessVia::hash<__H: core::hash::Hasher>(&self, state: &mut __H)
+impl core::marker::StructuralPartialEq for nika_vocab::run::AccessVia
+impl<Q, K> hashbrown::Equivalent<K> for nika_vocab::run::AccessVia where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_vocab::run::AccessVia::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_vocab::run::AccessVia where U: core::convert::From<T>
+pub fn nika_vocab::run::AccessVia::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_vocab::run::AccessVia where U: core::convert::Into<T>
+pub type nika_vocab::run::AccessVia::Error = core::convert::Infallible
+pub fn nika_vocab::run::AccessVia::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_vocab::run::AccessVia where U: core::convert::TryFrom<T>
+pub type nika_vocab::run::AccessVia::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_vocab::run::AccessVia::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_vocab::run::AccessVia where T: core::clone::Clone
+pub type nika_vocab::run::AccessVia::Owned = T
+pub fn nika_vocab::run::AccessVia::clone_into(&self, target: &mut T)
+pub fn nika_vocab::run::AccessVia::to_owned(&self) -> T
+impl<T> alloc::string::ToString for nika_vocab::run::AccessVia where T: core::fmt::Display + ?core::marker::Sized
+pub fn nika_vocab::run::AccessVia::to_string(&self) -> alloc::string::String
+impl<T> core::any::Any for nika_vocab::run::AccessVia where T: 'static + ?core::marker::Sized
+pub fn nika_vocab::run::AccessVia::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_vocab::run::AccessVia where T: ?core::marker::Sized
+pub fn nika_vocab::run::AccessVia::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_vocab::run::AccessVia where T: ?core::marker::Sized
+pub fn nika_vocab::run::AccessVia::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_vocab::run::AccessVia where T: core::clone::Clone
+pub unsafe fn nika_vocab::run::AccessVia::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_vocab::run::AccessVia
+pub fn nika_vocab::run::AccessVia::from(t: T) -> T
 #[non_exhaustive] pub enum nika_vocab::run::RunClock
 pub nika_vocab::run::RunClock::System
 pub nika_vocab::run::RunClock::Virtual
@@ -1744,15 +1790,19 @@ pub unsafe fn nika_vocab::run::RunEntropy::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_vocab::run::RunEntropy
 pub fn nika_vocab::run::RunEntropy::from(t: T) -> T
 #[non_exhaustive] pub struct nika_vocab::run::RunAccess
+pub nika_vocab::run::RunAccess::alternatives: alloc::vec::Vec<nika_types::access::fallback::AccessAlternative>
 pub nika_vocab::run::RunAccess::fallback: core::option::Option<nika_types::access::selection::AccessFallback>
 pub nika_vocab::run::RunAccess::profile: core::option::Option<alloc::string::String>
 pub nika_vocab::run::RunAccess::protocol: core::option::Option<nika_types::access::selection::AccessProtocol>
 pub nika_vocab::run::RunAccess::service_tier: core::option::Option<nika_types::access::tier::ServiceTier>
-pub nika_vocab::run::RunAccess::via: core::option::Option<alloc::string::String>
+pub nika_vocab::run::RunAccess::via: core::option::Option<nika_vocab::run::AccessVia>
 impl nika_vocab::run::RunAccess
-pub const fn nika_vocab::run::RunAccess::new(via: core::option::Option<alloc::string::String>, protocol: core::option::Option<nika_types::access::selection::AccessProtocol>, fallback: core::option::Option<nika_types::access::selection::AccessFallback>) -> Self
+pub fn nika_vocab::run::RunAccess::new(via: core::option::Option<alloc::string::String>, protocol: core::option::Option<nika_types::access::selection::AccessProtocol>, fallback: core::option::Option<nika_types::access::selection::AccessFallback>) -> Self
+pub fn nika_vocab::run::RunAccess::requirement(&self, via: core::option::Option<alloc::string::String>) -> nika_types::access::selection::AccessRequirement
+pub fn nika_vocab::run::RunAccess::with_alternatives(self, alternatives: alloc::vec::Vec<nika_types::access::fallback::AccessAlternative>) -> Self
 pub fn nika_vocab::run::RunAccess::with_profile(self, profile: core::option::Option<alloc::string::String>) -> Self
 pub const fn nika_vocab::run::RunAccess::with_service_tier(self, service_tier: core::option::Option<nika_types::access::tier::ServiceTier>) -> Self
+pub fn nika_vocab::run::RunAccess::with_via(self, via: core::option::Option<nika_vocab::run::AccessVia>) -> Self
 impl core::clone::Clone for nika_vocab::run::RunAccess
 pub fn nika_vocab::run::RunAccess::clone(&self) -> nika_vocab::run::RunAccess
 impl core::cmp::Eq for nika_vocab::run::RunAccess
@@ -1879,6 +1929,7 @@ impl<T> core::clone::CloneToUninit for nika_vocab::run::RunReasoning where T: co
 pub unsafe fn nika_vocab::run::RunReasoning::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_vocab::run::RunReasoning
 pub fn nika_vocab::run::RunReasoning::from(t: T) -> T
+pub fn nika_vocab::run::is_route_id(id: &str) -> bool
 pub mod nika_vocab::schema_version
 #[non_exhaustive] pub enum nika_vocab::schema_version::SchemaVersion
 pub nika_vocab::schema_version::SchemaVersion::V1
@@ -2289,6 +2340,51 @@ impl<T> core::clone::CloneToUninit for nika_vocab::when_gate::WhenGate where T: 
 pub unsafe fn nika_vocab::when_gate::WhenGate::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_vocab::when_gate::WhenGate
 pub fn nika_vocab::when_gate::WhenGate::from(t: T) -> T
+#[non_exhaustive] pub enum nika_vocab::AccessVia
+pub nika_vocab::AccessVia::Input(alloc::string::String)
+pub nika_vocab::AccessVia::Route(alloc::string::String)
+impl nika_vocab::run::AccessVia
+pub fn nika_vocab::run::AccessVia::input(&self) -> core::option::Option<&str>
+pub fn nika_vocab::run::AccessVia::parse(text: &str) -> core::option::Option<Self>
+pub fn nika_vocab::run::AccessVia::route(&self) -> core::option::Option<&str>
+impl core::clone::Clone for nika_vocab::run::AccessVia
+pub fn nika_vocab::run::AccessVia::clone(&self) -> nika_vocab::run::AccessVia
+impl core::cmp::Eq for nika_vocab::run::AccessVia
+impl core::cmp::PartialEq for nika_vocab::run::AccessVia
+pub fn nika_vocab::run::AccessVia::eq(&self, other: &nika_vocab::run::AccessVia) -> bool
+impl core::fmt::Debug for nika_vocab::run::AccessVia
+pub fn nika_vocab::run::AccessVia::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for nika_vocab::run::AccessVia
+pub fn nika_vocab::run::AccessVia::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for nika_vocab::run::AccessVia
+pub fn nika_vocab::run::AccessVia::hash<__H: core::hash::Hasher>(&self, state: &mut __H)
+impl core::marker::StructuralPartialEq for nika_vocab::run::AccessVia
+impl<Q, K> hashbrown::Equivalent<K> for nika_vocab::run::AccessVia where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_vocab::run::AccessVia::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_vocab::run::AccessVia where U: core::convert::From<T>
+pub fn nika_vocab::run::AccessVia::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_vocab::run::AccessVia where U: core::convert::Into<T>
+pub type nika_vocab::run::AccessVia::Error = core::convert::Infallible
+pub fn nika_vocab::run::AccessVia::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_vocab::run::AccessVia where U: core::convert::TryFrom<T>
+pub type nika_vocab::run::AccessVia::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_vocab::run::AccessVia::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_vocab::run::AccessVia where T: core::clone::Clone
+pub type nika_vocab::run::AccessVia::Owned = T
+pub fn nika_vocab::run::AccessVia::clone_into(&self, target: &mut T)
+pub fn nika_vocab::run::AccessVia::to_owned(&self) -> T
+impl<T> alloc::string::ToString for nika_vocab::run::AccessVia where T: core::fmt::Display + ?core::marker::Sized
+pub fn nika_vocab::run::AccessVia::to_string(&self) -> alloc::string::String
+impl<T> core::any::Any for nika_vocab::run::AccessVia where T: 'static + ?core::marker::Sized
+pub fn nika_vocab::run::AccessVia::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_vocab::run::AccessVia where T: ?core::marker::Sized
+pub fn nika_vocab::run::AccessVia::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_vocab::run::AccessVia where T: ?core::marker::Sized
+pub fn nika_vocab::run::AccessVia::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_vocab::run::AccessVia where T: core::clone::Clone
+pub unsafe fn nika_vocab::run::AccessVia::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_vocab::run::AccessVia
+pub fn nika_vocab::run::AccessVia::from(t: T) -> T
 pub enum nika_vocab::AfterPredicate
 pub nika_vocab::AfterPredicate::Failure
 pub nika_vocab::AfterPredicate::Skipped
@@ -3179,15 +3275,19 @@ impl<T> core::convert::From<T> for nika_vocab::retry::RetryConfig
 pub fn nika_vocab::retry::RetryConfig::from(t: T) -> T
 impl<T> serde_core::de::DeserializeOwned for nika_vocab::retry::RetryConfig where T: for<'de> serde_core::de::Deserialize<'de>
 #[non_exhaustive] pub struct nika_vocab::RunAccess
+pub nika_vocab::RunAccess::alternatives: alloc::vec::Vec<nika_types::access::fallback::AccessAlternative>
 pub nika_vocab::RunAccess::fallback: core::option::Option<nika_types::access::selection::AccessFallback>
 pub nika_vocab::RunAccess::profile: core::option::Option<alloc::string::String>
 pub nika_vocab::RunAccess::protocol: core::option::Option<nika_types::access::selection::AccessProtocol>
 pub nika_vocab::RunAccess::service_tier: core::option::Option<nika_types::access::tier::ServiceTier>
-pub nika_vocab::RunAccess::via: core::option::Option<alloc::string::String>
+pub nika_vocab::RunAccess::via: core::option::Option<nika_vocab::run::AccessVia>
 impl nika_vocab::run::RunAccess
-pub const fn nika_vocab::run::RunAccess::new(via: core::option::Option<alloc::string::String>, protocol: core::option::Option<nika_types::access::selection::AccessProtocol>, fallback: core::option::Option<nika_types::access::selection::AccessFallback>) -> Self
+pub fn nika_vocab::run::RunAccess::new(via: core::option::Option<alloc::string::String>, protocol: core::option::Option<nika_types::access::selection::AccessProtocol>, fallback: core::option::Option<nika_types::access::selection::AccessFallback>) -> Self
+pub fn nika_vocab::run::RunAccess::requirement(&self, via: core::option::Option<alloc::string::String>) -> nika_types::access::selection::AccessRequirement
+pub fn nika_vocab::run::RunAccess::with_alternatives(self, alternatives: alloc::vec::Vec<nika_types::access::fallback::AccessAlternative>) -> Self
 pub fn nika_vocab::run::RunAccess::with_profile(self, profile: core::option::Option<alloc::string::String>) -> Self
 pub const fn nika_vocab::run::RunAccess::with_service_tier(self, service_tier: core::option::Option<nika_types::access::tier::ServiceTier>) -> Self
+pub fn nika_vocab::run::RunAccess::with_via(self, via: core::option::Option<nika_vocab::run::AccessVia>) -> Self
 impl core::clone::Clone for nika_vocab::run::RunAccess
 pub fn nika_vocab::run::RunAccess::clone(&self) -> nika_vocab::run::RunAccess
 impl core::cmp::Eq for nika_vocab::run::RunAccess
@@ -3360,6 +3460,7 @@ pub fn nika_vocab::secret::SecretRef::from(t: T) -> T
 impl<T> serde_core::de::DeserializeOwned for nika_vocab::secret::SecretRef where T: for<'de> serde_core::de::Deserialize<'de>
 pub fn nika_vocab::coerce_declared(type_expr: &serde_json::value::Value, type_names: &alloc::collections::btree::set::BTreeSet<alloc::string::String>, named: &alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_types::types::NikaType>, raw: &str) -> core::result::Result<serde_json::value::Value, alloc::string::String>
 pub fn nika_vocab::default_not_conforming_teaching(where_: &str, value: &serde_json::value::Value, type_expr: &serde_json::value::Value) -> alloc::string::String
+pub fn nika_vocab::is_route_id(id: &str) -> bool
 pub fn nika_vocab::is_valid_error_code(code: &str) -> bool
 pub fn nika_vocab::parse_go_duration(input: &str) -> core::result::Result<core::time::Duration, nika_vocab::duration::GoDurationError>
 pub fn nika_vocab::type_expr_display(expr: &serde_json::value::Value) -> alloc::string::String

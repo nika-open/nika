@@ -221,9 +221,9 @@ async fn rehearsed(
         "event": "begin", "test": test, "subrun": subrun, "candidate": handed(source),
         "admitted_digest": digest,
     }));
-    let end = driver
-        .rehearse_over(Arc::clone(&fs), plan, Arc::clone(&tally))
-        .await;
+    // The run's future rides the heap: inline, it makes this helper's own future, and every
+    // caller's, larger than `clippy::large_futures` allows.
+    let end = Box::pin(driver.rehearse_over(Arc::clone(&fs), plan, Arc::clone(&tally))).await;
     evidence(&json!({
         "event": "return", "test": test, "subrun": subrun, "candidate": handed(source),
         "end": ended(&end), "denied": counts(&tally.counted()),
@@ -881,12 +881,16 @@ fn a_real_plan_still_refuses_the_access_a_trial_keeps_out() -> TestResult<()> {
     let (driver, plan, _) = admitted(&pinned_summary(&prefix(), PINNED), world.path())?;
     // Over no probe rows the base resolver refuses the authored route, and the plan carries the
     // requirement exactly as written: a real run is judged on its own plan, never the trial's.
-    assert_eq!(plan.requirement(), Some(&pinned_requirement()), "{plan:?}");
+    assert_eq!(
+        plan.task("summarize").requirement(),
+        Some(&pinned_requirement()),
+        "{plan:?}"
+    );
     // Observed red (NIKA-1802): over no probe rows the route `anthropic` is no token this resolver
     // knows, so it is refused as the same `--access anthropic` would be.
     assert!(
         matches!(
-            &plan.pin_refusal,
+            &plan.pin_refusal(),
             Some(nika_providers::PinRefusal::UnknownToken { message })
                 if message.contains("run.access.via: anthropic")
         ),
@@ -894,12 +898,12 @@ fn a_real_plan_still_refuses_the_access_a_trial_keeps_out() -> TestResult<()> {
     );
     let trial = (driver.replay_plan(None)).map_err(|refused| refused.to_string())?;
     assert_eq!(
-        trial.requirement(),
+        trial.task("summarize").requirement(),
         Some(&pinned_requirement()),
         "{trial:?}"
     );
     assert!(
-        trial.pin_refusal.is_none() && trial.lanes.is_empty(),
+        trial.pin_refusal().is_none() && trial.lanes().next().is_none(),
         "{trial:?}"
     );
     // The caller's own pin is still refused before anything is resolved.
@@ -908,11 +912,11 @@ fn a_real_plan_still_refuses_the_access_a_trial_keeps_out() -> TestResult<()> {
     let (builtin, _, _) = admitted(&routed_note(&prefix()), routed.path())?;
     let rehearsal = (builtin.rehearsal_plan(None)).map_err(|refused| refused.to_string())?;
     assert_eq!(
-        rehearsal.requirement(),
+        rehearsal.task("note").requirement(),
         Some(&pinned_requirement()),
         "{rehearsal:?}"
     );
-    assert!(rehearsal.pin_refusal.is_none(), "{rehearsal:?}");
+    assert!(rehearsal.pin_refusal().is_none(), "{rehearsal:?}");
     assert!(builtin.rehearsal_plan(Some("api")).is_err());
     Ok(())
 }

@@ -88,6 +88,13 @@ const ROWS: &[(&str, &str)] = &[
          grammars actually apply",
     ),
     (
+        "fetch-mode",
+        "a fetch takes a page or an API answer as text (`mode: raw`) and a \
+         `nika:jq` parses it by hand. `nika:fetch` returns that value itself: \
+         `mode: jq` for the fields of a JSON API, `feed` for RSS or Atom \
+         entries, `sitemap`, `links` or `metadata` for a page",
+    ),
+    (
         "redundant-gate",
         "`after: {x: terminal}` beside a value edge to `x` changes nothing \
          (edges compose by intersection). Tighten to `success` or drop the entry",
@@ -380,7 +387,9 @@ const ROWS: &[(&str, &str)] = &[
          moves each file such a writer created into `.nika/quarantine/<run>/`; \
          a file that existed before stays in place and a writer admitted by \
          `after:` on `failure`/`terminal`/`unwind` keeps its file. Gate the \
-         writer with `after: { <assert>: success }` and the hint clears",
+         writer with `after: { <assert>: success }` and the hint clears. A \
+         `nika:write` that only creates its file, under the assert's own \
+         `when:` over the same values, runs beside it and is not named",
     ),
     (
         "silent-literal",
@@ -437,6 +446,19 @@ const ROWS: &[(&str, &str)] = &[
          Bind `tasks.X.status` and test `== 'success'` instead when untrusted \
          content must not choose the branch (`branch-steering`). \
          Advisory (`is_clean` ignores it)",
+    ),
+    (
+        "output-and-error",
+        "a task that binds both the output and the error of one task that can be \
+         skipped (`tasks.X.output` beside `tasks.X.error`). The output admits a \
+         success or a skip, the error a failure or a skip, and both must admit: \
+         only a skipped X does, so the task is cancelled when X succeeds, and \
+         the output it reads is null whenever it runs. To read whichever there \
+         is, fold X: give it `group: x_outcome` and bind \
+         `${{ group.x_outcome }}`, one record per member with its `status`, \
+         `output` and `error`, whatever happened. When X cannot skip, no state \
+         admits both and the task is refused (NIKA-DAG-006). Advisory \
+         (`is_clean` ignores it)",
     ),
     (
         "fs-literal-chars",

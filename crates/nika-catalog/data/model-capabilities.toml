@@ -154,6 +154,19 @@ scope = { providers = ["openai"] }
 match = { kind = "exact_any", models = ["gpt-6.2-sol", "gpt-6.2-astra"] }
 caps  = { reasoning = true, input_modalities = ["image", "text"], output_modalities = ["text"], supported_parameters = ["reasoning-effort"], json_mode = "schema" }
 
+# GPT-6.3 Astra on the openai provider (model page, read 2026-12-19): « Reasoning token
+# support », structured outputs and function calling, « Output modalities: text », and « For a
+# fixed reasoning effort, choose `low`, `medium`, `high`, `xhigh`, or `max` ». The page lists
+# « Input modalities: text, image, audio » and documents sending audio for the Responses API
+# only, so audio is not claimed here. As for GPT-6.2 above, no level is recorded as
+# `reasoning_efforts`, and temperature is not stated on the page, so no sampling claim is made.
+# Exact name only.
+[[rules]]
+name  = "openai-gpt6-3-astra"
+scope = { providers = ["openai"] }
+match = { kind = "exact", model = "gpt-6.3-astra" }
+caps  = { reasoning = true, input_modalities = ["image", "text"], output_modalities = ["text"], supported_parameters = ["reasoning-effort"], json_mode = "schema" }
+
 [[rules]]
 name  = "openai-gpt6-1-terra"
 scope = { providers = ["openai"] }

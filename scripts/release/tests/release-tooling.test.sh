@@ -66,6 +66,7 @@ fail() {
 }
 
 mkdir -p \
+  "$FIXTURE/.agents/plugins/nika/.antigravity-plugin" \
   "$FIXTURE/.agents/plugins/nika/.claude-plugin" \
   "$FIXTURE/.agents/plugins/nika/.codex-plugin" \
   "$FIXTURE/.agents/plugins/nika/.cursor-plugin" \
@@ -143,6 +144,7 @@ cat >"$FIXTURE/.agents/plugins/nika/CHANGELOG.md" <<'EOF'
 EOF
 for manifest in \
   "$FIXTURE/.agents/plugins/nika/plugin.json" \
+  "$FIXTURE/.agents/plugins/nika/.antigravity-plugin/plugin.json" \
   "$FIXTURE/.agents/plugins/nika/.claude-plugin/plugin.json" \
   "$FIXTURE/.agents/plugins/nika/.codex-plugin/plugin.json" \
   "$FIXTURE/.agents/plugins/nika/.cursor-plugin/plugin.json"; do

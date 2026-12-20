@@ -79,21 +79,15 @@ reason  = "the release that introduced the proc-macro1 edge · pin 0.3.9, whose 
 name     = "tokio"
 wrappers = [
   "nika-catalog-verify",   # L4 binary: async HTTP for online catalog verification
-  "nika-kernel-core",      # L0.5 base sibling (4-way split 2026-06-10): tokio dev-dep for #[tokio::test] in async io trait tests (screen.rs)
   "nika-kernel-ai",        # L0.5 ai sibling (4-way split 2026-06-10): tokio dev-dep for #[tokio::test] in async memory trait tests
   "nika-kernel-mock",      # L0.5 test mock: tokio channels for trait harness
   "nika-bm25",             # L1 memory satellite (feature=kernel gated, W4+ wire-up): tokio reserved for L2 RecallPool fan-out cooperative scheduling per ADR-078 step 6 + ADR-039 L-5 (yield_now NOT consume_budget) · Option E single-crate-feature-gated per devil's advocate 2026-05-12
   "nika-store",            # L1 memory satellite (F-P8): tokio dev-dep ONLY for #[tokio::test] over the async kernel memory-trait impls (zero runtime tokio dep — the L1-deterministic sign/verify substrate is sync at the trait boundary)
-  "nika-screen",           # L1 effect crate (M2.1): tokio dev-dep for #[tokio::test] async ScreenCapture tests · B.4 wires mpsc stream worker + CancellationToken reaping
-  "nika-ocr",              # L1 effect crate (M2.2): tokio dev-dep for #[tokio::test] async OcrEngine tests · B.3 wires spawn_blocking ocrs inference (sync engine off the runtime · CANCEL SAFETY contract)
-  "nika-a11y",             # L1 effect crate (M2.3): tokio dev-dep for #[tokio::test] async AccessibilityTree tests · B.3 wires spawn_blocking AXUIElement walk (sync !Send handle worker-local · CANCEL SAFETY contract)
   "nika-clock",            # L1 time effect: tokio::time::sleep is the production async impl of nika-kernel Clock::sleep · 12-gate admitted 74a8ff483
   "nika-fs",               # L1 filesystem effect: tokio::fs is the production impl of the kernel fs *Dyn family (atomic temp+rename write) · announce-ladder s4 · 12-gate admitted (D-2026-06-10-N6)
   "nika-http",             # L1 http effect: tokio::net::lookup_host powers the SSRF DNS-resolve check (reqwest rides the same runtime) · announce-ladder s5
   "nika-blob",             # L1 blob effect: tokio::fs reads, probes and removes for the production CAS backend (blake3 hash · sharded layout), and tokio::task::spawn_blocking runs the write through nika_fs::replace_file (a new file under a random name, then a rename) · announce-ladder s6
   "nika-exec-runner",      # L1 exec effect: tokio::process is THE subprocess spawner (kill_on_drop · concurrent drain · timeout · registry cancel-by-pid) · announce floor exec · s7
-  "nika-input",            # L1 write-side effect (M2.4): tokio `rt` for spawn_blocking — the sync `enigo` OS-event synthesis runs off the async runtime (worker-local · CANCEL SAFETY contract · same pattern as nika-a11y) · B.3 wires enigo
-  "nika-browser",          # L1 web effect (M2.5): tokio `rt` for the per-session CDP Handler task — chromiumoxide is async-native (NO spawn_blocking) · B.3 wires chromiumoxide
   "nika-providers",
   "nika-harness",          # L1 effect (P3 · D-2026-08-04-N1): tokio io-util/sync drive the ACP wire-v1 session (JSON-lines transport · mpsc event stream · the spawned adapter's stdio underneath at B3.2)
   "nika-infer-local",      # L1.5 candle sidecar (ADR-091): tokio for the local-inference worker
@@ -120,15 +114,12 @@ wrappers = [
   "nika-mcp",              # L4 MCP: a current-thread runtime per remote server session, parked in that session's own I/O thread around the nika-http seam, blocking it there (the nika-models idiom · ADR-158 §3 · the executor never runs or drops inside the run's async context); a run plane dropped with sessions left hands them to the current executor's blocking pool (Handle::try_current + spawn_blocking), never to an async worker · dev: the conversation relay test drives a harness conversation against the crate's real tool server (the server side stays sync)
   "nika-trace",            # L4 flight-recorder reader (descended from nika-cli 2026-08-11 · the 15k wall · ADR-110): the anchor verb's production submit parks a current-thread executor around the nika-http Rekor/RFC 3161 round-trips (the nika-models idiom · the lib is sync everywhere else)
   # Transitive consumers via reqwest → hyper stack (allowed through nika-catalog-verify)
-  # tower-http joined via chromiumoxide's reqwest 0.13 tree (nika-browser M2.5).
+  # tower-http rides reqwest itself (its response-body decompression layer).
   "reqwest", "hyper", "hyper-util", "hyper-rustls", "h2",
   # async-compression joined via tower-http when reqwest grew the transparent
   # gzip/brotli/deflate decode features (nika-http · 2026-06-12).
   "async-compression",
   "tower", "tower-http", "tokio-util", "tokio-rustls",
-  # Transitive consumers via chromiumoxide (nika-browser's CDP backend · M2.5):
-  # the CDP WebSocket rides async-tungstenite/tokio · tower-http via its reqwest
-  "chromiumoxide", "async-tungstenite", "tower-http",
   "nika-session",         # L4 native session (ADR-125): tokio dev-dep ONLY since ADR-150 — its suites park their own current-thread runtimes (the reasoners' runtime moved to nika-session-intelligence)
   "nika-session-host",    # L4 Session over a wire (ADR-148): tokio sync/time for the HTTP routes' wait and the machine door's stdio lines (dev: rt-multi-thread, net, macros, io-util for its route tests)
   "nika-session-intelligence", # L4 session member (ADR-150): blocks on ONE inference at a time (a current-thread runtime per turn) — the seat adapter and the provider registry are async
@@ -140,7 +131,6 @@ name     = "reqwest"
 wrappers = [
   "nika-catalog-verify",   # L4 binary: HTTP probes for catalog drift detection
   "nika-http",             # L1 http effect: THE production HttpGet/HttpPost impl (SSRF static + DNS-resolve + per-hop redirect re-check · response size cap) · announce-ladder s5
-  "chromiumoxide",         # transitive: nika-browser's CDP backend uses reqwest for its WebSocket debug-URL bootstrap (NOT the fetcher — that feature stays OFF) · scoped to the lib, never a nika-* direct dep
 ]
 
 # hyper is not explicitly banned — it's always transitive via reqwest,
@@ -181,26 +171,11 @@ ignore = [
   # Upstream: reported to crates.io security + the arrayref/blake3 maintainers.
   "arrayref@0.3.9",
   #
-  # RUSTSEC-2026-0194 + RUSTSEC-2026-0195 · quick-xml DoS pair (quadratic
-  # dup-attr check + unbounded NsReader namespace allocation · fix >=0.41.0).
-  # 2026-07-10: the DEFAULT-BUILD graph is CLEAN — feed-rs 2.4.0 shipped the
-  # quick-xml 0.41 bump (taken same-week) and nika-extract's direct sitemap
-  # parser rides 0.41.0. What remains is feature-gated OFF, never in a
-  # default or release build:
-  #   · 0.30.0 ← xcb 1.7 ← xcap 0.9.6 ← nika-screen — xcap OFF by default
-  #     (ADR-081 · headless) + Linux-X11-only.
-  #   · 0.39.4 · same feature-gated screen-capture cluster.
-  # Entries stay ONLY for `--features xcap` dev builds on Linux/X11.
-  # Review: 2026-08-10 · drop when xcb/xcap cross 0.41. Mirror: .cargo/audit.toml.
-  "RUSTSEC-2026-0194",
-  "RUSTSEC-2026-0195",
-  #
   # RUSTSEC-2026-0370 + RUSTSEC-2026-0371 + RUSTSEC-2026-0372 · `zvariant`, `zbus_names` and
   # `zvariant_derive` are unmaintained as standalone crates: zbus 6.0.0 merged them as its
   # own modules (informational, no vulnerability, no patched version). They ride zbus 5.19,
-  # the Linux D-Bus stack of atspi 0.30 (nika-a11y, the accessibility bus) and of
-  # secret-service 5.1 (keyring 4.2, the Linux Secret Service store). Neither atspi nor
-  # secret-service has a zbus 6 release yet. Review: when both move to zbus 6.
+  # the Linux D-Bus stack of secret-service 5.1 (keyring 4.2, the Linux Secret Service
+  # store), which has no zbus 6 release yet. Review: when it moves to zbus 6.
   # Upstream: github.com/z-galaxy/zbus/issues/2043. Mirror: .cargo/audit.toml.
   "RUSTSEC-2026-0370",
   "RUSTSEC-2026-0371",

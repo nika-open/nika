@@ -525,6 +525,7 @@ pub nika_catalog_codegen::ProviderEntry::key_prefixes: alloc::vec::Vec<alloc::st
 pub nika_catalog_codegen::ProviderEntry::models: alloc::vec::Vec<nika_catalog_codegen::ProviderModelEntry>
 pub nika_catalog_codegen::ProviderEntry::name: alloc::string::String
 pub nika_catalog_codegen::ProviderEntry::requires_key: bool
+pub nika_catalog_codegen::ProviderEntry::strongest: core::option::Option<nika_catalog_codegen::StrongestEntry>
 pub nika_catalog_codegen::ProviderEntry::tags: alloc::vec::Vec<alloc::string::String>
 impl core::fmt::Debug for nika_catalog_codegen::ProviderEntry
 pub fn nika_catalog_codegen::ProviderEntry::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -602,6 +603,43 @@ pub fn nika_catalog_codegen::RemoteEntry::borrow_mut(&mut self) -> &mut T
 impl<T> core::convert::From<T> for nika_catalog_codegen::RemoteEntry
 pub fn nika_catalog_codegen::RemoteEntry::from(t: T) -> T
 impl<T> serde_core::de::DeserializeOwned for nika_catalog_codegen::RemoteEntry where T: for<'de> serde_core::de::Deserialize<'de>
+#[non_exhaustive] pub struct nika_catalog_codegen::StrongestEntry
+pub nika_catalog_codegen::StrongestEntry::as_of: alloc::string::String
+pub nika_catalog_codegen::StrongestEntry::model: alloc::string::String
+pub nika_catalog_codegen::StrongestEntry::source: alloc::string::String
+impl core::clone::Clone for nika_catalog_codegen::StrongestEntry
+pub fn nika_catalog_codegen::StrongestEntry::clone(&self) -> nika_catalog_codegen::StrongestEntry
+impl core::cmp::Eq for nika_catalog_codegen::StrongestEntry
+impl core::cmp::PartialEq for nika_catalog_codegen::StrongestEntry
+pub fn nika_catalog_codegen::StrongestEntry::eq(&self, other: &nika_catalog_codegen::StrongestEntry) -> bool
+impl core::fmt::Debug for nika_catalog_codegen::StrongestEntry
+pub fn nika_catalog_codegen::StrongestEntry::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_catalog_codegen::StrongestEntry
+impl<'de> serde_core::de::Deserialize<'de> for nika_catalog_codegen::StrongestEntry
+pub fn nika_catalog_codegen::StrongestEntry::deserialize<__D>(__deserializer: __D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl<T, U> core::convert::Into<U> for nika_catalog_codegen::StrongestEntry where U: core::convert::From<T>
+pub fn nika_catalog_codegen::StrongestEntry::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_catalog_codegen::StrongestEntry where U: core::convert::Into<T>
+pub type nika_catalog_codegen::StrongestEntry::Error = core::convert::Infallible
+pub fn nika_catalog_codegen::StrongestEntry::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_catalog_codegen::StrongestEntry where U: core::convert::TryFrom<T>
+pub type nika_catalog_codegen::StrongestEntry::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_catalog_codegen::StrongestEntry::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_catalog_codegen::StrongestEntry where T: core::clone::Clone
+pub type nika_catalog_codegen::StrongestEntry::Owned = T
+pub fn nika_catalog_codegen::StrongestEntry::clone_into(&self, target: &mut T)
+pub fn nika_catalog_codegen::StrongestEntry::to_owned(&self) -> T
+impl<T> core::any::Any for nika_catalog_codegen::StrongestEntry where T: 'static + ?core::marker::Sized
+pub fn nika_catalog_codegen::StrongestEntry::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_catalog_codegen::StrongestEntry where T: ?core::marker::Sized
+pub fn nika_catalog_codegen::StrongestEntry::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_catalog_codegen::StrongestEntry where T: ?core::marker::Sized
+pub fn nika_catalog_codegen::StrongestEntry::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_catalog_codegen::StrongestEntry where T: core::clone::Clone
+pub unsafe fn nika_catalog_codegen::StrongestEntry::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_catalog_codegen::StrongestEntry
+pub fn nika_catalog_codegen::StrongestEntry::from(t: T) -> T
+impl<T> serde_core::de::DeserializeOwned for nika_catalog_codegen::StrongestEntry where T: for<'de> serde_core::de::Deserialize<'de>
 pub const nika_catalog_codegen::CAPABILITIES_SCHEMA: &str
 pub const nika_catalog_codegen::EMBEDDINGS_SCHEMA: &str
 pub const nika_catalog_codegen::LLM_PROVIDERS_SCHEMA: &str

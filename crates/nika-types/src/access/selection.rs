@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
-//! The authored access selection — `run.access` (route · protocol ·
-//! fallback · service tier) and `run.reasoning.effort` — and the receipt of
-//! how one call carried it (requested · transmitted · configured · responder
+//! The authored access selection — an `access:` block (route · protocol ·
+//! fallback · service tier · profile) and a `reasoning.effort`, the run's or a
+//! task's own — and the receipt of how one call carried it (requested · transmitted · configured · responder
 //! attested or unknown). The requirement and the observation are separate
 //! types, so a read-back is never mistaken for what the author asked.
 
@@ -12,7 +12,10 @@ use core::fmt;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
+use alloc::vec::Vec;
+
 use super::AccessClass;
+use super::fallback::AccessAlternative;
 use super::tier::{ServiceTier, ServiceTierEvidence};
 
 /// `run.access.protocol` — HOW the engine talks to the route, apart from
@@ -71,9 +74,9 @@ impl fmt::Display for AccessProtocol {
     }
 }
 
-/// `run.access.fallback` — only `none`: an explicit selection is exact and
-/// a failure refuses, never another route, protocol, model or effort.
-/// Alternatives are not in the language, so omitted behaves as `none`.
+/// `run.access.fallback: none` — the word that keeps an explicit selection exact: a failure
+/// refuses, never another route, protocol, model or effort. Omitted behaves as `none`. A list of
+/// alternatives is the other form of the key ([`AccessRequirement::alternatives`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
@@ -99,10 +102,43 @@ impl AccessFallback {
     }
 }
 
-/// The authored requirement — `run.access` + `run.reasoning.effort`, the
-/// file's words through resolution, dispatch, receipts and resume. Never
-/// an observation (what a call sent and read back is
-/// [`SelectionEvidence`]); the effort is the route's NATIVE value.
+/// Where the file wrote a selection: the run's block, or a task's own, beside its `model:`
+/// (spec 01 §A task's own route). It names the field in a refusal and nothing else: two sites
+/// that ask the same thing share one identity and one receipt.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SelectionSite {
+    /// `run.access` · `run.reasoning`: every model task that selects none of its own.
+    #[default]
+    Run,
+    /// `infer.access` · `infer.reasoning`: that task alone.
+    Infer,
+    /// `agent.access` · `agent.reasoning`: that task alone.
+    Agent,
+}
+
+impl SelectionSite {
+    /// The block that holds the two keys, as a field path starts.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Run => "run",
+            Self::Infer => "infer",
+            Self::Agent => "agent",
+        }
+    }
+}
+
+impl fmt::Display for SelectionSite {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// The authored requirement — an `access:` block + a `reasoning.effort`, the
+/// run's or a task's own, the file's words through resolution, dispatch,
+/// receipts and resume. Never an observation (what a call sent and read back
+/// is [`SelectionEvidence`]); the effort is the route's NATIVE value.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[non_exhaustive]
@@ -136,6 +172,27 @@ pub struct AccessRequirement {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub profile: Option<alloc::string::String>,
+    /// Where the file wrote the `access:` block these keys come from. Names the field in a
+    /// refusal; never recorded, never part of the identity.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub access_site: SelectionSite,
+    /// Where the file wrote the `reasoning:` block the effort comes from, which may differ: a
+    /// task that declares `reasoning:` alone keeps the run's route. Never recorded.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub effort_site: SelectionSite,
+    /// `run.access.fallback` as a list: the alternatives that take this route's place, in
+    /// order, when the route before served nothing (spec 01 §run · Declared alternatives).
+    /// Empty when the file declares none, which leaves the identity and the receipt as they
+    /// were.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub alternatives: Vec<AccessAlternative>,
+    /// Which alternative of a list this requirement is, when it is one: its place among the
+    /// alternatives, from `0`. Names the field in a refusal; never recorded.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub alternative: Option<usize>,
 }
 
 impl AccessRequirement {
@@ -143,6 +200,43 @@ impl AccessRequirement {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Where the file wrote each half of the selection.
+    #[must_use]
+    pub const fn written_in(mut self, access: SelectionSite, effort: SelectionSite) -> Self {
+        self.access_site = access;
+        self.effort_site = effort;
+        self
+    }
+
+    /// The `access:` block as the file names it (`run.access` · `agent.access`).
+    #[must_use]
+    pub fn access_block(&self) -> alloc::string::String {
+        alloc::format!("{}.access", self.access_site)
+    }
+
+    /// One key of the `access:` block as the file names it (`run.access.via`), inside its
+    /// alternative when the requirement is one (`run.access.fallback[0].via`).
+    #[must_use]
+    pub fn access_field(&self, key: &str) -> alloc::string::String {
+        match self.alternative {
+            Some(at) => alloc::format!("{}.access.fallback[{at}].{key}", self.access_site),
+            None => alloc::format!("{}.access.{key}", self.access_site),
+        }
+    }
+
+    /// The effort as the file names it (`run.reasoning.effort`), inside its alternative when the
+    /// requirement is one (`run.access.fallback[0].reasoning.effort`).
+    #[must_use]
+    pub fn effort_field(&self) -> alloc::string::String {
+        match self.alternative {
+            Some(at) => alloc::format!(
+                "{}.access.fallback[{at}].reasoning.effort",
+                self.access_site
+            ),
+            None => alloc::format!("{}.reasoning.effort", self.effort_site),
+        }
     }
 
     /// The route id.
@@ -187,6 +281,20 @@ impl AccessRequirement {
         self
     }
 
+    /// The `fallback:` list, as authored.
+    #[must_use]
+    pub fn with_alternatives(mut self, alternatives: Vec<AccessAlternative>) -> Self {
+        self.alternatives = alternatives;
+        self
+    }
+
+    /// The route the alternative at `index` of this requirement's list asks
+    /// ([`AccessAlternative::requirement`]), written in this requirement's `access:` block.
+    #[must_use]
+    pub fn alternative_route(&self, index: usize) -> Option<AccessRequirement> {
+        (self.alternatives.get(index)).map(|alt| alt.requirement(self.access_site, index))
+    }
+
     /// The protocol the run is held to: the declared one, else `acp` when a profile is declared
     /// (spec 01 §run · only an agent application reached over `acp` runs a named profile, so a
     /// profile with `protocol` omitted selects it), else none. Route resolution reads this; the
@@ -212,9 +320,12 @@ impl AccessRequirement {
     /// omitted, so a requirement that declares no tier and no profile keeps
     /// the identity it had. A profile name is kebab-case, so it holds no `;`.
     /// The effort is the route's own free word and may hold a `;`, so it
-    /// stays last: every part before it is a closed word, and no effort can
-    /// spell another requirement's parts. `fallback` has one behavior today,
-    /// so it changes nothing a task produces.
+    /// stays last: every part before it is a closed word or the `fallback:`
+    /// list as one JSON array, which delimits itself, so no effort can spell
+    /// another requirement's parts. `fallback: none` changes nothing a task
+    /// produces; a list enters whole (spec 01 §run: a resume never reuses a
+    /// result obtained under another list), and a file that declares none
+    /// keeps the identity it had.
     #[must_use]
     pub fn identity(&self) -> alloc::string::String {
         let mut parts = alloc::vec::Vec::new();
@@ -230,6 +341,12 @@ impl AccessRequirement {
         if let Some(profile) = &self.profile {
             parts.push(alloc::format!("profile={profile}"));
         }
+        if !self.alternatives.is_empty() {
+            parts.push(alloc::format!(
+                "fallback={}",
+                alternatives_identity(&self.alternatives)
+            ));
+        }
         if let Some(effort) = &self.effort {
             parts.push(alloc::format!("effort={effort}"));
         }
@@ -242,6 +359,41 @@ impl AccessRequirement {
     pub fn to_json(&self) -> serde_json::Value {
         serde_json::to_value(self).unwrap_or_default()
     }
+}
+
+/// The `fallback:` list as one self-delimiting array: each alternative's words in a fixed order,
+/// every free word (a model, an effort) quoted, so two lists share it only when they are equal.
+fn alternatives_identity(alternatives: &[AccessAlternative]) -> alloc::string::String {
+    let quoted = |word: &str| {
+        let mut out = alloc::string::String::from("\"");
+        for c in word.chars() {
+            if matches!(c, '"' | '\\') {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+        out.push('"');
+        out
+    };
+    let rows: Vec<alloc::string::String> = alternatives
+        .iter()
+        .map(|alt| {
+            let fields = [
+                Some(quoted(&alt.via)),
+                alt.protocol.map(|p| quoted(p.as_str())),
+                alt.service_tier.map(|t| quoted(t.as_str())),
+                alt.profile.as_deref().map(quoted),
+                alt.model.as_deref().map(quoted),
+                alt.effort.as_deref().map(quoted),
+            ];
+            let cells: Vec<alloc::string::String> = fields
+                .into_iter()
+                .map(|cell| cell.unwrap_or_else(|| "null".into()))
+                .collect();
+            alloc::format!("[{}]", cells.join(","))
+        })
+        .collect();
+    alloc::format!("[{}]", rows.join(","))
 }
 
 /// One dimension (model or effort) as one call carried it, the facts kept
@@ -734,6 +886,32 @@ mod tests {
             named.identity(),
             "an effort cannot spell a profile part"
         );
+    }
+
+    /// The site names the field in a refusal and enters nothing recorded: a task's own
+    /// selection has the identity and the receipt the same words have under `run:`.
+    #[test]
+    fn the_site_names_the_field_and_never_enters_the_identity() {
+        let run = AccessRequirement::new()
+            .with_via(Some("codex".into()))
+            .with_protocol(Some(AccessProtocol::Acp))
+            .with_effort(Some("high".into()));
+        assert_eq!(run.access_block(), "run.access");
+        assert_eq!(run.access_field("via"), "run.access.via");
+        assert_eq!(run.effort_field(), "run.reasoning.effort");
+        let own = run
+            .clone()
+            .written_in(SelectionSite::Agent, SelectionSite::Agent);
+        assert_eq!(own.access_field("profile"), "agent.access.profile");
+        assert_eq!(own.effort_field(), "agent.reasoning.effort");
+        assert_eq!(own.identity(), run.identity());
+        let mixed = run
+            .clone()
+            .written_in(SelectionSite::Run, SelectionSite::Infer);
+        assert_eq!(mixed.access_field("via"), "run.access.via");
+        assert_eq!(mixed.effort_field(), "infer.reasoning.effort");
+        #[cfg(feature = "serde")]
+        assert_eq!(own.to_json(), run.to_json());
     }
 
     /// A profile alone selects `acp` for the route resolution, while the requirement keeps

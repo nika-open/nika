@@ -232,6 +232,43 @@ impl DataPolicy {
     }
 }
 
+/// The model a provider's own documentation names as its most capable
+/// (schema `@1.4`), with the page that says so and the day it was read.
+///
+/// Optional on [`Provider`]: an absent claim means *no sourced claim has
+/// been vendored*, and MUST NOT be read as "the default model is the
+/// strongest". A caller that wants the strongest model and finds none
+/// falls back to [`Provider::default_model`] and says so.
+///
+/// The claim is the provider's, read on [`Self::as_of`]: a provider that
+/// ships a stronger model later makes this row stale until the snapshot
+/// is refreshed, which the date lets a reader see.
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct StrongestModel {
+    /// Wire identifier, one of the provider's listed models (build-time
+    /// validated).
+    pub model: &'static str,
+    /// The provider's own page that names the model (`https://`).
+    pub source: &'static str,
+    /// The day that page was read (`YYYY-MM-DD`).
+    pub as_of: &'static str,
+}
+
+impl StrongestModel {
+    /// Explicit constructor — required because [`StrongestModel`] is
+    /// `#[non_exhaustive]` (invariant #19).
+    #[must_use]
+    pub const fn new(model: &'static str, source: &'static str, as_of: &'static str) -> Self {
+        Self {
+            model,
+            source,
+            as_of,
+        }
+    }
+}
+
 /// LLM provider catalog entry.
 ///
 /// Generated into `$OUT_DIR/providers.rs` by the crate's `build.rs`
@@ -296,6 +333,9 @@ pub struct Provider {
     /// `None` = no sourced policy vendored yet, which says NOTHING about
     /// what the provider does with your data.
     pub data_policy: Option<DataPolicy>,
+    /// The model the provider names as its most capable (schema `@1.4`) —
+    /// see [`StrongestModel`]. `None` = no sourced claim vendored yet.
+    pub strongest: Option<StrongestModel>,
 }
 
 impl Provider {
@@ -347,6 +387,27 @@ impl Provider {
             tags,
             extra_tags,
             data_policy,
+            strongest: None,
+        }
+    }
+
+    /// The same entry with a sourced strongest-model claim. [`Self::new`]
+    /// keeps its arguments, so an extension crate written before schema
+    /// `@1.4` still compiles and carries no claim.
+    #[must_use]
+    pub const fn with_strongest(mut self, strongest: StrongestModel) -> Self {
+        self.strongest = Some(strongest);
+        self
+    }
+
+    /// The wire identifier to use when the caller asks for this provider's
+    /// strongest model: the sourced claim, else the default model. The
+    /// second value tells whether a sourced claim answered.
+    #[must_use]
+    pub const fn strongest_or_default(&self) -> (&'static str, bool) {
+        match self.strongest {
+            Some(strongest) => (strongest.model, true),
+            None => (self.default_model, false),
         }
     }
 }
@@ -407,6 +468,7 @@ mod tests {
             tags: &[],
             extra_tags: &[],
             data_policy: None,
+            strongest: None,
         }
     }
 
@@ -415,6 +477,25 @@ mod tests {
         let p = anthropic_fixture();
         assert_eq!(p.models.len(), 1);
         assert_eq!(p.models[0].id, "sonnet");
+    }
+
+    /// With no sourced claim the strongest model is the default one, and the
+    /// answer says no claim stood behind it; a claim replaces it whole.
+    #[test]
+    fn the_strongest_model_is_the_sourced_claim_or_the_default_said_as_such() {
+        let plain = anthropic_fixture();
+        assert_eq!(plain.strongest, None);
+        assert_eq!(
+            plain.strongest_or_default(),
+            ("claude-sonnet-4-5-20250929", false)
+        );
+
+        let claim = StrongestModel::new("claude-top", "https://example.com/models", "2026-12-19");
+        let sourced = anthropic_fixture().with_strongest(claim);
+        assert_eq!(sourced.strongest, Some(claim));
+        assert_eq!(sourced.strongest_or_default(), ("claude-top", true));
+        assert_eq!(sourced.default_model, plain.default_model);
+        assert_eq!(sourced.cheap_model, plain.cheap_model);
     }
 
     #[test]
@@ -442,6 +523,7 @@ mod tests {
             tags: &[],
             extra_tags: &[],
             data_policy: None,
+            strongest: None,
         };
         assert!(validate_key_format(&p, "sk-proj-abc"));
         assert!(validate_key_format(&p, "sk-abc"));
@@ -505,6 +587,7 @@ mod tests {
             tags: &[],
             extra_tags: &[],
             data_policy: None,
+            strongest: None,
         };
         assert!(validate_key_format(&p, "any-format"));
         assert!(!validate_key_format(&p, ""));

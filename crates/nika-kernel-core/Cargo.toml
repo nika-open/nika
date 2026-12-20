@@ -30,4 +30,3 @@ zeroize       = { workspace = true }
 
 [dev-dependencies]
 insta = { workspace = true }
-tokio = { workspace = true }

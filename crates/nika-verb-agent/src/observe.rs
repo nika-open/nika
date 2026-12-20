@@ -363,6 +363,37 @@ impl AgentEvent {
         )
     }
 
+    /// Whether this beat shows that a request of the task went out or was answered: a seat's
+    /// report of a failed turn, or a beat only a prompted turn sends (a reported call, an
+    /// image, an image request, a notice, an ask, an operator's answer spent on one), or a
+    /// native loop past its first request (a turn after the first, a tool that ran, a check
+    /// of a draft, a nudge, a stall, a budget read after a turn, a refused replay, its end).
+    /// What a session does before its prompt (opened, confined, the images it will carry,
+    /// its folder read) and a loop's opening and first turn about to be asked show none: a
+    /// route that served nothing sends no beat of this list (spec 01 §run, Declared
+    /// alternatives).
+    #[must_use]
+    pub fn shows_a_request(&self) -> bool {
+        match self {
+            Self::TurnStarted { turn } | Self::ToolsSelected { turn, .. } => *turn > 1,
+            Self::PermissionJudged { tool_call_id, .. } => tool_call_id.is_some(),
+            Self::HarnessTurnFailed { .. }
+            | Self::HarnessToolCallObserved { .. }
+            | Self::HarnessImageRequestObserved { .. }
+            | Self::HarnessToolCallsNotRecorded { .. }
+            | Self::HarnessNotice { .. }
+            | Self::GateAnswerSpent
+            | Self::ToolCompleted { .. }
+            | Self::ComposeChecked { .. }
+            | Self::Nudged { .. }
+            | Self::Stalled { .. }
+            | Self::BudgetCheckpoint { .. }
+            | Self::EffectReplayRefused { .. }
+            | Self::Finished { .. } => true,
+            other => other.is_harness_image(),
+        }
+    }
+
     /// The receipt row of an image beat, stamped with its attempt and iteration.
     #[must_use]
     pub fn image_row(&self, attempt: u32, iteration: Option<u32>) -> Option<serde_json::Value> {

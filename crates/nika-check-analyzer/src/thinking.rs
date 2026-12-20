@@ -101,90 +101,106 @@ impl ThinkingFinding {
 /// same binary yields the same findings.
 #[must_use]
 pub fn thinking_findings(wf: &RawWorkflow) -> Vec<ThinkingFinding> {
+    let alternatives = crate::alternative_task_models(wf);
     let mut findings = Vec::new();
     for task in &wf.tasks {
         let id = task.value.id.value.as_str();
+        // The task's own seat, then each alternative of its `fallback:` list that names a model:
+        // every route is judged as if it were the selection (spec 01 §run).
+        let seats = |own: Option<&Spanned<String>>| {
+            let listed = (alternatives.iter()).filter(|(task, _)| task == id);
+            std::iter::once(judged_model(wf, own)).chain(listed.map(|(_, m)| Some(m.clone())))
+        };
         let action = match &task.value.action {
             RawAction::Infer(action) => action,
             RawAction::Agent(agent) => {
-                findings.extend(fixed_sampling(
-                    wf,
-                    id,
-                    agent.model.as_ref(),
-                    agent.temperature.as_ref(),
-                ));
+                let temperature = agent.temperature.as_ref();
+                (seats(agent.model.as_ref()))
+                    .for_each(|seat| findings.extend(fixed_sampling(id, seat, temperature)));
                 continue;
             }
             _ => continue,
         };
-        findings.extend(fixed_sampling(
-            wf,
-            id,
-            action.model.as_ref(),
-            action.temperature.as_ref(),
-        ));
-        findings.extend(adaptive_budget(wf, id, action));
-        if let Some(thinking) = &action.thinking
-            && thinking.value.enabled
-        {
-            // The budget-vs-cap compare is seat-independent: both fields
-            // are literal u32s by the time the parse admits them.
-            if let (Some(budget), Some(max)) =
-                (thinking.value.budget_tokens, action.max_tokens.as_ref())
-                && budget >= max.value
-            {
-                findings.push(ThinkingFinding::new(
-                    id.to_owned(),
-                    seat_label(wf, action),
-                    format!(
-                        "`thinking.budget_tokens` ({budget}) on `{id}` must stay UNDER \
-                         `max_tokens` ({}) — the reasoning share lives inside the cap, so a \
-                         budget ≥ the cap leaves no room for the answer and the provider \
-                         refuses the call at run",
-                        max.value
-                    ),
-                ));
-            }
-            if let Some(judged) = judged_seat(wf, action)
-                && let Some((provider, name)) = judged.split_once('/')
-                && catalog_knows(provider, name, &judged)
-                && !nika_catalog::model_capabilities(provider, name).reasoning
-            {
-                findings.push(ThinkingFinding::new(
-                    id.to_owned(),
-                    judged.clone(),
-                    format!(
-                        "`thinking: {{ enabled: true }}` on `{id}` seats `{judged}` — the \
-                         catalog knows this model cannot reason, so the declaration is dead \
-                         at the wire (the budget is dropped or the call refused); remove \
-                         `thinking:` or seat a reasoning-capable model"
-                    ),
-                ));
-            }
-        }
-        // B21 / issue 1305: a catalog-known reasoning seat (Gemini 2.5
-        // Flash thinks by default) under a tiny cap is NIKA-INFER-004
-        // at run — catch it here, so `nika explain NIKA-INFER-004`'s
-        // « check catches this » closer is true.
-        if let Some(max) = action.max_tokens.as_ref()
-            && max.value < MIN_REASONING_MAX_TOKENS
-            && let Some(judged) = judged_seat(wf, action)
-            && let Some((provider, name)) = judged.split_once('/')
-            && catalog_knows(provider, name, &judged)
-            && nika_catalog::model_capabilities(provider, name).reasoning
-        {
-            findings.push(ThinkingFinding::new(
-                id.to_owned(),
-                judged.clone(),
-                format!(
-                    "`max_tokens` ({}) on `{id}` is too small for reasoning seat \
-                     `{judged}` — the thinking trace eats the cap and the visible \
-                     answer is blank (NIKA-INFER-004 at run). Raise `max_tokens` \
-                     to at least {MIN_REASONING_MAX_TOKENS} (or seat a no-think variant)",
-                    max.value
-                ),
+        for (at, seat) in seats(action.model.as_ref()).enumerate() {
+            findings.extend(fixed_sampling(
+                id,
+                seat.clone(),
+                action.temperature.as_ref(),
             ));
+            findings.extend(adaptive_budget(id, seat.clone(), action));
+            if at == 0 {
+                findings.extend(budget_over_cap(wf, id, action));
+            }
+            findings.extend(seat_laws(id, seat, action));
         }
+    }
+    findings
+}
+
+/// The budget-vs-cap law, seat-independent: both fields are literal u32s by the time the parse
+/// admits them.
+fn budget_over_cap(wf: &RawWorkflow, id: &str, action: &RawInferAction) -> Option<ThinkingFinding> {
+    let thinking = action.thinking.as_ref().filter(|t| t.value.enabled)?;
+    let (budget, max) = (thinking.value.budget_tokens?, action.max_tokens.as_ref()?);
+    (budget >= max.value).then(|| {
+        ThinkingFinding::new(
+            id.to_owned(),
+            seat_label(wf, action),
+            format!(
+                "`thinking.budget_tokens` ({budget}) on `{id}` must stay UNDER \
+                 `max_tokens` ({}) — the reasoning share lives inside the cap, so a \
+                 budget ≥ the cap leaves no room for the answer and the provider \
+                 refuses the call at run",
+                max.value
+            ),
+        )
+    })
+}
+
+/// The laws of one statically known `seat` over an `infer:` task: thinking asked of a seat the
+/// catalog knows cannot reason, and a reasoning seat under a cap too small for its think.
+fn seat_laws(id: &str, seat: Option<String>, action: &RawInferAction) -> Vec<ThinkingFinding> {
+    let mut findings = Vec::new();
+    let Some(judged) = seat else {
+        return findings;
+    };
+    let Some((provider, name)) = judged.split_once('/') else {
+        return findings;
+    };
+    if !catalog_knows(provider, name, &judged) {
+        return findings;
+    }
+    let reasoning = nika_catalog::model_capabilities(provider, name).reasoning;
+    if action.thinking.as_ref().is_some_and(|t| t.value.enabled) && !reasoning {
+        findings.push(ThinkingFinding::new(
+            id.to_owned(),
+            judged.clone(),
+            format!(
+                "`thinking: {{ enabled: true }}` on `{id}` seats `{judged}` — the \
+                 catalog knows this model cannot reason, so the declaration is dead \
+                 at the wire (the budget is dropped or the call refused); remove \
+                 `thinking:` or seat a reasoning-capable model"
+            ),
+        ));
+    }
+    // B21 / issue 1305: a catalog-known reasoning seat (Gemini 2.5 Flash thinks by default)
+    // under a tiny cap is NIKA-INFER-004 at run — catch it here, so `nika explain
+    // NIKA-INFER-004`'s « check catches this » closer is true.
+    if let Some(max) = action.max_tokens.as_ref()
+        && max.value < MIN_REASONING_MAX_TOKENS
+        && reasoning
+    {
+        findings.push(ThinkingFinding::new(
+            id.to_owned(),
+            judged.clone(),
+            format!(
+                "`max_tokens` ({}) on `{id}` is too small for reasoning seat \
+                 `{judged}` — the thinking trace eats the cap and the visible \
+                 answer is blank (NIKA-INFER-004 at run). Raise `max_tokens` \
+                 to at least {MIN_REASONING_MAX_TOKENS} (or seat a no-think variant)",
+                max.value
+            ),
+        ));
     }
     findings
 }
@@ -276,16 +292,15 @@ const DEFAULT_TEMPERATURE: f64 = 1.0;
 /// Anthropic's API and the `openai` reasoning models on their provider's answer HTTP 400). The
 /// declared value is never dropped: the check names it.
 fn fixed_sampling(
-    wf: &RawWorkflow,
     id: &str,
-    model: Option<&Spanned<String>>,
+    seat: Option<String>,
     temperature: Option<&Spanned<f64>>,
 ) -> Option<ThinkingFinding> {
     let temperature = temperature?.value;
     if (temperature - DEFAULT_TEMPERATURE).abs() < f64::EPSILON {
         return None;
     }
-    let judged = judged_model(wf, model)?;
+    let judged = seat?;
     let (provider, name) = judged.split_once('/')?;
     if !catalog_knows(provider, name, &judged) || !nika_catalog::refuses_sampling(provider, name) {
         return None;
@@ -305,10 +320,14 @@ fn fixed_sampling(
 /// The adaptive-thinking law: a `thinking.budget_tokens` on a catalog-known seat whose
 /// provider refuses a budget ([`nika_catalog::refuses_thinking_budget`]: the Claude 5 models on
 /// Anthropic's API think adaptively and answer HTTP 400 to `thinking.type: enabled`).
-fn adaptive_budget(wf: &RawWorkflow, id: &str, action: &RawInferAction) -> Option<ThinkingFinding> {
+fn adaptive_budget(
+    id: &str,
+    seat: Option<String>,
+    action: &RawInferAction,
+) -> Option<ThinkingFinding> {
     let thinking = action.thinking.as_ref().filter(|t| t.value.enabled)?;
     let budget = thinking.value.budget_tokens?;
-    let judged = judged_seat(wf, action)?;
+    let judged = seat?;
     let (provider, name) = judged.split_once('/')?;
     if !catalog_knows(provider, name, &judged)
         || !nika_catalog::refuses_thinking_budget(provider, name)
@@ -782,5 +801,30 @@ mod tests {
             assert!(!catalog_knows(provider, name, judged), "{judged}");
         }
         assert!(catalog_knows("openai", "o3", "openai/o3"));
+    }
+
+    /// An alternative of a task's `fallback:` list is judged as if it were the selection (spec
+    /// 01 §run · Declared alternatives): a temperature its model refuses is a finding naming that
+    /// model, on an `infer:` and an `agent:`, while the selection's model takes it.
+    #[test]
+    fn an_alternative_whose_model_fixes_its_sampling_is_a_finding() {
+        let listed = |verb: &str| {
+            findings_of(&format!(
+                "nika: w\nmodel: anthropic/claude-sonnet-4-6\ntasks:\n  t:\n    {verb}:\n      \
+                 prompt: hi\n      temperature: 0.2\n      access:\n        via: anthropic\n        \
+                 protocol: api\n        fallback:\n          - {{ via: openrouter, protocol: api, \
+                 model: anthropic/claude-sonnet-5-5 }}\n"
+            ))
+        };
+        for verb in ["infer", "agent"] {
+            let f = listed(verb);
+            assert_eq!(f.len(), 1, "{verb}: {f:?}");
+            assert_eq!(
+                (f[0].task.as_str(), f[0].model.as_str()),
+                ("t", "anthropic/claude-sonnet-5-5"),
+                "{verb}"
+            );
+            assert!(f[0].why.contains("fixes its sampling"), "{}", f[0].why);
+        }
     }
 }

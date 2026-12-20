@@ -63,6 +63,13 @@ pub struct ProviderExport {
     pub default_model: &'static str,
     /// Cheap/fast model (wire identifier) for repair and cost-sensitive passes.
     pub cheap_model: &'static str,
+    /// The model the provider's own documentation names as its most capable
+    /// (wire identifier). `null` when no sourced claim is vendored: a caller
+    /// that wants the strongest model then takes `default_model` and says so.
+    pub strongest_model: Option<&'static str>,
+    /// The day the provider's page behind `strongest_model` was read
+    /// (`YYYY-MM-DD`), so a reader sees how old the claim is. `null` with it.
+    pub strongest_model_as_of: Option<&'static str>,
     /// Short human description.
     pub description: &'static str,
     /// Wire-protocol dialect family (`"openai-chat"` · `"anthropic"` · …),
@@ -109,6 +116,11 @@ pub struct ModelExport {
     pub model: &'static str,
     /// Pasteable workflow id (`xai/grok-3`) — canonical provider + wire id.
     pub paste_id: String,
+    /// `decision` for a model that answers a bounded choice natively and
+    /// only an `infer:` with `classify:`; absent for a model that answers
+    /// with text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interface: Option<&'static str>,
     /// Maximum context window in tokens (input + output combined).
     pub context_window_tokens: u32,
     /// Maximum tokens the model can emit in one response.
@@ -203,6 +215,8 @@ fn provider_export(p: &Provider) -> ProviderExport {
         local: p.tags.iter().any(|t| matches!(t, Tag::Local)),
         default_model: p.default_model,
         cheap_model: p.cheap_model,
+        strongest_model: p.strongest.map(|s| s.model),
+        strongest_model_as_of: p.strongest.map(|s| s.as_of),
         description: p.description,
         api_dialect: p.api_dialect,
         // No claim here — `with_resolvable` is the only setter.
@@ -220,6 +234,7 @@ fn model_export(provider_id: &str, m: &ProviderModel) -> ModelExport {
         id: m.id,
         model: m.model,
         paste_id: format!("{provider_id}/{}", m.model),
+        interface: (!m.interface.is_generative()).then(|| m.interface.as_str()),
         context_window_tokens: m.context_window_tokens,
         max_output_tokens: m.max_output_tokens,
         capabilities: CapabilitiesExport {
@@ -377,6 +392,56 @@ mod tests {
         );
     }
 
+    /// A strongest model is a listed wire of its provider and travels with the
+    /// day its page was read; a provider with no sourced claim emits `null`
+    /// for both, never its default model under another name.
+    #[test]
+    fn the_strongest_model_is_a_listed_wire_with_its_date_or_null() {
+        let value = serde_json::to_value(catalog_export()).expect("projection serializes");
+        let providers = value["providers"].as_array().expect("providers is a list");
+        let mut sourced = 0_usize;
+        for provider in providers {
+            let id = provider["id"].as_str().expect("id is a string");
+            let strongest = &provider["strongest_model"];
+            let as_of = &provider["strongest_model_as_of"];
+            if strongest.is_null() {
+                assert!(as_of.is_null(), "{id}: a date without a model");
+                continue;
+            }
+            sourced += 1;
+            let wires: Vec<&str> = provider["models"]
+                .as_array()
+                .expect("models is a list")
+                .iter()
+                .filter_map(|m| m["model"].as_str())
+                .collect();
+            let strongest = strongest.as_str().expect("a wire identifier");
+            assert!(wires.contains(&strongest), "{id}: {strongest} not listed");
+            let as_of = as_of.as_str().expect("a model without its date");
+            assert_eq!(as_of.len(), 10, "{id}: {as_of} is not YYYY-MM-DD");
+        }
+        assert!(
+            sourced > 0,
+            "the embedded catalog vendors at least one claim"
+        );
+
+        let by_id = |id: &str| {
+            providers
+                .iter()
+                .find(|p| p["id"] == id)
+                .expect("the provider is embedded")
+        };
+        assert_eq!(by_id("anthropic")["strongest_model"], "claude-fable-5-2");
+        assert_eq!(by_id("gemini")["strongest_model"], "gemini-4-carbon");
+        assert_eq!(by_id("openai")["strongest_model"], "gpt-6.3-astra");
+        assert_eq!(by_id("xai")["strongest_model"], "grok-4.7");
+        assert_eq!(by_id("anthropic")["strongest_model_as_of"], "2026-12-19");
+        assert!(
+            by_id("ollama")["strongest_model"].is_null(),
+            "a local runtime names no strongest model",
+        );
+    }
+
     #[test]
     fn wire_shape_is_the_locked_contract() {
         let export = catalog_export();
@@ -398,6 +463,8 @@ mod tests {
             "local",
             "default_model",
             "cheap_model",
+            "strongest_model",
+            "strongest_model_as_of",
             "description",
             "api_dialect",
             "resolves",

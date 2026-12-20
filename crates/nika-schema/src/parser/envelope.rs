@@ -10,6 +10,7 @@
 
 use marked_yaml::Node;
 use marked_yaml::types::MarkedMappingNode;
+use nika_types::access::SelectionSite;
 
 use crate::error::SchemaError;
 use crate::source::Spanned;
@@ -932,8 +933,15 @@ pub(super) fn parse_run(
     };
 
     let decl = RunDecl::new(entropy, clock)
-        .with_access(super::run_access::parse_access(cx, mapping)?)
-        .with_reasoning(super::run_access::parse_reasoning(cx, mapping)?);
+        .with_access(
+            super::run_access::parse_access(cx, mapping, SelectionSite::Run)?
+                .map(|access| access.value),
+        )
+        .with_reasoning(super::run_access::parse_reasoning(
+            cx,
+            mapping,
+            SelectionSite::Run,
+        )?);
     if let Some(class) = decl.contradiction_class() {
         return Err(SchemaError::RunContradiction {
             class,

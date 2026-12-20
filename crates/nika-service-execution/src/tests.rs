@@ -151,7 +151,7 @@ async fn resident_and_local_runs_rejudge_the_effective_model_before_any_event() 
     local.surface = DriverSurface::Local;
     let runtime = local
         .compose("mock/echo")?
-        .with_access_plan(local.resolve_access_plan(None, None))?;
+        .with_access_plan(local.resolve_access_plan(None, None, &BTreeMap::new()))?;
     let mut events = RecordedEvents::default();
     let mut stamper = RunSeams::of(None).stamper();
     assert!(matches!(
@@ -161,7 +161,7 @@ async fn resident_and_local_runs_rejudge_the_effective_model_before_any_event() 
     assert!(events.0.is_empty());
     let runtime = runtime
         .with_model_override(Some("mock/echo".to_owned()))
-        .with_access_plan(local.resolve_access_plan(Some("mock/echo"), None))?;
+        .with_access_plan(local.resolve_access_plan(Some("mock/echo"), None, &BTreeMap::new()))?;
     assert_eq!(
         runtime
             .run(stamper.as_mut(), &mut events)
@@ -178,9 +178,9 @@ async fn an_effective_override_supplies_a_missing_envelope_model() -> TestResult
     let root = "nika: root\ntasks:\n  explicit:\n    infer: { model: mock/echo, prompt: first }\n  missing:\n    after: { explicit: success }\n    infer: { prompt: second }\n";
     let mut driver = admitted_driver(&[("root.nika", root)])?;
     driver.access_probes = preset(Vec::new());
-    let plan = driver.resolve_access_plan(None, None);
+    let plan = driver.resolve_access_plan(None, None, &BTreeMap::new());
     assert!(plan.is_admitted());
-    assert!(plan.lane("mock/echo").is_some());
+    assert!(plan.task("explicit").lane("mock/echo").is_some());
     let result = driver.execute(ServiceExecutionOptions::new()).await?;
     assert_eq!(result.status(), ServiceExecutionStatus::Refused);
     assert_eq!(result.error().expect("missing model").0, "NIKA-1800");
@@ -223,12 +223,12 @@ tasks:
 "#;
     let mut driver = admitted_driver(&[("root.nika", root)])?;
     driver.access_probes = preset(Vec::new());
-    let plan = driver.resolve_access_plan(Some("mock/echo"), None);
-    assert!(plan.lane("mock/echo").is_some());
-    assert!(
-        plan.first_refused()
-            .is_some_and(|(model, _)| model == "openai/gpt-4.1")
-    );
+    let plan = driver.resolve_access_plan(Some("mock/echo"), None, &BTreeMap::new());
+    assert!(plan.task("missing").lane("mock/echo").is_some());
+    assert!(matches!(
+        plan.refusal(),
+        Some(nika_providers::PlanRefusal::Lane { model, .. }) if model == "openai/gpt-4.1"
+    ));
     let result = driver
         .execute(ServiceExecutionOptions::new().with_model_override(Some("mock/echo".to_owned())))
         .await?;
@@ -253,7 +253,7 @@ tasks:
     let driver = admitted_driver(&[("root.nika", root)])?;
     let runtime = driver
         .compose("")?
-        .with_access_plan(driver.resolve_access_plan(None, None))?;
+        .with_access_plan(driver.resolve_access_plan(None, None, &BTreeMap::new()))?;
     let mut events = RecordedEvents::default();
     let mut stamper = RunSeams::of(None).stamper();
     let outcome = runtime.run(stamper.as_mut(), &mut events).await;
@@ -384,23 +384,29 @@ fn root_and_child_plans_read_the_same_driver_probe_snapshot() -> TestResult<()> 
     // Replace the captured facts, not the process environment: the production
     // resolver must read this field rather than probe again. No seat is run.
     driver.access_probes = preset(vec![codex_probe()]);
-    let root_plan = driver.resolve_access_plan(None, None);
-    assert_eq!(root_plan.seat.as_deref(), Some("codex"));
+    let none = BTreeMap::new();
+    let root_plan = driver.resolve_access_plan(None, None, &none);
+    assert_eq!(root_plan.seats(), ["codex"]);
     let runtime = driver
         .compose("openai/gpt-4.1")?
         .with_access_plan(root_plan.clone())?;
     driver.access_probes = preset(Vec::new());
-    assert!(driver.resolve_access_plan(None, None).seat.is_none());
+    assert!(
+        driver
+            .resolve_access_plan(None, None, &none)
+            .seats()
+            .is_empty()
+    );
     let child_driver = &runtime.child_driver;
     let (_, _, workflow, report) = child_driver
         .load_child(&child_call())
         .map_err(|error| std::io::Error::other(error.message))?;
-    let child_plan = child_driver.child_access_plan(&workflow, &report);
+    let child_plan = child_driver.child_access_plan(&workflow, &report, &none);
     assert_eq!(
         access::lane_rows(&child_plan),
         access::lane_rows(&root_plan)
     );
-    assert_eq!(child_plan.seat.as_deref(), Some("codex"));
+    assert_eq!(child_plan.seats(), ["codex"]);
     Ok(())
 }
 
@@ -434,6 +440,56 @@ fn a_registry_child_is_refused_at_run_as_a_present_limit() -> TestResult<()> {
     Ok(())
 }
 
+/// A signed-in seat named `id` that serves `openai` models.
+fn seat_probe(id: &str) -> nika_providers::probe::ProviderProbe {
+    let mut probe = codex_probe();
+    probe.id = id.to_owned();
+    probe
+}
+
+/// A child reads its own file's selections, judged when it starts (spec 14 §The route of a
+/// child): the route an input picks comes from the `args` its parent gives, and a value the
+/// choice does not offer refuses the child before it starts.
+#[test]
+fn a_child_takes_the_route_its_parents_args_pick() -> TestResult<()> {
+    let root = "nika: root\nmodel: openai/gpt-4.1\ntasks:\n  say:\n    infer: { prompt: hi }\n  call:\n    invoke: { workflow: ./child.nika }\n";
+    let child = "nika: child\nmodel: openai/gpt-4.1\ninputs:\n  seat: { type: { enum: [codex, \
+                 claude-code] }, default: codex }\npermits: {}\ntasks:\n  say:\n    agent: { \
+                 prompt: child, access: { via: \"${{ inputs.seat }}\", protocol: acp } }\n";
+    let driver = admitted_driver(&[("root.nika", root), ("child.nika", child)])?;
+    let runtime = driver
+        .compose("openai/gpt-4.1")?
+        .with_access_probes(vec![codex_probe(), seat_probe("claude-code")]);
+    let child_driver = &runtime.child_driver;
+    let (_, _, workflow, report) = child_driver
+        .load_child(&child_call())
+        .map_err(|error| std::io::Error::other(error.message))?;
+    let plan_for = |seat: &str| {
+        let args = BTreeMap::from([("seat".to_owned(), serde_json::json!(seat))]);
+        child_driver.child_access_plan(&workflow, &report, &args)
+    };
+    let default = child_driver.child_access_plan(&workflow, &report, &BTreeMap::new());
+    assert!(default.is_admitted(), "{:?}", default.refusal());
+    assert_eq!(
+        default.task("say").seat_for("openai/gpt-4.1"),
+        Some("codex")
+    );
+    let picked = plan_for("claude-code");
+    assert!(picked.is_admitted(), "{:?}", picked.refusal());
+    assert_eq!(
+        picked.task("say").seat_for("openai/gpt-4.1"),
+        Some("claude-code")
+    );
+    let refused = plan_for("antigravity");
+    let Some(nika_runtime::RuntimeError::AccessNoPath { message }) =
+        nika_runtime::plan_refusal(&refused)
+    else {
+        return Err(format!("a route the choice does not offer: {:?}", refused.refusal()).into());
+    };
+    assert!(message.contains("task `say`"), "{message}");
+    Ok(())
+}
+
 #[test]
 fn a_child_resolves_its_own_model_under_the_parents_explicit_pin() -> TestResult<()> {
     let root = "nika: root\nmodel: openai/gpt-4.1\ntasks:\n  say:\n    infer: { prompt: hi }\n  call:\n    invoke: { workflow: ./child.nika }\n";
@@ -449,7 +505,7 @@ fn a_child_resolves_its_own_model_under_the_parents_explicit_pin() -> TestResult
         &probes,
     );
     assert!(plan.is_admitted(), "{plan:?}");
-    assert!(plan.lane("openai/gpt-4.1-mini").is_none());
+    assert!(plan.task("say").lane("openai/gpt-4.1-mini").is_none());
     let runtime = driver
         .compose("openai/gpt-4.1")?
         .with_access_probes(probes)
@@ -458,11 +514,11 @@ fn a_child_resolves_its_own_model_under_the_parents_explicit_pin() -> TestResult
     let (_, _, workflow, report) = child_driver
         .load_child(&child_call())
         .map_err(|error| std::io::Error::other(error.message))?;
-    let child_plan = child_driver.child_access_plan(&workflow, &report);
+    let child_plan = child_driver.child_access_plan(&workflow, &report, &BTreeMap::new());
     assert!(child_plan.is_admitted(), "{child_plan:?}");
     assert_eq!(child_plan.pin.as_deref(), Some("codex"));
-    assert_eq!(child_plan.seat.as_deref(), Some("codex"));
-    assert!(child_plan.lane("openai/gpt-4.1").is_none());
+    assert_eq!(child_plan.seats(), ["codex"]);
+    assert!(child_plan.task("say").lane("openai/gpt-4.1").is_none());
     let rows = access::lane_rows(&child_plan);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["model"], "openai/gpt-4.1-mini");
@@ -935,7 +991,7 @@ async fn the_options_plan_is_executed_as_resolved() -> TestResult<()> {
     let root = "nika: root\nmodel: mock/echo\ntasks:\n  say:\n    infer: { prompt: hi }\n";
     let driver = admitted_driver(&[("root.nika", root)])?;
     // Resolved over the real probe rows: mock is compiled in, always admitted.
-    let plan = driver.resolve_access_plan(None, None);
+    let plan = driver.resolve_access_plan(None, None, &BTreeMap::new());
     assert!(plan.is_admitted(), "{plan:?}");
     let result = driver
         .execute(ServiceExecutionOptions::new().with_access_plan(plan))
@@ -1240,14 +1296,14 @@ const MODEL_FREE: &str = "nika: root\npermits: { tools: [\"nika:jq\"] }\ntasks:\
 fn a_model_free_world_never_collects_probe_rows() -> TestResult<()> {
     let mut driver = admitted_driver(&[("root.nika", MODEL_FREE)])?;
     driver.probe_source = codex_rows;
-    let lazy = driver.resolve_access_plan(None, None);
+    let lazy = driver.resolve_access_plan(None, None, &BTreeMap::new());
     assert!(driver.access_probes.get().is_none(), "no row was collected");
     assert_eq!(
         lazy,
         driver.resolve_access_plan_over(None, None, &codex_rows())
     );
     assert_eq!(lazy, driver.resolve_access_plan_over(None, None, &[]));
-    let overridden = driver.resolve_access_plan(Some("mock/echo"), None);
+    let overridden = driver.resolve_access_plan(Some("mock/echo"), None, &BTreeMap::new());
     assert!(
         driver.access_probes.get().is_none(),
         "an override alone adds no lane"
@@ -1265,7 +1321,7 @@ fn a_model_free_world_never_collects_probe_rows() -> TestResult<()> {
 fn a_pin_or_a_static_lane_collects_the_rows() -> TestResult<()> {
     let mut pinned = admitted_driver(&[("root.nika", MODEL_FREE)])?;
     pinned.probe_source = codex_rows;
-    let plan = pinned.resolve_access_plan(None, Some("codex"));
+    let plan = pinned.resolve_access_plan(None, Some("codex"), &BTreeMap::new());
     assert_eq!(
         pinned.access_probes.get().map(Vec::len),
         Some(1),
@@ -1278,9 +1334,9 @@ fn a_pin_or_a_static_lane_collects_the_rows() -> TestResult<()> {
     let root = "nika: root\nmodel: openai/gpt-4.1\ntasks:\n  say:\n    infer: { prompt: hi }\n";
     let mut modeled = admitted_driver(&[("root.nika", root)])?;
     modeled.probe_source = codex_rows;
-    let plan = modeled.resolve_access_plan(None, None);
+    let plan = modeled.resolve_access_plan(None, None, &BTreeMap::new());
     assert_eq!(
-        plan.seat.as_deref(),
+        plan.seats().first().copied(),
         Some("codex"),
         "the static lane read the rows"
     );
@@ -1290,7 +1346,7 @@ fn a_pin_or_a_static_lane_collects_the_rows() -> TestResult<()> {
     );
     modeled.probe_source = Vec::new;
     assert_eq!(
-        modeled.resolve_access_plan(None, None),
+        modeled.resolve_access_plan(None, None, &BTreeMap::new()),
         plan,
         "the collected snapshot serves later plans; the source is not read again"
     );
@@ -1307,8 +1363,8 @@ fn a_model_free_parent_collects_rows_when_its_child_plans_a_static_lane() -> Tes
         "nika: child\nmodel: openai/gpt-4.1\ntasks:\n  say:\n    infer: { prompt: child }\n";
     let mut driver = admitted_driver(&[("root.nika", root), ("child.nika", child)])?;
     driver.probe_source = codex_rows;
-    let root_plan = driver.resolve_access_plan(None, None);
-    assert!(root_plan.lanes.is_empty());
+    let root_plan = driver.resolve_access_plan(None, None, &BTreeMap::new());
+    assert!(root_plan.lanes().next().is_none());
     assert!(
         driver.access_probes.get().is_none(),
         "the parent alone reads no row"
@@ -1318,9 +1374,9 @@ fn a_model_free_parent_collects_rows_when_its_child_plans_a_static_lane() -> Tes
     let (_, _, workflow, report) = child_driver
         .load_child(&child_call())
         .map_err(|error| std::io::Error::other(error.message))?;
-    let child_plan = child_driver.child_access_plan(&workflow, &report);
+    let child_plan = child_driver.child_access_plan(&workflow, &report, &BTreeMap::new());
     assert_eq!(
-        child_plan.seat.as_deref(),
+        child_plan.seats().first().copied(),
         Some("codex"),
         "the child's lane read the rows"
     );
@@ -1343,14 +1399,14 @@ fn attached_rows_preset_the_child_cell_without_collecting() -> TestResult<()> {
     let runtime = driver
         .compose("")?
         .with_access_probes(Vec::new())
-        .with_access_plan(driver.resolve_access_plan(None, None))?;
+        .with_access_plan(driver.resolve_access_plan(None, None, &BTreeMap::new()))?;
     let child_driver = &runtime.child_driver;
     let (_, _, workflow, report) = child_driver
         .load_child(&child_call())
         .map_err(|error| std::io::Error::other(error.message))?;
-    let child_plan = child_driver.child_access_plan(&workflow, &report);
+    let child_plan = child_driver.child_access_plan(&workflow, &report, &BTreeMap::new());
     assert!(
-        child_plan.seat.is_none(),
+        child_plan.seats().is_empty(),
         "the attached (empty) rows, not the source"
     );
     assert!(

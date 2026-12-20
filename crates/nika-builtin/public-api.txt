@@ -545,6 +545,7 @@ pub fn nika_builtin::write_origins::WriteOrigins::adopt(&self, path: &str, file:
 pub fn nika_builtin::write_origins::WriteOrigins::new(staging: std::path::PathBuf) -> Self
 pub fn nika_builtin::write_origins::WriteOrigins::origin(&self, path: &str) -> core::option::Option<nika_builtin::write_origins::WriteOrigin>
 pub fn nika_builtin::write_origins::WriteOrigins::staging(&self) -> &std::path::Path
+pub fn nika_builtin::write_origins::WriteOrigins::traced_in(self, traces: std::path::PathBuf) -> Self
 impl core::fmt::Debug for nika_builtin::write_origins::WriteOrigins
 pub fn nika_builtin::write_origins::WriteOrigins::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<D> owo_colors::OwoColorize for nika_builtin::write_origins::WriteOrigins
@@ -1574,6 +1575,7 @@ pub fn nika_builtin::write_origins::WriteOrigins::adopt(&self, path: &str, file:
 pub fn nika_builtin::write_origins::WriteOrigins::new(staging: std::path::PathBuf) -> Self
 pub fn nika_builtin::write_origins::WriteOrigins::origin(&self, path: &str) -> core::option::Option<nika_builtin::write_origins::WriteOrigin>
 pub fn nika_builtin::write_origins::WriteOrigins::staging(&self) -> &std::path::Path
+pub fn nika_builtin::write_origins::WriteOrigins::traced_in(self, traces: std::path::PathBuf) -> Self
 impl core::fmt::Debug for nika_builtin::write_origins::WriteOrigins
 pub fn nika_builtin::write_origins::WriteOrigins::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<D> owo_colors::OwoColorize for nika_builtin::write_origins::WriteOrigins
@@ -1633,8 +1635,10 @@ pub fn nika_builtin::live::LiveInspect::cost(&self) -> serde_json::value::Value
 pub fn nika_builtin::live::LiveInspect::dag_info(&self) -> serde_json::value::Value
 pub fn nika_builtin::live::LiveInspect::records(&self) -> serde_json::value::Value
 pub fn nika_builtin::live::LiveInspect::threads(&self) -> serde_json::value::Value
+pub fn nika_builtin::card(name: &str) -> core::option::Option<serde_json::value::Value>
 pub fn nika_builtin::is_proc_device(dev: u64) -> bool
 pub fn nika_builtin::is_process_environment(path: &std::path::Path) -> bool
+pub fn nika_builtin::needs_json() -> alloc::vec::Vec<serde_json::value::Value>
 pub fn nika_builtin::output_schema(name: &str) -> core::option::Option<serde_json::value::Value>
 pub fn nika_builtin::reach_holds(reach: &[alloc::string::String], path: &str) -> core::option::Option<bool>
 pub fn nika_builtin::tool_defs() -> alloc::vec::Vec<nika_kernel_ai::provider::ToolDef>

@@ -55,6 +55,29 @@ map="$KIT/scripts/session-context.sh"
 grep -qF 'Ask the human for:' "$map" || bad "the session map lost « Ask the human for: »"
 grep -qF 'Never make them wait for:' "$map" || bad "the session map lost « Never make them wait for: »"
 
+# The intent hint offers once and writes nothing before a yes: a keyword that
+# matched by mistake must never leave a file nobody asked for.
+hint="$KIT/scripts/intent-hint.sh"
+note="$KIT/scripts/nika-intent.py"
+grep -qF 'offer ONCE' "$hint" || bad "the intent hint no longer offers once"
+grep -qF 'ask before creating any file' "$hint" || bad "the intent hint may write a file before a yes"
+grep -qF 'offer it ONCE' "$note" || bad "the engine's intent note no longer offers once"
+grep -qF 'On yes, run' "$note" || bad "the engine's intent note writes the workflow before a yes"
+
+# One list of what needs the person, the same wherever the kit states it.
+for page in skills/nika-authoring/SKILL.md \
+  skills/nika-authoring/references/decisions-and-effects.md \
+  scripts/session-context.sh scripts/intent-hint.sh scripts/nika-intent.py; do
+  folded="$(tr '\n' ' ' <"$KIT/$page" | tr -s ' ')"
+  for item in 'outside the machine or one' 'a write outside the project' \
+    'or a paid model when none is set' 'cannot be undone' 'publishing'; do
+    case "$folded" in
+      *"$item"*) ;;
+      *) bad "$page leaves « $item » out of what needs the person" ;;
+    esac
+  done
+done
+
 if [ "$FAILS" -eq 0 ]; then echo "all green"; else
   echo "$FAILS failure(s)"
   exit 1

@@ -10,7 +10,7 @@ affects_crates: ["nika-screen", "nika-ocr", "nika-a11y", "nika-input", "nika-bro
 affects_layers: ["L1"]
 supersedes: []
 superseded_by: []
-related: ["ADR-003", "ADR-005", "ADR-014", "ADR-016", "ADR-017", "ADR-083", "ADR-090", "ADR-091", "ADR-095"]
+related: ["ADR-003", "ADR-005", "ADR-014", "ADR-016", "ADR-017", "ADR-083", "ADR-090", "ADR-091", "ADR-095", "ADR-161"]
 requires: ["ADR-003"]
 enables: []
 amends: []
@@ -23,6 +23,11 @@ follow_ups: ["per-guard impl review at each M2.X close", "DEF-1 KernelError seal
 ---
 
 # ADR-081: L1 effect-crate guard contract · 7 security guards as forever crate-admission criteria
+
+> **Amended 2026-12-17 by ADR-161.** The five computer-use crates (`nika-screen`,
+> `nika-ocr`, `nika-a11y`, `nika-input`, `nika-browser`) and their kernel traits were removed
+> because nothing implemented or called them. Their codes NIKA-1000..1499 stay reserved. The
+> contract below still binds any computer-use crate that comes back.
 
 ## Context
 

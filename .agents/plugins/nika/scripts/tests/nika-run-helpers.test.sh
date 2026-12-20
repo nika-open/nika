@@ -198,21 +198,43 @@ chmod +x "$ROOT/no-server/curl" "$ROOT/server/curl"
 NO_SERVER="$ROOT/no-server:/usr/bin:/bin"
 SERVER="$ROOT/server:/usr/bin:/bin"
 out="$(env -i PATH="$NO_SERVER" OPENAI_API_KEY=sk-test-value "$HERE/nika-pick-model.sh" || true)"
-check "picker prints a route for a present key" "$out" "--model openai/"
-check "picker says a key route is billed per call" "$out" "paid · openai/"
-check "picker names the key by its variable" "$out" "on your OPENAI_API_KEY"
+check "picker names no model of its own without the binary's catalog" "$out" "No model is ready"
+check "picker says the key is set and that no catalog could be read" "$out" "OPENAI_API_KEY is set, but no catalog could be read to name a model for it"
+refuse "picker does not blame a catalog it could not read" "$out" "catalog names no model"
+refuse "picker does not tell someone with a key to export one" "$out" "export ANTHROPIC_API_KEY"
+refuse "picker offers no key route it cannot name from the catalog" "$out" "openai/"
 refuse "picker never prints the key value" "$out" "sk-test-value"
 PICK="$(mktemp -d)"
 cat >"$PICK/nika" <<'EOF_PICK'
 #!/usr/bin/env bash
-[ "$1 $2" = "catalog --json" ] && echo '{"providers":[{"id":"openai","cheap_model":"from-the-catalog"}]}'
+[ "$1 $2" = "catalog --json" ] && echo '{"providers":[{"id":"openai","strongest_model":"from-the-catalog","default_model":"middle-one","cheap_model":"small-one"},{"id":"mistral","default_model":"middle-mistral","cheap_model":"small-mistral"},{"id":"deepseek","default_model":"only-one","cheap_model":"only-one"},{"id":"gemini","strongest_model":"bad name; touch pwned","default_model":"plain-default"},{"id":"xai","strongest_model":"top-grok","default_model":"top-grok","cheap_model":"small-grok"}]}'
 exit 0
 EOF_PICK
 chmod +x "$PICK/nika"
 out="$(env -i PATH="$NO_SERVER" NIKA_BIN="$PICK/nika" OPENAI_API_KEY=sk-test-value "$HERE/nika-pick-model.sh" || true)"
-check "picker reads the model name from the binary's catalog" "$out" "--model openai/from-the-catalog"
+check "picker takes the strongest model the catalog names for the provider" "$out" "--model openai/from-the-catalog"
+check "picker says a key route is billed per call" "$out" "paid · openai/from-the-catalog, on your OPENAI_API_KEY · the strongest model of this provider · billed per call"
+check "picker names the cheaper tier beside the strongest model" "$out" "openai/small-one costs less"
+refuse "picker never takes the cheaper tier for a key" "$out" "--model openai/small-one"
+refuse "picker never prints the key value" "$out" "sk-test-value"
 out="$(env -i PATH="$NO_SERVER" NIKA_BIN="$PICK/nika" MISTRAL_API_KEY=sk-test-value "$HERE/nika-pick-model.sh" || true)"
-check "picker keeps a known name when the catalog has no row" "$out" "--model mistral/mistral-small-latest"
+check "picker takes the default model when the catalog names no strongest one" "$out" "--model mistral/middle-mistral"
+check "picker still names the cheaper tier there" "$out" "mistral/small-mistral costs less"
+refuse "picker calls no model the strongest without the catalog's claim" "$out" "the strongest model"
+out="$(env -i PATH="$NO_SERVER" NIKA_BIN="$PICK/nika" DEEPSEEK_API_KEY=sk-test-value "$HERE/nika-pick-model.sh" || true)"
+check "picker takes the one model of a provider with a single tier" "$out" "--model deepseek/only-one"
+refuse "picker names no cheaper tier when there is none" "$out" "costs less"
+out="$(env -i PATH="$NO_SERVER" NIKA_BIN="$PICK/nika" GEMINI_API_KEY=sk-test-value "$HERE/nika-pick-model.sh" || true)"
+check "picker drops a model name that is not a plain name" "$out" "--model gemini/plain-default"
+refuse "picker prints no model name that is not a plain name" "$out" "touch pwned"
+out="$(env -i PATH="$NO_SERVER" NIKA_BIN="$PICK/nika" XAI_API_KEY=sk-test-value "$HERE/nika-pick-model.sh" || true)"
+check "picker reads an xAI key as a key route" "$out" "paid · xai/top-grok, on your XAI_API_KEY · the strongest model of this provider · billed per call · xai/small-grok costs less"
+out="$(env -i PATH="$NO_SERVER" NIKA_BIN="$PICK/nika" MISTRAL_API_KEY=sk-test-value XAI_API_KEY=sk-test-value "$HERE/nika-pick-model.sh" || true)"
+check "picker keeps the earlier key routes ahead of an xAI key" "$out" "--model mistral/middle-mistral"
+out="$(env -i PATH="$NO_SERVER" NIKA_BIN="$PICK/nika" GROQ_API_KEY=sk-test-value "$HERE/nika-pick-model.sh" || true)"
+check "picker passes over a key whose provider the catalog does not list" "$out" "No model is ready"
+check "picker names that key in its advice" "$out" "GROQ_API_KEY is set, but this binary's catalog names no model for it"
+refuse "picker does not say a catalog it read could not be read" "$out" "no catalog could be read"
 
 # The stub answers `check <file> --json [flag value]` from one document per
 # file and route: <file>.json alone, <file>@<value>.json under a flag. With no
@@ -221,7 +243,7 @@ cat >"$PICK/nika" <<'EOF_PICK'
 #!/usr/bin/env bash
 here="${0%/nika}"
 case "$1 $2" in
-  "catalog --json") echo '{"providers":[{"id":"openai","cheap_model":"from-the-catalog"}]}' ;;
+  "catalog --json") echo '{"providers":[{"id":"openai","strongest_model":"from-the-catalog","cheap_model":"small-one"}]}' ;;
   "welcome --json") cat "$here/welcome.json" 2>/dev/null ;;
   check\ *)
     doc="${2##*/}"
@@ -407,6 +429,9 @@ else
   echo "FAIL the probe asked: $(cat "$ROOT/asked")"
   FAILS=$((FAILS + 1))
 fi
+# A key is billed per call: a local model that answers comes first.
+out="$(env -i PATH="$ROOT/server:/usr/bin:/bin" OPENAI_API_KEY=sk-test-value "$HERE/nika-pick-model.sh" || true)"
+check "picker prefers a local model to a key" "$out" "--model ollama/small-local:4b"
 
 # ── the intent hint: one hint per session, silence otherwise
 export CLAUDE_PLUGIN_DATA="$ROOT/plugin-data"
@@ -453,6 +478,52 @@ for prompt in \
   n=$((n + 1))
   out="$(hint "{\"session_id\":\"w$n\",\"prompt\":\"$prompt\"}")"
   refuse "hint stays silent on a one-off: $prompt" "$out" "additionalContext"
+done
+
+# The hint reads the person's sentence and nothing else in the payload (#2506).
+out="$(hint '{"session_id":"p1","cwd":"/work/weekly-reports","transcript_path":"/home/u/projects/cron-tools/s.jsonl","prompt":"Fix the typo in the README"}')"
+refuse "a folder name is not the person's sentence" "$out" "additionalContext"
+out="$(hint '{"session_id":"p2","cwd":"/work/nika-demo","prompt":"Every Monday, summarize my notes and post them to Slack"}')"
+check "a project folder named after nika still gets its hint" "$out" "additionalContext"
+out="$(hint '{"prompt":"Every Monday, summarize my notes and post them to Slack","session_id":"p3","cwd":"/work/demo"}')"
+check "the prompt is read wherever the payload puts it" "$out" "additionalContext"
+out="$(hint '{"session_id":"p4", "prompt" : "R\u00e9sume \"mes notes\" tous les lundis", "cwd":"/work/demo"}')"
+check "a prompt is read past an escaped quote" "$out" "additionalContext"
+out="$(hint '{"session_id":"p5","cwd":"/work/every day","prompt":"Rename \"a\" to \"b\""}')"
+refuse "and never past its own end" "$out" "additionalContext"
+# A message the host wrote is nobody's request, and leaves the session its hint.
+out="$(hint '{"session_id":"h1","prompt":"<task-notification><status>completed</status><result>The vendor added cron deployments and bills every day.</result></task-notification>"}')"
+refuse "a task notification gets no hint" "$out" "additionalContext"
+out="$(hint '{"session_id":"h1","prompt":"Every Monday, summarize my notes and post them to Slack"}')"
+check "and the session keeps its hint for a real request" "$out" "additionalContext"
+out="$(hint '{"session_id":"h2","prompt":"\n  <system-reminder>The daily digest runs every week.</system-reminder>"}')"
+refuse "a relay that opens after blank lines gets none either" "$out" "additionalContext"
+# A schedule word said in passing is not a request; asked for, it is.
+for prompt in \
+  'What does the fifth field of a cron line mean?' \
+  'Why did my cron job fail last night?' \
+  'Is the daily limit reset at midnight?' \
+  'Write a function that formats the weekly report' \
+  'Summarize the daily standup notes in this file' \
+  'Explain how weekly cohorts are computed' \
+  'Is it billed monthly?'; do
+  n=$((n + 1))
+  out="$(hint "{\"session_id\":\"w$n\",\"prompt\":\"$prompt\"}")"
+  refuse "hint stays silent on a passing word: $prompt" "$out" "additionalContext"
+  out="$(hint "{\"session_id\":\"w$n\",\"prompt\":\"Every Monday, summarize my notes and post them to Slack\"}")"
+  check "and that session keeps its hint" "$out" "additionalContext"
+done
+for prompt in \
+  'Send me a weekly digest of the open issues' \
+  'I need a daily backup of the uploads folder' \
+  'Set up a cron job that pings the API and writes the status to status.md' \
+  'Run this script daily' \
+  'Email the sales report monthly' \
+  'Can you send it weekly?' \
+  'Add this script to cron'; do
+  n=$((n + 1))
+  out="$(hint "{\"session_id\":\"w$n\",\"prompt\":\"$prompt\"}")"
+  check "hint fires on a schedule asked for: $prompt" "$out" "additionalContext"
 done
 
 # ── the waiting-run notice at session start, and the monitor's single pass

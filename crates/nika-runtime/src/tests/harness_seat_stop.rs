@@ -764,7 +764,7 @@ async fn a_typed_seat_stopped_before_its_first_prompt_fails_with_its_timeout_alo
     )
     .expect("fixture parses");
     let plan = declared_plan(&wf);
-    assert!(plan.is_admitted(), "{:?}", plan.pin_refusal);
+    assert!(plan.is_admitted(), "{:?}", plan.pin_refusal());
     let streamed = Arc::new(Notify::new());
     let (sessions, handed_back) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
     let seat = RefusesItsFirstPrompt {

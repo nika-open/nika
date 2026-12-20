@@ -3,7 +3,9 @@
 
 //! RFC 8288 `Link` header fields, parsed (#2331): the links an answer announces in its headers
 //! (a linkset, the next page, a canonical address), each with its target resolved against the
-//! answer's URL. The parse follows the algorithm of RFC 8288 Appendix B: a field holds
+//! answer's URL. One parser for both outputs that read the header: the `links` of
+//! `response.headers: true` ([`links_of`]) and the `alternates` of `mode: metadata`
+//! ([`alternates`], #2389). The parse follows the algorithm of RFC 8288 Appendix B: a field holds
 //! comma-separated link values, a comma inside `<...>` or a quoted string does not end one, a
 //! parameter name is case-insensitive, an unquoted parameter value runs to the next `;` or `,`
 //! (`type=application/linkset+json`, an unquoted `anchor=https://...`), the first occurrence of a
@@ -37,12 +39,6 @@ pub(crate) struct WebLink {
 impl WebLink {
     /// The link as a workflow reads it: `{href, rel, anchor, type, hreflang, title, params}`.
     pub(crate) fn to_value(&self) -> Value {
-        let param = |name: &str| {
-            self.params
-                .iter()
-                .find(|(key, _)| key == name)
-                .map(|(_, value)| value.clone())
-        };
         let others: Map<String, Value> = self
             .params
             .iter()
@@ -53,11 +49,19 @@ impl WebLink {
             "href": self.href,
             "rel": self.rel,
             "anchor": self.anchor,
-            "type": param("type"),
-            "hreflang": param("hreflang"),
-            "title": param("title"),
+            "type": self.param("type"),
+            "hreflang": self.param("hreflang"),
+            "title": self.param("title"),
             "params": others,
         })
+    }
+
+    /// The value of the parameter `name` (lowercase), when the link has one.
+    fn param(&self, name: &str) -> Option<&str> {
+        self.params
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
     }
 }
 
@@ -68,13 +72,29 @@ pub(crate) fn links_of(headers: &[(String, String)], base: &str) -> Vec<WebLink>
     headers
         .iter()
         .filter(|(name, _)| name.eq_ignore_ascii_case("link"))
-        .flat_map(|(_, value)| parse_field(value, base.as_ref()))
+        .flat_map(|(_, value)| parse_field(value, base.as_ref(), MAX_LINKS))
         .take(MAX_LINKS)
         .collect()
 }
 
-/// One `Link` field value: its link values, a malformed one skipped.
-fn parse_field(field: &str, base: Option<&url::Url>) -> Vec<WebLink> {
+/// The `alternates` of `mode: metadata` one `Link` field value announces (the fields of an answer
+/// joined by commas read as one): each link whose relation types hold `alternate` and that names
+/// an `hreflang`, as `{lang, href}`, targets resolved against `base`. Every one is kept: a site
+/// may announce more languages than `links` lists.
+pub(crate) fn alternates(field: &str, base: &str) -> Vec<Value> {
+    let base = url::Url::parse(base).ok();
+    parse_field(field, base.as_ref(), usize::MAX)
+        .iter()
+        .filter(|link| link.rel.iter().any(|rel| rel == "alternate"))
+        .filter_map(|link| {
+            let lang = link.param("hreflang")?;
+            Some(json!({"lang": lang, "href": link.href}))
+        })
+        .collect()
+}
+
+/// One `Link` field value: its first `most` link values, a malformed one skipped.
+fn parse_field(field: &str, base: Option<&url::Url>, most: usize) -> Vec<WebLink> {
     let mut cursor = Cursor::new(field);
     let mut links = Vec::new();
     loop {
@@ -86,7 +106,7 @@ fn parse_field(field: &str, base: Option<&url::Url>) -> Vec<WebLink> {
             Some(link) => links.push(link),
             None => cursor.skip_to_next_value(),
         }
-        if links.len() == MAX_LINKS {
+        if links.len() >= most {
             break;
         }
     }
@@ -471,6 +491,51 @@ mod tests {
         let links = link(r#"</a>; rel=next, </b>; title="open, </c>; rel=prev"#);
         let hrefs: Vec<&Value> = links.iter().map(|link| &link["href"]).collect();
         assert_eq!(hrefs, [&json!("https://id.example/a")]);
+    }
+
+    /// #2389 · the `alternates` of `mode: metadata` read the header `links` reads: a comma inside a
+    /// quoted title or a target splits nothing, relation types are words in any case, a target is
+    /// resolved against the answer, and a link without `hreflang` is no alternate.
+    #[test]
+    fn alternates_come_from_the_same_parse() {
+        let field = r#"<https://a.example/fr>; rel="alternate"; title="Prix, tarifs"; hreflang="fr", </de?ids=1,2>; REL="Stylesheet ALTERNATE"; hreflang=de; hreflang=at, </feed>; rel=alternate; type="application/rss+xml", </next>; rel=next; hreflang=en"#;
+        assert_eq!(
+            alternates(field, "https://id.example/01/x"),
+            [
+                json!({"lang": "fr", "href": "https://a.example/fr"}),
+                json!({"lang": "de", "href": "https://id.example/de?ids=1,2"}),
+            ]
+        );
+        // Each alternate is a link of the other output, at the same address.
+        let links = links_of(
+            &[("link".to_owned(), field.to_owned())],
+            "https://id.example/01/x",
+        );
+        let of: Vec<(Option<&str>, &str)> = (links.iter().take(2))
+            .map(|link| (link.param("hreflang"), link.href.as_str()))
+            .collect();
+        assert_eq!(
+            of,
+            [
+                (Some("fr"), "https://a.example/fr"),
+                (Some("de"), "https://id.example/de?ids=1,2"),
+            ]
+        );
+    }
+
+    /// A site that announces more languages than `links` lists keeps every alternate.
+    #[test]
+    fn alternates_are_not_cut_at_the_links_bound() {
+        let field = (0..MAX_LINKS + 5)
+            .map(|n| format!("</{n}>; rel=alternate; hreflang=l{n}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let alternates = alternates(&field, "https://a.example/");
+        assert_eq!(alternates.len(), MAX_LINKS + 5);
+        assert_eq!(
+            alternates[MAX_LINKS + 4],
+            json!({"lang": "l68", "href": "https://a.example/68"})
+        );
     }
 
     /// One answer reports at most [`MAX_LINKS`] links.

@@ -36,12 +36,14 @@
     )
 )]
 
+mod card;
 pub(crate) mod chart;
 pub mod core_tools;
 pub mod data;
 pub mod date;
 pub mod decide;
 pub mod defs;
+mod needs;
 mod outputs;
 pub use outputs::output_schema;
 pub mod file;
@@ -80,9 +82,11 @@ use nika_kernel::runtime::tool_executor::{
     ToolErrorMeta, ToolExecError, ToolExecuteDyn, ToolResult,
 };
 
+pub use card::card;
 pub use defs::{TOOLS_EXPORT_VERSION, tool_defs, tools_json};
 pub use image::ImageKeys;
 pub use live::LiveInspect;
+pub use needs::needs_json;
 pub use net_echo::ConnectionEcho;
 pub use permits::{
     FsBoundary, StateFiles, StateRecord, StateRecordStore, StateWrites, WithheldFile,

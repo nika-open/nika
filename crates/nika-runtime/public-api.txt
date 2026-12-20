@@ -1529,6 +1529,53 @@ impl<T> tracing::instrument::Instrument for nika_runtime::UnusedSample
 impl<T> tracing::instrument::WithSubscriber for nika_runtime::UnusedSample
 impl<T> typenum::type_operators::Same for nika_runtime::UnusedSample
 pub type nika_runtime::UnusedSample::Output = T
+pub struct nika_runtime::KnownValues
+impl nika_runtime::KnownValues
+pub fn nika_runtime::KnownValues::gate(&self, task: &nika_schema::raw::task::RawTask) -> core::option::Option<bool>
+pub fn nika_runtime::KnownValues::key(&self) -> alloc::string::String
+pub fn nika_runtime::KnownValues::of_call(&self, child: &nika_schema::raw::workflow::RawWorkflow, args: core::option::Option<&serde_json::value::Value>) -> Self
+pub fn nika_runtime::KnownValues::of_file(wf: &nika_schema::raw::workflow::RawWorkflow) -> Self
+pub fn nika_runtime::KnownValues::of_run(wf: &nika_schema::raw::workflow::RawWorkflow, bound: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> Self
+impl core::clone::Clone for nika_runtime::KnownValues
+pub fn nika_runtime::KnownValues::clone(&self) -> nika_runtime::KnownValues
+impl core::default::Default for nika_runtime::KnownValues
+pub fn nika_runtime::KnownValues::default() -> nika_runtime::KnownValues
+impl core::fmt::Debug for nika_runtime::KnownValues
+pub fn nika_runtime::KnownValues::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_runtime::KnownValues
+impl<T, U> core::convert::Into<U> for nika_runtime::KnownValues where U: core::convert::From<T>
+pub fn nika_runtime::KnownValues::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_runtime::KnownValues where U: core::convert::Into<T>
+pub type nika_runtime::KnownValues::Error = core::convert::Infallible
+pub fn nika_runtime::KnownValues::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_runtime::KnownValues where U: core::convert::TryFrom<T>
+pub type nika_runtime::KnownValues::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_runtime::KnownValues::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_runtime::KnownValues where T: core::clone::Clone
+pub type nika_runtime::KnownValues::Owned = T
+pub fn nika_runtime::KnownValues::clone_into(&self, target: &mut T)
+pub fn nika_runtime::KnownValues::to_owned(&self) -> T
+impl<T> core::any::Any for nika_runtime::KnownValues where T: 'static + ?core::marker::Sized
+pub fn nika_runtime::KnownValues::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_runtime::KnownValues where T: ?core::marker::Sized
+pub fn nika_runtime::KnownValues::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_runtime::KnownValues where T: ?core::marker::Sized
+pub fn nika_runtime::KnownValues::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_runtime::KnownValues where T: core::clone::Clone
+pub unsafe fn nika_runtime::KnownValues::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_runtime::KnownValues
+pub fn nika_runtime::KnownValues::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_runtime::KnownValues where T: core::clone::Clone
+pub fn nika_runtime::KnownValues::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_runtime::KnownValues where T: 'static
+pub fn nika_runtime::KnownValues::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::KnownValues where T: ?core::marker::Sized
+pub fn nika_runtime::KnownValues::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_runtime::KnownValues::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_runtime::KnownValues
+impl<T> tracing::instrument::WithSubscriber for nika_runtime::KnownValues
+impl<T> typenum::type_operators::Same for nika_runtime::KnownValues
+pub type nika_runtime::KnownValues::Output = T
 #[non_exhaustive] pub struct nika_runtime::MissedSlots
 pub nika_runtime::MissedSlots::count: u32
 pub nika_runtime::MissedSlots::first: nika_types::timestamp::Timestamp
@@ -1984,6 +2031,55 @@ impl<T> tracing::instrument::Instrument for nika_runtime::SampleBook
 impl<T> tracing::instrument::WithSubscriber for nika_runtime::SampleBook
 impl<T> typenum::type_operators::Same for nika_runtime::SampleBook
 pub type nika_runtime::SampleBook::Output = T
+#[non_exhaustive] pub struct nika_runtime::TaskSeat
+pub nika_runtime::TaskSeat::over_acp: bool
+pub nika_runtime::TaskSeat::seat: alloc::string::String
+impl core::clone::Clone for nika_runtime::TaskSeat
+pub fn nika_runtime::TaskSeat::clone(&self) -> nika_runtime::TaskSeat
+impl core::cmp::Eq for nika_runtime::TaskSeat
+impl core::cmp::PartialEq for nika_runtime::TaskSeat
+pub fn nika_runtime::TaskSeat::eq(&self, other: &nika_runtime::TaskSeat) -> bool
+impl core::fmt::Debug for nika_runtime::TaskSeat
+pub fn nika_runtime::TaskSeat::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_runtime::TaskSeat
+impl<D> owo_colors::OwoColorize for nika_runtime::TaskSeat
+impl<Q, K> equivalent::Equivalent<K> for nika_runtime::TaskSeat where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_runtime::TaskSeat::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_runtime::TaskSeat where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_runtime::TaskSeat::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_runtime::TaskSeat where U: core::convert::From<T>
+pub fn nika_runtime::TaskSeat::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_runtime::TaskSeat where U: core::convert::Into<T>
+pub type nika_runtime::TaskSeat::Error = core::convert::Infallible
+pub fn nika_runtime::TaskSeat::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_runtime::TaskSeat where U: core::convert::TryFrom<T>
+pub type nika_runtime::TaskSeat::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_runtime::TaskSeat::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_runtime::TaskSeat where T: core::clone::Clone
+pub type nika_runtime::TaskSeat::Owned = T
+pub fn nika_runtime::TaskSeat::clone_into(&self, target: &mut T)
+pub fn nika_runtime::TaskSeat::to_owned(&self) -> T
+impl<T> core::any::Any for nika_runtime::TaskSeat where T: 'static + ?core::marker::Sized
+pub fn nika_runtime::TaskSeat::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_runtime::TaskSeat where T: ?core::marker::Sized
+pub fn nika_runtime::TaskSeat::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_runtime::TaskSeat where T: ?core::marker::Sized
+pub fn nika_runtime::TaskSeat::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_runtime::TaskSeat where T: core::clone::Clone
+pub unsafe fn nika_runtime::TaskSeat::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_runtime::TaskSeat
+pub fn nika_runtime::TaskSeat::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_runtime::TaskSeat where T: core::clone::Clone
+pub fn nika_runtime::TaskSeat::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_runtime::TaskSeat where T: 'static
+pub fn nika_runtime::TaskSeat::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::TaskSeat where T: ?core::marker::Sized
+pub fn nika_runtime::TaskSeat::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_runtime::TaskSeat::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_runtime::TaskSeat
+impl<T> tracing::instrument::WithSubscriber for nika_runtime::TaskSeat
+impl<T> typenum::type_operators::Same for nika_runtime::TaskSeat
+pub type nika_runtime::TaskSeat::Output = T
 #[non_exhaustive] pub struct nika_runtime::WorkflowPause
 pub nika_runtime::WorkflowPause::approval: core::option::Option<nika_runtime::approval::ApprovalTicket>
 pub nika_runtime::WorkflowPause::choices: alloc::vec::Vec<alloc::string::String>
@@ -2033,25 +2129,29 @@ impl<T> tracing::instrument::Instrument for nika_runtime::WorkflowPause
 impl<T> tracing::instrument::WithSubscriber for nika_runtime::WorkflowPause
 impl<T> typenum::type_operators::Same for nika_runtime::WorkflowPause
 pub type nika_runtime::WorkflowPause::Output = T
+pub const nika_runtime::MAX_KNOWN_BYTES: usize
 pub const nika_runtime::UNUSED_ANSWERS_FIELD: &str
 pub fn nika_runtime::access_pin_refusal(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, probes: &[nika_providers_access::probe::ProviderProbe], access_pin: core::option::Option<&str>, model_override: core::option::Option<&str>) -> core::option::Option<nika_runtime_laws::errors::RuntimeError>
 pub fn nika_runtime::budget_floor_refusal(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, budget: core::option::Option<f64>, model_override: core::option::Option<&str>) -> core::option::Option<nika_runtime_laws::errors::RuntimeError>
 pub fn nika_runtime::budget_floor_refusal_bound(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, budget: core::option::Option<f64>, model_override: core::option::Option<&str>, overrides: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>, seated_on_harness: bool) -> core::option::Option<nika_runtime_laws::errors::RuntimeError>
 pub fn nika_runtime::budget_floor_refusal_bound_over(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, budget: core::option::Option<f64>, model_override: core::option::Option<&str>, overrides: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>, seated_on_harness: bool, probes: &[nika_providers_access::probe::ProviderProbe]) -> core::option::Option<nika_runtime_laws::errors::RuntimeError>
-pub fn nika_runtime::budget_floor_refusal_remaining(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, budget: core::option::Option<f64>, (model_override, overrides): (core::option::Option<&str>, &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>), seated_on_harness: bool, probes: &[nika_providers_access::probe::ProviderProbe], settled: &alloc::collections::btree::set::BTreeSet<alloc::string::String>) -> core::option::Option<nika_runtime_laws::errors::RuntimeError>
+pub fn nika_runtime::budget_floor_refusal_remaining(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, budget: core::option::Option<f64>, (model_override, overrides): (core::option::Option<&str>, &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>), (seated_on_harness, plan): (bool, core::option::Option<&nika_providers::plan::ExecutionAccessPlan>), probes: &[nika_providers_access::probe::ProviderProbe], settled: &alloc::collections::btree::set::BTreeSet<alloc::string::String>) -> core::option::Option<nika_runtime_laws::errors::RuntimeError>
 pub fn nika_runtime::budget_floor_refusal_seated(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, budget: core::option::Option<f64>, model_override: core::option::Option<&str>, seated_on_harness: bool) -> core::option::Option<nika_runtime_laws::errors::RuntimeError>
 pub fn nika_runtime::capabilities_of(wf: &nika_schema::raw::workflow::RawWorkflow) -> nika_runtime::compose::RuntimeCapabilities
 pub fn nika_runtime::first_modelless_task(wf: &nika_schema::raw::workflow::RawWorkflow) -> core::option::Option<&str>
-pub fn nika_runtime::harness_agents(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, plan: &nika_providers::plan::ExecutionAccessPlan) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
+pub fn nika_runtime::first_unseated_modelless_task<'w>(wf: &'w nika_schema::raw::workflow::RawWorkflow, plan: &nika_providers::plan::ExecutionAccessPlan) -> core::option::Option<&'w str>
+pub fn nika_runtime::foreign_plan_refusal(wf: &nika_schema::raw::workflow::RawWorkflow, plan: &nika_providers::plan::ExecutionAccessPlan, overrides: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::option::Option<nika_runtime_laws::errors::RuntimeError>
+pub fn nika_runtime::harness_agents(wf: &nika_schema::raw::workflow::RawWorkflow, (model_override, overrides): (core::option::Option<&str>, &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>), plan: &nika_providers::plan::ExecutionAccessPlan) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
 pub fn nika_runtime::modelless_refusal(wf: &nika_schema::raw::workflow::RawWorkflow, plan: &nika_providers::plan::ExecutionAccessPlan) -> core::option::Option<nika_runtime_laws::errors::RuntimeError>
 pub fn nika_runtime::plan_refusal(plan: &nika_providers::plan::ExecutionAccessPlan) -> core::option::Option<nika_runtime_laws::errors::RuntimeError>
 pub fn nika_runtime::production_runtime(default_model: &str, caps: nika_runtime::compose::RuntimeCapabilities, run: core::option::Option<&nika_vocab::run::RunDecl>) -> core::result::Result<nika_runtime::compose::ProdRuntime, nika_runtime_laws::sandbox_select::ComposeError>
 pub fn nika_runtime::project_root_fingerprint(root: &std::path::Path) -> core::option::Option<alloc::string::String>
 pub fn nika_runtime::remaining_cost<'c>(cost: &'c nika_check::cost::CostCeiling, settled: &alloc::collections::btree::set::BTreeSet<alloc::string::String>) -> alloc::borrow::Cow<'c, nika_check::cost::CostCeiling>
 pub fn nika_runtime::required_inputs_refusal(wf: &nika_schema::raw::workflow::RawWorkflow, overrides: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::option::Option<nika_runtime_laws::errors::RuntimeError>
-pub fn nika_runtime::seated_file_credential(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, plan: &nika_providers::plan::ExecutionAccessPlan) -> core::option::Option<alloc::string::String>
+pub fn nika_runtime::seated_file_credential(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, effective: (core::option::Option<&str>, &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>), plan: &nika_providers::plan::ExecutionAccessPlan) -> core::option::Option<alloc::string::String>
 pub fn nika_runtime::seated_on_harness(wf: &nika_schema::raw::workflow::RawWorkflow, (model_override, overrides): (core::option::Option<&str>, &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>), plan: &nika_providers::plan::ExecutionAccessPlan) -> bool
 pub fn nika_runtime::simulated_runtime(default_model: &str, caps: nika_runtime::compose::RuntimeCapabilities, run: core::option::Option<&nika_vocab::run::RunDecl>) -> core::result::Result<nika_runtime::compose::SimRuntime, nika_kernel_core::io::http::HttpError>
+pub fn nika_runtime::task_seats(wf: &nika_schema::raw::workflow::RawWorkflow, task: &nika_schema::raw::task::RawTask, model: &str, plan: &nika_providers::plan::ExecutionAccessPlan) -> alloc::vec::Vec<core::option::Option<nika_runtime::TaskSeat>>
 pub fn nika_runtime::unbounded_breakdown(cost: &nika_check::cost::CostCeiling) -> alloc::string::String
 pub type nika_runtime::ProdRuntime = nika_runtime::Runtime<nika_exec_runner::TokioShell, nika_builtin::BuiltinDispatcher<nika_fs::anchored::AnchoredFs, nika_http::ReqwestHttp, nika_clock::declared_clock::DeclaredClock, nika_runtime::compose::StderrEmitter, nika_builtin::NonInteractive, nika_builtin::live::LiveInspect>, nika_http::ReqwestHttp, nika_runtime::compose::RegistryProvider<nika_http::ReqwestHttp>, nika_builtin::BuiltinDispatcher<nika_fs::anchored::AnchoredFs, nika_http::ReqwestHttp, nika_clock::declared_clock::DeclaredClock, nika_runtime::compose::StderrEmitter, nika_builtin::NonInteractive, nika_builtin::live::LiveInspect>, nika_clock::declared_clock::DeclaredClock>
 pub type nika_runtime::SimRuntime = nika_runtime::Runtime<nika_runtime::simulated::SimulatedShell, nika_runtime::simulated::SimulatedDispatcher<nika_builtin::BuiltinDispatcher<nika_fs::anchored::AnchoredFs, nika_http::ReqwestHttp, nika_clock::declared_clock::DeclaredClock, nika_runtime::compose::StderrEmitter, nika_builtin::NonInteractive, nika_builtin::live::LiveInspect>>, nika_http::ReqwestHttp, nika_runtime::compose::RegistryProvider<nika_http::ReqwestHttp>, nika_runtime::simulated::SimulatedDispatcher<nika_builtin::BuiltinDispatcher<nika_fs::anchored::AnchoredFs, nika_http::ReqwestHttp, nika_clock::declared_clock::DeclaredClock, nika_runtime::compose::StderrEmitter, nika_builtin::NonInteractive, nika_builtin::live::LiveInspect>>, nika_clock::declared_clock::DeclaredClock>

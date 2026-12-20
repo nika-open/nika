@@ -539,6 +539,27 @@ impl VerbAgentError {
         self
     }
 
+    /// `lane`, the route this failure left, with what its session was sent and confirmed when
+    /// the session refused the selection before the prompt (spec 01 §run · « Four facts », kept
+    /// for each route tried, apart): the record of a route left never borrows another route's
+    /// facts. Any other failure leaves `lane` as it was.
+    #[must_use]
+    pub fn witnessed(
+        &self,
+        lane: nika_types::access::AccessPlan,
+    ) -> nika_types::access::AccessPlan {
+        let Self::Harness { source, .. } = self else {
+            return lane;
+        };
+        let refused = (lane.requirement.as_deref()).and_then(|asked| {
+            crate::selection::refused_evidence(asked, Some(lane.model.clone()), source)
+        });
+        match refused {
+            Some(evidence) => lane.with_selection(Some(evidence)),
+            None => lane,
+        }
+    }
+
     /// The spend the failed loop had already incurred, when the variant
     /// carries one AND it could price to anything (a zero-signal spend
     /// reads as `None` — nothing to meter, nothing to decorate).

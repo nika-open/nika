@@ -50,8 +50,12 @@ pub struct AgentInput {
     /// provider path — run the native loop even when a seat is attached
     /// for another lane (the plan routes, never the seat's presence).
     pub native_only: bool,
-    /// The workflow's authored access selection (`run.access` ·
-    /// `run.reasoning`): its native effort is applied exactly (every
+    /// The seat the frozen plan routes THIS task to, by its id: the one
+    /// attached under that name, or the task fails before any session.
+    /// `None` outside a plan's routing.
+    pub seat: Option<String>,
+    /// The authored access selection that serves this task (its own
+    /// `access:`/`reasoning:`, else the run's): its native effort is applied exactly (every
     /// native-loop turn, or the harness session's own option) or refused
     /// before the first model call, and the output carries the receipt.
     pub requirement: Option<nika_types::access::AccessRequirement>,
@@ -194,6 +198,7 @@ impl AgentInput {
             permits: None,
             gate_answer: None,
             native_only: false,
+            seat: None,
             requirement: None,
             cancel: None,
             stopped: None,

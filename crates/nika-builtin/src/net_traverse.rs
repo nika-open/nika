@@ -61,7 +61,7 @@
 use std::collections::VecDeque;
 
 use nika_extract::page_digest_discovering;
-use nika_kernel::io::http::{HttpGetDyn, HttpRequest};
+use nika_kernel::io::http::{AcceptedStatuses, HttpGetDyn, HttpRequest};
 use nika_types::net::{MAX_TRAVERSE_PAGES, TRAVERSE_EXCLUDED_KEYS};
 
 use crate::{Args, BuiltinFailure, BuiltinOutcome};
@@ -289,7 +289,11 @@ async fn fetch_page<H: HttpGetDyn>(
     page_url: &str,
     is_root: bool,
 ) -> Result<Fetched, BuiltinFailure> {
-    let response = match http.get(HttpRequest::get(page_url)).await {
+    // A page is a 2xx: the body of any other answer is never read, so a cut or oversized error
+    // page cannot hide its status (#2388).
+    let mut request = HttpRequest::get(page_url);
+    request.accepted = Some(AcceptedStatuses::Success);
+    let response = match http.get(request).await {
         Ok(response) => response,
         Err(e) => {
             if is_root {

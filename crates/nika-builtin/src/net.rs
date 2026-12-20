@@ -335,7 +335,7 @@ pub(crate) async fn fetch_with_echo<
         echo: echo.as_ref(),
         clock,
     };
-    match fetch_value(http, fs, boundary, args, jq_clock, call).await {
+    let (outcome, warning) = match fetch_value(http, fs, boundary, args, jq_clock, call).await {
         Ok(value) => match &echo {
             Some(echo) => echo.release(value),
             None => (Ok(value), None),
@@ -345,7 +345,10 @@ pub(crate) async fn fetch_with_echo<
             Some(echo) => echo.release_failure(failure),
             None => (Err(failure), None),
         },
-    }
+    };
+    // The scan read the answers as received; the workflow reads them as shown.
+    let outcome = outcome.map_err(|failure| response::masked_failure(failure, secrets));
+    (outcome, warning)
 }
 
 /// One fetch as [`fetch_with_echo`] prepared it: its URL (the connection's resolved one, or
@@ -381,7 +384,7 @@ async fn fetch_value<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn, K: C
     if args.contains_key("traverse") {
         return crate::net_traverse::traverse(http, url, args).await;
     }
-    let response_policy = response::Policy::parse(args, C)?;
+    let response_policy = response::Policy::parse(args, C)?.with_secrets(secrets);
     let method = opt_str(args, "method", C)?.unwrap_or("GET").to_uppercase();
     let (mode, selector) = extraction_mode(args, C)?;
 
@@ -404,11 +407,9 @@ async fn fetch_value<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn, K: C
     // Read on the injected clock the runtime times the task's budget on, which started before
     // this point: a request still out when the task's `timeout:` has run is the task timing out.
     let started = clock.now();
-    // MUTATION (equivalent under the mock): GET/HEAD route to .get(), all
-    // else to .post() — but a test double serves both identically and the
-    // recorded request carries its own method, so deleting this arm is
-    // behaviorally invisible in tests. Real transports differ (GET has no
-    // body); the per-method `request.method` mapping IS pinned below.
+    // MUTATION (equivalent under the mock): GET/HEAD route to .get(), all else to .post(); a test
+    // double serves both alike and the request carries its own method, so deleting this arm is
+    // invisible in tests. Real transports differ (GET has no body); `request.method` IS pinned.
     let response = match http_method {
         HttpMethod::Get | HttpMethod::Head => http.get(request).await,
         _ => http.post(request).await,
@@ -434,17 +435,21 @@ async fn fetch_value<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn, K: C
     // CPU-heavy parse runs on the blocking pool — a 64 MiB HTML parse or
     // a heavy jq must not starve the async executor (the data::jq /
     // nika-ocr precedent). `Bytes` is Arc-backed: the clone is cheap.
+    let landed = match response.final_url.as_str() {
+        "" => url,
+        landed => landed,
+    };
     let plan = ExtractPlan {
         mode,
         body: response.body.clone(),
         content_type: response.headers.get("content-type").cloned(),
-        link_header: response.headers.get("link").cloned(),
+        link_header: (response.headers.get("link"))
+            .map(|link| response::masked(secrets, link.clone())),
+        link_base: (response::observation_url(landed))
+            .map_or_else(String::new, |base| response::masked(secrets, base)),
         // Transport credentials authenticate the fetch, never its derived links.
-        base_url: crate::wire::redact_url(if response.final_url.is_empty() {
-            url
-        } else {
-            &response.final_url
-        }),
+        base_url: response::masked(secrets, crate::wire::redact_url(landed)),
+        secrets: secrets.clone(),
         selector,
         jq: if mode == ExtractMode::Jq {
             Some(req_str(args, "jq", C)?.to_owned())
@@ -484,7 +489,8 @@ async fn extracted(plan: ExtractPlan, code: &'static str) -> BuiltinOutcome {
         })
 }
 
-/// The refusal (`code`) of a status the response policy does not admit. `details.status_code`
+/// The refusal (`code`) of a status the response policy does not admit, judged at the answer's
+/// head: its body was not read (#2388). `details.status_code`
 /// carries the status (stdlib §fetch · normative): branching on 403 vs 429 must never mean parsing
 /// the human message.
 fn status_refusal(
@@ -561,6 +567,11 @@ struct ExtractPlan {
     /// The response `Link:` header (RFC 8288) — `mode: metadata` mines
     /// it for hreflang alternates.
     link_header: Option<String>,
+    /// What a relative target of that header resolves against: the answer's route, without its
+    /// userinfo, query or fragment, as the `links` of `response.headers: true` do.
+    link_base: String,
+    /// The run's secrets, masked again in each alternate once it is resolved.
+    secrets: RequestSecrets,
     base_url: String,
     selector: Option<String>,
     jq: Option<String>,
@@ -631,8 +642,9 @@ impl ExtractPlan {
                     && let Some(header) = self.link_header.as_deref()
                     && let Some(object) = value.as_object_mut()
                 {
-                    let entries = nika_extract::link_header::parse_link_header(header);
-                    let alternates = nika_extract::link_header::alternates(&entries);
+                    let alternates = (web_link::alternates(header, &self.link_base).into_iter())
+                        .map(|alternate| response::masked_value(alternate, &self.secrets))
+                        .collect::<Vec<_>>();
                     if !alternates.is_empty() {
                         object.insert(
                             "alternates".to_owned(),
@@ -1104,6 +1116,9 @@ mod tests;
 
 #[cfg(test)]
 mod observation_tests;
+
+#[cfg(test)]
+mod secret_tests;
 
 // `pub(crate)`: the dispatcher's own tests drive a fetch on its fake clock (`Ticking`).
 #[cfg(test)]

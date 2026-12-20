@@ -59,6 +59,7 @@ mod resume_recovered;
 mod resume_setup;
 mod teardown;
 mod thread;
+mod trace_home;
 // ADR-111 · the outbound pause delivery lives in the host member
 // (ADR-110 precedent — compute descends, render stays).
 use nika_cli_host::notify;
@@ -101,15 +102,11 @@ use execution_adapter::{AdmittedWorld, run_admitted};
 /// did rides the `run_settled` envelope (#2285); the stderr line is said
 /// when it removed anything.
 fn run_start_gc(
-    no_gc: bool,
-    dry_run: bool,
+    traces: &std::path::Path,
+    (no_gc, dry_run): (bool, bool),
     resumed: Option<&std::path::Path>,
 ) -> nika_cli_host::retention::RunStartGc {
-    let gc = nika_cli_host::retention::collect_at_run_start(
-        std::path::Path::new(nika_dap::store::TRACE_DIR),
-        (no_gc, dry_run),
-        resumed,
-    );
+    let gc = nika_cli_host::retention::collect_at_run_start(traces, (no_gc, dry_run), resumed);
     if let Some(line) = gc.line() {
         eprintln!("{line}");
     }
@@ -237,6 +234,7 @@ pub fn run(
 /// Resolve output/ceiling and run the opportunistic trace collection,
 /// which keeps the trace `resume` names.
 fn preflight(
+    file: &str,
     output: Option<&str>,
     json: bool,
     max_cost_usd: Option<f64>,
@@ -251,7 +249,8 @@ fn preflight(
         epilogue::emit_diagnostic(&e.to_string(), output_json || json);
         Box::new(RunVerdict::bare(exit::ENV))
     })?;
-    let gc = run_start_gc(no_gc, dry_run, resume.and_then(|r| r.trace.as_deref()));
+    let resumed = resume.and_then(|r| r.trace.as_deref());
+    let gc = run_start_gc(&trace_home::of(file), (no_gc, dry_run), resumed);
     Ok((output_json, max_cost_usd, gc))
 }
 
@@ -263,10 +262,9 @@ fn preflight(
 /// access CAN serve a model, the CHOSEN path is announced with its
 /// billing class (R-4 · the rich announce: the choice is a fact worth
 /// hearing, never a silent pick). Machine lanes stay silent (the trace
-/// carries the fields). Then what the seats of the children say (#2424): a child on the success
-/// path whose seat cannot run fails the run when it is reached, a fallback only if it is reached,
-/// and each line names the seat's own sign-in; machine lanes read the same lines and actions on
-/// the prologue's `access_children` field.
+/// carries the fields). Then the fallback children whose seat cannot run (#2424), each with the
+/// seat's own sign-in; machine lanes read the same lines and actions on the prologue's
+/// `access_children` field. A blocked child of the main path stopped the run before this.
 fn announce_access(
     plan: &nika_providers::ExecutionAccessPlan,
     children: &nika_cli_host::oracle::ChildAccess,
@@ -275,9 +273,6 @@ fn announce_access(
 ) {
     if json || output_json || mode == RenderMode::Quiet {
         return;
-    }
-    for blocker in &children.blockers {
-        eprintln!("{blocker} · this run fails when it reaches that child");
     }
     for warning in &children.warnings {
         eprintln!("access: {warning}");
@@ -306,12 +301,13 @@ fn announce_access(
     // R-4 · the rich announce: only when a real choice existed (>1
     // candidate row). Feature-off the rows carry providers only, so
     // this stays silent exactly as before (one candidate per provider).
-    for (model, lane) in plan.admitted() {
+    for (row, lane) in plan.admitted() {
         if lane.candidates < 2 {
             continue;
         }
         eprintln!(
-            "access: {model} → {} ({} · {} · {}){}",
+            "access: {} → {} ({} · {} · {}){}",
+            row.label(),
             lane.plan.access,
             lane.plan.chosen.as_str(),
             lane.plan.billing.as_str(),
@@ -330,11 +326,11 @@ fn announce_access(
 pub(super) fn seat_terms_lines(plan: &nika_providers::ExecutionAccessPlan) -> Vec<String> {
     plan.admitted()
         .filter(|(_, lane)| lane.plan.chosen == nika_types::access::AccessClass::Harness)
-        .filter_map(|(model, lane)| {
+        .filter_map(|(row, lane)| {
             let terms = nika_types::access::HarnessRuntime::lookup(&lane.plan.access)?
                 .free_model_terms
-                .filter(|terms| terms.covers(model))?;
-            Some(terms.sentence(&lane.plan.access, model))
+                .filter(|terms| terms.covers(row.model))?;
+            Some(terms.sentence(&lane.plan.access, row.model))
         })
         .collect()
 }
@@ -491,7 +487,7 @@ fn answered_leg(
     // The new leg resolves access over the captured program with the same
     // pin and override, then judges it against the previous leg's recorded
     // lanes and validates that leg's approval ticket like any manual resume.
-    let plan = world.driver.resolve_access_plan(model_override, access_pin);
+    let plan = (world.driver).resolve_access_plan(model_override, access_pin, &inputs.values);
     // Every leg takes its own world, fresh: a new walk, a new sidecar, a new witness.
     world.standing = world.standing_witness(file, !no_trace_file, wf, &inputs.values, &plan);
     // A refusal reaches BOTH machine faces: the `--output json` envelope
@@ -532,7 +528,7 @@ fn answered_leg(
         .with_terminal_answer(terminal);
     let carry = binding.resume_carry(model_override);
     // A continuation leg collects nothing at its start: its envelope says so.
-    let fresh = nika_cli_host::retention::RunStartGc::default();
+    let fresh = nika_cli_host::retention::RunStartGc::none_in(&world.traces);
     let future = execute(
         &runtime,
         (file, wf),
@@ -542,7 +538,7 @@ fn answered_leg(
         theme,
         mode,
         true,
-        trace_sink(no_trace_file, world.execution_id, world.trace_id),
+        trace_sink(no_trace_file, &world),
         (world.execution_id, &world.snapshot_digest),
         &world.write_origins,
         outputs,
@@ -1157,6 +1153,7 @@ async fn execute_output_json_lane(
     let mut events = ExecutionSink::new(tee, execution);
     let (code, outcome) = drive(runtime, stamper, &mut events, (scoped, ask)).await;
     let (mut sink, mut trace) = events.into_inner().into_parts();
+    sink.set_trace_folder(trace.path().and_then(std::path::Path::parent));
     sink.print_final();
     // R4 — the auth-class tail rides stderr (stdout stays the clean
     // JSON object · the export contract).
@@ -1406,15 +1403,22 @@ async fn execute_fold_lane(
         eprintln!("nika run: render state poisoned");
         return RunVerdict::bare(exit::ENV);
     };
+    let traces = (trace.path())
+        .filter(|_| trace_recorded)
+        .and_then(std::path::Path::parent);
     sink.set_trace_recorded(trace_recorded);
+    sink.set_trace_folder(traces);
+    let recorded = trace_home::Recorded::of(traces);
     if outputs {
-        sink.set_output_previews(epilogue::output_previews(&outcome.outputs, trace_recorded));
+        // The door names `nika trace outputs` only where that verb finds this run's trace.
+        let here = recorded == trace_home::Recorded::Here;
+        sink.set_output_previews(epilogue::output_previews(&outcome.outputs, here));
     }
     if mode != RenderMode::Live {
         sink.print_final();
     }
     if mode == RenderMode::Live {
-        let close = (trace_recorded, outputs);
+        let close = (recorded, outputs);
         epilogue::print_flow_epilogue(sink.view(), &outcome.outputs, theme, file, close);
     }
     fold_lane_verdict(
@@ -1665,11 +1669,12 @@ fn guarded_file_changed(settlement: &nika_event::settlement::RunSettlement) -> b
 /// refusal settles the outcome as `failed` · `refused` with its cause, so
 /// `run_settled` names its `error` on EVERY failed frame (wave 2b ·
 /// ADR-128).
-/// The seat this run was refused on or ran on (the seat its plan holds, else the operator's
-/// pin): the one seat the advice after its refusal or its failed turn never names (#2453).
+/// The seat this run was refused on or ran on (the first seat its tasks name, else the
+/// operator's pin): the one seat the advice after its refusal or its failed turn never names
+/// (#2453). A run whose tasks take several seats names the first, in file order.
 fn seat_of(runtime: &AuthorizedRuntime) -> Option<&str> {
     let plan = runtime.access_plan()?;
-    plan.seat.as_deref().or(plan.pin.as_deref())
+    (plan.seats().into_iter().next()).or(plan.pin.as_deref())
 }
 
 /// `advice` is asked for the line that follows a refused access path, once the refusal earns it.
@@ -1753,23 +1758,19 @@ fn first_sink(
     cancel: &nika_types::cancel::CancelCtx,
 ) -> TraceFileSink {
     let watch = (world.held.as_ref()).map(|held| held.journal_watch(cancel));
-    trace_sink(no_trace_file, world.execution_id, world.trace_id).watched(watch)
+    trace_sink(no_trace_file, world).watched(watch)
 }
 
 /// The run journal (spec §3.3) — composed like the other seams;
-/// `execute` receives the sink, never a flag. The directory constant
-/// is the store scan's (one constant, one home).
-fn trace_sink(
-    no_trace_file: bool,
-    execution: nika_types::id::ExecutionId,
-    trace: nika_types::id::TraceId,
-) -> TraceFileSink {
+/// `execute` receives the sink, never a flag. Its folder is the world's
+/// ([`trace_home`]).
+fn trace_sink(no_trace_file: bool, world: &AdmittedWorld) -> TraceFileSink {
     let sink = if no_trace_file {
         TraceFileSink::disabled()
     } else {
-        TraceFileSink::new(nika_dap::store::TRACE_DIR)
+        TraceFileSink::new(&world.traces)
     };
-    sink.for_execution(execution, trace)
+    sink.for_execution(world.execution_id, world.trace_id)
 }
 
 /// Which file a resume put back at `path` (resolved from the project root,

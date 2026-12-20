@@ -334,7 +334,9 @@ def plain(reading, helper_path, compact=False):
         out.append("Verdict: needs %d answer(s) from the user: %s." % (len(keys), ", ".join(keys)))
         out.append("Next: ask the user, then run again with --answer KEY=VALUE for each answer.")
         if "model" in keys:
-            out.append("  For `model`, nika-pick-model.sh lists what this machine can use. The user chooses.")
+            out.append("  `model` is a default, not a question: take the route nika-pick-model.sh prints "
+                       "(the file's own, a signed-in seat left out of the file, a local model, a key billed per call). "
+                       "Pass a model id with --answer model=..., name the route on the plan card, and ask only what an `ask` line states.")
     else:
         out.append("Verdict: the engine cannot read this sentence on its own. %s" % (reading["why_not_read"] or ""))
         if reading["pieces"]:
@@ -343,7 +345,7 @@ def plain(reading, helper_path, compact=False):
                 "Then tell the user which step covers which piece, and say that this mapping is yours: the engine did not check it."
             )
         else:
-            out.append("Next: write the workflow by hand (skill nika-authoring), or ask the user to name the files, addresses and steps.")
+            out.append("Next: write the workflow by hand (skill nika-authoring), and ask the user only for an address outside the machine the sentence leaves out.")
     return "\n".join(out)
 
 
@@ -368,7 +370,8 @@ def from_hook():
         "This request looks repeatable, and the Nika engine could already read the user's sentence, with no model call.\n"
         + plain(reading, helper, compact=True)
         + "\nIf keeping this as a checked workflow would help the user, offer it ONCE: show the pieces above in plain words, "
-        "in the user's language, and ask the questions listed (never answer them yourself). "
+        "in the user's language, and ask the questions listed, together (never answer them yourself). "
+        "On yes, the file name, the output folder and the formats are yours to choose; ask again only before an effect outside the machine or one they did not ask for, a write outside the project, spending past their ceiling or a paid model when none is set, what cannot be undone, or publishing. "
         'On yes, run "%s" "<their sentence, unchanged>" --write workflows/<name>.nika --answer KEY=VALUE ... in the project, '
         "then give the plain verdict. If they decline, do the task normally and do not offer again in this session." % helper
     )

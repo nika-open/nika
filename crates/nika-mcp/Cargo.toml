@@ -22,6 +22,7 @@ nika-pack   = { path = "../nika-pack", version = "0.128.1" }    # embedded canon
 nika-catalog = { path = "../nika-catalog", version = "0.128.1", default-features = false, features = ["serde", "capabilities", "mcp"] }
 nika-onboard = { path = "../nika-onboard", version = "0.128.1" }  # the ONE routing door (RAMS-11 · MCP follows the CLI's router)
 nika-builtin = { path = "../nika-builtin", version = "0.128.1" }
+nika-bm25   = { path = "../nika-bm25", version = "0.128.1" }    # ranks the need table for `nika_tools` `need:` (L4→L1 · already in the graph through nika-onboard)
 # The `check --fix` repair LADDER (the typed-rename splices · the dead-form
 # migrations · the W2 hoist) — `nika_check(fix: true)` walks the SAME arms the
 # CLI verb walks, in memory (#1270 · one ladder, two doors · never a second

@@ -56,6 +56,7 @@ where
                         .as_deref()
                         .map_or_else(|| "none".to_owned(), |m| format!("`{m}`"))
                 ),
+                selection: None,
             });
         }
         Ok(answered.get("configOptions").cloned())
@@ -78,6 +79,7 @@ where
                      which reports no refreshed options — reasoning effort `{effort}` \
                      cannot be judged for it (no prompt was sent)"
                 ),
+                selection: None,
             });
         }
         self.selection.model_option = Some(wire::METHOD_SET_MODEL.to_owned());

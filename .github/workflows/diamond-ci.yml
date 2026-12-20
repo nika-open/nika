@@ -122,13 +122,9 @@ jobs:
       JOB: ${{ matrix.job }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # No system libs installed here ON PURPOSE: the default workspace build is
-      # pure-Rust. The only crate that links C system deps is `nika-screen`
-      # (xcap → Wayland/X11/PipeWire/DRM/EGL), and that backend now lives behind
-      # the default-OFF `xcap` feature — so this job's `cargo build --workspace`
-      # IS the headless-build proof (a missing system lib here = a regression).
-      # The `--features xcap` path is exercised by the cargo-hack job, which
-      # installs the desktop libs.
+      # No system libs installed here ON PURPOSE: the workspace build is
+      # pure-Rust, so this job's `cargo build --workspace` IS the headless-build
+      # proof (a missing system lib here = a regression).
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # master
         with:
           toolchain: "1.94"
@@ -291,28 +287,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install Linux desktop deps
-        run: |
-          # apt has no deadline of its own: measured 2026-08-19 (02:54Z→~03:20Z),
-          # every job entering this step hung on a mirror stall and the 6-hour job
-          # timeout was the only exit — every open PR froze behind it. A 30 s socket
-          # timeout + 3 retries cover the transient half. On 2026-12-08 the runner's
-          # own mirror was slow for hours and the one attempt ran out of time four
-          # times, so a first attempt that misses its deadline is followed by a
-          # second one on Ubuntu's main archive, with the longer deadlines.
-          install_deps() {
-            sudo timeout "$1" apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update &&
-              sudo timeout "$2" apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
-                libwayland-dev libxkbcommon-dev libdbus-1-dev libudev-dev \
-                libx11-dev libxi-dev libxtst-dev libpipewire-0.3-dev \
-                libegl1-mesa-dev libgl1-mesa-dev libgbm-dev pkg-config
-          }
-          if ! install_deps 120 240; then
-            echo "::warning::the runner's package mirror is slow or down: second attempt on archive.ubuntu.com"
-            sudo grep -rlE '[a-z0-9.-]+\.archive\.ubuntu\.com' /etc/apt | xargs -r sudo sed -i -E 's/[a-z0-9.-]+\.archive\.ubuntu\.com/archive.ubuntu.com/g' || true
-            sudo dpkg --configure -a || true
-            install_deps 300 600
-          fi
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # master
         with:
           toolchain: "1.94"
@@ -327,13 +301,6 @@ jobs:
         # `metal` crate, which only builds on macOS/iOS. Exclude it from the
         # Linux feature-matrix; a macOS runner would cover it if we add one.
         run: cargo hack --feature-powerset --no-dev-deps --exclude-features metal check --workspace
-      - name: test the xcap-gated screen backend
-        # nika-screen's pure-logic tests (region-bounds validation · capture
-        # timestamp · stream plumbing) live behind the default-OFF `xcap` feature,
-        # so the default `tests` job doesn't run them and the powerset above only
-        # `check`s. RUN them here, where the desktop libs are installed (the
-        # OS-FFI capture tests stay `#[ignore]` — the runner has no display).
-        run: cargo test -p nika-screen --features xcap --lib
 
   miri:
     name: miri (L0 UB detection)
@@ -412,9 +379,18 @@ jobs:
           sudo timeout 300 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends bubblewrap
           sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict 2>/dev/null || true
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # The fallback fixtures of the pinned spec run among nika-runtime's lib
+      # tests: this leg reads them at SPEC_PIN, as the tests leg does.
+      - name: Checkout nika-spec (the access-harness fixtures)
+        run: |
+          set -euo pipefail
+          pin="$(grep -v '^#' SPEC_PIN | head -1 | tr -d '[:space:]')"
+          git clone --filter=blob:none https://github.com/nika-open/nika-spec "$GITHUB_WORKSPACE/nika-spec"
+          git -C "$GITHUB_WORKSPACE/nika-spec" checkout --detach "$pin"
       - name: test the harness feature (the release config)
         env:
           NIKA_KEYCHAIN: "off"
+          NIKA_SPEC_DIR: ${{ github.workspace }}/nika-spec
         run: >
           cargo nextest run --lib
           -p nika-cli -p nika-cli-host -p nika-runtime -p nika-verb-agent

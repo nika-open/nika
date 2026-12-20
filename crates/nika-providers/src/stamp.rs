@@ -114,5 +114,69 @@ pub fn push_access_refused_field(
     }
 }
 
+/// The receipt of one route of a `fallback:` list its task left once it dispatched on it (spec 01
+/// §run · « Four facts, kept apart »: with a list, kept for each route tried, apart; 17 §Routes
+/// tried, whose entries hold no such fact): its place in the list, then the stamps its own
+/// attempt carried, as a terminal frame carries them (`model` · `provider` · `access` ·
+/// `access_id` · `billing`, the requirement, the selection evidence and the adapter, a seat's
+/// typed refusal), the JSON ones as objects. A fact of one route is never read as another's.
+#[must_use]
+pub fn route_receipt(
+    index: usize,
+    access: Option<&nika_types::access::AccessPlan>,
+    refused: Option<&nika_types::access::AccessRefused>,
+) -> serde_json::Value {
+    let mut fields = Vec::new();
+    push_access_fields(&mut fields, None, access, None);
+    push_access_refused_field(&mut fields, refused);
+    let mut receipt = serde_json::Map::new();
+    receipt.insert("index".to_owned(), serde_json::json!(index));
+    for (key, value) in fields {
+        let FieldValue::String(text) = value else {
+            continue;
+        };
+        let json = key.starts_with("access_") && key != "access_id";
+        let value = (json.then(|| serde_json::from_str(&text).ok()).flatten())
+            .unwrap_or(serde_json::Value::String(text));
+        receipt.insert(key.to_owned(), value);
+    }
+    serde_json::Value::Object(receipt)
+}
+
+/// The receipts of the routes each `for_each` iteration left once dispatched on them (each
+/// iteration's own [`route_receipt`] array, by its index), for the task's own frame: a row of an
+/// iteration carries `routes_tried` alone (spec 17 §Per-item evidence), and every receipt here
+/// names the `iteration` it belongs to, in input order. One compact JSON array as text, `None`
+/// when no iteration left a route.
+#[must_use]
+pub fn iteration_receipts<'a>(rows: impl IntoIterator<Item = (usize, &'a str)>) -> Option<String> {
+    let mut all = Vec::new();
+    for (iteration, text) in rows {
+        let Ok(serde_json::Value::Array(receipts)) = serde_json::from_str(text) else {
+            continue;
+        };
+        for mut receipt in receipts {
+            if let Some(object) = receipt.as_object_mut() {
+                object.insert("iteration".to_owned(), serde_json::json!(iteration));
+            }
+            all.push(receipt);
+        }
+    }
+    (!all.is_empty()).then(|| serde_json::Value::from(all).to_string())
+}
+
+/// A `for_each` row carrying the routes of the task's `fallback:` list its iteration reached
+/// (spec 17 §Per-item evidence · `routes_tried`, the array the task-level field holds as text):
+/// each iteration starts at the first route not known refused, so each row names its own. The
+/// receipts of the routes it left ride the task's frame ([`iteration_receipts`]).
+#[must_use]
+pub fn row_with_routes(mut row: serde_json::Value, routes: Option<&str>) -> serde_json::Value {
+    let value = routes.and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok());
+    if let (Some(value), Some(object)) = (value, row.as_object_mut()) {
+        object.insert("routes_tried".to_owned(), value);
+    }
+    row
+}
+
 #[cfg(test)]
 mod tests;

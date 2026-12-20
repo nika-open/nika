@@ -79,6 +79,9 @@ pub struct WriteOrigins {
     /// sighting's record as `<n>.json`, resolved like the paths the run
     /// writes.
     staging: PathBuf,
+    /// The trace folder of the run, said on each record when it is not the
+    /// one beside `staging` ([`Self::traced_in`]).
+    traces: Option<PathBuf>,
     /// The first sighting of every path the run wrote, with its number.
     seen: Mutex<BTreeMap<String, (WriteOrigin, usize)>>,
     /// The next sighting's number (unique even when two writes race).
@@ -91,9 +94,19 @@ impl WriteOrigins {
     pub fn new(staging: PathBuf) -> Self {
         Self {
             staging,
+            traces: None,
             seen: Mutex::new(BTreeMap::new()),
             next: AtomicUsize::new(1),
         }
+    }
+
+    /// The same ledger for a run whose trace is kept in `traces`, the folder
+    /// of another project (#2383): each record names it, so the run that
+    /// settles a crashed one's files finds the journal that proves it dead.
+    #[must_use]
+    pub fn traced_in(mut self, traces: PathBuf) -> Self {
+        self.traces = Some(traces);
+        self
     }
 
     /// The directory originals are copied under.
@@ -294,6 +307,10 @@ impl WriteOrigins {
         }
         if let Some(digest) = sha256 {
             record.insert("sha256".to_owned(), digest.into());
+        }
+        if let Some(traces) = &self.traces {
+            let traces = traces.to_string_lossy().into_owned();
+            record.insert("traces".to_owned(), traces.into());
         }
         let Ok(bytes) = serde_json::to_vec(&serde_json::Value::Object(record)) else {
             return;

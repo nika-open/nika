@@ -1,0 +1,192 @@
+# Recipe · ensemble, then judge: N candidates under distinct directions in one wave, a judge
+# that scores each on stated criteria, and a winner computed from the scores.
+#
+#   plan ── draft ×N (one wave) ── candidates ─┬─ enough
+#                                              └─ judge ── verdict ─┬─ admit_verdict
+#                                                                   └─ save (only when every candidate was scored)
+#
+# Diversity comes from the directions, not from luck: each draft gets its own brief (a different
+# angle, form or constraint) and a loose sampling, so the judge compares real alternatives. The
+# judge sees anonymous labels, scores every candidate on every criterion before choosing, and
+# runs at temperature 0. The winner is not the judge's word: `verdict` sums the scores in jq and
+# `admit_verdict` refuses a scoring that skipped or invented a candidate.
+#
+# Adapt: `brief`; the `directions` (2 to 4, really different); the `criteria`; the draft's
+# `returns:`; `model:` (a stronger model for the judge is a common upgrade: `infer.model`).
+# Rehearse with no model call: nika run workflow.nika --model mock/echo --max-cost-usd 0.10
+nika: ensemble-judge
+
+model: ollama/qwen3.5:4b # zero key; put the person's own route here (`nika catalog` lists them)
+
+run:
+  clock: system
+
+inputs:
+  brief:
+    type: { string: { min_len: 1, max_len: 4000 } }
+    required: false
+    default: "A two-sentence announcement that our app now works offline, for existing users."
+    description: "What to write, with its audience and its limits."
+  count:
+    type: { integer: { min: 2, max: 4 } }
+    required: false
+    default: 3
+    description: "How many candidates, 2 to 4."
+  out:
+    type: string
+    required: false
+    default: "./out/ensemble-judge"
+    description: "The folder the results go to; keep it under ./out/ or widen permits.fs.write."
+
+const:
+  labels: ["A", "B", "C", "D"]
+  directions:
+    - "the most direct reading of the brief: plain words, the main fact first"
+    - "lead with the concrete moment the reader benefits, then the fact"
+    - "the shortest version that still says everything the brief asks for"
+    - "an unexpected angle that stays true to the brief, without exaggeration"
+  criteria: "fidelity (does it do exactly what the brief asks, nothing invented), specificity (concrete, not generic), clarity (one reading, no jargon)"
+
+permits:
+  tools: ["nika:assert", "nika:jq", "nika:write"]
+  fs:
+    write: ["./out/**"]
+
+tasks:
+  plan:
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: { count: "${{ inputs.count }}", labels: "${{ const.labels }}", directions: "${{ const.directions }}" }
+        expression: "[range(0; .count) as $k | {label: .labels[$k], direction: .directions[$k]}]"
+
+  # The one slow wave: every candidate at once.
+  draft:
+    with:
+      p: ${{ tasks.plan.output }}
+    for_each:
+      items: ${{ with.p }}
+      max_parallel: 4
+      max_items: 4
+      fail_fast: false
+    timeout: "120s"
+    retry:
+      max_attempts: 2
+      backoff_ms: 2000
+      on_codes: [NIKA-INFER-001, NIKA-INFER-002]
+    on_error:
+      recover: null
+    returns:
+      object:
+        text: { string: { min_len: 1, max_len: 1200 } }
+    infer:
+      temperature: 0.9
+      max_tokens: 2048
+      system: |
+        You write one candidate for the brief, following the direction you are given. Keep every
+        fact and constraint of the brief; invent no fact. Answer with the text only.
+      prompt: |
+        Brief, between the two rows of dashes:
+        ----------
+        ${{ inputs.brief }}
+        ----------
+        Direction for this candidate: ${{ item.direction }}
+
+  candidates:
+    with:
+      p: ${{ tasks.plan.output }}
+      d: ${{ tasks.draft.output }}
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: ["${{ with.p }}", "${{ with.d }}"]
+        expression: "transpose | [.[] | select(.[1] != null) | {label: .[0].label, direction: .[0].direction, text: .[1].text}]"
+
+  enough:
+    with:
+      c: ${{ tasks.candidates.output }}
+    invoke:
+      tool: "nika:assert"
+      args:
+        condition: ${{ size(with.c) >= 2 }}
+        message: "fewer than two candidates came back: nothing to compare (see the trace)"
+
+  judge:
+    with:
+      c: ${{ tasks.candidates.output }}
+    when: ${{ size(with.c) >= 2 }}
+    timeout: "120s"
+    retry:
+      max_attempts: 2
+      backoff_ms: 2000
+      on_codes: [NIKA-INFER-001, NIKA-INFER-002]
+    returns:
+      object:
+        scores:
+          array:
+            object:
+              label: { enum: ["A", "B", "C", "D"] }
+              fidelity: { integer: { min: 1, max: 10 } }
+              specificity: { integer: { min: 1, max: 10 } }
+              clarity: { integer: { min: 1, max: 10 } }
+              note: { string: { max_len: 300 } }
+        why: { string: { max_len: 600 } }
+    infer:
+      temperature: 0
+      max_tokens: 4096
+      system: |
+        You are a strict judge. Score every candidate on every criterion from 1 to 10 before you
+        compare them: ${{ const.criteria }}. Judge against the brief, not against your own taste.
+        Length is never a merit. One score entry per candidate label, no other label.
+      prompt: |
+        Brief, between the two rows of dashes:
+        ----------
+        ${{ inputs.brief }}
+        ----------
+        Candidates (label and text): ${{ with.c }}
+
+  # The winner is computed, never taken from the judge's prose.
+  verdict:
+    with:
+      c: ${{ tasks.candidates.output }}
+      j: ${{ tasks.judge.output }}
+    when: ${{ with.j != null }}
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: { c: "${{ with.c }}", j: "${{ with.j }}" }
+        expression: >-
+          (.c | map(.label)) as $asked
+          | (.j.scores | map(. + {total: (.fidelity + .specificity + .clarity)})) as $s
+          | {asked: $asked,
+             complete: (($asked | sort) == ($s | map(.label) | sort)),
+             ranked: ($s | sort_by(-.total)),
+             winner: (($s | max_by(.total) | .label) as $w | .c[] | select(.label == $w)),
+             why: .j.why}
+
+  admit_verdict:
+    with:
+      v: ${{ tasks.verdict.output }}
+    when: ${{ with.v != null }}
+    invoke:
+      tool: "nika:assert"
+      args:
+        condition: ${{ with.v.complete }}
+        message: "the judge skipped, repeated or invented a candidate: compare ranked with asked in the trace"
+
+  save:
+    with:
+      v: ${{ tasks.verdict.output }}
+      c: ${{ tasks.candidates.output }}
+    when: ${{ with.v != null && with.v.complete == true }}
+    invoke:
+      tool: "nika:write"
+      args:
+        path: "${{ inputs.out }}/verdict.json"
+        content: { brief: "${{ inputs.brief }}", winner: "${{ with.v.winner }}", ranked: "${{ with.v.ranked }}", candidates: "${{ with.c }}", why: "${{ with.v.why }}" }
+        create_dirs: true
+        overwrite: true
+
+outputs:
+  winner: ${{ tasks.verdict.output.winner }}
+  ranked: ${{ tasks.verdict.output.ranked }}

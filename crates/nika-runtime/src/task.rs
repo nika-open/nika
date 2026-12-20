@@ -11,6 +11,7 @@
 //! contract · deterministic reservations · Blelloch et al. `PPoPP` 2012).
 
 use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -44,6 +45,8 @@ use with_map::{render_boundary_with, render_with};
 
 mod fan_out;
 mod with_map;
+
+use nika_providers::{RouteWalk, served_nothing::unless_stopped};
 
 /// The spec wire code for a task-level timeout (spec 03 §timeout ·
 /// catchable by `on_error:` · never retryable).
@@ -813,14 +816,17 @@ where
         if ledger.tripped() {
             return false;
         }
-        let stopped = self
-            .cancel
-            .as_ref()
-            .is_some_and(nika_error::CancelCtx::is_cancelled);
+        let stopped = self.stop_asked();
         if stopped {
             queued_stop.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         !stopped
+    }
+
+    /// Whether the operator's Stop reached the run: its own token, or the one a record's latch
+    /// cancels.
+    fn stop_asked(&self) -> bool {
+        (self.cancel.as_ref()).is_some_and(nika_error::CancelCtx::is_cancelled)
     }
 
     /// The outcome of a fan-out whose root Stop withheld an item before it could start:
@@ -969,7 +975,9 @@ where
         let stopped = ledger.stopped_slot(&task.id.value).child();
         let seat_stop = HarnessStop::new(); // a seat turn's stop at the timeout (`seat_stop.rs`)
         let mut attempt_marks: Vec<usize> = Vec::new();
-        let outcome = {
+        // The routes of a `fallback:` list ([`RouteWalk`]), read outside the cancellable region.
+        let walk = self.route_walk(task, wf);
+        let mut outcome = {
             // `budget` = the task's ONE `timeout:` — enforced below AND at dispatch (F1).
             let budget = task.timeout.as_ref().map(|t| t.value);
             // The `returns:` contract, resolved ONCE (spec 09 · W3) — `None` = gradual.
@@ -983,6 +991,7 @@ where
                 ctx.stopped = Some(stopped.clone());
                 ctx.seat_stop = Some(seat_stop.clone());
                 ctx.item = scope.index(); // the fan-out's item (`run_iteration`)
+                ctx.route = walked(&walk, |walk| walk.route());
                 // B5 · one answer, one ask: a replay never re-arms an answer already spent.
                 ctx.gate_answer
                     .take_if(|_| agent_buffer.gate_answer_spent());
@@ -1013,6 +1022,7 @@ where
                     attempt_marks.push(agent_buffer.len());
                     match dispatched.result {
                         Ok(mut ok) => {
+                            walked(&walk, |walk| walk.served_on(ok.access.as_deref()));
                             // THE leaf debit site (its OWN spend — failed
                             // attempts debited theirs; frame reports all).
                             ledger.debit_ok(&ok);
@@ -1021,24 +1031,17 @@ where
                             return Ok(ok);
                         }
                         Err(failed) => {
-                            if let Some(u) = &failed.usage {
-                                failed_calls.extend_from_slice(&u.inference_calls);
+                            let failed = seat_stop::spent(failed, &seat_stop);
+                            let kept = (&mut failed_cost, &mut failed_unpriced, &mut failed_calls);
+                            let asked = (task, &walk, max_attempts, jitter_key.as_str());
+                            if let Some(retry) = self
+                                .after_failed_attempt(asked, failed, ledger, kept)
+                                .map_err(|f| *f)?
+                            {
+                                let delay = Duration::from_millis(retry.delay_ms);
+                                retries.push(retry);
+                                self.clock.sleep(delay).await;
                             }
-                            let retry = self
-                                .failed_attempt_retry(
-                                    task,
-                                    seat_stop::spent(failed, &seat_stop),
-                                    ledger,
-                                    &mut failed_cost,
-                                    &mut failed_unpriced,
-                                    attempt,
-                                    max_attempts,
-                                    &jitter_key,
-                                )
-                                .map_err(|failed| retain_failed_calls(*failed, &failed_calls))?;
-                            let delay = Duration::from_millis(retry.delay_ms);
-                            retries.push(retry);
-                            self.clock.sleep(delay).await;
                             attempt += 1;
                         }
                     }
@@ -1047,8 +1050,77 @@ where
             self.race_budget(attempts, budget, (&stopped, &seat_stop))
                 .await
         };
+        with_routes_tried(&mut outcome, walk);
         let parts = (note, retries, agent_buffer, attempt_marks);
         self.attempts_settled((task, wf, scope), outcome, parts, started, witness)
+    }
+
+    /// The walk of `task`'s routes over the frozen plan ([`RouteWalk`]), on the model the run
+    /// resolves for it (its own `model:`, `--model`, the envelope's, inputs and defaults
+    /// applied), `None` when only a render decides it.
+    fn route_walk(&self, task: &RawTask, wf: &RawWorkflow) -> Mutex<RouteWalk> {
+        let (model_override, overrides) = (self.model_override.as_deref(), &self.var_overrides);
+        let effective = (nika_check::analyzer::resolved_task_models(wf, model_override, overrides))
+            .into_iter()
+            .find_map(|(id, model)| (id == task.id.value).then_some(model));
+        let (plan, id) = (self.access_plan.as_ref(), &task.id.value);
+        Mutex::new(RouteWalk::of(plan, id, effective.as_deref()))
+    }
+
+    /// One failed attempt settled against `retry:` and the routes of the task's list (spec 05 ·
+    /// 01 §run, Declared alternatives): `retry:` counts the attempts on the route in force.
+    /// `Ok(Some)` waits and retries on it, `Ok(None)` hands the task to the next route once
+    /// `retry:` allows no further attempt on this one and every attempt on it served nothing,
+    /// `Err` is the task's failure, with every failed call kept. Split out of `attempt_loop` at
+    /// the 100-line ratchet.
+    pub(crate) fn after_failed_attempt(
+        &self,
+        (task, walk, max_attempts, jitter_key): (&RawTask, &Mutex<RouteWalk>, u32, &str),
+        failed: crate::dispatch::FailedDispatch,
+        ledger: &crate::ledger::RunLedger,
+        (failed_cost, failed_unpriced, failed_calls): (
+            &mut Option<f64>,
+            &mut Option<nika_types::cost::UnpricedReason>,
+            &mut Vec<InferenceCall>,
+        ),
+    ) -> Result<Option<RetryStamp>, Box<FailedOutcome>> {
+        if let Some(u) = &failed.usage {
+            failed_calls.extend_from_slice(&u.inference_calls);
+        }
+        // The model the attempt rendered decides a rehearsal where only a render could.
+        let rendered = failed.access.as_ref().map(|lane| lane.model.clone());
+        walked(walk, |walk| walk.rendered(rendered.as_deref()));
+        // A route changes as a retry starts: never once the run stopped (01 « When none does »).
+        let stopped = failed.operator_cancelled || self.stop_asked() || self.world_stopped();
+        let stopped = stopped || ledger.tripped();
+        let served = unless_stopped(failed.served_nothing, (stopped, failed.retry_forbidden));
+        let route_attempt = walked(walk, |walk| walk.attempt_failed(served));
+        let retry = self.failed_attempt_retry(
+            task,
+            failed,
+            ledger,
+            failed_cost,
+            failed_unpriced,
+            route_attempt,
+            max_attempts,
+            jitter_key,
+        );
+        let mut failed = match retry {
+            Ok(retry) => return Ok(Some(retry)),
+            Err(failed) => failed,
+        };
+        // The next route runs only if its floor fits what the cap leaves (spec 13): else the task
+        // fails on the route in force, with that route's code (01 « When none does »: a cost cap).
+        let next = walked(walk, |walk| walk.next_model().map(|m| m.map(str::to_owned)));
+        let left = (failed.access.as_deref(), failed.access_refused.as_deref());
+        if let Some(why) = next.and_then(|m| cap_refusal(task, m.as_deref(), ledger)) {
+            failed.record.message.push_str(&why);
+            walked(walk, RouteWalk::stays);
+        } else if walked(walk, |walk| walk.hand_over_with(left)) {
+            return Ok(None);
+        }
+        walked(walk, RouteWalk::failed);
+        Err(Box::new(retain_failed_calls(*failed, failed_calls)))
     }
 
     /// The task's record once its attempts settled (split out of `attempt_loop` at the 100-line
@@ -1169,6 +1241,51 @@ fn retry_parameters(task: &RawTask, scope: &Scope<'_>) -> (u32, String) {
         .as_ref()
         .map_or(1, |r| r.value.max_attempts.max(1));
     (max_attempts, jitter_key(task, scope))
+}
+
+/// Why a handover is not made when the next route's floor per call, at the task's token bound,
+/// does not fit what the run's cap leaves (spec 13): never a call the cap cannot pay. `None`
+/// without a cap, or when the route has no known price (the launch judged that).
+fn cap_refusal(
+    task: &RawTask,
+    model: Option<&str>,
+    ledger: &crate::ledger::RunLedger,
+) -> Option<String> {
+    let left = ledger.remaining_usd()?;
+    let max_tokens = match &task.action {
+        RawAction::Infer(infer) => infer.max_tokens.as_ref().map(|t| u64::from(t.value)),
+        RawAction::Agent(agent) => agent.max_tokens_total.as_ref().map(|t| t.value),
+        _ => None,
+    };
+    let floor = nika_check::route_call_usd(model?, max_tokens)?;
+    (floor > left).then(|| {
+        format!(
+            " · the next route of the task's `fallback:` list costs at least ${floor:.6} a call \
+             and the run's --max-cost-usd leaves ${left:.6}, so it was not tried"
+        )
+    })
+}
+
+/// `act` on the walk of a task's routes, read through a lock no panic can leave poisoned for
+/// good: the walk holds plain data.
+fn walked<R>(walk: &Mutex<RouteWalk>, act: impl FnOnce(&mut RouteWalk) -> R) -> R {
+    act(&mut walk.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// The record of the routes a `fallback:` list reached (spec 17 §Routes tried) on the outcome's
+/// usage split, which every terminal shape carries; nothing for a task without a list.
+fn with_routes_tried(outcome: &mut Result<DispatchOk, FailedOutcome>, walk: Mutex<RouteWalk>) {
+    let mut walk = walk.into_inner().unwrap_or_else(PoisonError::into_inner);
+    walk.unsettled();
+    let Some(record) = walk.record() else {
+        return;
+    };
+    let usage = match outcome {
+        Ok(ok) => &mut ok.usage,
+        Err(failed) => &mut failed.usage,
+    };
+    let usage = usage.get_or_insert_with(Box::default);
+    (usage.routes_tried, usage.route_receipts) = (Some(record), walk.receipts());
 }
 
 fn retain_failed_calls(mut failed: FailedOutcome, calls: &[InferenceCall]) -> FailedOutcome {

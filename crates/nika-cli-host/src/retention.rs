@@ -83,9 +83,21 @@ pub struct RunStartGc {
     pub ran: bool,
     /// What it removed, when it removed anything.
     pub report: Option<GcReport>,
+    /// The trace folder the run uses, which the collection reads; `None` is
+    /// `.nika/traces` of the folder the run was started from.
+    pub dir: Option<std::path::PathBuf>,
 }
 
 impl RunStartGc {
+    /// No collection, for a leg of a run that keeps its trace in `dir`.
+    #[must_use]
+    pub fn none_in(dir: &Path) -> Self {
+        Self {
+            dir: Some(dir.to_path_buf()),
+            ..Self::default()
+        }
+    }
+
     /// The one stderr line, when the collection removed anything.
     #[must_use]
     pub fn line(&self) -> Option<String> {
@@ -109,7 +121,7 @@ pub fn collect_at_run_start(
     resumed: Option<&Path>,
 ) -> RunStartGc {
     if no_gc || dry_run || !dir.is_dir() {
-        return RunStartGc::default();
+        return RunStartGc::none_in(dir);
     }
     let (cfg, _notes) = RetentionConfig::from_env();
     let now = std::time::SystemTime::now();
@@ -117,7 +129,11 @@ pub fn collect_at_run_start(
         Some(trace) => collect_resuming(dir, &cfg, now, trace),
         None => collect(dir, &cfg, now),
     };
-    RunStartGc { ran: true, report }
+    RunStartGc {
+        ran: true,
+        report,
+        ..RunStartGc::none_in(dir)
+    }
 }
 
 /// Bytes for the line + summaries (`41MB`) — the display fold's own

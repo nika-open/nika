@@ -141,12 +141,59 @@ async fn an_absent_variant_refuses_without_selection_or_prompt_even_when_its_bas
         .expect_err("unoffered variant refuses");
         peer.await.expect("scripted peer sees EOF");
         match error {
-            HarnessError::Selection { reason } => {
+            HarnessError::Selection { reason, .. } => {
                 assert!(reason.contains(HIGH) && reason.contains(BASE), "{reason}");
             }
             other => panic!("expected a model refusal, got {other}"),
         }
     }
+}
+
+/// A selection the session refuses before the prompt carries what the client sent it and what
+/// the session reported back, so the route it leaves keeps its own facts (spec 01 §run · « Four
+/// facts »): here the session answers the model it was sent with another one.
+#[tokio::test]
+async fn a_refused_selection_carries_what_was_sent_and_read_back() {
+    const LUNA: &str = "gpt-6-luna";
+    let options = |current: &str| {
+        serde_json::json!({"configOptions":[{"id":"model","category":"model",
+            "currentValue":current,"options":[{"value":BASE,"name":BASE},
+            {"value":LUNA,"name":LUNA}]}]})
+    };
+    let (ours, theirs) = tokio::io::duplex(64 * 1024);
+    let (client_read, client_write) = tokio::io::split(ours);
+    let (peer_read, mut peer_write) = tokio::io::split(theirs);
+    let peer = tokio::spawn(async move {
+        let mut reader = BufReader::new(peer_read);
+        offer(&mut reader, &mut peer_write, options(BASE)).await;
+        let select = read(&mut reader).await.expect("the selection");
+        assert_eq!(select["method"], "session/set_config_option");
+        assert_eq!(select["params"]["value"], LUNA);
+        reply(&mut peer_write, &select, options(BASE)).await;
+        assert!(read(&mut reader).await.is_none(), "no prompt is sent");
+    });
+    let error = result(drive(
+        client_read,
+        client_write,
+        HarnessRequest::new("hello", "/tmp").with_requested_model(format!("openai/{LUNA}")),
+    ))
+    .await
+    .expect_err("a model the session does not confirm refuses");
+    peer.await.expect("scripted peer sees EOF");
+    let HarnessError::Selection {
+        selection: Some(selection),
+        ..
+    } = error
+    else {
+        panic!("a refusal that keeps its selection, got {error:?}");
+    };
+    assert_eq!(selection.model_option.as_deref(), Some("model"));
+    assert_eq!(selection.transmitted_model.as_deref(), Some(LUNA));
+    assert_eq!(selection.configured_model.as_deref(), Some(BASE));
+    assert_eq!(
+        selection.configured_model_source,
+        Some(ModelProvenance::ConfirmedSelection)
+    );
 }
 
 #[tokio::test]
@@ -364,7 +411,7 @@ async fn a_claude_session_that_does_not_keep_its_reported_model_is_refused() {
         peer.await.expect("scripted peer sees EOF");
         let reported = answered.map_or_else(|| "none".to_owned(), |m| format!("`{m}`"));
         match error {
-            HarnessError::Selection { reason } => {
+            HarnessError::Selection { reason, .. } => {
                 assert!(reason.contains("it reported (`haiku`)"), "{reason}");
                 assert!(
                     reason.contains(&format!("it reports {reported};")),
@@ -538,7 +585,7 @@ async fn a_report_of_another_model_refuses_a_pin_and_not_a_hold() {
         [format!("model={SONNET}")]
     );
     let reason = match pinned.selection.moved_refusal() {
-        Some(HarnessError::Selection { reason }) => reason,
+        Some(HarnessError::SelectionAfterPrompt { reason }) => reason,
         _ => String::new(),
     };
     assert!(reason.contains(&format!("model={SONNET}")), "{reason:?}");
@@ -708,7 +755,7 @@ async fn a_named_model_on_an_option_only_seat_never_falls_back_to_set_model() {
         .expect_err("an unoffered model refuses");
         peer.await.expect("scripted peer sees EOF");
         match error {
-            HarnessError::Selection { reason } => {
+            HarnessError::Selection { reason, .. } => {
                 assert!(reason.contains("offers no model `opus`"), "{reason}");
                 assert!(
                     reason.contains(offers),
@@ -887,7 +934,7 @@ async fn an_alias_the_adapter_does_not_name_refuses_before_the_prompt() {
         .await
         .expect_err("an unnamed model refuses");
         peer.await.expect("scripted peer sees EOF");
-        let HarnessError::Selection { reason } = error else {
+        let HarnessError::Selection { reason, .. } = error else {
             panic!("a selection refusal");
         };
         assert!(

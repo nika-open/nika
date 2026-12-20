@@ -168,6 +168,42 @@ if [ -n "$nested" ]; then
   done)"
   [ -n "$changed" ] || exit 0
 fi
+
+# What git wrote is not what the session changed (#2359). A worktree added,
+# a branch switched to, a merge or a pull give each file they write a new
+# modification time. Inside a git work tree a workflow is left out when it
+# is tracked, identical to its committed version, and no commit made since
+# the session started touches it: its content was settled before the
+# session. A workflow the session edited, staged or committed is still
+# checked, and so is one git does not track. Whatever git cannot say (no
+# git, no commit yet, a repository it refuses, a name it quotes) counts as
+# changed, as before. git is asked only when a workflow changed, with no
+# inherited repository, no lock taken and no file-watcher hook.
+session_changes() {
+  local since tracked moved
+  ask() {
+    env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR GIT_OPTIONAL_LOCKS=0 \
+      git -c core.quotepath=false -c core.fsmonitor=false "$@" 2>/dev/null
+  }
+  since="$(stat -c %Y "$marker" 2>/dev/null || stat -f %m "$marker" 2>/dev/null)"
+  case "$since" in '' | *[!0-9]*) since="" ;; esac
+  if [ -n "$since" ] && command -v git >/dev/null 2>&1 && cd "$cwd" 2>/dev/null \
+    && ask rev-parse --verify -q 'HEAD^{commit}' >/dev/null \
+    && tracked="$(ask ls-files -- '*.nika')" && [ -n "$tracked" ] \
+    && moved="$(ask diff --no-ext-diff --name-only --relative HEAD -- '*.nika' \
+      && ask log -c --no-ext-diff --since="@$since +0000" --format= --name-only --relative HEAD -- '*.nika')"; then
+    {
+      printf '%s\n' "$moved" '//' "$tracked" '//' "$changed"
+    } | awk '
+      part == 0 { if ($0 == "//") part = 1; else moved[$0] = 1; next }
+      part == 1 { if ($0 == "//") part = 2; else if (!($0 in moved)) settled["./" $0] = 1; next }
+      $0 != "" && !($0 in settled) { print }'
+  else
+    printf '%s\n' "$changed"
+  fi
+}
+changed="$(session_changes)"
+[ -n "$changed" ] || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
 
 # A name the message may print as it is. Any other is counted and left out:

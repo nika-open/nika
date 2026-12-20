@@ -1215,6 +1215,7 @@ impl SpawnedHarness {
                     "`run.access.profile` must name a profile in lowercase kebab-case that \
                      starts with a letter; the seat `{seat}` was not started"
                 ),
+                selection: None,
             });
         }
         if self.completion.is_some() {
@@ -1224,6 +1225,7 @@ impl SpawnedHarness {
                      `run.access.profile: {name}` cannot be applied to it; run the task as \
                      `agent:` (the seat was not started)"
                 ),
+                selection: None,
             });
         }
         let Some(binding) = ProfileBinding::for_seat(seat) else {
@@ -1233,6 +1235,7 @@ impl SpawnedHarness {
                      cannot be honored; a named profile runs on {} (the seat was not started)",
                     ProfileBinding::seats().join(" · ")
                 ),
+                selection: None,
             });
         };
         Ok(Some(NamedProfile {

@@ -9,24 +9,35 @@
 //! read with the run's own resolution of a child's path (`resolve_logical`); a host
 //! judges the child's seat on this machine and folds the answer into the parent's verdict.
 //!
-//! How a run reaches a call is read in the run where every task that runs succeeds, by the
-//! GATE-v2 admission fold of the analyzer ([`nika_check::analyzer::settle::fold_settled`]): a
-//! call that runs there is on the success path; one that does not runs only after something
-//! failed (a fallback that binds `tasks.<id>.error`, an `after: { <id>: failure }`). A call
-//! behind a `when:` expression may go either way: it is conditional, read as reached. A route is
-//! as weak as its weakest call, and a child reached by several routes keeps the strongest. A
-//! target the composition lane refuses (templated, a registry ref, absolute, unreadable, a
-//! cycle) is left to that lane.
+//! How a run reaches a call is read in the run where every task that runs succeeds
+//! ([`nika_check::analyzer::status_gate::success_world`], the graph and the gates the check
+//! already judges): a call that runs there is on the main path; one that does not runs only after
+//! something did not succeed, a fallback, whether an edge says so (`tasks.<id>.error`, `after: {
+//! <id>: failure }`) or a `when:` on a status does. What the inputs already decide is decided
+//! first ([`nika_runtime::KnownValues`]), so a run does not count a child its own inputs rule
+//! out. A `when:` nobody can decide keeps its call on the main path: on a doubt, a child is read
+//! as reached, never as a fallback. A route is as weak as its weakest call, and a child reached by
+//! several routes keeps the strongest. A target the composition lane refuses (templated, a
+//! registry ref, absolute, unreadable, a cycle) is left to that lane.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use nika_check::analyzer::settle::{S_SKIPPED, S_SUCCESS, fold_settled};
+use nika_check::analyzer::settle::S_SUCCESS;
+use nika_check::analyzer::status_gate::success_world;
+use nika_runtime::KnownValues;
 use nika_runtime::child::MAX_RUN_DEPTH;
 use nika_schema::raw::{RawAction, RawInvokeTarget, RawWorkflow};
-use nika_schema::types::WhenGate;
+use serde_json::Value;
 
 /// The walk reads at most this many distinct files, the composition lane's own bound.
 const MAX_FILES: usize = 64;
+
+/// And makes at most this many visits, a file called with other values being another one.
+const MAX_VISITS: usize = 4096;
+
+/// And keeps at most this many bytes of routes and visit keys across all its visits: past them it
+/// walks no further, as past the depth or the file count.
+const MAX_WALK_BYTES: usize = 1 << 20;
 
 /// How a run reaches a child workflow, read in the run where every task that runs succeeds.
 /// Ordered from the strongest reach to the weakest.
@@ -35,8 +46,8 @@ const MAX_FILES: usize = 64;
 pub enum ChildReach {
     /// Every call down to it runs when every task succeeds.
     Always,
-    /// A call down to it waits on a `when:` the walk cannot decide (an input, an output, a
-    /// status): read as reached.
+    /// A call down to it waits on a `when:` nobody can decide yet (an input at check, an
+    /// output), or goes over a collection that may be empty: read as reached.
     Conditional,
     /// A call down to it runs only after an earlier task failed: a fallback.
     OnFailure,
@@ -66,13 +77,33 @@ pub fn reached_children(
     root: &str,
     read: &mut dyn FnMut(&str) -> Result<String, String>,
 ) -> Vec<ReachedChild> {
+    reached_with(wf, root, read, &KnownValues::of_file(wf), &BTreeSet::new())
+}
+
+/// [`reached_children`] of a run that binds `known`, whose tasks in `served` a journal already
+/// answers: a resumed run makes none of their calls again.
+pub(crate) fn reached_with(
+    wf: &RawWorkflow,
+    root: &str,
+    read: &mut dyn FnMut(&str) -> Result<String, String>,
+    known: &KnownValues,
+    served: &BTreeSet<String>,
+) -> Vec<ReachedChild> {
     let mut walk = Walk {
         read,
         parsed: BTreeMap::new(),
         found: BTreeMap::new(),
+        visits: BTreeSet::new(),
+        kept: 0,
         stack: vec![root.to_owned()],
     };
-    walk.calls_of(wf, root, "", ChildReach::Always);
+    let from = Hop {
+        file: root,
+        route: "",
+        reach: ChildReach::Always,
+        known,
+    };
+    walk.calls_of(wf, &from, served);
     let Walk { parsed, found, .. } = walk;
     (found.into_iter())
         .filter_map(|(path, (reach, route))| {
@@ -87,42 +118,71 @@ pub fn reached_children(
         .collect()
 }
 
+/// Where the walk stands: the file being read, the route down to it, how it is reached and what
+/// is known of its inputs.
+struct Hop<'a> {
+    file: &'a str,
+    route: &'a str,
+    reach: ChildReach,
+    known: &'a KnownValues,
+}
+
 /// The walk's state: the reader, every file it parsed (`None`: unreadable), every child found
 /// with its strongest reach and route, and the files down to the one being read.
 struct Walk<'r> {
     read: &'r mut dyn FnMut(&str) -> Result<String, String>,
     parsed: BTreeMap<String, Option<RawWorkflow>>,
     found: BTreeMap<String, (ChildReach, String)>,
+    visits: BTreeSet<(String, ChildReach, String)>,
+    kept: usize,
     stack: Vec<String>,
 }
 
 impl Walk<'_> {
-    /// Record every call of `wf` (read from `file`, reached as `reach` along `route`) and walk
-    /// into each child, unless a route at least as strong already did.
-    fn calls_of(&mut self, wf: &RawWorkflow, file: &str, route: &str, reach: ChildReach) {
+    /// Record every call of `wf` but those of the tasks `served`, and walk into each child
+    /// unless the same file was already read as reached, with the same values known.
+    fn calls_of(&mut self, wf: &RawWorkflow, from: &Hop<'_>, served: &BTreeSet<String>) {
         if self.stack.len() > usize::try_from(MAX_RUN_DEPTH).unwrap_or(usize::MAX) {
             return;
         }
-        for (task, target, own) in calls(wf) {
-            let Some(child) = child_path(file, target) else {
+        for call in calls(wf, from.known) {
+            let Some(child) = child_path(from.file, call.target) else {
                 continue;
             };
-            let reach = reach.max(own);
-            let known = self.found.get(&child).map(|(known, _)| *known);
-            if self.stack.contains(&child) || known.is_some_and(|known| known <= reach) {
+            if served.contains(call.task) || self.stack.contains(&child) {
                 continue;
             }
             let Some(parsed) = self.load(&child) else {
                 continue;
             };
-            let route = if route.is_empty() {
-                format!("`{task}` → {target}")
+            let reach = from.reach.max(call.reach);
+            let known = from.known.of_call(&parsed, call.args);
+            let route = if from.route.is_empty() {
+                format!("`{}` → {}", call.task, call.target)
             } else {
-                format!("{route} · `{task}` → {target}")
+                format!("{} · `{}` → {}", from.route, call.task, call.target)
             };
-            self.found.insert(child.clone(), (reach, route.clone()));
+            let key = known.key();
+            let cost = child.len() + route.len() + key.len();
+            if self.visits.len() >= MAX_VISITS || self.kept.saturating_add(cost) > MAX_WALK_BYTES {
+                return;
+            }
+            if !self.visits.insert((child.clone(), reach, key)) {
+                continue;
+            }
+            self.kept += cost;
+            let stronger = (self.found.get(&child)).is_none_or(|(known, _)| reach < *known);
+            if stronger {
+                self.found.insert(child.clone(), (reach, route.clone()));
+            }
             self.stack.push(child.clone());
-            self.calls_of(&parsed, &child, &route, reach);
+            let next = Hop {
+                file: &child,
+                route: &route,
+                reach,
+                known: &known,
+            };
+            self.calls_of(&parsed, &next, &BTreeSet::new());
             self.stack.pop();
         }
     }
@@ -158,20 +218,22 @@ fn child_path(file: &str, target: &str) -> Option<String> {
     })
 }
 
-/// Every `invoke: { workflow: … }` call of `wf` that can run, with how the run reaches it. A
-/// body the analyzer refuses is read as reaching every call (a verdict that cannot tell says
-/// the strongest), and a call behind `when: false` never runs.
-fn calls(wf: &RawWorkflow) -> Vec<(&str, &str, ChildReach)> {
-    let gate = |n: usize| wf.tasks[n].value.when.as_ref().map(|w| &w.value);
-    let world = nika_check::analyzer::analyze(wf).ok().map(|analyzed| {
-        let admitted = |n: usize| match gate(n) {
-            Some(WhenGate::Literal(false)) => S_SKIPPED,
-            Some(WhenGate::Expr(_)) => S_SUCCESS | S_SKIPPED,
-            _ => S_SUCCESS,
-        };
-        let tasks = wf.tasks.len();
-        fold_settled(tasks, &analyzed.edges, &analyzed.topo_waves, None, admitted)
-    });
+/// One `invoke: { workflow: … }` call that can run, and how the run reaches it.
+struct Call<'w> {
+    task: &'w str,
+    target: &'w str,
+    args: Option<&'w Value>,
+    reach: ChildReach,
+}
+
+/// Every child call of `wf` that can run under what is `known`. A body the analyzer refuses is
+/// read as reaching every call (a verdict that cannot tell says the strongest), and a call whose
+/// `when:` is already known closed never runs.
+fn calls<'w>(wf: &'w RawWorkflow, known: &KnownValues) -> Vec<Call<'w>> {
+    let decided = |n: usize| wf.tasks.get(n).and_then(|task| known.gate(&task.value));
+    let world = nika_check::analyzer::analyze(wf)
+        .ok()
+        .map(|analyzed| success_world(wf, &analyzed.edges, &analyzed.topo_waves, &decided));
     (wf.tasks.iter().enumerate())
         .filter_map(|(n, task)| {
             let RawAction::Invoke(invoke) = &task.value.action else {
@@ -180,7 +242,7 @@ fn calls(wf: &RawWorkflow) -> Vec<(&str, &str, ChildReach)> {
             let RawInvokeTarget::Workflow(target) = &invoke.target else {
                 return None;
             };
-            if matches!(gate(n), Some(WhenGate::Literal(false))) {
+            if decided(n) == Some(false) {
                 return None;
             }
             let reach = match world.as_ref().map(|w| w.of(n)) {
@@ -188,7 +250,12 @@ fn calls(wf: &RawWorkflow) -> Vec<(&str, &str, ChildReach)> {
                 Some(state) if state & S_SUCCESS == 0 => ChildReach::OnFailure,
                 Some(_) => ChildReach::Conditional,
             };
-            Some((task.value.id.value.as_str(), target.value.as_str(), reach))
+            Some(Call {
+                task: task.value.id.value.as_str(),
+                target: target.value.as_str(),
+                args: invoke.args.as_ref().map(|args| &args.value),
+                reach,
+            })
         })
         .collect()
 }
@@ -214,7 +281,7 @@ mod tests {
     /// last never.
     const ONE: &str = r#"nika: one
 inputs:
-  third: { type: bool, required: false, default: false }
+  third: { type: bool, required: true }
 tasks:
   first:
     on_error: { skip: true }
@@ -233,17 +300,20 @@ tasks:
     invoke: { workflow: "./lib/never.nika" }
 "#;
 
-    /// Every child `root` reaches from `w/parent.nika`, over `ONE` at `w/one.nika` and a
-    /// seat-shaped child under `w/lib/`, as `(path, reach, route)`.
-    fn reached(root: &str) -> Vec<(String, ChildReach, String)> {
-        let mut read = |path: &str| match path {
+    fn read_fixture(path: &str) -> Result<String, String> {
+        match path {
             "w/one.nika" => Ok(ONE.to_owned()),
             "w/lib/first.nika" | "w/lib/second.nika" | "w/lib/third.nika" | "w/lib/never.nika" => {
                 Ok(SEAT.to_owned())
             }
             _ => Err(format!("no `{path}`")),
-        };
-        (reached_children(&parse(root), "w/parent.nika", &mut read).into_iter())
+        }
+    }
+
+    /// Every child `root` reaches from `w/parent.nika`, over `ONE` at `w/one.nika` and a
+    /// seat-shaped child under `w/lib/`, as `(path, reach, route)`.
+    fn reached(root: &str) -> Vec<(String, ChildReach, String)> {
+        (reached_children(&parse(root), "w/parent.nika", &mut read_fixture).into_iter())
             .map(|child| (child.path, child.reach, child.route))
             .collect()
     }
@@ -339,5 +409,138 @@ tasks:
         assert_eq!(asked, ["/p/w/lib/first.nika"]);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].path, "/p/w/lib/first.nika");
+    }
+
+    /// A child only one input picks: a check cannot rule it out, a run whose inputs do, through
+    /// the arguments of a call too, never counts it, and a resumed run skips what it has.
+    #[test]
+    fn a_run_does_not_count_a_child_its_inputs_or_its_journal_rule_out() {
+        let root = r#"nika: parent
+inputs:
+  third: { type: bool, required: true }
+tasks:
+  fan:
+    invoke: { workflow: "./one.nika", args: { third: "${{ inputs.third }}" } }
+  other:
+    when: ${{ inputs.third == true }}
+    invoke: { workflow: "./lib/second.nika" }
+"#;
+        let wf = parse(root);
+        let paths = |known: &KnownValues, served: &[&str]| -> Vec<(String, ChildReach)> {
+            let served = served.iter().map(|id| (*id).to_owned()).collect();
+            (reached_with(&wf, "w/parent.nika", &mut read_fixture, known, &served).into_iter())
+                .map(|child| (child.path, child.reach))
+                .collect()
+        };
+        let hop = |path: &str, reach| (path.to_owned(), reach);
+        let run = |third: bool| {
+            KnownValues::of_run(&wf, &BTreeMap::from([("third".to_owned(), third.into())]))
+        };
+        let first = hop("w/lib/first.nika", ChildReach::Always);
+        let one = hop("w/one.nika", ChildReach::Always);
+        assert_eq!(
+            paths(&KnownValues::of_file(&wf), &[]),
+            [
+                first.clone(),
+                hop("w/lib/second.nika", ChildReach::Conditional),
+                hop("w/lib/third.nika", ChildReach::Conditional),
+                one.clone(),
+            ]
+        );
+        assert_eq!(
+            paths(&run(false), &[]),
+            [
+                first.clone(),
+                hop("w/lib/second.nika", ChildReach::OnFailure),
+                one.clone(),
+            ]
+        );
+        assert_eq!(
+            paths(&run(true), &["other"]),
+            [
+                first,
+                hop("w/lib/second.nika", ChildReach::OnFailure),
+                hop("w/lib/third.nika", ChildReach::Always),
+                one,
+            ]
+        );
+    }
+
+    /// A fallback written as a `when:` on the first seat's status is one, as the edge form is.
+    #[test]
+    fn a_when_on_a_failed_status_is_a_fallback() {
+        let root = r#"nika: parent
+tasks:
+  main:
+    on_error: { skip: true }
+    invoke: { workflow: "./lib/first.nika" }
+  rescue:
+    with: { s: "${{ tasks.main.status }}" }
+    when: ${{ with.s != 'success' }}
+    invoke: { workflow: "./lib/second.nika" }
+"#;
+        let got: Vec<_> = (reached(root).into_iter())
+            .map(|(path, reach, _)| (path, reach))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("w/lib/first.nika".to_owned(), ChildReach::Always),
+                ("w/lib/second.nika".to_owned(), ChildReach::OnFailure),
+            ]
+        );
+    }
+
+    /// An argument that doubles its input at every call, through two levels of invoke with a
+    /// fan-out of 32 calls at each, stays bounded: the walk ends at once, the value is kept while
+    /// it fits and dropped once it does not, and the child it cannot decide stays on the main path.
+    #[test]
+    fn an_amplifying_argument_through_two_levels_of_invoke_stays_bounded() {
+        use std::fmt::Write as _;
+        let twice = "${{ inputs.v }}${{ inputs.v }}";
+        let calls = |to: &str| -> String {
+            let mut out = String::new();
+            for n in 0..32 {
+                let _ = write!(
+                    out,
+                    "  c{n}:\n    invoke: {{ workflow: \"{to}\", args: {{ v: \"{twice}\" }} }}\n"
+                );
+            }
+            out
+        };
+        let head = "inputs:\n  v: { type: string, required: true }\ntasks:\n";
+        let (one, two) = (
+            format!("nika: one\n{head}{}", calls("./two.nika")),
+            format!("nika: two\n{head}{}", calls("./leaf.nika")),
+        );
+        let leaf = format!(
+            "nika: leaf\n{head}  seat:\n    when: ${{{{ inputs.v == 'codex' }}}}\n    invoke: {{ workflow: \"./seat.nika\" }}\n"
+        );
+        let mut read = |path: &str| match path {
+            "w/one.nika" => Ok(one.clone()),
+            "w/two.nika" => Ok(two.clone()),
+            "w/leaf.nika" => Ok(leaf.clone()),
+            "w/seat.nika" => Ok(SEAT.to_owned()),
+            _ => Err(format!("no `{path}`")),
+        };
+        let wf = parse(&format!("nika: parent\n{head}{}", calls("./one.nika")));
+        // Kept at the first level (about 600 bytes), past the cap at the second (about 1,200).
+        let input = "x".repeat(300);
+        let known = KnownValues::of_run(&wf, &BTreeMap::from([("v".to_owned(), input.into())]));
+        let started = std::time::Instant::now();
+        let got = reached_with(&wf, "w/parent.nika", &mut read, &known, &BTreeSet::new());
+        let spent = started.elapsed();
+        assert!(spent < std::time::Duration::from_secs(5), "{spent:?}");
+        let paths: Vec<&str> = got.iter().map(|child| child.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            ["w/leaf.nika", "w/one.nika", "w/seat.nika", "w/two.nika"]
+        );
+        let seat = &got[2];
+        assert_eq!(
+            seat.reach,
+            ChildReach::Conditional,
+            "the value was not kept, so not decided"
+        );
     }
 }

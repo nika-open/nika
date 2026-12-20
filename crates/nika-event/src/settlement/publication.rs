@@ -6,13 +6,24 @@
 use crate::{Event, EventKind};
 use nika_types::id::ExecutionId;
 
-use super::{RunCause, RunSettlement, RunState};
+use super::{ERROR_DETAILS_FIELD, RunCause, RunSettlement, RunState, SettlementError};
+
+/// The fields a terminal frame names its error in: the code and the message, then the ones a
+/// frame may leave out.
+const ERROR_FIELDS: [&str; 5] = [
+    "error_code",
+    "error_message",
+    "error_task",
+    ERROR_DETAILS_FIELD,
+    "error_details_left_out",
+];
 
 #[derive(Debug)]
 enum Close {
     Missing,
     NoError(RunState),
-    Message(RunState, String),
+    /// The error as the prepared frame names it.
+    Error(RunState, SettlementError),
     Invalid,
 }
 
@@ -64,28 +75,24 @@ impl TerminalDiagnostic {
             return;
         }
         let count = |key| event.fields.iter().filter(|field| field.key == key).count();
-        self.close = match (
-            count("error_code"),
-            count("error_message"),
-            count("error_task"),
-        ) {
-            (0, 0, 0) => Close::NoError(state),
-            (1, 1, task_count)
-                if task_count <= 1
-                    && event.str_field("error_code").is_some()
-                    && (task_count == 0 || event.str_field("error_task").is_some()) =>
+        let once = |key| count(key) == 1 && event.str_field(key).is_some();
+        let optional = |key| count(key) == 0 || once(key);
+        let error = RunSettlement::from_event(event).and_then(|settlement| settlement.error);
+        self.close = match error {
+            None if ERROR_FIELDS.iter().all(|key| count(key) == 0) => Close::NoError(state),
+            Some(error)
+                if once("error_code")
+                    && once("error_message")
+                    && ERROR_FIELDS[2..].iter().all(|key| optional(key)) =>
             {
-                event
-                    .str_field("error_message")
-                    .map_or(Close::Invalid, |message| {
-                        Close::Message(state, message.to_owned())
-                    })
+                Close::Error(state, error)
             }
             _ => Close::Invalid,
         };
     }
 
-    /// Clone the runtime verdict, replacing only its message for publication.
+    /// Clone the runtime verdict, replacing only its message and the error details for
+    /// publication: the details the prepared frame carries, and none when it carries none.
     /// Codes, task identity, state, cause, spend and tally always come from `raw`.
     /// A pre-prologue refusal is the sole no-event case; a missing or malformed
     /// terminal after any event returns `None`, never the raw diagnostic.
@@ -102,9 +109,13 @@ impl TerminalDiagnostic {
             Close::NoError(state) if *state == raw.state && raw.error.is_none() => {
                 Some(raw.clone())
             }
-            Close::Message(state, message) if *state == raw.state => {
+            Close::Error(state, observed) if *state == raw.state => {
                 let mut published = raw.clone();
-                published.error.as_mut()?.message.clone_from(message);
+                let error = published.error.as_mut()?;
+                let mut prepared = observed.clone();
+                prepared.code.clone_from(&error.code);
+                prepared.task.clone_from(&error.task);
+                *error = prepared;
                 Some(published)
             }
             _ => None,
@@ -166,6 +177,44 @@ mod tests {
         expected.error.as_mut().expect("error").message = "masked: ***".to_owned();
         assert_eq!(projected, expected);
         assert_eq!(raw, before, "downstream data must remain intact");
+    }
+
+    /// #2387 · the details published are the prepared frame's, never the runtime's own: a frame
+    /// that withheld them, or wrote a text that is no object, publishes none.
+    #[test]
+    fn publication_takes_the_details_of_the_prepared_frame_or_none() {
+        let details = |text: &str| serde_json::from_str(text).expect("an object");
+        let mut raw = failed();
+        raw.error = raw.error.map(|error| {
+            error.with_details(details(
+                r#"{"failure":"status","note":"raw resolved value"}"#,
+            ))
+        });
+        let published = |field: Option<&str>| {
+            let mut frame = terminal();
+            if let Some(text) = field {
+                frame = frame.with_field(KeyValue::new(ERROR_DETAILS_FIELD, Value::string(text)));
+            }
+            let mut diagnostic = opened();
+            diagnostic.observe(&frame);
+            let projected = diagnostic.project(&raw).expect("complete terminal");
+            projected.error.expect("the error").details
+        };
+        let masked = r#"{"failure":"status","note":"***"}"#;
+        assert_eq!(published(Some(masked)), details(masked));
+        assert_eq!(published(Some("***")), None);
+        assert_eq!(published(None), None, "never the runtime's own");
+        let mut twice = opened();
+        twice.observe(
+            &terminal()
+                .with_field(KeyValue::new(ERROR_DETAILS_FIELD, Value::string(masked)))
+                .with_field(KeyValue::new(ERROR_DETAILS_FIELD, Value::string(masked))),
+        );
+        assert_eq!(
+            twice.project(&raw),
+            None,
+            "a malformed frame projects nothing"
+        );
     }
 
     #[test]

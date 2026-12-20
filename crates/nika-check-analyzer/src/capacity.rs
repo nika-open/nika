@@ -40,6 +40,7 @@ impl CapacityFinding {
 /// The CAPACITY laws over every infer/agent task with a catalog-known seat.
 #[must_use]
 pub fn capacity_findings(wf: &RawWorkflow) -> Vec<CapacityFinding> {
+    let alternatives = crate::alternative_task_models(wf);
     let mut findings = Vec::new();
     for task in &wf.tasks {
         let id = task.value.id.value.as_str();
@@ -50,10 +51,15 @@ pub fn capacity_findings(wf: &RawWorkflow) -> Vec<CapacityFinding> {
         // useful static sub-question is whether one request fits, but
         // this declaration does not bound the prompt, tools or growing
         // history of any individual request.
-        if let RawAction::Infer(a) = &task.value.action {
-            let Some((seat, caps)) = known_seat(wf, a.model.as_ref()) else {
-                continue;
-            };
+        let RawAction::Infer(a) = &task.value.action else {
+            continue;
+        };
+        // The task's own seat, then each alternative of its `fallback:` list that names a model:
+        // every route is judged as if it were the selection (spec 01 §run).
+        let listed = (alternatives.iter()).filter(|(task, _)| task == id);
+        let seats = std::iter::once(known_seat(wf, a.model.as_ref()))
+            .chain(listed.map(|(_, model)| known_model(model.clone())));
+        for (seat, caps) in seats.flatten() {
             if let Some(max) = a.max_tokens.as_ref()
                 && let Some(cap) = caps.max_output_tokens
                 && max.value > cap
@@ -114,6 +120,11 @@ fn known_seat(
     } else {
         seat.value.clone()
     };
+    known_model(judged)
+}
+
+/// [`known_seat`] of a literal `provider/model`.
+fn known_model(judged: String) -> Option<(String, nika_catalog::ModelCapabilities)> {
     let (provider, name) = judged.split_once('/')?;
     if !catalog_knows(provider, name, &judged) {
         return None;
@@ -225,5 +236,24 @@ mod tests {
             "nika: t\nmodel: openai/never-a-model-9\ntasks:\n  a:\n    infer: { prompt: hi, max_tokens: 999999 }\n",
         );
         assert!(capacity_findings(&unknown).is_empty());
+    }
+
+    /// An alternative of a task's `fallback:` list is judged as if it were the selection (spec
+    /// 01 §run · Declared alternatives): an output cap its model cannot emit is a finding naming
+    /// that model, while the selection's model takes the cap.
+    #[test]
+    fn an_alternative_whose_model_cannot_carry_the_cap_is_a_finding() {
+        let listed = parse(
+            "nika: t\nmodel: openai/gpt-5.2\ntasks:\n  a:\n    infer:\n      prompt: hi\n      \
+             max_tokens: 100000\n      access:\n        via: openai\n        protocol: api\n        \
+             fallback:\n          - { via: openrouter, protocol: api, model: openai/gpt-4o-mini }\n",
+        );
+        let findings = capacity_findings(&listed);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(
+            (findings[0].task.as_str(), findings[0].model.as_str()),
+            ("a", "openai/gpt-4o-mini")
+        );
+        assert!(findings[0].why.contains("100000"), "{}", findings[0].why);
     }
 }

@@ -365,7 +365,27 @@ pub fn unresolvable_models_for_plan(
                 .push(ModelFinding::new(m.model.clone(), m.tasks.clone(), why));
         }
     }
+    alternative_findings(wf, &mut audit.findings);
     audit
+}
+
+/// The form law over the `model:` each alternative of a task's `fallback:` list names (spec 01
+/// §run · Declared alternatives: judged as if it were the selection): a model no engine resolves,
+/// a bare id or a prefix the stdlib does not list, refuses the file on every machine
+/// (`NIKA-PROVIDER`). Whether the alternative's route runs it here is the plan's question, judged
+/// with the task's routes above; a model a seat names as its own is that seat's to refuse.
+fn alternative_findings(wf: &nika_schema::raw::RawWorkflow, findings: &mut Vec<ModelFinding>) {
+    for (task, model) in nika_check::analyzer::alternative_task_models(wf) {
+        if nika_providers::seat_namespace(&model)
+            || (findings.iter()).any(|f| f.model == model && f.tasks.contains(&task))
+        {
+            continue;
+        }
+        let refusal = nika_providers::resolve_refusal(&model);
+        if let Some((refusal, code)) = refusal.and_then(|r| r.code.map(|code| (r, code))) {
+            findings.push(ModelFinding::new(model, vec![task], refusal.why).with_code(code));
+        }
+    }
 }
 
 /// The `infer.thinking` judgments in this rung's finding shape — the
@@ -386,19 +406,28 @@ pub fn thinking_findings(wf: &nika_schema::raw::RawWorkflow) -> Vec<ModelFinding
 #[must_use]
 pub fn pricing_section(
     report: &nika_check::CheckReport,
+    wf: &nika_schema::raw::RawWorkflow,
     model_findings: &[ModelFinding],
 ) -> serde_json::Value {
-    let models: Vec<serde_json::Value> = report
-        .requirements
-        .models
+    // The models the run calls, then the model each alternative of a `fallback:` list names: a
+    // route that takes a task's place is priced as the selection is.
+    let mut called: Vec<String> = (report.requirements.models.iter())
+        .map(|m| m.model.clone())
+        .collect();
+    for (_, model) in nika_check::analyzer::alternative_task_models(wf) {
+        if !called.contains(&model) {
+            called.push(model);
+        }
+    }
+    let models: Vec<serde_json::Value> = called
         .iter()
-        .map(|m| {
-            let resolvable = !model_findings.iter().any(|f| f.model == m.model);
+        .map(|model| {
+            let resolvable = !model_findings.iter().any(|f| f.model == *model);
             let priced = resolvable
-                .then(|| nika_catalog::find_pricing_for(&m.model))
+                .then(|| nika_catalog::find_pricing_for(model))
                 .flatten();
             serde_json::json!({
-                "model": m.model,
+                "model": model,
                 "input_per_million": priced.map(|p| p.input_per_million),
                 "output_per_million": priced.map(|p| p.output_per_million),
             })
@@ -503,6 +532,45 @@ mod tests {
             ),
             "https://api.scaleway.ai/11111111-2222-4333-8444-555555555555/v1/chat/completions",
         )
+    }
+
+    /// An alternative's own `model:` is judged as the selection's (spec 01 §run · Declared
+    /// alternatives; spec `stdlib/providers/011`): a prefix the stdlib does not list refuses the
+    /// file `NIKA-PROVIDER`, with or without a plan of this machine, and the preflight lists the
+    /// alternative unpriced.
+    #[test]
+    fn an_alternative_whose_provider_is_unknown_refuses_the_file() {
+        let wf = nika_schema::parse(
+            "nika: listed\nmodel: openai/gpt-5.5\nrun:\n  access:\n    via: codex\n    \
+             protocol: acp\n    fallback:\n      - { via: claude-code, protocol: acp, model: \
+             fakecloud/agent-model }\ntasks:\n  greet:\n    agent: { prompt: hi }\n",
+            nika_schema::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("fixture");
+        let report = nika_check::check(&wf);
+        let planned = crate::access::resolve_plan_over(&wf, &report, None, None, &[]);
+        for audit in [
+            unresolvable_models(&report, &wf),
+            unresolvable_models_for_plan(&report, &wf, &[], Some(&planned)),
+        ] {
+            let [finding] = audit.findings.as_slice() else {
+                panic!("one finding: {:?}", audit.findings);
+            };
+            assert_eq!(finding.model, "fakecloud/agent-model");
+            assert_eq!(finding.tasks, ["greet"]);
+            assert_eq!(
+                finding.code.as_deref(),
+                Some(nika_providers::PREFIX_REFUSAL_CODE)
+            );
+        }
+        let findings = unresolvable_models(&report, &wf).findings;
+        let pricing = pricing_section(&report, &wf, &findings);
+        let rows = pricing["models"].as_array().expect("rows");
+        let row = (rows.iter())
+            .find(|row| row["model"] == "fakecloud/agent-model")
+            .expect("the alternative is listed");
+        assert!(row["input_per_million"].is_null(), "{row}");
     }
 
     /// A model with a published retirement floor stays green and earns one

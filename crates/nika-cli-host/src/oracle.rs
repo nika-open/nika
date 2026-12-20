@@ -1123,7 +1123,7 @@ pub fn audit_json(
     skills.extend_check_json(&mut obj);
     obj.insert(
         "pricing".to_owned(),
-        pricing_section(report, &verdict.models.findings),
+        pricing_section(report, wf, &verdict.models.findings),
     );
     obj.insert(
         "risk_grade".to_owned(),

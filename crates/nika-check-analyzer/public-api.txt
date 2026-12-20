@@ -1914,6 +1914,7 @@ impl<T> nika_error::traits::AsAny for nika_check_analyzer::ThinkingFinding where
 pub fn nika_check_analyzer::ThinkingFinding::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub const nika_check_analyzer::MIN_REASONING_MAX_TOKENS: u32
 pub const nika_check_analyzer::REASONING_COMFORT_MAX_TOKENS: u32
+pub fn nika_check_analyzer::alternative_task_models(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
 pub fn nika_check_analyzer::analyze(wf: &nika_schema::raw::workflow::RawWorkflow) -> core::result::Result<nika_check_analyzer::AnalyzedWorkflow, alloc::vec::Vec<nika_schema::error::SchemaError>>
 pub fn nika_check_analyzer::bare_static_ref(expr: &str) -> core::option::Option<(&'static str, &str)>
 pub fn nika_check_analyzer::capacity_findings(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<nika_check_analyzer::CapacityFinding>

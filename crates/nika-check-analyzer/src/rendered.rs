@@ -180,6 +180,29 @@ pub fn resolved_task_models(
         .collect()
 }
 
+/// The model each alternative of a task's `fallback:` list names, with the task, in file order
+/// (spec 01 §run · Declared alternatives: every route is judged as if it were the selection).
+/// An alternative that names none runs the task's own model, judged with it, so it is not
+/// listed; each `(task, model)` pair once.
+#[must_use]
+pub fn alternative_task_models(wf: &RawWorkflow) -> Vec<(String, String)> {
+    let mut listed: Vec<(String, String)> = Vec::new();
+    for task in &wf.tasks {
+        let Some(selection) = nika_schema::selection::Selection::of_task(wf, &task.value) else {
+            continue;
+        };
+        for (_, model) in selection.alternatives() {
+            let pair = (task.value.id.value.clone(), model.map(str::to_owned));
+            if let (task, Some(model)) = pair
+                && !listed.iter().any(|(t, m)| *t == task && *m == model)
+            {
+                listed.push((task, model));
+            }
+        }
+    }
+    listed
+}
+
 /// A `model:` value as known before any effect (`--var`, a default, const, `with:`), else `None`.
 pub fn resolve_model_expr(
     expr: &str,

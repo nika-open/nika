@@ -67,6 +67,7 @@ pub use nika_providers_access::resolve_access;
 pub mod retry;
 #[cfg(test)]
 mod retry_tests;
+pub mod served_nothing;
 pub use nika_providers_access::route_identity;
 #[cfg(test)]
 mod route_identity_observation_tests;

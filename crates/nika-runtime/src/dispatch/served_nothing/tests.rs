@@ -11,7 +11,9 @@ use nika_types::cost::SpendOnFailure;
 use nika_verb_agent::VerbAgentError;
 use nika_verb_infer::VerbInferError;
 
-use super::{agent, infer, typed};
+use nika_providers::served_nothing::typed;
+
+use super::{agent, infer};
 
 fn http(status: u16, code: Option<&str>, kind: Option<&str>) -> ProviderError {
     ProviderError::HttpResponse {

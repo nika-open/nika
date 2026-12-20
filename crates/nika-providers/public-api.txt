@@ -2941,6 +2941,10 @@ pub fn nika_providers::retry::TransportReport::as_any(&self) -> &(dyn core::any:
 impl<T> typenum::type_operators::Same for nika_providers::retry::TransportReport
 pub type nika_providers::retry::TransportReport::Output = T
 pub fn nika_providers::retry::transient_rejection(err: &nika_kernel_ai::provider::ProviderError) -> core::option::Option<nika_providers::retry::TransientRejection>
+pub mod nika_providers::served_nothing
+pub fn nika_providers::served_nothing::first_request(err: &nika_kernel_ai::provider::ProviderError, spend: &nika_types::cost::SpendOnFailure) -> core::option::Option<(nika_types::access::fallback::RouteLeft, nika_types::access::fallback::RouteLeftAt)>
+pub fn nika_providers::served_nothing::seat(err: &nika_kernel_ai::harness::HarnessError) -> core::option::Option<(nika_types::access::fallback::RouteLeft, nika_types::access::fallback::RouteLeftAt)>
+pub fn nika_providers::served_nothing::typed(details: &nika_kernel_ai::provider::http_error::ProviderHttpError) -> core::option::Option<nika_types::access::fallback::RouteLeft>
 pub mod nika_providers::spend
 pub fn nika_providers::spend::price_failed_spend(spend: core::option::Option<&nika_types::cost::SpendOnFailure>) -> (core::option::Option<f64>, core::option::Option<alloc::string::String>, core::option::Option<nika_types::cost::UnpricedReason>)
 pub fn nika_providers::spend::spend_for_calls(calls: &[nika_types::cost::inference::InferenceCall]) -> (core::option::Option<f64>, core::option::Option<nika_types::cost::UnpricedReason>)

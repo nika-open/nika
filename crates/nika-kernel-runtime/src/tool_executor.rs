@@ -361,13 +361,17 @@ pub enum RequestFailure {
     /// The whole answer was received and accepted, but its body could not be
     /// read in the asked mode.
     Extract,
+    /// With no `response:`, an answer was received and the default 2xx
+    /// accepts its status, but its headers name a bot challenge: it is not
+    /// the page (#2459).
+    Challenge,
     /// Any other failure of the request.
     Other,
 }
 
 impl RequestFailure {
     /// The wire word (`status` · `timeout` · `dns` · `connect` · `tls` ·
-    /// `too_large` · `loop` · `limit` · `extract` · `other`).
+    /// `too_large` · `loop` · `limit` · `extract` · `challenge` · `other`).
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -380,14 +384,16 @@ impl RequestFailure {
             Self::Loop => "loop",
             Self::Limit => "limit",
             Self::Extract => "extract",
+            Self::Challenge => "challenge",
             Self::Other => "other",
         }
     }
 }
 
-/// A redirect chain a call stopped before its last answer, with the answers
-/// it received: it went back to a URL it had requested (`Loop`, `first`
-/// being that hop, from 0), or ran past its limit (`Limit`).
+/// The answers a failed call received, as its redirect evidence: a chain it
+/// stopped before its last answer, because it went back to a URL it had
+/// requested (`Loop`, `first` being that hop, from 0) or ran past its limit
+/// (`Limit`), or a failure that followed the answers with no stop (`Kept`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum StoppedRedirect {
@@ -405,6 +411,12 @@ pub enum StoppedRedirect {
         /// The answers received, in order; the last is a redirect not followed.
         hops: Vec<nika_kernel_core::io::http::RedirectHop>,
     },
+    /// A failure that followed at least one answer, with no stop: a status
+    /// the call does not accept, a bot challenge, a body it could not read.
+    Kept {
+        /// The answers received, in order, the one that failed last.
+        hops: Vec<nika_kernel_core::io::http::RedirectHop>,
+    },
 }
 
 impl StoppedRedirect {
@@ -413,7 +425,7 @@ impl StoppedRedirect {
     /// each).
     pub fn hops_mut(&mut self) -> &mut [nika_kernel_core::io::http::RedirectHop] {
         match self {
-            Self::Loop { hops, .. } | Self::Limit { hops, .. } => hops,
+            Self::Loop { hops, .. } | Self::Limit { hops, .. } | Self::Kept { hops } => hops,
         }
     }
 
@@ -439,6 +451,7 @@ impl StoppedRedirect {
                 "max": max,
                 "hops": shown(hops),
             }),
+            Self::Kept { hops } => serde_json::json!({ "hops": shown(hops) }),
         }
     }
 }
@@ -504,6 +517,32 @@ pub struct ToolErrorDetails {
     /// What the call had already billed before it failed. A cost fact for
     /// the run's ledger, never part of the spec's `details` object.
     pub spent: Option<SpentBeforeFailure>,
+    /// The bot challenge the answer's headers named (`nika:fetch` · #2459):
+    /// on `challenge`, and on a `status` failure whose answer names one.
+    pub challenge: Option<Box<FetchChallenge>>,
+}
+
+/// The bot challenge an answer's headers named (#2459): the header's name and
+/// the member of its value that matched, both lowercase, never the rest of the
+/// value. The tool judges both against its own closed list before they cross.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FetchChallenge {
+    /// The response header's name (`x-amzn-waf-action`, `cf-mitigated`).
+    pub header: String,
+    /// The member of its value that names a challenge (`challenge`, `captcha`).
+    pub value: String,
+}
+
+impl FetchChallenge {
+    /// The challenge `header` named with `value`.
+    #[must_use]
+    pub fn new(header: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            header: header.into(),
+            value: value.into(),
+        }
+    }
 }
 
 /// What a failed call had already billed before it failed: a paid media
@@ -638,6 +677,13 @@ impl ToolErrorDetails {
         self
     }
 
+    /// The bot challenge the failed call's answer named.
+    #[must_use]
+    pub fn with_challenge(mut self, challenge: FetchChallenge) -> Self {
+        self.challenge = Some(Box::new(challenge));
+        self
+    }
+
     /// Whether the call observed no fact at all.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -647,11 +693,12 @@ impl ToolErrorDetails {
             && self.stopped_call.is_none()
             && self.redirect.is_none()
             && self.spent.is_none()
+            && self.challenge.is_none()
     }
 
     /// The `details` object of the error: only the facts present, keyed as
     /// the spec names them (`status_code`, `accepted`, `failure`,
-    /// `stopped_call`, `redirects`). The
+    /// `stopped_call`, `redirects`, `challenge`). The
     /// spend a failed call had already billed is not one of them: it rides
     /// the run's cost channels (`cost_usd`, `cost_unpriced`).
     #[must_use]
@@ -671,6 +718,12 @@ impl ToolErrorDetails {
         }
         if let Some(stopped) = &self.redirect {
             details.insert("redirects".to_owned(), stopped.to_value());
+        }
+        if let Some(challenge) = &self.challenge {
+            details.insert(
+                "challenge".to_owned(),
+                serde_json::json!({ "header": challenge.header, "value": challenge.value }),
+            );
         }
         serde_json::Value::Object(details)
     }
@@ -1029,6 +1082,7 @@ mod tests {
             RequestFailure::Loop,
             RequestFailure::Limit,
             RequestFailure::Extract,
+            RequestFailure::Challenge,
             RequestFailure::Other,
         ]
         .into_iter()
@@ -1046,6 +1100,7 @@ mod tests {
                 "loop",
                 "limit",
                 "extract",
+                "challenge",
                 "other"
             ],
             "the closed set of the spec, spelled as it is"

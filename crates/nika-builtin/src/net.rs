@@ -10,9 +10,12 @@
 //! then the `mode:` extraction (`nika-extract`) — `mode: jq`
 //! composes THIS crate's one jq engine (`data::jq`), never a second one.
 
+mod challenge;
 mod notify;
 mod response;
 mod web_link;
+
+pub(crate) use challenge::names_a_challenge;
 
 use bytes::Bytes;
 use nika_cap::JqClock;
@@ -420,16 +423,7 @@ async fn fetch_value<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn, K: C
         response_policy.stopped(failure, &e)
     })?;
     let response = response_policy.released(response, echo);
-
-    if !response_policy.admits(response.status) {
-        return Err(status_refusal(
-            C,
-            &response_policy,
-            response.status,
-            url,
-            retry_safe,
-        ));
-    }
+    judged(C, &response_policy, &response, (url, retry_safe))?;
 
     // Gather the extraction inputs (owned) BEFORE handing off, so the
     // CPU-heavy parse runs on the blocking pool — a 64 MiB HTML parse or
@@ -460,7 +454,7 @@ async fn fetch_value<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn, K: C
     };
     let body = extracted(plan, C)
         .await
-        .map_err(|failure| response_policy.annotate(failure, response.status))?;
+        .map_err(|failure| response_policy.after_answer(failure, &response, url))?;
     Ok(response_policy.finish(&response, url, body))
 }
 
@@ -489,31 +483,69 @@ async fn extracted(plan: ExtractPlan, code: &'static str) -> BuiltinOutcome {
         })
 }
 
-/// The refusal (`code`) of a status the response policy does not admit, judged at the answer's
-/// head: its body was not read (#2388). `details.status_code`
+/// Refuse an answer the call cannot read as its page, judged at its head, its body unread
+/// (#2388): a status the response policy does not admit, or, with no `response:`, an answer the
+/// default 2xx accepts whose headers name a bot challenge (#2459). A challenge rides either
+/// refusal, and with `redirects:` the answers received ride it too. The message names the URL
+/// that answered.
+fn judged(
+    code: &'static str,
+    policy: &response::Policy,
+    response: &nika_kernel::io::http::HttpResponse,
+    (url, retry_safe): (&str, bool),
+) -> Result<(), BuiltinFailure> {
+    let named = challenge::named(&response.headers);
+    // The message names the URL that answered: after redirects, not the one requested (#2381).
+    let answered = match response.final_url.as_str() {
+        "" => url,
+        landed => landed,
+    };
+    let refused = if !policy.admits(response.status) {
+        status_refusal(
+            code,
+            policy,
+            response.status,
+            (answered, retry_safe),
+            named.as_ref(),
+        )
+    } else if let Some(named) = named.as_ref().filter(|_| policy.by_default()) {
+        challenge::refusal(code, response.status, answered, named)
+    } else {
+        return Ok(());
+    };
+    Err(policy.after_answer(refused, response, url))
+}
+
+/// The refusal (`code`) of a status the response policy does not admit. `details.status_code`
 /// carries the status (stdlib §fetch · normative): branching on 403 vs 429 must never mean parsing
-/// the human message.
+/// the human message. An answer that names a bot challenge carries it, and is not transient
+/// whatever the status table says of its status: the same request meets the same challenge.
 fn status_refusal(
     code: &'static str,
     policy: &response::Policy,
     status: u16,
-    url: &str,
-    retry_safe: bool,
+    (url, retry_safe): (&str, bool),
+    named: Option<&nika_kernel::runtime::tool_executor::FetchChallenge>,
 ) -> BuiltinFailure {
-    policy.annotate(
-        BuiltinFailure::new(
-            code,
-            format!(
-                "HTTP {status} from {}{}",
-                crate::wire::redact_url(url),
-                policy.unlisted_redirect_hint(status)
-            ),
-        )
-        .with_transient(retry_safe && is_transient_status(status))
-        .with_details(serde_json::json!({ "status_code": status }))
-        .with_failure(RequestFailure::Status),
-        status,
+    let mut details = serde_json::json!({ "status_code": status });
+    if let Some(named) = named {
+        details["challenge"] = challenge::details(named);
+    }
+    BuiltinFailure::new(
+        code,
+        format!(
+            "HTTP {status} from {}{}{}",
+            crate::wire::redact_url(url),
+            named.map_or_else(String::new, |named| format!(
+                ": a bot challenge ({})",
+                challenge::said(named)
+            )),
+            policy.unlisted_redirect_hint(status)
+        ),
     )
+    .with_transient(retry_safe && is_transient_status(status) && named.is_none())
+    .with_details(details)
+    .with_failure(RequestFailure::Status)
 }
 
 /// Validate extraction pairings before any request, including resolved dynamic modes.
@@ -1123,3 +1155,6 @@ mod secret_tests;
 // `pub(crate)`: the dispatcher's own tests drive a fetch on its fake clock (`Ticking`).
 #[cfg(test)]
 pub(crate) mod failure_tests;
+
+#[cfg(test)]
+mod challenge_tests;

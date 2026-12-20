@@ -186,7 +186,9 @@ pub use connections::{
     mcp_server_sites,
 };
 pub use consent::ConsentFinding;
-pub use cost::{ComposedCost, CostCeiling, MediaCost, TaskCost, UnboundedReason, floor_refusal};
+pub use cost::{
+    ComposedCost, CostCeiling, MediaCost, TaskCost, UnboundedReason, floor_refusal, route_call_usd,
+};
 pub use data_journey::{
     DataClassification, DataJourney, EndpointLocus, JourneyConsent, JourneyEndpoint, JourneySeat,
     ModelEndpoint, RetentionFact, SeatRef, SeatTerms, SecretUse,

@@ -293,3 +293,44 @@ fn a_rehearsal_task_names_its_real_alternative_and_where_a_secret_goes() {
         .collect();
     assert!(flows.contains(&"openrouter"), "{flows:?}");
 }
+
+/// Without the frozen plan, a launch may start on any route of the list (the ones before it
+/// refused at launch): the floor is the highest a priced route can start at.
+#[test]
+fn without_a_plan_the_floor_is_the_dearest_priced_route_a_launch_can_start_on() {
+    let (cheap, dear) = (
+        ("anthropic/claude-haiku-4-5-20251001", "anthropic"),
+        ("openai/gpt-daybreak-red-latest", "openai"),
+    );
+    let at = |model: &str| {
+        let rate = nika_catalog::find_pricing_for(model).expect("a priced model");
+        1_000.0 * rate.output_per_million / 1_000_000.0
+    };
+    assert!(at(cheap.0) < at(dear.0));
+    let report = check(&priced_list(cheap, dear, Some(1_000), false));
+    assert_eq!(report.cost.tasks[0].min_path_usd, Some(at(dear.0)));
+    assert_eq!(
+        nika_check::route_call_usd(cheap.0, Some(1_000)),
+        Some(at(cheap.0)),
+        "the per-call price a launch with its plan reads"
+    );
+}
+
+/// A route that reasons beyond `max_tokens` is named even when another route of the list is
+/// the dearest, in either order.
+#[test]
+fn a_route_that_reasons_beyond_its_bound_is_named_whichever_route_is_the_dearest() {
+    let (decision, reasoning) = ("typesafe/jev-1.14.0", "xai/grok-4.7");
+    assert!(nika_catalog::admission::reasons_beyond_bound(reasoning));
+    for routes in [
+        ((decision, "typesafe"), (reasoning, "xai")),
+        ((reasoning, "xai"), (decision, "typesafe")),
+    ] {
+        let report = check(&priced_list(routes.0, routes.1, Some(10), true));
+        let task = &report.cost.tasks[0];
+        assert_eq!(task.model.as_deref(), Some(decision), "the dearest route");
+        assert!(task.reasoning_beyond, "{routes:?}");
+        let named = task.reasoning_model.as_deref().or(task.model.as_deref());
+        assert_eq!(named, Some(reasoning), "{routes:?}");
+    }
+}

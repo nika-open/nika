@@ -81,14 +81,19 @@ pub struct TaskCost {
     pub unbounded_reason: Option<UnboundedReason>,
     /// Whether the model's route reasons beyond `max_tokens` and bills that reasoning as output
     /// (the dated admission tariffs say so): `usd` then bounds the visible output only (live
-    /// gauntlet r04 B7, 2026-10-17: « ≤ $0.0123 » beside runs of $0.016 to $0.021).
+    /// gauntlet r04 B7, 2026-10-17: « ≤ $0.0123 » beside runs of $0.016 to $0.021). With a
+    /// `fallback:` list, any route of it that does.
     pub reasoning_beyond: bool,
+    /// The model of the route of a `fallback:` list that reasons beyond `max_tokens`, when it is
+    /// not [`TaskCost::model`]: what a renderer names beside `reasoning_beyond`. `None` without
+    /// a list, where it is the task's own model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning_model: Option<String>,
     /// The model of every route the task can take when its route declares a `fallback:` list,
     /// the selection's first (spec 01 §run · Declared alternatives): what a zero budget judges,
-    /// since a run starts on the selection whatever the dearest route costs. Empty without a
-    /// list.
+    /// and the route a launch's frozen plan starts on is priced from. Empty without a list.
     #[serde(skip)]
-    pub(crate) routes: Vec<String>,
+    pub routes: Vec<String>,
 }
 
 /// Why a task's cost could not be bounded.
@@ -381,8 +386,12 @@ pub(super) fn ceiling(wf: &RawWorkflow) -> CostCeiling {
             has_unbounded = true;
         }
         let model = priced.model;
-        let reasoning_beyond =
-            (model.as_deref()).is_some_and(nika_catalog::admission::reasons_beyond_bound);
+        // Any route of the list may be the one that serves: each one's overrun is the task's.
+        let reasoning = (routes.iter().flatten())
+            .find(|m| nika_catalog::admission::reasons_beyond_bound(m))
+            .cloned();
+        let reasoning_beyond = reasoning.is_some();
+        let reasoning_model = reasoning.filter(|m| routes.len() > 1 && Some(m) != model.as_ref());
         tasks.push(TaskCost {
             task: task.value.id.value.clone(),
             model,
@@ -394,6 +403,7 @@ pub(super) fn ceiling(wf: &RawWorkflow) -> CostCeiling {
             usd,
             unbounded_reason,
             reasoning_beyond,
+            reasoning_model,
             routes: if routes.len() > 1 {
                 routes.into_iter().flatten().collect()
             } else {
@@ -426,6 +436,13 @@ fn route_models(wf: &RawWorkflow, task: &RawTask, model: Option<String>) -> Vec<
 
 /// One route's cost per call at the task's token bound, as the ceiling charges it (spec 07): a
 /// free-output model's request limit at its input rate, else `max_tokens` at its output rate.
+/// `None` when the route has no price or no bound: the floor a launch or a handover judges.
+#[must_use]
+pub fn route_call_usd(model: &str, max_tokens: Option<u64>) -> Option<f64> {
+    call_usd(Some(model), max_tokens).ok()
+}
+
+/// [`route_call_usd`], with why the cost is unknown.
 fn call_usd(model: Option<&str>, max_tokens: Option<u64>) -> Result<f64, UnboundedReason> {
     if let Some(free) = model.and_then(nika_check_analyzer::free_output_call_usd) {
         return Ok(free);
@@ -437,9 +454,10 @@ fn call_usd(model: Option<&str>, max_tokens: Option<u64>) -> Result<f64, Unbound
 }
 
 /// The routes of one task priced per call, apart: the worst case at the route that costs the
-/// most (an unbounded route first, then one with no price), and the floor at the route a run
-/// starts on first try, the selection, or the cheapest priced route when the selection has no
-/// price. A route that served nothing spent nothing, so no two routes are paid for one call.
+/// most (an unbounded route first, then one with no price), and the floor at the priced route
+/// that costs the most, since a launch may start on any route of the list; a launch that holds
+/// its frozen plan prices the route it starts on instead ([`route_call_usd`]). A route that
+/// served nothing spent nothing, so no two routes are paid for one call.
 struct RoutesPriced {
     /// The model the worst case is priced at.
     model: Option<String>,
@@ -467,9 +485,9 @@ impl RoutesPriced {
                 best
             }
         });
-        let floor = (costs.first().and_then(|first| first.as_ref().ok().copied())).or_else(|| {
-            (costs.iter().filter_map(|cost| cost.as_ref().ok().copied())).reduce(f64::min)
-        });
+        // A launch may start on any route of the list (the ones before it refused at launch):
+        // without the frozen plan, the floor is the highest a priced route can start at.
+        let floor = (costs.iter().filter_map(|cost| cost.as_ref().ok().copied())).reduce(f64::max);
         let at = worst.unwrap_or(0);
         Self {
             model: routes.get(at).cloned().flatten(),

@@ -1463,6 +1463,35 @@ fn only_the_task_a_seat_serves_is_a_harness_agent() {
     );
 }
 
+/// A model-less task rides the seat of the route it starts on: its run's codex seat is absent
+/// here, so the launch passes it and the `fallback:` list starts the task on the claude-code
+/// seat, which gives it a path (spec 01 §run · Declared alternatives, « At launch »).
+#[cfg(feature = "access-harness")]
+#[test]
+fn a_modelless_task_rides_the_seat_of_the_route_it_starts_on() {
+    use nika_providers::{RouteAsk, VerbNeeds};
+    let wf = parse(
+        "nika: listed\npermits: {}\nrun:\n  access:\n    via: codex\n    protocol: acp\n    \
+         fallback:\n      - { via: claude-code, protocol: acp }\ntasks:\n  write:\n    agent: { \
+         prompt: \"write\" }\n",
+    );
+    let task = &wf.tasks[0].value;
+    let selection = nika_schema::selection::Selection::of_task(&wf, task).expect("an agent");
+    let alternatives = (selection.alternatives().into_iter())
+        .map(|(route, model)| (route, model.map(str::to_owned)))
+        .collect();
+    let asked = selection.requirement(&BTreeMap::new()).expect("literal");
+    let ask = RouteAsk::new(Vec::new(), VerbNeeds::new(false, true))
+        .asking(asked)
+        .with_alternatives(alternatives);
+    let plan = ExecutionAccessPlan::resolve(Some(&ask), &[], &[seat_probe("claude-code")], None);
+    assert!(plan.is_admitted(), "{:?}", plan.refusal());
+    assert_eq!(plan.task("write").seat(), None, "no codex adapter here");
+    assert_eq!(plan.task_start("write").seat(), Some("claude-code"));
+    assert_eq!(first_unseated_modelless_task(&wf, &plan), None);
+    assert!(modelless_refusal(&wf, &plan).is_none());
+}
+
 /// A model-less task rides a seat or nothing, and the seat is its own route's: `paint`, on an
 /// API route of its own, has no path although the run spawns a codex seat for `write`.
 #[cfg(feature = "access-harness")]

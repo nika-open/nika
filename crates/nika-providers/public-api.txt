@@ -2086,6 +2086,7 @@ pub fn nika_providers::plan::ExecutionAccessPlan::task_route_at(&self, task: &st
 pub fn nika_providers::plan::ExecutionAccessPlan::task_route_count(&self, task: &str) -> usize
 pub fn nika_providers::plan::ExecutionAccessPlan::task_routes(&self, task: &str) -> impl core::iter::traits::iterator::Iterator<Item = &nika_providers::RoutePlan>
 pub fn nika_providers::plan::ExecutionAccessPlan::task_routes_with_models(&self, task: &str) -> impl core::iter::traits::iterator::Iterator<Item = (&nika_providers::RoutePlan, core::option::Option<&str>)>
+pub fn nika_providers::plan::ExecutionAccessPlan::task_start(&self, task: &str) -> &nika_providers::RoutePlan
 pub fn nika_providers::plan::ExecutionAccessPlan::with_requirement(self, requirement: core::option::Option<nika_types::access::selection::AccessRequirement>) -> Self
 pub fn nika_providers::plan::ExecutionAccessPlan::without_launch_judgment(self) -> Self
 impl core::clone::Clone for nika_providers::plan::ExecutionAccessPlan
@@ -2212,6 +2213,7 @@ pub fn nika_providers::plan::PlanLane<'p>::as_any(&self) -> &(dyn core::any::Any
 impl<T> typenum::type_operators::Same for nika_providers::plan::PlanLane<'p>
 pub type nika_providers::plan::PlanLane<'p>::Output = T
 #[non_exhaustive] pub struct nika_providers::plan::RefusedRoute<'p>
+pub nika_providers::plan::RefusedRoute::listed: core::option::Option<usize>
 pub nika_providers::plan::RefusedRoute::refusal: &'p nika_providers_access::resolve_access::PinRefusal
 pub nika_providers::plan::RefusedRoute::taken: bool
 pub nika_providers::plan::RefusedRoute::task: core::option::Option<&'p str>
@@ -3604,6 +3606,7 @@ pub fn nika_providers::plan::ExecutionAccessPlan::task_route_at(&self, task: &st
 pub fn nika_providers::plan::ExecutionAccessPlan::task_route_count(&self, task: &str) -> usize
 pub fn nika_providers::plan::ExecutionAccessPlan::task_routes(&self, task: &str) -> impl core::iter::traits::iterator::Iterator<Item = &nika_providers::RoutePlan>
 pub fn nika_providers::plan::ExecutionAccessPlan::task_routes_with_models(&self, task: &str) -> impl core::iter::traits::iterator::Iterator<Item = (&nika_providers::RoutePlan, core::option::Option<&str>)>
+pub fn nika_providers::plan::ExecutionAccessPlan::task_start(&self, task: &str) -> &nika_providers::RoutePlan
 pub fn nika_providers::plan::ExecutionAccessPlan::with_requirement(self, requirement: core::option::Option<nika_types::access::selection::AccessRequirement>) -> Self
 pub fn nika_providers::plan::ExecutionAccessPlan::without_launch_judgment(self) -> Self
 impl core::clone::Clone for nika_providers::plan::ExecutionAccessPlan

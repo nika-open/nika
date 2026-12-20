@@ -463,6 +463,9 @@ pub struct RefusedRoute<'p> {
     /// of a `fallback:` list never does (spec 01 §run · Declared alternatives, « At launch »):
     /// it is named, as the route a run would pass.
     pub taken: bool,
+    /// The route's place in its `fallback:` list: `0` the selection, `i` the alternative
+    /// `fallback[i - 1]`; `None` for a route that declares no list.
+    pub listed: Option<usize>,
 }
 
 /// How one lane is named where a model alone is not enough ([`PlanLane::label`]): a reader of a
@@ -568,6 +571,16 @@ impl ExecutionAccessPlan {
         &self.routes(task).taken
     }
 
+    /// The route `task` starts on: the first route of its `fallback:` list a launch admits, where
+    /// [`RouteWalk::of`] stands before any dispatch, else [`Self::task`]. A task that names no
+    /// model rides that route's seat or nothing.
+    #[must_use]
+    pub fn task_start(&self, task: &str) -> &RoutePlan {
+        let at = RouteWalk::of(Some(self), task, None).route();
+        self.task_route_at(task, at)
+            .unwrap_or_else(|| self.task(task))
+    }
+
     /// Every route `task` can take: one in a run, one per member where a check found a choice an
     /// input picks from, the one a run takes by default first, then each alternative of its
     /// `fallback:` list. A gate that judges a route judges each of them; one that judges a model
@@ -664,10 +677,14 @@ impl ExecutionAccessPlan {
     pub fn refused_routes(&self) -> Vec<RefusedRoute<'_>> {
         let mut listed: Vec<RefusedRoute<'_>> = Vec::new();
         for (task, routes) in self.every_routes() {
-            let taken = (routes.all().enumerate())
-                .map(|(at, route)| (route, at == 0 && !routes.open && !routes.rescued()));
-            let alternatives = routes.alternatives.iter().map(|route| (route, false));
-            for (route, taken) in taken.chain(alternatives) {
+            let list = !routes.alternatives.is_empty();
+            let taken = (routes.all().enumerate()).map(|(at, route)| {
+                let taken = at == 0 && !routes.open && !routes.rescued();
+                (route, taken, (list && at == 0).then_some(0))
+            });
+            let alternatives = (routes.alternatives.iter().enumerate())
+                .map(|(at, route)| (route, false, Some(at + 1)));
+            for (route, taken, at) in taken.chain(alternatives) {
                 let Some(refusal) = route.pin_refusal.as_ref() else {
                     continue;
                 };
@@ -677,6 +694,7 @@ impl ExecutionAccessPlan {
                         task,
                         refusal,
                         taken,
+                        listed: at,
                     }),
                 }
             }

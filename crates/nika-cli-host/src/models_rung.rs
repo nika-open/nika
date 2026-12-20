@@ -92,17 +92,22 @@ const SEAT_SIGNED_IN: &str = "seat signed in (by its login command or its sign-i
 const SEAT_NEEDS_NO_ACCOUNT: &str = "seat installed · needs no account · the model is proven only \
     by the run";
 
-/// One line per route a refusal stops (the run's, a task's own, each member of a choice): the
-/// route a run takes blocks; another member of a choice is listed, never a blocker.
+/// One line per route a refusal stops (the run's, a task's own, each member of a choice, each
+/// route of a `fallback:` list): the route a run takes blocks; another member of a choice is
+/// listed, never a blocker, and a route of a list a launch passes is named by its place in the
+/// list, as passed at launch (spec 01 §run · Declared alternatives, « At launch »).
 fn refused_route_lines(
     plan: &ExecutionAccessPlan,
     lines: &mut Vec<String>,
     blockers: &mut Vec<String>,
 ) {
     for refused in plan.refused_routes() {
-        let line = match &plan.pin {
-            Some(pin) => format!("pin `{pin}` refused · {}", pin_message(refused.refusal)),
-            None => format!("declared access refused · {}", pin_message(refused.refusal)),
+        let why = pin_message(refused.refusal);
+        let line = match (refused.listed.filter(|_| !refused.taken), &plan.pin) {
+            (Some(0), _) => format!("the selection passed at launch · {why}"),
+            (Some(at), _) => format!("fallback[{}] passed at launch · {why}", at - 1),
+            (None, Some(pin)) => format!("pin `{pin}` refused · {why}"),
+            (None, None) => format!("declared access refused · {why}"),
         };
         if refused.taken {
             blockers.push(format!("access: {line}"));
@@ -678,7 +683,7 @@ mod tests {
             ExecutionLocus::Loopback,
             nika_types::access::AccessClass::Harness,
         );
-        let seat = ProviderProbe::new("claude-code", false, true, "", false, ready, "")
+        let seat = ProviderProbe::new("claude-code", false, true, "", false, ready.clone(), "")
             .with_serves(vec!["anthropic".to_owned()]);
         let report = nika_check::check(&wf);
         let planned = crate::access::resolve_plan_over(&wf, &report, None, None, &[seat]);
@@ -686,9 +691,24 @@ mod tests {
         let layers = verdict_layers_for(&planned, true, &[], None);
         assert!(layers.blockers.is_empty(), "{:?}", layers.blockers);
         assert!(
-            (layers.access_lines.iter()).any(
-                |line| line.starts_with("declared access refused · ") && line.contains("codex")
-            ),
+            (layers.access_lines.iter())
+                .any(|line| line.starts_with("fallback[0] passed at launch · ")
+                    && line.contains("codex")),
+            "{:?}",
+            layers.access_lines
+        );
+        // The selection itself passed: the claude-code adapter is absent, codex is ready.
+        let codex = ProviderProbe::new("codex", false, true, "", false, ready, "")
+            .with_serves(vec!["openai".to_owned()]);
+        let rescued = crate::access::resolve_plan_over(&wf, &report, None, None, &[codex]);
+        assert!(rescued.is_admitted(), "{:?}", rescued.refusal());
+        let layers = verdict_layers_for(&rescued, true, &[], None);
+        assert!(layers.blockers.is_empty(), "{:?}", layers.blockers);
+        assert!(
+            (layers.access_lines.iter()).any(|line| {
+                line.starts_with("the selection passed at launch · ")
+                    && line.contains("claude-code")
+            }),
             "{:?}",
             layers.access_lines
         );

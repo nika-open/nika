@@ -16,8 +16,7 @@
 //!   the agent moved it during its turn, or a re-ask's session refused it) came once work
 //!   began, and hands nothing over. Every other seat failure (a lost sign-in, a refused request,
 //!   a session that died, a turn the adapter failed) may come after the prompt, so it hands
-//!   nothing over. A turn the route documents as not run has no typed failure the verb tells
-//!   apart yet.
+//!   nothing over.
 //! - Whatever a failure served, its task changes route only as a retry starts
 //!   ([`unless_stopped`]): never once the run stopped, never past a replay veto on a request
 //!   that went out.
@@ -80,11 +79,10 @@ pub fn first_request(
 
 /// The class a provider's typed refusal names: one word of the closed vocabulary its error code
 /// and type carry ([`ProviderHttpError::code`], [`ProviderHttpError::error_type`]), on the very
-/// status the provider documents for it: `OpenAI`'s error table documents an exhausted prepaid
-/// balance as `credit_balance_exhausted` on 429 (`billing`). A word the kernel's closed
-/// vocabulary does not carry never reaches here (`OpenAI`'s spend and usage limits), and a region
-/// refusal its provider documents by status and message alone names no word. The pair rules
-/// out what only looks typed:
+/// status the provider documents for it, the first entry of the table that matches either word.
+/// A word the kernel's closed vocabulary does not carry never reaches here (`OpenAI`'s spend and
+/// usage limits), and a region refusal its provider documents by status and message alone names
+/// no word. The pair rules out what only looks typed:
 ///
 /// - an in-band error a stream carries once content began, which a wire files under a status of
 ///   its own making (`400` for an Anthropic `rate_limit_error` event);
@@ -96,6 +94,11 @@ pub fn first_request(
 #[must_use]
 pub fn typed(details: &ProviderHttpError) -> Option<RouteLeft> {
     const TYPED: [(u16, &str, RouteLeft); 7] = [
+        // An exhausted prepaid balance. Evidence (checked 2026-12-20): `OpenAI`'s API error table
+        // lists « 429 - Credit balance exhausted », code `credit_balance_exhausted`, « Your
+        // organization has no prepaid credits remaining », and notes that the broader
+        // `error.type` of a billing error can still be `insufficient_quota`: so this row comes
+        // before the quota word, and its code names the class.
         (429, "credit_balance_exhausted", RouteLeft::Billing),
         (429, "insufficient_quota", RouteLeft::Quota),
         (429, "rate_limit_exceeded", RouteLeft::RateLimited),

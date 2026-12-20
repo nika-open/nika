@@ -346,14 +346,14 @@ pub fn first_modelless_task(wf: &RawWorkflow) -> Option<&str> {
 }
 
 /// The first model-less task whose route under `plan` spawns no seat: it rides a seat or
-/// nothing, so it has no path ([`modelless_refusal`]). Each task asks its own route: a seat
-/// another task's route spawns does not serve it.
+/// nothing, so it has no path ([`modelless_refusal`]). Each task asks the route it starts on (the
+/// first of its `fallback:` list a launch admits): a seat another route spawns does not serve it.
 #[must_use]
 pub fn first_unseated_modelless_task<'w>(
     wf: &'w RawWorkflow,
     plan: &ExecutionAccessPlan,
 ) -> Option<&'w str> {
-    modelless_tasks(wf).find(|task| plan.task(task).seat().is_none())
+    modelless_tasks(wf).find(|task| plan.task_start(task).seat().is_none())
 }
 
 /// The `infer:`/`agent:` tasks without a task or envelope model, in file order.

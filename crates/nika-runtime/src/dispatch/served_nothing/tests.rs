@@ -32,12 +32,20 @@ fn call(source: ProviderError) -> VerbInferError {
 
 #[test]
 fn every_typed_refusal_of_a_first_request_names_its_class() {
-    let cases: [(u16, Option<&str>, Option<&str>, RouteLeft); 9] = [
+    let cases: [(u16, Option<&str>, Option<&str>, RouteLeft); 10] = [
         // `OpenAI`'s error table: an exhausted prepaid balance is a billing refusal, on 429.
         (
             429,
             Some("credit_balance_exhausted"),
             None,
+            RouteLeft::Billing,
+        ),
+        // Its note: the broader type of a billing error can still be `insufficient_quota`; the
+        // code names the class.
+        (
+            429,
+            Some("credit_balance_exhausted"),
+            Some("insufficient_quota"),
             RouteLeft::Billing,
         ),
         (429, Some("insufficient_quota"), None, RouteLeft::Quota),

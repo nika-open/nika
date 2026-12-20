@@ -326,7 +326,7 @@
     "diagnostics": [],
     "provenance": {
       "cognition": "deterministicOnly",
-      "compiler_version": "0.128.1",
+      "compiler_version": "0.129.0",
       "decision": {
         "grounding": [
           {

@@ -1,1 +1,0 @@
-- **`nika check` shows special characters from a file escaped.** The PLAN, COMPOSITION and ORDER rows write a control or a text-direction character of a target as its code point (`\u{1b}`), as the pictures of a run already do, and every other character as the file has it.

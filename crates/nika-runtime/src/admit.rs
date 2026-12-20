@@ -123,8 +123,8 @@ pub fn seated_on_harness(
     let calls = resolved_task_models(wf, model_override, overrides);
     !calls.is_empty()
         && (calls.iter()).all(|(task, model)| {
-            plan.task_routes(task)
-                .all(|route| route.seat_for(model).is_some())
+            (plan.task_routes_with_models(task))
+                .all(|(route, own)| route.seat_for(own.unwrap_or(model)).is_some())
         })
 }
 
@@ -166,7 +166,9 @@ pub fn task_seats(
             seats.push(seat);
         }
     };
-    for route in plan.task_routes(&task.id.value) {
+    // Each alternative of a `fallback:` list is judged as the selection, with the model it names.
+    for (route, own) in plan.task_routes_with_models(&task.id.value) {
+        let model = own.unwrap_or(model);
         match route.requirement() {
             Some(asked) => push(
                 (route.seat_for(model).or_else(|| named(asked))).map(|seat| TaskSeat {

@@ -8,20 +8,21 @@
 //!   class of « served nothing » is recorded `at: launch` and passed, and so is an alternative
 //!   equal to the selection its input rendered (`same_route`, `at: skipped`).
 //! - `retry:` stays on the route in force. The next route takes over once `retry:` allows no
-//!   further attempt on it, and only when every attempt on it served nothing
-//!   ([`crate::dispatch::FailedDispatch::served_nothing`]). Any other failure fails the task
-//!   on the route in force, with that route's code.
+//!   further attempt on it, and only when every attempt on it served nothing (the dispatch
+//!   says which, [`RouteWalk::attempt_failed`]). Any other failure fails the task on the
+//!   route in force, with that route's code.
 //! - The record ends with the route that served, or the route the task failed on: `left` is
 //!   null there unless every route served nothing. A route never reached has no entry. A task
 //!   whose route declares no list records nothing.
 
-use nika_providers::ExecutionAccessPlan;
-use nika_schema::raw::{RawAction, RawTask, RawWorkflow};
 use nika_types::access::{AccessRequirement, RouteLeft, RouteLeftAt, RouteTried};
 
-/// One task's walk over the routes of its list.
+use super::ExecutionAccessPlan;
+
+/// One task's walk over the routes of its list, read by its attempts.
 #[derive(Debug, Default)]
-pub(crate) struct RouteWalk {
+#[non_exhaustive]
+pub struct RouteWalk {
     /// The routes of the list, the selection first; `0` without a list.
     count: usize,
     /// The route in force.
@@ -40,22 +41,18 @@ pub(crate) struct RouteWalk {
 }
 
 impl RouteWalk {
-    /// The walk of `task` over the routes `plan` holds for it, standing on its first usable
-    /// route. Without a plan, or without a list, it stays on route `0` and records nothing.
-    pub(crate) fn of(
-        plan: Option<&ExecutionAccessPlan>,
-        (task, wf): (&RawTask, &RawWorkflow),
-        model_override: Option<&str>,
-    ) -> Self {
+    /// The walk of the task `id` over the routes `plan` holds for it, standing on its first
+    /// usable route; `task_model` is the model the task asks, as written. Without a plan, or
+    /// without a list, it stays on route `0` and records nothing.
+    #[must_use]
+    pub fn of(plan: Option<&ExecutionAccessPlan>, id: &str, task_model: Option<&str>) -> Self {
         let Some(plan) = plan else {
             return Self::default();
         };
-        let id = task.id.value.as_str();
         let count = plan.task_route_count(id);
         if count < 2 {
             return Self::default();
         }
-        let task_model = asked_model(task, wf, model_override);
         let listed = (plan.task(id).requirement()).map(|req| req.alternatives.clone());
         let mut walk = Self {
             count,
@@ -66,8 +63,8 @@ impl RouteWalk {
             let model = match (at.checked_sub(1), &listed) {
                 (Some(i), Some(listed)) => (listed.get(i))
                     .and_then(|alt| alt.model.clone())
-                    .or_else(|| task_model.clone()),
-                _ => task_model.clone(),
+                    .or_else(|| task_model.map(str::to_owned)),
+                _ => task_model.map(str::to_owned),
             };
             walk.asked
                 .push((route.and_then(|r| r.requirement().cloned()), model));
@@ -75,12 +72,34 @@ impl RouteWalk {
                 (route.is_admitted(), route.launch_left())
             }));
         }
+        walk.keep_rehearsals();
         walk.at = walk.first_usable(0).unwrap_or(0);
         walk
     }
 
+    /// A selection that rehearses (the mock backend, by its model or its route) never hands its
+    /// task to a route that is not a rehearsal: a rehearsal spends nothing and reaches no one,
+    /// and a real route behind it would do both. The list stops at the first such alternative.
+    fn keep_rehearsals(&mut self) {
+        let rehearses = |(asked, model): &(Option<AccessRequirement>, Option<String>)| {
+            model.as_deref().is_some_and(nika_catalog::is_mock_model)
+                || (asked.as_ref()).is_some_and(|asked| asked.via.as_deref() == Some("mock"))
+        };
+        if !self.asked.first().is_some_and(rehearses) {
+            return;
+        }
+        let reach = 1
+            + (self.asked.iter().skip(1))
+                .take_while(|route| rehearses(route))
+                .count();
+        self.count = reach;
+        self.asked.truncate(reach);
+        self.admitted.truncate(reach);
+    }
+
     /// The route in force, as a dispatch context carries it.
-    pub(crate) const fn route(&self) -> usize {
+    #[must_use]
+    pub const fn route(&self) -> usize {
         self.at
     }
 
@@ -140,7 +159,7 @@ impl RouteWalk {
     /// One attempt on the route in force failed; `served` is its class when it served nothing.
     /// Returns how many attempts the route in force has run, this one included: the count
     /// `retry:` judges (spec 05 · it counts the attempts on that route).
-    pub(crate) fn attempt_failed(&mut self, served: Option<(RouteLeft, RouteLeftAt)>) -> u32 {
+    pub fn attempt_failed(&mut self, served: Option<(RouteLeft, RouteLeftAt)>) -> u32 {
         self.nothing = match (self.attempts, self.nothing) {
             (0, _) | (_, Some(_)) => served,
             (_, None) => None,
@@ -152,7 +171,7 @@ impl RouteWalk {
     /// Hand the task to the next route, once `retry:` allows no further attempt on the route in
     /// force: only when every attempt on it served nothing and a route is left. `true` when the
     /// next route is now in force.
-    pub(crate) fn hand_over(&mut self) -> bool {
+    pub fn hand_over(&mut self) -> bool {
         let Some((class, when)) = self.nothing.filter(|_| self.count > 0) else {
             return false;
         };
@@ -170,7 +189,7 @@ impl RouteWalk {
     }
 
     /// The route in force served the task.
-    pub(crate) fn served(&mut self) {
+    pub fn served(&mut self) {
         if self.count > 0 {
             self.tried.push(self.entry(self.at));
         }
@@ -179,7 +198,7 @@ impl RouteWalk {
     /// The task settled on the route in force without being served: `left` names its class
     /// only when it served nothing too (the last route of the list), and is null for a failure
     /// that never hands over, a timeout among them.
-    pub(crate) fn failed(&mut self) {
+    pub fn failed(&mut self) {
         if self.count == 0 || self.tried.last().is_some_and(|last| last.index == self.at) {
             return;
         }
@@ -192,7 +211,7 @@ impl RouteWalk {
 
     /// The task settled outside its attempts (its `timeout:`, a stop): the route in force is
     /// the one it failed on, its outcome unknown, so `left` is null.
-    pub(crate) fn unsettled(&mut self) {
+    pub fn unsettled(&mut self) {
         if self.count == 0 || self.tried.last().is_some_and(|last| last.index == self.at) {
             return;
         }
@@ -200,23 +219,10 @@ impl RouteWalk {
     }
 
     /// The record a terminal frame carries (`routes_tried`), `None` without a list.
-    pub(crate) fn record(&self) -> Option<String> {
+    #[must_use]
+    pub fn record(&self) -> Option<String> {
         (self.count > 0).then(|| RouteTried::record(&self.tried))
     }
-}
-
-/// The model a task asks, as it is written: its own, else the operator's override, else the
-/// workflow's. A model only a render decides is `None`: the record names no expression.
-fn asked_model(task: &RawTask, wf: &RawWorkflow, model_override: Option<&str>) -> Option<String> {
-    let own = match &task.action {
-        RawAction::Infer(infer) => infer.model.as_ref(),
-        RawAction::Agent(agent) => agent.model.as_ref(),
-        _ => None,
-    };
-    let model = (own.map(|m| m.value.as_str()))
-        .or(model_override)
-        .or_else(|| wf.model.as_ref().map(|m| m.value.as_str()))?;
-    (!model.contains("${{")).then(|| model.to_owned())
 }
 
 #[cfg(test)]

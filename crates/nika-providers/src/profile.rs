@@ -434,8 +434,8 @@ pub fn resolve_refusals_per_task(
     let mut refused: Vec<(ResolveRefusal, Vec<String>)> = Vec::new();
     for task in tasks {
         let mut first = None;
-        let none_runs_it = plan.task_routes(task).all(|route| {
-            let refusal = resolve_refusal_on_route(model, probes, Some(route));
+        let none_runs_it = (plan.task_routes_with_models(task)).all(|(route, own)| {
+            let refusal = resolve_refusal_on_route(own.unwrap_or(model), probes, Some(route));
             let blocks = refusal.is_some();
             first = first.take().or(refusal);
             blocks

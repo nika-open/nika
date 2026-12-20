@@ -33,7 +33,9 @@ use crate::resolve_access::{AccessRefusal, PinRefusal, VerbNeeds};
 
 mod declared;
 mod route;
+mod walk;
 pub use route::{LaneVerdict, ModelNeed, ResolvedLane, RoutePlan};
+pub use walk::RouteWalk;
 
 /// What one route is asked: the models and verbs of the tasks it serves, and the selection they
 /// share. [`ExecutionAccessPlan::resolve`] judges it over this machine's rows.
@@ -289,6 +291,18 @@ impl Routes {
 
     fn all(&self) -> impl Iterator<Item = &RoutePlan> {
         std::iter::once(&self.taken).chain(&self.others)
+    }
+
+    /// Every route a task can take, each with the model it asks when it names its own: the
+    /// members of a choice, then the alternatives of the selection's `fallback:` list with the
+    /// `model:` each names (`None`: the task's). The one list every gate that judges a route
+    /// reads (spec 01 §run · Declared alternatives: each is judged as if it were the selection).
+    fn every(&self) -> impl Iterator<Item = (&RoutePlan, Option<&str>)> {
+        let listed = (self.taken.requirement.as_ref())
+            .map_or(&[][..], |asked| asked.alternatives.as_slice());
+        let models = (0..self.alternatives.len())
+            .map(move |at| listed.get(at).and_then(|alt| alt.model.as_deref()));
+        (self.all().map(|route| (route, None))).chain(self.alternatives.iter().zip(models))
     }
 
     fn all_mut(&mut self) -> impl Iterator<Item = &mut RoutePlan> {
@@ -548,9 +562,20 @@ impl ExecutionAccessPlan {
     }
 
     /// Every route `task` can take: one in a run, one per member where a check found a choice an
-    /// input picks from, the one a run takes by default first.
+    /// input picks from, the one a run takes by default first, then each alternative of its
+    /// `fallback:` list. A gate that judges a route judges each of them; one that judges a model
+    /// on it reads [`Self::task_routes_with_models`].
     pub fn task_routes(&self, task: &str) -> impl Iterator<Item = &RoutePlan> {
-        self.routes(task).all()
+        self.routes(task).every().map(|(route, _)| route)
+    }
+
+    /// [`Self::task_routes`], each route with the model it asks when it names its own (an
+    /// alternative's `model:`); `None` asks the task's own.
+    pub fn task_routes_with_models(
+        &self,
+        task: &str,
+    ) -> impl Iterator<Item = (&RoutePlan, Option<&str>)> {
+        self.routes(task).every()
     }
 
     /// The route at `index` of `task`'s list (spec 01 §run · Declared alternatives): `0` the
@@ -570,7 +595,7 @@ impl ExecutionAccessPlan {
     /// Every route of the plan, for a reader that judges each one: the run's, then each task's
     /// own, every member of a choice included.
     pub fn all_routes(&self) -> impl Iterator<Item = &RoutePlan> {
-        self.every_routes().flat_map(|(_, routes)| routes.all())
+        (self.every_routes()).flat_map(|(_, routes)| routes.every().map(|(route, _)| route))
     }
 
     fn routes(&self, task: &str) -> &Routes {

@@ -310,13 +310,16 @@ impl RoutePlan {
     /// cannot place in a class (a policy, a flag that names another route, a route nothing
     /// picked): such a refusal hands nothing over.
     ///
-    /// - The law of the authored selection that refused it names its class: a protocol, profile,
-    ///   effort or tier the route does not offer is `not_offered`, an `infer:` one-shot a seat
-    ///   cannot give is `not_infer_grade`.
-    /// - A route this machine does not have (an unknown route id, a seat whose application is
-    ///   absent) is `unreachable`; a seat whose application is installed and not signed in, and
-    ///   a provider whose every candidate lacks its credential, are `signed_out`; a local server
-    ///   that answers nothing is `unreachable`.
+    /// Only a fact of this machine hands over: a refusal the file and the engine's own tables
+    /// decide alike everywhere (the file contradicts itself, names a route id no one knows, or
+    /// asks a profile, tier or effort the route's table never offers) is the author's error, and
+    /// names no class.
+    ///
+    /// - A seat whose application is absent, or a build without adapters, is `unreachable`; so is
+    ///   a local server that answers nothing.
+    /// - A seat whose application is installed and not signed in, and a provider whose every
+    ///   candidate lacks its credential, are `signed_out`.
+    /// - An `infer:` one-shot a seat cannot give is `not_infer_grade`.
     #[must_use]
     pub fn launch_left(&self) -> Option<RouteLeft> {
         if self.is_admitted() || self.unpicked.is_some() {
@@ -326,9 +329,8 @@ impl RoutePlan {
             return Some(class);
         }
         match &self.pin_refusal {
-            Some(PinRefusal::Unavailable { .. } | PinRefusal::UnknownToken { .. }) => {
-                Some(RouteLeft::Unreachable)
-            }
+            // An adapter or a CLI this machine lacks; an unknown route id is the file's error.
+            Some(PinRefusal::Unavailable { .. }) => Some(RouteLeft::Unreachable),
             Some(PinRefusal::NoPath { .. }) => self.seat_signed_out(),
             Some(_) => None,
             None => {

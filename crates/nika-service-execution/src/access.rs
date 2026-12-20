@@ -191,11 +191,12 @@ pub fn declared_requirement(wf: &RawWorkflow) -> Option<AccessRequirement> {
 }
 
 /// The first selection that serves a task of `wf` and names a profile (`profile:`), as the file
-/// writes it: what a check reads a project's profile definitions for.
+/// writes it, an alternative of its `fallback:` list included (spec 01 §run · Declared
+/// alternatives): what a check reads a project's profile definitions for.
 #[must_use]
 pub fn declared_profile(wf: &RawWorkflow) -> Option<AccessRequirement> {
     (wf.tasks.iter())
-        .flat_map(|task| nika_schema::selection::task_candidates(wf, &task.value))
+        .flat_map(|task| nika_schema::selection::task_routes(wf, &task.value))
         .find(|asked| asked.profile.is_some())
 }
 
@@ -205,7 +206,7 @@ pub fn declared_profile(wf: &RawWorkflow) -> Option<AccessRequirement> {
 #[must_use]
 pub fn selects_a_path(wf: &RawWorkflow) -> bool {
     (wf.tasks.iter())
-        .flat_map(|task| nika_schema::selection::task_candidates(wf, &task.value))
+        .flat_map(|task| nika_schema::selection::task_routes(wf, &task.value))
         .any(|asked| asked.selects_path())
 }
 

@@ -44,10 +44,9 @@ pub(crate) use with_map::{folded_groups, references_loop_locals};
 use with_map::{render_boundary_with, render_with};
 
 mod fan_out;
-mod routes;
 mod with_map;
 
-use routes::RouteWalk;
+use nika_providers::RouteWalk;
 
 /// The spec wire code for a task-level timeout (spec 03 §timeout ·
 /// catchable by `on_error:` · never retryable).
@@ -973,7 +972,7 @@ where
         let stopped = ledger.stopped_slot(&task.id.value).child();
         let seat_stop = HarnessStop::new(); // a seat turn's stop at the timeout (`seat_stop.rs`)
         let mut attempt_marks: Vec<usize> = Vec::new();
-        // The routes of a `fallback:` list (`routes.rs`), read outside the cancellable region.
+        // The routes of a `fallback:` list ([`RouteWalk`]), read outside the cancellable region.
         let walk = self.route_walk(task, wf);
         let mut outcome = {
             // `budget` = the task's ONE `timeout:` — enforced below AND at dispatch (F1).
@@ -1053,14 +1052,11 @@ where
         self.attempts_settled((task, wf, scope), outcome, parts, started, witness)
     }
 
-    /// The walk of `task`'s routes over the frozen plan (`routes.rs`).
+    /// The walk of `task`'s routes over the frozen plan ([`RouteWalk`]).
     fn route_walk(&self, task: &RawTask, wf: &RawWorkflow) -> Mutex<RouteWalk> {
-        let plan = self.access_plan.as_ref();
-        Mutex::new(RouteWalk::of(
-            plan,
-            (task, wf),
-            self.model_override.as_deref(),
-        ))
+        let model = asked_model(task, wf, self.model_override.as_deref());
+        let walk = RouteWalk::of(self.access_plan.as_ref(), &task.id.value, model.as_deref());
+        Mutex::new(walk)
     }
 
     /// One failed attempt settled against `retry:` and the routes of the task's list (spec 05 ·
@@ -1222,6 +1218,20 @@ fn retry_parameters(task: &RawTask, scope: &Scope<'_>) -> (u32, String) {
         .as_ref()
         .map_or(1, |r| r.value.max_attempts.max(1));
     (max_attempts, jitter_key(task, scope))
+}
+
+/// The model a task asks, as it is written: its own, else the operator's override, else the
+/// workflow's. A model only a render decides is `None`: the record names no expression.
+fn asked_model(task: &RawTask, wf: &RawWorkflow, model_override: Option<&str>) -> Option<String> {
+    let own = match &task.action {
+        RawAction::Infer(infer) => infer.model.as_ref(),
+        RawAction::Agent(agent) => agent.model.as_ref(),
+        _ => None,
+    };
+    let model = (own.map(|m| m.value.as_str()))
+        .or(model_override)
+        .or_else(|| wf.model.as_ref().map(|m| m.value.as_str()))?;
+    (!model.contains("${{")).then(|| model.to_owned())
 }
 
 /// `act` on the walk of a task's routes, read through a lock no panic can leave poisoned for

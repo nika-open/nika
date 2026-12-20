@@ -2085,6 +2085,7 @@ pub fn nika_providers::plan::ExecutionAccessPlan::task(&self, task: &str) -> &ni
 pub fn nika_providers::plan::ExecutionAccessPlan::task_route_at(&self, task: &str, index: usize) -> core::option::Option<&nika_providers::RoutePlan>
 pub fn nika_providers::plan::ExecutionAccessPlan::task_route_count(&self, task: &str) -> usize
 pub fn nika_providers::plan::ExecutionAccessPlan::task_routes(&self, task: &str) -> impl core::iter::traits::iterator::Iterator<Item = &nika_providers::RoutePlan>
+pub fn nika_providers::plan::ExecutionAccessPlan::task_routes_with_models(&self, task: &str) -> impl core::iter::traits::iterator::Iterator<Item = (&nika_providers::RoutePlan, core::option::Option<&str>)>
 pub fn nika_providers::plan::ExecutionAccessPlan::with_requirement(self, requirement: core::option::Option<nika_types::access::selection::AccessRequirement>) -> Self
 pub fn nika_providers::plan::ExecutionAccessPlan::without_launch_judgment(self) -> Self
 impl core::clone::Clone for nika_providers::plan::ExecutionAccessPlan
@@ -2390,6 +2391,41 @@ impl<T> nika_error::traits::AsAny for nika_providers::RoutePlan where T: 'static
 pub fn nika_providers::RoutePlan::as_any(&self) -> &(dyn core::any::Any + 'static)
 impl<T> typenum::type_operators::Same for nika_providers::RoutePlan
 pub type nika_providers::RoutePlan::Output = T
+#[non_exhaustive] pub struct nika_providers::plan::RouteWalk
+impl nika_providers::RouteWalk
+pub fn nika_providers::RouteWalk::attempt_failed(&mut self, served: core::option::Option<(nika_types::access::fallback::RouteLeft, nika_types::access::fallback::RouteLeftAt)>) -> u32
+pub fn nika_providers::RouteWalk::failed(&mut self)
+pub fn nika_providers::RouteWalk::hand_over(&mut self) -> bool
+pub fn nika_providers::RouteWalk::of(plan: core::option::Option<&nika_providers::plan::ExecutionAccessPlan>, id: &str, task_model: core::option::Option<&str>) -> Self
+pub fn nika_providers::RouteWalk::record(&self) -> core::option::Option<alloc::string::String>
+pub const fn nika_providers::RouteWalk::route(&self) -> usize
+pub fn nika_providers::RouteWalk::served(&mut self)
+pub fn nika_providers::RouteWalk::unsettled(&mut self)
+impl core::default::Default for nika_providers::RouteWalk
+pub fn nika_providers::RouteWalk::default() -> nika_providers::RouteWalk
+impl core::fmt::Debug for nika_providers::RouteWalk
+pub fn nika_providers::RouteWalk::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_providers::RouteWalk
+impl<T, U> core::convert::Into<U> for nika_providers::RouteWalk where U: core::convert::From<T>
+pub fn nika_providers::RouteWalk::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_providers::RouteWalk where U: core::convert::Into<T>
+pub type nika_providers::RouteWalk::Error = core::convert::Infallible
+pub fn nika_providers::RouteWalk::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_providers::RouteWalk where U: core::convert::TryFrom<T>
+pub type nika_providers::RouteWalk::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_providers::RouteWalk::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_providers::RouteWalk where T: 'static + ?core::marker::Sized
+pub fn nika_providers::RouteWalk::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_providers::RouteWalk where T: ?core::marker::Sized
+pub fn nika_providers::RouteWalk::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_providers::RouteWalk where T: ?core::marker::Sized
+pub fn nika_providers::RouteWalk::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_providers::RouteWalk
+pub fn nika_providers::RouteWalk::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_providers::RouteWalk where T: 'static
+pub fn nika_providers::RouteWalk::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> typenum::type_operators::Same for nika_providers::RouteWalk
+pub type nika_providers::RouteWalk::Output = T
 pub fn nika_providers::plan::lane_label(model: &str, task: core::option::Option<&str>) -> alloc::string::String
 pub fn nika_providers::plan::resolve_execution_plan(needs: &[nika_providers::ModelNeed], probes: &[nika_providers_access::probe::ProviderProbe], pin: core::option::Option<&str>) -> nika_providers::plan::ExecutionAccessPlan
 pub fn nika_providers::plan::resolve_execution_plan_declared(needs: &[nika_providers::ModelNeed], probes: &[nika_providers_access::probe::ProviderProbe], pin: core::option::Option<&str>, verbs: nika_providers_access::resolve_access::VerbNeeds, requirement: core::option::Option<&nika_types::access::selection::AccessRequirement>) -> nika_providers::plan::ExecutionAccessPlan
@@ -3554,6 +3590,7 @@ pub fn nika_providers::plan::ExecutionAccessPlan::task(&self, task: &str) -> &ni
 pub fn nika_providers::plan::ExecutionAccessPlan::task_route_at(&self, task: &str, index: usize) -> core::option::Option<&nika_providers::RoutePlan>
 pub fn nika_providers::plan::ExecutionAccessPlan::task_route_count(&self, task: &str) -> usize
 pub fn nika_providers::plan::ExecutionAccessPlan::task_routes(&self, task: &str) -> impl core::iter::traits::iterator::Iterator<Item = &nika_providers::RoutePlan>
+pub fn nika_providers::plan::ExecutionAccessPlan::task_routes_with_models(&self, task: &str) -> impl core::iter::traits::iterator::Iterator<Item = (&nika_providers::RoutePlan, core::option::Option<&str>)>
 pub fn nika_providers::plan::ExecutionAccessPlan::with_requirement(self, requirement: core::option::Option<nika_types::access::selection::AccessRequirement>) -> Self
 pub fn nika_providers::plan::ExecutionAccessPlan::without_launch_judgment(self) -> Self
 impl core::clone::Clone for nika_providers::plan::ExecutionAccessPlan
@@ -4373,6 +4410,41 @@ impl<T> nika_error::traits::AsAny for nika_providers::RoutePlan where T: 'static
 pub fn nika_providers::RoutePlan::as_any(&self) -> &(dyn core::any::Any + 'static)
 impl<T> typenum::type_operators::Same for nika_providers::RoutePlan
 pub type nika_providers::RoutePlan::Output = T
+#[non_exhaustive] pub struct nika_providers::RouteWalk
+impl nika_providers::RouteWalk
+pub fn nika_providers::RouteWalk::attempt_failed(&mut self, served: core::option::Option<(nika_types::access::fallback::RouteLeft, nika_types::access::fallback::RouteLeftAt)>) -> u32
+pub fn nika_providers::RouteWalk::failed(&mut self)
+pub fn nika_providers::RouteWalk::hand_over(&mut self) -> bool
+pub fn nika_providers::RouteWalk::of(plan: core::option::Option<&nika_providers::plan::ExecutionAccessPlan>, id: &str, task_model: core::option::Option<&str>) -> Self
+pub fn nika_providers::RouteWalk::record(&self) -> core::option::Option<alloc::string::String>
+pub const fn nika_providers::RouteWalk::route(&self) -> usize
+pub fn nika_providers::RouteWalk::served(&mut self)
+pub fn nika_providers::RouteWalk::unsettled(&mut self)
+impl core::default::Default for nika_providers::RouteWalk
+pub fn nika_providers::RouteWalk::default() -> nika_providers::RouteWalk
+impl core::fmt::Debug for nika_providers::RouteWalk
+pub fn nika_providers::RouteWalk::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_providers::RouteWalk
+impl<T, U> core::convert::Into<U> for nika_providers::RouteWalk where U: core::convert::From<T>
+pub fn nika_providers::RouteWalk::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_providers::RouteWalk where U: core::convert::Into<T>
+pub type nika_providers::RouteWalk::Error = core::convert::Infallible
+pub fn nika_providers::RouteWalk::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_providers::RouteWalk where U: core::convert::TryFrom<T>
+pub type nika_providers::RouteWalk::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_providers::RouteWalk::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_providers::RouteWalk where T: 'static + ?core::marker::Sized
+pub fn nika_providers::RouteWalk::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_providers::RouteWalk where T: ?core::marker::Sized
+pub fn nika_providers::RouteWalk::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_providers::RouteWalk where T: ?core::marker::Sized
+pub fn nika_providers::RouteWalk::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_providers::RouteWalk
+pub fn nika_providers::RouteWalk::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_providers::RouteWalk where T: 'static
+pub fn nika_providers::RouteWalk::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> typenum::type_operators::Same for nika_providers::RouteWalk
+pub type nika_providers::RouteWalk::Output = T
 #[non_exhaustive] pub struct nika_providers::SeatFact
 pub nika_providers::SeatFact::adapter_present: bool
 pub nika_providers::SeatFact::id: alloc::string::String

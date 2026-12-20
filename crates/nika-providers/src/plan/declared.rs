@@ -61,7 +61,8 @@ pub(super) fn resolve(
 ) -> RoutePlan {
     let route = profile_beside_infer(req, needs, verbs).map_or_else(
         || route_for(req, pin, probes),
-        |message| Err((PinRefusal::NoPath { message }, Some(RouteLeft::NotOffered))),
+        // The file contradicts itself: the author's error, never a route that served nothing.
+        |message| Err((PinRefusal::NoPath { message }, None)),
     );
     let route = match route {
         Ok(route) => route,
@@ -82,7 +83,7 @@ pub(super) fn resolve(
         role_refusal(&plan, req, route.as_deref(), (needs, verbs), scope)
     {
         plan.pin_refusal = Some(PinRefusal::NoPath { message });
-        plan.left = Some(left);
+        plan.left = left;
         plan.seat = None;
     }
     for verdict in plan.lanes.values_mut() {
@@ -163,7 +164,7 @@ impl RoutePlan {
                         req.access_field("via")
                     ),
                 };
-                return Err((refusal, Some(RouteLeft::NotOffered)));
+                return Err((refusal, None));
             }
             let plan = Self::resolve_undeclared(&need, &self.rows, Some(provider_of(model)), verbs);
             return Ok(plan.lane(model).map(|lane| {
@@ -237,7 +238,7 @@ fn route_for(
                 PinRefusal::NoPath {
                     message: unbound_profile(req, via, profile),
                 },
-                Some(RouteLeft::NotOffered),
+                None,
             ));
         }
         if CLASS_WORDS.contains(&via) {
@@ -263,7 +264,7 @@ fn route_for(
                 protocol_words(req, protocol),
                 protocol_teaching(protocol)
             );
-            return Err((PinRefusal::NoPath { message }, Some(RouteLeft::NotOffered)));
+            return Err((PinRefusal::NoPath { message }, None));
         }
         return match pin {
             Some(flag) if flag != via => Err((
@@ -372,8 +373,10 @@ fn role_refusal(
     route: Option<&str>,
     (needs, verbs): (&[ModelNeed], VerbNeeds),
     scope: (&[ModelNeed], VerbNeeds),
-) -> Option<(String, RouteLeft)> {
-    let offered = |witness: String| (witness, RouteLeft::NotOffered);
+) -> Option<(String, Option<RouteLeft>)> {
+    // What the file asks against the engine's own tables, the same on every machine: the
+    // author's error, never a route that served nothing (no class, so no alternative takes over).
+    let offered = |witness: String| (witness, None);
     if let Some(protocol) = req.effective_protocol() {
         for (model, lane) in plan.admitted() {
             if !protocol.admits(lane.plan.chosen) {
@@ -417,7 +420,7 @@ fn role_refusal(
              declare an API route (nothing ran)",
             protocol_words(req, AccessProtocol::Acp)
         );
-        return Some((witness, RouteLeft::NotInferGrade));
+        return Some((witness, Some(RouteLeft::NotInferGrade)));
     }
     if let Some(witness) = direct_effort_refusal(plan, req, scope) {
         return Some(offered(witness));

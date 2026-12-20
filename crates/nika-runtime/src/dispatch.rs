@@ -1205,10 +1205,7 @@ where
         // plan's seat for THIS task (a pinned seat serves every model of
         // its route), never a run-wide « a seat exists » flag, and never
         // the seat another task rides with the same model.
-        // An alternative of the task's `fallback:` list asks its own model, when it names one.
-        if let Some(model) = self.route_model(ctx.task, ctx.route) {
-            input.model = Some(model.to_owned());
-        }
+        self.ask_route_model(ctx, &mut input.model);
         let lane_model = input
             .model
             .clone()
@@ -1320,10 +1317,7 @@ where
             return Dispatched::template_err("agent · ?", &err);
         }
         input.tools = action.tools.iter().map(|t| t.value.clone()).collect();
-        // An alternative of the task's `fallback:` list asks its own model, when it names one.
-        if let Some(model) = self.route_model(ctx.task, ctx.route) {
-            input.model = Some(model.to_owned());
-        }
+        self.ask_route_model(ctx, &mut input.model);
         // One Door · wave 1: the lane decides — an agent whose model's
         // lane is a provider path runs the native loop even when a seat
         // is attached for another lane (the plan, never the seat's mere
@@ -1370,27 +1364,21 @@ where
             .await;
         match ran {
             Ok(out) => self.model_answered(verb_outcome::agent_success(out, access)),
-            Err(mut err) => {
-                let left = served_nothing::agent(&err);
-                let retry_forbidden = agent_buffer.block_connection_replay(&mut err);
-                let (split, spend) = verb_outcome::agent_failure_spend(&err, agent_buffer, start);
-                // A proven seat/access refusal carries the typed field; tool,
-                // max-turns and schema failures after a seat ran are not a pin.
-                let refused = seat.as_deref().and_then(|seat| {
-                    verb_outcome::proven_seat_refusal(seat, &err, access.as_ref())
-                });
-                Dispatched::verb_err_spent(format!("agent · {lane_model}"), &err, spend)
-                    .with_unpriced_inner_calls(err.spend())
-                    .with_operator_cancelled(matches!(
-                        &err,
-                        nika_verb_agent::VerbAgentError::OperatorStopped { .. }
-                    ))
-                    .with_retry_forbidden(retry_forbidden)
-                    .with_failed_usage(split)
-                    .with_access_refused(refused)
-                    .with_failed_access(access)
-                    .with_served_nothing(left)
-            }
+            Err(err) => agent_failed(
+                err,
+                (agent_buffer, start),
+                seat.as_deref(),
+                access,
+                &lane_model,
+            ),
+        }
+    }
+
+    /// An alternative of the task's `fallback:` list asks its own model, when it names one
+    /// (spec 01 §run · Declared alternatives): it replaces the task's on the route in force.
+    fn ask_route_model(&self, ctx: &DispatchCtx<'_>, model: &mut Option<String>) {
+        if let Some(own) = self.route_model(ctx.task, ctx.route) {
+            *model = Some(own.to_owned());
         }
     }
 
@@ -1451,6 +1439,36 @@ where
         }
         Ok(docs)
     }
+}
+
+/// The record of an `agent:` dispatch that failed on `seat` (the provider path when `None`), its
+/// lane `access` and its model `lane_model`, with what the attempt spent since `start` of
+/// `agent_buffer`: a proven seat refusal carries its typed field (tool, max-turns and schema
+/// failures after a seat ran are not a pin), and a failure that served nothing names its class
+/// (`served_nothing.rs`). Split out of `dispatch_agent` at the 100-line ratchet.
+fn agent_failed(
+    mut err: nika_verb_agent::VerbAgentError,
+    (agent_buffer, start): (&crate::agent_events::BufferingObserver, usize),
+    seat: Option<&str>,
+    access: Option<nika_types::access::AccessPlan>,
+    lane_model: &str,
+) -> Dispatched {
+    let left = served_nothing::agent(&err);
+    let retry_forbidden = agent_buffer.block_connection_replay(&mut err);
+    let (split, spend) = verb_outcome::agent_failure_spend(&err, agent_buffer, start);
+    let refused =
+        seat.and_then(|seat| verb_outcome::proven_seat_refusal(seat, &err, access.as_ref()));
+    Dispatched::verb_err_spent(format!("agent · {lane_model}"), &err, spend)
+        .with_unpriced_inner_calls(err.spend())
+        .with_operator_cancelled(matches!(
+            &err,
+            nika_verb_agent::VerbAgentError::OperatorStopped { .. }
+        ))
+        .with_retry_forbidden(retry_forbidden)
+        .with_failed_usage(split)
+        .with_access_refused(refused)
+        .with_failed_access(access)
+        .with_served_nothing(left)
 }
 
 /// Why a folder the engine made is witnessed: its own effect, never the command's.

@@ -1591,6 +1591,71 @@ mod tests {
         }
     }
 
+    /// ADR-157 · an alternative of a `fallback:` list is judged as the selection (spec 01 §run ·
+    /// Declared alternatives): a seat only the list names, behind a route that names no seat,
+    /// still reads files on its own, so a file credential beside it blocks run-ready
+    /// (`NIKA-AUTH-012`) as a direct selection of that seat does.
+    #[test]
+    fn a_seat_only_an_alternative_names_beside_a_file_credential_blocks_run_ready() {
+        let source = concat!(
+            "nika: w\n",
+            "model: openai/gpt-4.1\n",
+            "run:\n",
+            "  access:\n",
+            "    via: nosuch-route\n",
+            "    protocol: acp\n",
+            "    fallback:\n",
+            "      - via: claude-code\n",
+            "        protocol: acp\n",
+            "        model: anthropic/claude-sonnet-4-6\n",
+            "permits:\n",
+            "  net:\n",
+            "    http: [api.example.com]\n",
+            "  tools: [\"nika:fetch\"]\n",
+            "tasks:\n",
+            "  issues:\n",
+            "    invoke:\n",
+            "      tool: \"nika:fetch\"\n",
+            "      args:\n",
+            "        connection: api\n",
+            "        path: /issues\n",
+            "        mode: raw\n",
+            "  think:\n",
+            "    agent:\n",
+            "      prompt: \"plan the week\"\n",
+        );
+        let dir = tempfile::tempdir().expect("dir");
+        let project = concat!(
+            "nika: p\n",
+            "connections:\n",
+            "  api:\n",
+            "    base_url: \"https://api.example.com\"\n",
+            "    credential:\n",
+            "      source: file\n",
+            "      path: keys/api\n",
+            "    http:\n",
+            "      header: X-Api-Token\n",
+        );
+        std::fs::write(dir.path().join("nika.yaml"), project).expect("project");
+        let base = dir.path().to_path_buf();
+        let mut read = |p: &str| std::fs::read_to_string(base.join(p)).map_err(|e| e.to_string());
+        let audit = audit_source(
+            source,
+            "w.nika",
+            Some(&mut read),
+            Some(dir.path()),
+            AuditOptions::default(),
+        )
+        .expect("parses");
+        let blockers = &audit.verdict.layers.blockers;
+        assert!(
+            blockers
+                .iter()
+                .any(|line| line.starts_with("NIKA-AUTH-012")),
+            "{blockers:?}"
+        );
+    }
+
     /// ADR-157 · a file the check reads at compose time (a prompt `{ file: }`, a skill) is judged
     /// by FILE IDENTITY against the project's credential stores: a hard link to the credential
     /// file under a broad grant, which no spelling comparison catches, is refused with

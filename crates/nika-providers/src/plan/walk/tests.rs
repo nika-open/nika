@@ -196,3 +196,36 @@ fn a_task_without_a_list_records_nothing() {
     assert_eq!(walk.record(), None);
     assert_eq!(walk.route(), 0);
 }
+
+#[test]
+fn a_rehearsal_never_hands_its_task_to_a_real_route() {
+    let mut walk = RouteWalk {
+        count: 3,
+        ..RouteWalk::default()
+    };
+    for (via, model) in [
+        ("mock", "mock/echo"),
+        ("mock", "mock/decision"),
+        ("openrouter", "openrouter/openai/gpt-5.5"),
+    ] {
+        let asked = AccessRequirement::new()
+            .with_via(Some(via.to_owned()))
+            .with_protocol(Some(AccessProtocol::Api));
+        walk.asked.push((Some(asked), Some(model.to_owned())));
+        walk.admitted.push((true, None));
+    }
+    walk.keep_rehearsals();
+    assert_eq!(walk.count, 2, "the list stops before the real route");
+    walk.attempt_failed(Some((RouteLeft::Quota, RouteLeftAt::FirstRequest)));
+    assert!(walk.hand_over(), "a rehearsal may hand over to a rehearsal");
+    walk.attempt_failed(Some((RouteLeft::Quota, RouteLeftAt::FirstRequest)));
+    assert!(!walk.hand_over(), "never to the real route behind it");
+    assert_eq!(walk.route(), 1);
+}
+
+#[test]
+fn a_real_selection_keeps_its_whole_list() {
+    let mut walk = walk(&[CODEX, CLAUDE]);
+    walk.keep_rehearsals();
+    assert_eq!(walk.count, 2);
+}

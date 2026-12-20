@@ -491,3 +491,18 @@ async fn a_refusal_only_its_status_names_never_hands_over() {
     assert_eq!(record.as_array().map(Vec::len), Some(1));
     assert_eq!(record[0]["left"], Value::Null);
 }
+
+/// A selection refused for the file's own error (a route id no one knows, a route its declared
+/// protocol can never reach) is the author's to fix: no alternative takes its place, and the
+/// run is refused as a single route is, even with the alternative's seat ready.
+#[tokio::test]
+async fn an_error_of_the_file_never_hands_over() {
+    for selection in ["via: nosuch-route", "via: openai"] {
+        let wf = parse(&SEATS.replace("via: codex", selection));
+        let plan = plan(&wf, &both_seats());
+        assert!(
+            !plan.is_admitted(),
+            "{selection}: the alternative never stands in for the author's error"
+        );
+    }
+}

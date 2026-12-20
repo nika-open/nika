@@ -96,7 +96,7 @@ fn request(model: &str) -> InferRequest {
 /// them, and the account stays Open across calls.
 #[tokio::test]
 async fn correct_paid_replies_settle_known_at_their_reported_charge_and_stay_open() {
-    // 4.15e-5 USD = 41_500 nano; the row's peak prices this usage at 100*225 + 20*1600.
+    // 4.15e-5 USD = 41_500 nano; the row's peak prices this usage at 100*400 + 20*1300.
     let (transport, account, registry) = wired(vec![paid(4.15e-5), paid(4.15e-5)]);
     let provider = registry.resolve(GLM).expect("admitted route");
     assert!(
@@ -121,11 +121,11 @@ async fn correct_paid_replies_settle_known_at_their_reported_charge_and_stay_ope
     assert_eq!(receipt.estimated, Cost::new(83_000));
     for attempt in &receipt.attempts {
         assert_eq!(attempt.estimated, Some(Cost::new(41_500)));
-        assert_eq!(attempt.reported_estimate, Some(Cost::new(54_500)));
+        assert_eq!(attempt.reported_estimate, Some(Cost::new(66_000)));
         assert_eq!(
             attempt.reserved,
-            Cost::new(59_801_600),
-            "262144*225 + 512*1600"
+            Cost::new(210_380_800),
+            "524288*400 + 512*1300"
         );
         assert!(
             attempt.note.contains("provider-reported usage.cost") && !attempt.note.contains(STALE),

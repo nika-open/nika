@@ -692,18 +692,18 @@ as_of = "2026-10-12"
 [[providers.models]]
 id = "z-ai/glm-5.3-flash"
 model = "z-ai/glm-5.3-flash"
-context_window_tokens = 262144
-max_output_tokens = 128000
+context_window_tokens = 524288
+max_output_tokens = 131072
 limits_source = "https://openrouter.ai/api/v1/models/z-ai/glm-5.3-flash-20260826/endpoints"
-as_of = "2026-10-12"
+as_of = "2026-12-19"
 
 [[providers.models]]
 id = "xiaomi/mimo-v2.6-flash"
 model = "xiaomi/mimo-v2.6-flash"
 context_window_tokens = 1000000
-max_output_tokens = 131072
+max_output_tokens = 32768
 limits_source = "https://openrouter.ai/api/v1/models/xiaomi/mimo-v2.6-flash-20260921/endpoints"
-as_of = "2026-10-12"
+as_of = "2026-12-19"
 
 [[providers.models]]
 id = "stepfun/step-5-preview"

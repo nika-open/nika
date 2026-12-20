@@ -409,8 +409,10 @@ async fn an_agent_loop_stops_at_the_read_that_found_the_world_changed() {
 }
 
 /// A retry never goes out once the world changed: a read elsewhere trips the latch while the
-/// failing task waits out its backoff, and its next attempt is never dispatched.
-#[tokio::test]
+/// failing task waits out its backoff, and its next attempt is never dispatched. The clock is
+/// paused, so the other reader's 100 ms and the 400 ms backoff are kept in that order however
+/// slowly a loaded machine runs the task before them.
+#[tokio::test(start_paused = true)]
 async fn a_retry_waiting_out_its_backoff_never_goes_out_once_the_world_changed() {
     use nika_kernel::tool_executor::{ToolCall, ToolExecuteDyn as _};
     let (root, world) = project("retry");

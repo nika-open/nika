@@ -331,22 +331,35 @@ impl RoutePlan {
         match &self.pin_refusal {
             // An adapter or a CLI this machine lacks; an unknown route id is the file's error.
             Some(PinRefusal::Unavailable { .. }) => Some(RouteLeft::Unreachable),
-            Some(PinRefusal::NoPath { .. }) => self.seat_signed_out(),
+            Some(PinRefusal::NoPath { .. }) => self.seat_signed_out().or_else(|| self.lanes_left()),
             Some(_) => None,
-            None => {
-                let (_, refusal) = self.first_refused()?;
-                let every = |dimension: RejectionDimension| {
+            None => self.lanes_left(),
+        }
+    }
+
+    /// The class the refused lanes of this route name together, read from their typed
+    /// witnesses: every candidate without its credential is `signed_out`, every local server
+    /// that answers nothing is `unreachable`; any other mix names no class.
+    fn lanes_left(&self) -> Option<RouteLeft> {
+        let refused: Vec<&AccessRefusal> = (self.lanes.values())
+            .filter_map(|verdict| match verdict {
+                LaneVerdict::Refused(refusal) => Some(refusal),
+                LaneVerdict::Admitted(_) => None,
+            })
+            .collect();
+        let every = |dimension: RejectionDimension| {
+            !refused.is_empty()
+                && (refused.iter()).all(|refusal| {
                     !refusal.rejected.is_empty()
                         && (refusal.rejected.iter()).all(|r| r.dimension == dimension)
-                };
-                if every(RejectionDimension::NotConfigured) {
-                    Some(RouteLeft::SignedOut)
-                } else if every(RejectionDimension::NotLive) {
-                    Some(RouteLeft::Unreachable)
-                } else {
-                    None
-                }
-            }
+                })
+        };
+        if every(RejectionDimension::NotConfigured) {
+            Some(RouteLeft::SignedOut)
+        } else if every(RejectionDimension::NotLive) {
+            Some(RouteLeft::Unreachable)
+        } else {
+            None
         }
     }
 

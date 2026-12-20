@@ -9,11 +9,12 @@ use serde_json::{Value, json};
 
 use super::RouteWalk;
 
-/// A walk over `routes` (`via`, model, admitted at launch, class of a launch refusal), standing
-/// on its first usable route.
+/// A walk over `routes` (`via`, model, admitted at launch, class of a launch refusal), its
+/// model decided as written, standing on its first usable route.
 fn walk(routes: &[(&str, &str, bool, Option<RouteLeft>)]) -> RouteWalk {
     let mut walk = RouteWalk {
         count: routes.len(),
+        decided: true,
         ..RouteWalk::default()
     };
     for (via, model, admitted, left) in routes {
@@ -21,9 +22,36 @@ fn walk(routes: &[(&str, &str, bool, Option<RouteLeft>)]) -> RouteWalk {
             .with_via(Some((*via).to_owned()))
             .with_protocol(Some(AccessProtocol::Acp));
         walk.asked.push((Some(asked), Some((*model).to_owned())));
+        walk.effective.push(Some((*model).to_owned()));
         walk.admitted.push((*admitted, *left));
     }
+    walk.keep_rehearsals();
     walk.at = walk.first_usable(0).unwrap_or(0);
+    walk
+}
+
+/// A walk over an API selection that writes `written` and runs `effective`, with one real
+/// alternative of its own model behind it, its task model decided when `effective` is.
+fn behind(written: &str, effective: Option<&str>) -> RouteWalk {
+    let api = |via: &str| {
+        AccessRequirement::new()
+            .with_via(Some(via.to_owned()))
+            .with_protocol(Some(AccessProtocol::Api))
+    };
+    let real = "openrouter/openai/gpt-5.5";
+    let mut walk = RouteWalk {
+        count: 2,
+        decided: effective.is_some(),
+        ..RouteWalk::default()
+    };
+    walk.asked
+        .push((Some(api("openai")), Some(written.to_owned())));
+    walk.asked
+        .push((Some(api("openrouter")), Some(real.to_owned())));
+    walk.effective.push(effective.map(str::to_owned));
+    walk.effective.push(Some(real.to_owned()));
+    walk.admitted.extend([(true, None), (true, None)]);
+    walk.keep_rehearsals();
     walk
 }
 
@@ -201,6 +229,7 @@ fn a_task_without_a_list_records_nothing() {
 fn a_rehearsal_never_hands_its_task_to_a_real_route() {
     let mut walk = RouteWalk {
         count: 3,
+        decided: true,
         ..RouteWalk::default()
     };
     for (via, model) in [
@@ -212,15 +241,57 @@ fn a_rehearsal_never_hands_its_task_to_a_real_route() {
             .with_via(Some(via.to_owned()))
             .with_protocol(Some(AccessProtocol::Api));
         walk.asked.push((Some(asked), Some(model.to_owned())));
+        walk.effective.push(Some(model.to_owned()));
         walk.admitted.push((true, None));
     }
     walk.keep_rehearsals();
     assert_eq!(walk.count, 2, "the list stops before the real route");
-    walk.attempt_failed(Some((RouteLeft::Quota, RouteLeftAt::FirstRequest)));
+    assert_eq!(
+        walk.attempt_failed(Some((RouteLeft::Quota, RouteLeftAt::FirstRequest))),
+        1
+    );
     assert!(walk.hand_over(), "a rehearsal may hand over to a rehearsal");
     walk.attempt_failed(Some((RouteLeft::Quota, RouteLeftAt::FirstRequest)));
+    assert_eq!(walk.next_model(), None, "no route is left to take over");
     assert!(!walk.hand_over(), "never to the real route behind it");
     assert_eq!(walk.route(), 1);
+}
+
+#[test]
+fn a_rehearsal_is_judged_on_the_model_the_run_resolves_never_the_one_written() {
+    let quota = Some((RouteLeft::Quota, RouteLeftAt::FirstRequest));
+    // Written real, run on the mock backend (an override): the real route is out of reach.
+    let mut overridden = behind("openai/gpt-5.5", Some("mock/echo"));
+    assert_eq!(overridden.count, 1);
+    overridden.attempt_failed(quota);
+    assert!(!overridden.hand_over());
+    // Written on the mock backend, run on a real model: the list stays whole.
+    let mut real = behind("mock/echo", Some("openai/gpt-5.5"));
+    assert_eq!(real.count, 2);
+    real.attempt_failed(quota);
+    assert_eq!(real.next_model(), Some(Some("openrouter/openai/gpt-5.5")));
+    assert!(real.hand_over());
+}
+
+#[test]
+fn an_undecided_model_hands_over_only_once_a_render_says_it_is_real() {
+    let quota = Some((RouteLeft::Quota, RouteLeftAt::FirstRequest));
+    let mut silent = behind("${{ tasks.pick.output }}", None);
+    silent.attempt_failed(quota);
+    silent.rendered(None);
+    assert_eq!(silent.next_model(), None, "undecided: fail closed");
+    assert!(!silent.hand_over());
+    let mut mock = behind("${{ tasks.pick.output }}", None);
+    mock.attempt_failed(quota);
+    mock.rendered(Some("mock/echo"));
+    assert!(
+        !mock.hand_over(),
+        "a rendered rehearsal never reaches a real route"
+    );
+    let mut real = behind("${{ tasks.pick.output }}", None);
+    real.attempt_failed(quota);
+    real.rendered(Some("openai/gpt-5.5"));
+    assert!(real.hand_over());
 }
 
 #[test]

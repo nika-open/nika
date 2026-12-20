@@ -1053,10 +1053,20 @@ where
     }
 
     /// The walk of `task`'s routes over the frozen plan ([`RouteWalk`]).
+    ///
+    /// The record names the model as the task asks it; a rehearsal is judged on the model the
+    /// run resolves (its own `model:`, `--model`, the envelope's, inputs and defaults applied),
+    /// `None` when only a render decides it.
     fn route_walk(&self, task: &RawTask, wf: &RawWorkflow) -> Mutex<RouteWalk> {
-        let model = asked_model(task, wf, self.model_override.as_deref());
-        let walk = RouteWalk::of(self.access_plan.as_ref(), &task.id.value, model.as_deref());
-        Mutex::new(walk)
+        let model_override = self.model_override.as_deref();
+        let record = asked_model(task, wf, model_override);
+        let effective = effective_model(task, wf, model_override, &self.var_overrides);
+        let models = (record.as_deref(), effective.as_deref());
+        Mutex::new(RouteWalk::of(
+            self.access_plan.as_ref(),
+            &task.id.value,
+            models,
+        ))
     }
 
     /// One failed attempt settled against `retry:` and the routes of the task's list (spec 05 ·
@@ -1079,6 +1089,9 @@ where
         if let Some(u) = &failed.usage {
             failed_calls.extend_from_slice(&u.inference_calls);
         }
+        // The model the attempt rendered decides a rehearsal where only a render could.
+        let rendered = failed.access.as_ref().map(|lane| lane.model.clone());
+        walked(walk, |walk| walk.rendered(rendered.as_deref()));
         let route_attempt = walked(walk, |walk| walk.attempt_failed(failed.served_nothing));
         let retry = self.failed_attempt_retry(
             task,
@@ -1090,14 +1103,19 @@ where
             max_attempts,
             jitter_key,
         );
-        match retry {
-            Ok(retry) => Ok(Some(retry)),
-            Err(_) if walked(walk, RouteWalk::hand_over) => Ok(None),
-            Err(failed) => {
-                walked(walk, RouteWalk::failed);
-                Err(Box::new(retain_failed_calls(*failed, failed_calls)))
-            }
+        let mut failed = match retry {
+            Ok(retry) => return Ok(Some(retry)),
+            Err(failed) => failed,
+        };
+        // The next route runs only if its floor fits what the cap leaves (spec 13 · NIKA-1704).
+        let next = walked(walk, |walk| walk.next_model().map(|m| m.map(str::to_owned)));
+        if let Some(refusal) = next.and_then(|m| cap_refusal(task, m.as_deref(), ledger)) {
+            failed.record = refusal;
+        } else if walked(walk, RouteWalk::hand_over) {
+            return Ok(None);
         }
+        walked(walk, RouteWalk::failed);
+        Err(Box::new(retain_failed_calls(*failed, failed_calls)))
     }
 
     /// The task's record once its attempts settled (split out of `attempt_loop` at the 100-line
@@ -1232,6 +1250,56 @@ fn asked_model(task: &RawTask, wf: &RawWorkflow, model_override: Option<&str>) -
         .or(model_override)
         .or_else(|| wf.model.as_ref().map(|m| m.value.as_str()))?;
     (!model.contains("${{")).then(|| model.to_owned())
+}
+
+/// The model the run resolves for `task` before any dispatch: its own `model:`, else `--model`,
+/// else the envelope's, inputs and defaults applied; `None` when only a render decides it.
+fn effective_model(
+    task: &RawTask,
+    wf: &RawWorkflow,
+    model_override: Option<&str>,
+    overrides: &BTreeMap<String, Value>,
+) -> Option<String> {
+    let resolve =
+        |expr: &str, task| nika_check::analyzer::resolve_model_expr(expr, wf, overrides, task);
+    let own = match &task.action {
+        RawAction::Infer(infer) => infer.model.as_ref(),
+        RawAction::Agent(agent) => agent.model.as_ref(),
+        _ => None,
+    };
+    match own {
+        Some(model) => resolve(&model.value, Some(task)),
+        None => model_override
+            .map(str::to_owned)
+            .or_else(|| resolve(&wf.model.as_ref()?.value, None)),
+    }
+}
+
+/// The refusal a handover meets when the next route's floor per call, at the task's token
+/// bound, does not fit what the run's cap leaves (`NIKA-1704`): never a call the cap cannot pay.
+/// `None` without a cap, or when the route has no known price (the launch judged that).
+fn cap_refusal(
+    task: &RawTask,
+    model: Option<&str>,
+    ledger: &crate::ledger::RunLedger,
+) -> Option<TaskErrorRecord> {
+    let left = ledger.remaining_usd()?;
+    let max_tokens = match &task.action {
+        RawAction::Infer(infer) => infer.max_tokens.as_ref().map(|t| u64::from(t.value)),
+        RawAction::Agent(agent) => agent.max_tokens_total.as_ref().map(|t| t.value),
+        _ => None,
+    };
+    let floor = nika_check::route_call_usd(model?, max_tokens)?;
+    (floor > left).then(|| {
+        TaskErrorRecord::new(
+            nika_error::codes::NIKA_1704.to_string(),
+            format!(
+                "the next route of the task's `fallback:` list costs at least ${floor:.6} a call \
+                 and the run's --max-cost-usd leaves ${left:.6}: it is not tried"
+            ),
+            false,
+        )
+    })
 }
 
 /// `act` on the walk of a task's routes, read through a lock no panic can leave poisoned for

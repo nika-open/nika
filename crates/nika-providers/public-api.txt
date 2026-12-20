@@ -2396,8 +2396,10 @@ impl nika_providers::RouteWalk
 pub fn nika_providers::RouteWalk::attempt_failed(&mut self, served: core::option::Option<(nika_types::access::fallback::RouteLeft, nika_types::access::fallback::RouteLeftAt)>) -> u32
 pub fn nika_providers::RouteWalk::failed(&mut self)
 pub fn nika_providers::RouteWalk::hand_over(&mut self) -> bool
-pub fn nika_providers::RouteWalk::of(plan: core::option::Option<&nika_providers::plan::ExecutionAccessPlan>, id: &str, task_model: core::option::Option<&str>) -> Self
+pub fn nika_providers::RouteWalk::next_model(&self) -> core::option::Option<core::option::Option<&str>>
+pub fn nika_providers::RouteWalk::of(plan: core::option::Option<&nika_providers::plan::ExecutionAccessPlan>, id: &str, (record, effective): (core::option::Option<&str>, core::option::Option<&str>)) -> Self
 pub fn nika_providers::RouteWalk::record(&self) -> core::option::Option<alloc::string::String>
+pub fn nika_providers::RouteWalk::rendered(&mut self, model: core::option::Option<&str>)
 pub const fn nika_providers::RouteWalk::route(&self) -> usize
 pub fn nika_providers::RouteWalk::served(&mut self)
 pub fn nika_providers::RouteWalk::unsettled(&mut self)
@@ -4415,8 +4417,10 @@ impl nika_providers::RouteWalk
 pub fn nika_providers::RouteWalk::attempt_failed(&mut self, served: core::option::Option<(nika_types::access::fallback::RouteLeft, nika_types::access::fallback::RouteLeftAt)>) -> u32
 pub fn nika_providers::RouteWalk::failed(&mut self)
 pub fn nika_providers::RouteWalk::hand_over(&mut self) -> bool
-pub fn nika_providers::RouteWalk::of(plan: core::option::Option<&nika_providers::plan::ExecutionAccessPlan>, id: &str, task_model: core::option::Option<&str>) -> Self
+pub fn nika_providers::RouteWalk::next_model(&self) -> core::option::Option<core::option::Option<&str>>
+pub fn nika_providers::RouteWalk::of(plan: core::option::Option<&nika_providers::plan::ExecutionAccessPlan>, id: &str, (record, effective): (core::option::Option<&str>, core::option::Option<&str>)) -> Self
 pub fn nika_providers::RouteWalk::record(&self) -> core::option::Option<alloc::string::String>
+pub fn nika_providers::RouteWalk::rendered(&mut self, model: core::option::Option<&str>)
 pub const fn nika_providers::RouteWalk::route(&self) -> usize
 pub fn nika_providers::RouteWalk::served(&mut self)
 pub fn nika_providers::RouteWalk::unsettled(&mut self)

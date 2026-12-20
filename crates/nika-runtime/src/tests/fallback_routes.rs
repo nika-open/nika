@@ -506,3 +506,159 @@ async fn an_error_of_the_file_never_hands_over() {
         );
     }
 }
+
+const CHEAP: &str = "anthropic/claude-haiku-4-5-20251001";
+const DEAR: &str = "openai/gpt-daybreak-red-latest";
+
+/// A cheap API selection with a dear API alternative behind it, every call bounded.
+fn priced_list() -> RawWorkflow {
+    parse(&format!(
+        "nika: priced\nmodel: {CHEAP}\npermits: {{}}\ntasks:\n  write:\n    agent:\n      \
+         prompt: \"write the brief\"\n      max_tokens_total: 1000\n      access:\n        via: \
+         anthropic\n        protocol: api\n        fallback:\n          - {{ via: openai, \
+         protocol: api, model: {DEAR} }}\n"
+    ))
+}
+
+/// The plan of [`priced_list`] over `probes`, its selection and its alternative.
+fn priced_plan(wf: &RawWorkflow, probes: &[ProviderProbe]) -> ExecutionAccessPlan {
+    let task = &wf.tasks[0].value;
+    let selection = nika_schema::selection::Selection::of_task(wf, task).expect("a model task");
+    let alternatives = (selection.alternatives().into_iter())
+        .map(|(route, model)| (route, model.map(str::to_owned)))
+        .collect();
+    let asked = selection
+        .requirement(&std::collections::BTreeMap::new())
+        .expect("literal");
+    let ask = RouteAsk::new(
+        vec![ModelNeed::new(CHEAP, false, true)],
+        VerbNeeds::new(false, true),
+    )
+    .asking(asked)
+    .with_alternatives(alternatives);
+    ExecutionAccessPlan::resolve(None, &[("write".to_owned(), ask)], probes, None)
+}
+
+/// An API whose key is not set on this machine.
+fn keyless(id: &str, var: &str) -> ProviderProbe {
+    let ready = ProviderReadiness::new(
+        true,
+        false,
+        None,
+        None,
+        true,
+        ExecutionLocus::Cloud,
+        AccessClass::Api,
+    );
+    ProviderProbe::new(
+        id,
+        true,
+        false,
+        var,
+        false,
+        ready,
+        "https://api.example.test",
+    )
+}
+
+/// The launch floor prices the route the frozen plan starts the task on: the selection when
+/// the launch admits it, the alternative when the selection is refused at launch. Without the
+/// plan, the floor is the dearest route the list can start on.
+#[test]
+fn the_launch_floor_is_the_route_the_plan_starts_on() {
+    let wf = priced_list();
+    let report = nika_check::check(&wf);
+    let none = std::collections::BTreeMap::new();
+    let settled = std::collections::BTreeSet::new();
+    let floor = |probes: &[ProviderProbe], planned: bool| {
+        let plan = priced_plan(&wf, probes);
+        assert!(plan.is_admitted(), "{:?}", plan.refusal());
+        let plan = planned.then_some(&plan);
+        crate::budget_floor_refusal_remaining(
+            &wf,
+            &report,
+            Some(0.01),
+            (None, &none),
+            (false, plan),
+            probes,
+            &settled,
+        )
+    };
+    let both = [
+        api("anthropic", "ANTHROPIC_API_KEY"),
+        api("openai", "OPENAI_API_KEY"),
+    ];
+    assert!(
+        floor(&both, true).is_none(),
+        "the selection's floor fits $0.01"
+    );
+    assert!(
+        floor(&both, false).is_some(),
+        "without the plan, the dearest route's"
+    );
+    let signed_out = [
+        keyless("anthropic", "ANTHROPIC_API_KEY"),
+        api("openai", "OPENAI_API_KEY"),
+    ];
+    let refused = floor(&signed_out, true).expect("the run starts on the dear route");
+    assert!(refused.to_string().contains("floor"), "{refused}");
+}
+
+/// Before a route takes the place of another, its floor per call is judged against what the
+/// cap leaves: a dear alternative the cap cannot pay is never asked, and the task fails
+/// `NIKA-1704`.
+#[tokio::test]
+async fn a_handover_the_cap_cannot_pay_is_refused_before_the_next_route_is_asked() {
+    let project = Project::new("cap");
+    let wf = priced_list();
+    let probes = [
+        api("anthropic", "ANTHROPIC_API_KEY"),
+        api("openai", "OPENAI_API_KEY"),
+    ];
+    let plan = priced_plan(&wf, &probes);
+    let provider = MockProvider::new("mock")
+        .enqueue_error(refused(429, Some("insufficient_quota")))
+        .enqueue_text("done");
+    let runtime = Runtime::new(
+        ExecVerb::new(Arc::new(MockShell::new())),
+        Arc::new(InvokeVerb::new(Arc::new(MockToolExecutor::new()))),
+        InferVerb::new(
+            Arc::new(nika_providers::ProviderRegistry::without_http(
+                nika_providers::ProvidersConfig::new(),
+            )),
+            "mock/echo",
+        ),
+        AgentVerb::new(
+            Arc::new(provider.clone()),
+            Arc::new(InvokeVerb::new(Arc::new(MockToolExecutor::new()))),
+            Arc::new(MockToolDefinitionProvider::new()),
+            CHEAP,
+        ),
+        MockClock::new(),
+        RuntimeConfig::default()
+            .with_sandbox_root(project.0.clone())
+            .with_max_cost_usd(Some(0.01)),
+    )
+    .with_access_plan(plan);
+    let mut sink = VecSink::new();
+    let report = nika_check::check(&wf);
+    let outcome = runtime
+        .run(&wf, &report, &mut DeterministicStamper::new(), &mut sink)
+        .await
+        .expect("the run settles");
+    let events = sink.into_events();
+    assert!(!outcome.ok, "{events:?}");
+    assert_eq!(
+        provider.captured_requests().len(),
+        1,
+        "the dear route is never asked"
+    );
+    let failed = terminal(&events);
+    assert!(
+        text(failed, "detail").is_some_and(|d| d.starts_with("NIKA-1704")),
+        "{failed:?}"
+    );
+    let record = routes_tried(&events).expect("a list records");
+    assert_eq!(record.as_array().map(Vec::len), Some(1));
+    assert_eq!(record[0]["left"], "quota");
+}

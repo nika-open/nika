@@ -387,7 +387,7 @@ fn a_resumed_floor_prices_only_the_work_still_to_run() {
         &report,
         Some(0.0099),
         resumed,
-        false,
+        (false, None),
         &probes,
         &settled,
     );
@@ -398,7 +398,7 @@ fn a_resumed_floor_prices_only_the_work_still_to_run() {
         &report,
         Some(0.0005),
         resumed,
-        false,
+        (false, None),
         &probes,
         &settled,
     );
@@ -438,7 +438,7 @@ fn a_resumed_floor_counts_the_mcp_calls_still_to_run() {
             &report,
             Some(0.002),
             (model, &none),
-            false,
+            (false, None),
             &probes,
             &settled,
         );
@@ -449,7 +449,7 @@ fn a_resumed_floor_counts_the_mcp_calls_still_to_run() {
             &report,
             Some(0.003),
             (model, &none),
-            false,
+            (false, None),
             &probes,
             &settled,
         );
@@ -471,16 +471,30 @@ fn a_zero_budget_judges_only_the_work_still_to_run() {
     assert!(fresh.contains("`draft`"), "{fresh}");
     let resumed = (None, &none);
     let draft = BTreeSet::from(["draft".to_owned()]);
-    let left =
-        budget_floor_refusal_remaining(&wf, &report, Some(0.0), resumed, false, &probes, &draft);
+    let left = budget_floor_refusal_remaining(
+        &wf,
+        &report,
+        Some(0.0),
+        resumed,
+        (false, None),
+        &probes,
+        &draft,
+    );
     let left = floor_words(left).expect("`log` still runs and still costs");
     assert!(
         left.contains("floor $0.000600") && !left.contains("`draft`"),
         "{left}"
     );
     let done = BTreeSet::from(["draft".to_owned(), "log".to_owned()]);
-    let none_left =
-        budget_floor_refusal_remaining(&wf, &report, Some(0.0), resumed, false, &probes, &done);
+    let none_left = budget_floor_refusal_remaining(
+        &wf,
+        &report,
+        Some(0.0),
+        resumed,
+        (false, None),
+        &probes,
+        &done,
+    );
     assert_eq!(
         floor_words(none_left),
         None,

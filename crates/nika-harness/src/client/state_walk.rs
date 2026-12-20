@@ -73,9 +73,10 @@ fn found_now(roots: &[String], root: &Path, max: usize) -> Result<Vec<String>, S
             for entry in entries.flatten() {
                 seen += 1;
                 if seen > max {
+                    // The folder is named by no path: a path is the seat's own text.
                     return Err(format!(
-                        "names a folder with more than {max} entries under `{named}`, too many \
-                         to look through for state folders: name a narrower `path`"
+                        "names a folder with more than {max} entries under its search root, too \
+                         many to look through for state folders: name a narrower `path`"
                     ));
                 }
                 // Never through a link: the search tools do not follow one either.
@@ -218,11 +219,16 @@ mod tests {
         );
     }
 
-    /// Past the bound, the subtree is not looked through: the agent is told to narrow it.
+    /// Past the bound, the subtree is not looked through: the agent is told to narrow it, its
+    /// root named by no path (a path is the seat's own text).
     #[test]
     fn a_subtree_past_the_bound_asks_for_a_narrower_path() {
-        let at = project("bound", &["big/a", "big/b", "big/c"]);
-        let why = found_now(&["big".to_owned()], &at.0, 2).expect_err("past the bound");
+        let at = project(
+            "bound",
+            &["big\u{1b}[2J/a", "big\u{1b}[2J/b", "big\u{1b}[2J/c"],
+        );
+        let why = found_now(&["big\u{1b}[2J".to_owned()], &at.0, 2).expect_err("past the bound");
         assert!(why.contains("name a narrower `path`"), "{why}");
+        assert!(!why.contains("big") && !why.contains('\u{1b}'), "{why}");
     }
 }

@@ -1048,35 +1048,13 @@ fn quoted_question(message: &str) -> Option<String> {
 /// and reserved default-ignorable code points besides.
 #[must_use]
 pub fn is_format_char(c: char) -> bool {
-    matches!(
-        c,
-        '\u{00ad}'
-            | '\u{0600}'..='\u{0605}'
-            | '\u{061c}'
-            | '\u{06dd}'
-            | '\u{070f}'
-            | '\u{0890}'..='\u{0891}'
-            | '\u{08e2}'
-            | '\u{180e}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{206f}'
-            | '\u{feff}'
-            | '\u{fff9}'..='\u{fffb}'
-            | '\u{110bd}'
-            | '\u{110cd}'
-            | '\u{13430}'..='\u{1343f}'
-            | '\u{1bca0}'..='\u{1bca3}'
-            | '\u{1d173}'..='\u{1d17a}'
-            | '\u{e0001}'
-            | '\u{e0020}'..='\u{e007f}'
-    )
+    nika_types::text::is_format_char(c)
 }
 
 /// `text` as a terminal may print it: every control character (C0, DEL, C1, so an escape
-/// sequence's ESC or CSI) and every format character [`is_format_char`] names (a bidi override,
-/// a zero-width space) is written as its code point, `\u{1b}`, and the rest is kept as it is.
+/// sequence's ESC or CSI), every format character [`is_format_char`] names (a bidi override,
+/// a zero-width space) and the line and paragraph separators (U+2028, U+2029) are written as
+/// their code point, `\u{1b}`, and the rest is kept as it is.
 /// Borrowed when there is nothing to escape. Text a run produced (a path a template rendered, a
 /// file name an agent chose, a model's word) goes through this before it reaches a terminal.
 ///
@@ -1086,20 +1064,7 @@ pub fn is_format_char(c: char) -> bool {
 /// control and format categories (a Hangul filler, a variation selector) are kept too.
 #[must_use]
 pub fn escape_controls(text: &str) -> std::borrow::Cow<'_, str> {
-    use std::fmt::Write as _;
-    let hidden = |c: char| c.is_control() || is_format_char(c);
-    if !text.chars().any(hidden) {
-        return std::borrow::Cow::Borrowed(text);
-    }
-    let mut out = String::with_capacity(text.len() + 8);
-    for c in text.chars() {
-        if hidden(c) {
-            let _ = write!(out, "\\u{{{:x}}}", u32::from(c));
-        } else {
-            out.push(c);
-        }
-    }
-    std::borrow::Cow::Owned(out)
+    nika_types::text::escape_controls(text)
 }
 
 /// The first `max` characters of text [`escape_controls`] wrote, with an escape `\u{..}` kept

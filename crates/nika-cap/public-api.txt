@@ -133,7 +133,7 @@ pub unsafe fn nika_cap::ExecPermit::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_cap::ExecPermit
 pub fn nika_cap::ExecPermit::from(t: T) -> T
 impl<T> serde_core::de::DeserializeOwned for nika_cap::ExecPermit where T: for<'de> serde_core::de::Deserialize<'de>
-pub enum nika_cap::HarnessGate
+#[non_exhaustive] pub enum nika_cap::HarnessGate
 pub nika_cap::HarnessGate::Inside
 pub nika_cap::HarnessGate::Inside::plane: &'static str
 pub nika_cap::HarnessGate::Inside::why: alloc::string::String
@@ -735,6 +735,7 @@ impl<T> serde_core::de::DeserializeOwned for nika_cap::FsPermits where T: for<'d
 #[non_exhaustive] pub struct nika_cap::HarnessAskFacts
 pub nika_cap::HarnessAskFacts::command: alloc::vec::Vec<alloc::string::String>
 pub nika_cap::HarnessAskFacts::command_prose: core::option::Option<alloc::string::String>
+pub nika_cap::HarnessAskFacts::destination: alloc::vec::Vec<alloc::string::String>
 pub nika_cap::HarnessAskFacts::escalated_command: core::option::Option<alloc::string::String>
 pub nika_cap::HarnessAskFacts::host: core::option::Option<alloc::string::String>
 pub nika_cap::HarnessAskFacts::kind: core::option::Option<alloc::string::String>
@@ -744,6 +745,7 @@ pub nika_cap::HarnessAskFacts::network: core::option::Option<alloc::string::Stri
 pub nika_cap::HarnessAskFacts::refusal: core::option::Option<alloc::string::String>
 pub nika_cap::HarnessAskFacts::search: core::option::Option<alloc::string::String>
 pub nika_cap::HarnessAskFacts::session_roots: alloc::vec::Vec<alloc::string::String>
+pub nika_cap::HarnessAskFacts::source: alloc::vec::Vec<alloc::string::String>
 pub nika_cap::HarnessAskFacts::unverifiable: core::option::Option<alloc::string::String>
 pub nika_cap::HarnessAskFacts::url: core::option::Option<alloc::string::String>
 pub nika_cap::HarnessAskFacts::widens: core::option::Option<alloc::string::String>
@@ -751,6 +753,7 @@ impl nika_cap::HarnessAskFacts
 pub fn nika_cap::HarnessAskFacts::new() -> Self
 pub fn nika_cap::HarnessAskFacts::with_command(self, command: alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn nika_cap::HarnessAskFacts::with_command_prose(self, command_prose: core::option::Option<alloc::string::String>) -> Self
+pub fn nika_cap::HarnessAskFacts::with_destination(self, destination: alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn nika_cap::HarnessAskFacts::with_escalated_command(self, command: core::option::Option<alloc::string::String>) -> Self
 pub fn nika_cap::HarnessAskFacts::with_host(self, host: core::option::Option<alloc::string::String>) -> Self
 pub fn nika_cap::HarnessAskFacts::with_kind(self, kind: core::option::Option<alloc::string::String>) -> Self
@@ -760,6 +763,7 @@ pub fn nika_cap::HarnessAskFacts::with_network(self, network: core::option::Opti
 pub fn nika_cap::HarnessAskFacts::with_refusal(self, refusal: core::option::Option<alloc::string::String>) -> Self
 pub fn nika_cap::HarnessAskFacts::with_search(self, search: core::option::Option<alloc::string::String>) -> Self
 pub fn nika_cap::HarnessAskFacts::with_session_roots(self, roots: alloc::vec::Vec<alloc::string::String>) -> Self
+pub fn nika_cap::HarnessAskFacts::with_source(self, source: alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn nika_cap::HarnessAskFacts::with_unverifiable(self, unverifiable: core::option::Option<alloc::string::String>) -> Self
 pub fn nika_cap::HarnessAskFacts::with_url(self, url: core::option::Option<alloc::string::String>) -> Self
 pub fn nika_cap::HarnessAskFacts::with_widens(self, widens: core::option::Option<alloc::string::String>) -> Self
@@ -1364,6 +1368,8 @@ pub fn nika_cap::path_leaves_workspace(path: &str) -> bool
 pub fn nika_cap::pure_internal_for_all_calls(tool: &str) -> bool
 pub fn nika_cap::read_slot_paths(tool: &str, args: core::option::Option<&serde_json::value::Value>) -> alloc::vec::Vec<nika_cap::SlotPath>
 pub fn nika_cap::required_fs_directions(tool: &str) -> core::option::Option<(bool, bool)>
+pub fn nika_cap::seat_alternatives(permits: core::option::Option<&nika_cap::Permits>) -> alloc::string::String
+pub fn nika_cap::seat_preamble(permits: &nika_cap::Permits) -> alloc::string::String
 pub fn nika_cap::secondary_read_slots<'a>(tool: &str, args: core::option::Option<&'a serde_json::value::Value>) -> alloc::vec::Vec<(alloc::string::String, &'a serde_json::value::Value)>
 pub const fn nika_cap::shell_expands(c: char) -> bool
 pub fn nika_cap::starts_system_voice(tool: &str, args: core::option::Option<&serde_json::value::Value>) -> bool

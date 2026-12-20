@@ -16,7 +16,7 @@ use crate::resume::{PriorSuccess, ResumePlan, fields};
 /// What one session of the scripted seat plays after its confinement beat.
 #[derive(Clone, Copy)]
 enum Play {
-    /// So many edit asks on `out/report.md`, then the turn completes.
+    /// So many MCP tool approvals (the one ask a person answers), then the turn completes.
     Asks(usize),
     /// An answer chunk, then no further beat: a turn in flight until it is dropped.
     Hangs,
@@ -40,19 +40,9 @@ impl ScriptedSeat {
         })
     }
 
-    /// One edit ask, its verdict kept.
+    /// One MCP tool approval, its verdict kept.
     fn ask(&self) -> HarnessEvent {
-        let verdicts = Arc::clone(&self.verdicts);
-        HarnessEvent::PermissionAsked {
-            question: "Edit files".to_owned(),
-            reply: PermissionReply::new(Box::new(move |d| verdicts.lock().unwrap().push(d))),
-            kind: Some("edit".to_owned()),
-            locations: vec!["out/report.md".to_owned()],
-            command: Vec::new(),
-            url: None,
-            search: None,
-            command_prose: None,
-        }
+        super::mcp_approval(Arc::clone(&self.verdicts))
     }
 }
 
@@ -64,9 +54,15 @@ impl DynAgentBackend for ScriptedSeat {
         Box<dyn std::future::Future<Output = Result<HarnessEventStream, HarnessError>> + Send + '_>,
     > {
         let play = {
+            // The task's own text: on a workflow with `permits:`, the boundary the agent is
+            // told comes first (`nika_cap::seat_preamble`), then a blank line.
+            let prompt = (request.prompt.split_once("\n\n"))
+                .filter(|(told, _)| told.starts_with("Nika answers every permission"))
+                .map_or(request.prompt.as_str(), |(_, task)| task)
+                .to_owned();
             let mut prompts = self.prompts.lock().unwrap();
-            let play = (self.script)(prompts.len(), &request.prompt);
-            prompts.push(request.prompt);
+            let play = (self.script)(prompts.len(), &prompt);
+            prompts.push(prompt);
             play
         };
         let confined = Ok(HarnessEvent::SessionConfined {

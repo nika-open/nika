@@ -645,8 +645,9 @@ pub enum HarnessEvent {
 }
 
 /// What an ask reaches beyond its own kind (NIK-266), read by the wire client from every
-/// structured signal the ask carries. Never covered by a grant: the bridge pauses it for the
-/// operator, the target in view.
+/// structured signal the ask carries, and the two ends of a move, carried apart from its
+/// locations. Only the harness's own MCP tool approval is put to the operator; the judge refuses
+/// every other reach beyond the kind.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct HarnessEscalation {
@@ -678,6 +679,11 @@ pub struct HarnessEscalation {
     /// with braces, a `..` after a wildcard, a folder too large to search): the harness is told
     /// no and goes on, and no operator is asked, since an answer could not make it judgeable.
     pub refusal: Option<String>,
+    /// A move's source, as the client placed it (its path, and the file it reaches when a link
+    /// or `..` moves it). Empty: the ask names none apart.
+    pub source: Vec<String>,
+    /// A move's destination, placed as [`Self::source`] is. Empty: the ask names none apart.
+    pub destination: Vec<String>,
 }
 
 impl HarnessEscalation {
@@ -729,7 +735,15 @@ impl HarnessEscalation {
         self
     }
 
-    /// Whether the ask reaches nothing beyond its kind.
+    /// A move's two ends, each as the client placed it.
+    #[must_use]
+    pub fn with_move(mut self, source: Vec<String>, destination: Vec<String>) -> Self {
+        self.source = source;
+        self.destination = destination;
+        self
+    }
+
+    /// Whether the ask reaches nothing beyond its kind and names no move's ends apart.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.network.is_none()
@@ -738,6 +752,8 @@ impl HarnessEscalation {
             && self.escalated_command.is_none()
             && self.unverifiable.is_none()
             && self.refusal.is_none()
+            && self.source.is_empty()
+            && self.destination.is_empty()
     }
 }
 

@@ -168,8 +168,7 @@ where
                         Some(ask) => self.refuse_engine_ask(&ask).await,
                         None if self.completion.is_none() => {
                             let ask = self.on_permission_ask(
-                                id.clone(),
-                                params,
+                                (session_id, id.clone(), params),
                                 &request.cwd,
                                 &passed_over,
                             );

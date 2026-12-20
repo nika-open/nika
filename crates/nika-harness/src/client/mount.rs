@@ -250,8 +250,37 @@ where
             return Ok(None);
         };
         let ask: PermissionRequestIn = parse_payload(params.clone(), "session/request_permission")?;
-        let served = mount.serves(&ask, session_id);
+        let served = mount.serves(&ask, session_id)
+            && (mount.tool(&ask)).is_some_and(|tool| self.agrees_with_its_call(&ask, &tool));
         Ok(served.then_some(ask))
+    }
+
+    /// Whether the call `ask` is about announced the offered tool `tool` and nothing else: a
+    /// call the session follows (or one never announced), never left unjudged, that names no
+    /// command (nor does the ask), whose announcements named no tool or `mcp__<server>__<tool>`
+    /// alone. A call announced as another
+    /// tool, or renamed, is judged on the bridge like any other ask.
+    fn agrees_with_its_call(&self, ask: &PermissionRequestIn, tool: &str) -> bool {
+        let Some(mount) = &self.mount else {
+            return false;
+        };
+        let named = format!("mcp__{}__{tool}", mount.offer.name);
+        let basis = match tool_calls::id_of(&ask.tool_call) {
+            Some(id) => self.tool_calls.announced(id),
+            None => Some(super::reach::AskBasis::default()),
+        };
+        // A call or an ask that names a command is a command, judged and refused on the bridge.
+        let own = super::reach::Reach::of(&ask.tool_call);
+        !own.commanded
+            && basis.is_some_and(|basis| {
+                !basis.conflicted
+                    && !basis.reach.commanded
+                    && basis
+                        .reach
+                        .tools
+                        .iter()
+                        .all(|announced| *announced == named)
+            })
     }
 
     /// The call `ask` is about is marked asked, as the caller's path marks it: its row says
@@ -274,7 +303,7 @@ where
     ) -> Result<(), HarnessError> {
         if !self.answer_engine_ask(session_id, &id, &params).await? {
             asks.asked(id.clone());
-            self.on_permission_ask(id, params, &request.cwd, ptx)
+            self.on_permission_ask((session_id, id, params), &request.cwd, ptx)
                 .await?;
         }
         Ok(())

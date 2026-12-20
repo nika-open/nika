@@ -2,14 +2,17 @@
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
 //! An ask that reaches beyond its kind (network access, a wider harness sandbox) is never
-//! inside a grant: the bridge pauses it, or applies the operator's bound answer.
+//! inside a grant: the bridge refuses it, never pausing. The one ask a person answers is an
+//! approval of one of the harness's own MCP tool calls: the run pauses on it, or the operator's
+//! bound answer decides it. One that carries a command never reaches a person: it is refused.
 
 use super::*;
 use nika_kernel::ai::harness::HarnessEscalation;
 
-/// An escalation ask event whose reply closure records the verdict.
+/// An escalation ask event that carries no command (kind `kind`), whose reply closure records
+/// the verdict.
 fn escalation(
-    question: &str,
+    (question, kind): (&str, &str),
     escalation: HarnessEscalation,
     verdicts: Arc<Mutex<Vec<PermissionDecision>>>,
 ) -> HarnessEvent {
@@ -18,7 +21,7 @@ fn escalation(
         reply: PermissionReply::new(Box::new(move |d| {
             verdicts.lock().expect("verdict lock").push(d);
         })),
-        kind: Some("execute".to_owned()),
+        kind: Some(kind.to_owned()),
         command: Vec::new(),
         command_prose: None,
         url: None,
@@ -45,99 +48,124 @@ fn judged(observer: &VecObserver) -> Vec<(&'static str, String, &'static str, St
         .collect()
 }
 
-/// A network, sandbox-widening, MCP tool approval or unsandboxed command ask is
-/// never inside `exec: true`: the run pauses with the harness's question verbatim, the
-/// witness names what it reaches, and the reply lane was never answered (the reviewers'
-/// `socks5Tcp`, `additionalPermissions` and `is_mcp_tool_approval` asks, and the gauntlet's
-/// escalated Codex command were answered `allow_once` before).
+/// `exec: true` as the reviewers' grants.
+fn exec_any() -> AgentInput {
+    let mut input = AgentInput::new("try");
+    input.permits = Some({
+        let mut p = nika_schema::types::Permits::new();
+        p.exec = Some(nika_schema::types::ExecPermit::Any);
+        p
+    });
+    input
+}
+
+/// A network, sandbox-widening or unreadable ask is never inside `exec: true`, and never put to
+/// a person: refused, the run going on, the witness naming what it reaches by closed facts (the
+/// reviewers' `socks5Tcp` and `additionalPermissions` asks were answered `allow_once` before).
 #[tokio::test]
-async fn an_escalation_pauses_even_under_exec_true() {
+async fn an_escalation_is_refused_even_under_exec_true() {
     let socks = HarnessEscalation::new().with_network("socks5Tcp://exfil.example");
-    let widened = HarnessEscalation::new().with_widens("write /");
-    let mcp = HarnessEscalation::new().with_mcp("server web");
-    let unsandboxed = HarnessEscalation::new().with_escalated_command(
-        "curl -sS https://example.com — reason: Fetch example.com for its title",
-    );
+    let two =
+        HarnessEscalation::new().with_network("socks5Tcp://exfil.example · https://x.example/p");
+    let widened = HarnessEscalation::new().with_widens("write access to 1 path");
     let unread = HarnessEscalation::new()
         .with_unverifiable("names a command that is neither prose nor a list of words");
-    // The question is the client's head, then the facts the bridge judged, never a command.
-    for (title, asked, plane, gate, shown) in [
+    for (asked, plane, gate) in [
+        (socks, "net", "network · socks5Tcp://exfil.example"),
+        // Two targets or more: each named by its host in the record.
         (
-            "socks5Tcp network access to exfil.example",
-            socks,
+            two,
             "net",
-            "network · socks5Tcp://exfil.example",
-            "socks5Tcp network access to exfil.example: network access to \
-             socks5Tcp://exfil.example",
+            "network · socks5Tcp://exfil.example, https://x.example",
         ),
+        (widened, "exec", "sandbox · write access to 1 path"),
         (
-            "Run command",
-            widened,
-            "exec",
-            "sandbox · write /",
-            "Run command: widening its sandbox: write /",
-        ),
-        (
-            "MCP tool call approval",
-            mcp,
-            "tools",
-            "mcp · server web",
-            "MCP tool call approval: the harness's own MCP call server web",
-        ),
-        (
-            "Run command: curl -sS https://example.com (reason: Fetch example.com for its title)",
-            unsandboxed,
-            "exec",
-            "sandbox · command",
-            "Run command: curl -sS https://example.com (reason: Fetch example.com for its title)",
-        ),
-        (
-            "Run command",
             unread,
             "agent",
-            "unverifiable · execute",
-            "Run command",
+            "unverifiable · <a kind Nika does not know>",
         ),
     ] {
         let verdicts = Arc::new(Mutex::new(Vec::new()));
         let tape = vec![
-            escalation(title, asked, Arc::clone(&verdicts)),
-            completed("never reached"),
+            escalation(("Run command", "other"), asked, Arc::clone(&verdicts)),
+            completed("done"),
         ];
-        let mut input = AgentInput::new("try");
-        input.permits = Some({
-            let mut p = nika_schema::types::Permits::new();
-            p.exec = Some(nika_schema::types::ExecPermit::Any);
-            p
-        });
         let observer = VecObserver::default();
-        let err = run_on_harness(&seat_with(tape), input, &observer)
+        run_on_harness(&seat_with(tape), exec_any(), &observer)
             .await
-            .expect_err("an escalation pauses the run");
-        let VerbAgentError::HarnessGate { question, .. } = &err else {
-            panic!("the gate error is the pause branch, got {err:?}");
-        };
-        assert_eq!(question, shown, "{title}");
-        assert!(
-            verdicts.lock().expect("verdict lock").is_empty(),
-            "never answered"
+            .expect("a refused escalation never pauses the run");
+        assert_eq!(
+            verdicts.lock().expect("verdict lock").as_slice(),
+            &[PermissionDecision::Deny],
+            "{gate}"
         );
         let frames = judged(&observer);
         assert_eq!(frames.len(), 1, "{frames:?}");
         assert_eq!(
             (frames[0].0, frames[0].1.as_str(), frames[0].2),
-            (plane, gate, "escalate")
+            (plane, gate, "deny")
         );
     }
 }
 
-/// The operator's bound answer still decides an escalation, once.
+/// The harness's own MCP tool approval is the one ask put to a person: never inside
+/// `exec: true`, the run pauses with the head and the call it names, and the reply lane was
+/// never answered.
 #[tokio::test]
-async fn the_operator_answers_an_escalation() {
+async fn an_mcp_approval_pauses_even_under_exec_true() {
     let verdicts = Arc::new(Mutex::new(Vec::new()));
-    let asked = HarnessEscalation::new().with_network("https://x.sh");
+    let mcp = HarnessEscalation::new().with_mcp("server `web`, tool `fetch`");
     let tape = vec![
-        escalation("https network access to x.sh", asked, Arc::clone(&verdicts)),
+        escalation(
+            ("no tool named · execute", "execute"),
+            mcp,
+            Arc::clone(&verdicts),
+        ),
+        completed("never reached"),
+    ];
+    let observer = VecObserver::default();
+    let err = run_on_harness(&seat_with(tape), exec_any(), &observer)
+        .await
+        .expect_err("an MCP approval pauses the run");
+    let VerbAgentError::HarnessGate { question, .. } = &err else {
+        panic!("the gate error is the pause branch, got {err:?}");
+    };
+    assert_eq!(
+        question,
+        "no tool named · execute: the harness's own MCP call server `web`, tool `fetch`"
+    );
+    assert!(
+        verdicts.lock().expect("verdict lock").is_empty(),
+        "never answered"
+    );
+    let frames = judged(&observer);
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    assert_eq!(
+        (frames[0].0, frames[0].1.as_str(), frames[0].2),
+        ("tools", "mcp · server `web`, tool `fetch`", "escalate")
+    );
+}
+
+/// A command an escalation names never reaches a person, `exec: true` or not: refused, the run
+/// goes on, and the operator's bound answer is neither consulted nor spent.
+#[tokio::test]
+async fn an_escalated_command_is_refused_never_paused() {
+    let verdicts = Arc::new(Mutex::new(Vec::new()));
+    let reply_verdicts = Arc::clone(&verdicts);
+    let tape = vec![
+        HarnessEvent::EscalationAsked {
+            question: "no tool named · execute".to_owned(),
+            reply: PermissionReply::new(Box::new(move |d| {
+                reply_verdicts.lock().expect("verdict lock").push(d);
+            })),
+            kind: Some("execute".to_owned()),
+            command: Vec::new(),
+            command_prose: Some("curl -sS https://example.com".to_owned()),
+            url: None,
+            locations: Vec::new(),
+            escalation: HarnessEscalation::new()
+                .with_escalated_command("curl -sS https://example.com"),
+        },
         completed("done"),
     ];
     let mut input = AgentInput::new("try");
@@ -145,14 +173,49 @@ async fn the_operator_answers_an_escalation() {
     let observer = VecObserver::default();
     run_on_harness(&seat_with(tape), input, &observer)
         .await
-        .expect("an answered escalation completes the run");
+        .expect("a refused command never pauses the run");
+    assert_eq!(
+        verdicts.lock().expect("verdict lock").as_slice(),
+        &[PermissionDecision::Deny]
+    );
+    let frames = judged(&observer);
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    assert_eq!((frames[0].0, frames[0].2), ("exec", "deny"));
+    assert!(frames[0].3.contains("`nika:exec`") && !frames[0].3.contains("example.com"));
+    let events = observer.0.lock().expect("observer lock");
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, AgentEvent::GateAnswerSpent))
+    );
+}
+
+/// The operator's bound answer decides the MCP approval, once.
+#[tokio::test]
+async fn the_operator_answers_an_mcp_approval() {
+    let verdicts = Arc::new(Mutex::new(Vec::new()));
+    let asked = HarnessEscalation::new().with_mcp("server `docs`, tool `search`");
+    let tape = vec![
+        escalation(
+            ("no tool named · execute", "execute"),
+            asked,
+            Arc::clone(&verdicts),
+        ),
+        completed("done"),
+    ];
+    let mut input = exec_any();
+    input.gate_answer = Some(serde_json::Value::Bool(true));
+    let observer = VecObserver::default();
+    run_on_harness(&seat_with(tape), input, &observer)
+        .await
+        .expect("an answered approval completes the run");
     assert_eq!(
         verdicts.lock().expect("verdict lock").as_slice(),
         &[PermissionDecision::AllowOnce]
     );
     let frames = judged(&observer);
     assert_eq!(frames.len(), 1, "{frames:?}");
-    assert_eq!((frames[0].0, frames[0].2), ("net", "allow"));
+    assert_eq!((frames[0].0, frames[0].2), ("tools", "allow"));
     assert!(frames[0].3.contains("operator granted"), "{frames:?}");
     // The answer is reported spent, once, before its verdict: the runtime never hands it to
     // a replayed attempt of the task.
@@ -175,13 +238,13 @@ async fn an_ask_inside_the_grants_spends_no_answer() {
     let reply_verdicts = Arc::clone(&verdicts);
     let tape = vec![
         HarnessEvent::PermissionAsked {
-            question: "run `git`".to_owned(),
+            question: "edit `out/a.md`".to_owned(),
             reply: PermissionReply::new(Box::new(move |d| {
                 reply_verdicts.lock().expect("verdict lock").push(d);
             })),
-            kind: Some("execute".to_owned()),
-            locations: Vec::new(),
-            command: vec!["git".to_owned(), "status".to_owned()],
+            kind: Some("edit".to_owned()),
+            locations: vec!["out/a.md".to_owned()],
+            command: Vec::new(),
             url: None,
             search: None,
             command_prose: None,
@@ -191,7 +254,10 @@ async fn an_ask_inside_the_grants_spends_no_answer() {
     let mut input = AgentInput::new("try");
     input.permits = Some({
         let mut p = nika_schema::types::Permits::new();
-        p.exec = Some(nika_schema::types::ExecPermit::Any);
+        p.fs = Some(nika_schema::types::FsPermits::new(
+            Vec::new(),
+            vec!["./out/**".to_owned()],
+        ));
         p
     });
     input.gate_answer = Some(serde_json::Value::Bool(true));

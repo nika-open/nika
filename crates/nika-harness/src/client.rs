@@ -8,8 +8,9 @@
 //! narrow waist (`initialize` → `session/new` → `session/prompt`),
 //! routes incoming beats into the kernel's [`HarnessEvent`] stream, and
 //! bridges `session/request_permission` through the seam's
-//! [`PermissionReply`] under the fail-closed law: a refusal selects the
-//! agent's first `reject_once` option when offered (the harness then lets
+//! [`PermissionReply`](nika_kernel::ai::harness::PermissionReply) under
+//! the fail-closed law: a refusal selects the agent's first `reject_once`
+//! option when offered (the harness then lets
 //! the agent go on without the tool or ends the turn, as that option
 //! does), and a reply DROPPED unanswered answers the agent `cancelled` —
 //! never a hang, never a silent allow (A-5).
@@ -25,17 +26,15 @@ use std::task::{Context, Poll};
 
 use futures_core::Stream;
 use nika_kernel::ai::harness::{
-    AgentInfo, FollowUpReply, HarnessError, HarnessEscalation, HarnessEvent, HarnessEventStream,
-    HarnessOutcome, HarnessRequest, HarnessSelection, HarnessStopReason, HarnessToolCall,
-    ModelProvenance, PermissionDecision, PermissionReply, TokenUsage,
+    AgentInfo, FollowUpReply, HarnessError, HarnessEvent, HarnessEventStream, HarnessOutcome,
+    HarnessRequest, HarnessSelection, HarnessStopReason, ModelProvenance, PermissionDecision,
+    TokenUsage,
 };
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::wire::{
-    self, Incoming, PermissionRequestIn, PermissionResult, PromptResult, SessionUpdateParams,
-};
+use crate::wire::{self, Incoming, PermissionResult, PromptResult, SessionUpdateParams};
 
 /// One incoming line may not exceed this (bounded reads · spec §4): a
 /// hostile or broken peer overflows into a refusal, never an OOM.
@@ -584,186 +583,6 @@ where
         Ok(())
     }
 
-    async fn on_permission_ask(
-        &mut self,
-        id: Value,
-        params: Value,
-        root: &std::path::Path,
-        ptx: &mpsc::UnboundedSender<(Value, PermissionDecision, Vec<wire::PermissionOptionIn>)>,
-    ) -> Result<(), HarnessError> {
-        // The request-level `_meta` (codex-acp's `Allow network access?`) is read before the
-        // typed payload drops it (NIK-266).
-        let meta = params.get("_meta").cloned();
-        let ask: PermissionRequestIn = parse_payload(params, "session/request_permission")?;
-        // B5: the judgeable facts ride beside the question, read on the union of the ask's own
-        // facts and every fact its call announced (`reach`), never on one side alone.
-        let judged = self.judged(&ask.tool_call);
-        let about = tool_calls::id_of(&ask.tool_call).map(str::to_owned);
-        // The call the ask is about is marked asked; the reply lane carries its id.
-        let pushed_out = self.tool_calls.asked(&ask.tool_call);
-        self.note_image_request(&ask.tool_call, &pushed_out);
-        self.send_tool_calls(pushed_out).await;
-        let mut escalation = self.ask_escalation(&ask.tool_call, meta.as_ref(), &judged);
-        // The question's head: the ask's tool and kind, each named. The facts the gate judges
-        // ride beside it, and the bridge shows them; the agent's own words (its title, its
-        // command, its URL) are never shown or kept.
-        let question = judged.head();
-        let reach::Judged {
-            kind,
-            locations,
-            command,
-            command_prose,
-            url,
-            search,
-            ..
-        } = judged;
-        let locations = self
-            .located(locations, kind.as_deref(), root, &mut escalation)
-            .await;
-        // The drop-reads-as-Deny guard: if the engine never answers,
-        // the closure is DROPPED, the guard fires with no options, the
-        // agent hears `cancelled` — fail-closed, never a hang (A-5 twin).
-        let reply = {
-            let mut guard = ReplyGuard {
-                tx: Some(ptx.clone()),
-                id,
-                options: ask.options,
-            };
-            let reply = PermissionReply::new(Box::new(move |decision| guard.answer(decision)));
-            match &about {
-                Some(id) => reply.about(id),
-                None => reply,
-            }
-        };
-        let event = if escalation.is_empty() {
-            HarnessEvent::PermissionAsked {
-                question,
-                reply,
-                kind,
-                locations,
-                command,
-                url,
-                search,
-                command_prose,
-            }
-        } else {
-            HarnessEvent::EscalationAsked {
-                question,
-                reply,
-                kind,
-                command,
-                command_prose,
-                url,
-                locations,
-                escalation,
-            }
-        };
-        let _ = self.event_tx.send(Ok(event)).await;
-        Ok(())
-    }
-
-    /// Where an ask reaches, in the workflow's vocabulary (NIK-266): root-relative inside the
-    /// session `root`, absolute outside, plus each path's physical identity when a link or `..`
-    /// moves it. A search reads every folder under its roots: each state folder found there is
-    /// judged beside them, and a subtree that cannot be looked through refuses the ask.
-    async fn located(
-        &mut self,
-        locations: Vec<String>,
-        kind: Option<&str>,
-        root: &std::path::Path,
-        escalation: &mut HarnessEscalation,
-    ) -> Vec<String> {
-        let mut locations = anchor::anchor(locations, root, &mut self.walks).await;
-        if kind == Some("search") {
-            match state_walk::found(&locations, root, &mut self.walks).await {
-                Ok(found) => locations.extend(found),
-                Err(why) if escalation.refusal.is_none() => {
-                    *escalation = std::mem::take(escalation).with_refusal(why);
-                }
-                Err(_) => {}
-            }
-        }
-        locations
-    }
-
-    /// What the ask `tool_call` is judged with ([`reach::judged`]): its own facts and every fact
-    /// its call announced, read before the ask is followed. A kind-less ask takes its call's one
-    /// effect kind only on a release measured asking so ([`Self::asks_as_measured_air`]); a web
-    /// search is read only on the Claude Code adapter.
-    fn judged(&self, tool_call: &Value) -> reach::Judged {
-        let own = reach::Reach::of(tool_call);
-        let about = tool_calls::id_of(tool_call);
-        // `None`: a call the session no longer follows; an ask that names no call is read as
-        // one about a call never announced.
-        let basis = match about {
-            Some(id) => self.tool_calls.announced(id),
-            None => Some(reach::AskBasis::default()),
-        };
-        let seat = (self.agent_name.as_deref())
-            .and_then(nika_types::access::HarnessBoundary::for_agent)
-            .map(|row| row.seat);
-        let gates = reach::Gates {
-            inherit: self.asks_as_measured_air(),
-            seat: match seat {
-                Some("claude-code") => reach::Seat::Claude,
-                Some("codex") => reach::Seat::Codex,
-                _ => reach::Seat::Other,
-            },
-            over_long: about.is_some_and(|id| id.len() > HarnessToolCall::MAX_ID_BYTES),
-        };
-        reach::judged(&own, basis.as_ref(), gates)
-    }
-
-    /// What an ask reaches beyond its kind, read on the union it is judged with (`judged`):
-    /// what its own words reach (NIK-266: network access, a wider harness sandbox, one of the
-    /// harness's own MCP tool calls), then every sandbox widening, network title target and MCP
-    /// marker its call or it stated; then, on a command (NIK-274: under a mode that runs ordinary
-    /// commands sandboxed unasked, any command ask asks to leave that sandbox; beside a widening,
-    /// the witness names the command it is for), the command judged; last, why no grant can
-    /// judge the ask, whose call then stands for none of its later asks.
-    fn ask_escalation(
-        &mut self,
-        tool_call: &Value,
-        meta: Option<&Value>,
-        judged: &reach::Judged,
-    ) -> HarnessEscalation {
-        let of = (judged.kind.as_deref(), judged.url.as_deref());
-        let mut escalation = wire::escalation_beyond_kind(tool_call, meta, of);
-        // The union holds every widening the ask and its call stated, the ask's own among them.
-        if let Some(widens) = &judged.widens {
-            escalation = escalation.with_widens(widens.clone());
-        }
-        // Every target the ask and its call name shows: the ask's own first, then its call's.
-        if let Some(network) = merged(escalation.network.as_deref(), judged.network.as_deref()) {
-            escalation = escalation.with_network(network);
-        }
-        if let Some(mcp) = merged(escalation.mcp.as_deref(), judged.mcp.as_deref()) {
-            escalation = escalation.with_mcp(mcp);
-        }
-        if let Some(why) = &judged.refusal {
-            escalation = escalation.with_refusal(why.clone());
-        }
-        if of.0 == Some("execute") {
-            let leaves = escalation.is_empty() && self.commands_escalate();
-            if leaves || escalation.widens.is_some() {
-                // The command itself, held for the bridge, which shows only its program and
-                // the hosts it reaches.
-                let named = (judged.command_text())
-                    .or_else(|| leaves.then(|| "an unnamed command".to_owned()));
-                if let Some(command) = named {
-                    escalation = escalation.with_escalated_command(command);
-                }
-            }
-        }
-        if let Some(what) = &judged.unverifiable {
-            escalation = escalation.with_unverifiable(what.clone());
-            if let Some(id) = tool_calls::id_of(tool_call) {
-                self.tool_calls.conflict(id);
-            }
-        }
-        escalation
-    }
-
     /// Refuse a client method this client does not offer (it advertises no fs and no terminal
     /// capability): a JSON-RPC error, never an empty success the agent would read as served,
     /// and the refusal rides the stream so the engine witnesses it (NIK-266).
@@ -860,69 +679,13 @@ where
                 None => self.spelled_otherwise(model_option, &wanted).await?,
             };
             if let Some((config_id, value)) = offered {
-                self.selection.model_option = Some(config_id.clone());
-                self.selection.transmitted_model = value.as_str().map(str::to_owned);
-                self.send_request(
-                    ID_SESSION_SEAT,
-                    wire::METHOD_SET_CONFIG_OPTION,
-                    &wire::SetConfigOptionParams {
-                        session_id: sid.clone(),
-                        config_id,
-                        value: value.clone(),
-                    },
-                )
-                .await?;
-                let answered: Value = self
-                    .await_response(ID_SESSION_SEAT, "session/set_config_option")
+                config = self
+                    .select_option(&sid, &wanted, (config_id, value))
                     .await?;
-                // ACP returns an object containing the complete configuration, not the
-                // array itself. Never recycle session/new's stale currentValue or promote
-                // the requested value into an observation when the peer did not confirm it.
-                let confirmed =
-                    seats::current_model(seats::model_option(answered.get("configOptions")), None);
-                self.observe(confirmed, ModelProvenance::ConfirmedSelection);
-                if self.observed_model.as_deref() != value.as_str() || self.observed_model.is_none()
-                {
-                    return Err(HarnessError::Selection {
-                        reason: format!(
-                            "the harness did not confirm requested model `{wanted}` after \
-                             selection (it reports {}; name that exact id to accept it, no \
-                             prompt was sent)",
-                            self.observed_model
-                                .as_deref()
-                                .map_or_else(|| "none".to_owned(), |m| format!("`{m}`"))
-                        ),
-                    });
-                }
-                config = answered.get("configOptions").cloned();
             } else if let Some(model_id) = seats::exact_first(requested, &wanted, |name| {
                 seats::offered_model(legacy, name)
             }) {
-                // A legacy selection answers no configuration: its efforts cannot be re-read.
-                if let Some(effort) = &request.requested_effort {
-                    return Err(HarnessError::Selection {
-                        reason: format!(
-                            "the harness selects `{wanted}` only through the legacy model list, \
-                             which reports no refreshed options — reasoning effort `{effort}` \
-                             cannot be judged for it (no prompt was sent)"
-                        ),
-                    });
-                }
-                self.selection.model_option = Some(wire::METHOD_SET_MODEL.to_owned());
-                self.selection.transmitted_model = Some(model_id.clone());
-                self.send_request(
-                    ID_SESSION_SEAT,
-                    wire::METHOD_SET_MODEL,
-                    &wire::SetModelParams {
-                        session_id: sid.clone(),
-                        model_id: model_id.clone(),
-                    },
-                )
-                .await?;
-                let _: Value = self
-                    .await_response(ID_SESSION_SEAT, "session/set_model")
-                    .await?;
-                self.observe(Some(model_id), ModelProvenance::AcceptedRequest);
+                self.select_legacy(&sid, &wanted, model_id, request).await?;
             } else {
                 let listed = session.models.is_some();
                 let adapter = (self.agent_name.as_deref(), self.agent_version.as_deref());
@@ -1234,8 +997,13 @@ mod notice;
 /// The tool calls an agent session's harness reports, each sent once (`HarnessToolCall`).
 mod tool_calls;
 
+/// A permission ask on the bridge path: read on the union of its facts and its call's, handed to
+/// the engine with what it reaches.
+mod ask;
 /// What a permission ask is judged with: its own facts and its call's, together.
 mod reach;
+/// The model a session is seated on, through its model option or the legacy list.
+mod select;
 /// The session's blocking file reads, each off the async executor within its idle deadline.
 /// The session reads off the executor, also run by the engine's image tool server.
 pub(crate) mod walk;
@@ -1520,22 +1288,6 @@ fn request_error(code: i64, message: String, kind: Option<&str>) -> HarnessError
         INTERNAL_ERROR if kind != Some(QUOTA_KIND) => HarnessError::Session { reason: message },
         _ => HarnessError::Refused { reason: message },
     }
-}
-
-/// The targets `own` and `union` name (each joined with ` · `), `own`'s first, each once: held
-/// for the bridge, which shows only the hosts they reach.
-fn merged(own: Option<&str>, union: Option<&str>) -> Option<String> {
-    let mut targets: Vec<&str> = Vec::new();
-    for target in own
-        .into_iter()
-        .chain(union)
-        .flat_map(|joined| joined.split(" · "))
-    {
-        if !targets.contains(&target) {
-            targets.push(target);
-        }
-    }
-    (!targets.is_empty()).then(|| targets.join(" · "))
 }
 
 #[cfg(test)]

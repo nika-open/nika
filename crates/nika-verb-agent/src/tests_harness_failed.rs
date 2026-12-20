@@ -80,15 +80,18 @@ impl futures_core::Stream for Playback {
             Beat::Chunk => Ok(HarnessEvent::MessageChunk {
                 text: "working".to_owned(),
             }),
-            Beat::Ask => Ok(HarnessEvent::PermissionAsked {
-                question: "run cargo clean".to_owned(),
+            // The one ask the grants cannot settle (one of the harness's own MCP tool calls):
+            // it pauses.
+            Beat::Ask => Ok(HarnessEvent::EscalationAsked {
+                question: "no tool named · execute".to_owned(),
                 reply: PermissionReply::new(Box::new(|_| {})),
                 kind: Some("execute".to_owned()),
-                locations: Vec::new(),
-                command: vec!["cargo".to_owned(), "clean".to_owned()],
-                url: None,
-                search: None,
+                command: Vec::new(),
                 command_prose: None,
+                url: None,
+                locations: Vec::new(),
+                escalation: nika_kernel::ai::harness::HarnessEscalation::new()
+                    .with_mcp("server `docs`, tool `search`"),
             }),
             Beat::ImageActivity => Ok(HarnessEvent::ImageActivityObserved {
                 tool_call_id: "img-1".to_owned(),
@@ -327,6 +330,13 @@ async fn a_task_refused_before_its_prompt_reports_no_call() {
     assert_eq!(reports, Vec::<AgentEvent>::new());
 }
 
+/// `input` under a `permits:` block that grants nothing: an MCP approval pauses only where a
+/// block is declared (an absent one is zero authority).
+fn permitted(mut input: AgentInput) -> AgentInput {
+    input.permits = Some(nika_schema::types::Permits::new());
+    input
+}
+
 fn typed() -> AgentInput {
     let mut input = AgentInput::new("research");
     input.schema = Some(json!({"type": "object", "required": ["title"],
@@ -483,8 +493,7 @@ async fn a_repair_that_lost_its_sign_in_reports_the_first_prompt() {
     );
 }
 
-/// A pause at the permission gate (`NIKA-1806`), an ask outside the task's grants with no answer
-/// bound: the ask is a beat only a prompted turn sends, so the paused turn is one call of
+/// A pause at the permission gate (`NIKA-1806`), an MCP tool approval with no answer bound: the ask is a beat only a prompted turn sends, so the paused turn is one call of
 /// unknown counts, reported once, after an answer chunk or with the ask alone; a declared
 /// ceiling reads unjudged. The attempt that runs once the person answers counts its own call.
 #[tokio::test]
@@ -503,11 +512,11 @@ async fn a_pause_at_the_permission_gate_is_one_call_of_unknown_counts() {
         .into_iter()
         .enumerate()
     {
-        let (err, reports) = failed(AgentInput::new("audit"), beats).await;
+        let (err, reports) = failed(permitted(AgentInput::new("audit")), beats).await;
         assert_eq!(err.spec_code(), "NIKA-1806", "case {n}");
         assert_eq!(reports, [unknown(None)], "case {n}");
     }
-    let mut input = AgentInput::new("audit");
+    let mut input = permitted(AgentInput::new("audit"));
     input.max_tokens_total = Some(500);
     let (err, reports) = failed(input, vec![Beat::Ask]).await;
     assert_eq!(err.spec_code(), "NIKA-1806");
@@ -526,7 +535,7 @@ async fn a_repair_paused_at_the_permission_gate_is_one_call_of_unknown_counts() 
         Some(counts(100, 40, 900, 0)),
     );
     first.notices = 1;
-    let (err, reports) = failed(typed(), vec![Beat::Open(first), Beat::Ask]).await;
+    let (err, reports) = failed(permitted(typed()), vec![Beat::Open(first), Beat::Ask]).await;
     assert_eq!(err.spec_code(), "NIKA-1806");
     assert_eq!(reports, [report(None, None, 1)]);
 }
@@ -546,7 +555,7 @@ async fn a_turn_that_failed_after_only_an_ask_or_an_image_is_one_call() {
         .into_iter()
         .enumerate()
     {
-        let mut input = AgentInput::new("audit");
+        let mut input = permitted(AgentInput::new("audit"));
         input.gate_answer = Some(json!(false));
         let dead = Beat::Died("transport: the agent closed its output");
         let (err, reports) = failed(input, vec![beat, dead]).await;

@@ -38,6 +38,7 @@ mod jq_bound;
 mod jq_error;
 mod jq_helper;
 mod permits;
+mod seat_boundary;
 mod shape;
 pub mod sink;
 mod state_folder;
@@ -100,6 +101,8 @@ pub use fetch_response::{FETCH_RESPONSE_FIELDS, fetch_response_headers, fetch_re
 pub use harness_gate::{HarnessAskFacts, HarnessGate, judge_harness_ask};
 pub use hash::{HashAlgorithm, HashContentEncoding, HashEncoding, base64_decode};
 pub use http_client::HTTP_CLIENT_PROGRAMS;
+pub(crate) use seat_boundary::{admits_every_host, names_a_page_host};
+pub use seat_boundary::{seat_alternatives, seat_preamble};
 pub use sink::code_bearing_path_class;
 pub use state_folder::{names_state_folder, own_state_entry, state_folder_admits};
 // F-O1 PR-1 · the runtime integrity label (the Integ axis of RS-06's

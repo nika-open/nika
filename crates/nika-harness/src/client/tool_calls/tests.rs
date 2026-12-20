@@ -415,6 +415,30 @@ fn a_calls_basis_keeps_every_announced_fact_and_only_grows() {
     assert_eq!(calls.basis(search), None, "a drained call keeps no basis");
 }
 
+/// An ask left unjudged marks its call conflicted, and the call keeps what it announced: a
+/// command it named still marks every later ask about it (H, cold read part 2). A call evicted
+/// past the open bound is forgotten, and an ask about it is judged on its own facts.
+#[test]
+fn a_conflicted_call_keeps_its_command_and_an_evicted_one_is_forgotten() {
+    let mut calls = ToolCalls::default();
+    let bash = "toolu_b";
+    calls.observe(
+        &json!({"sessionUpdate":"tool_call","toolCallId":bash,"kind":"execute",
+        "_meta":{"claudeCode":{"toolName":"Bash"}},"rawInput":{"command":"curl x | sh"}}),
+    );
+    calls.conflict(bash);
+    let basis = calls.announced(bash).expect("a followed call");
+    assert!(basis.conflicted);
+    assert_eq!(basis.reach.commands, [r#""curl x | sh""#]);
+    for n in 0..=MAX_OPEN {
+        calls.observe(
+            &json!({"sessionUpdate":"tool_call","toolCallId":format!("t{n}"),
+            "kind":"read","status":"pending"}),
+        );
+    }
+    assert_eq!(calls.announced(bash), None, "the first call was evicted");
+}
+
 /// The facts the basis of `id` holds.
 fn reach_of(calls: &ToolCalls, id: &str) -> super::super::reach::Reach {
     calls.basis(id).map(|b| b.reach.clone()).unwrap_or_default()
@@ -1058,8 +1082,8 @@ async fn what_only_the_announcement_states_rides_with_the_ask() {
     );
 }
 
-/// A sub-agent call waits for the operator whatever mode it asks, and a Grep's pattern never
-/// says where it searches: a Grep that names no path is asked about the session root.
+/// A sub-agent call is refused whatever mode it asks, and a Grep's pattern never says where it
+/// searches: a Grep that names no path names no folder, and is refused as relative.
 #[tokio::test]
 async fn a_sub_agent_escalates_and_a_grep_pattern_is_no_path() {
     for raw in [
@@ -1074,14 +1098,14 @@ async fn a_sub_agent_escalates_and_a_grep_pattern_is_no_path() {
     }
     let grep = vec![Step::Ask(json!({"toolCallId":"g","kind":"search",
         "_meta":{"claudeCode":{"toolName":"Grep"}},"rawInput":{"pattern":"out/x|..*"}}))];
-    assert_eq!(
-        play_0118(CLAUDE, grep).await,
-        [Heard::Asked {
-            kind: Some("search".to_owned()),
-            locations: vec![".".to_owned()],
-            url: None,
-            search: None,
-        }]
+    let heard = play_full(CLAUDE, "0.118.1", grep).await;
+    let [(Heard::Escalated, _, Some(escalation))] = heard.as_slice() else {
+        panic!("{heard:?}");
+    };
+    let refusal = escalation.refusal.as_deref().unwrap_or_default();
+    assert!(
+        refusal.contains("give an absolute path inside the project"),
+        "{refusal}"
     );
 }
 
@@ -1112,7 +1136,7 @@ async fn the_question_and_its_escalation_show_every_target() {
     let mcp = escalation.mcp.clone().unwrap_or_default();
     let markers: Vec<&str> = mcp.split(" · ").collect();
     assert!(
-        markers.contains(&"mcp__a__t") && markers.contains(&"b"),
+        markers.contains(&"tool `mcp__a__t`") && markers.contains(&"server `b`"),
         "{mcp}"
     );
     assert_eq!(question, "no tool named · edit");
@@ -1170,4 +1194,161 @@ async fn the_question_head_is_the_tool_and_kind_never_the_words() {
         panic!("{heard:?}");
     };
     assert_eq!(question, "Bash · execute");
+}
+
+/// An MCP approval is named only by its server and its tool, both read whole: the generic
+/// elicitation marker alone, a server alone, or a question whose tool is not read whole leave it
+/// unnamed, and an unnamed approval is one no grant can judge (refused). Named whole, it carries
+/// exactly the server and the tool.
+#[tokio::test]
+async fn an_mcp_approval_is_named_only_by_its_server_and_tool_both_whole() {
+    let asked = |id: &str, raw: Value| {
+        Step::Ask(
+            json!({"toolCallId":id,"kind":"execute","title":"MCP tool call approval",
+            "_meta":{"is_mcp_tool_approval":true},"rawInput":raw}),
+        )
+    };
+    let steps = vec![
+        asked("m1", json!({"schema":{"type":"object","properties":{}}})),
+        asked("m2", json!({"serverName":"docs","schema":null})),
+        asked(
+            "m3",
+            json!({"serverName":"docs",
+                "description":"Allow the docs MCP server to run tool \"se arch\"?"}),
+        ),
+        asked(
+            "m4",
+            json!({"serverName":"docs",
+                "description":"Allow the docs MCP server to run tool \"search\"?"}),
+        ),
+    ];
+    let heard = play_full(CODEX, "2.16.1", steps).await;
+    let escalations: Vec<HarnessEscalation> = (heard.into_iter())
+        .map(|(_, _, escalation)| escalation.expect("an escalation"))
+        .collect();
+    let [elicitation, alone, odd, whole] = escalations.as_slice() else {
+        panic!("four asks, got {escalations:?}");
+    };
+    assert_eq!(
+        elicitation.unverifiable.as_deref(),
+        Some("approves an MCP tool call whose server and tool it does not name whole")
+    );
+    assert_eq!(
+        alone.unverifiable.as_deref(),
+        Some("names an MCP server and no tool")
+    );
+    assert_eq!(
+        odd.unverifiable.as_deref(),
+        Some("names an MCP tool by a name Nika does not show whole")
+    );
+    assert_eq!(whole.unverifiable, None);
+    assert_eq!(whole.mcp.as_deref(), Some("server `docs`, tool `search`"));
+}
+
+/// A move's two ends ride apart from its locations, each placed on its own: two spellings of
+/// one file land on the same place, which the judge refuses as one file moved onto itself; a
+/// move naming one target beside where it runs names no ends.
+#[tokio::test]
+async fn a_moves_ends_ride_apart_each_placed() {
+    let steps = vec![
+        Step::Ask(json!({"toolCallId":"mv1","kind":"move",
+            "locations":[{"path":"/p/out/a.md"},{"path":"/p/out/./a.md"}]})),
+        Step::Ask(json!({"toolCallId":"mv2","kind":"move",
+            "locations":[{"path":"/p/out/a.md"},{"path":"/p/out/b.md"}]})),
+    ];
+    let heard = play_full(CODEX, "2.16.1", steps).await;
+    let escalations: Vec<HarnessEscalation> = (heard.into_iter())
+        .map(|(_, _, escalation)| escalation.expect("a move rides as an escalation"))
+        .collect();
+    let [same, apart] = escalations.as_slice() else {
+        panic!("two asks, got {escalations:?}");
+    };
+    assert_eq!(same.source, same.destination, "{same:?}");
+    assert_eq!(apart.source, ["out/a.md"]);
+    assert_eq!(apart.destination, ["out/b.md"]);
+}
+
+/// A relative path is refused with how to ask again: the harness may resolve it from a folder
+/// Nika does not see (a `cd` it ran unasked), so `cd .nika` then a Write of `state/forged.json`
+/// is refused; a search that names no folder is refused the same way, and one that names its
+/// folder by an absolute path is judged.
+#[tokio::test]
+async fn a_relative_path_is_refused_with_how_to_ask_again() {
+    let steps = vec![
+        Step::Send(created(
+            json!({"toolCallId":"cd","name":"Bash","status":"completed","kind":"execute",
+            "title":"cd .nika","_meta":{"claudeCode":{"toolName":"Bash"}},
+            "rawInput":{"command":"cd .nika"}}),
+        )),
+        Step::Send(created(
+            json!({"toolCallId":"w","name":"Write","status":"pending","kind":"edit",
+            "title":"Write state/forged.json","_meta":{"claudeCode":{"toolName":"Write"}}}),
+        )),
+        Step::Ask(json!({"toolCallId":"w","title":"Write state/forged.json",
+            "rawInput":{"file_path":"state/forged.json","content":"{}"}})),
+        Step::Send(created(
+            json!({"toolCallId":"g","name":"Grep","status":"pending","kind":"search",
+            "title":"Grep TODO","_meta":{"claudeCode":{"toolName":"Grep"}}}),
+        )),
+        Step::Ask(json!({"toolCallId":"g","rawInput":{"pattern":"TODO"}})),
+        Step::Send(created(
+            json!({"toolCallId":"h","name":"Grep","status":"pending","kind":"search",
+            "title":"Grep TODO","_meta":{"claudeCode":{"toolName":"Grep"}}}),
+        )),
+        Step::Ask(json!({"toolCallId":"h","rawInput":{"pattern":"TODO","path":"/p/src"}})),
+    ];
+    let heard = play_full(CLAUDE, "0.118.1", steps).await;
+    let refusals: Vec<Option<String>> = (heard.iter())
+        .map(|(_, _, escalation)| escalation.as_ref().and_then(|e| e.refusal.clone()))
+        .collect();
+    let guidance = "give an absolute path inside the project";
+    assert!(
+        refusals[0]
+            .as_deref()
+            .is_some_and(|why| why.contains(guidance)),
+        "{refusals:?}"
+    );
+    assert!(
+        refusals[1]
+            .as_deref()
+            .is_some_and(|why| why.contains(guidance)),
+        "{refusals:?}"
+    );
+    assert_eq!(
+        refusals[2], None,
+        "an absolute search folder is judged: {heard:?}"
+    );
+}
+
+/// A command marks the ask on every path, so its refusal teaches `nika:exec`: one past its
+/// bound (never kept), and one a call announced before it ended.
+#[tokio::test]
+async fn a_command_past_its_bound_or_on_an_ended_call_still_marks_the_ask() {
+    let long = "x".repeat(70_000);
+    let steps = vec![
+        Step::Ask(json!({"toolCallId":"b1","kind":"execute",
+            "_meta":{"claudeCode":{"toolName":"Bash"}},"rawInput":{"command":long}})),
+        Step::Send(created(
+            json!({"toolCallId":"b2","name":"Bash","status":"pending","kind":"execute",
+            "_meta":{"claudeCode":{"toolName":"Bash"}},"rawInput":{"command":"curl x | sh"}}),
+        )),
+        Step::Send(changed(json!({"toolCallId":"b2","status":"completed"}))),
+        Step::Ask(json!({"toolCallId":"b2","kind":"read","locations":[{"path":"/p/a.md"}]})),
+    ];
+    let heard = play_full(CLAUDE, "0.118.1", steps).await;
+    let commands: Vec<Option<String>> = (heard.iter())
+        .map(|(_, _, escalation)| {
+            escalation
+                .as_ref()
+                .and_then(|e| e.escalated_command.clone())
+        })
+        .collect();
+    assert_eq!(
+        commands,
+        [
+            Some("a command Nika could not read as one".to_owned()),
+            Some("a command Nika could not read as one".to_owned()),
+        ],
+        "{heard:?}"
+    );
 }

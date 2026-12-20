@@ -101,15 +101,27 @@ async fn drain_verdict(
         match next {
             Some(Ok(HarnessEvent::MessageChunk { text })) => chunks.push(text),
             Some(Ok(HarnessEvent::Completed { outcome })) => output = Some(outcome.output.clone()),
-            Some(Ok(HarnessEvent::PermissionAsked {
-                question,
-                reply,
-                kind,
-                locations,
-                command,
-                url,
-                ..
-            })) => {
+            // Every ask, whether it reaches beyond its kind or cannot be read whole.
+            Some(Ok(
+                HarnessEvent::PermissionAsked {
+                    question,
+                    reply,
+                    kind,
+                    locations,
+                    command,
+                    url,
+                    ..
+                }
+                | HarnessEvent::EscalationAsked {
+                    question,
+                    reply,
+                    kind,
+                    locations,
+                    command,
+                    url,
+                    ..
+                },
+            )) => {
                 asks.push((question, kind, locations, command, url));
                 match decision {
                     Some(d) => reply.respond(d),
@@ -569,6 +581,8 @@ async fn g15_misshaped_toolcall_facts_extract_absent_and_the_answer_still_routes
         question, "no tool named · no kind",
         "the question is the ask's tool and kind, never its title"
     );
+    // (A `kind` or a `title` that is no text cannot be read whole: the ask rides as one no
+    // grant judges, and is refused.)
     assert!(kind.is_none(), "an array `kind` is absent, never guessed");
     // (A `locations` that is no list cannot be read whole: such an ask pauses as an escalation,
     // `client::tool_calls` tests.)

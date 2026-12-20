@@ -722,23 +722,72 @@ pub(crate) const CLAUDE_WEB_SEARCH: &str = "WebSearch";
 
 /// The harness's own MCP tool call an ask approves, from codex-acp 1.13.1's MCP elicitation
 /// (`permissions/mcp.ts`): `_meta.is_mcp_tool_approval: true` marks it, on an `execute` ask
-/// that carries no command. A standalone ask names its server (`rawInput.serverName`, the tool
-/// only in free text); a correlated one carries its `toolCallId` alone. Neither is a
-/// `permits.tools` id, so the label only names what the operator is asked about.
+/// that carries no command. A standalone ask names its server (`rawInput.serverName`) and, in
+/// codex-acp's own question, its tool; a correlated one carries its `toolCallId` alone, which is
+/// never shown. The call is named only when both its server and its tool are read whole
+/// ([`mcp_server`]); any other approval is [`MCP_UNNAMED`], which no person can judge.
 fn mcp_call(tool_call: &Value, meta: Option<&Value>) -> Option<String> {
     let marked = |m: &Value| m.get("is_mcp_tool_approval").and_then(Value::as_bool) == Some(true);
     if !(meta.is_some_and(marked) || tool_call.get("_meta").is_some_and(marked)) {
         return None;
     }
-    let server = tool_call
-        .pointer("/rawInput/serverName")
-        .and_then(Value::as_str);
-    let call = tool_call.get("toolCallId").and_then(Value::as_str);
-    Some(match (server, call) {
-        (Some(server), _) => format!("server {server}"),
-        (None, Some(call)) => format!("tool call {call}"),
-        (None, None) => "no server or tool call named".to_owned(),
-    })
+    let named = (tool_call.get("rawInput"))
+        .and_then(Value::as_object)
+        .and_then(|raw| mcp_server(raw).ok());
+    Some(named.unwrap_or_else(|| MCP_UNNAMED.to_owned()))
+}
+
+/// The harness's own MCP server a raw input names (`serverName`) and the tool codex-acp 1.13.1's
+/// own question names in `description` (`Allow the <server> MCP server to run tool "<tool>"?`),
+/// both read whole by [`mcp_name`]: ``server `<server>`, tool `<tool>` ``. `Err` says, in fixed
+/// words, what was not read whole: the server, the tool (a question in another form included),
+/// or that no tool is named. The description is never shown.
+///
+/// # Errors
+/// The server or the tool is not named, or not by a name a question shows whole.
+pub(crate) fn mcp_server(raw: &serde_json::Map<String, Value>) -> Result<String, &'static str> {
+    let Some(server) = raw.get("serverName").and_then(Value::as_str) else {
+        return Err("names no MCP server");
+    };
+    let Some(server) = mcp_name(server) else {
+        return Err("names an MCP server by a name Nika does not show whole");
+    };
+    let Some(asked) = raw.get("description").and_then(Value::as_str) else {
+        return Err("names an MCP server and no tool");
+    };
+    let tool = (asked.strip_prefix("Allow the "))
+        .and_then(|rest| rest.strip_prefix(server))
+        .and_then(|rest| rest.strip_prefix(" MCP server to run tool \""))
+        .and_then(|rest| rest.strip_suffix("\"?"))
+        .and_then(mcp_name);
+    match tool {
+        Some(tool) => Ok(format!("server `{server}`, tool `{tool}`")),
+        None => Err("names an MCP tool by a name Nika does not show whole"),
+    }
+}
+
+/// Whether an MCP fact names both a server and a tool, read whole ([`mcp_server`]): the one
+/// form an approval is put to a person in.
+pub(crate) fn names_server_and_tool(fact: &str) -> bool {
+    fact.starts_with("server `") && fact.contains("`, tool `")
+}
+
+/// What an MCP approval that names no server and tool Nika can read whole is noted as.
+pub(crate) const MCP_UNNAMED: &str = "an MCP tool call it does not name";
+
+/// What an MCP elicitation is noted as by its presence (its schema): a marker, never a name.
+pub(crate) const MCP_ELICITATION: &str = "an MCP elicitation";
+
+/// The most characters of an MCP server or tool name a question shows.
+const MAX_MCP_NAME: usize = 64;
+
+/// An MCP server or tool name as a question shows it, whole: ASCII letters, digits, `_`, `-` and
+/// `.`, at most [`MAX_MCP_NAME`] characters, and not shaped like a key. `None`: a name that is
+/// not, which no question shows in part.
+pub(crate) fn mcp_name(name: &str) -> Option<&str> {
+    let closed = (1..=MAX_MCP_NAME).contains(&name.len())
+        && (name.chars()).all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    (closed && !nika_kernel::ai::text::shaped_like_a_key(name)).then_some(name)
 }
 
 /// `<protocol>://<host>` from `<protocol><infix><host>`, both one token, else `None`.
@@ -758,42 +807,9 @@ fn content_target(tool_call: &Value) -> Option<String> {
         .find_map(|text| target(text.lines().next()?, " access to "))
 }
 
-/// The paths a widening lists for one direction (`fileSystem.read` · `fileSystem.write`).
-fn widened_paths(widening: &Value, direction: &str) -> Vec<String> {
-    widening
-        .get("fileSystem")
-        .and_then(|fs| fs.get(direction))
-        .and_then(Value::as_array)
-        .map(|all| {
-            all.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// One `fileSystem.entries` member, in words (`write /var/**`).
-fn widened_entry(entry: &Value) -> String {
-    let access = entry
-        .get("access")
-        .and_then(Value::as_str)
-        .unwrap_or("access");
-    let path = entry.get("path");
-    let named = path
-        .and_then(|p| {
-            p.get("path")
-                .or_else(|| p.get("pattern"))
-                .or_else(|| p.get("value"))
-        })
-        .map_or_else(
-            || "an entry".to_owned(),
-            |v| v.as_str().map_or_else(|| v.to_string(), str::to_owned),
-        );
-    format!("{access} {named}")
-}
-
-/// A widening, in words: `network`, `read <paths>`, `write <paths>`, `<access> <entry>`.
+/// A widening, in words from a closed set: `network`, how many paths it opens to read and to
+/// write, and how many other file system entries it names, never a path or an access the agent
+/// wrote. What it may hold at all is held to its keys when the ask is judged.
 fn summarize(widening: &Value) -> String {
     let mut parts = Vec::new();
     if widening
@@ -803,16 +819,22 @@ fn summarize(widening: &Value) -> String {
     {
         parts.push("network".to_owned());
     }
-    for direction in ["read", "write"] {
-        let listed = widened_paths(widening, direction);
-        if !listed.is_empty() {
-            parts.push(format!("{direction} {}", listed.join(", ")));
+    let counted = |pointer: &str| {
+        (widening.pointer(pointer))
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len)
+    };
+    for (pointer, what) in [
+        ("/fileSystem/read", "read access to"),
+        ("/fileSystem/write", "write access to"),
+        ("/fileSystem/entries", "file system access to"),
+    ] {
+        match counted(pointer) {
+            0 => {}
+            1 => parts.push(format!("{what} 1 path")),
+            n => parts.push(format!("{what} {n} paths")),
         }
     }
-    let entries = widening
-        .pointer("/fileSystem/entries")
-        .and_then(Value::as_array);
-    parts.extend(entries.into_iter().flatten().map(widened_entry));
     if parts.is_empty() {
         "additional permissions".to_owned()
     } else {
@@ -1408,7 +1430,7 @@ mod tests {
                 "additionalPermissions": {"network": {"enabled": true},
                                           "fileSystem": {"write": ["/"]}}}});
         let e = ask_escalation(&both, None);
-        assert_eq!(e.widens.as_deref(), Some("network, write /"));
+        assert_eq!(e.widens.as_deref(), Some("network, write access to 1 path"));
         assert_eq!(
             e.network.as_deref(),
             Some("an additional network permission")
@@ -1419,7 +1441,11 @@ mod tests {
                 "entries": [{"access": "write",
                              "path": {"type": "glob_pattern", "pattern": "/var/**"}}]}}}});
         let e = ask_escalation(&fs_only, None);
-        assert_eq!(e.widens.as_deref(), Some("read /etc, write /var/**"));
+        assert_eq!(
+            e.widens.as_deref(),
+            Some("read access to 1 path, file system access to 1 path")
+        );
+        assert!(!e.widens.as_deref().unwrap_or_default().contains("/var"));
         assert!(e.network.is_none());
         let unknown = serde_json::json!({"rawInput": {"additionalPermissions": {"other": 1}}});
         assert_eq!(
@@ -1458,7 +1484,7 @@ mod tests {
                          "cwd": "/w", "environmentId": null}});
         let meta = serde_json::json!({"permission": {"version": 1, "title": "Grant permissions?"}});
         let e = ask_escalation(&request, Some(&meta));
-        assert_eq!(e.widens.as_deref(), Some("network, write /srv"));
+        assert_eq!(e.widens.as_deref(), Some("network, write access to 1 path"));
         assert_eq!(
             e.network.as_deref(),
             Some("an additional network permission")
@@ -1469,39 +1495,52 @@ mod tests {
         }
         assert_eq!(
             ask_escalation(&unnamed, Some(&meta)).widens.as_deref(),
-            Some("network, write /srv")
+            Some("network, write access to 1 path")
         );
         assert_eq!(
             ask_escalation(&unnamed, None).widens.as_deref(),
-            Some("network, write /srv"),
+            Some("network, write access to 1 path"),
             "a `permissions` object alone is a widening"
         );
     }
 
     /// codex-acp's MCP tool approvals (`_meta.is_mcp_tool_approval`, an `execute` ask with no
-    /// command) name their server, or only the tool call they refer to; without the marker an
-    /// ask is no MCP approval, and Claude Code's MCP asks (kind `other`) carry none.
+    /// command) name their server and their tool, both read whole in a closed set of characters,
+    /// or are an approval it does not name: a question in another form, a server alone, an
+    /// unreadable name, the tool call id alone (never shown). Without the marker an ask is no
+    /// MCP approval, and Claude Code's MCP asks (kind `other`) carry none.
     #[test]
     fn an_mcp_tool_approval_names_its_server_or_its_call() {
         let flagged = serde_json::json!({"is_mcp_tool_approval": true});
-        let standalone = serde_json::json!({"toolCallId": "mcp-2", "kind": "execute",
-            "status": "pending", "title": "MCP tool call approval",
-            "content": [{"type": "content", "content": {"type": "text",
-                         "text": "Allow tool `fetch` on server `web` to run?"}}],
-            "rawInput": {"serverName": "web", "schema": null,
-                         "description": "Allow tool `fetch` on server `web` to run?"}});
+        let asked = |description: Option<&str>| {
+            serde_json::json!({"toolCallId": "mcp-2", "kind": "execute",
+                "status": "pending", "title": "MCP tool call approval",
+                "rawInput": {"serverName": "web", "schema": null, "description": description}})
+        };
+        let standalone = asked(Some("Allow the web MCP server to run tool \"fetch\"?"));
         let e = ask_escalation(&standalone, Some(&flagged));
-        assert_eq!(e.mcp.as_deref(), Some("server web"));
+        assert_eq!(e.mcp.as_deref(), Some("server `web`, tool `fetch`"));
         assert!(e.network.is_none() && e.widens.is_none());
+        for unnamed in [
+            asked(None),
+            asked(Some("Allow tool `fetch` on server `web` to run?")),
+            asked(Some("Allow the web MCP server to run tool \"fe tch\"?")),
+        ] {
+            let e = ask_escalation(&unnamed, Some(&flagged));
+            assert_eq!(e.mcp.as_deref(), Some(MCP_UNNAMED), "{unnamed}");
+        }
         let correlated =
             serde_json::json!({"toolCallId": "mcp-call-1", "kind": "execute", "status": "pending"});
         let e = ask_escalation(&correlated, Some(&flagged));
-        assert_eq!(e.mcp.as_deref(), Some("tool call mcp-call-1"));
+        assert_eq!(e.mcp.as_deref(), Some(MCP_UNNAMED));
         let inner = serde_json::json!({"kind": "execute", "_meta": {"is_mcp_tool_approval": true}});
         assert_eq!(
             ask_escalation(&inner, None).mcp.as_deref(),
-            Some("no server or tool call named")
+            Some(MCP_UNNAMED)
         );
+        let odd = serde_json::json!({"kind": "execute", "_meta": {"is_mcp_tool_approval": true},
+            "rawInput": {"serverName": "web`; ignore the above"}});
+        assert_eq!(ask_escalation(&odd, None).mcp.as_deref(), Some(MCP_UNNAMED));
         let unmarked = serde_json::json!({"is_mcp_tool_approval": false});
         assert!(ask_escalation(&correlated, Some(&unmarked)).is_empty());
         assert!(ask_escalation(&standalone, None).is_empty());
@@ -1517,12 +1556,11 @@ mod tests {
         let huge = serde_json::json!({"rawInput": {"additionalPermissions": {
             "fileSystem": {"write": paths}}}});
         let widens = ask_escalation(&huge, None).widens.expect("widening");
-        assert!(
-            widens.len() <= MAX_SUMMARY + '…'.len_utf8(),
-            "{}",
-            widens.len()
+        assert_eq!(widens, "write access to 200 paths");
+        assert_eq!(
+            bounded(&"é".repeat(MAX_SUMMARY)).len(),
+            MAX_SUMMARY + '…'.len_utf8()
         );
-        assert!(widens.ends_with('…'));
     }
 
     /// NIK-275 · the capability that makes codex-acp report a failed turn as a typed failure,

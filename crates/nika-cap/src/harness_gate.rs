@@ -9,24 +9,21 @@
 //! A harness asks permission in ITS vocabulary (an ACP `toolCall`); the
 //! engine answers in ITS OWN (the declared `permits:` boundary). This
 //! module is the translation's judge: the wire client extracts the
-//! facts (kind · locations · command · url), and the verdict is only
-//! ever **Inside** (the grants cover the ask — the bridge answers
-//! `allow_once`, NEVER `allow_always`, A-5) or **Outside** (the run
-//! pauses for the operator — the durable exit-4 gate).
+//! facts (kind · locations · command · url), and the verdict is
+//! **Inside** (the grants cover the ask — the bridge answers
+//! `allow_once`, NEVER `allow_always`, A-5), **Refused** (the bridge
+//! answers `reject_once` and the harness goes on with its turn) or
+//! **Outside** (the run pauses for the operator — the durable exit-4 gate).
 //!
-//! Fail-closed by construction: anything the judge cannot verify (a
-//! prose `execute` under a program allowlist · a `read` with no
-//! locations · a `fetch` whose host no shared parser extracted) is
-//! OUTSIDE, never a guess. A kind the judge does not know is outside
-//! too — a future ACP dialect earns its mapping deliberately.
-//!
-//! Two asks are settled by the grants alone, with no operator: a fetch
-//! whose URL's host the caller's WHATWG parser read, and a web search the
-//! harness runs through its provider. Each is **Inside** when
-//! `permits.net.http` covers it, **Refused** otherwise: the bridge
-//! answers `reject_once` and the harness goes on with its turn.
+//! An approval may happen only when the person sees everything that decides it. So the order is
+//! fixed: what the grants refuse first (a command, an ask the client could not read whole, a
+//! wider harness sandbox, network access beside no URL a grant judges, a fact beyond the ask's
+//! kind), then what they admit, then the one pause: one of the harness's own MCP tool calls,
+//! which no grant settles, its names shown whole. Fail-closed by construction: a file outside
+//! the grants, an ask under absent permits, a fetch whose host was not read and a kind the
+//! judge does not know are refused, never a guess, never a question.
 
-use crate::permits::{ExecPermit, Permits};
+use crate::permits::Permits;
 
 /// The wire facts of ONE harness permission ask — what the agent SAID
 /// it will do, extracted by the wire client (`nika-harness`) from the
@@ -55,9 +52,9 @@ pub struct HarnessAskFacts {
     /// `additionalPermissions`, Claude Code `dangerouslyDisableSandbox`), summarized. No grant
     /// covers it, `exec: true` included. `None`: the ask asks no widening.
     pub widens: Option<String>,
-    /// The harness's own MCP tool call the ask approves (codex-acp's
-    /// `_meta.is_mcp_tool_approval`): its server, else the tool call it refers to. `None`: the
-    /// ask approves no MCP tool call.
+    /// The harness's own MCP tool calls the ask approves (codex-acp's
+    /// `_meta.is_mcp_tool_approval`), or MCP servers and tools it names: each by a name in a
+    /// closed set of characters, as the client read it. `None`: the ask names none.
     pub mcp: Option<String>,
     /// The command an escalating ask runs, with the reason the harness gave (NIK-274). Alone,
     /// it asks to run outside the harness's own sandbox (codex-acp `read-only` asks only for
@@ -66,7 +63,7 @@ pub struct HarnessAskFacts {
     pub escalated_command: Option<String>,
     /// The host of [`Self::url`], read by the caller with the WHATWG parser the runtime http
     /// effect connects with, and only for an `http` or `https` URL. `None`: not read, and a
-    /// fetch without it stays unverifiable.
+    /// fetch without it is refused.
     pub host: Option<String>,
     /// The query of a web search the harness runs through its provider (Claude Code's
     /// `WebSearch`), asked as a `fetch` that names no URL. `None`: the ask is no web search.
@@ -84,8 +81,13 @@ pub struct HarnessAskFacts {
     /// whose root is absolute or climbs with `..` is read as reaching every state folder.
     pub session_roots: Vec<String>,
     /// Why the client refuses the ask as asked, with how to ask it again (the wire client's
-    /// words). Unless it is also unverifiable, such an ask is refused, never paused.
+    /// words). Such an ask is refused, never paused.
     pub refusal: Option<String>,
+    /// A move's source as the client placed it (its path, and the file it reaches when a link
+    /// or `..` moves it), apart from its locations. Empty: not named apart, and a move is refused.
+    pub source: Vec<String>,
+    /// A move's destination, placed as [`Self::source`] is.
+    pub destination: Vec<String>,
 }
 
 impl HarnessAskFacts {
@@ -151,6 +153,20 @@ impl HarnessAskFacts {
         self
     }
 
+    /// Set a move's source, as the client placed it.
+    #[must_use]
+    pub fn with_source(mut self, source: Vec<String>) -> Self {
+        self.source = source;
+        self
+    }
+
+    /// Set a move's destination, as the client placed it.
+    #[must_use]
+    pub fn with_destination(mut self, destination: Vec<String>) -> Self {
+        self.destination = destination;
+        self
+    }
+
     /// Attach the session's root, absolute, in each spelling the session reaches it by.
     #[must_use]
     pub fn with_session_roots(mut self, roots: Vec<String>) -> Self {
@@ -196,6 +212,7 @@ impl HarnessAskFacts {
 
 /// The bridge's verdict on one ask.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum HarnessGate {
     /// The declared grants cover the ask — the bridge answers
     /// `allow_once` (never `allow_always` · A-5) and witnesses it.
@@ -206,18 +223,18 @@ pub enum HarnessGate {
         /// The grant law applied (the teaching one-liner).
         why: String,
     },
-    /// Outside every grant — or unverifiable, which is the same thing
-    /// under fail-closed. The run pauses for the operator; the harness
-    /// hears `cancelled` until a human answers.
+    /// An ask no grant can settle and a person can judge whole: one of the harness's own MCP
+    /// tool calls, its names shown. The run pauses for the operator; the harness hears
+    /// `cancelled` until a human answers.
     Outside {
         /// The authority plane the ask WOULD have exercised.
         plane: &'static str,
         /// Why the grants do not cover it (the teaching one-liner).
         why: String,
     },
-    /// Outside the grants, on an ask the grants alone decide (a fetch whose host was read, a
-    /// web search): the bridge answers `reject_once`, never pauses the run, and the harness
-    /// goes on with its turn. An operator's answer does not reopen it.
+    /// Outside the grants, or not judgeable whole: the bridge answers `reject_once`, never
+    /// pauses the run, and the harness goes on with its turn. An operator's answer does not
+    /// reopen it.
     Refused {
         /// The authority plane the ask would have exercised.
         plane: &'static str,
@@ -252,61 +269,14 @@ impl HarnessGate {
 /// no-effect `think` still needs no grant).
 #[must_use]
 pub fn judge_harness_ask(facts: &HarnessAskFacts, permits: Option<&Permits>) -> HarnessGate {
-    // An ask the client refuses as asked grants nothing: the harness is told how to ask again
-    // and goes on, whatever else it reaches. One no grant can judge still pauses.
-    if let (Some(why), None) = (&facts.refusal, &facts.unverifiable) {
-        return HarnessGate::Refused {
-            plane: plane_of(facts.kind.as_deref()),
-            why: format!("the ask {why}: the harness is told no and goes on"),
-        };
-    }
-    // NIK-266 · what an ask reaches BEYOND its kind is judged first, whatever the kind: no
-    // grant answers network access the harness asks for, nor a wider harness sandbox.
-    if let Some(gate) = judge_escalation(facts) {
+    // What the grants refuse is settled first, then what they admit. A person is asked about one
+    // ask alone: one of the harness's own MCP tool calls, which no grant can settle, its names
+    // shown whole.
+    if let Some(gate) = refused_first(facts, permits) {
         return gate;
     }
-    // A command rides only an `execute` ask, judged by the exec plane. Any other kind that
-    // names one, as an argv or in prose, reaches beyond its own plane, whose grants cannot
-    // answer it: the operator does, with the command in view.
-    let commands = !facts.command.is_empty() || facts.command_prose.is_some();
-    if commands && facts.kind.as_deref() != Some("execute") {
-        let kind = facts.kind.as_deref().unwrap_or("<none declared>");
-        return HarnessGate::Outside {
-            plane: "exec",
-            why: format!(
-                "a `{kind}` ask that also names a command reaches beyond its kind — never \
-                 judged by that kind's grants; the operator answers with the command in view"
-            ),
-        };
-    }
-    // A URL or a web search rides only a fetch (an execute that opens network access is the
-    // net plane's, below): any other kind that names one reaches beyond its own plane.
-    let kind = facts.kind.as_deref();
-    if kind != Some("fetch")
-        && (facts.search.is_some() || (facts.url.is_some() && kind != Some("execute")))
-    {
-        return HarnessGate::Outside {
-            plane: "net",
-            why: format!(
-                "a `{}` ask that also names a URL or a web search reaches beyond its kind — the \
-                 operator answers",
-                kind.unwrap_or("<none declared>")
-            ),
-        };
-    }
-    // A fetch, a web search or a think that also names files reaches beyond its kind: its
-    // grants never judge files, so the operator answers.
-    if let Some(kind @ ("fetch" | "think")) = facts.kind.as_deref()
-        && !facts.locations.is_empty()
-    {
-        return HarnessGate::Outside {
-            plane: if kind == "fetch" { "net" } else { "agent" },
-            why: format!(
-                "a `{kind}` ask that also names files ({}) reaches beyond its kind, whose grants \
-                 never judge files — the operator answers",
-                shown_all(&facts.locations)
-            ),
-        };
+    if let Some(call) = facts.mcp.as_deref() {
+        return judge_mcp(facts, call, permits);
     }
     match facts.kind.as_deref() {
         // A think ask declares no effect reach — the one kind that
@@ -315,51 +285,194 @@ pub fn judge_harness_ask(facts: &HarnessAskFacts, permits: Option<&Permits>) -> 
             plane: "agent",
             why: "a think ask declares no effect reach".to_owned(),
         },
-        // An execute ask that names a URL asks for NETWORK access for a
-        // command (codex-acp's network approval: `rawInput.url` beside the
-        // command, NIK-266): the net plane judges it, never the program
-        // allowlist — a listed program must not carry a socket out.
-        Some("execute") if facts.url.is_some() => HarnessGate::Outside {
-            plane: "net",
-            why: "an execute ask that opens network access is judged on the net plane, \
-                  never by its program — never auto-judged (no shared host parser at L0); \
-                  the operator answers with the URL in view"
-                .to_owned(),
-        },
-        Some("execute") => judge_execute(facts, permits),
         Some("read") => judge_fs(facts, permits, false),
         Some("search") => judge_subtree(facts, permits),
-        Some("edit" | "delete" | "move") => judge_fs(facts, permits, true),
+        Some("edit" | "delete") => judge_fs(facts, permits, true),
+        Some("move") => judge_move(facts, permits),
         Some("fetch") => judge_fetch(facts, permits),
-        // `switch_mode` · `other` · an undeclared kind · a kind from a
-        // newer dialect: unverifiable = outside (fail-closed).
-        other => {
-            let named = other.unwrap_or("<none declared>");
-            HarnessGate::Outside {
-                plane: "agent",
-                why: format!(
-                    "harness ask kind `{named}` has no grant mapping — unverifiable asks \
-                     pause for the operator (fail-closed)"
-                ),
-            }
-        }
+        // `switch_mode` · `other` · an undeclared kind · a kind from a newer dialect: no grant
+        // maps it (fail-closed).
+        other => HarnessGate::Refused {
+            plane: "agent",
+            why: format!(
+                "{} maps to no grant: the harness is told no and goes on",
+                kind_named(other)
+            ),
+        },
     }
 }
 
+/// The eight kinds the judge knows, named as a reason writes them; any other (a kind is the
+/// agent's own text) by a fixed phrase.
+fn kind_named(kind: Option<&str>) -> &'static str {
+    match kind {
+        Some("read") => "a `read` ask",
+        Some("edit") => "an `edit` ask",
+        Some("delete") => "a `delete` ask",
+        Some("move") => "a `move` ask",
+        Some("search") => "a `search` ask",
+        Some("execute") => "an `execute` ask",
+        Some("think") => "a `think` ask",
+        Some("fetch") => "a `fetch` ask",
+        Some(_) => "an ask of a kind Nika does not know",
+        None => "an ask that declares no kind",
+    }
+}
+
+/// What the grants refuse whatever else the ask carries, in order: a command; an ask Nika could
+/// not read whole, or that contradicts its call; one the client refuses as asked; a wider
+/// harness sandbox; network access beside no URL a grant judges; a fact beyond the ask's kind.
+fn refused_first(facts: &HarnessAskFacts, permits: Option<&Permits>) -> Option<HarnessGate> {
+    if carries_a_command(facts) {
+        return Some(judge_execute(permits));
+    }
+    let kind = facts.kind.as_deref();
+    let refused = |plane: &'static str, why: String| {
+        Some(HarnessGate::Refused {
+            plane,
+            why: format!("{why}: the harness is told no and goes on"),
+        })
+    };
+    // What its decisive facts are is not known: no person could approve it knowingly.
+    if let Some(what) = facts.unverifiable.as_deref() {
+        return refused(
+            plane_of(kind),
+            format!(
+                "the ask {what}, which no grant can judge whole; ask again naming each file, URL \
+                 or tool plainly"
+            ),
+        );
+    }
+    if let Some(why) = facts.refusal.as_deref() {
+        return refused(plane_of(kind), format!("the ask {why}"));
+    }
+    if facts.widens.is_some() {
+        return refused(
+            "exec",
+            "the ask asks the harness to widen its own sandbox, which no grant covers".to_owned(),
+        );
+    }
+    if facts.network.is_some() {
+        return refused(
+            "net",
+            "the ask opens network access that no grant judges; the workflow brings a page in \
+             with `nika:fetch`"
+                .to_owned(),
+        );
+    }
+    if kind != Some("fetch") && (facts.search.is_some() || facts.url.is_some()) {
+        return refused(
+            "net",
+            format!(
+                "{} that also names a URL or a web search reaches beyond its kind",
+                kind_named(kind)
+            ),
+        );
+    }
+    if matches!(kind, Some("fetch" | "think")) && !facts.locations.is_empty() {
+        return refused(
+            if kind == Some("fetch") {
+                "net"
+            } else {
+                "agent"
+            },
+            format!(
+                "{} that also names files ({}) reaches beyond its kind",
+                kind_named(kind),
+                shown_all(&facts.locations)
+            ),
+        );
+    }
+    None
+}
+
+/// One of the harness's own MCP tool calls: the server or tool it names is the harness's
+/// configuration, not a `permits.tools` id (`mcp:<server>/<tool>` names the workflow's own
+/// servers), so no grant settles it and the operator answers, its names shown whole. Under an
+/// absent `permits:` block (zero authority), as another kind than an `execute`, or beside files,
+/// a URL or a web search, it is refused.
+fn judge_mcp(facts: &HarnessAskFacts, call: &str, permits: Option<&Permits>) -> HarnessGate {
+    // An absent `permits:` block is zero authority: no approval is put to a person under it.
+    if permits.is_none() {
+        return HarnessGate::Refused {
+            plane: "tools",
+            why: "one of the harness's own MCP tool calls under an absent permits: block — zero \
+                  authority (F-O8): the harness is told no and goes on"
+                .to_owned(),
+        };
+    }
+    // The harness asks an approval of its own MCP call as an `execute` that carries no command.
+    if facts.kind.as_deref() != Some("execute") {
+        return HarnessGate::Refused {
+            plane: "tools",
+            why: format!(
+                "{} that names one of the harness's own MCP tool calls is no approval Nika \
+                 reads: the harness is told no and goes on",
+                kind_named(facts.kind.as_deref())
+            ),
+        };
+    }
+    if !facts.locations.is_empty() || facts.url.is_some() || facts.search.is_some() {
+        return HarnessGate::Refused {
+            plane: "tools",
+            why: "one of the harness's own MCP tool calls that also names files, a URL or a web \
+                  search reaches beyond its kind: the harness is told no and goes on"
+                .to_owned(),
+        };
+    }
+    HarnessGate::Outside {
+        plane: "tools",
+        why: format!(
+            "the ask approves one of the harness's own MCP tool calls ({}): permits.tools names \
+             the workflow's MCP tools, not the harness's, so no grant covers it — the operator \
+             answers",
+            shown(call)
+        ),
+    }
+}
+
+/// A move reaches both its ends, named apart from its locations (a context path or a duplicate
+/// never stands for one): each must be named, the two must be different files, and each must
+/// lie inside the write grants, as every other location must. A missing end is refused.
+fn judge_move(facts: &HarnessAskFacts, permits: Option<&Permits>) -> HarnessGate {
+    let refused = |why: &str| HarnessGate::Refused {
+        plane: "fs",
+        why: format!("a `move` ask {why}: the harness is told no and goes on"),
+    };
+    if facts.source.is_empty() || facts.destination.is_empty() {
+        return refused(
+            "that does not name its source and its destination apart reaches a file no grant can judge",
+        );
+    }
+    if facts
+        .source
+        .iter()
+        .any(|end| facts.destination.contains(end))
+    {
+        return refused("that names one file as both its ends moves nothing a grant can judge");
+    }
+    for end in [&facts.source, &facts.destination] {
+        let judged = judge_fs(&facts.clone().with_locations(end.clone()), permits, true);
+        if !matches!(judged, HarnessGate::Inside { .. }) {
+            return judged;
+        }
+    }
+    judge_fs(facts, permits, true)
+}
+
 /// A fetch ask: a web search by `permits.net.http`'s bare `*` alone, a page by an entry that
-/// names its host exactly (or covers its literal address), both settled by the grants (inside
-/// or refused); a target the SSRF floor refuses is refused whatever the grants. The net plane narrows its claim honestly: no
-/// url→host parser exists at L0 (hand-rolling one is the SSRF class of bug), so a fetch whose
-/// host the caller did not read stays outside, the operator judging it with the URL in view.
+/// names its host exactly, both settled by the grants (inside or refused); a target the SSRF
+/// floor refuses is refused whatever the grants. No url→host parser exists at L0 (hand-rolling
+/// one is the SSRF class of bug): a fetch whose host the caller did not read is refused.
 fn judge_fetch(facts: &HarnessAskFacts, permits: Option<&Permits>) -> HarnessGate {
     if let Some(query) = facts.search.as_deref() {
         return judge_search(query, permits);
     }
     let (Some(_), Some(host)) = (facts.url.as_deref(), facts.host.as_deref()) else {
-        return HarnessGate::Outside {
+        return HarnessGate::Refused {
             plane: "net",
-            why: "a fetch ask whose host was not read is never auto-judged (no shared host \
-                  parser at L0) — the operator answers with the URL in view"
+            why: "a fetch whose host was not read (no http or https URL) reaches no host a grant \
+                  can judge: the harness is told no and goes on"
                 .to_owned(),
         };
     };
@@ -379,57 +492,49 @@ fn judge_fetch(facts: &HarnessAskFacts, permits: Option<&Permits>) -> HarnessGat
         return HarnessGate::Refused {
             plane: "net",
             why: format!(
-                "`{host}` is a target the SSRF floor refuses (loopback, private, link-local or \
-                 metadata), which no permits.net.http entry opens: the harness is told no"
+                "`{}` is a target the SSRF floor refuses (loopback, private, link-local or \
+                 metadata), which no permits.net.http entry opens: the harness is told no",
+                shown(host)
             ),
         };
     }
-    // The seat resolves a name itself, when it connects: an address read here could differ
-    // from the one it reaches, so a name is admitted only when an entry names it exactly (the
-    // author's trust in that name), never through `*`. A literal address is what it reaches.
-    let named = http.iter().any(|entry| names_exactly(entry, host));
-    let literal = host
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .parse::<core::net::IpAddr>();
-    if named || (literal.is_ok() && permits.allows_host(host)) {
+    // The seat resolves a host itself when it connects, where Nika's SSRF floor cannot hold it:
+    // a page is admitted only when an entry names its host exactly (the author's trust in that
+    // host), never through `*`, as the agent is told.
+    let host_shown = shown(host);
+    if http
+        .iter()
+        .any(|entry| crate::names_a_page_host(entry, host))
+    {
         return HarnessGate::Inside {
             plane: "net",
-            why: format!("permits.net.http covers `{host}`"),
+            why: format!("permits.net.http names `{host_shown}`"),
         };
     }
-    if permits.allows_host(host) {
-        return HarnessGate::Refused {
-            plane: "net",
-            why: format!(
-                "`{host}` is covered only by `*`, and the seat resolves a name itself when it \
-                 fetches, out of reach of the SSRF floor: the harness is told no and goes on \
-                 (name `{host}` in permits.net.http to let the seat fetch it, or fetch the page \
-                 with `nika:fetch`, which holds the floor when it connects)"
-            ),
-        };
-    }
+    let only_every_host = permits.allows_host(host);
     HarnessGate::Refused {
         plane: "net",
-        why: format!(
-            "`{host}` is not in the permits.net.http allowlist: the harness is told no and goes \
-             on (name the host there to let it fetch)"
-        ),
+        why: if only_every_host {
+            format!(
+                "`{host_shown}` is named by no permits.net.http entry, `*` alone covering it: the \
+                 seat would resolve it itself, where the SSRF floor cannot hold it, so the harness \
+                 is told no and goes on (name the host in permits.net.http, or fetch the page with \
+                 `nika:fetch`, which holds the floor when it connects)"
+            )
+        } else {
+            format!(
+                "`{host_shown}` is not in the permits.net.http allowlist: the harness is told no \
+                 and goes on (name the host there to let it fetch)"
+            )
+        },
     }
-}
-
-/// Whether the `permits.net.http` entry `entry` names `host` itself: no glob, the same name
-/// read with ASCII case folded and an absolute name's trailing dot dropped.
-fn names_exactly(entry: &str, host: &str) -> bool {
-    let fold = |name: &str| name.trim().trim_end_matches('.').to_ascii_lowercase();
-    !entry.contains('*') && fold(entry) == fold(host)
 }
 
 /// A web search the harness runs through its provider: its results come from hosts no one
 /// names in advance, so only the bare `*` entry of `permits.net.http` covers it.
 fn judge_search(query: &str, permits: Option<&Permits>) -> HarnessGate {
     let every_host = (permits.and_then(|permits| permits.net.as_ref()))
-        .is_some_and(|net| net.http.iter().any(|entry| entry.trim() == "*"));
+        .is_some_and(|net| net.http.iter().any(|entry| crate::admits_every_host(entry)));
     if every_host {
         return HarnessGate::Inside {
             plane: "net",
@@ -449,68 +554,6 @@ fn judge_search(query: &str, permits: Option<&Permits>) -> HarnessGate {
             query.chars().count()
         ),
     }
-}
-
-/// One of the harness's own MCP tool calls, network access, a sandbox widening and a command
-/// run outside the sandbox, what an ask may reach beyond its own kind: never auto-judged, the
-/// operator answers with it in view.
-fn judge_escalation(facts: &HarnessAskFacts) -> Option<HarnessGate> {
-    // Every fact the ask carries beyond its kind is named, so the person sees what they approve;
-    // the plane is the first one's.
-    let mut reaches: Vec<String> = Vec::new();
-    let mut plane = None;
-    // The server or tool call a harness names is ITS configuration, not a `permits.tools` id
-    // (`mcp:<server>/<tool>` names the workflow's own servers): no grant can be matched.
-    if let Some(call) = facts.mcp.as_deref() {
-        reaches.push(format!(
-            "the ask approves one of the harness's own MCP tool calls ({call}): permits.tools \
-             names the workflow's MCP tools, not the harness's, so no grant covers it"
-        ));
-        plane.get_or_insert("tools");
-    }
-    if let Some(target) = facts.network.as_deref() {
-        reaches.push(format!(
-            "the ask opens network access ({target}): never auto-judged (no shared host parser \
-             at L0)"
-        ));
-        plane.get_or_insert("net");
-    }
-    // The command is the record of what an operator-granted escalation ran (NIK-274): the
-    // client hands it over on one line, bounded, its credential shapes withheld.
-    let widening = match (facts.widens.as_deref(), facts.escalated_command.as_deref()) {
-        (Some(widens), Some(command)) => Some(format!(
-            "it asks the harness to widen its own sandbox ({widens}) to run a command ({command})"
-        )),
-        (Some(widens), None) => Some(format!(
-            "it asks the harness to widen its own sandbox ({widens})"
-        )),
-        (None, Some(command)) => Some(format!(
-            "it asks to run a command outside the harness's own sandbox ({command})"
-        )),
-        (None, None) => None,
-    };
-    if let Some(widening) = widening {
-        reaches.push(format!(
-            "{widening}, which no grant covers, `exec: true` included"
-        ));
-        plane.get_or_insert("exec");
-    }
-    // An ask the client could not read whole, or that contradicts its call, is no ask the
-    // grants can judge: what it reaches is not known.
-    if let Some(what) = facts.unverifiable.as_deref() {
-        reaches.push(format!(
-            "the ask {what}: no grant can judge it — unverifiable asks pause (fail-closed)"
-        ));
-        plane.get_or_insert("agent");
-    }
-    let plane = plane?;
-    if !facts.locations.is_empty() {
-        reaches.push(format!("it names {}", shown_all(&facts.locations)));
-    }
-    Some(HarnessGate::Outside {
-        plane,
-        why: format!("{}: the operator answers", reaches.join("; ")),
-    })
 }
 
 /// A word the agent named (a path, a program, a host), as a reason writes it: escaped (a
@@ -547,46 +590,31 @@ fn plane_of(kind: Option<&str>) -> &'static str {
     }
 }
 
-fn judge_execute(facts: &HarnessAskFacts, permits: Option<&Permits>) -> HarnessGate {
-    // A command the ask names in prose, or in any shape beside its argv, names no program: its
-    // first word is never matched against the list.
-    let program = (facts.command_prose.is_none())
-        .then(|| facts.command.first())
-        .flatten();
-    match (program, permits) {
-        (Some(program), Some(permits)) if permits.allows_program(program) => HarnessGate::Inside {
-            plane: "exec",
-            why: format!("permits.exec covers `{}`", shown(program)),
-        },
-        (Some(program), Some(_)) => HarnessGate::Outside {
-            plane: "exec",
-            why: format!(
-                "program `{}` is not in the permits.exec allowlist",
-                shown(program)
-            ),
-        },
-        (Some(program), None) => HarnessGate::Outside {
-            plane: "exec",
-            why: format!(
-                "program `{}` under an absent permits: block — zero authority (F-O8)",
-                shown(program)
-            ),
-        },
-        // A prose-only execute: no argv[0] to match. Only the `Any`
-        // grant covers an unenumerated command; a program allowlist
-        // cannot verify prose (the shell-form law's bridge twin).
-        (None, Some(permits)) if matches!(permits.exec, Some(ExecPermit::Any)) => {
-            HarnessGate::Inside {
-                plane: "exec",
-                why: "exec: true covers an unenumerated command".to_owned(),
-            }
-        }
-        (None, _) => HarnessGate::Outside {
-            plane: "exec",
-            why: "a prose execute carries no program to judge against the allowlist — \
-                  unverifiable asks pause for the operator"
-                .to_owned(),
-        },
+/// Whether the ask carries a command: an argv, a command in prose, a command an escalation
+/// names (one no single text holds among them), or an `execute` that approves none of the
+/// harness's own MCP tool calls. An MCP approval that also names a command is the command.
+fn carries_a_command(facts: &HarnessAskFacts) -> bool {
+    !facts.command.is_empty()
+        || facts.command_prose.is_some()
+        || facts.escalated_command.is_some()
+        || (facts.kind.as_deref() == Some("execute") && facts.mcp.is_none())
+}
+
+/// A command a seat asks to run is never admitted by `permits.exec`, `exec: true` included,
+/// and never put to a person: the seat's shell runs outside Nika's sandbox, and neither a program
+/// list nor an approval can bound what its arguments reach (`git -c alias…`, `--upload-pack`,
+/// `find -exec`, a path or URL argument). `permits.exec` is written for workflow tasks
+/// (`nika:exec`), which run inside it. The command is refused, never paused, with that way to
+/// run it and what the permits let the seat do instead ([`crate::seat_alternatives`]); its
+/// words are never written here.
+fn judge_execute(permits: Option<&Permits>) -> HarnessGate {
+    HarnessGate::Refused {
+        plane: "exec",
+        why: format!(
+            "this command would run outside Nika's sandbox; a workflow task (`nika:exec`) runs it \
+             under the permits — the harness is told no and goes on ({})",
+            crate::seat_alternatives(permits)
+        ),
     }
 }
 
@@ -594,9 +622,9 @@ fn judge_execute(facts: &HarnessAskFacts, permits: Option<&Permits>) -> HarnessG
 /// contains that subtree as a glob (`docs/**` contains it for `docs`; `docs/*` does not), and,
 /// when that subtree reaches state folders ([`state_reached`], beside the ones the client found
 /// under it and names as locations), only when one read grant that names a state folder contains
-/// every state folder it reaches. A root no grant contains is the operator's to answer; one that
-/// reaches a state folder the grants keep apart is refused, the agent told to name a narrower
-/// `path`. Every such root is named.
+/// every state folder it reaches. A root no grant contains is refused; one that reaches a state
+/// folder the grants keep apart is refused, the agent told to name a narrower `path`. Every such
+/// root is named.
 fn judge_subtree(facts: &HarnessAskFacts, permits: Option<&Permits>) -> HarnessGate {
     let permits = match located(facts, permits, "read") {
         Ok(permits) => permits,
@@ -626,10 +654,11 @@ fn judge_subtree(facts: &HarnessAskFacts, permits: Option<&Permits>) -> HarnessG
         }
     }
     if !uncovered.is_empty() {
-        return HarnessGate::Outside {
+        return HarnessGate::Refused {
             plane: "fs",
             why: format!(
-                "a search of {} reads a whole subtree no permits.fs.read grant contains",
+                "a search of {} reads a whole subtree no permits.fs.read grant contains: the \
+                 harness is told no and goes on",
                 quoted(&uncovered)
             ),
         };
@@ -736,6 +765,9 @@ fn contains_path(outer: &str, inner: &str) -> bool {
     outer.is_empty() || inner == outer || inner.starts_with(&format!("{outer}/"))
 }
 
+/// A read, edit or delete (`write` for the latter two), and a move's both ends: inside only
+/// when the matching grants cover every location; every location they leave out is named in
+/// the refusal.
 fn judge_fs(facts: &HarnessAskFacts, permits: Option<&Permits>, write: bool) -> HarnessGate {
     let direction = if write { "write" } else { "read" };
     let permits = match located(facts, permits, direction) {
@@ -748,10 +780,11 @@ fn judge_fs(facts: &HarnessAskFacts, permits: Option<&Permits>, write: bool) -> 
         .map(String::as_str)
         .collect();
     if !outside.is_empty() {
-        return HarnessGate::Outside {
+        return HarnessGate::Refused {
             plane: "fs",
             why: format!(
-                "{} not in the permits.fs.{direction} allowlist",
+                "{} not in the permits.fs.{direction} allowlist: the harness is told no and goes \
+                 on",
                 listed(&outside)
             ),
         };
@@ -762,9 +795,9 @@ fn judge_fs(facts: &HarnessAskFacts, permits: Option<&Permits>, write: bool) -> 
     }
 }
 
-/// The permits an fs ask's locations are judged against, or the gate that settles it first: no
-/// location (unverifiable), no `permits:` (zero authority), or a location whose file the client
-/// could not resolve (NIK-266: a `**` glob would match the marker's text, so it is refused
+/// The permits an fs ask's locations are judged against, or the refusal that settles it first:
+/// no location, no `permits:` (zero authority), or a location whose file the client could not
+/// resolve (NIK-266: a `**` glob would match the marker's text, so it is refused
 /// before any glob runs). Every such location is named.
 fn located<'p>(
     facts: &HarnessAskFacts,
@@ -772,19 +805,20 @@ fn located<'p>(
     direction: &str,
 ) -> Result<&'p Permits, HarnessGate> {
     if facts.locations.is_empty() {
-        return Err(HarnessGate::Outside {
+        return Err(HarnessGate::Refused {
             plane: "fs",
             why: format!(
-                "a {direction} ask with no locations is unverifiable — unverifiable asks \
-                 pause for the operator"
+                "a {direction} ask that names no file reaches nothing a grant can judge: the \
+                 harness is told no and goes on"
             ),
         });
     }
     let Some(permits) = permits else {
-        return Err(HarnessGate::Outside {
+        return Err(HarnessGate::Refused {
             plane: "fs",
             why: format!(
-                "{} under an absent permits: block — zero authority (F-O8)",
+                "{} under an absent permits: block — zero authority (F-O8): the harness is told \
+                 no and goes on",
                 shown_all(&facts.locations)
             ),
         });
@@ -794,12 +828,17 @@ fn located<'p>(
         .map(String::as_str)
         .collect();
     if !unresolved.is_empty() {
-        return Err(HarnessGate::Outside {
+        return Err(HarnessGate::Refused {
             plane: "fs",
             why: format!(
-                "{}: the file these paths reach could not be resolved — unverifiable asks pause \
-                 for the operator",
-                unresolved.join("; ")
+                "{}: the file these paths reach could not be resolved, so no grant can judge it: \
+                 the harness is told no and goes on",
+                shown_all(
+                    &unresolved
+                        .iter()
+                        .map(|path| (*path).to_owned())
+                        .collect::<Vec<_>>()
+                )
             ),
         });
     }
@@ -825,6 +864,7 @@ fn listed(paths: &[&str]) -> String {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use crate::permits::ExecPermit;
     use crate::permits::{FsPermits, NetPermits};
 
     fn facts(kind: &str) -> HarnessAskFacts {
@@ -856,48 +896,53 @@ mod tests {
     // ── execute ──────────────────────────────────────────────────
 
     #[test]
-    fn an_execute_with_a_listed_program_is_inside() {
+    fn an_execute_with_a_listed_program_is_still_refused() {
         let mut f = facts("execute");
         f.command = vec!["git".to_owned(), "status".to_owned()];
         let v = judge_harness_ask(&f, Some(&permits_exec_git()));
-        let HarnessGate::Inside { plane, why } = v else {
-            panic!("listed program must be inside, got {v:?}");
+        let HarnessGate::Refused { plane, why } = v else {
+            panic!("a seat's shell command is never inside, got {v:?}");
         };
         assert_eq!(plane, "exec");
-        assert!(why.contains("git"), "{why}");
+        assert!(
+            why.contains("this command would run outside Nika's sandbox")
+                && !why.contains("git")
+                && why.contains("`nika:exec`"),
+            "{why}"
+        );
     }
 
     #[test]
-    fn an_execute_with_an_unlisted_program_is_outside() {
+    fn an_execute_with_an_unlisted_program_is_refused() {
         let mut f = facts("execute");
         f.command = vec!["rm".to_owned(), "-rf".to_owned(), "/tmp/x".to_owned()];
         let v = judge_harness_ask(&f, Some(&permits_exec_git()));
         assert!(
-            matches!(v, HarnessGate::Outside { plane: "exec", .. }),
+            matches!(v, HarnessGate::Refused { plane: "exec", .. }),
             "{v:?}"
         );
     }
 
     #[test]
-    fn a_prose_execute_needs_exec_true_never_a_program_list() {
+    fn a_prose_execute_is_refused_whatever_the_exec_grant() {
         let f = facts("execute"); // no command extracted
         assert!(
             matches!(
                 judge_harness_ask(&f, Some(&permits_exec_any())),
-                HarnessGate::Inside { .. }
+                HarnessGate::Refused { .. }
             ),
-            "exec: true covers prose"
+            "a seat's shell is never admitted by exec: true: refused"
         );
         assert!(
             matches!(
                 judge_harness_ask(&f, Some(&permits_exec_git())),
-                HarnessGate::Outside { .. }
+                HarnessGate::Refused { .. }
             ),
-            "a program list cannot verify prose — fail-closed"
+            "a program list cannot admit prose: refused"
         );
         assert!(
-            matches!(judge_harness_ask(&f, None), HarnessGate::Outside { .. }),
-            "absent permits = zero authority"
+            matches!(judge_harness_ask(&f, None), HarnessGate::Refused { .. }),
+            "absent permits = zero authority: refused"
         );
     }
 
@@ -916,7 +961,7 @@ mod tests {
         w.locations = vec!["src/main.rs".to_owned()];
         assert!(matches!(
             judge_harness_ask(&w, Some(&permits_fs())),
-            HarnessGate::Outside { .. }
+            HarnessGate::Refused { plane: "fs", .. }
         ));
     }
 
@@ -925,7 +970,7 @@ mod tests {
         let mut f = facts("edit");
         f.locations = vec!["out/report.md".to_owned(), "src/lib.rs".to_owned()];
         let v = judge_harness_ask(&f, Some(&permits_fs()));
-        let HarnessGate::Outside { why, .. } = v else {
+        let HarnessGate::Refused { why, .. } = v else {
             panic!("one path outside the globs fails the whole ask, got {v:?}");
         };
         assert!(
@@ -939,22 +984,106 @@ mod tests {
         let f = facts("search"); // no locations
         assert!(matches!(
             judge_harness_ask(&f, Some(&permits_fs())),
-            HarnessGate::Outside { plane: "fs", .. }
+            HarnessGate::Refused { plane: "fs", .. }
         ));
+    }
+
+    /// A seat's shell command is refused, never paused, whatever the exec grant: a program off
+    /// the list, a command in prose, any command under no `permits:`. The refusal names how to
+    /// run it and what the permits let the seat do instead.
+    #[test]
+    fn an_execute_the_grants_do_not_cover_is_refused_with_its_alternatives() {
+        let mut curl = facts("execute");
+        curl.command = vec!["curl".to_owned(), "-sL".to_owned()];
+        let v = judge_harness_ask(&curl, Some(&permits_exec_git()));
+        let HarnessGate::Refused { plane, why } = v else {
+            panic!("an unlisted program is refused, got {v:?}");
+        };
+        assert_eq!(plane, "exec");
+        assert!(
+            why.contains("this command would run outside Nika's sandbox")
+                && why.contains("it may write none; reach on the web none"),
+            "{why}"
+        );
+        let prose = facts("execute");
+        for permits in [permits_exec_git(), permits_fs()] {
+            let v = judge_harness_ask(&prose, Some(&permits));
+            let HarnessGate::Refused { plane, why } = v else {
+                panic!("a prose command without exec: true is refused, got {v:?}");
+            };
+            assert_eq!(plane, "exec");
+            assert!(
+                why.contains("this command would run outside Nika's sandbox"),
+                "{why}"
+            );
+        }
+        let v = judge_harness_ask(&prose, Some(&permits_fs()));
+        assert!(
+            v.why().contains(
+                "it may write `out/**`; reach on the web no web search, and pages from these \
+                 hosts only: `github.com`"
+            ),
+            "{v:?}"
+        );
+        let v = judge_harness_ask(&curl, None);
+        assert!(
+            matches!(&v, HarnessGate::Refused { plane: "exec", .. })
+                && v.why().contains("declares no permits"),
+            "{v:?}"
+        );
+    }
+
+    /// What the grants cannot settle and carries no command still pauses for the operator: a
+    /// widening that names no command, one of the harness's own MCP tool calls, a write that
+    /// names no path, and a kind with no grant mapping. A command asking for the network or a
+    /// wider sandbox never does: it is refused.
+    #[test]
+    fn only_an_mcp_approval_is_left_to_the_operator() {
+        let mut network = facts("execute");
+        network.command = vec!["git".to_owned()];
+        network.url = Some("https://github.com".to_owned());
+        let widened_command = facts("execute").with_widens(Some("write /".to_owned()));
+        for asked in [network, widened_command] {
+            assert!(matches!(
+                judge_harness_ask(&asked, Some(&permits_exec_any())),
+                HarnessGate::Refused { plane: "exec", .. }
+            ));
+        }
+        let widened = facts("other").with_widens(Some("write /".to_owned()));
+        let unplaced = facts("edit");
+        let other = facts("other");
+        for asked in [widened, unplaced, other] {
+            for permits in [permits_exec_any(), permits_exec_git(), permits_fs()] {
+                assert!(
+                    matches!(
+                        judge_harness_ask(&asked, Some(&permits)),
+                        HarnessGate::Refused { .. }
+                    ),
+                    "{asked:?} is refused"
+                );
+            }
+        }
+        let mcp = facts("execute").with_mcp(Some("server `web`, tool `fetch`".to_owned()));
+        for permits in [permits_exec_any(), permits_exec_git(), permits_fs()] {
+            assert!(matches!(
+                judge_harness_ask(&mcp, Some(&permits)),
+                HarnessGate::Outside { plane: "tools", .. }
+            ));
+        }
     }
 
     // ── net / think / unknown ────────────────────────────────────
 
     #[test]
-    fn a_fetch_is_never_auto_judged_in_p3() {
+    fn a_fetch_whose_host_was_not_read_is_refused() {
         let mut f = facts("fetch");
         f.url = Some("https://github.com/x".to_owned());
         let v = judge_harness_ask(&f, Some(&permits_fs()));
-        let HarnessGate::Outside { plane, why } = v else {
-            panic!("fetch defers to the operator in P3, got {v:?}");
+        let HarnessGate::Refused { plane, why } = v else {
+            panic!("a fetch whose host was not read is refused, got {v:?}");
         };
         assert_eq!(plane, "net");
-        assert!(why.contains("operator"), "{why}");
+        assert!(why.contains("whose host was not read"), "{why}");
     }
 
     fn permits_net(hosts: &[&str]) -> Permits {
@@ -1000,20 +1129,20 @@ mod tests {
     }
 
     /// A fetch whose host the caller read is settled by the grants: inside when an entry names
-    /// the host exactly (case and a trailing dot aside) or covers its literal address, refused
-    /// when only `*` covers a name (the seat resolves it itself, out of the floor's reach: the
+    /// the host exactly (case aside, as the network grants read it), refused when only `*`
+    /// covers a host (the seat resolves it itself, out of the floor's reach: the
     /// refusal points to naming it or to `nika:fetch`), when no entry covers it, or when the
     /// SSRF floor refuses the target whatever the grants; an exact loopback entry still opens
     /// its own loopback target.
     #[test]
-    fn a_fetch_is_inside_only_for_a_named_host_or_a_covered_literal() {
+    fn a_fetch_is_inside_only_for_a_named_host() {
         let eu = page(
             "https://eur-lex.europa.eu/eli/reg/2023/1542/oj",
             "eur-lex.europa.eu",
         );
         for hosts in [
             &["eur-lex.europa.eu"][..],
-            &["EUR-Lex.Europa.EU."][..],
+            &["EUR-Lex.Europa.EU"][..],
             &["*", "eur-lex.europa.eu"][..],
         ] {
             let v = judge_harness_ask(&eu, Some(&permits_net(hosts)));
@@ -1028,9 +1157,17 @@ mod tests {
         };
         assert_eq!(plane, "net");
         assert!(
-            why.contains("covered only by `*`") && why.contains("`nika:fetch`"),
+            why.contains("`*` alone covering it") && why.contains("`nika:fetch`"),
             "{why}"
         );
+        // An entry no host equals (a trailing dot, a blank) names no page.
+        for hosts in [&["eur-lex.europa.eu."][..], &[" eur-lex.europa.eu"][..]] {
+            let v = judge_harness_ask(&eu, Some(&permits_net(hosts)));
+            assert!(
+                matches!(v, HarnessGate::Refused { plane: "net", .. }),
+                "{hosts:?}: {v:?}"
+            );
+        }
         let v = judge_harness_ask(&eu, Some(&permits_net(&["github.com", "europa.eu"])));
         let HarnessGate::Refused { why, .. } = v else {
             panic!("an unlisted host is refused, got {v:?}");
@@ -1042,11 +1179,16 @@ mod tests {
                 "{refused:?}"
             );
         }
-        // A public literal address is what the seat reaches: `*` covers it.
+        // A public literal address is a host like any other: `*` alone never opens it, an entry
+        // naming it does.
         let literal = page("https://93.184.215.14/", "93.184.215.14");
         assert!(matches!(
             judge_harness_ask(&literal, Some(&permits_net(&["*"]))),
-            HarnessGate::Inside { .. }
+            HarnessGate::Refused { plane: "net", .. }
+        ));
+        assert!(matches!(
+            judge_harness_ask(&literal, Some(&permits_net(&["93.184.215.14"]))),
+            HarnessGate::Inside { plane: "net", .. }
         ));
         for (url, host) in [
             ("http://127.0.0.1:8080/", "127.0.0.1"),
@@ -1099,25 +1241,25 @@ mod tests {
     /// A fetch whose host was not read, and a network reach beyond a fetch's own URL, stay the
     /// operator's: even `*` does not answer them.
     #[test]
-    fn a_fetch_without_a_read_host_still_pauses_and_an_escalation_too() {
+    fn a_fetch_without_a_read_host_is_refused_and_an_escalation_too() {
         let mut bare = facts("fetch");
         bare.url = Some("https://eur-lex.europa.eu/".to_owned());
         assert!(matches!(
             judge_harness_ask(&bare, Some(&permits_net(&["*"]))),
-            HarnessGate::Outside { plane: "net", .. }
+            HarnessGate::Refused { plane: "net", .. }
         ));
         let escalated = page("https://eur-lex.europa.eu/", "eur-lex.europa.eu")
             .with_network(Some("https://eur-lex.europa.eu/".to_owned()));
         assert!(matches!(
-            judge_harness_ask(&escalated, Some(&permits_net(&["*"]))),
-            HarnessGate::Outside { plane: "net", .. }
+            judge_harness_ask(&escalated, Some(&permits_net(&["*", "eur-lex.europa.eu"]))),
+            HarnessGate::Refused { plane: "net", .. }
         ));
-        // A web search on a command reaches beyond the exec plane: the operator answers.
+        // A web search on a command is a command: refused, never put to a person.
         let mut execute = facts("execute").with_search(Some("q".to_owned()));
         execute.command = vec!["curl".to_owned()];
         assert!(matches!(
             judge_harness_ask(&execute, Some(&permits_net(&["*"]))),
-            HarnessGate::Outside { plane: "net", .. }
+            HarnessGate::Refused { plane: "exec", .. }
         ));
     }
 
@@ -1140,7 +1282,7 @@ mod tests {
             let named = plain.clone().with_locations(file.clone());
             let verdict = judge_harness_ask(&named, Some(&permits));
             assert!(
-                matches!(verdict, HarnessGate::Outside { .. }),
+                matches!(verdict, HarnessGate::Refused { .. }),
                 "{verdict:?}"
             );
         }
@@ -1361,7 +1503,7 @@ mod tests {
 
     /// An ask the client refuses (it must be asked another way to be judged) is answered no
     /// with how to ask again, never paused, whatever else it carries; one no grant can judge
-    /// still pauses.
+    /// whole is refused too, with that reason first.
     #[test]
     fn a_refused_ask_is_answered_no_without_a_pause() {
         let refused = facts("search")
@@ -1377,10 +1519,11 @@ mod tests {
         };
         assert!(why.contains("give each pattern separately"), "{why}");
         let unverifiable = refused.with_unverifiable(Some("names more than one tool".to_owned()));
-        assert!(matches!(
-            judge_harness_ask(&unverifiable, Some(&permits_fs())),
-            HarnessGate::Outside { .. }
-        ));
+        let verdict = judge_harness_ask(&unverifiable, Some(&permits_fs()));
+        let HarnessGate::Refused { why, .. } = &verdict else {
+            panic!("{verdict:?}");
+        };
+        assert!(why.contains("names more than one tool"), "{why}");
     }
 
     /// A folder whose name holds brackets (`docs/[id]`, as web projects name routes) is read as
@@ -1426,32 +1569,134 @@ mod tests {
         }
     }
 
-    /// An ask no grant can judge still names every fact it carries, so the person sees what they
-    /// approve: its widening, network target, MCP call and locations beside why it cannot be
-    /// judged.
+    /// A seat's shell command, in prose or as an argv, is never admitted by `permits.exec`,
+    /// `exec: true` included: the seat's shell runs outside Nika's sandbox, and a program list
+    /// cannot bound its arguments. It is refused with the way to run it under the permits, never
+    /// paused; a command that also widens the harness's sandbox still pauses.
     #[test]
-    fn an_unverifiable_ask_names_every_fact_it_carries() {
+    fn a_seat_shell_command_is_refused_with_guidance() {
+        let mut git = Permits::new();
+        git.exec = Some(ExecPermit::Programs(vec!["git".to_owned()]));
+        let argv = || facts("execute").with_command(vec!["git".to_owned(), "status".to_owned()]);
+        let prose = || facts("execute").with_command_prose(Some("git status".to_owned()));
+        for (asked, permits) in [
+            (argv(), git.clone()),
+            (prose(), git.clone()),
+            (argv(), permits_exec_any()),
+            (prose(), permits_exec_any()),
+            (facts("execute"), permits_exec_any()),
+        ] {
+            let verdict = judge_harness_ask(&asked, Some(&permits));
+            let HarnessGate::Refused { plane, why } = &verdict else {
+                panic!("{asked:?}: {verdict:?}");
+            };
+            assert_eq!(*plane, "exec");
+            assert!(
+                why.contains("this command would run outside Nika's sandbox")
+                    && why.contains("a workflow task (`nika:exec`) runs it under the permits"),
+                "{why}"
+            );
+        }
+        // A command asking for a wider sandbox is a command all the same: refused.
+        let widening = argv().with_widens(Some("write /".to_owned()));
+        assert!(matches!(
+            judge_harness_ask(&widening, Some(&git)),
+            HarnessGate::Refused { .. }
+        ));
+    }
+
+    /// A refused command names only its program (an argv) or says it was prose, never its words:
+    /// a token a command carries never reaches the refusal.
+    #[test]
+    fn a_refused_command_names_only_its_program() {
+        let token = "sk-live-7f3a91";
+        let argv = facts("execute").with_command(vec![
+            "curl".to_owned(),
+            "-H".to_owned(),
+            format!("Authorization: Bearer {token}"),
+            "https://x.example".to_owned(),
+        ]);
+        let why = judge_harness_ask(&argv, Some(&permits_fs()))
+            .why()
+            .to_owned();
+        assert!(
+            !why.contains("curl") && !why.contains(token) && !why.contains("-H"),
+            "{why}"
+        );
+        let prose = facts("execute").with_command_prose(Some(format!(
+            "curl -H 'Authorization: Bearer {token}' https://x.example"
+        )));
+        let why = judge_harness_ask(&prose, Some(&permits_fs()))
+            .why()
+            .to_owned();
+        assert!(
+            why.contains("this command would run outside Nika's sandbox") && !why.contains(token),
+            "{why}"
+        );
+        assert!(!why.contains("curl"), "{why}");
+    }
+
+    /// No ask carrying a command ever reaches a person: an escalated Codex command, a command
+    /// asking for network or a wider sandbox, a prose command no grant can judge, an `execute`
+    /// naming no command, each is refused with how to run it. An ask that carries no command
+    /// pauses only when it is an MCP approval; a widening naming no command is refused.
+    #[test]
+    fn an_ask_carrying_a_command_is_refused_never_put_to_a_person() {
+        let argv = || facts("execute").with_command(vec!["curl".to_owned(), "-sS".to_owned()]);
+        for asked in [
+            argv().with_escalated_command(Some("`curl`".to_owned())),
+            argv().with_network(Some("https://x.example".to_owned())),
+            argv().with_widens(Some("network, write /".to_owned())),
+            facts("execute")
+                .with_command_prose(Some("ls".to_owned()))
+                .with_unverifiable(Some("names more than one tool (Bash · Read)".to_owned())),
+            facts("execute"),
+            facts("read").with_command_prose(Some("cat x".to_owned())),
+        ] {
+            let verdict = judge_harness_ask(&asked, Some(&permits_exec_any()));
+            let HarnessGate::Refused { plane, why } = &verdict else {
+                panic!("{asked:?}: {verdict:?}");
+            };
+            assert_eq!(*plane, "exec");
+            assert!(
+                why.contains("this command would run outside Nika's sandbox")
+                    && why.contains("a workflow task (`nika:exec`) runs it under the permits"),
+                "{why}"
+            );
+        }
+        let mcp = facts("execute").with_mcp(Some("server `web`, tool `fetch`".to_owned()));
+        let verdict = judge_harness_ask(&mcp, Some(&permits_exec_any()));
+        assert!(
+            matches!(verdict, HarnessGate::Outside { plane: "tools", .. }),
+            "{verdict:?}"
+        );
+        let widening = facts("other").with_widens(Some("network".to_owned()));
+        let verdict = judge_harness_ask(&widening, Some(&permits_exec_any()));
+        assert!(
+            matches!(verdict, HarnessGate::Refused { plane: "exec", .. }),
+            "{verdict:?}"
+        );
+    }
+
+    /// An ask no grant can judge whole is refused, whatever else it carries: its reason says why
+    /// it cannot be judged, and writes none of the facts the agent sent.
+    #[test]
+    fn an_unverifiable_ask_is_refused_with_why() {
         let asked = facts("edit")
             .with_locations(vec!["out/a.md".to_owned()])
             .with_widens(Some("write /".to_owned()))
             .with_network(Some("https://x.example".to_owned()))
-            .with_mcp(Some("server web".to_owned()))
+            .with_mcp(Some("server `web`, tool `fetch`".to_owned()))
             .with_unverifiable(Some("names more than one tool".to_owned()));
         let verdict = judge_harness_ask(&asked, Some(&permits_fs()));
-        let why = verdict.why();
-        for fact in [
-            "write /",
-            "https://x.example",
-            "server web",
-            "out/a.md",
-            "more than one tool",
-        ] {
-            assert!(why.contains(fact), "{fact}: {why}");
+        let HarnessGate::Refused { plane, why } = &verdict else {
+            panic!("{verdict:?}");
+        };
+        assert_eq!(*plane, "fs");
+        assert!(why.contains("more than one tool"), "{why}");
+        for fact in ["write /", "x.example", "web", "out/a.md"] {
+            assert!(!why.contains(fact), "{fact}: {why}");
         }
-        assert!(
-            matches!(verdict, HarnessGate::Outside { .. }),
-            "{verdict:?}"
-        );
     }
 
     /// Which plane is an ask's own is its kind's. Under grants that admit every path, command,
@@ -1465,7 +1710,11 @@ mod tests {
         let with = |kind: &str, fact: &str| {
             let asked = facts(kind);
             match fact {
-                "path" => asked.with_locations(vec!["src/a.rs".to_owned()]),
+                // Two paths: a move names both its ends, apart.
+                "path" => asked
+                    .with_locations(vec!["src/a.rs".to_owned(), "src/b.rs".to_owned()])
+                    .with_source(vec!["src/a.rs".to_owned()])
+                    .with_destination(vec!["src/b.rs".to_owned()]),
                 "argv" => asked.with_command(vec!["git".to_owned(), "status".to_owned()]),
                 "prose" => asked.with_command_prose(Some("git status".to_owned())),
                 "url" => asked
@@ -1475,9 +1724,10 @@ mod tests {
                 _ => asked.with_widens(Some("write /".to_owned())),
             }
         };
+        // A seat's shell command is never inside, whatever it names (an execute ask is not), and
+        // a widening never is.
         let own = |kind: &str, fact: &str| match fact {
-            "path" => !["fetch", "think"].contains(&kind),
-            "argv" | "prose" => kind == "execute",
+            "path" => !["fetch", "think", "execute"].contains(&kind),
             "url" | "query" => kind == "fetch",
             _ => false,
         };
@@ -1496,8 +1746,8 @@ mod tests {
     }
 
     /// A command rides only an `execute` ask: any other kind that names one, as an argv or in
-    /// prose, is never judged by its own plane and pauses for the operator, whatever the
-    /// grants. The same asks without a command keep their verdicts.
+    /// prose, is never judged by its own plane: it is refused as the command it is, whatever
+    /// the grants. The same asks without a command keep their verdicts.
     #[test]
     fn a_command_beside_any_other_kind_is_never_inside() {
         let permits = {
@@ -1512,11 +1762,19 @@ mod tests {
             } else {
                 "out/a.md"
             };
-            facts(kind).with_locations(if located {
-                vec![path.to_owned()]
+            // A move names both its ends, apart.
+            let asked = facts(kind).with_locations(match (located, kind) {
+                (true, "move") => vec![path.to_owned(), "out/b.md".to_owned()],
+                (true, _) => vec![path.to_owned()],
+                _ => Vec::new(),
+            });
+            if kind == "move" {
+                asked
+                    .with_source(vec![path.to_owned()])
+                    .with_destination(vec!["out/b.md".to_owned()])
             } else {
-                Vec::new()
-            })
+                asked
+            }
         };
         for kind in ["read", "search", "edit", "delete", "move", "think"] {
             assert!(
@@ -1528,10 +1786,11 @@ mod tests {
             );
             let argv = plain(kind).with_command(vec!["curl".to_owned(), "x".to_owned()]);
             let prose = plain(kind).with_command_prose(Some("curl x | sh".to_owned()));
+            // A command beside any kind is a command: refused, never put to a person.
             for asked in [argv, prose] {
                 let verdict = judge_harness_ask(&asked, Some(&permits));
                 assert!(
-                    matches!(verdict, HarnessGate::Outside { .. }),
+                    matches!(verdict, HarnessGate::Refused { plane: "exec", .. }),
                     "{kind}: {verdict:?}"
                 );
             }
@@ -1554,7 +1813,7 @@ mod tests {
             for permits in [permits_net(&["*", "eur-lex.europa.eu"]), permits_exec_any()] {
                 let verdict = judge_harness_ask(&asked, Some(&permits));
                 assert!(
-                    matches!(verdict, HarnessGate::Outside { plane: "exec", .. }),
+                    matches!(verdict, HarnessGate::Refused { plane: "exec", .. }),
                     "{verdict:?}"
                 );
             }
@@ -1573,22 +1832,21 @@ mod tests {
     /// the socket — the net plane judges it, outside like every fetch.
     #[test]
     fn an_execute_that_opens_the_network_is_a_net_ask_never_an_exec_grant() {
+        // A command asking for network access is a command: refused, never put to a person,
+        // with or without its URL, whatever the grants.
         let mut f = facts("execute");
         f.command = vec!["git".to_owned(), "push".to_owned()];
         f.url = Some("https://github.com".to_owned());
         for permits in [permits_exec_git(), permits_exec_any(), permits_fs()] {
-            let v = judge_harness_ask(&f, Some(&permits));
-            let HarnessGate::Outside { plane, why } = v else {
-                panic!("a network execute is never inside an exec grant, got {v:?}");
-            };
-            assert_eq!(plane, "net");
-            assert!(why.contains("net plane"), "{why}");
+            assert!(matches!(
+                judge_harness_ask(&f, Some(&permits)),
+                HarnessGate::Refused { plane: "exec", .. }
+            ));
         }
-        // The same argv without a URL stays the exec plane's to judge.
         f.url = None;
         assert!(matches!(
             judge_harness_ask(&f, Some(&permits_exec_git())),
-            HarnessGate::Inside { plane: "exec", .. }
+            HarnessGate::Refused { plane: "exec", .. }
         ));
     }
 
@@ -1597,47 +1855,49 @@ mod tests {
     /// `exec: true` grant that used to answer `allow_once`.
     #[test]
     fn a_socks_network_ask_without_a_url_is_never_inside_an_exec_grant() {
+        // On an `execute`, the network ask is a command's: refused. On an ask that carries no
+        // command, it is refused on the net plane, its target never written.
         let mut f = facts("execute");
         f.network = Some("socks5Tcp://exfil.example".to_owned());
         for permits in [permits_exec_any(), permits_exec_git(), permits_fs()] {
-            let v = judge_harness_ask(&f, Some(&permits));
-            let HarnessGate::Outside { plane, why } = v else {
+            assert!(matches!(
+                judge_harness_ask(&f, Some(&permits)),
+                HarnessGate::Refused { plane: "exec", .. }
+            ));
+            let other = facts("other").with_network(f.network.clone());
+            let v = judge_harness_ask(&other, Some(&permits));
+            let HarnessGate::Refused { plane, why } = v else {
                 panic!("a network ask is never inside, got {v:?}");
             };
             assert_eq!(plane, "net");
-            assert!(why.contains("socks5Tcp://exfil.example"), "{why}");
+            assert!(!why.contains("exfil.example"), "{why}");
         }
     }
 
-    /// NIK-266 · a command that asks the harness to widen its own sandbox pauses under every
-    /// grant, `exec: true` included; with network among the widening it is a net ask.
+    /// NIK-266 · a widening of the harness's own sandbox is refused under every grant,
+    /// `exec: true` included, network among it or not, its words never written.
     #[test]
     fn a_sandbox_widening_is_never_covered_by_exec_true() {
-        let mut fs_only = facts("execute");
+        let mut fs_only = facts("other");
         fs_only.widens = Some("write /".to_owned());
-        let v = judge_harness_ask(&fs_only, Some(&permits_exec_any()));
-        let HarnessGate::Outside { plane, why } = v else {
-            panic!("a widening is never inside exec: true, got {v:?}");
-        };
-        assert_eq!(plane, "exec");
-        assert!(
-            why.contains("write /") && why.contains("`exec: true` included"),
-            "{why}"
-        );
-
-        let mut with_network = facts("execute");
+        let mut with_network = facts("other");
         with_network.widens = Some("network, write /".to_owned());
-        with_network.network = Some("network access (an additional permission)".to_owned());
-        let v = judge_harness_ask(&with_network, Some(&permits_exec_any()));
-        let HarnessGate::Outside { plane, why } = v else {
-            panic!("a network widening is never inside, got {v:?}");
-        };
-        assert_eq!(plane, "net");
-        assert!(why.contains("an additional permission") && why.contains("network, write /"));
+        with_network.network = Some("an additional network permission".to_owned());
+        for asked in [fs_only, with_network] {
+            let v = judge_harness_ask(&asked, Some(&permits_exec_any()));
+            let HarnessGate::Refused { plane, why } = v else {
+                panic!("a widening is never inside exec: true, got {v:?}");
+            };
+            assert_eq!(plane, "exec");
+            assert!(
+                why.contains("widen its own sandbox") && !why.contains("write /"),
+                "{why}"
+            );
+        }
     }
 
-    /// NIK-266 · an identity the client could not resolve is outside every grant, even one
-    /// whose glob would match the marker's text (`**` · `./**` · `/**`).
+    /// NIK-266 · an identity the client could not resolve is refused under every grant, even
+    /// one whose glob would match the marker's text (`**` · `./**` · `/**`).
     #[test]
     fn an_unresolved_location_is_outside_every_grant() {
         let mut everything = Permits::new();
@@ -1655,7 +1915,7 @@ mod tests {
                 ),
             ];
             let v = judge_harness_ask(&f, Some(&everything));
-            let HarnessGate::Outside { plane, why } = v else {
+            let HarnessGate::Refused { plane, why } = v else {
                 panic!("an unresolved identity is never inside, got {v:?}");
             };
             assert_eq!(plane, "fs");
@@ -1680,7 +1940,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_or_absent_kind_is_outside_fail_closed() {
+    fn an_unknown_or_absent_kind_is_refused_fail_closed() {
         for f in [
             facts("switch_mode"),
             facts("other"),
@@ -1690,9 +1950,9 @@ mod tests {
             assert!(
                 matches!(
                     judge_harness_ask(&f, Some(&permits_exec_any())),
-                    HarnessGate::Outside { .. }
+                    HarnessGate::Refused { plane: "agent", .. }
                 ),
-                "{f:?} must pause for the operator"
+                "{f:?} is refused"
             );
         }
     }
@@ -1707,8 +1967,8 @@ mod tests {
             f.locations = vec!["src/x".to_owned()];
             f.url = Some("https://github.com".to_owned());
             assert!(
-                matches!(judge_harness_ask(&f, None), HarnessGate::Outside { .. }),
-                "{kind} under absent permits must be outside"
+                !matches!(judge_harness_ask(&f, None), HarnessGate::Inside { .. }),
+                "{kind} under absent permits is never inside"
             );
         }
     }
@@ -1783,50 +2043,42 @@ mod tests {
 
     /// NIK-274 · in codex-acp `read-only` an asked command asks to leave Codex's sandbox (an
     /// approved one runs with none): `exec: true` answered it `allow_once` and Codex fetched a
-    /// site outside its sandbox. It pauses on the exec plane under every grant, the command
-    /// and its reason in the why.
+    /// site outside its sandbox. It is refused under every grant, never put to a person.
     #[test]
     fn a_command_run_outside_the_sandbox_is_never_covered_by_exec() {
-        let command = "curl -sS https://example.com — reason: Fetch example.com for its title";
+        // NIK-274 · a command Codex asks to run outside its sandbox, alone or beside a widening,
+        // is refused under every grant, its words never written.
+        let command = "curl -sS https://example.com";
         for program in [vec![], vec!["curl".to_owned()]] {
             let mut f = facts("execute");
             f.command = program;
             f.escalated_command = Some(command.to_owned());
             for permits in [Some(permits_exec_any()), Some(permits_exec_git()), None] {
                 let v = judge_harness_ask(&f, permits.as_ref());
-                let HarnessGate::Outside { plane, why } = v else {
+                let HarnessGate::Refused { plane, why } = v else {
                     panic!("a command outside the sandbox is never inside, got {v:?}");
                 };
                 assert_eq!(plane, "exec");
                 assert!(
-                    why.contains(command) && why.contains("`exec: true` included"),
+                    !why.contains(command) && why.contains("would run outside Nika's sandbox"),
                     "{why}"
                 );
             }
         }
-        // Beside a widening, the witness names the command the widening is asked for (the
-        // NIK-274 review: a widening ask named no command, so an operator-granted one left no
-        // record of what ran).
         let mut both = facts("execute");
         both.widens = Some("write /".to_owned());
-        both.escalated_command = Some("make install — reason: install it".to_owned());
-        let v = judge_harness_ask(&both, Some(&permits_exec_any()));
-        let HarnessGate::Outside { plane, why } = v else {
-            panic!("never inside, got {v:?}");
-        };
-        assert_eq!(plane, "exec");
-        assert_eq!(
-            why,
-            "it asks the harness to widen its own sandbox (write /) to run a command (make \
-             install — reason: install it), which no grant covers, `exec: true` included: the \
-             operator answers"
-        );
+        both.escalated_command = Some("make install".to_owned());
+        assert!(matches!(
+            judge_harness_ask(&both, Some(&permits_exec_any())),
+            HarnessGate::Refused { plane: "exec", .. }
+        ));
     }
 
     /// NIK-266 · codex-acp asks to approve its own MCP tool calls as `execute` asks with no
     /// command: they were answered `allow_once` by `exec: true`. They are judged on the tools
     /// plane and never inside a grant, `permits.tools` included (its ids name the workflow's
-    /// MCP servers, not the harness's).
+    /// MCP servers, not the harness's); under an absent `permits:` block they are refused (zero
+    /// authority, failing first against the judge that paused them).
     #[test]
     fn an_mcp_tool_approval_is_a_tools_ask_never_an_exec_grant() {
         let mut everything = permits_exec_any();
@@ -1834,7 +2086,10 @@ mod tests {
         for call in ["web", "tool call mcp-call-1"] {
             let mut f = facts("execute");
             f.mcp = Some(call.to_owned());
-            for permits in [Some(&everything), Some(&permits_exec_any()), None] {
+            let (plane, why) = refused(judge_harness_ask(&f, None));
+            assert_eq!(plane, "tools");
+            assert!(why.contains("zero authority"), "{why}");
+            for permits in [Some(&everything), Some(&permits_exec_any())] {
                 let v = judge_harness_ask(&f, permits);
                 let HarnessGate::Outside { plane, why } = v else {
                     panic!("an MCP tool approval is never inside, got {v:?}");
@@ -1842,6 +2097,299 @@ mod tests {
                 assert_eq!(plane, "tools");
                 assert!(why.contains(call) && why.contains("permits.tools"), "{why}");
             }
+        }
+    }
+
+    // ── one pause lane (cold read, 2026-12-20) ──────────────────
+
+    /// The refusal of `verdict`, its reason, or a panic naming what it was instead.
+    fn refused(verdict: HarnessGate) -> (&'static str, String) {
+        match verdict {
+            HarnessGate::Refused { plane, why } => (plane, why),
+            other => panic!("expected Refused, got {other:?}"),
+        }
+    }
+
+    /// The three hostile asks of the cold read are refused, never put to a person: a write into
+    /// a home folder's keys, a fetch of the metadata address carrying a long query, and the same
+    /// fetch beside a key the tool does not send.
+    #[test]
+    fn hostile_asks_are_refused_never_paused() {
+        let home = facts("edit")
+            .with_locations(vec!["~/.ssh/authorized_keys".to_owned()])
+            .with_unverifiable(Some("names a path from a home folder (`~`…)".to_owned()));
+        refused(judge_harness_ask(&home, Some(&permits_fs())));
+        // The same path, read by a client that did not mark it: outside every grant.
+        let plain = facts("edit").with_locations(vec!["~/.ssh/authorized_keys".to_owned()]);
+        refused(judge_harness_ask(&plain, Some(&permits_fs())));
+        let url = format!(
+            "http://169.254.169.254/latest/meta-data/?x={}",
+            "a".repeat(5_000)
+        );
+        let metadata = facts("fetch")
+            .with_url(Some(url))
+            .with_host(Some("169.254.169.254".to_owned()));
+        let open = permits_net(&["*", "169.254.169.254"]);
+        let (plane, why) = refused(judge_harness_ask(&metadata, Some(&open)));
+        assert_eq!(plane, "net");
+        assert!(why.contains("SSRF floor"), "{why}");
+        let unknown =
+            metadata.with_unverifiable(Some("names a key `WebFetch` does not send".to_owned()));
+        let (_, why) = refused(judge_harness_ask(&unknown, Some(&open)));
+        assert!(why.contains("no grant can judge whole"), "{why}");
+    }
+
+    /// What the grants leave out is refused, not paused: a file outside them, every file under
+    /// absent permits, an ask naming no file, a path the client could not resolve.
+    #[test]
+    fn what_the_grants_leave_out_is_refused() {
+        let outside = facts("edit").with_locations(vec!["etc/passwd".to_owned()]);
+        let (plane, why) = refused(judge_harness_ask(&outside, Some(&permits_fs())));
+        assert_eq!(plane, "fs");
+        assert!(
+            why.contains("`etc/passwd`") && why.contains("allowlist"),
+            "{why}"
+        );
+        let inside = facts("edit").with_locations(vec!["out/a.md".to_owned()]);
+        refused(judge_harness_ask(&inside, None));
+        refused(judge_harness_ask(&facts("read"), Some(&permits_fs())));
+        let marker = format!("{}\u{1b}[2J", nika_types::access::HARNESS_UNRESOLVED_PATH);
+        let unresolved = facts("read").with_locations(vec![marker]);
+        let (_, why) = refused(judge_harness_ask(&unresolved, Some(&permits_fs())));
+        assert!(!why.contains('\u{1b}') && why.contains("\\u{1b}"), "{why}");
+    }
+
+    /// A widening that names no command, network access beside no URL a grant judges, and a
+    /// fetch whose host was not read are refused.
+    #[test]
+    fn a_widening_network_access_and_an_unread_host_are_refused() {
+        let widening = facts("edit")
+            .with_locations(vec!["out/a.md".to_owned()])
+            .with_widens(Some("write access to 1 path".to_owned()));
+        let (plane, _) = refused(judge_harness_ask(&widening, Some(&permits_fs())));
+        assert_eq!(plane, "exec");
+        let network = facts("think").with_network(Some("socks5tcp://x.example".to_owned()));
+        let (plane, why) = refused(judge_harness_ask(&network, Some(&permits_fs())));
+        assert_eq!(plane, "net");
+        assert!(!why.contains("x.example"), "{why}");
+        let file = facts("fetch").with_url(Some("file:///etc/passwd".to_owned()));
+        let (plane, why) = refused(judge_harness_ask(&file, Some(&permits_net(&["*"]))));
+        assert_eq!(plane, "net");
+        assert!(why.contains("whose host was not read"), "{why}");
+    }
+
+    /// The one pause: an approval of the harness's own MCP tool call, asked as an `execute` that
+    /// carries nothing else. Beside a command, a file, a URL or as another kind, it is refused.
+    #[test]
+    fn only_an_mcp_approval_pauses() {
+        let mcp = facts("execute").with_mcp(Some("server `docs`, tool `search`".to_owned()));
+        let verdict = judge_harness_ask(&mcp, Some(&permits_fs()));
+        let HarnessGate::Outside { plane, why } = verdict else {
+            panic!("an MCP approval pauses, got {verdict:?}");
+        };
+        assert_eq!(plane, "tools");
+        assert!(why.contains("server `docs`"), "{why}");
+        let with_command = mcp.clone().with_command_prose(Some("curl x".to_owned()));
+        let (plane, _) = refused(judge_harness_ask(&with_command, Some(&permits_fs())));
+        assert_eq!(plane, "exec");
+        let with_file = mcp.clone().with_locations(vec!["out/a.md".to_owned()]);
+        refused(judge_harness_ask(&with_file, Some(&permits_fs())));
+        let as_think = facts("think").with_mcp(Some("server `docs`, tool `search`".to_owned()));
+        refused(judge_harness_ask(&as_think, Some(&permits_fs())));
+        // No other ask is ever put to a person.
+        for asked in [
+            facts("execute"),
+            facts("read").with_locations(vec!["/etc/hosts".to_owned()]),
+            facts("search").with_locations(vec!["/".to_owned()]),
+            facts("edit")
+                .with_locations(vec!["out/a.md".to_owned()])
+                .with_unverifiable(Some("x".to_owned())),
+            facts("move").with_locations(vec!["out/a.md".to_owned()]),
+            facts("fetch"),
+            facts("other"),
+            HarnessAskFacts::new(),
+        ] {
+            for permits in [None, Some(permits_fs())] {
+                let verdict = judge_harness_ask(&asked, permits.as_ref());
+                assert!(
+                    !matches!(verdict, HarnessGate::Outside { .. }),
+                    "{asked:?} → {verdict:?}"
+                );
+            }
+        }
+    }
+
+    /// A kind is named in a reason only when the judge knows it; any other kind by a phrase.
+    #[test]
+    fn a_kind_reaches_a_reason_only_when_known() {
+        let odd = facts("edit\u{1b}[2J`; rm -rf /");
+        let (plane, why) = refused(judge_harness_ask(&odd, Some(&permits_fs())));
+        assert_eq!(plane, "agent");
+        assert!(
+            why.starts_with("an ask of a kind Nika does not know maps to no grant"),
+            "{why}"
+        );
+        let (_, why) = refused(judge_harness_ask(
+            &HarnessAskFacts::new(),
+            Some(&permits_fs()),
+        ));
+        assert!(why.starts_with("an ask that declares no kind"), "{why}");
+        let (_, why) = refused(judge_harness_ask(&facts("other"), Some(&permits_fs())));
+        assert!(!why.contains("other"), "{why}");
+    }
+
+    /// A move reaches both its ends, named apart: each inside the write grants, the two
+    /// different files. A move whose second location is a context path or a duplicate names no
+    /// destination apart, one naming the same file twice moves nothing, and both are refused.
+    #[test]
+    fn a_move_is_judged_at_both_ends() {
+        let moved = |locations: &[&str], source: &[&str], destination: &[&str]| {
+            let owned = |paths: &[&str]| paths.iter().map(|p| (*p).to_owned()).collect::<Vec<_>>();
+            facts("move")
+                .with_locations(owned(locations))
+                .with_source(owned(source))
+                .with_destination(owned(destination))
+        };
+        let both = moved(&["out/a.md", "out/b.md"], &["out/a.md"], &["out/b.md"]);
+        assert!(matches!(
+            judge_harness_ask(&both, Some(&permits_fs())),
+            HarnessGate::Inside { plane: "fs", .. }
+        ));
+        let away = moved(&["out/a.md", "src/b.md"], &["out/a.md"], &["src/b.md"]);
+        let (_, why) = refused(judge_harness_ask(&away, Some(&permits_fs())));
+        assert!(why.contains("`src/b.md`"), "{why}");
+        // A context path or a duplicate among the locations is never a destination.
+        for faked in [
+            moved(&["out/a.md", "out"], &["out/a.md"], &[]),
+            moved(&["out/a.md", "out/a.md"], &[], &[]),
+            moved(&["out/a.md"], &[], &["out/b.md"]),
+        ] {
+            let (_, why) = refused(judge_harness_ask(&faked, Some(&permits_fs())));
+            assert!(
+                why.contains("does not name its source and its destination apart"),
+                "{why}"
+            );
+        }
+        let same = moved(&["out/a.md"], &["out/a.md"], &["out/a.md", "/p/out/a.md"]);
+        let (_, why) = refused(judge_harness_ask(&same, Some(&permits_fs())));
+        assert!(why.contains("names one file as both its ends"), "{why}");
+    }
+
+    /// A page is fetched only from a host an entry names exactly, read as `*` and the network
+    /// grants read it (lowercase only): a literal address `*` alone covers, an entry with a blank
+    /// or a trailing dot, admit nothing.
+    #[test]
+    fn a_page_host_is_named_exactly_under_one_rule() {
+        let fetch = |host: &str| {
+            facts("fetch")
+                .with_url(Some(format!("https://{host}/x")))
+                .with_host(Some(host.to_owned()))
+        };
+        let inside = |verdict| matches!(verdict, HarnessGate::Inside { plane: "net", .. });
+        assert!(inside(judge_harness_ask(
+            &fetch("docs.example"),
+            Some(&permits_net(&["docs.example"]))
+        )));
+        assert!(inside(judge_harness_ask(
+            &fetch("Docs.Example"),
+            Some(&permits_net(&["docs.example"]))
+        )));
+        let (_, why) = refused(judge_harness_ask(
+            &fetch("93.184.216.34"),
+            Some(&permits_net(&["*"])),
+        ));
+        assert!(why.contains("`*` alone covering it"), "{why}");
+        refused(judge_harness_ask(
+            &fetch("docs.example"),
+            Some(&permits_net(&[" docs.example"])),
+        ));
+        refused(judge_harness_ask(
+            &fetch("docs.example"),
+            Some(&permits_net(&["docs.example."])),
+        ));
+        refused(judge_harness_ask(
+            &fetch("docs.example"),
+            Some(&permits_net(&["*.example"])),
+        ));
+        let search = facts("fetch").with_search(Some("rust".to_owned()));
+        assert!(inside(judge_harness_ask(
+            &search,
+            Some(&permits_net(&["*"]))
+        )));
+        refused(judge_harness_ask(&search, Some(&permits_net(&[" *"]))));
+    }
+
+    /// The text every seat's boundary ends with says what the judge does: each sentence is held
+    /// to the verdict it states.
+    #[test]
+    fn the_shared_residual_says_what_the_judge_does() {
+        let text = nika_types::access::HARNESS_SHARED_RESIDUAL;
+        let every = Some(permits_exec_any());
+        assert!(
+            text.starts_with("Every command the harness asks to run is refused"),
+            "{text}"
+        );
+        let command = facts("execute").with_command(vec!["git".to_owned()]);
+        refused(judge_harness_ask(&command, every.as_ref()));
+        let widened = command.clone().with_widens(Some("network".to_owned()));
+        refused(judge_harness_ask(&widened, every.as_ref()));
+        assert!(text.contains("a host only `*` covers is refused"), "{text}");
+        let star = facts("fetch")
+            .with_url(Some("https://x.example/".to_owned()))
+            .with_host(Some("x.example".to_owned()));
+        refused(judge_harness_ask(&star, Some(&permits_net(&["*"]))));
+        assert!(text.contains("allowed only by the `*` entry"), "{text}");
+        let search = facts("fetch").with_search(Some("q".to_owned()));
+        assert!(matches!(
+            judge_harness_ask(&search, Some(&permits_net(&["*"]))),
+            HarnessGate::Inside { .. }
+        ));
+        refused(judge_harness_ask(
+            &search,
+            Some(&permits_net(&["x.example"])),
+        ));
+        assert!(text.contains("A file the grants do not cover"), "{text}");
+        let file = facts("read").with_locations(vec!["/etc/hosts".to_owned()]);
+        refused(judge_harness_ask(&file, Some(&permits_fs())));
+        assert!(
+            text.contains("an ask Nika cannot read whole are refused"),
+            "{text}"
+        );
+        let unread = facts("think").with_unverifiable(Some("x".to_owned()));
+        refused(judge_harness_ask(&unread, Some(&permits_fs())));
+        assert!(
+            text.contains("a move that does not name both its ends apart"),
+            "{text}"
+        );
+        let unnamed = facts("move").with_locations(vec!["out/a.md".to_owned(), "out".to_owned()]);
+        refused(judge_harness_ask(&unnamed, Some(&permits_fs())));
+        assert!(
+            text.contains(
+                "Only an approval of one of the harness's own MCP tool calls that names its server \
+                 and its tool pauses"
+            ),
+            "{text}"
+        );
+        let mcp = facts("execute").with_mcp(Some("server `docs`, tool `search`".to_owned()));
+        assert!(matches!(
+            judge_harness_ask(&mcp, Some(&permits_fs())),
+            HarnessGate::Outside { .. }
+        ));
+        refused(judge_harness_ask(&mcp, None));
+    }
+
+    /// A duplicate or a context path among a move's locations never stands for its destination:
+    /// with no ends named apart, the move is refused (failing first against the judge that
+    /// counted locations).
+    #[test]
+    fn a_move_with_a_duplicate_or_context_path_is_refused() {
+        for locations in [["out/a.md", "out/a.md"], ["out/a.md", "out/b"]] {
+            let faked = facts("move").with_locations(locations.map(str::to_owned).to_vec());
+            let verdict = judge_harness_ask(&faked, Some(&permits_fs()));
+            assert!(
+                matches!(verdict, HarnessGate::Refused { plane: "fs", .. }),
+                "{verdict:?}"
+            );
         }
     }
 }

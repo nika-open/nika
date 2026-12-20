@@ -6145,6 +6145,9 @@ pub mod nika_types::suggest
 pub fn nika_types::suggest::damerau_levenshtein(a: &str, b: &str) -> usize
 pub fn nika_types::suggest::did_you_mean<'a, I>(target: &str, candidates: I) -> core::option::Option<&'a str> where I: core::iter::traits::collect::IntoIterator<Item = &'a str>
 pub fn nika_types::suggest::suggestion_clause(suggestion: core::option::Option<&str>) -> alloc::string::String
+pub mod nika_types::text
+pub fn nika_types::text::escape_controls(text: &str) -> alloc::borrow::Cow<'_, str>
+pub fn nika_types::text::is_format_char(c: char) -> bool
 pub mod nika_types::timestamp
 #[non_exhaustive] pub struct nika_types::timestamp::Timestamp
 pub nika_types::timestamp::Timestamp::unix_ns: i64

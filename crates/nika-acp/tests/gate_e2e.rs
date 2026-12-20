@@ -7,20 +7,24 @@
 //! the whole chain — declaration, seat, verb bridge, kernel seam,
 //! hand-rolled client — back to the child's own ears.
 //!
-//! Three laws, four dialogues:
+//! Three laws, six dialogues:
 //!
 //! 1. inside the workflow's `permits:` grants, the bridge answers
 //!    `allow_once` ITSELF (never `allow_always` · A-5) and the child
 //!    reads its own `allow_once` option id selected;
-//! 2. outside every grant with no operator answer, the run PAUSES
-//!    (NIKA-1806 · the verb's `HarnessGate` error carries the question
-//!    VERBATIM) and the child reads `cancelled` — fail-closed, zero
-//!    action before a human speaks;
-//! 3. the operator's bound `--answer` verdict decides the re-asked
-//!    question (the resumed run's shape), both ways: `true` is
-//!    witnessed as operator-granted and the child reads its
-//!    `allow_once`, `false` as operator-denied and the child reads its
-//!    own `reject_once`.
+//! 2. outside every grant, the bridge answers the child's own
+//!    `reject_once` ITSELF and the run goes on: no person is asked about
+//!    what the grants settle;
+//! 3. the one ask put to a person, an approval of one of the harness's
+//!    own MCP tool calls (codex-acp's `_meta.is_mcp_tool_approval`), PAUSES
+//!    the run with no operator answer (NIKA-1806 · the verb's `HarnessGate`
+//!    error carries the question) and the child reads `cancelled` —
+//!    fail-closed, zero action before a human speaks; the operator's bound
+//!    `--answer` verdict decides it on the resumed run, both ways: `true`
+//!    is witnessed as operator-granted and the child reads its
+//!    `allow_once`, `false` as operator-denied and the child reads its own
+//!    `reject_once`; under an absent `permits:` block (zero authority) it is
+//!    refused, no person asked.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -31,13 +35,12 @@ use std::sync::{Arc, Mutex};
 use nika_harness::seat_from_lookup;
 use nika_verb_agent::{AgentEvent, AgentInput, AgentObserver, AgentVerb};
 
-/// The asking harness: handshake, then ONE permission ask whose answer
-/// it REPORTS BACK in its final message (the proof the engine's verdict
-/// crossed the wire), then the turn ends. argv[1] selects the file the
-/// ask edits, named only by its location: an adapter no release row
-/// measures has its raw inputs held to no schema (such an ask pauses),
-/// so the ask carries none. The options put `allow_always` FIRST so the
-/// allow_once selection is proven against the trap order.
+/// The asking harness, answering `initialize` as codex-acp 1.13.1 (whose MCP approvals are
+/// measured) and held in its `read-only` mode: handshake, then ONE permission ask whose answer
+/// it REPORTS BACK in its final message (the proof the engine's verdict crossed the wire), then
+/// the turn ends. argv[1] is `mcp` for an MCP tool approval naming the server `docs` and its tool
+/// `search` as codex-acp words it, else the file an edit ask names by its location alone. The
+/// options put `allow_always` FIRST so the allow_once selection is proven against the trap order.
 const ASKING_AGENT: &str = r#"
 import json, sys
 def send(o):
@@ -50,28 +53,44 @@ if "--version" in sys.argv:
     sys.exit(0)
 
 target = sys.argv[1]
+def config(mode):
+    return [{"id":"model","name":"Model","category":"model","type":"select",
+             "currentValue":"echo","options":[{"value":"echo","name":"Echo"}]},
+            {"id":"mode","name":"Mode","category":"mode","type":"select",
+             "currentValue":mode,"options":[
+                 {"value":"read-only","name":"Ask for approval","_meta":{"kind":"standard"}},
+                 {"value":"agent","name":"Approve for me","_meta":{"kind":"auto_review"}}]}]
 init = recv()
-send({"jsonrpc":"2.0","id":init["id"],"result":{"protocolVersion":1}})
+send({"jsonrpc":"2.0","id":init["id"],"result":{"protocolVersion":1,
+      "agentInfo":{"name":"@agentclientprotocol/codex-acp","version":"1.13.1"}}})
 new = recv()
 cwd = new["params"]["cwd"]
-# The verb inherits mock/echo; advertise and confirm its wire model before a prompt.
-config = [{"id":"model","name":"Model","category":"model","type":"select",
-           "currentValue":"echo","options":[{"value":"echo","name":"Echo"}]}]
-send({"jsonrpc":"2.0","id":new["id"],"result":{"sessionId":"s-gate","configOptions":config}})
+# The verb inherits mock/echo; advertise and confirm its wire model, then the confining mode.
+send({"jsonrpc":"2.0","id":new["id"],"result":{"sessionId":"s-gate","configOptions":config("agent")}})
 selection = recv()
-assert selection["method"] == "session/set_config_option"
-assert selection["params"] == {"sessionId":"s-gate","configId":"model","value":"echo"}
-send({"jsonrpc":"2.0","id":selection["id"],"result":{"configOptions":config}})
+assert selection["params"] == {"sessionId":"s-gate","configId":"model","value":"echo"}, selection
+send({"jsonrpc":"2.0","id":selection["id"],"result":{"configOptions":config("agent")}})
+mode = recv()
+assert mode["params"] == {"sessionId":"s-gate","configId":"mode","value":"read-only"}, mode
+send({"jsonrpc":"2.0","id":mode["id"],"result":{"configOptions":config("read-only")}})
 prompt = recv()
 assert prompt["method"] == "session/prompt"
-send({"jsonrpc":"2.0","id":"ask-1","method":"session/request_permission","params":{
-    "sessionId":"s-gate",
-    "toolCall":{"title":"edit `" + target + "`","kind":"edit",
-                "locations":[{"path":cwd + "/" + target}]},
-    "options":[
-        {"optionId":"opt-always","name":"Always","kind":"allow_always"},
-        {"optionId":"opt-once","name":"Once","kind":"allow_once"},
-        {"optionId":"opt-reject","name":"No","kind":"reject_once"}]}})
+options = [{"optionId":"opt-always","name":"Always","kind":"allow_always"},
+           {"optionId":"opt-once","name":"Once","kind":"allow_once"},
+           {"optionId":"opt-reject","name":"No","kind":"reject_once"}]
+if target == "mcp":
+    asked = "Allow the docs MCP server to run tool \"search\"?"
+    params = {"sessionId":"s-gate","_meta":{"is_mcp_tool_approval":True},
+              "toolCall":{"toolCallId":"mcp-1","kind":"execute","status":"pending",
+                          "title":"MCP tool call approval",
+                          "rawInput":{"serverName":"docs","schema":None,"description":asked}},
+              "options":options}
+else:
+    params = {"sessionId":"s-gate",
+              "toolCall":{"toolCallId":"edit-1","title":"edit `" + target + "`","kind":"edit",
+                          "locations":[{"path":cwd + "/" + target}]},
+              "options":options}
+send({"jsonrpc":"2.0","id":"ask-1","method":"session/request_permission","params":params})
 answer = recv()
 outcome = answer["result"]["outcome"]
 verdict = outcome["outcome"]
@@ -197,52 +216,86 @@ async fn an_in_grants_ask_is_auto_answered_allow_once_and_witnessed() {
     );
 }
 
-/// 2 · outside every grant, no answer bound: the run pauses — the verb
-/// returns the HarnessGate error carrying the question VERBATIM, the
-/// child read `cancelled` (fail-closed), and zero allow was witnessed.
+/// 2 · outside every grant: the bridge refuses ITSELF — the child reads its own `reject_once`
+/// selected, the run goes on, and the refusal is witnessed with zero allow and no pause.
 #[tokio::test]
-async fn an_out_of_grants_ask_pauses_with_the_question_verbatim() {
+async fn an_out_of_grants_ask_is_refused_never_paused() {
     let (verb, _guard) = seated_verb("notes.md");
+    let mut input = AgentInput::new("rewrite the notes");
+    input.permits = Some(permits_writing_out());
+    let observer = VecObserver::default();
+    let out = verb
+        .run_observed(input, &observer)
+        .await
+        .expect("a refused ask never pauses the run");
+    let nika_verb_agent::AgentValue::Text(text) = &out.output else {
+        panic!("text output");
+    };
+    assert_eq!(text, "the engine said: selected:opt-reject");
+    let events = observer.0.lock().expect("lock");
+    let judged: Vec<(&str, &str)> = (events.iter())
+        .filter_map(|e| match e {
+            AgentEvent::PermissionJudged {
+                plane, decision, ..
+            } => Some((*plane, *decision)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(judged, [("agent", "confine"), ("fs", "deny")], "{events:?}");
+}
+
+/// The witnesses of the MCP approval, `(plane, gate, decision, why)`, the mode's left out.
+fn mcp_witnesses(observer: &VecObserver) -> Vec<(&'static str, String, &'static str, String)> {
+    (observer.0.lock().expect("lock").iter())
+        .filter_map(|e| match e {
+            AgentEvent::PermissionJudged {
+                plane,
+                gate,
+                decision,
+                why,
+                ..
+            } if *plane != "agent" => Some((*plane, gate.clone(), *decision, why.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// 3 · the harness's own MCP tool approval, no answer bound: the run pauses — the verb returns
+/// the HarnessGate error carrying the question (the ask's tool and kind, the server and tool it
+/// names), the child read `cancelled` (fail-closed), and zero allow was witnessed.
+#[tokio::test]
+async fn an_mcp_tool_approval_pauses_with_its_names_in_the_question() {
+    let (verb, _guard) = seated_verb("mcp");
+    let mut input = AgentInput::new("search the docs");
+    input.permits = Some(permits_writing_out());
     let observer = VecObserver::default();
     let err = verb
-        .run_observed(AgentInput::new("rewrite the notes"), &observer)
+        .run_observed(input, &observer)
         .await
-        .expect_err("an out-of-grants ask pauses the run");
+        .expect_err("an MCP tool approval pauses the run");
     assert_eq!(
         err.to_string(),
-        "harness gate: no tool named · edit: notes.md",
-        "the gate question surfaces VERBATIM"
+        "harness gate: no tool named · execute: the harness's own MCP call server `docs`, tool \
+         `search`",
+        "the gate question names the server and the tool, nothing the agent wrote"
     );
-    let events = observer.0.lock().expect("lock");
-    assert!(
-        !events.iter().any(|e| matches!(
-            e,
-            AgentEvent::PermissionJudged {
-                decision: "allow",
-                ..
-            }
-        )),
-        "zero allow before the refusal: {events:?}"
-    );
-    assert!(
-        events.iter().any(|e| matches!(
-            e,
-            AgentEvent::PermissionJudged {
-                decision: "escalate",
-                ..
-            }
-        )),
-        "the escalation is witnessed: {events:?}"
+    let seen = mcp_witnesses(&observer);
+    let [(plane, gate, decision, _)] = seen.as_slice() else {
+        panic!("one witness, got {seen:?}");
+    };
+    assert_eq!(
+        (*plane, gate.as_str(), *decision),
+        ("tools", "mcp · server `docs`, tool `search`", "escalate")
     );
 }
 
-/// 3 · the operator's bound verdict decides: `--answer <task>=true`
-/// grants the re-asked action ONCE (witnessed as operator-granted, and
-/// the child reads its allow_once selected).
+/// 3 · the operator's bound verdict decides: `--answer <task>=true` grants the re-asked approval
+/// ONCE (witnessed as operator-granted, and the child reads its allow_once selected).
 #[tokio::test]
 async fn the_operators_bound_answer_grants_the_reask_once() {
-    let (verb, _guard) = seated_verb("notes.md");
-    let mut input = AgentInput::new("rewrite the notes");
+    let (verb, _guard) = seated_verb("mcp");
+    let mut input = AgentInput::new("search the docs");
+    input.permits = Some(permits_writing_out());
     input.gate_answer = Some(serde_json::Value::Bool(true));
     let observer = VecObserver::default();
     let out = verb
@@ -253,26 +306,23 @@ async fn the_operators_bound_answer_grants_the_reask_once() {
         panic!("text output");
     };
     assert_eq!(text, "the engine said: selected:opt-once");
-    let events = observer.0.lock().expect("lock");
-    assert!(
-        events.iter().any(|e| matches!(
-            e,
-            AgentEvent::PermissionJudged { decision: "allow", why, .. }
-            if why.contains("operator granted")
-        )),
-        "the grant is witnessed AS the operator's: {events:?}"
-    );
+    let seen = mcp_witnesses(&observer);
+    let [(plane, _, decision, why)] = seen.as_slice() else {
+        panic!("one witness, got {seen:?}");
+    };
+    assert_eq!((*plane, *decision), ("tools", "allow"));
+    assert!(why.starts_with("operator granted at the gate"), "{why}");
 }
 
-/// 3 · the operator's bound verdict decides both ways: `--answer
-/// <task>=false` refuses the re-asked action. The child reads its own
-/// `reject_once` option selected (a refusal the agent can act on, not a
-/// dropped ask), goes on to end its turn, and the refusal is witnessed
-/// as the operator's, with zero allow.
+/// 3 · the operator's bound verdict decides both ways: `--answer <task>=false` refuses the
+/// re-asked approval. The child reads its own `reject_once` option selected (a refusal the agent
+/// can act on, not a dropped ask), goes on to end its turn, and the refusal is witnessed as the
+/// operator's, with zero allow.
 #[tokio::test]
 async fn the_operators_bound_refusal_selects_the_agents_reject_once() {
-    let (verb, _guard) = seated_verb("notes.md");
-    let mut input = AgentInput::new("rewrite the notes");
+    let (verb, _guard) = seated_verb("mcp");
+    let mut input = AgentInput::new("search the docs");
+    input.permits = Some(permits_writing_out());
     input.gate_answer = Some(serde_json::Value::Bool(false));
     let observer = VecObserver::default();
     let out = verb
@@ -283,23 +333,32 @@ async fn the_operators_bound_refusal_selects_the_agents_reject_once() {
         panic!("text output");
     };
     assert_eq!(text, "the engine said: selected:opt-reject");
-    let events = observer.0.lock().expect("lock");
-    assert!(
-        events.iter().any(|e| matches!(
-            e,
-            AgentEvent::PermissionJudged { decision: "deny", why, .. }
-            if why.contains("operator denied")
-        )),
-        "the refusal is witnessed AS the operator's: {events:?}"
-    );
-    assert!(
-        !events.iter().any(|e| matches!(
-            e,
-            AgentEvent::PermissionJudged {
-                decision: "allow",
-                ..
-            }
-        )),
-        "a refused ask is never allowed: {events:?}"
-    );
+    let seen = mcp_witnesses(&observer);
+    let [(plane, _, decision, why)] = seen.as_slice() else {
+        panic!("one witness, got {seen:?}");
+    };
+    assert_eq!((*plane, *decision), ("tools", "deny"));
+    assert!(why.starts_with("operator denied at the gate"), "{why}");
+}
+
+/// 3 · under an absent `permits:` block (zero authority), the MCP tool approval is refused by the
+/// bridge itself: the child reads its own `reject_once` and the run goes on, no person asked.
+#[tokio::test]
+async fn an_mcp_tool_approval_under_absent_permits_is_refused() {
+    let (verb, _guard) = seated_verb("mcp");
+    let observer = VecObserver::default();
+    let out = verb
+        .run_observed(AgentInput::new("search the docs"), &observer)
+        .await
+        .expect("a refused approval never pauses the run");
+    let nika_verb_agent::AgentValue::Text(text) = &out.output else {
+        panic!("text output");
+    };
+    assert_eq!(text, "the engine said: selected:opt-reject");
+    let seen = mcp_witnesses(&observer);
+    let [(plane, _, decision, why)] = seen.as_slice() else {
+        panic!("one witness, got {seen:?}");
+    };
+    assert_eq!((*plane, *decision), ("tools", "deny"));
+    assert!(why.contains("zero authority"), "{why}");
 }

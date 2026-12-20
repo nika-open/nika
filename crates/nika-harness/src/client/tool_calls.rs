@@ -48,6 +48,9 @@ pub(super) struct ToolCalls {
     done: BTreeSet<String>,
     /// The ask basis of each open call, by id.
     bases: BTreeMap<String, AskBasis>,
+    /// The ids of the calls no longer followed whose announcements named a command: an ask about
+    /// one still names it.
+    commanded: BTreeSet<String>,
 }
 
 /// `id` as the session keeps it ([`HarnessToolCall::new`] bounds it).
@@ -83,11 +86,28 @@ impl ToolCalls {
         state(self.bases.entry(id.clone()).or_default(), update);
         if ended && let Some(at) = at {
             let call = self.open.remove(at);
-            self.bases.remove(&id);
+            self.forget(&id);
             self.remember(&call);
             sent.push(call);
         }
         sent
+    }
+
+    /// Whether the call `id` (as bounded), no longer followed, announced a command.
+    pub(super) fn named_a_command(&self, id: &str) -> bool {
+        self.commanded.contains(&bounded_id(id))
+    }
+
+    /// Let the basis of the call `id` go, keeping whether it named a command (while the bound
+    /// leaves room; past it, no ended call is followed at all).
+    fn forget(&mut self, id: &str) {
+        let commanded = self
+            .bases
+            .remove(id)
+            .is_some_and(|basis| basis.reach.commanded);
+        if commanded && self.commanded.len() < MAX_DONE {
+            self.commanded.insert(id.to_owned());
+        }
     }
 
     /// What the announcements of the open call `id` (as bounded) state that its ask may leave
@@ -101,7 +121,7 @@ impl ToolCalls {
     /// announcements; an empty basis for a call never announced (the ask is judged on its own
     /// words); `None` for a call the session no longer follows (it ended, or was evicted past
     /// [`MAX_OPEN`], or every ended call is no longer remembered) and for a followed call with
-    /// no basis, so the ask pauses.
+    /// no basis: the ask is then judged on its own facts and refused, its reason beside.
     pub(super) fn announced(&self, id: &str) -> Option<AskBasis> {
         let id = bounded_id(id);
         if self.open.iter().any(|call| call.tool_call_id() == id) {
@@ -111,18 +131,13 @@ impl ToolCalls {
         (!forgotten).then(AskBasis::default)
     }
 
-    /// An ask about the call `id` (as bounded) could not be judged: its announcements stand for
-    /// none of its later asks.
+    /// An ask about the call `id` (as bounded) could not be judged: its later asks cannot be
+    /// either, though what it announced still marks them.
     pub(super) fn conflict(&mut self, id: &str) {
         let id = bounded_id(id);
         if self.open.iter().any(|call| call.tool_call_id() == id) {
-            self.bases.insert(
-                id,
-                AskBasis {
-                    conflicted: true,
-                    ..AskBasis::default()
-                },
-            );
+            // What the call announced stays (a command it named still marks its later asks).
+            self.bases.entry(id).or_default().conflicted = true;
         }
     }
 
@@ -173,7 +188,7 @@ impl ToolCalls {
         let mut sent = Vec::new();
         if self.open.len() >= MAX_OPEN {
             let oldest = self.open.remove(0);
-            self.bases.remove(oldest.tool_call_id());
+            self.forget(oldest.tool_call_id());
             self.remember(&oldest);
             sent.push(oldest);
         }

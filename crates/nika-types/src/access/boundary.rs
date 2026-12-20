@@ -185,7 +185,7 @@ impl HarnessBoundary {
     /// in the mode the user's configuration names (`agent-full-access` under
     /// `sandbox_mode = "danger-full-access"`), else `agent`. Both confinements select
     /// `read-only`, so every write asks: an edit asks with its paths, which Nika judges against
-    /// `permits.fs`, and a command asks to leave the sandbox, which always pauses. Measured with
+    /// `permits.fs`, and a command asks to leave the sandbox, which is refused. Measured with
     /// real Codex on 2026-12-17, the client answering every ask with a refusal: in `read-only`,
     /// `ls` and a read of a file outside the project ran without asking; a write to the project,
     /// to `/tmp` (by a command or by `apply_patch`) asked, and a refused ask cancelled the turn;
@@ -614,27 +614,27 @@ pub const HARNESS_IMAGES_ADVICE: &str = "An image it generates reaches the workf
      harness reports or a copy from its shared images folder.";
 
 /// What holds on EVERY harness seat, measured or not (NIK-266): the residual beside each row.
-pub const HARNESS_SHARED_RESIDUAL: &str = "A command asked as a shell string is admitted only \
-     by `permits.exec: true`, otherwise it pauses for the operator; a command Codex asks about \
-     in `read-only` asks to leave its sandbox and always pauses. A fetch of an http or https \
-     URL is settled by `permits.net.http` alone: allowed once when an entry names its host \
-     exactly (or covers its literal address) and the SSRF floor admits it, otherwise refused, \
-     the harness told no and the run going on; a name only `*` covers is refused, since the \
-     harness resolves it itself; a web search Claude Code runs through its provider is \
-     allowed only by the `*` entry and refused otherwise. Any other ask for network access \
-     (a fetch whose host cannot be read, a command the harness says needs the network), for a \
-     wider harness sandbox or to approve one of the harness's own MCP tool calls always \
-     pauses. An action Nika allows \
+pub const HARNESS_SHARED_RESIDUAL: &str = "Every command the harness asks to run is refused, \
+     whatever else it asks (network access, a wider sandbox, leaving its own sandbox) and \
+     whatever `permits.exec` holds: the harness is told no and the run goes on, as the agent was \
+     told before its first prompt, and a workflow task (`nika:exec`) runs a command under the \
+     permits. A fetch of an http or https URL is settled by `permits.net.http` alone: allowed \
+     once when an entry names its host exactly and the SSRF floor admits it, refused otherwise; \
+     a host only `*` covers is refused, since the harness resolves it itself; a web search \
+     Claude Code runs through its provider is allowed only by the `*` entry. A file the grants \
+     do not cover, a move that does not name both its ends apart, a fetch whose host cannot be \
+     read, any other ask for network access or for a wider harness sandbox, and an ask Nika \
+     cannot read whole are refused too. Only an approval of one of the harness's own MCP tool \
+     calls that names its server and its tool pauses for the operator. An action Nika allows \
      once runs under the harness's own sandbox, not Nika's exec sandbox, so permits.fs and \
-     permits.net do not confine it: an allowed command opens whatever connections that sandbox \
-     lets it. Settings the harness loads on its own (its permission rules, hooks and MCP \
-     servers) still apply: what they allow never asks.";
+     permits.net do not confine it. Settings the harness loads on its own (its permission \
+     rules, hooks and MCP servers) still apply: what they allow never asks.";
 
 /// The marker an anchored ask location starts with when the client could not resolve the
 /// file the harness's path reaches (a symlink loop, an unreadable component, a component that
 /// is not a directory). The bridge's judge reads it as unverifiable, never as a path a grant
-/// could admit, so the ask pauses for the operator (NIK-266). A real path that happens to
-/// start with it only pauses too: the collision is fail-closed.
+/// could admit, so the ask is refused (NIK-266). A real path that happens to start with it is
+/// refused too: the collision is fail-closed.
 pub const HARNESS_UNRESOLVED_PATH: &str = "<unresolved>";
 
 /// What an unmeasured harness does under its own mode, in the engine's words: Nika selects

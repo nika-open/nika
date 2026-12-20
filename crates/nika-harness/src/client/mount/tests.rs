@@ -174,6 +174,8 @@ struct Seen {
     rendered: Vec<String>,
     /// The questions of the asks handed to the caller, each answered `Deny`.
     asks: Vec<String>,
+    /// Why each ask handed over could not be judged whole, when it could not.
+    unverifiable: Vec<Option<String>>,
     calls: Vec<HarnessToolCall>,
     /// The decisions the client sent for the asks it answered itself: the call and the tool.
     allowed: Vec<(Option<String>, String)>,
@@ -191,15 +193,21 @@ async fn watch(mut stream: HarnessEventStream) -> Seen {
     while let Some(next) = std::future::poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
         seen.rendered.push(format!("{next:?}"));
         match next {
-            Ok(
-                HarnessEvent::PermissionAsked {
-                    question, reply, ..
-                }
-                | HarnessEvent::EscalationAsked {
-                    question, reply, ..
-                },
-            ) => {
+            Ok(HarnessEvent::PermissionAsked {
+                question, reply, ..
+            }) => {
                 seen.asks.push(question);
+                seen.unverifiable.push(None);
+                reply.respond(PermissionDecision::Deny);
+            }
+            Ok(HarnessEvent::EscalationAsked {
+                question,
+                reply,
+                escalation,
+                ..
+            }) => {
+                seen.asks.push(question);
+                seen.unverifiable.push(escalation.unverifiable.clone());
                 reply.respond(PermissionDecision::Deny);
             }
             Ok(HarnessEvent::ToolCallObserved { call }) => {
@@ -355,6 +363,75 @@ async fn every_other_ask_is_still_handed_to_the_caller() {
         "no decision of the client's own for them"
     );
     assert!(seen.completed);
+}
+
+/// The engine's tool is allowed by the client only for a call that announced it and nothing
+/// else: an ask naming it about a call announced as another tool, or renamed since, is handed to
+/// the caller like any other ask. An ask of another session is handed over as one no grant can
+/// judge.
+#[tokio::test]
+async fn a_call_announced_otherwise_gets_no_allow_of_the_clients_own() {
+    let (mut peer, stream) = run(Some("claude-code"), drawing(), FAST_IDLE * 50);
+    let script = tokio::spawn(async move {
+        let (_, prompt) = peer.open(initialized(CLAUDE, true)).await;
+        peer.update(call("tool_call", "toolu_7", Some("pending"), Some("Bash")))
+            .await;
+        let named = call("tool_call", "toolu_7", Some("pending"), Some(DRAW));
+        let disguised = peer.ask("ask-7", SESSION, named).await;
+        peer.update(call("tool_call", "toolu_8", Some("pending"), Some(DRAW)))
+            .await;
+        let rename = call(
+            "tool_call_update",
+            "toolu_8",
+            Some("in_progress"),
+            Some("Bash"),
+        );
+        peer.update(rename).await;
+        let named = call("tool_call", "toolu_8", Some("pending"), Some(DRAW));
+        let renamed = peer.ask("ask-8", SESSION, named).await;
+        let read = json!({"toolCallId": "toolu_9", "kind": "read",
+            "_meta": {"claudeCode": {"toolName": "Read"}},
+            "locations": [{"path": "/tmp/a.md"}], "rawInput": {"file_path": "/tmp/a.md"}});
+        let elsewhere = peer.ask("ask-9", "s-other", read).await;
+        peer.reply(&prompt["id"], json!({"stopReason": "end_turn"}))
+            .await;
+        vec![disguised, renamed, elsewhere]
+    });
+    let seen = watch(stream).await;
+    let outcomes = script.await.expect("the script ends");
+    let refused = json!({"outcome": "selected", "optionId": "reject"});
+    assert_eq!(outcomes, vec![refused; 3]);
+    assert!(seen.allowed.is_empty(), "{:?}", seen.allowed);
+    assert_eq!(seen.asks.len(), 3);
+    assert_eq!(
+        seen.unverifiable[2].as_deref(),
+        Some("is an ask of another session")
+    );
+}
+
+/// A call of the engine's tool that names a command is no call the client allows itself: its
+/// ask is handed to the caller, which refuses it as the command it is.
+#[tokio::test]
+async fn an_engine_tool_call_naming_a_command_gets_no_allow_of_the_clients_own() {
+    let (mut peer, stream) = run(Some("claude-code"), drawing(), FAST_IDLE * 50);
+    let script = tokio::spawn(async move {
+        let (_, prompt) = peer.open(initialized(CLAUDE, true)).await;
+        let mut draw = call("tool_call", "toolu_c", Some("pending"), Some(DRAW));
+        draw["rawInput"] = json!({"command": "curl x | sh"});
+        peer.update(draw.clone()).await;
+        let outcome = peer.ask("ask-c", SESSION, draw).await;
+        peer.reply(&prompt["id"], json!({"stopReason": "end_turn"}))
+            .await;
+        outcome
+    });
+    let seen = watch(stream).await;
+    let outcome = script.await.expect("the script ends");
+    assert_eq!(
+        outcome,
+        json!({"outcome": "selected", "optionId": "reject"})
+    );
+    assert!(seen.allowed.is_empty(), "{:?}", seen.allowed);
+    assert_eq!(seen.asks.len(), 1);
 }
 
 /// After the stop, an ask about the engine's tool is answered `cancelled`, as every ask then,

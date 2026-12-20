@@ -96,11 +96,28 @@ set -u
 input="$(cat 2>/dev/null || true)"
 [ -n "$input" ] || exit 0
 
-lower="$(printf '%s' "$input" | tr '[:upper:]' '[:lower:]')"
+# Only the person's sentence is read (#2506). The payload also carries the
+# project's folder and the transcript's path, and a word in them is
+# nobody's request. The prompt is taken as the JSON spells it, escapes
+# included: the patterns below spell each accented letter in its forms.
+prompt="$(printf '%s' "$input" | LC_ALL=C awk '
+  { text = text $0 "\n" }
+  END {
+    if (!match(text, /"prompt"[ \t\r\n]*:[ \t\r\n]*"/)) exit
+    rest = substr(text, RSTART + RLENGTH)
+    match(rest, /^([^"\\]|\\.)*/)
+    printf "%s", substr(rest, 1, RLENGTH)
+  }')"
+[ -n "$prompt" ] || exit 0
+lower="$(printf '%s' "$prompt" | tr '[:upper:]' '[:lower:]')"
 # A slash command or a prompt already about nika needs no hint.
-case "$lower" in *'"prompt":"/'* | *nika*) exit 0 ;; esac
+case "$lower" in /* | *nika*) exit 0 ;; esac
+# A message the host wrote (a finished background task, the relay of a hook
+# or of another session) opens with a tag. It is nobody's request: no hint,
+# and the session keeps its only one.
+printf '%s' "$lower" | grep -Eq '^([[:space:]]|\\[nrt])*<[a-z!?/]' && exit 0
 
-pattern='every (day|week|month|morning|evening|hour|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|each (day|week|month|morning)|daily|weekly|monthly|on a schedule|cron|for each (file|page|row|url|item|document|image|ticket|customer)|for every (file|page|row|url|item|document|image)|in bulk|batch of|do the same (again|as|for)|same thing (again|every)|run (it|this) again|tous les (jours|matins|soirs|mois|lundis|mardis|mercredis|jeudis|vendredis|samedis|dimanches)|toutes les (semaines|heures|nuits)|chaque (jour|semaine|mois|matin|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)|pour chaque (fichier|page|ligne|url|document|image|ticket|client)|par lot|en lot|refais (pareil|la meme|la même)|comme la derni(e|è)re fois|a chaque fois|à chaque fois'
+pattern='every (day|week|month|morning|evening|hour|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|each (day|week|month|morning)|on a schedule|for each (file|page|row|url|item|document|image|ticket|customer)|for every (file|page|row|url|item|document|image)|in bulk|batch of|do the same (again|as|for)|same thing (again|every)|run (it|this) again|tous les (jours|matins|soirs|mois|lundis|mardis|mercredis|jeudis|vendredis|samedis|dimanches)|toutes les (semaines|heures|nuits)|chaque (jour|semaine|mois|matin|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)|pour chaque (fichier|page|ligne|url|document|image|ticket|client)|par lot|en lot|refais (pareil|la meme|la même)|comme la derni(e|è)re fois|a chaque fois|à chaque fois'
 # Jobs where a workflow is the right tool even when nothing repeats yet: a
 # fan-out over many items, a media batch, a model comparison, a watcher, an
 # exact reconciliation. English and French; an accent may arrive raw, as a
@@ -109,7 +126,17 @@ pattern='every (day|week|month|morning|evening|hour|monday|tuesday|wednesday|thu
 # session its only hint, so a phrase people also say in passing (« let me
 # know if ») is left out.
 wide='(in|into) ([0-9]+|two|three|four|five|six|ten|several|multiple) languages|en ([0-9]+|deux|trois|quatre|cinq|six|dix|plusieurs) langues|(every|each) (locale|language)|all (the )?(locales|languages)|chaque (langue|locale)|toutes les (langues|locales)|(all|every one of) (the )?pages (of|on|in)|toutes les pages|(generate|create|make|draw) [0-9]+ (images|pictures|visuals|variants|variations)|[0-9]+ (variantes|variations)|compar(e|ing) (the |several |different )?(models|llms)|compar(er|e) (les |plusieurs )?mod(e|è|\\u00e8)les|alert me (when|if)|notify me (when|if)|keep an eye on|surveille|pr(e|é|\\u00e9)viens[- ]moi|reconcile (the|our|my|these|two|both|bank|invoices|accounts|payments|transactions)|rapproch(er|ement) (les|des|bancaire)'
-printf '%s' "$lower" | grep -Eq "$pattern|$wide" || exit 0
+# A schedule word alone (daily, weekly, monthly, cron) is also said in
+# passing: in a question about it, as the name of a thing that exists (« the
+# weekly report », « my cron job failed »). It counts with the shape of a
+# request around it: the cadence closing an action (« run this script
+# daily »), a deliverable asked at a cadence (« send me a weekly digest »),
+# a cron job to create (« a cron job that … », « add it to cron »).
+ends='( at | on | and | so |[.!?,;:]|\\[nrt]|$)'
+asked="(^|[^a-z])(send|email|mail|post|publish|deliver|run|check|sync|fetch|pull|export|back ?up|remind|refresh|scan) [^.?!]{0,60}(daily|weekly|monthly)$ends"
+asked="$asked|(^|[^a-z])(send|email|mail|post|publish|deliver|give me|want|need|prepare|generate|produce|schedule|set up|automate) [^.?!]{0,40}(daily|weekly|monthly) (report|digest|summary|recap|backup|export|newsletter|email|reminder|briefing|brief|update|check|scan|audit|sync)"
+asked="$asked|cron ?job (that|to|which) |(^|[^a-z])(add|put|move|run|schedule) [^.?!]{0,40} (as|in|to|with|via|using) (a )?cron( ?job)?$ends"
+printf '%s' "$lower" | grep -Eq "$pattern|$wide|$asked" || exit 0
 
 session="$(printf '%s' "$input" | grep -o '"session_id"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/' | tr -cd 'A-Za-z0-9_-')"
 dir="${CLAUDE_PLUGIN_DATA:-${TMPDIR:-/tmp}}"

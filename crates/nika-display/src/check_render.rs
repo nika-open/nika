@@ -553,13 +553,14 @@ fn render_report_hints<'a>(
         } else {
             String::new()
         };
+        // An advice may quote the file's own words, a permit entry among them: shown escaped.
         let _ = writeln!(
             out,
             " {} {}     [{}] {}{}",
             t.paint(Role::Accent, "↳"),
             t.paint(Role::Strong, "HINT"),
             identity,
-            display_advice,
+            escape_controls(display_advice),
             suffix,
         );
     }
@@ -700,8 +701,12 @@ fn findings_line(
 #[must_use]
 pub fn boundary_clauses(report: &CheckReport) -> (String, String) {
     let grade = nika_check::risk_grade(report);
+    // The grants are the file's own words: a special character of one is shown escaped.
     (
-        format!("permits {}", permits_glance::permits_glance(report)),
+        format!(
+            "permits {}",
+            escape_controls(&permits_glance::permits_glance(report))
+        ),
         format!("risk {}{}", grade.as_str(), risk_handle(report, grade)),
     )
 }
@@ -835,7 +840,7 @@ pub fn risk_handle(report: &CheckReport, grade: nika_check::RiskGrade) -> String
     if !grants.is_empty() {
         parts.push(format!(
             "no ceiling on the grant: {} · narrow it to what the body reaches (`{} check --infer-permits <file>` derives that boundary)",
-            grants.join(" · "),
+            escape_controls(&grants.join(" · ")),
             crate::program::program()
         ));
     }
@@ -1522,28 +1527,33 @@ fn permits_escape_rows(out: &mut String, report: &CheckReport, t: Theme) {
         } else {
             "NIKA-SEC-004"
         };
+        // The detail and the fix quote the file's own words, permit entries among them.
+        let row = format!(
+            "[{code} · {}] task `{}` · {}{fix}",
+            e.category, e.task, e.detail
+        );
         let _ = writeln!(
             out,
-            " {} {}  [{code} · {}] task `{}` · {}{fix}",
+            " {} {}  {}",
             mark(t, false),
             t.paint(Role::Strong, "PERMITS"),
-            e.category,
-            e.task,
-            e.detail,
+            escape_controls(&row),
         );
     }
     for sink in &report.sink_findings {
         // NEP-0006 · the finding's own code (the same one findings[] and
         // extra_conformance_codes read).
         let code = sink.wire_code();
+        let row = format!(
+            "[{code}] task `{}` · {} · fix: {}",
+            sink.task, sink.detail, sink.fix
+        );
         let _ = writeln!(
             out,
-            " {} {}  [{code}] task `{}` · {} · fix: {}",
+            " {} {}  {}",
             mark(t, false),
             t.paint(Role::Strong, "PERMITS"),
-            sink.task,
-            sink.detail,
-            sink.fix,
+            escape_controls(&row),
         );
     }
     for taint in &report.permit_taints {
@@ -1555,13 +1565,13 @@ fn permits_escape_rows(out: &mut String, report: &CheckReport, t: Theme) {
             .as_deref()
             .map(|f| format!(" · fix: {f}"))
             .unwrap_or_default();
+        let row = format!("[{code}] task `{}` · {}{fix}", taint.task, taint.detail);
         let _ = writeln!(
             out,
-            " {} {}  [{code}] task `{}` · {}{fix}",
+            " {} {}  {}",
             mark(t, false),
             t.paint(Role::Strong, "PERMITS"),
-            taint.task,
-            taint.detail,
+            escape_controls(&row),
         );
     }
 }
@@ -1588,8 +1598,9 @@ fn loopback_declassification_lines(out: &mut String, wf: &RawWorkflow, t: Theme)
                 t.paint(
                     Role::Dim,
                     &format!(
-                        "`{entry}` — exact loopback literal: the explicit permit \
-                         clears the always-on SSRF floor (NIKA-SEC-005) for that host"
+                        "`{}` — exact loopback literal: the explicit permit \
+                         clears the always-on SSRF floor (NIKA-SEC-005) for that host",
+                        escape_controls(entry)
                     )
                 ),
             );

@@ -33,7 +33,8 @@ pub(super) fn hints_and_verdict(
     }
     // NIKA-DRIFT-001 rows — the declared-vs-unused family, computed at
     // this edge (super::drift); the code-first bracket voice matches the
-    // PERMITS rows (`[NIKA-SEC-005 · net]`).
+    // PERMITS rows (`[NIKA-SEC-005 · net]`). An advice quotes the permit
+    // entry it is about, the file's own words: shown escaped.
     for advice in drift_hints {
         let _ = writeln!(
             out,
@@ -41,7 +42,7 @@ pub(super) fn hints_and_verdict(
             t.paint(Role::Accent, "↳"),
             t.paint(Role::Strong, "HINT"),
             nika_dap::drift::DRIFT_CODE,
-            advice
+            crate::render::escape_controls(advice)
         );
     }
     // The stranger's first trap (V-arc F1): statically-resolvable

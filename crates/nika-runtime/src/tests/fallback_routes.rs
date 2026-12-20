@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 
 use nika_kernel::ai::harness::{
     DynAgentBackend, HarnessError, HarnessEvent, HarnessEventStream, HarnessOutcome,
-    HarnessRequest, TurnFailureCategory,
+    HarnessRequest, HarnessStop, HarnessStopReason, TurnFailureCategory,
 };
 use nika_kernel::ai::provider::{ProviderError, ProviderHttpError};
 use nika_kernel_mock::{
@@ -530,7 +530,8 @@ async fn a_list_with_no_admissible_route_refuses_the_run() {
     let wf = parse(SEATS);
     let plan = plan(&wf, &[]);
     assert!(!plan.is_admitted(), "no route of the list can be admitted");
-    let Some(nika_providers::PlanRefusal::Pin(nika_providers::PinRefusal::NoPath { message })) =
+    // Every adapter is absent: the list is refused as its selection alone is (NIKA-1803).
+    let Some(nika_providers::PlanRefusal::Pin(nika_providers::PinRefusal::Unavailable { message })) =
         plan.refusal()
     else {
         panic!("one refusal for the list: {:?}", plan.refusal());
@@ -890,4 +891,307 @@ async fn a_handover_the_cap_cannot_pay_is_refused_before_the_next_route_is_asked
     let record = routes_tried(&events).expect("a list records");
     assert_eq!(record.as_array().map(Vec::len), Some(1));
     assert_eq!(record[0]["left"], "quota");
+}
+
+/// The spec checkout the conformance suites read: `$NIKA_SPEC_DIR`, else the sibling checkout.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "harness plumbing, as the conformance suites read it: no secret is read"
+)]
+fn spec_dir() -> std::path::PathBuf {
+    std::env::var_os("NIKA_SPEC_DIR").map_or_else(
+        || std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../spec"),
+        std::path::PathBuf::from,
+    )
+}
+
+/// A seat staged from one route of a fixture's `access_routes` (spec conformance,
+/// `runtime/access-harness/README.md`): the models its session advertises and how it answers the
+/// first prompt. A model it does not advertise is refused before any prompt.
+struct WorldSeat {
+    models: Vec<String>,
+    prompt: String,
+    prompts: Mutex<usize>,
+}
+
+impl DynAgentBackend for WorldSeat {
+    fn run_agent_boxed(
+        &self,
+        request: HarnessRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<HarnessEventStream, HarnessError>> + Send + '_>> {
+        let offered = (request.requested_model.as_ref()).is_none_or(|m| self.models.contains(m));
+        if offered {
+            *self.prompts.lock().expect("prompts") += 1;
+        }
+        let prompt = self.prompt.clone();
+        let stop = request.stop.clone();
+        let serving = stop.as_ref().map(HarnessStop::serve);
+        Box::pin(async move {
+            if !offered {
+                return Err(HarnessError::Selection {
+                    reason: "the session does not advertise the model".to_owned(),
+                });
+            }
+            let quota = || HarnessError::TurnFailed {
+                category: TurnFailureCategory::Limit,
+                retry_offered: false,
+                reason: "usage quota spent".to_owned(),
+                quota: Some(nika_kernel::ai::harness::SeatQuota::unread()),
+            };
+            let chunk = || {
+                Ok(HarnessEvent::MessageChunk {
+                    text: "a first update".to_owned(),
+                })
+            };
+            let events: Vec<Result<HarnessEvent, HarnessError>> = match prompt.as_str() {
+                "session_dies" => vec![Err(HarnessError::Session {
+                    reason: "the session ended after the prompt".to_owned(),
+                })],
+                "quota_spent" => vec![Err(quota())],
+                "quota_after_update" => vec![chunk(), Err(quota())],
+                // It never answers: only a stop the task's timeout asks ends the turn, handed
+                // back cancelled, as an adapter that honours the stop does.
+                "no_answer" => {
+                    let Some(stop) = stop else {
+                        return Ok(Box::pin(futures_util::stream::pending()) as HarnessEventStream);
+                    };
+                    let turn = async move {
+                        let _serving = serving;
+                        stop.requested().await;
+                        let mut outcome = HarnessOutcome::new("");
+                        outcome.stop_reason = Some(HarnessStopReason::Cancelled);
+                        Ok(HarnessEvent::Completed {
+                            outcome: Box::new(outcome),
+                        })
+                    };
+                    return Ok(Box::pin(futures_util::stream::once(turn)) as HarnessEventStream);
+                }
+                _ => vec![Ok(HarnessEvent::Completed {
+                    outcome: Box::new(HarnessOutcome::new("one sentence")),
+                })],
+            };
+            Ok(Box::pin(futures_util::stream::iter(events)) as HarnessEventStream)
+        })
+    }
+}
+
+/// The provider a seat of the fixtures serves, as its probe row lists it.
+fn serves(route: &str) -> &'static str {
+    match route {
+        "codex" => "openai",
+        "claude-code" => "anthropic",
+        _ => "gemini",
+    }
+}
+
+/// The probe rows and the seats a fixture's route world stages: a route whose ACP adapter is
+/// absent has neither, so its direct CLI never answers in its place.
+fn staged(world: &Value) -> (Vec<ProviderProbe>, Vec<(String, Arc<WorldSeat>)>) {
+    let routes = world["access_routes"].as_object().expect("a route world");
+    let mut probes = Vec::new();
+    let mut seats = Vec::new();
+    for (route, staged) in routes {
+        if staged["acp"]["available"] != true {
+            continue;
+        }
+        probes.push(harness(route, serves(route)));
+        let models = (staged["acp"]["models"].as_object().into_iter().flatten())
+            .map(|(model, _)| model.clone())
+            .collect();
+        let prompt = staged["acp"]["prompt"].as_str().unwrap_or("completes");
+        let seat = Arc::new(WorldSeat {
+            models,
+            prompt: prompt.to_owned(),
+            prompts: Mutex::new(0),
+        });
+        seats.push((route.clone(), seat));
+    }
+    (probes, seats)
+}
+
+/// The plan of `wf`'s one `agent:` task on `model` over `probes`, its route read with `inputs`.
+fn fixture_plan(
+    wf: &RawWorkflow,
+    model: &str,
+    probes: &[ProviderProbe],
+    inputs: &std::collections::BTreeMap<String, Value>,
+) -> ExecutionAccessPlan {
+    let task = &wf.tasks[0].value;
+    let selection = nika_schema::selection::Selection::of_task(wf, task).expect("a model task");
+    let alternatives = (selection.alternatives().into_iter())
+        .map(|(route, model)| (route, model.map(str::to_owned)))
+        .collect();
+    let asked = selection.requirement(inputs).expect("rendered");
+    let ask = RouteAsk::new(
+        vec![ModelNeed::new(model, false, true)],
+        VerbNeeds::new(false, true),
+    )
+    .asking(asked)
+    .with_alternatives(alternatives);
+    ExecutionAccessPlan::resolve(Some(&ask), &[], probes, None)
+}
+
+/// A refusal `expected` names (its code and the words it contains) held by `plan`'s.
+fn refused_as(plan: &ExecutionAccessPlan, admission: &Value) -> Result<(), String> {
+    let Some(nika_providers::PlanRefusal::Pin(refusal)) = plan.refusal() else {
+        return Err(format!(
+            "admitted, or refused by no pin: {:?}",
+            plan.refusal()
+        ));
+    };
+    let refused = crate::admit::map_pin_refusal(refusal.clone());
+    let code = nika_error::traits::NikaErrorCode::nika_code(&refused).to_string();
+    let words = refused.to_string();
+    let named = (admission["witness_contains"]
+        .as_array()
+        .into_iter()
+        .flatten())
+    .filter_map(Value::as_str)
+    .all(|word| words.contains(word));
+    (admission["error_code"] == code.as_str() && named)
+        .then_some(())
+        .ok_or_else(|| format!("refused {code}: {words}"))
+}
+
+/// The run's events judged as `expected` says, with `prompts` the prompts that went out.
+fn judged(expected: &Value, ok: bool, events: &[Event], prompts: usize) -> Result<(), String> {
+    let last = terminal(events);
+    let state = if ok { "success" } else { "failure" };
+    let status = if last.kind == EventKind::TaskCompleted {
+        "success"
+    } else {
+        "failure"
+    };
+    let detail = text(last, "detail").unwrap_or_default();
+    let (_, task) = (expected["tasks"].as_object().into_iter().flatten())
+        .next()
+        .expect("one task");
+    let code = task["error_code"].as_str();
+    let receipt = &expected["receipt"];
+    let checks = [
+        ("workflow_state", expected["workflow_state"] == state),
+        ("task_status", task["status"] == status),
+        (
+            "error_code",
+            code.is_none_or(|code| detail.starts_with(code)),
+        ),
+        (
+            "access_via",
+            text(last, "access_id") == receipt["access_via"].as_str(),
+        ),
+        (
+            "routes_tried",
+            routes_tried(events).as_ref() == Some(&receipt["routes_tried"]),
+        ),
+        (
+            "acp_prompts",
+            expected["observed"]["acp_prompts"] == prompts,
+        ),
+    ];
+    let failed: Vec<&str> = (checks.iter())
+        .filter(|(_, held)| !held)
+        .map(|(what, _)| *what)
+        .collect();
+    failed.is_empty().then_some(()).ok_or_else(|| {
+        format!(
+            "{failed:?} · {state} · {detail} · via {:?} · routes {:?} · prompts {prompts}",
+            text(last, "access_id"),
+            routes_tried(events)
+        )
+    })
+}
+
+/// One fixture of `runtime/access-harness` 040-047 run through the plan, the walk and a seat
+/// per route its world stages, judged as its `expected-run.json` says: the admission (and the
+/// refusal's code and words), the run's and the task's state and code, the route that served,
+/// `routes_tried`, and how many prompts went out in all. The four facts of a receipt need the
+/// ACP client itself, which these seats stand in for: they are the client's own suites'.
+async fn fixture_holds(dir: &std::path::Path) -> Result<(), String> {
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).expect("fixture file");
+    let wf = parse(&read("input.nika"));
+    let world: Value = serde_json::from_str(&read("run.json")).expect("run.json");
+    let expected: Value = serde_json::from_str(&read("expected-run.json")).expect("expected");
+    let inputs: std::collections::BTreeMap<String, Value> = (world["inputs"].as_object())
+        .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        .unwrap_or_default();
+    let (probes, seats) = staged(&world);
+    let model = wf.model.as_ref().expect("an envelope model").value.clone();
+    let plan = fixture_plan(&wf, &model, &probes, &inputs);
+    if expected["admission"]["accepted"] == false {
+        return refused_as(&plan, &expected["admission"]);
+    }
+    if !plan.is_admitted() {
+        return Err(format!("refused: {:?}", plan.refusal()));
+    }
+    let project = Project::new(
+        dir.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("fixture"),
+    );
+    let invoke = Arc::new(InvokeVerb::new(Arc::new(MockToolExecutor::new())));
+    let registry =
+        nika_providers::ProviderRegistry::without_http(nika_providers::ProvidersConfig::new());
+    let mut runtime: Seated = Runtime::new(
+        ExecVerb::new(Arc::new(MockShell::new())),
+        Arc::clone(&invoke),
+        InferVerb::new(Arc::new(registry), &model),
+        AgentVerb::new(
+            Arc::new(MockProvider::new("mock")),
+            invoke,
+            Arc::new(MockToolDefinitionProvider::new()),
+            &model,
+        ),
+        MockClock::new(),
+        RuntimeConfig::default().with_sandbox_root(project.0.clone()),
+    );
+    for (route, seat) in &seats {
+        let backend = Arc::clone(seat) as Arc<dyn DynAgentBackend>;
+        runtime = (runtime.with_harness_backend(backend, route.clone())).expect("seated");
+    }
+    let runtime = (runtime.with_access_plan(plan)).with_var_overrides(inputs);
+    let mut sink = VecSink::new();
+    let report = nika_check::check(&wf);
+    let outcome = runtime
+        .run(&wf, &report, &mut DeterministicStamper::new(), &mut sink)
+        .await
+        .expect("the run settles");
+    let prompts: usize = (seats.iter())
+        .map(|(_, seat)| *seat.prompts.lock().expect("prompts"))
+        .sum();
+    judged(&expected, outcome.ok, &sink.into_events(), prompts)
+}
+
+/// The runtime fixtures of a `fallback:` list (spec 01 §run · Declared alternatives), named one
+/// by one so a pin without one fails here: each runs through the plan, the walk and the seats
+/// its route world stages.
+#[tokio::test]
+async fn the_fallback_fixtures_of_the_pinned_spec_hold() {
+    const FIXTURES: [&str; 8] = [
+        "040-file-fallback-unreachable-at-launch-second-serves",
+        "041-file-fallback-model-not-offered-second-serves",
+        "042-file-fallback-seat-quota-after-prompt-never-tries-second",
+        "043-file-fallback-timeout-never-tries-second",
+        "044-file-fallback-session-death-never-tries-second",
+        "045-file-fallback-no-route-admissible-refused",
+        "046-file-fallback-rendered-selection-not-tried-twice",
+        "047-file-fallback-quota-after-update-never-tries-second",
+    ];
+    let root = spec_dir().join("conformance/tests/runtime/access-harness");
+    assert!(
+        root.is_dir(),
+        "access-harness tier missing: {} — set NIKA_SPEC_DIR",
+        root.display()
+    );
+    let mut failures = Vec::new();
+    for name in FIXTURES {
+        let dir = root.join(name);
+        assert!(
+            dir.is_dir(),
+            "the pinned spec lacks {name} — set NIKA_SPEC_DIR"
+        );
+        if let Err(why) = fixture_holds(&dir).await {
+            failures.push(format!("{name} · {why}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

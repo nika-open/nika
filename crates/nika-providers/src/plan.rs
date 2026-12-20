@@ -243,7 +243,9 @@ impl Routes {
     }
 
     /// A list none of whose routes a launch admits refuses the run as a single route does, its
-    /// refusal naming each route and why (spec 17 §Routes tried): it rides the selection's own.
+    /// refusal naming each route and why (spec 01 §run · Declared alternatives, « At launch »;
+    /// 17 §Routes tried): it rides the selection's own refusal, whose class, and so whose code,
+    /// it keeps.
     fn name_every_route(&mut self) {
         let listed = std::iter::once(&self.taken).chain(&self.alternatives);
         if self.alternatives.is_empty() || listed.clone().any(RoutePlan::is_admitted) {
@@ -259,11 +261,13 @@ impl Routes {
                 format!("{place}: {why}")
             })
             .collect();
-        self.taken.pin_refusal = Some(PinRefusal::NoPath {
-            message: format!(
-                "no route of the `fallback:` list can be admitted here (nothing ran) — {}",
-                named.join(" · ")
-            ),
+        let message = format!(
+            "no route of the `fallback:` list can be admitted here (nothing ran) — {}",
+            named.join(" · ")
+        );
+        self.taken.pin_refusal = Some(match self.taken.pin_refusal.take() {
+            Some(refusal) => declared::reworded(refusal, |_| message.clone()),
+            None => PinRefusal::NoPath { message },
         });
     }
 

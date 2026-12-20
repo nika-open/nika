@@ -13,8 +13,10 @@
   destination, and prices the ceiling at the dearest route. At launch a route of a list that cannot be admitted (no
   adapter or sign-in here, a route id no one knows, or a protocol, profile,
   model, tier or effort it does not offer) no longer refuses the run while
-  another route of its list can, and is recorded as left at launch. An
-  `--access` is judged against the selection's own `via:`. A run
+  another route of its list can, and is recorded as left at launch; a list
+  none of whose routes can be admitted refuses the run as its selection alone
+  would, with the same code. An `--access` is judged against the selection's
+  own `via:`. A run
   takes the next route only when the route in force served nothing on every
   attempt: refused at launch, a session that refused the selection before its
   prompt, or an API's first request refused before any content by a typed

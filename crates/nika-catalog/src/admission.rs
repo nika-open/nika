@@ -755,6 +755,41 @@ mod route_tests {
             );
         }
     }
+    /// A curated row never promises a longer answer than its route's tariff
+    /// admits. `nika check` reads the row and admission reads the tariff, so
+    /// a row left behind by a refreshed tariff lets a file pass the check
+    /// and be refused at the door. Windows are not compared: a tariff bounds
+    /// one below its row where the provider prices a longer request higher.
+    #[cfg(feature = "providers")]
+    #[test]
+    fn no_curated_row_promises_more_output_than_its_tariff_admits() {
+        let mut compared = Vec::new();
+        for t in tariffs() {
+            let rows = crate::find_provider(t.provider)
+                .into_iter()
+                .flat_map(|p| p.models.iter())
+                .filter(|m| m.model == t.model);
+            for row in rows {
+                assert!(
+                    row.max_output_tokens <= t.max_output_tokens,
+                    "{}/{}: the row says {} output tokens, its tariff admits {}",
+                    t.provider,
+                    t.model,
+                    row.max_output_tokens,
+                    t.max_output_tokens
+                );
+                compared.push((t.provider, t.model));
+            }
+        }
+        for route in [
+            ("openrouter", "xiaomi/mimo-v2.6-flash"),
+            ("openrouter", "z-ai/glm-5.3-flash"),
+            ("anthropic", "claude-fable-5-2"),
+            ("openai", "gpt-6.3-astra"),
+        ] {
+            assert!(compared.contains(&route), "{route:?} was not compared");
+        }
+    }
     #[test]
     fn scaleway_route_is_eur_and_never_a_usd_allowance() {
         let url = "https://api.scaleway.ai/v1/chat/completions";

@@ -282,12 +282,14 @@ const PAGES: &[Page] = &[
     },
     Page {
         names: &["mise exec", "mise x"],
-        valued: "cjC",
-        switches: "h",
+        valued: "cjCE",
+        switches: "hqyv",
         long_valued: &[
             "command",
             "jobs",
             "cd",
+            "env",
+            "log-level",
             "allow-env",
             "allow-net",
             "allow-connect-port",
@@ -307,6 +309,13 @@ const PAGES: &[Page] = &[
             "no-deps",
             "raw",
             "secrets-all",
+            "quiet",
+            "verbose",
+            "yes",
+            "silent",
+            "locked",
+            "debug",
+            "trace",
         ],
         elsewhere: &["C", "cd"],
         before: "-- ",
@@ -1122,6 +1131,8 @@ fn a_known_wrapper_runs_the_command_behind_its_words() {
                 "op --account team item get nika run bad.nika",
                 Want::NotOurs,
             ),
+            // A word python-dotenv reads as a command of its own is the
+            // program npm's dotenv runs: neither is nika.
             ("dotenv set nika run", Want::NotOurs),
             ("dotenv get nika run bad.nika", Want::NotOurs),
             ("dotenv -f nika run bad.nika", Want::NotOurs),
@@ -1142,6 +1153,16 @@ fn a_known_wrapper_runs_the_command_behind_its_words() {
                 Want::Refused,
             ),
             ("mise -C sub exec -- nika run wf.nika", Want::Elsewhere),
+            // mise's own options stand before its command or after it.
+            ("mise -q exec -- nika run wf.nika", Want::Clean),
+            (
+                "mise -qy -E staging --log-level debug exec -- nika run bad.nika",
+                Want::Refused,
+            ),
+            (
+                "mise --silent --trace x -v -- nika run bad.nika",
+                Want::Refused,
+            ),
             ("mise exec --cd=sub -c 'nika run @bad'", Want::Refused),
             ("mise exec node@24 -- node -v", Want::NotOurs),
             ("mise exec node@24 -c 'npm test'", Want::NotOurs),
@@ -1157,6 +1178,102 @@ fn a_known_wrapper_runs_the_command_behind_its_words() {
             ("echo nika run bad.nika", Want::NotOurs),
             ("caffeinate ssh host nika run bad.nika", Want::NotOurs),
         ],
+    );
+}
+
+/// Two programs answer to `dotenv`. python-dotenv runs the command after
+/// `dotenv run`; npm's dotenv-cli runs the words its options leave, read
+/// as minimist reads them: an option takes the next word unless that word
+/// is an option, `--no-NAME` and a value after `=` take none, and every
+/// word after a lone `--` joins the command. The guard reads the line both
+/// ways and keeps the worse.
+#[test]
+fn both_dotenv_programs_are_read() {
+    let dir = room();
+    assert_lines(
+        dir.path(),
+        &[
+            ("dotenv -- nika run bad.nika", Want::Refused),
+            ("dotenv -e .env.local -- nika run bad.nika", Want::Refused),
+            (
+                "dotenv -e .env -e .env.local -v A=1 -c production -- nika run bad.nika",
+                Want::Refused,
+            ),
+            ("dotenv -v A=1 -- nika run wf.nika", Want::Clean),
+            ("dotenv -o -- nika run wf.nika", Want::Clean),
+            // `-c` takes a word only when it is no option.
+            ("dotenv -c -- nika run bad.nika", Want::Refused),
+            ("dotenv -c -e .env -- nika run wf.nika", Want::Clean),
+            ("dotenv -oc production -- nika run bad.nika", Want::Refused),
+            // Without `--`, the words the options leave, wherever they
+            // stand, and an option takes the word after it.
+            ("dotenv nika run bad.nika", Want::Refused),
+            ("dotenv -e .env nika run bad.nika", Want::Refused),
+            ("dotenv nika -e .env run bad.nika", Want::Refused),
+            ("dotenv -o x nika run bad.nika", Want::Refused),
+            ("dotenv -e nika run bad.nika", Want::NotOurs),
+            // A value in the option's own word, and `--no-NAME`, take none.
+            ("dotenv -e=.env nika run bad.nika", Want::Refused),
+            ("dotenv --file=.env nika run bad.nika", Want::Refused),
+            ("dotenv --no-expand nika run bad.nika", Want::Refused),
+            ("dotenv -e5 nika run bad.nika", Want::Refused),
+            ("dotenv -e.env nika run bad.nika", Want::Refused),
+            ("dotenv -e- nika run bad.nika", Want::Refused),
+            ("dotenv -e5. nika run bad.nika", Want::Refused),
+            ("dotenv -e= nika run bad.nika", Want::Refused),
+            // The words after `--` are the command as they stand; before
+            // it, a word that looks like an option is no value, and a
+            // short option takes no empty word where a long one does.
+            ("dotenv -c -- nika -e x run bad.nika", Want::NotOurs),
+            ("dotenv -c --debug nika run bad.nika", Want::NotOurs),
+            ("dotenv -e ---x nika run bad.nika", Want::Refused),
+            ("dotenv -e '' nika run bad.nika", Want::NotOurs),
+            ("dotenv --debug '' nika run bad.nika", Want::Refused),
+            // minimist's own edges, which python-dotenv does not know.
+            ("dotenv --=x nika run bad.nika", Want::Elsewhere),
+            ("dotenv --no- nika run bad.nika", Want::Elsewhere),
+            ("dotenv -15 nika run bad.nika", Want::Elsewhere),
+            // A value the shell computes may be no word at all.
+            ("dotenv -e $ENVFILE -- nika run wf.nika", Want::Clean),
+            ("dotenv -e $X x nika run @bad", Want::Refused),
+            ("dotenv -e .env -- echo nika run bad.nika", Want::NotOurs),
+            ("dotenv -p NODE_ENV", Want::NotOurs),
+            // A `cd` behind it leaves the directory unknown, as behind any
+            // wrapper.
+            ("dotenv cd sub; nika run wf.nika", Want::Elsewhere),
+        ],
+    );
+}
+
+/// npm's dotenv reads each set of values the shell may leave out once, as
+/// a wrapper does, within the line's share: forty of them answer in
+/// bounded time, and the run its first reading finds stays refused, also
+/// where python-dotenv's reading of the line spends the whole share. A
+/// thread, so a guard that never answers fails this test.
+// disallowed_methods: `std::thread::spawn` — a bounded wait needs a second
+// thread; no runtime is involved (the tests.rs precedent).
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn dotenv_reads_its_computed_values_within_the_share() {
+    let dir = room();
+    let here = dir.path().to_path_buf();
+    let lines = [
+        format!("dotenv {}nika run bad.nika", "-e $X ".repeat(40)),
+        format!("dotenv {}-- nika run bad.nika", "--file=$X ".repeat(40)),
+    ];
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let verdicts: Vec<Verdict> = lines
+            .iter()
+            .map(|line| judge_line(line, Some(&here)))
+            .collect();
+        tx.send(verdicts).ok();
+    });
+    let got = rx.recv_timeout(std::time::Duration::from_secs(20));
+    assert!(
+        got.as_ref()
+            .is_ok_and(|verdicts| verdicts.iter().all(|v| meets(Want::Refused, v))),
+        "{got:?}"
     );
 }
 

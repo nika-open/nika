@@ -4,13 +4,14 @@
 //! A wrapper runs the command that follows its own words (`env` · `sudo`
 //! · `nice` · `command` · `nohup` · `stdbuf` · `setsid` · `time` ·
 //! `timeout` · `exec`, and the `g`-prefixed GNU names Homebrew installs;
-//! `caffeinate` · `doas` · `arch`; `op run` · `dotenv run` · `mise exec`).
+//! `caffeinate` · `doas` · `arch`; `op run` · `dotenv` · `mise exec`).
 //! Each has its own grammar: the options that take a value and those that
 //! take none, those that start the command in another directory or under
 //! another root, the words that set a variable, for `env` the string it
 //! splits into words of its own, and for `mise` the line a shell runs.
 //! The guard reads those words as the wrapper does, then judges the
-//! command they leave.
+//! command they leave. Two programs answer to `dotenv`, python-dotenv's
+//! `dotenv run` and npm's dotenv-cli: the line is read as each reads it.
 //!
 //! The list is closed. A program off it runs its own words, and a `nika
 //! run` among them is that program's affair (`echo nika run x` · `ssh
@@ -339,22 +340,37 @@ const OP: Grammar = Grammar {
 };
 
 /// `dotenv run` of python-dotenv, with the options of the `dotenv` group.
+/// The options of npm's dotenv-cli are known too: that program has a
+/// reading of its own ([`dotenv_cli`]), and python-dotenv runs nothing on
+/// an option it does not have.
 const DOTENV: Grammar = Grammar {
-    valued: "fqe",
+    valued: "fqecvp",
+    flags: "o",
     long_valued: &["file", "quote", "export"],
-    long_flags: &["override", "no-override", "help", "version"],
+    long_flags: &[
+        "override",
+        "no-override",
+        "no-expand",
+        "debug",
+        "quiet",
+        "help",
+        "version",
+    ],
     sub: &["run"],
     ..PLAIN
 };
 
-/// `mise exec` (`mise x`), with mise's `-C` that starts it elsewhere.
+/// `mise exec` (`mise x`), with mise's own options, `-C` among them, which
+/// starts it elsewhere.
 const MISE: Grammar = Grammar {
-    valued: "cjC",
-    flags: "h",
+    valued: "cjCE",
+    flags: "hqyv",
     long_valued: &[
         "command",
         "jobs",
         "cd",
+        "env",
+        "log-level",
         "allow-env",
         "allow-net",
         "allow-connect-port",
@@ -374,6 +390,13 @@ const MISE: Grammar = Grammar {
         "no-deps",
         "raw",
         "secrets-all",
+        "quiet",
+        "verbose",
+        "yes",
+        "silent",
+        "locked",
+        "debug",
+        "trace",
         "help",
         "version",
     ],
@@ -445,7 +468,6 @@ impl Grammar {
             "doas" => DOAS,
             "arch" => ARCH,
             "op" => OP,
-            "dotenv" => DOTENV,
             "mise" => MISE,
             _ => PLAIN,
         }
@@ -651,7 +673,141 @@ pub(super) fn command(
     ctx: SegCtx,
     cwd: &mut Option<PathBuf>,
 ) -> Option<Verdict> {
-    read(&Grammar::of(name), words, ctx, cwd, Seen::default(), 0)
+    if name != "dotenv" {
+        return read(&Grammar::of(name), words, ctx, cwd, Seen::default(), 0);
+    }
+    // npm's dotenv-cli answers to the same name. Its reading comes first:
+    // the run it finds is judged before the line's share can run out.
+    let mut here = cwd.clone();
+    let npm = dotenv_cli(words, ctx, &mut here, 1);
+    let python = read(&DOTENV, words, ctx, cwd, Seen::default(), 0);
+    if here != *cwd {
+        *cwd = None;
+    }
+    worse(npm, python)
+}
+
+/// npm's dotenv-cli reads its words as minimist does: every word after the
+/// first lone `--` joins the command; before it, an option takes the next
+/// word as its value unless that word looks like an option (a short one
+/// takes no empty word either), and every other word joins the command
+/// wherever it stands. A value the shell computes may be no word at all:
+/// the line is read without each such word too, each set of them once
+/// (`from`), as a wrapper's own words are ([`read`]).
+fn dotenv_cli(
+    words: &[&Tok],
+    ctx: SegCtx,
+    cwd: &mut Option<PathBuf>,
+    from: usize,
+) -> Option<Verdict> {
+    if ctx.depth > MAX_NESTING {
+        *cwd = None;
+        return Some(too_deep());
+    }
+    let before = cwd.clone();
+    let mut command: Vec<&Tok> = Vec::with_capacity(words.len());
+    let mut gone = Vec::new();
+    let mut k = 1;
+    while let Some(&word) = words.get(k) {
+        k += 1;
+        let t = word.text.as_str();
+        if t == "--" {
+            command.extend_from_slice(words.get(k..).unwrap_or_default());
+            break;
+        }
+        if !minimist_option(t) {
+            command.push(word);
+            continue;
+        }
+        if takes_the_next(t)
+            && let Some(next) = words.get(k)
+            && next.text != "--"
+            && (t.starts_with("--") || !next.text.is_empty())
+            && !looks_like_an_option(&next.text)
+        {
+            if next.may_be_gone() {
+                gone.push(k);
+            }
+            k += 1;
+        }
+    }
+    let mut found = analyze_command(&command, ctx, cwd);
+    let again = bytes(words)
+        .saturating_add(words.len())
+        .saturating_add(ONE_READING);
+    for at in gone.into_iter().filter(|at| *at >= from) {
+        if !reads_on(again) {
+            *cwd = None;
+            return worse(found, Some(too_long()));
+        }
+        let mut without = words.to_vec();
+        without.remove(at);
+        let deeper = SegCtx {
+            depth: ctx.depth + 1,
+            written: ctx.written.less(false),
+            ..ctx
+        };
+        let mut here = before.clone();
+        found = worse(found, dotenv_cli(&without, deeper, &mut here, at));
+    }
+    found
+}
+
+/// Whether minimist reads a word as an option: `--NAME`, or `-` and a
+/// letter that is no `-`. `--`, `-` and any other word are no option.
+fn minimist_option(t: &str) -> bool {
+    match t.as_bytes() {
+        [b'-', b'-', _, ..] => true,
+        [b'-', second, ..] => *second != b'-',
+        _ => false,
+    }
+}
+
+/// Whether minimist keeps a word from being an option's value: `-` or
+/// `--`, then a letter that is no `-`.
+fn looks_like_an_option(t: &str) -> bool {
+    matches!(t.as_bytes(), [b'-', c, ..] if *c != b'-')
+        || matches!(t.as_bytes(), [b'-', b'-', c, ..] if *c != b'-')
+}
+
+/// Whether a minimist option takes the next word as its value: not after
+/// `--no-NAME`, nor when its own word holds the value (`--NAME=value`;
+/// `-e=x` · `-e5` · `-e.env`, where a letter meets an `=`, a number at the
+/// end of the word or a sign; `-e-`).
+fn takes_the_next(t: &str) -> bool {
+    if let Some(long) = t.strip_prefix("--") {
+        let inline = long.char_indices().skip(1).any(|(_, c)| c == '=');
+        let negated = long
+            .strip_prefix("no-")
+            .is_some_and(|name| !name.is_empty());
+        return !inline && !negated;
+    }
+    let chars: Vec<char> = t.chars().collect();
+    let Some((&last, letters)) = chars.split_last() else {
+        return false;
+    };
+    let letters = letters.get(1..).unwrap_or_default();
+    for (j, letter) in letters.iter().enumerate() {
+        let rest: String = chars[j + 2..].iter().collect();
+        let alpha = letter.is_ascii_alphabetic();
+        if alpha && (rest.starts_with('=') || ends_in_a_number(&rest)) {
+            return false;
+        }
+        if letters
+            .get(j + 1)
+            .is_some_and(|c| !c.is_ascii_alphanumeric() && *c != '_')
+        {
+            return false;
+        }
+    }
+    last != '-'
+}
+
+/// Whether a text ends as minimist's number does: a digit, or a digit and
+/// a point.
+fn ends_in_a_number(text: &str) -> bool {
+    let text = text.strip_suffix('.').unwrap_or(text);
+    text.ends_with(|c: char| c.is_ascii_digit())
 }
 
 /// Read the wrapper's words as the line writes them, then once more

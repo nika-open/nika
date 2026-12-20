@@ -444,9 +444,10 @@ enum Known {
     Nika,
     /// The wrappers — the first word their own options and settings
     /// leave is the real command ([`wrap`]), under the program's name
-    /// or the `g`-prefixed one Homebrew gives the GNU program. `op`,
-    /// `dotenv` and `mise` are wrappers through one command of theirs
-    /// (`op run` · `dotenv run` · `mise exec`), and start nothing else.
+    /// or the `g`-prefixed one Homebrew gives the GNU program. `op` and
+    /// `mise` are wrappers through one command of theirs (`op run` · `mise
+    /// exec`), and start nothing else; `dotenv` is python-dotenv's or npm's,
+    /// and both readings are judged.
     /// `time` is a keyword in one place and a program in another;
     /// `command` runs a builtin in bash and the program of that name in
     /// zsh; the others start another program.

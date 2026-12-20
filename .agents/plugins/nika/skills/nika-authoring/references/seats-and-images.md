@@ -24,7 +24,8 @@ beside its `model:` (spec 01 §run):
   id, or a protocol, profile, model, tier or effort the route does not offer;
   a session that refused the selection before its prompt; an API's first
   request refused as
-  a spent quota, a rate limit, a refused key or an unserved model), never
+  a billing refusal, a spent quota, a rate limit, a refused key or an unserved
+  model), never
   after a timeout, a lost session or any output, so the same work is never
   paid twice. `nika check` judges each alternative as the selection, and the
   task's terminal frame records `routes_tried`:

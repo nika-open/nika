@@ -32,7 +32,14 @@ fn call(source: ProviderError) -> VerbInferError {
 
 #[test]
 fn every_typed_refusal_of_a_first_request_names_its_class() {
-    let cases: [(u16, Option<&str>, Option<&str>, RouteLeft); 8] = [
+    let cases: [(u16, Option<&str>, Option<&str>, RouteLeft); 9] = [
+        // `OpenAI`'s error table: an exhausted prepaid balance is a billing refusal, on 429.
+        (
+            429,
+            Some("credit_balance_exhausted"),
+            None,
+            RouteLeft::Billing,
+        ),
         (429, Some("insufficient_quota"), None, RouteLeft::Quota),
         (
             429,
@@ -68,7 +75,7 @@ fn every_typed_refusal_of_a_first_request_names_its_class() {
 
 #[test]
 fn a_status_alone_an_untyped_or_a_content_refusal_never_hands_over() {
-    let never: [(u16, Option<&str>, Option<&str>); 14] = [
+    let never: [(u16, Option<&str>, Option<&str>); 16] = [
         (403, None, None),
         (429, None, None),
         (400, None, Some("invalid_request_error")),
@@ -82,6 +89,14 @@ fn a_status_alone_an_untyped_or_a_content_refusal_never_hands_over() {
         (402, Some("key_limit_reached"), None),
         // A billing word a status alone stamps (any 402).
         (402, Some("credit_balance_exhausted"), None),
+        // A region refusal its provider documents by status and message only, and a spend
+        // limit whose word the kernel's vocabulary does not carry.
+        (
+            403,
+            Some("unsupported_country_region_territory"),
+            Some("request_forbidden"),
+        ),
+        (429, Some("project_spend_limit_exceeded"), None),
         // An in-band stream error, filed under a status the wire chose, once content began.
         (400, None, Some("rate_limit_error")),
         (400, None, Some("permission_error")),

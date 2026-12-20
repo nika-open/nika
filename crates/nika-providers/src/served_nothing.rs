@@ -24,10 +24,11 @@
 //! - On an API route, only the task's FIRST request may hand over: no round-trip of the attempt
 //!   answered before it (no round-trip of the attempt answered, no meter, at most the one
 //!   dispatch that failed). Its answer is read by the provider's typed error on the status the
-//!   provider documents for it ([`typed`]), never by a status or its words alone: a spent quota,
-//!   a rate limit, a refused credential, a credential that lacks a permission, a model the route
-//!   does not serve. An untyped 4xx, a 5xx, an overload, a refusal about the content of the
-//!   request, an error a stream carried, a timeout and a lost connection hand nothing over.
+//!   provider documents for it ([`typed`]), never by a status or its words alone: a billing
+//!   refusal, a spent quota, a rate limit, a refused credential, a credential that lacks a
+//!   permission, a model the route does not serve. An untyped 4xx, a 5xx, an overload, a
+//!   refusal about the content of the request, an error a stream carried, a timeout and a lost
+//!   connection hand nothing over.
 
 use nika_kernel::ai::harness::HarnessError;
 use nika_kernel::ai::provider::{ProviderError, ProviderHttpError};
@@ -79,7 +80,11 @@ pub fn first_request(
 
 /// The class a provider's typed refusal names: one word of the closed vocabulary its error code
 /// and type carry ([`ProviderHttpError::code`], [`ProviderHttpError::error_type`]), on the very
-/// status the provider documents for it. The pair rules out what only looks typed:
+/// status the provider documents for it: `OpenAI`'s error table documents an exhausted prepaid
+/// balance as `credit_balance_exhausted` on 429 (`billing`). A word the kernel's closed
+/// vocabulary does not carry never reaches here (`OpenAI`'s spend and usage limits), and a region
+/// refusal its provider documents by status and message alone names no word. The pair rules
+/// out what only looks typed:
 ///
 /// - an in-band error a stream carries once content began, which a wire files under a status of
 ///   its own making (`400` for an Anthropic `rate_limit_error` event);
@@ -90,7 +95,8 @@ pub fn first_request(
 /// None of those hands over.
 #[must_use]
 pub fn typed(details: &ProviderHttpError) -> Option<RouteLeft> {
-    const TYPED: [(u16, &str, RouteLeft); 6] = [
+    const TYPED: [(u16, &str, RouteLeft); 7] = [
+        (429, "credit_balance_exhausted", RouteLeft::Billing),
         (429, "insufficient_quota", RouteLeft::Quota),
         (429, "rate_limit_exceeded", RouteLeft::RateLimited),
         (429, "rate_limit_error", RouteLeft::RateLimited),

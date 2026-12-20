@@ -21,8 +21,9 @@
   takes the next route only when the route in force served nothing on every
   attempt: refused at launch, a session that refused the selection before its
   prompt, or an API's first request refused before any content by a typed
-  answer (a spent quota, a rate limit, a refused key, a permission the key
-  lacks, a model the route does not serve) on the status its provider
+  answer (a billing refusal, a spent quota, a rate limit, a refused key, a
+  permission the key lacks, a model the route does not serve) on the status
+  its provider
   documents for it. A timeout, a lost session, any output, a seat's failure
   once its prompt went out (a selection its agent moved during the turn, or
   one a re-ask's session refused, included), a status alone, an answer that

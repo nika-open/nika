@@ -219,6 +219,7 @@ pub(super) fn no_such_model(
              `model:`, or `default` for the harness's own choice){unused}",
             offered_names(option, legacy)
         ),
+        selection: None,
     }
 }
 

@@ -221,6 +221,7 @@ impl nika_verb_agent::errors::VerbAgentError
 pub fn nika_verb_agent::errors::VerbAgentError::details_of(err: &dyn nika_error::traits::NikaErrorCode) -> core::option::Option<serde_json::value::Value>
 pub fn nika_verb_agent::errors::VerbAgentError::spend(&self) -> core::option::Option<&nika_types::cost::SpendOnFailure>
 pub fn nika_verb_agent::errors::VerbAgentError::with_spend(self, incurred: nika_types::cost::SpendOnFailure) -> Self
+pub fn nika_verb_agent::errors::VerbAgentError::witnessed(&self, lane: nika_types::access::AccessPlan) -> nika_types::access::AccessPlan
 impl core::error::Error for nika_verb_agent::errors::VerbAgentError
 pub fn nika_verb_agent::errors::VerbAgentError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
 impl core::fmt::Debug for nika_verb_agent::errors::VerbAgentError
@@ -950,6 +951,7 @@ impl nika_verb_agent::errors::VerbAgentError
 pub fn nika_verb_agent::errors::VerbAgentError::details_of(err: &dyn nika_error::traits::NikaErrorCode) -> core::option::Option<serde_json::value::Value>
 pub fn nika_verb_agent::errors::VerbAgentError::spend(&self) -> core::option::Option<&nika_types::cost::SpendOnFailure>
 pub fn nika_verb_agent::errors::VerbAgentError::with_spend(self, incurred: nika_types::cost::SpendOnFailure) -> Self
+pub fn nika_verb_agent::errors::VerbAgentError::witnessed(&self, lane: nika_types::access::AccessPlan) -> nika_types::access::AccessPlan
 impl core::error::Error for nika_verb_agent::errors::VerbAgentError
 pub fn nika_verb_agent::errors::VerbAgentError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
 impl core::fmt::Debug for nika_verb_agent::errors::VerbAgentError

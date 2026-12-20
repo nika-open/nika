@@ -182,7 +182,7 @@ impl<H> InferVerb<H> {
 fn after_the_first_turn(err: VerbInferError) -> VerbInferError {
     match err {
         VerbInferError::Harness {
-            source: HarnessError::Selection { reason },
+            source: HarnessError::Selection { reason, .. },
         } => VerbInferError::Harness {
             source: HarnessError::SelectionAfterPrompt { reason },
         },

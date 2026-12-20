@@ -690,6 +690,7 @@ pub nika_kernel_ai::harness::HarnessError::Refused
 pub nika_kernel_ai::harness::HarnessError::Refused::reason: alloc::string::String
 pub nika_kernel_ai::harness::HarnessError::Selection
 pub nika_kernel_ai::harness::HarnessError::Selection::reason: alloc::string::String
+pub nika_kernel_ai::harness::HarnessError::Selection::selection: core::option::Option<alloc::boxed::Box<nika_kernel_ai::harness::HarnessSelection>>
 pub nika_kernel_ai::harness::HarnessError::SelectionAfterPrompt
 pub nika_kernel_ai::harness::HarnessError::SelectionAfterPrompt::reason: alloc::string::String
 pub nika_kernel_ai::harness::HarnessError::Session

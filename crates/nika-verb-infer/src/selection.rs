@@ -189,14 +189,51 @@ pub(crate) fn acp_evidence(
     requested_model: &str,
     outcome: &nika_kernel::ai::harness::HarnessOutcome,
 ) -> SelectionEvidence {
-    let selection = &outcome.selection;
     let source = outcome
         .observed_model_source
         .map(nika_kernel::ai::harness::ModelProvenance::as_str);
-    let configured = outcome
-        .observed_model
-        .clone()
-        .filter(|_| source != Some("accepted_request"));
+    let configured = (outcome.observed_model.clone(), source);
+    session_evidence(requirement, requested_model, configured, &outcome.selection)
+}
+
+/// The receipt of a route whose session refused the selection before its prompt, from what the
+/// client had sent it and what it reported back (`HarnessError::Selection` with its selection),
+/// by the law of [`acp_evidence`]. `None` for any other failure, and for a refusal that came
+/// before any session was configured.
+#[cfg(feature = "access-harness")]
+pub(crate) fn refused_evidence(
+    requirement: &AccessRequirement,
+    requested_model: &str,
+    err: &nika_kernel::ai::harness::HarnessError,
+) -> Option<SelectionEvidence> {
+    let nika_kernel::ai::harness::HarnessError::Selection {
+        selection: Some(selection),
+        ..
+    } = err
+    else {
+        return None;
+    };
+    let source =
+        (selection.configured_model_source).map(nika_kernel::ai::harness::ModelProvenance::as_str);
+    let configured = (selection.configured_model.clone(), source);
+    Some(session_evidence(
+        requirement,
+        requested_model,
+        configured,
+        selection,
+    ))
+}
+
+/// The receipt of one ACP session from what the client sent (`selection`) and the model it read
+/// back with how it was learned (`configured`).
+#[cfg(feature = "access-harness")]
+fn session_evidence(
+    requirement: &AccessRequirement,
+    requested_model: &str,
+    (configured, source): (Option<String>, Option<&'static str>),
+    selection: &nika_kernel::ai::harness::HarnessSelection,
+) -> SelectionEvidence {
+    let configured = configured.filter(|_| source != Some("accepted_request"));
     let model = SelectedValue::new()
         .requested(Some(requested_model.to_owned()))
         .transmitted(

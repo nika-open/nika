@@ -1107,6 +1107,10 @@ pub enum HarnessError {
     Selection {
         /// The refusal, naming the option, the value and the offer.
         reason: String,
+        /// What the client had sent the session and what the session reported back when it
+        /// refused (its `configured_*` values are that read-back), so the route left keeps its
+        /// own facts; `None` when no session was configured (a launch refused before one).
+        selection: Option<Box<HarnessSelection>>,
     },
     /// An explicit selection that did not hold once the task's prompt was sent on the route:
     /// the agent moved a model, an effort or a tier the client had applied during its turn

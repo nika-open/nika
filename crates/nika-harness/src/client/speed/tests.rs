@@ -164,7 +164,7 @@ fn ask(model: Option<&str>, effort: Option<&str>, tier: Option<&str>) -> Harness
 }
 
 fn selection_refusal(err: HarnessError) -> String {
-    let HarnessError::Selection { reason } = err else {
+    let HarnessError::Selection { reason, .. } = err else {
         panic!("a selection refusal, got {err:?}")
     };
     assert!(reason.contains("no prompt was sent"), "{reason}");
@@ -734,7 +734,7 @@ async fn a_codex_session_with_only_a_legacy_model_list_never_reaches_the_tier() 
     )
     .await
     .expect_err("refused");
-    let HarnessError::Selection { reason } = err else {
+    let HarnessError::Selection { reason, .. } = err else {
         panic!("the model's selection refusal, got {err:?}")
     };
     assert!(

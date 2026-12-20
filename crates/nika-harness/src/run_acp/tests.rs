@@ -352,7 +352,7 @@ async fn an_acp_infer_answers_with_its_text_alone_around_an_error_notice() {
 async fn an_effort_the_selected_model_does_not_offer_refuses_with_zero_prompts() {
     let (result, seen) = one_shot(Ending::Answer, ask("ultra"), Duration::from_secs(5)).await;
     match result {
-        Err(HarnessError::Selection { reason }) => {
+        Err(HarnessError::Selection { reason, .. }) => {
             assert!(reason.contains("`ultra`"), "{reason}");
             assert!(
                 reason.contains("default · low · medium · high · xhigh · max"),
@@ -741,7 +741,7 @@ async fn the_codex_profile_applies_a_declared_tier_between_the_effort_and_the_mo
 async fn a_tier_the_codex_session_does_not_offer_refuses_with_zero_prompts() {
     let (result, seen) = codex_one_shot_tiered(None, "fast").await;
     match result {
-        Err(HarnessError::Selection { reason }) => {
+        Err(HarnessError::Selection { reason, .. }) => {
             assert!(
                 reason.contains("no `fast-mode` option for model `gpt-6-luna`")
                     && reason.contains("run.access.service_tier: fast")
@@ -769,7 +769,7 @@ async fn a_tier_the_codex_session_does_not_offer_refuses_with_zero_prompts() {
 async fn a_codex_effort_only_the_previous_model_offered_refuses_with_zero_prompts() {
     let (result, seen) = codex_one_shot(Mode::Confirms, "ultra").await;
     match result {
-        Err(HarnessError::Selection { reason }) => {
+        Err(HarnessError::Selection { reason, .. }) => {
             assert!(reason.contains("`ultra`"), "{reason}");
             assert!(
                 reason.contains("low · medium · high · xhigh · max"),

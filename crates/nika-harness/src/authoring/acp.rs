@@ -30,7 +30,7 @@ fn safe_error(error: &HarnessError) -> String {
         HarnessError::Refused { .. } => "ACP authoring refused: the audited ACP completion profile, selected model or text-only contract was not satisfied; no answer accepted".into(),
         // Nika's own words about the offer (never adapter text): verbatim,
         // so the author sees the exact option, value and discovered offer.
-        HarnessError::Selection { reason } | HarnessError::SelectionAfterPrompt { reason } => {
+        HarnessError::Selection { reason, .. } | HarnessError::SelectionAfterPrompt { reason } => {
             format!("ACP authoring refused: {reason}; no answer accepted")
         }
         // The adapter's report about the turn, told by its own category (a closed word, never

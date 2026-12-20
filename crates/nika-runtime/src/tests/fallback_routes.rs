@@ -46,6 +46,9 @@ enum Answer {
     Serves,
     /// Its session refuses the selection before any prompt (the engine's own judgment).
     RefusesBeforePrompt,
+    /// Its session was sent the model, reported another one back, and was refused before any
+    /// prompt, the refusal keeping what was sent and read back.
+    RefusesTheReadBack,
     /// The prompt went out, a chunk came back, then the turn failed on a spent quota.
     FailsAfterOutput,
     /// The prompt went out and the turn failed with nothing written.
@@ -136,6 +139,19 @@ impl DynAgentBackend for Seat {
                 Answer::RefusesBeforePrompt => {
                     return Err(HarnessError::Selection {
                         reason: "the session offers no such model".to_owned(),
+                        selection: None,
+                    });
+                }
+                Answer::RefusesTheReadBack => {
+                    let mut selection = nika_kernel::ai::harness::HarnessSelection::default();
+                    selection.model_option = Some("model".to_owned());
+                    selection.transmitted_model = Some("gpt-6-astra".to_owned());
+                    selection.configured_model = Some("gpt-5-mini".to_owned());
+                    selection.configured_model_source =
+                        Some(nika_kernel::ai::harness::ModelProvenance::ConfirmedSelection);
+                    return Err(HarnessError::Selection {
+                        reason: "the harness did not confirm the requested model".to_owned(),
+                        selection: Some(Box::new(selection)),
                     });
                 }
                 Answer::FailsAfterOutput => vec![
@@ -519,6 +535,7 @@ impl DynAgentBackend for HeldSeat {
             assert!(self.world.has_changed(), "the read beside it ran");
             Err(HarnessError::Selection {
                 reason: "the session offers no such model".to_owned(),
+                selection: None,
             })
         })
     }
@@ -773,6 +790,53 @@ async fn an_acp_infer_whose_schema_re_ask_meets_a_refused_selection_never_hands_
         routes_tried(&events),
         Some(json!([entry(0, "codex", MODEL, None)]))
     );
+}
+
+/// The receipts the terminal frame keeps for the routes the task left (`route_receipts`).
+fn receipts(events: &[Event]) -> Option<Value> {
+    let text = text(terminal(events), "route_receipts")?;
+    Some(serde_json::from_str(text).expect("one JSON array as text"))
+}
+
+/// A route whose session was sent the model and refused the selection before the prompt keeps
+/// what it was sent and what it reported back, on its own receipt, apart from the route that
+/// served (spec 01 §run · « Four facts », kept for each route tried; 17 §Routes tried), for an
+/// `agent:` and an `infer:` alike.
+#[tokio::test]
+async fn a_route_left_keeps_what_its_session_was_sent_and_reported() {
+    let codex_model = json!({
+        "requested": MODEL, "option": "model", "transmitted": "gpt-6-astra",
+        "configured": "gpt-5-mini", "configured_source": "confirmed_selection",
+    });
+    let (ok, events, _, claude) =
+        run_seats("read-back", Answer::RefusesTheReadBack, &both_seats()).await;
+    assert!(ok, "{events:?}");
+    assert_eq!(claude.len(), 1, "the alternative served");
+    let left = receipts(&events).expect("the route left keeps its receipt");
+    let [codex] = left.as_array().expect("an array").as_slice() else {
+        panic!("one route left: {left}");
+    };
+    assert_eq!(
+        (&codex["index"], &codex["access_id"]),
+        (&json!(0), &json!("codex"))
+    );
+    assert_eq!(codex["access_selection"]["model"], codex_model, "{codex}");
+    let own: Value = serde_json::from_str(
+        text(terminal(&events), "access_selection").expect("the serving route's own receipt"),
+    )
+    .expect("JSON");
+    assert_eq!(
+        own["model"]["requested"], SPARE,
+        "never codex's facts: {own}"
+    );
+    assert_eq!(own["model"]["transmitted"], Value::Null, "{own}");
+    // The same on an `infer:` over the ACP one-shot: one lent transport serves both routes.
+    let seat = Seat::script(vec![Answer::RefusesTheReadBack, Answer::Says("the brief")]);
+    let (ok, events, asked) = run_infer_seats("infer-read-back", INFER_SEATS, seat).await;
+    assert!(ok, "{events:?}");
+    assert_eq!(asked.len(), 2, "codex refused, claude-code served");
+    let left = receipts(&events).expect("the route left keeps its receipt");
+    assert_eq!(left[0]["access_selection"]["model"], codex_model, "{left}");
 }
 
 #[tokio::test]
@@ -1198,6 +1262,7 @@ impl DynAgentBackend for WorldSeat {
             if !offered {
                 return Err(HarnessError::Selection {
                     reason: "the session does not advertise the model".to_owned(),
+                    selection: None,
                 });
             }
             let quota = || HarnessError::TurnFailed {

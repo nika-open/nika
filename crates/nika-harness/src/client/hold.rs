@@ -89,6 +89,7 @@ where
                         .as_deref()
                         .map_or_else(|| "none".to_owned(), |m| format!("`{m}`"))
                 ),
+                selection: None,
             });
         }
         Ok(configuration.cloned())

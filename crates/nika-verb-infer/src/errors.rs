@@ -237,6 +237,26 @@ pub enum VerbInferError {
 }
 
 impl VerbInferError {
+    /// `lane`, the route this failure left, with what its session was sent and confirmed when
+    /// the session refused the selection before the prompt (spec 01 §run · « Four facts », kept
+    /// for each route tried, apart). Any other failure leaves `lane` as it was.
+    #[cfg(feature = "access-harness")]
+    #[must_use]
+    pub fn witnessed(
+        &self,
+        lane: nika_types::access::AccessPlan,
+    ) -> nika_types::access::AccessPlan {
+        let Self::Harness { source } = self else {
+            return lane;
+        };
+        let refused = (lane.requirement.as_deref())
+            .and_then(|asked| crate::selection::refused_evidence(asked, &lane.model, source));
+        match refused {
+            Some(evidence) => lane.with_selection(Some(evidence)),
+            None => lane,
+        }
+    }
+
     /// The spend the failed execution had already incurred, when the
     /// variant carries one AND it could price to anything (a
     /// zero-signal spend — e.g. the FIRST call failing — reads as
@@ -671,7 +691,10 @@ mod tests {
                 false,
             ),
             (
-                HarnessError::Selection { reason: reason() },
+                HarnessError::Selection {
+                    reason: reason(),
+                    selection: None,
+                },
                 codes::NIKA_1805,
                 "selection",
                 false,

@@ -301,7 +301,8 @@ where
         request: &HarnessRequest,
     ) -> Result<(), HarnessError> {
         self.title_call = self.give_title(&session.session_id).await?;
-        self.seat_session(session, request).await?;
+        let seated = self.seat_session(session, request).await;
+        seated.map_err(|refused| self.witnessed(refused))?;
         Milestone::SelectionChecked.reached(self.progress.as_ref());
 
         // The system prompt has no v1 seat outside session modes — B3.1
@@ -693,6 +694,26 @@ where
         outcome
     }
 
+    /// A selection the session refused before the prompt, with what the client had sent it and
+    /// what it reported back (spec 01 §run · « Four facts », kept for each route tried): the
+    /// route left keeps its own facts. Any other failure is returned as it came.
+    fn witnessed(&self, refused: HarnessError) -> HarnessError {
+        let HarnessError::Selection {
+            reason,
+            selection: None,
+        } = refused
+        else {
+            return refused;
+        };
+        let mut selection = self.selection.clone();
+        selection.configured_model.clone_from(&self.observed_model);
+        selection.configured_model_source = self.observed_source;
+        HarnessError::Selection {
+            reason,
+            selection: Some(Box::new(selection)),
+        }
+    }
+
     /// Record the session model and how it was learned (never a response attestation).
     fn observe(&mut self, model: Option<String>, source: ModelProvenance) {
         self.observed_source = model.as_ref().map(|_| source);
@@ -759,6 +780,7 @@ where
                                 .as_deref()
                                 .map_or_else(|| "none".to_owned(), |m| format!("`{m}`"))
                         ),
+                        selection: None,
                     });
                 }
                 config = answered.get("configOptions").cloned();
@@ -773,6 +795,7 @@ where
                              which reports no refreshed options — reasoning effort `{effort}` \
                              cannot be judged for it (no prompt was sent)"
                         ),
+                        selection: None,
                     });
                 }
                 self.selection.model_option = Some(wire::METHOD_SET_MODEL.to_owned());
@@ -1538,7 +1561,7 @@ mod tests {
         let first = std::future::poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await;
         agent.await.expect("scripted agent completes");
         match first {
-            Some(Err(HarnessError::Selection { reason })) => {
+            Some(Err(HarnessError::Selection { reason, .. })) => {
                 assert!(
                     reason.contains("gpt-9") && reason.contains("k3"),
                     "{reason}"

@@ -1257,7 +1257,7 @@ where
                         (None, None, None),
                     )
                     .with_access_refused(refused)
-                    .with_failed_access(access)
+                    .with_failed_access(access.map(|lane| err.witnessed(lane)))
                     .with_served_nothing(left)
                 }
             };
@@ -1444,8 +1444,9 @@ where
 /// The record of an `agent:` dispatch that failed on `seat` (the provider path when `None`), its
 /// lane `access` and its model `lane_model`, with what the attempt spent since `start` of
 /// `agent_buffer`: a proven seat refusal carries its typed field (tool, max-turns and schema
-/// failures after a seat ran are not a pin), and a failure that served nothing names its class
-/// (`served_nothing.rs`). Split out of `dispatch_agent` at the 100-line ratchet.
+/// failures after a seat ran are not a pin), a failure that served nothing names its class
+/// (`served_nothing.rs`), and a selection its session refused keeps what was sent and read back
+/// on the lane. Split out of `dispatch_agent` at the 100-line ratchet.
 fn agent_failed(
     mut err: nika_verb_agent::VerbAgentError,
     (agent_buffer, start): (&crate::agent_events::BufferingObserver, usize),
@@ -1467,7 +1468,7 @@ fn agent_failed(
         .with_retry_forbidden(retry_forbidden)
         .with_failed_usage(split)
         .with_access_refused(refused)
-        .with_failed_access(access)
+        .with_failed_access(access.map(|lane| err.witnessed(lane)))
         .with_served_nothing(left)
 }
 

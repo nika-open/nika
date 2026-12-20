@@ -381,7 +381,10 @@ fn a_failed_turn_is_its_own_class_and_the_offered_retry_is_its_transience() {
             "NIKA-1805",
         ),
         (
-            HarnessError::Selection { reason: reason() },
+            HarnessError::Selection {
+                reason: reason(),
+                selection: None,
+            },
             "selection",
             "NIKA-1805",
         ),

@@ -149,6 +149,7 @@ fn quiet() -> BufferingObserver {
 fn a_seat_hands_over_only_for_its_session_refused_before_the_prompt() {
     let selection = HarnessError::Selection {
         reason: "the session offers no `gpt-6`".to_owned(),
+        selection: None,
     };
     assert_eq!(
         infer(&VerbInferError::Harness { source: selection }),
@@ -231,6 +232,7 @@ fn an_attempt_whose_events_show_a_request_never_hands_over() {
     let seat = || VerbAgentError::Harness {
         source: HarnessError::Selection {
             reason: "the session offers no `gpt-6`".to_owned(),
+            selection: None,
         },
         spend: Box::default(),
     };

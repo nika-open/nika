@@ -8,6 +8,22 @@ use serde_json::{Value, json};
 use super::{one_line, star};
 use crate::tools::{catalog, execute};
 
+/// Every local `#/$defs/<name>` reference under `node`, each by its name.
+fn local_refs<'a>(node: &'a Value, out: &mut Vec<&'a str>) {
+    match node {
+        Value::Array(items) => items.iter().for_each(|item| local_refs(item, out)),
+        Value::Object(fields) => {
+            if let Some(name) = (fields.get("$ref").and_then(Value::as_str))
+                .and_then(|target| target.strip_prefix("#/$defs/"))
+            {
+                out.push(name);
+            }
+            fields.values().for_each(|value| local_refs(value, out));
+        }
+        _ => {}
+    }
+}
+
 fn ask(tool: &str, args: Value) -> String {
     execute(tool, &args).unwrap_or_else(|e| panic!("{tool} {args}: {e}"))
 }
@@ -221,8 +237,26 @@ fn schema_answers_one_path_with_the_definitions_it_uses() {
     // A reference is followed, and what it uses comes with it.
     let infer = parsed("nika_schema", json!({ "path": "tasks.*.infer" }));
     assert_eq!(infer["schema"], root["$defs"]["infer"]);
-    let used: Vec<&String> = infer["$defs"].as_object().expect("defs").keys().collect();
-    assert_eq!(used, ["promptText", "schemaContract"]);
+    let defs = infer["$defs"].as_object().expect("defs");
+    for name in ["promptText", "schemaContract"] {
+        assert!(defs.contains_key(name), "{name} rides with infer: {defs:?}");
+    }
+    // The answer is closed (every reference it holds resolves inside it) and minimal (every
+    // definition it carries is referenced), whatever the language adds to `infer` later.
+    let mut refs = Vec::new();
+    local_refs(&infer, &mut refs);
+    for name in &refs {
+        assert!(
+            defs.contains_key(*name),
+            "`{name}` is referenced but left out"
+        );
+    }
+    for name in defs.keys() {
+        assert!(
+            refs.contains(&name.as_str()),
+            "`{name}` is carried but never referenced"
+        );
+    }
     let classify = parsed("nika_schema", json!({ "path": "tasks.*.infer.classify" }));
     assert!(
         classify.to_string().contains("min_confidence"),

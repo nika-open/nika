@@ -141,7 +141,9 @@ impl RoutePlan {
     /// This route as a task that rides it with an effort of its own takes it (spec 01 §run:
     /// `reasoning:` alone keeps the run's route): the same seat and lanes for its models, its
     /// requirement the route's with `effort` asked in the block `site`, and that effort judged
-    /// for its own models (`needs` · `verbs`). The route's own refusal stays the route's.
+    /// for its own models (`needs` · `verbs`). The route's own refusal stays the route's; an
+    /// effort it does not offer is `not_offered`, so the next route of a `fallback:` list takes
+    /// the task at launch (spec 01 §run · Declared alternatives, « At launch »).
     pub(super) fn ridden(
         &self,
         task: &str,
@@ -168,6 +170,7 @@ impl RoutePlan {
             && let Some(message) = declared::rider_refusal(&route, &asked, (needs, verbs))
         {
             route.pin_refusal = Some(PinRefusal::NoPath { message });
+            route.left = Some(RouteLeft::NotOffered);
             route.name_task(task);
         }
         route.requirement = Some(asked);

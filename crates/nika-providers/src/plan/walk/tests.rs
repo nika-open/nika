@@ -371,3 +371,79 @@ fn the_record_names_the_model_a_render_decided() {
         record(&walk)
     );
 }
+
+/// A task that rides the run's route with an effort of its own (`reasoning:` alone) that the
+/// route does not offer passes that route at launch, as the run's own selection would (spec 01
+/// §run · Declared alternatives, « At launch »): `not_offered`, and the task starts on the next
+/// route of the list. The run's own tasks keep the route, and without a list the same effort
+/// still refuses the run.
+#[test]
+fn a_riders_effort_the_route_does_not_offer_passes_it_at_launch() {
+    use crate::probe::{ExecutionLocus, ProviderProbe, ProviderReadiness};
+    use nika_types::access::{AccessClass, SelectionSite};
+    // The catalog lists `low · high · max` for this model: `xhigh` is not offered.
+    const MODEL: &str = "deepseek/deepseek-flash";
+    let probe = |id: &str| {
+        let ready = ProviderReadiness::new(
+            true,
+            true,
+            None,
+            None,
+            true,
+            ExecutionLocus::Cloud,
+            AccessClass::Api,
+        );
+        ProviderProbe::new(id, true, true, "", false, ready, "https://api.example.test")
+    };
+    let api = |via: &str| {
+        AccessRequirement::new()
+            .with_via(Some(via.to_owned()))
+            .with_protocol(Some(AccessProtocol::Api))
+    };
+    let tasks = || {
+        crate::RouteAsk::new(
+            vec![crate::ModelNeed::new(MODEL, true, false)],
+            crate::VerbNeeds::new(true, false),
+        )
+    };
+    let ask = |listed: bool| {
+        let run = tasks().asking(Some(api("deepseek")));
+        let alternative = (
+            api("openrouter"),
+            Some("openrouter/openai/gpt-5.5".to_owned()),
+        );
+        let run = if listed {
+            run.with_alternatives(vec![alternative])
+        } else {
+            run
+        };
+        let effort = (Some("xhigh".to_owned()), SelectionSite::Infer);
+        run.ridden_by("think", tasks(), effort)
+    };
+    let probes = [probe("deepseek"), probe("openrouter")];
+    let listed = crate::ExecutionAccessPlan::resolve(Some(&ask(true)), &[], &probes, None);
+    assert!(listed.is_admitted(), "{:?}", listed.refusal());
+    let think = listed.task_route_at("think", 0).expect("the selection");
+    assert!(
+        !think.is_admitted(),
+        "the route does not offer the rider's effort"
+    );
+    assert_eq!(think.launch_left(), Some(RouteLeft::NotOffered));
+    let walk = RouteWalk::of(Some(&listed), "think", Some(MODEL));
+    assert_eq!(walk.route(), 1, "the rider starts on the alternative");
+    let record: Value = serde_json::from_str(&walk.record().expect("a list")).expect("JSON");
+    assert_eq!(
+        (&record[0]["left"], &record[0]["at"]),
+        (&json!("not_offered"), &json!("launch"))
+    );
+    assert_eq!(
+        RouteWalk::of(Some(&listed), "write", Some(MODEL)).route(),
+        0,
+        "the run's own tasks keep the route"
+    );
+    let bare = crate::ExecutionAccessPlan::resolve(Some(&ask(false)), &[], &probes, None);
+    assert!(
+        !bare.is_admitted(),
+        "without a list the effort refuses the run"
+    );
+}

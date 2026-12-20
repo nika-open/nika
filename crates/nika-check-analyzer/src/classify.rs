@@ -11,6 +11,9 @@
 //!   is a literal: the task's own `model:`, or the workflow's that a task naming none inherits.
 //!   A model that renders at run is judged at run, before any provider call.
 //! - `NIKA-TYPE-003` · `returns:` beside `classify:`: one contract, one spelling.
+//! - Each alternative of the task's `fallback:` list is judged as if it were the selection (spec
+//!   01 §run · Declared alternatives): a decision model it names is refused where the task's
+//!   own would be.
 //!
 //! A model's interface is a catalog fact ([`nika_catalog::model_interface`]).
 
@@ -137,6 +140,63 @@ pub fn classify_findings(wf: &RawWorkflow) -> Vec<ClassifyFinding> {
             },
             _ => {}
         }
+        findings.extend(alternative_findings(wf, t, id));
+    }
+    findings
+}
+
+/// The decision models the alternatives of `task`'s `fallback:` list name, judged as the task's
+/// own `model:` is: on an `agent:`, on an `infer:` without `classify:`, or beside a field its
+/// choice interface cannot answer. An alternative that names no model runs the task's, already
+/// judged.
+fn alternative_findings(wf: &RawWorkflow, task: &RawTask, id: &str) -> Vec<ClassifyFinding> {
+    let Some(selection) = nika_schema::selection::Selection::of_task(wf, task) else {
+        return Vec::new();
+    };
+    let mut findings = Vec::new();
+    for (route, model) in selection.alternatives() {
+        let Some(model) =
+            model.filter(|m| nika_catalog::model_interface(m) == ModelInterface::Decision)
+        else {
+            continue;
+        };
+        let named = format!("{} `{model}`", route.access_field("model"));
+        let (detail, fix) = match &task.action {
+            RawAction::Agent(_) => (
+                format!(
+                    "{named} is a decision model: it answers a bounded choice, never an agent \
+                     loop ({DECISION_ANSWERS}) — each route of the list is judged as the selection"
+                ),
+                "name a generative model for this alternative, or drop it",
+            ),
+            RawAction::Infer(infer) if infer.classify.is_none() => (
+                format!(
+                    "{named} is a decision model: it answers only a bounded question \
+                     ({DECISION_ANSWERS}) — each route of the list is judged as the selection"
+                ),
+                DECISION_FIX,
+            ),
+            RawAction::Infer(infer) => {
+                let present = [
+                    infer.temperature.is_some(),
+                    infer.thinking.is_some(),
+                    !infer.vision.is_empty(),
+                ];
+                let Some((field, _)) = (DECISION_REFUSED.iter().zip(present)).find(|(_, p)| *p)
+                else {
+                    continue;
+                };
+                (
+                    format!(
+                        "infer.{field}: asks the decision model {named} for what its choice \
+                         interface cannot do"
+                    ),
+                    "drop it, or name a generative model for this alternative",
+                )
+            }
+            _ => continue,
+        };
+        findings.push(ClassifyFinding::new(id, REFUSED, detail, fix));
     }
     findings
 }

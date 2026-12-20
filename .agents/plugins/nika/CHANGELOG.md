@@ -236,6 +236,19 @@ mock, which can only be an input's default, reads as the default a launch
 replaces. A report with a value of an odd shape, in any field the verdict
 reads, no longer stops it.
 
+The authoring skill opens on the language itself: one parallel example that
+keeps its state in its own state folder with no gate, how an edge is made,
+then one table from a need to the builtin, the option that does it and the
+value it returns, which a test holds equal to the binary's own table. It asks
+for the smallest graph that does the job before any YAML, chooses names,
+folders, formats and the model and says which (a model the person named
+wins), and asks the person only before an effect outside the machine or one
+nobody asked for, a write outside the project, spending past the ceiling or a
+paid model when none is set, what cannot be undone, or publishing. The
+session-start map is a quarter shorter and says whether a newer kit is on
+this disk; a folder without Nika gets one line. The intent hint still offers
+once and writes no file before a yes.
+
 ## 0.128.1 — 2026-12-17
 
 Lockstep on the engine wave.

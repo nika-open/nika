@@ -101,8 +101,10 @@ fn spend(snap: &LedgerSnapshot) -> Spend {
     spend
 }
 
-/// The first failed task's error with its task id, in the runtime's stable
-/// record order — `None` when no task failed.
+/// The first failed task's error with its task id and its bounded details,
+/// in the runtime's stable record order — `None` when no task failed. The
+/// record's details are already masked (`dispatch::masked`), and the run's
+/// redacting sink masks the terminal frame that carries them again.
 pub(crate) fn first_failure(
     records: &BTreeMap<String, DataflowTaskRecord>,
 ) -> Option<SettlementError> {
@@ -112,6 +114,7 @@ pub(crate) fn first_failure(
         .and_then(|(task, r)| {
             r.error.as_ref().map(|e| {
                 SettlementError::new(e.code.clone(), e.message.clone(), Some(task.clone()))
+                    .with_details(e.details.clone())
             })
         })
 }

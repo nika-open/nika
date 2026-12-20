@@ -7,7 +7,9 @@
 # manifest said "4 skills" and "6 commands" while the bundle carried 5 and 9.
 # The counts here are derived from the tree:
 #
-#   skills    skills/*/SKILL.md
+#   skills    skills/*/SKILL.md, less the commands rendered as skills for
+#             the hosts that load no commands (scripts/render-hosts.py marks
+#             them): those are counted as commands
 #   commands  commands/*.md
 #   subagents agents/*.md
 #   rules     rules/*.mdc
@@ -35,8 +37,12 @@ import sys
 from pathlib import Path
 
 kit = Path(sys.argv[1])
+def rendered(path):
+    return "rendered-from:" in path.read_text(encoding="utf-8")[:600]
+
+
 tree = {
-    "skills": len(list(kit.glob("skills/*/SKILL.md"))),
+    "skills": len([p for p in kit.glob("skills/*/SKILL.md") if not rendered(p)]),
     "commands": len(list(kit.glob("commands/*.md"))),
     "subagents": len(list(kit.glob("agents/*.md"))),
     "rules": len(list(kit.glob("rules/*.mdc"))),
@@ -46,6 +52,7 @@ manifests = [
     ".claude-plugin/plugin.json",
     ".codex-plugin/plugin.json",
     ".cursor-plugin/plugin.json",
+    ".antigravity-plugin/plugin.json",
     "plugin.json",
 ]
 count_re = re.compile(r"\b(\d+) (slash commands|commands|skills|subagents|rules)\b")

@@ -1311,6 +1311,8 @@ pub nika_schema::raw::action::RawAction::Exec(nika_schema::raw::action::RawExecA
 pub nika_schema::raw::action::RawAction::Infer(alloc::boxed::Box<nika_schema::raw::action::RawInferAction>)
 pub nika_schema::raw::action::RawAction::Invoke(nika_schema::raw::action::RawInvokeAction)
 impl nika_schema::raw::action::RawAction
+pub fn nika_schema::raw::action::RawAction::own_access(&self) -> core::option::Option<&nika_source::span::Spanned<nika_vocab::run::RunAccess>>
+pub fn nika_schema::raw::action::RawAction::own_reasoning(&self) -> core::option::Option<&nika_vocab::run::RunReasoning>
 pub fn nika_schema::raw::action::RawAction::verb(&self) -> &'static str
 pub fn nika_schema::raw::action::RawAction::vision(&self) -> &[nika_source::span::Spanned<nika_schema::raw::action::VisionInput>]
 impl core::clone::Clone for nika_schema::raw::action::RawAction
@@ -1525,12 +1527,14 @@ pub fn nika_schema::raw::action::ProjectFileRef::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_schema::raw::action::ProjectFileRef where T: 'static
 pub fn nika_schema::raw::action::ProjectFileRef::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_schema::raw::action::RawAgentAction
+pub nika_schema::raw::action::RawAgentAction::access: core::option::Option<nika_source::span::Spanned<nika_vocab::run::RunAccess>>
 pub nika_schema::raw::action::RawAgentAction::images: core::option::Option<nika_source::span::Spanned<nika_schema::raw::action::RawAgentImages>>
 pub nika_schema::raw::action::RawAgentAction::max_tokens_total: core::option::Option<nika_source::span::Spanned<u64>>
 pub nika_schema::raw::action::RawAgentAction::max_turns: core::option::Option<nika_source::span::Spanned<u32>>
 pub nika_schema::raw::action::RawAgentAction::model: core::option::Option<nika_source::span::Spanned<alloc::string::String>>
 pub nika_schema::raw::action::RawAgentAction::prompt: nika_source::span::Spanned<alloc::string::String>
 pub nika_schema::raw::action::RawAgentAction::prompt_file: core::option::Option<nika_schema::raw::action::ProjectFileRef>
+pub nika_schema::raw::action::RawAgentAction::reasoning: core::option::Option<nika_vocab::run::RunReasoning>
 pub nika_schema::raw::action::RawAgentAction::schema: core::option::Option<nika_source::span::Spanned<serde_json::value::Value>>
 pub nika_schema::raw::action::RawAgentAction::schema_file: core::option::Option<nika_schema::raw::action::ProjectFileRef>
 pub nika_schema::raw::action::RawAgentAction::skills: alloc::vec::Vec<nika_source::span::Spanned<alloc::string::String>>
@@ -1687,11 +1691,13 @@ pub fn nika_schema::raw::action::RawExecAction::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_schema::raw::action::RawExecAction where T: 'static
 pub fn nika_schema::raw::action::RawExecAction::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_schema::raw::action::RawInferAction
+pub nika_schema::raw::action::RawInferAction::access: core::option::Option<nika_source::span::Spanned<nika_vocab::run::RunAccess>>
 pub nika_schema::raw::action::RawInferAction::classify: core::option::Option<nika_source::span::Spanned<nika_schema::raw::action::Classify>>
 pub nika_schema::raw::action::RawInferAction::max_tokens: core::option::Option<nika_source::span::Spanned<u32>>
 pub nika_schema::raw::action::RawInferAction::model: core::option::Option<nika_source::span::Spanned<alloc::string::String>>
 pub nika_schema::raw::action::RawInferAction::prompt: nika_source::span::Spanned<alloc::string::String>
 pub nika_schema::raw::action::RawInferAction::prompt_file: core::option::Option<nika_schema::raw::action::ProjectFileRef>
+pub nika_schema::raw::action::RawInferAction::reasoning: core::option::Option<nika_vocab::run::RunReasoning>
 pub nika_schema::raw::action::RawInferAction::schema: core::option::Option<nika_source::span::Spanned<serde_json::value::Value>>
 pub nika_schema::raw::action::RawInferAction::schema_file: core::option::Option<nika_schema::raw::action::ProjectFileRef>
 pub nika_schema::raw::action::RawInferAction::system: core::option::Option<nika_source::span::Spanned<alloc::string::String>>
@@ -2137,6 +2143,8 @@ pub nika_schema::raw::RawAction::Exec(nika_schema::raw::action::RawExecAction)
 pub nika_schema::raw::RawAction::Infer(alloc::boxed::Box<nika_schema::raw::action::RawInferAction>)
 pub nika_schema::raw::RawAction::Invoke(nika_schema::raw::action::RawInvokeAction)
 impl nika_schema::raw::action::RawAction
+pub fn nika_schema::raw::action::RawAction::own_access(&self) -> core::option::Option<&nika_source::span::Spanned<nika_vocab::run::RunAccess>>
+pub fn nika_schema::raw::action::RawAction::own_reasoning(&self) -> core::option::Option<&nika_vocab::run::RunReasoning>
 pub fn nika_schema::raw::action::RawAction::verb(&self) -> &'static str
 pub fn nika_schema::raw::action::RawAction::vision(&self) -> &[nika_source::span::Spanned<nika_schema::raw::action::VisionInput>]
 impl core::clone::Clone for nika_schema::raw::action::RawAction
@@ -2390,12 +2398,14 @@ pub fn nika_schema::raw::action::ProjectFileRef::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_schema::raw::action::ProjectFileRef where T: 'static
 pub fn nika_schema::raw::action::ProjectFileRef::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_schema::raw::RawAgentAction
+pub nika_schema::raw::RawAgentAction::access: core::option::Option<nika_source::span::Spanned<nika_vocab::run::RunAccess>>
 pub nika_schema::raw::RawAgentAction::images: core::option::Option<nika_source::span::Spanned<nika_schema::raw::action::RawAgentImages>>
 pub nika_schema::raw::RawAgentAction::max_tokens_total: core::option::Option<nika_source::span::Spanned<u64>>
 pub nika_schema::raw::RawAgentAction::max_turns: core::option::Option<nika_source::span::Spanned<u32>>
 pub nika_schema::raw::RawAgentAction::model: core::option::Option<nika_source::span::Spanned<alloc::string::String>>
 pub nika_schema::raw::RawAgentAction::prompt: nika_source::span::Spanned<alloc::string::String>
 pub nika_schema::raw::RawAgentAction::prompt_file: core::option::Option<nika_schema::raw::action::ProjectFileRef>
+pub nika_schema::raw::RawAgentAction::reasoning: core::option::Option<nika_vocab::run::RunReasoning>
 pub nika_schema::raw::RawAgentAction::schema: core::option::Option<nika_source::span::Spanned<serde_json::value::Value>>
 pub nika_schema::raw::RawAgentAction::schema_file: core::option::Option<nika_schema::raw::action::ProjectFileRef>
 pub nika_schema::raw::RawAgentAction::skills: alloc::vec::Vec<nika_source::span::Spanned<alloc::string::String>>
@@ -2552,11 +2562,13 @@ pub fn nika_schema::raw::action::RawExecAction::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_schema::raw::action::RawExecAction where T: 'static
 pub fn nika_schema::raw::action::RawExecAction::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_schema::raw::RawInferAction
+pub nika_schema::raw::RawInferAction::access: core::option::Option<nika_source::span::Spanned<nika_vocab::run::RunAccess>>
 pub nika_schema::raw::RawInferAction::classify: core::option::Option<nika_source::span::Spanned<nika_schema::raw::action::Classify>>
 pub nika_schema::raw::RawInferAction::max_tokens: core::option::Option<nika_source::span::Spanned<u32>>
 pub nika_schema::raw::RawInferAction::model: core::option::Option<nika_source::span::Spanned<alloc::string::String>>
 pub nika_schema::raw::RawInferAction::prompt: nika_source::span::Spanned<alloc::string::String>
 pub nika_schema::raw::RawInferAction::prompt_file: core::option::Option<nika_schema::raw::action::ProjectFileRef>
+pub nika_schema::raw::RawInferAction::reasoning: core::option::Option<nika_vocab::run::RunReasoning>
 pub nika_schema::raw::RawInferAction::schema: core::option::Option<nika_source::span::Spanned<serde_json::value::Value>>
 pub nika_schema::raw::RawInferAction::schema_file: core::option::Option<nika_schema::raw::action::ProjectFileRef>
 pub nika_schema::raw::RawInferAction::system: core::option::Option<nika_source::span::Spanned<alloc::string::String>>
@@ -2769,6 +2781,105 @@ pub fn nika_schema::raw::action::Thinking::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_schema::raw::action::Thinking where T: 'static
 pub fn nika_schema::raw::action::Thinking::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub const nika_schema::raw::DRAW_MAX_IMAGES: u8
+pub mod nika_schema::selection
+#[non_exhaustive] pub enum nika_schema::selection::UnpickedRoute
+pub nika_schema::selection::UnpickedRoute::NotOffered
+pub nika_schema::selection::UnpickedRoute::NotOffered::field: alloc::string::String
+pub nika_schema::selection::UnpickedRoute::NotOffered::input: alloc::string::String
+pub nika_schema::selection::UnpickedRoute::NotOffered::offered: alloc::string::String
+pub nika_schema::selection::UnpickedRoute::NotOffered::value: alloc::string::String
+pub nika_schema::selection::UnpickedRoute::Unbound
+pub nika_schema::selection::UnpickedRoute::Unbound::field: alloc::string::String
+pub nika_schema::selection::UnpickedRoute::Unbound::input: alloc::string::String
+impl core::clone::Clone for nika_schema::selection::UnpickedRoute
+pub fn nika_schema::selection::UnpickedRoute::clone(&self) -> nika_schema::selection::UnpickedRoute
+impl core::cmp::Eq for nika_schema::selection::UnpickedRoute
+impl core::cmp::PartialEq for nika_schema::selection::UnpickedRoute
+pub fn nika_schema::selection::UnpickedRoute::eq(&self, other: &nika_schema::selection::UnpickedRoute) -> bool
+impl core::error::Error for nika_schema::selection::UnpickedRoute
+impl core::fmt::Debug for nika_schema::selection::UnpickedRoute
+pub fn nika_schema::selection::UnpickedRoute::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for nika_schema::selection::UnpickedRoute
+pub fn nika_schema::selection::UnpickedRoute::fmt(&self, __formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_schema::selection::UnpickedRoute
+impl miette::protocol::Diagnostic for nika_schema::selection::UnpickedRoute
+impl nika_error::traits::NikaErrorCode for nika_schema::selection::UnpickedRoute
+pub fn nika_schema::selection::UnpickedRoute::nika_code(&self) -> nika_error::codes::NikaCode
+impl<D> owo_colors::OwoColorize for nika_schema::selection::UnpickedRoute
+impl<Q, K> hashbrown::Equivalent<K> for nika_schema::selection::UnpickedRoute where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_schema::selection::UnpickedRoute::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_schema::selection::UnpickedRoute where U: core::convert::From<T>
+pub fn nika_schema::selection::UnpickedRoute::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_schema::selection::UnpickedRoute where U: core::convert::Into<T>
+pub type nika_schema::selection::UnpickedRoute::Error = core::convert::Infallible
+pub fn nika_schema::selection::UnpickedRoute::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_schema::selection::UnpickedRoute where U: core::convert::TryFrom<T>
+pub type nika_schema::selection::UnpickedRoute::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_schema::selection::UnpickedRoute::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_schema::selection::UnpickedRoute where T: core::clone::Clone
+pub type nika_schema::selection::UnpickedRoute::Owned = T
+pub fn nika_schema::selection::UnpickedRoute::clone_into(&self, target: &mut T)
+pub fn nika_schema::selection::UnpickedRoute::to_owned(&self) -> T
+impl<T> alloc::string::ToString for nika_schema::selection::UnpickedRoute where T: core::fmt::Display + ?core::marker::Sized
+pub fn nika_schema::selection::UnpickedRoute::to_string(&self) -> alloc::string::String
+impl<T> core::any::Any for nika_schema::selection::UnpickedRoute where T: 'static + ?core::marker::Sized
+pub fn nika_schema::selection::UnpickedRoute::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_schema::selection::UnpickedRoute where T: ?core::marker::Sized
+pub fn nika_schema::selection::UnpickedRoute::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_schema::selection::UnpickedRoute where T: ?core::marker::Sized
+pub fn nika_schema::selection::UnpickedRoute::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_schema::selection::UnpickedRoute where T: core::clone::Clone
+pub unsafe fn nika_schema::selection::UnpickedRoute::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_schema::selection::UnpickedRoute
+pub fn nika_schema::selection::UnpickedRoute::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_schema::selection::UnpickedRoute where T: 'static
+pub fn nika_schema::selection::UnpickedRoute::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_schema::selection::Selection<'w>
+impl<'w> nika_schema::selection::Selection<'w>
+pub fn nika_schema::selection::Selection<'w>::alternatives(&self) -> alloc::vec::Vec<(nika_types::access::selection::AccessRequirement, core::option::Option<&'w str>)>
+pub const fn nika_schema::selection::Selection<'w>::asks_its_own(&self) -> bool
+pub fn nika_schema::selection::Selection<'w>::candidates(&self) -> alloc::vec::Vec<nika_types::access::selection::AccessRequirement>
+pub fn nika_schema::selection::Selection<'w>::input(&self) -> core::option::Option<&'w str>
+pub const fn nika_schema::selection::Selection<'w>::is_declared(&self) -> bool
+pub const fn nika_schema::selection::Selection<'w>::is_own(&self) -> bool
+pub fn nika_schema::selection::Selection<'w>::of_run(wf: &'w nika_schema::raw::workflow::RawWorkflow) -> Self
+pub fn nika_schema::selection::Selection<'w>::of_task(wf: &'w nika_schema::raw::workflow::RawWorkflow, task: &'w nika_schema::raw::task::RawTask) -> core::option::Option<Self>
+pub const fn nika_schema::selection::Selection<'w>::own_effort(&self) -> core::option::Option<(core::option::Option<&'w str>, nika_types::access::selection::SelectionSite)>
+pub fn nika_schema::selection::Selection<'w>::requirement(&self, inputs: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::result::Result<core::option::Option<nika_types::access::selection::AccessRequirement>, nika_schema::selection::UnpickedRoute>
+pub fn nika_schema::selection::Selection<'w>::routes(&self) -> alloc::vec::Vec<nika_types::access::selection::AccessRequirement>
+impl<'w> core::clone::Clone for nika_schema::selection::Selection<'w>
+pub fn nika_schema::selection::Selection<'w>::clone(&self) -> nika_schema::selection::Selection<'w>
+impl<'w> core::fmt::Debug for nika_schema::selection::Selection<'w>
+pub fn nika_schema::selection::Selection<'w>::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'w> core::marker::Copy for nika_schema::selection::Selection<'w>
+impl<D> owo_colors::OwoColorize for nika_schema::selection::Selection<'w>
+impl<T, U> core::convert::Into<U> for nika_schema::selection::Selection<'w> where U: core::convert::From<T>
+pub fn nika_schema::selection::Selection<'w>::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_schema::selection::Selection<'w> where U: core::convert::Into<T>
+pub type nika_schema::selection::Selection<'w>::Error = core::convert::Infallible
+pub fn nika_schema::selection::Selection<'w>::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_schema::selection::Selection<'w> where U: core::convert::TryFrom<T>
+pub type nika_schema::selection::Selection<'w>::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_schema::selection::Selection<'w>::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_schema::selection::Selection<'w> where T: core::clone::Clone
+pub type nika_schema::selection::Selection<'w>::Owned = T
+pub fn nika_schema::selection::Selection<'w>::clone_into(&self, target: &mut T)
+pub fn nika_schema::selection::Selection<'w>::to_owned(&self) -> T
+impl<T> core::any::Any for nika_schema::selection::Selection<'w> where T: 'static + ?core::marker::Sized
+pub fn nika_schema::selection::Selection<'w>::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_schema::selection::Selection<'w> where T: ?core::marker::Sized
+pub fn nika_schema::selection::Selection<'w>::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_schema::selection::Selection<'w> where T: ?core::marker::Sized
+pub fn nika_schema::selection::Selection<'w>::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_schema::selection::Selection<'w> where T: core::clone::Clone
+pub unsafe fn nika_schema::selection::Selection<'w>::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_schema::selection::Selection<'w>
+pub fn nika_schema::selection::Selection<'w>::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_schema::selection::Selection<'w> where T: 'static
+pub fn nika_schema::selection::Selection<'w>::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub fn nika_schema::selection::task_candidates(wf: &nika_schema::raw::workflow::RawWorkflow, task: &nika_schema::raw::task::RawTask) -> alloc::vec::Vec<nika_types::access::selection::AccessRequirement>
+pub fn nika_schema::selection::task_requirement(wf: &nika_schema::raw::workflow::RawWorkflow, task: &nika_schema::raw::task::RawTask, inputs: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::result::Result<core::option::Option<nika_types::access::selection::AccessRequirement>, nika_schema::selection::UnpickedRoute>
+pub fn nika_schema::selection::task_routes(wf: &nika_schema::raw::workflow::RawWorkflow, task: &nika_schema::raw::task::RawTask) -> alloc::vec::Vec<nika_types::access::selection::AccessRequirement>
 pub mod nika_schema::skill
 #[non_exhaustive] pub enum nika_schema::skill::SkillDefect
 pub nika_schema::skill::SkillDefect::FrontmatterNotAMapping

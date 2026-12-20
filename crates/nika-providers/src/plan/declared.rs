@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
-//! The plan under the workflow's AUTHORED access requirement
-//! (`run.access` · `run.reasoning`) — the same resolver and the same pin
-//! judge, never a parallel router.
+//! One route under its AUTHORED access requirement — an `access:` and a
+//! `reasoning:`, the run's or a task's own — through the same resolver and the
+//! same pin judge, never a parallel router. Every refusal names the field in the
+//! block the file wrote it in ([`AccessRequirement::access_field`]).
 //!
 //! - The file's `via` is judged exactly as `--access <via>` would be
 //!   (NIKA-1800..1803); its refusal names the file field.
@@ -34,10 +35,10 @@
 
 use nika_types::access::{
     AccessClass, AccessPlan, AccessProtocol, AccessRequirement, HarnessRuntime, ProfileBinding,
-    ServiceTier, ServiceTierBinding,
+    RouteLeft, SelectionSite, ServiceTier, ServiceTierBinding,
 };
 
-use super::{ExecutionAccessPlan, LaneVerdict, ModelNeed, resolve_execution_plan_for};
+use super::route::{LaneVerdict, ModelNeed, RoutePlan};
 use crate::probe::ProviderProbe;
 use crate::resolve_access::{PinRefusal, VerbNeeds, provider_of};
 
@@ -46,43 +47,44 @@ use crate::resolve_access::{PinRefusal, VerbNeeds, provider_of};
 /// route (the in-crate mock provider's id).
 const CLASS_WORDS: [&str; 4] = ["api", "local", "harness", "oauth"];
 
-/// [`resolve_execution_plan_for`] under the workflow's authored
-/// requirement. `None` (no `run.access`/`run.reasoning`) is the existing
-/// resolution, byte-identical; `pin` is the operator's `--access` alone.
-#[must_use]
-pub fn resolve_execution_plan_declared(
-    needs: &[ModelNeed],
+/// [`RoutePlan::resolve_undeclared`] under the authored requirement `req`;
+/// `pin` is the operator's `--access` alone.
+///
+/// `scope` holds the needs and verbs of the tasks that ask `req`'s effort: every task of the route
+/// but those that ride it with an effort of their own ([`rider_refusal`] judges theirs).
+pub(super) fn resolve(
+    (needs, verbs): (&[ModelNeed], VerbNeeds),
+    scope: (&[ModelNeed], VerbNeeds),
     probes: &[ProviderProbe],
     pin: Option<&str>,
-    verbs: VerbNeeds,
-    requirement: Option<&AccessRequirement>,
-) -> ExecutionAccessPlan {
-    let Some(req) = requirement else {
-        return resolve_execution_plan_for(needs, probes, pin, verbs);
-    };
+    req: &AccessRequirement,
+) -> RoutePlan {
     let route = profile_beside_infer(req, needs, verbs).map_or_else(
         || route_for(req, pin, probes),
-        |message| Err(PinRefusal::NoPath { message }),
+        // The route's `infer:` one-shot runs no named profile: it does not offer one.
+        |message| Err((PinRefusal::NoPath { message }, Some(RouteLeft::NotOffered))),
     );
     let route = match route {
         Ok(route) => route,
-        Err(refusal) => {
-            return ExecutionAccessPlan::new(
-                std::collections::BTreeMap::default(),
-                pin.map(str::to_owned),
-                None,
-                Some(refusal),
-            )
-            .with_requirement(Some(req.clone()));
+        Err((refusal, left)) => {
+            let lanes = std::collections::BTreeMap::default();
+            let mut plan = RoutePlan::new(lanes, pin.map(str::to_owned), None, Some(refusal));
+            plan.requirement = Some(req.clone());
+            plan.left = left;
+            return plan;
         }
     };
-    let mut plan = resolve_execution_plan_for(needs, probes, route.as_deref(), verbs);
+    let mut plan = RoutePlan::resolve_undeclared(needs, probes, route.as_deref(), verbs);
     plan.pin = pin.map(str::to_owned);
     plan.requirement = Some(req.clone());
     if let Some(refusal) = plan.pin_refusal.take() {
+        plan.left = pin_left(&refusal);
         plan.pin_refusal = Some(attribute(req, pin, refusal));
-    } else if let Some(message) = role_refusal(&plan, req, route.as_deref(), needs, verbs) {
+    } else if let Some((message, left)) =
+        role_refusal(&plan, req, route.as_deref(), (needs, verbs), scope)
+    {
         plan.pin_refusal = Some(PinRefusal::NoPath { message });
+        plan.left = left;
         plan.seat = None;
     }
     for verdict in plan.lanes.values_mut() {
@@ -94,7 +96,7 @@ pub fn resolve_execution_plan_declared(
     plan
 }
 
-impl ExecutionAccessPlan {
+impl RoutePlan {
     /// The lane a task's EFFECTIVE model rides — its static lane, else
     /// (a model rendered at dispatch) one resolved NOW by the same
     /// resolver over the rows and the route this plan froze: the file's
@@ -106,6 +108,7 @@ impl ExecutionAccessPlan {
     /// with the lane naming it; a service tier declared without a route
     /// refuses there, since that path binds no speed control. No pin and no
     /// requirement: `Ok(None)` — today's dispatch-time resolution, unchanged.
+    /// A route nothing picked refuses every model.
     ///
     /// # Errors
     /// The [`PinRefusal`] the plan-time judge returns for the same model.
@@ -114,6 +117,24 @@ impl ExecutionAccessPlan {
         model: &str,
         verbs: VerbNeeds,
     ) -> Result<Option<AccessPlan>, PinRefusal> {
+        self.task_lane_left(model, verbs)
+            .map_err(|(refusal, _)| refusal)
+    }
+
+    /// [`Self::task_lane`], with the class of « served nothing » its refusal is when the law
+    /// that refused it names one ([`Self::launch_left`]): nothing was sent, so the next route of
+    /// a `fallback:` list may take its place. `None` hands nothing over.
+    ///
+    /// # Errors
+    /// The [`PinRefusal`] the plan-time judge returns for the same model, with its class.
+    pub fn task_lane_left(
+        &self,
+        model: &str,
+        verbs: VerbNeeds,
+    ) -> Result<Option<AccessPlan>, (PinRefusal, Option<RouteLeft>)> {
+        if let Some(refusal) = self.unpicked_refusal() {
+            return Err((refusal.clone(), None));
+        }
         if let Some(lane) = self.lane(model) {
             return Ok(Some(lane.plan.clone()));
         }
@@ -123,7 +144,7 @@ impl ExecutionAccessPlan {
                 return Ok(None);
             };
             return lane_or_refusal(
-                resolve_execution_plan_for(&need, &self.rows, Some(pin), verbs),
+                Self::resolve_undeclared(&need, &self.rows, Some(pin), verbs),
                 model,
             );
         };
@@ -132,57 +153,58 @@ impl ExecutionAccessPlan {
             // speed control: a tier declared alone refuses as it does for a static model,
             // whatever rows this plan froze (it may hold none), never served at another tier.
             if let Some(tier) = req.service_tier {
-                return Err(PinRefusal::NoPath {
+                let refusal = PinRefusal::NoPath {
                     message: format!(
                         "`{model}` keeps its own provider path (`{}`) and no speed control is \
-                         bound for that route, so `run.access.service_tier: {tier}` cannot be \
-                         honored — declare an agent seat that offers one (`run.access.via: \
+                         bound for that route, so `{}: {tier}` cannot be \
+                         honored — declare an agent seat that offers one (`{}: \
                          codex` with `protocol: acp`), or remove the key to keep the route's \
                          own tier (nothing ran)",
-                        provider_of(model)
+                        provider_of(model),
+                        req.access_field("service_tier"),
+                        req.access_field("via")
                     ),
-                });
+                };
+                return Err((refusal, None));
             }
-            let plan =
-                resolve_execution_plan_for(&need, &self.rows, Some(provider_of(model)), verbs);
+            let plan = Self::resolve_undeclared(&need, &self.rows, Some(provider_of(model)), verbs);
             return Ok(plan.lane(model).map(|lane| {
                 let mut lane = lane.plan.clone().with_requirement(Some(req.clone()));
                 lane.pinned = false;
                 lane
             }));
         }
-        let plan = resolve_execution_plan_declared(
-            &need,
-            &self.rows,
-            self.pin.as_deref(),
-            verbs,
-            Some(req),
-        );
+        let asked = (&need[..], verbs);
+        let plan = resolve(asked, asked, &self.rows, self.pin.as_deref(), req);
         lane_or_refusal(plan, model)
     }
 }
 
 /// One model's verdict in a plan resolved for it alone: its lane, or the
-/// plan's own refusal (a pin judge's, else the lane's witnesses).
+/// plan's own refusal (a pin judge's, else the lane's witnesses), with its class.
 fn lane_or_refusal(
-    plan: ExecutionAccessPlan,
+    plan: RoutePlan,
     model: &str,
-) -> Result<Option<AccessPlan>, PinRefusal> {
+) -> Result<Option<AccessPlan>, (PinRefusal, Option<RouteLeft>)> {
+    let left = plan.launch_left();
     if let Some(refusal) = plan.pin_refusal {
-        return Err(refusal);
+        return Err((refusal, left));
     }
     match plan.lanes.get(model) {
         Some(LaneVerdict::Admitted(lane)) => Ok(Some(lane.plan.clone())),
-        Some(LaneVerdict::Refused(refused)) => Err(PinRefusal::NoPath {
-            message: refused
-                .rejected
-                .iter()
-                .map(nika_types::access::AccessRejection::witness_line)
-                .fold(
-                    format!("`{model}` → no path under the selected route"),
-                    |line, w| format!("{line} · {w}"),
-                ),
-        }),
+        Some(LaneVerdict::Refused(refused)) => Err((
+            PinRefusal::NoPath {
+                message: refused
+                    .rejected
+                    .iter()
+                    .map(nika_types::access::AccessRejection::witness_line)
+                    .fold(
+                        format!("`{model}` → no path under the selected route"),
+                        |line, w| format!("{line} · {w}"),
+                    ),
+            },
+            left,
+        )),
         None => Ok(None),
     }
 }
@@ -198,14 +220,26 @@ pub(super) fn route_of(req: &AccessRequirement) -> Option<&str> {
     })
 }
 
+/// The class of « served nothing » the pin judge's refusal of the file's own route is, where it
+/// is not a fact [`RoutePlan::launch_left`] reads itself: a route id no one knows here
+/// (`unreachable`), a route that serves no candidate of the model asked (`not_offered`).
+fn pin_left(refusal: &PinRefusal) -> Option<RouteLeft> {
+    match refusal {
+        PinRefusal::UnknownToken { .. } => Some(RouteLeft::Unreachable),
+        PinRefusal::PinUnsatisfied { .. } => Some(RouteLeft::NotOffered),
+        _ => None,
+    }
+}
+
 /// The token the resolver pins: the file's route, an operator flag the
 /// file allows, or today's flag when the file selects no path. A flag
-/// that contradicts the file refuses here, before any resolution.
+/// that contradicts the file refuses here, before any resolution, and is
+/// the one refusal that names no class: the operator's, never the route's.
 fn route_for(
     req: &AccessRequirement,
     pin: Option<&str>,
     probes: &[ProviderProbe],
-) -> Result<Option<String>, PinRefusal> {
+) -> Result<Option<String>, (PinRefusal, Option<RouteLeft>)> {
     if let Some(via) = req.via.as_deref() {
         // A route the file names that runs no named profile refuses on the file alone,
         // whatever this machine offers: its default never runs in the profile's place.
@@ -213,43 +247,53 @@ fn route_for(
             && !CLASS_WORDS.contains(&via)
             && ProfileBinding::for_seat(via).is_none()
         {
-            return Err(PinRefusal::NoPath {
-                message: unbound_profile(via, profile),
-            });
+            return Err((
+                PinRefusal::NoPath {
+                    message: unbound_profile(req, via, profile),
+                },
+                Some(RouteLeft::NotOffered),
+            ));
         }
         if CLASS_WORDS.contains(&via) {
-            return Err(PinRefusal::UnknownToken {
-                message: format!(
-                    "the workflow declares `run.access.via: {via}`, an access class — `via` \
-                     names one route (an agent application such as `codex` or `claude-code`, \
-                     or a provider such as `openai`); the class choice is \
-                     `run.access.protocol`"
-                ),
-            });
+            let message = format!(
+                "the workflow declares `{}: {via}`, an access class — `via` \
+                 names one route (an agent application such as `codex` or `claude-code`, \
+                 or a provider such as `openai`); the class choice is `{}`",
+                req.access_field("via"),
+                req.access_field("protocol")
+            );
+            return Err((
+                PinRefusal::UnknownToken { message },
+                Some(RouteLeft::Unreachable),
+            ));
         }
         // A route the declared protocol can never reach is the file's own
         // contradiction, judged before (and whatever) this machine offers.
         if let (Some(protocol), Some(class)) = (req.effective_protocol(), static_class(via))
             && !protocol.admits(class)
         {
-            return Err(PinRefusal::NoPath {
-                message: format!(
-                    "the workflow declares `run.access.via: {via}`, reached as {}, and {} does \
-                     not admit it — {} (nothing ran)",
-                    class.as_str(),
-                    protocol_words(req, protocol),
-                    protocol_teaching(protocol)
-                ),
-            });
+            let message = format!(
+                "the workflow declares `{}: {via}`, reached as {}, and {} does \
+                 not admit it — {} (nothing ran)",
+                req.access_field("via"),
+                class.as_str(),
+                protocol_words(req, protocol),
+                protocol_teaching(protocol)
+            );
+            return Err((PinRefusal::NoPath { message }, Some(RouteLeft::NotOffered)));
         }
         return match pin {
-            Some(flag) if flag != via => Err(PinRefusal::PinUnsatisfied {
-                message: format!(
-                    "`--access {flag}` contradicts the workflow's `run.access.via: {via}` — an \
-                     explicit selection is never silently replaced; drop the flag or change \
-                     the file (nothing ran)"
-                ),
-            }),
+            Some(flag) if flag != via => Err((
+                PinRefusal::PinUnsatisfied {
+                    message: format!(
+                        "`--access {flag}` contradicts the workflow's `{}: {via}` — an \
+                         explicit selection is never silently replaced; drop the flag or \
+                         change the file (nothing ran)",
+                        req.access_field("via")
+                    ),
+                },
+                None,
+            )),
             _ => Ok(Some(via.to_owned())),
         };
     }
@@ -259,15 +303,18 @@ fn route_for(
     match pin {
         Some(flag) => match token_class(flag, probes) {
             Some(class) if protocol.admits(class) => Ok(Some(flag.to_owned())),
-            class => Err(PinRefusal::PinUnsatisfied {
-                message: format!(
-                    "`--access {flag}` reaches {} and the workflow's {} does not admit it — an \
-                     explicit selection is never silently replaced; drop the flag or change \
-                     the file (nothing ran)",
-                    class.map_or("an unknown path", AccessClass::as_str),
-                    protocol_words(req, protocol)
-                ),
-            }),
+            class => Err((
+                PinRefusal::PinUnsatisfied {
+                    message: format!(
+                        "`--access {flag}` reaches {} and the workflow's {} does not admit it — \
+                         an explicit selection is never silently replaced; drop the flag or \
+                         change the file (nothing ran)",
+                        class.map_or("an unknown path", AccessClass::as_str),
+                        protocol_words(req, protocol)
+                    ),
+                },
+                None,
+            )),
         },
         None => Ok(route_of(req).map(str::to_owned)),
     }
@@ -294,19 +341,27 @@ fn token_class(token: &str, probes: &[ProviderProbe]) -> Option<AccessClass> {
 
 /// The pin judge's own refusal, re-attributed to the file field that
 /// declared the route (the judge speaks of `--access <token>`; the author
-/// wrote `run.access.via`). An operator flag keeps its message as is.
+/// wrote `access.via`). An operator flag keeps its message as is.
 fn attribute(req: &AccessRequirement, pin: Option<&str>, refusal: PinRefusal) -> PinRefusal {
     if pin.is_some() {
         return refusal;
     }
     let origin = match (&req.via, req.effective_protocol()) {
-        (Some(via), _) => format!("the workflow declares `run.access.via: {via}`"),
+        (Some(via), _) => {
+            format!("the workflow declares `{}: {via}`", req.access_field("via"))
+        }
         (None, Some(protocol)) => {
             format!("the workflow declares {}", protocol_words(req, protocol))
         }
         (None, None) => return refusal,
     };
-    let say = |message: String| format!("{origin} (judged as its `--access` token) · {message}");
+    reworded(refusal, |message| {
+        format!("{origin} (judged as its `--access` token) · {message}")
+    })
+}
+
+/// `refusal` in the words `say` gives its message, its class and so its code kept.
+pub(super) fn reworded(refusal: PinRefusal, say: impl Fn(String) -> String) -> PinRefusal {
     match refusal {
         PinRefusal::UnknownToken { message } => PinRefusal::UnknownToken {
             message: say(message),
@@ -329,91 +384,129 @@ fn attribute(req: &AccessRequirement, pin: Option<&str>, refusal: PinRefusal) ->
 /// The protocol and effort laws over the resolved plan — `Some` is the
 /// refusal witness (NIKA-1800, before task 1).
 fn role_refusal(
-    plan: &ExecutionAccessPlan,
+    plan: &RoutePlan,
     req: &AccessRequirement,
     route: Option<&str>,
-    needs: &[ModelNeed],
-    verbs: VerbNeeds,
-) -> Option<String> {
+    (needs, verbs): (&[ModelNeed], VerbNeeds),
+    scope: (&[ModelNeed], VerbNeeds),
+) -> Option<(String, Option<RouteLeft>)> {
+    // What the route does not offer of what the file asks (a protocol, a profile, an effort, a
+    // tier): within a list, a route that served nothing (spec 01 §run · Declared alternatives).
+    let offered = |witness: String| (witness, Some(RouteLeft::NotOffered));
     if let Some(protocol) = req.effective_protocol() {
         for (model, lane) in plan.admitted() {
             if !protocol.admits(lane.plan.chosen) {
-                return Some(format!(
+                return Some(offered(format!(
                     "`{model}` resolves to `{}` ({}) and the workflow's {} does not admit it — \
                      {} (nothing ran)",
                     lane.plan.access,
                     lane.plan.chosen.as_str(),
                     protocol_words(req, protocol),
                     protocol_teaching(protocol)
-                ));
+                )));
             }
         }
         if let Some(route) = route
             && let Some(class) = static_class(route)
             && !protocol.admits(class)
         {
-            return Some(format!(
+            return Some(offered(format!(
                 "the route `{route}` is reached as {} and the workflow's {} does not admit it \
                  — {} (nothing ran)",
                 class.as_str(),
                 protocol_words(req, protocol),
                 protocol_teaching(protocol)
-            ));
+            )));
         }
     }
     if let Some(profile) = req.profile.as_deref()
-        && let Some(witness) = profile_refusal(plan, profile)
+        && let Some(witness) = profile_refusal(plan, req, profile)
     {
-        return Some(witness);
+        return Some(offered(witness));
     }
     let infer = verbs.infer || needs.iter().any(|n| n.infer);
-    if infer && let Some(seat) = plan.seat.as_deref() {
-        if req.effective_protocol() == Some(AccessProtocol::Acp) {
-            if let Err(witness) = acp_one_shot(seat) {
-                return Some(format!(
-                    "`infer:` tasks cannot ride `{seat}` under {}: {witness} — a direct CLI \
-                     never satisfies `acp`; run these tasks as `agent:` on this route, or \
-                     declare an API route (nothing ran)",
-                    protocol_words(req, AccessProtocol::Acp)
-                ));
-            }
-        } else if let Some(effort) = req.effort.as_deref() {
-            // The one-shots of codex, claude-code and copilot carry an effort flag, each with
-            // the closed list of levels its CLI documents (#2372).
-            match nika_types::access::HarnessRuntime::lookup(seat)
-                .and_then(|row| row.one_shot_effort)
-            {
-                None => {
-                    return Some(format!(
-                        "`run.reasoning.effort: {effort}` cannot ride the direct `{seat}` \
-                         one-shot an `infer:` task uses here (its command carries no effort \
-                         flag) — declare `run.access.protocol: acp` and run the task as \
-                         `agent:`, or drop the effort (nothing ran)"
-                    ));
-                }
-                Some(flag) if !flag.takes(effort) => {
-                    return Some(format!(
-                        "`run.reasoning.effort: {effort}` is not a level the direct `{seat}` \
-                         one-shot an `infer:` task uses here takes ({}, as {} documents it) — \
-                         name one of them, or drop the effort (nothing ran)",
-                        flag.levels_line(),
-                        flag.measured
-                    ));
-                }
-                Some(_) => {}
-            }
-        }
+    if infer
+        && let Some(seat) = plan.seat.as_deref()
+        && req.effective_protocol() == Some(AccessProtocol::Acp)
+        && let Err(witness) = acp_one_shot(seat)
+    {
+        let witness = format!(
+            "`infer:` tasks cannot ride `{seat}` under {}: {witness} — a direct CLI \
+             never satisfies `acp`; run these tasks as `agent:` on this route, or \
+             declare an API route (nothing ran)",
+            protocol_words(req, AccessProtocol::Acp)
+        );
+        return Some((witness, Some(RouteLeft::NotInferGrade)));
+    }
+    if let Some(witness) = direct_effort_refusal(plan, req, scope) {
+        return Some(offered(witness));
     }
     if let Some(tier) = req.service_tier {
         let direct_infer = infer && req.effective_protocol() != Some(AccessProtocol::Acp);
-        if let Some(witness) = tier_refusal(plan, tier, direct_infer) {
-            return Some(witness);
+        if let Some(witness) = tier_refusal(plan, req, tier, direct_infer) {
+            return Some(offered(witness));
         }
     }
+    catalog_refusal(plan, req, scope.0).map(offered)
+}
+
+/// The effort laws of `req` over `plan`, for the tasks that ask it (`needs` · `verbs`): what a
+/// task riding a route with an effort of its own is judged by, the route's own laws being the
+/// run's.
+pub(super) fn rider_refusal(
+    plan: &RoutePlan,
+    req: &AccessRequirement,
+    scope: (&[ModelNeed], VerbNeeds),
+) -> Option<String> {
+    direct_effort_refusal(plan, req, scope).or_else(|| catalog_refusal(plan, req, scope.0))
+}
+
+/// What a direct CLI one-shot refuses of an `infer:` effort: every effort where its command
+/// carries no flag, and a level outside the closed list its CLI documents (#2372: the one-shots of
+/// codex, claude-code and copilot carry one).
+fn direct_effort_refusal(
+    plan: &RoutePlan,
+    req: &AccessRequirement,
+    (needs, verbs): (&[ModelNeed], VerbNeeds),
+) -> Option<String> {
+    let infer = verbs.infer || needs.iter().any(|n| n.infer);
+    let seat = plan.seat.as_deref().filter(|_| infer)?;
+    if req.effective_protocol() == Some(AccessProtocol::Acp) {
+        return None;
+    }
+    let effort = req.effort.as_deref()?;
+    let flag = HarnessRuntime::lookup(seat).and_then(|row| row.one_shot_effort);
+    match flag {
+        None => Some(format!(
+            "`{}: {effort}` cannot ride the direct `{seat}` one-shot an `infer:` task uses here \
+             (its command carries no effort flag) — declare `{}: acp` and run the task as \
+             `agent:`, or drop the effort (nothing ran)",
+            req.effort_field(),
+            req.access_field("protocol")
+        )),
+        Some(flag) if !flag.takes(effort) => Some(format!(
+            "`{}: {effort}` is not a level the direct `{seat}` one-shot an `infer:` task uses \
+             here takes ({}, as {} documents it) — name one of them, or drop the effort (nothing \
+             ran)",
+            req.effort_field(),
+            flag.levels_line(),
+            flag.measured
+        )),
+        Some(_) => None,
+    }
+}
+
+/// The catalog's effort law over the provider lanes of the models `needs` reads.
+fn catalog_refusal(
+    plan: &RoutePlan,
+    req: &AccessRequirement,
+    needs: &[ModelNeed],
+) -> Option<String> {
     let effort = req.effort.as_deref()?;
     plan.admitted()
         .filter(|(_, lane)| !matches!(lane.plan.chosen, AccessClass::Harness))
-        .find_map(|(model, _)| catalog_effort_refusal(model, effort))
+        .filter(|(model, _)| needs.iter().any(|need| need.model == *model))
+        .find_map(|(model, _)| catalog_effort_refusal(req, model, effort))
 }
 
 /// The service-tier law over the resolved plan: the two words bind only to a
@@ -422,18 +515,20 @@ fn role_refusal(
 /// the direct one-shot an `infer:` task rides outside `acp` carries no
 /// selection at all. Each refuses here, never served at the route's own tier.
 fn tier_refusal(
-    plan: &ExecutionAccessPlan,
+    plan: &RoutePlan,
+    req: &AccessRequirement,
     tier: ServiceTier,
     direct_infer: bool,
 ) -> Option<String> {
-    let field = format!("`run.access.service_tier: {tier}`");
+    let field = format!("`{}: {tier}`", req.access_field("service_tier"));
+    let via = req.access_field("via");
     for (model, lane) in plan.admitted() {
         let route = lane.plan.access.as_str();
         if !matches!(lane.plan.chosen, AccessClass::Harness) {
             return Some(format!(
                 "`{model}` resolves to `{route}` ({}) and no speed control is bound for that \
                  route, so {field} cannot be honored — declare an agent seat that offers one \
-                 (`run.access.via: codex` with `protocol: acp`), or remove the key to keep the \
+                 (`{via}: codex` with `protocol: acp`), or remove the key to keep the \
                  route's own tier (nothing ran)",
                 lane.plan.chosen.as_str()
             ));
@@ -449,8 +544,9 @@ fn tier_refusal(
     if direct_infer && let Some(seat) = plan.seat.as_deref() {
         return Some(format!(
             "{field} cannot ride the direct `{seat}` one-shot an `infer:` task uses here (it \
-             carries no speed selection) — declare `run.access.protocol: acp`, or remove the \
-             key (nothing ran)"
+             carries no speed selection) — declare `{}: acp`, or remove the \
+             key (nothing ran)",
+            req.access_field("protocol")
         ));
     }
     None
@@ -467,9 +563,15 @@ fn profile_beside_infer(
     let profile = req.profile.as_deref()?;
     (verbs.infer || needs.iter().any(|n| n.infer)).then(|| {
         format!(
-            "`run.access.profile: {profile}` runs for an agent session, and an `infer:` task's \
-             one-shot runs no named profile — make those tasks `agent:`, or move them to a \
-             child workflow that declares no profile (nothing ran)"
+            "`{}: {profile}` runs for an agent session, and an `infer:` task's \
+             one-shot runs no named profile — make those tasks `agent:`, or {} (nothing ran)",
+            req.access_field("profile"),
+            match req.access_site {
+                SelectionSite::Run => {
+                    "move them to a child workflow that declares no profile"
+                }
+                _ => "drop the profile",
+            }
         )
     })
 }
@@ -477,31 +579,33 @@ fn profile_beside_infer(
 /// The named-profile law over the resolved plan: a profile rides only a seat with a measured
 /// way to run one ([`ProfileBinding`]). A provider lane runs no application, and a seat with
 /// no binding would run its default in the profile's place; each refuses here.
-fn profile_refusal(plan: &ExecutionAccessPlan, profile: &str) -> Option<String> {
+fn profile_refusal(plan: &RoutePlan, req: &AccessRequirement, profile: &str) -> Option<String> {
     plan.admitted().find_map(|(model, lane)| {
         let route = lane.plan.access.as_str();
         if !matches!(lane.plan.chosen, AccessClass::Harness) {
             return Some(format!(
                 "`{model}` resolves to `{route}` ({}), which runs no agent application, so \
-                 `run.access.profile: {profile}` cannot be honored — a named profile runs on {} \
+                 `{}: {profile}` cannot be honored — a named profile runs on {} \
                  over `acp` (nothing ran)",
                 lane.plan.chosen.as_str(),
+                req.access_field("profile"),
                 ProfileBinding::seats().join(" · ")
             ));
         }
         ProfileBinding::for_seat(route)
             .is_none()
-            .then(|| unbound_profile(route, profile))
+            .then(|| unbound_profile(req, route, profile))
     })
 }
 
 /// The refusal of a named profile on a route with no measured way to run one, naming the
 /// field, the name and the routes that run one.
-fn unbound_profile(route: &str, profile: &str) -> String {
+fn unbound_profile(req: &AccessRequirement, route: &str, profile: &str) -> String {
     format!(
-        "the route `{route}` runs no named profile, so `run.access.profile: {profile}` cannot be \
+        "the route `{route}` runs no named profile, so `{}: {profile}` cannot be \
          honored — a named profile runs on {} over `acp`; remove the key to run the route's \
          default (nothing ran)",
+        req.access_field("profile"),
         ProfileBinding::seats().join(" · ")
     )
 }
@@ -511,9 +615,12 @@ fn unbound_profile(route: &str, profile: &str) -> String {
 fn protocol_words(req: &AccessRequirement, protocol: AccessProtocol) -> String {
     match (req.protocol, req.profile.as_deref()) {
         (None, Some(profile)) => {
-            format!("`run.access.profile: {profile}` (which selects `{protocol}`)")
+            format!(
+                "`{}: {profile}` (which selects `{protocol}`)",
+                req.access_field("profile")
+            )
         }
-        _ => format!("`run.access.protocol: {protocol}`"),
+        _ => format!("`{}: {protocol}`", req.access_field("protocol")),
     }
 }
 
@@ -546,7 +653,7 @@ fn static_class(route: &str) -> Option<AccessClass> {
 /// endpoint before a byte leaves). A catalog nickname is judged as the model
 /// it names (`anthropic/sonnet`); effort words are the route's own: no alias
 /// of a level is ever applied.
-fn catalog_effort_refusal(model: &str, effort: &str) -> Option<String> {
+fn catalog_effort_refusal(req: &AccessRequirement, model: &str, effort: &str) -> Option<String> {
     let (provider, name) = model.split_once('/').unwrap_or((model, ""));
     let wire = nika_catalog::nickname_wire(provider, name).unwrap_or(name);
     let listed = nika_catalog::model_capabilities(provider, wire).reasoning_efforts;
@@ -563,8 +670,9 @@ fn catalog_effort_refusal(model: &str, effort: &str) -> Option<String> {
             .join(" · ")
     };
     Some(format!(
-        "`run.reasoning.effort: {effort}` is not offered by `{model}`: its model catalog lists \
-         {levels} — name one of these exact values, or drop the effort (nothing ran)"
+        "`{}: {effort}` is not offered by `{model}`: its model catalog lists \
+         {levels} — name one of these exact values, or drop the effort (nothing ran)",
+        req.effort_field()
     ))
 }
 

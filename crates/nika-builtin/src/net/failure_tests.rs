@@ -398,41 +398,105 @@ async fn an_untold_transport_failure_is_other() {
     assert_eq!(said(&failure), (FETCH, Some(RequestFailure::Other), false));
 }
 
-/// Pins today's gap (#2388): the status is not yet judged at the head. The transport reads the
-/// whole body before it hands a status over, so an unaccepted 404 whose body passes the cap
-/// reads `too_large`, and one whose body is cut reads `connect`, where the stdlib says `status`.
-/// When the transport hands the status over first, this test changes with it.
+/// #2388 · an unaccepted status is judged at the answer's head: a body past the cap (announced or
+/// not), one cut mid-stream and one that never ends leave it `status`, its code and its retry
+/// class kept, with or without `response.accept`.
 #[tokio::test]
-async fn an_unaccepted_status_whose_body_fails_is_not_yet_status() {
-    let big = serve(
-        Duration::ZERO,
-        vec![reply("404 Not Found", &"x".repeat(64))],
-    )
-    .await;
-    let too_large = fetch_over(
-        &loopback(|config| config.max_response_bytes = 8),
-        &json!({"url": format!("http://{big}/"), "mode": "raw"}),
+async fn an_unaccepted_status_is_status_whatever_happens_to_its_body() {
+    let head = |line: &str, length: &str| {
+        format!(
+            "HTTP/1.1 {line}\r\n{length}Connection: close\r\n\r\n{}",
+            "x".repeat(64)
+        )
+        .into_bytes()
+    };
+    let capped = || loopback(|config| config.max_response_bytes = 8);
+    let whole = || loopback(|_| {});
+    for (answer, transport, status, transient) in [
+        (
+            reply("404 Not Found", &"x".repeat(64)),
+            capped(),
+            404,
+            false,
+        ),
+        (head("404 Not Found", ""), capped(), 404, false),
+        (
+            head("503 Service Unavailable", "Content-Length: 900\r\n"),
+            whole(),
+            503,
+            true,
+        ),
+        (
+            head("403 Forbidden", "Transfer-Encoding: chunked\r\n"),
+            whole(),
+            403,
+            false,
+        ),
+    ] {
+        let at = serve(Duration::ZERO, vec![answer.clone(), answer]).await;
+        for accept in [None, Some(json!([200, 301]))] {
+            let mut call = json!({"url": format!("http://{at}/x"), "mode": "raw"});
+            let mut details = json!({"status_code": status});
+            if let Some(accept) = accept {
+                call["response"] = json!({"accept": accept});
+                details["accepted"] = accept;
+            }
+            let failure = fetch_over(&transport, &call, None)
+                .await
+                .expect_err("an unaccepted status");
+            assert_eq!(
+                said(&failure),
+                (FETCH, Some(RequestFailure::Status), transient),
+                "{call}"
+            );
+            assert_eq!(failure.details, Some(details), "{call}");
+        }
+    }
+}
+
+/// #2388 · an error page that never ends does not hold the failure back: its status is said while
+/// the body is still open, well before the transport's bound.
+#[tokio::test]
+async fn an_endless_error_page_does_not_hold_its_status() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind loopback");
+    let at = listener.local_addr().expect("addr");
+    let (_open, held) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.expect("one connection");
+        let mut buf = [0_u8; 8192];
+        let _ = socket.read(&mut buf).await;
+        let _ = socket
+            .write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 9\r\n\r\nslow")
+            .await;
+        // The rest of the body is never sent: the connection stays open until the test ends.
+        let _ = held.await;
+    });
+    let failure = fetch_over(
+        &loopback(|config| config.timeout = Duration::from_secs(3)),
+        &json!({"url": format!("http://{at}/"), "mode": "raw"}),
         None,
     )
     .await
-    .expect_err("past the cap");
-    assert_eq!(too_large.failure, Some(RequestFailure::TooLarge));
-    let cut = serve(
-        Duration::ZERO,
-        vec![
-            b"HTTP/1.1 404 Not Found\r\nContent-Length: 100\r\nConnection: close\r\n\r\nshort"
-                .to_vec(),
-        ],
-    )
-    .await;
-    let cut = fetch_over(
+    .expect_err("a 500");
+    assert_eq!(said(&failure), (FETCH, Some(RequestFailure::Status), true));
+}
+
+/// #2388 · the body of an accepted status is still the answer: cut, the call has none, `connect`.
+#[tokio::test]
+async fn an_accepted_status_whose_body_is_cut_is_connect() {
+    let cut = b"HTTP/1.1 404 Not Found\r\nContent-Length: 100\r\nConnection: close\r\n\r\nshort";
+    let at = serve(Duration::ZERO, vec![cut.to_vec()]).await;
+    let failure = fetch_over(
         &loopback(|_| {}),
-        &json!({"url": format!("http://{cut}/"), "mode": "raw"}),
+        &json!({"url": format!("http://{at}/"), "mode": "raw", "response": {"accept": [404]}}),
         None,
     )
     .await
     .expect_err("the body stops short");
-    assert_eq!(cut.failure, Some(RequestFailure::Connect));
+    assert_eq!(said(&failure), (FETCH, Some(RequestFailure::Connect), true));
+    assert_eq!(failure.details, None, "no answer, so no status");
 }
 
 /// The class crosses to the task's error beside the facts already there: `status_code` and

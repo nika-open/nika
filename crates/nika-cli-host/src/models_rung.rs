@@ -92,6 +92,30 @@ const SEAT_SIGNED_IN: &str = "seat signed in (by its login command or its sign-i
 const SEAT_NEEDS_NO_ACCOUNT: &str = "seat installed · needs no account · the model is proven only \
     by the run";
 
+/// One line per route a refusal stops (the run's, a task's own, each member of a choice, each
+/// route of a `fallback:` list): the route a run takes blocks; another member of a choice is
+/// listed, never a blocker, and a route of a list a launch passes is named by its place in the
+/// list, as passed at launch (spec 01 §run · Declared alternatives, « At launch »).
+fn refused_route_lines(
+    plan: &ExecutionAccessPlan,
+    lines: &mut Vec<String>,
+    blockers: &mut Vec<String>,
+) {
+    for refused in plan.refused_routes() {
+        let why = pin_message(refused.refusal);
+        let line = match (refused.listed.filter(|_| !refused.taken), &plan.pin) {
+            (Some(0), _) => format!("the selection passed at launch · {why}"),
+            (Some(at), _) => format!("fallback[{}] passed at launch · {why}", at - 1),
+            (None, Some(pin)) => format!("pin `{pin}` refused · {why}"),
+            (None, None) => format!("declared access refused · {why}"),
+        };
+        if refused.taken {
+            blockers.push(format!("access: {line}"));
+        }
+        lines.push(line);
+    }
+}
+
 /// The access line's words for the seat `seat`: [`SEAT_NEEDS_NO_ACCOUNT`] on a seat that needs
 /// no account, [`SEAT_SIGNED_IN`] on every other.
 fn seat_note(seat: &str) -> &'static str {
@@ -102,9 +126,13 @@ fn seat_note(seat: &str) -> &'static str {
     }
 }
 
-/// The ACCESS line of one admitted lane: the path that serves `model`, its classes, what is
-/// known of it before a run, and the paths it was chosen over.
-fn admitted_line(model: &str, lane: &nika_providers::ResolvedLane) -> String {
+/// The ACCESS line of one admitted lane, named as [`nika_providers::PlanLane::label`] names it:
+/// the path that serves its model, its classes, what is known of it before a run, and the paths
+/// it was chosen over.
+fn admitted_line(
+    row: &nika_providers::PlanLane<'_>,
+    lane: &nika_providers::ResolvedLane,
+) -> String {
     let note = match lane.plan.chosen {
         nika_types::access::AccessClass::Harness => seat_note(&lane.plan.access),
         nika_types::access::AccessClass::Api => "key present · not validated (check never dials)",
@@ -116,12 +144,13 @@ fn admitted_line(model: &str, lane: &nika_providers::ResolvedLane) -> String {
     // A catalog nickname is priced, admitted and sent as the wire model it names: the line
     // says which (#2366). A seat's model names are its own, never the catalog's.
     let runs_as = (lane.plan.chosen != nika_types::access::AccessClass::Harness)
-        .then(|| nickname_of(model))
+        .then(|| nickname_of(row.model))
         .flatten()
         .map(|wire| format!(" · runs as `{wire}`"))
         .unwrap_or_default();
     format!(
-        "{model} → {} ({} · {} · {}){runs_as} · {note}{tail}",
+        "{} → {} ({} · {} · {}){runs_as} · {note}{tail}",
+        row.label(),
         lane.plan.access,
         lane.plan.chosen.as_str(),
         lane.plan.billing.as_str(),
@@ -149,22 +178,14 @@ pub fn verdict_layers_for(
     // the file's own `run.access`/`run.reasoning` refusal with no `--access`
     // pin (an effort the model does not document), which once left ACCESS
     // READY red with no blocker named.
-    if let Some(refusal) = &plan.pin_refusal {
-        let line = match &plan.pin {
-            Some(pin) => format!("pin `{pin}` refused · {}", pin_message(refusal)),
-            None => format!("declared access refused · {}", pin_message(refusal)),
-        };
-        blockers.push(format!("access: {line}"));
-        lines.push(line);
-    }
-    lines.extend(
-        plan.admitted()
-            .map(|(model, lane)| admitted_line(model, lane)),
-    );
-    for (model, refusal) in plan.lanes.iter().filter_map(|(m, v)| match v {
-        nika_providers::LaneVerdict::Refused(r) => Some((m, r)),
+    refused_route_lines(plan, &mut lines, &mut blockers);
+    // One line per lane: two tasks on one model and two routes give two lines.
+    lines.extend((plan.admitted()).map(|(row, lane)| admitted_line(&row, lane)));
+    for (row, refusal) in plan.lanes().filter_map(|row| match row.verdict {
+        nika_providers::LaneVerdict::Refused(r) => Some((row, r)),
         _ => None,
     }) {
+        let model = row.label();
         let witnesses: Vec<String> = refusal
             .rejected
             .iter()
@@ -178,18 +199,21 @@ pub fn verdict_layers_for(
                 witnesses.join(" · ")
             )
         };
-        blockers.push(format!("access: {line}"));
+        // A member of a choice no run takes by default is a destination, never a blocker.
+        if row.taken {
+            blockers.push(format!("access: {line}"));
+        }
         lines.push(line);
     }
     let modelless_ready = if let Some(task) = modelless {
-        // W3-F13 · a model-less infer rides a seat or nothing.
-        if let Some(seat) = &plan.seat {
+        // W3-F13 · a model-less infer rides a seat or nothing: the seat of its own route.
+        if let Some(seat) = plan.task(task).seat() {
             lines.push(format!(
                 "`{task}` → {seat} (harness · seat) · pinned · {}",
                 seat_note(seat)
             ));
             true
-        } else if plan.pin.is_some() && plan.pin_refusal.is_some() {
+        } else if plan.pin.is_some() && plan.task(task).pin_refusal().is_some() {
             // The pin named a seat and was refused: its blocker above is the one cause (#2375).
             false
         } else {
@@ -206,7 +230,7 @@ pub fn verdict_layers_for(
     // Every static lane, the pin, and a model-less task's seat requirement
     // must hold together. None of these facts can override another refusal.
     let access_ready =
-        if !plan.lanes.is_empty() || modelless.is_some() || plan.pin_refusal.is_some() {
+        if plan.lanes().next().is_some() || modelless.is_some() || plan.pin_refusal().is_some() {
             Some(plan.is_admitted() && modelless_ready)
         } else {
             None
@@ -214,11 +238,26 @@ pub fn verdict_layers_for(
     if let Some(first) = capacity.first() {
         blockers.push(format!("capacity: {} · {}", first.model, first.why));
     }
-    let seat_served: Vec<String> = plan
-        .admitted()
-        .filter(|(_, lane)| lane.plan.chosen == nika_types::access::AccessClass::Harness)
-        .map(|(model, _)| model.to_owned())
-        .collect();
+    // A lane whose every route is a seat: the dollar figure is its API counterfactual. A choice
+    // with one member on a key is billed there, so it is not unmetered.
+    let mut seat_served: Vec<String> = Vec::new();
+    let mut metered: Vec<String> = Vec::new();
+    for row in plan.lanes() {
+        let (label, seated) = (
+            row.label(),
+            row.admitted()
+                .is_some_and(|lane| lane.plan.chosen == nika_types::access::AccessClass::Harness),
+        );
+        let list = if seated {
+            &mut seat_served
+        } else {
+            &mut metered
+        };
+        if !list.contains(&label) {
+            list.push(label);
+        }
+    }
+    seat_served.retain(|label| !metered.contains(label));
     VerdictLayers::new(valid, access_ready, lines, capacity.is_empty(), blockers)
         .with_seat_served(seat_served)
 }
@@ -285,20 +324,23 @@ pub fn unresolvable_models_for_plan(
         // The ONE law, shared with the MCP lane (#320 follow-up: the two
         // machine surfaces consult the same fn beside the resolver —
         // they cannot drift apart again).
-        if let Some(refusal) = nika_providers::resolve_refusal_for_plan(judged, probes, plan) {
+        // Each task is judged on its own route: two tasks on one model may ride two.
+        let refused = nika_providers::resolve_refusals_per_task(judged, &m.tasks, probes, plan);
+        for (refusal, tasks) in &refused {
             // A via-default refusal names BOTH halves: the template
             // the author wrote and the default that was judged.
             let why = if via_default {
                 format!("declared default `{judged}` — {}", refusal.why)
             } else {
-                refusal.why
+                refusal.why.clone()
             };
-            let mut finding = ModelFinding::new(m.model.clone(), m.tasks.clone(), why);
+            let mut finding = ModelFinding::new(m.model.clone(), tasks.clone(), why);
             if let Some(code) = refusal.code {
                 finding = finding.with_code(code);
             }
             audit.findings.push(finding);
-        } else {
+        }
+        if refused.is_empty() {
             // B-5's sibling: a resolvable model on a server-backed
             // keyless engine earns the green line's liveness nuance —
             // this rung never dialed the server it names.
@@ -328,7 +370,27 @@ pub fn unresolvable_models_for_plan(
                 .push(ModelFinding::new(m.model.clone(), m.tasks.clone(), why));
         }
     }
+    alternative_findings(wf, &mut audit.findings);
     audit
+}
+
+/// The form law over the `model:` each alternative of a task's `fallback:` list names (spec 01
+/// §run · Declared alternatives: judged as if it were the selection): a model no engine resolves,
+/// a bare id or a prefix the stdlib does not list, refuses the file on every machine
+/// (`NIKA-PROVIDER`). Whether the alternative's route runs it here is the plan's question, judged
+/// with the task's routes above; a model a seat names as its own is that seat's to refuse.
+fn alternative_findings(wf: &nika_schema::raw::RawWorkflow, findings: &mut Vec<ModelFinding>) {
+    for (task, model) in nika_check::analyzer::alternative_task_models(wf) {
+        if nika_providers::seat_namespace(&model)
+            || (findings.iter()).any(|f| f.model == model && f.tasks.contains(&task))
+        {
+            continue;
+        }
+        let refusal = nika_providers::resolve_refusal(&model);
+        if let Some((refusal, code)) = refusal.and_then(|r| r.code.map(|code| (r, code))) {
+            findings.push(ModelFinding::new(model, vec![task], refusal.why).with_code(code));
+        }
+    }
 }
 
 /// The `infer.thinking` judgments in this rung's finding shape — the
@@ -349,19 +411,28 @@ pub fn thinking_findings(wf: &nika_schema::raw::RawWorkflow) -> Vec<ModelFinding
 #[must_use]
 pub fn pricing_section(
     report: &nika_check::CheckReport,
+    wf: &nika_schema::raw::RawWorkflow,
     model_findings: &[ModelFinding],
 ) -> serde_json::Value {
-    let models: Vec<serde_json::Value> = report
-        .requirements
-        .models
+    // The models the run calls, then the model each alternative of a `fallback:` list names: a
+    // route that takes a task's place is priced as the selection is.
+    let mut called: Vec<String> = (report.requirements.models.iter())
+        .map(|m| m.model.clone())
+        .collect();
+    for (_, model) in nika_check::analyzer::alternative_task_models(wf) {
+        if !called.contains(&model) {
+            called.push(model);
+        }
+    }
+    let models: Vec<serde_json::Value> = called
         .iter()
-        .map(|m| {
-            let resolvable = !model_findings.iter().any(|f| f.model == m.model);
+        .map(|model| {
+            let resolvable = !model_findings.iter().any(|f| f.model == *model);
             let priced = resolvable
-                .then(|| nika_catalog::find_pricing_for(&m.model))
+                .then(|| nika_catalog::find_pricing_for(model))
                 .flatten();
             serde_json::json!({
-                "model": m.model,
+                "model": model,
                 "input_per_million": priced.map(|p| p.input_per_million),
                 "output_per_million": priced.map(|p| p.output_per_million),
             })
@@ -468,6 +539,45 @@ mod tests {
         )
     }
 
+    /// An alternative's own `model:` is judged as the selection's (spec 01 §run · Declared
+    /// alternatives; spec `stdlib/providers/011`): a prefix the stdlib does not list refuses the
+    /// file `NIKA-PROVIDER`, with or without a plan of this machine, and the preflight lists the
+    /// alternative unpriced.
+    #[test]
+    fn an_alternative_whose_provider_is_unknown_refuses_the_file() {
+        let wf = nika_schema::parse(
+            "nika: listed\nmodel: openai/gpt-5.5\nrun:\n  access:\n    via: codex\n    \
+             protocol: acp\n    fallback:\n      - { via: claude-code, protocol: acp, model: \
+             fakecloud/agent-model }\ntasks:\n  greet:\n    agent: { prompt: hi }\n",
+            nika_schema::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("fixture");
+        let report = nika_check::check(&wf);
+        let planned = crate::access::resolve_plan_over(&wf, &report, None, None, &[]);
+        for audit in [
+            unresolvable_models(&report, &wf),
+            unresolvable_models_for_plan(&report, &wf, &[], Some(&planned)),
+        ] {
+            let [finding] = audit.findings.as_slice() else {
+                panic!("one finding: {:?}", audit.findings);
+            };
+            assert_eq!(finding.model, "fakecloud/agent-model");
+            assert_eq!(finding.tasks, ["greet"]);
+            assert_eq!(
+                finding.code.as_deref(),
+                Some(nika_providers::PREFIX_REFUSAL_CODE)
+            );
+        }
+        let findings = unresolvable_models(&report, &wf).findings;
+        let pricing = pricing_section(&report, &wf, &findings);
+        let rows = pricing["models"].as_array().expect("rows");
+        let row = (rows.iter())
+            .find(|row| row["model"] == "fakecloud/agent-model")
+            .expect("the alternative is listed");
+        assert!(row["input_per_million"].is_null(), "{row}");
+    }
+
     /// A model with a published retirement floor stays green and earns one
     /// advisory line naming its successor.
     #[test]
@@ -547,6 +657,60 @@ mod tests {
         assert_eq!(
             pinned.blockers,
             [format!("access: pin `codex` refused · {message}")]
+        );
+    }
+
+    /// An alternative of a `fallback:` list a launch would pass is named on the access rung,
+    /// never a blocker (spec 01 §run · Declared alternatives, « At launch »): here codex's
+    /// adapter is absent while the claude-code selection is ready.
+    #[test]
+    fn a_refused_alternative_is_named_never_a_blocker() {
+        use nika_providers::probe::{ExecutionLocus, ProviderProbe, ProviderReadiness};
+        let wf = nika_schema::parse(
+            "nika: listed\nmodel: anthropic/claude-sonnet-4-6\nrun:\n  access:\n    via: \
+             claude-code\n    protocol: acp\n    fallback:\n      - { via: codex, protocol: acp, \
+             model: openai/gpt-5.5 }\ntasks:\n  greet:\n    agent: { prompt: hi }\n",
+            nika_schema::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("fixture");
+        let ready = ProviderReadiness::new(
+            true,
+            true,
+            None,
+            None,
+            false,
+            ExecutionLocus::Loopback,
+            nika_types::access::AccessClass::Harness,
+        );
+        let seat = ProviderProbe::new("claude-code", false, true, "", false, ready.clone(), "")
+            .with_serves(vec!["anthropic".to_owned()]);
+        let report = nika_check::check(&wf);
+        let planned = crate::access::resolve_plan_over(&wf, &report, None, None, &[seat]);
+        assert!(planned.is_admitted(), "{:?}", planned.refusal());
+        let layers = verdict_layers_for(&planned, true, &[], None);
+        assert!(layers.blockers.is_empty(), "{:?}", layers.blockers);
+        assert!(
+            (layers.access_lines.iter())
+                .any(|line| line.starts_with("fallback[0] passed at launch · ")
+                    && line.contains("codex")),
+            "{:?}",
+            layers.access_lines
+        );
+        // The selection itself passed: the claude-code adapter is absent, codex is ready.
+        let codex = ProviderProbe::new("codex", false, true, "", false, ready, "")
+            .with_serves(vec!["openai".to_owned()]);
+        let rescued = crate::access::resolve_plan_over(&wf, &report, None, None, &[codex]);
+        assert!(rescued.is_admitted(), "{:?}", rescued.refusal());
+        let layers = verdict_layers_for(&rescued, true, &[], None);
+        assert!(layers.blockers.is_empty(), "{:?}", layers.blockers);
+        assert!(
+            (layers.access_lines.iter()).any(|line| {
+                line.starts_with("the selection passed at launch · ")
+                    && line.contains("claude-code")
+            }),
+            "{:?}",
+            layers.access_lines
         );
     }
 
@@ -660,7 +824,7 @@ mod tests {
             None,
         );
         assert!(plan.is_admitted());
-        assert!(!plan.lanes.is_empty());
+        assert!(plan.lanes().next().is_some());
         let layers = verdict_layers_for(&plan, true, &[], Some("answer"));
         assert_eq!(layers.access_ready, Some(false));
         assert_eq!(layers.run_ready(), Some(false));
@@ -689,6 +853,36 @@ mod tests {
         );
     }
 
+    /// Each route a refusal stops has its own ACCESS line: a task's own route refused on this
+    /// machine is named beside the run's admitted lane, and blocks the run.
+    #[test]
+    fn a_tasks_own_refused_route_has_its_line() {
+        let wf = nika_schema::parse(
+            "nika: t\nmodel: mock/echo\ntasks:\n  write:\n    agent: { prompt: w }\n  paint:\n    \
+             agent: { prompt: p, access: { via: antigravity, protocol: acp } }\n",
+            nika_schema::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("the fixture parses");
+        let report = nika_check::check(&wf);
+        let plan = nika_service_execution::access::resolve_plan_over(&wf, &report, None, None, &[]);
+        let layers = verdict_layers_for(&plan, true, &[], None);
+        let lines = &layers.access_lines;
+        assert!(
+            lines.iter().any(|line| line.starts_with("mock/echo →")),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("task `paint`")),
+            "the refused route has its line: {lines:?}"
+        );
+        assert!(
+            (layers.blockers.iter()).any(|line| line.contains("task `paint`")),
+            "{:?}",
+            layers.blockers
+        );
+    }
+
     /// Even a supplied seat cannot turn a refused plan green. These pure
     /// projection fixtures deliberately keep the seat beside each refusal.
     #[test]
@@ -700,14 +894,18 @@ mod tests {
                 message: "Codex is not installed".to_owned(),
             }),
         );
-        let mut lane_refused = plan(Some("codex"), Some("codex"), None);
-        lane_refused.lanes.insert(
-            "unavailable-provider/model".to_owned(),
-            nika_providers::LaneVerdict::Refused(AccessRefusal::new(
-                "unavailable-provider/model",
-                "unavailable-provider",
-                Vec::new(),
-            )),
+        let lane_refused = ExecutionAccessPlan::new(
+            BTreeMap::from([(
+                "unavailable-provider/model".to_owned(),
+                nika_providers::LaneVerdict::Refused(AccessRefusal::new(
+                    "unavailable-provider/model",
+                    "unavailable-provider",
+                    Vec::new(),
+                )),
+            )]),
+            Some("codex".to_owned()),
+            Some("codex".to_owned()),
+            None,
         );
         for plan in [pin_refused, lane_refused] {
             let layers = verdict_layers_for(&plan, true, &[], Some("answer"));

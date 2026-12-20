@@ -306,7 +306,10 @@ pub fn pin_flag(access: &str, chosen: Option<&str>) -> String {
 
 /// The lanes the recorded run RODE, from its boot manifest (`access_plan`
 /// · `model → {access, chosen, billing}`): `model → (access id, flag)`.
-/// `None` when the trace predates the plan (no claim, never a guess).
+/// A row a task selected for itself carries that task, and is keyed as
+/// [`nika_providers::lane_label`] names it, so two routes of one model never
+/// share a key. `None` when the trace predates the plan (no claim, never a
+/// guess).
 #[must_use]
 pub fn trace_access_lanes(events: &[Event]) -> Option<BTreeMap<String, LaneCarry>> {
     let started = events
@@ -327,7 +330,11 @@ pub fn trace_access_lanes(events: &[Event]) -> Option<BTreeMap<String, LaneCarry
     if let Some(list) = rows.as_array() {
         return Some(
             list.iter()
-                .filter_map(|row| carry(row.get("model")?.as_str()?, row))
+                .filter_map(|row| {
+                    let model = row.get("model")?.as_str()?;
+                    let task = row.get("task").and_then(serde_json::Value::as_str);
+                    carry(&nika_providers::lane_label(model, task), row)
+                })
                 .collect(),
         );
     }

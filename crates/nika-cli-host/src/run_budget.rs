@@ -138,7 +138,7 @@ fn preflight_remaining(
         report,
         Some(budget),
         (model_override, bindings),
-        seated_on_harness,
+        (seated_on_harness, None),
         &nika_service_execution::access::provider_probes_env(),
         settled,
     ) {
@@ -343,6 +343,71 @@ mod tests {
                 Err(crate::output::exit::FILE)
             };
             assert_eq!(verdict, expected, "{lanes:?}");
+        }
+    }
+
+    /// Two tasks on one unpriced model and two routes: the cap's gate asks the route of each
+    /// task. Both on the seat, the subscription bounds them and the gate passes; one task on its
+    /// own API route unseats the run, and the cap refuses the unpriced call before any spend.
+    #[test]
+    fn the_cap_gate_asks_the_route_of_each_task() {
+        use nika_providers::probe::{ExecutionLocus, ProviderProbe, ProviderReadiness};
+        const CANARY: &str = "gemini/nika-b20-unpriced-canary";
+        let seat = nika_providers::probe::harness_access_probe(
+            "gemini-cli",
+            vec!["gemini".to_owned()],
+            true,
+            true,
+            true,
+        );
+        let key = ProviderProbe::new(
+            "gemini",
+            true,
+            true,
+            "GEMINI_API_KEY",
+            false,
+            ProviderReadiness::new(
+                true,
+                true,
+                None,
+                None,
+                true,
+                ExecutionLocus::Cloud,
+                nika_types::access::AccessClass::Api,
+            ),
+            "https://fixture.invalid",
+        );
+        let bindings = BTreeMap::new();
+        for (own, passes) in [
+            ("", true),
+            (", access: { via: gemini, protocol: api }", false),
+        ] {
+            let yaml = format!(
+                "nika: two\nmodel: {CANARY}\nrun:\n  access: {{ via: gemini-cli, protocol: acp }}\n\
+                 permits: {{}}\ntasks:\n  write:\n    agent: {{ prompt: w }}\n  paint:\n    agent: \
+                 {{ prompt: p{own} }}\n"
+            );
+            let wf = parse(&yaml, FileId::new(0), ParseMode::Strict).expect("fixture parses");
+            let report = nika_check::check(&wf);
+            let rows = [seat.clone(), key.clone()];
+            let plan =
+                nika_service_execution::access::resolve_plan_over(&wf, &report, None, None, &rows);
+            assert!(plan.is_admitted(), "{own}: {:?}", plan.refusal());
+            let verdict = plan_gate(
+                &wf,
+                &report,
+                (None, &bindings),
+                Some(0.05),
+                false,
+                &plan,
+                &BTreeSet::new(),
+            );
+            let expected = if passes {
+                Ok(())
+            } else {
+                Err(crate::output::exit::FILE)
+            };
+            assert_eq!(verdict, expected, "{own}");
         }
     }
 

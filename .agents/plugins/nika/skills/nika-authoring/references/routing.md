@@ -40,8 +40,10 @@ in wrong verdicts nobody catches.
 
 `nika catalog --json` is the list this binary can route to. Per provider:
 `resolves` (the binary can route there), `local` (it runs on this machine),
-`default_model`, `cheap_model` (the provider's own cheaper tier) and
-`tags`. Per model: `paste_id` (the id to write, copied as printed),
+`default_model`, `cheap_model` (the provider's own cheaper tier),
+`strongest_model` (the model the provider's own documentation names as its
+most capable, with `strongest_model_as_of`, the day that page was read;
+`null` when nobody sourced it) and `tags`. Per model: `paste_id` (the id to write, copied as printed),
 `context_window_tokens`, `max_output_tokens`, and `capabilities` with
 `reasoning`, `vision` and `json_mode`.
 
@@ -53,7 +55,9 @@ in wrong verdicts nobody catches.
    extract, classify and plan.
 3. Check the sizes: the prompt and its inputs fit `context_window_tokens`,
    and the task's `max_tokens` fits `max_output_tokens`.
-4. For a mechanical role, start from the provider's `cheap_model`.
+4. For a mechanical role, start from the provider's `cheap_model`. When the
+   person named no model and the job judges, plans or writes, start from
+   its `strongest_model`, or from `default_model` when that is `null`.
 5. Write the `paste_id` exactly as printed. A model name from memory is how
    a file ends up naming a model the binary does not know.
 

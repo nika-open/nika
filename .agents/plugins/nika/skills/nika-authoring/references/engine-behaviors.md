@@ -119,6 +119,13 @@ Measured on 0.127.0, each with the shape that avoids it:
   collection »), and its output reads `null`. A task that reads it binds it
   with `with:` and runs `when: ${{ with.<list> != null }}`; the check's
   `skipped-read` hint names the reads that need it.
+- **An output beside its task's error is not « whichever there is ».** A
+  task that binds both `tasks.x.output` and `tasks.x.error` runs only when
+  `x` was skipped: it is cancelled when `x` succeeds, and refused
+  (`NIKA-DAG-006`) when `x` cannot skip. To read the answer or the error,
+  give `x` a `group:` and bind `${{ group.<name> }}`: one record per member
+  with its `status`, `output` and `error`. Under `on_error: { skip: true }`
+  the run goes on, and the record keeps the error.
 
 ## Downloading images and other binary files
 

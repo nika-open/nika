@@ -124,6 +124,21 @@ A composition is well-formed iff **all ten** hold:
     the same semantic child share the cache; the same path resolving to
     two different bodies does not.
 
+## The route of a child (normative)
+
+A child workflow reads its own file's `access:` and `reasoning:`, never its
+parent's. The parent's `run.access` and `run.reasoning`, and the selection of
+any of its tasks, their `fallback:` lists included, stop at the `invoke:` that
+runs the child; a child that
+declares neither runs as any file that declares neither
+([01 §run](./01-envelope.md#runaccess--runreasoning--the-route-and-the-native-effort-normative)).
+
+A parent reaches a child's route by one door, the child's own `inputs:`.
+Where the child's `via:` reads an input, the parent's `args:` supply it, and
+the child's file still names every route of the choice and fixes the protocol
+beside it. A child's selections are judged when the child starts, since the
+argument that picks one may be a result of its parent. Fixture: `deep/composition/021-child-reads-its-own-route-passes`.
+
 ## Agent capability closure (normative · G25)
 
 An `agent:` task's reachable surface is **one public field**: `tools:`. A glob

@@ -158,7 +158,8 @@ impl<H> InferVerb<H> {
                         return Err(schema_failure(attempts, &errors, usage.take()));
                     }
                     attempts += 1;
-                    outcome = turn(repair_prompt(&asked, &outcome, &errors, schema)).await?;
+                    let repair = repair_prompt(&asked, &outcome, &errors, schema);
+                    outcome = turn(repair).await.map_err(after_the_first_turn)?;
                     usage = summed(usage, outcome.usage.as_ref());
                 }
             }
@@ -202,6 +203,20 @@ fn summed(
     let (mut sum, more) = (sum?, more?);
     sum.absorb(more);
     Some(sum)
+}
+
+/// A repair turn's failure: the task's first prompt was answered on this route, so a selection
+/// the repair's fresh session refused before its own prompt came once work began there
+/// ([`HarnessError::SelectionAfterPrompt`]), never from a route that served nothing.
+fn after_the_first_turn(err: VerbInferError) -> VerbInferError {
+    match err {
+        VerbInferError::Harness {
+            source: HarnessError::Selection { reason, .. },
+        } => VerbInferError::Harness {
+            source: HarnessError::SelectionAfterPrompt { reason },
+        },
+        other => other,
+    }
 }
 
 /// A repair turn's prompt: a one-shot session holds no memory of the earlier turn, so the

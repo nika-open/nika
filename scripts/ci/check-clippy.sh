@@ -9,14 +9,12 @@ if grep -qE '^\s*members\s*=\s*\[\s*\]\s*$' Cargo.toml; then
   exit 0
 fi
 
-# `--all-features` would enable two features that need platform system libs the
-# default Linux runner lacks: `metal` (nika-infer-local → candle-core/metal →
-# objc2, which `compile_error!`s off Apple platforms) and `xcap` (nika-screen →
-# Wayland/X11/PipeWire/DRM/EGL). Enable every OTHER workspace feature instead —
-# same coverage minus those two. Their surface is the cargo-hack job's domain
-# (it installs the desktop libs + exercises `xcap`; `metal` stays excluded there).
+# `--all-features` would enable `metal` (nika-infer-local → candle-core/metal →
+# objc2, which `compile_error!`s off Apple platforms), which the default Linux
+# runner cannot build. Enable every OTHER workspace feature instead — same
+# coverage minus that one (`metal` stays excluded in the cargo-hack job too).
 features=$(cargo metadata --no-deps --format-version 1 \
-  | jq -r '[.packages[] as $p | ($p.features | keys[]) | select(. != "metal" and . != "xcap") | "\($p.name)/\(.)"] | unique | join(",")')
+  | jq -r '[.packages[] as $p | ($p.features | keys[]) | select(. != "metal") | "\($p.name)/\(.)"] | unique | join(",")')
 
 if [ -z "$features" ]; then
   # Fallback (no jq / no features): plain --all-features.

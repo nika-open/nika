@@ -20,6 +20,9 @@ pub(super) struct AdmittedWorld {
     display_root: std::path::PathBuf,
     task_scope: Option<String>,
     trace: bool,
+    /// The folder the run keeps its traces in, one for every leg and every
+    /// child workflow of it ([`super::trace_home`]).
+    pub(super) traces: std::path::PathBuf,
     /// What this leg's `nika:write`/`nika:edit` created or changed, read
     /// by its teardown: a failed run moves only the files it created.
     pub(super) write_origins: std::sync::Arc<nika_runtime::WriteOrigins>,
@@ -43,13 +46,14 @@ impl AdmittedWorld {
         display_root: std::path::PathBuf,
         trace: bool,
     ) -> Option<Self> {
-        Self::from_context_over(context, display_root, trace, &[])
+        let traces = std::path::PathBuf::from(nika_dap::store::TRACE_DIR);
+        Self::from_context_over(context, display_root, (trace, traces), &[])
     }
 
     fn from_context_over(
         context: nika_execution::ExecutionContext<'_>,
         display_root: std::path::PathBuf,
-        trace: bool,
+        (trace, traces): (bool, std::path::PathBuf),
         probes: &[nika_providers::probe::ProviderProbe],
     ) -> Option<Self> {
         let execution_id = context.execution_id();
@@ -62,10 +66,16 @@ impl AdmittedWorld {
             display_root.clone(),
         )?
         .with_child_trace_factory(std::sync::Arc::new(
-            child_runner::CliChildTraceFactory::new(trace),
+            child_runner::CliChildTraceFactory::new(trace.then(|| traces.clone())),
         ));
         let staging =
             std::path::Path::new(nika_dap::store::ORIGINALS_DIR).join(execution_id.to_string());
+        let origins = nika_runtime::WriteOrigins::new(staging);
+        let origins = if trace_home::is_here(&traces) {
+            origins
+        } else {
+            origins.traced_in(traces.clone())
+        };
         Some(Self {
             driver,
             execution_id,
@@ -77,7 +87,8 @@ impl AdmittedWorld {
             display_root,
             task_scope: None,
             trace,
-            write_origins: std::sync::Arc::new(nika_runtime::WriteOrigins::new(staging)),
+            traces,
+            write_origins: std::sync::Arc::new(origins),
             door: nika_cli_host::lane::RunDoor::Embedded,
             standing: None,
             held: None,
@@ -136,14 +147,26 @@ impl AdmittedWorld {
             self.standing =
                 self.standing_witness(request.file, !request.no_trace_file, wf, inputs, plan);
         }
-        // #2424 · the seats of the children the run may reach, under the run's pin, over the
-        // rows the root's own plan was resolved on.
-        let driver = &self.driver;
-        let children = nika_cli_host::oracle::child_access(
-            &driver.reached_children(),
-            plan.pin.as_deref(),
-            || driver.access_probes().to_vec(),
-        );
+        self
+    }
+
+    /// What the seats of the children a run on `inputs` may reach say (#2424), under the run's
+    /// pin and over the rows the root's own plan was resolved on. `served`: the tasks a resumed
+    /// run answers from its journal.
+    fn judge_children(
+        &self,
+        plan: &nika_providers::ExecutionAccessPlan,
+        inputs: &std::collections::BTreeMap<String, serde_json::Value>,
+        served: &std::collections::BTreeSet<String>,
+    ) -> nika_cli_host::oracle::ChildAccess {
+        let children = self.driver.reached_children(inputs, served);
+        nika_cli_host::oracle::child_access(&children, plan.pin.as_deref(), || {
+            self.driver.access_probes().to_vec()
+        })
+    }
+
+    /// The run's world with what its children's seats say, for its prologue.
+    fn with_children(mut self, children: nika_cli_host::oracle::ChildAccess) -> Self {
         self.children = children;
         self
     }
@@ -155,7 +178,8 @@ impl AdmittedWorld {
     }
 
     /// The leg's world at admission, taken fresh, when a record could be granted from it
-    /// (spec 10, standing consent (b)).
+    /// (spec 10, standing consent (b)). A grant reads the traces of the folder it is asked in:
+    /// none is granted from a run that keeps its trace in another project.
     pub(super) fn standing_witness(
         &self,
         file: &str,
@@ -164,6 +188,9 @@ impl AdmittedWorld {
         inputs: &std::collections::BTreeMap<String, serde_json::Value>,
         plan: &nika_providers::ExecutionAccessPlan,
     ) -> Option<super::standing_door::Witness> {
+        if !trace_home::is_here(&self.traces) {
+            return None;
+        }
         self.at_the_door(
             file,
             journaled,
@@ -210,7 +237,7 @@ impl AdmittedWorld {
             root: &root,
             file,
             home: nika_runtime::guard_ledger::GuardHome::from_env(),
-            traces: std::path::Path::new(nika_dap::store::TRACE_DIR),
+            traces: &self.traces,
             inputs,
             plan,
             withheld: &withheld,
@@ -254,7 +281,7 @@ impl AdmittedWorld {
         let world = Self::from_context_over(
             session.context(),
             self.display_root.clone(),
-            self.trace,
+            (self.trace, self.traces.clone()),
             &self.probes,
         )
         .ok_or_else(|| Box::new(admitted_root_refusal(output_json)))?
@@ -337,6 +364,54 @@ impl CliExecutionRequest<'_> {
         example::try_reach_line(wf, self.model_override)
     }
 
+    /// The run stops before its first task when a child of its main path cannot start (#2424):
+    /// the exit and the code of any access refusal, after the budget gate as a root's own is, and
+    /// before a byte is sent. The root's own refusal speaks first, in the runtime's words.
+    fn children_refusal(
+        &self,
+        wf: &nika_schema::raw::RawWorkflow,
+        plan: &nika_providers::ExecutionAccessPlan,
+        children: &nika_cli_host::oracle::ChildAccess,
+    ) -> Option<RunVerdict> {
+        let modelless =
+            self.model_override.is_none() && nika_runtime::modelless_refusal(wf, plan).is_some();
+        if modelless || nika_runtime::plan_refusal(plan).is_some() {
+            return None;
+        }
+        let (code, message) = children.refusal()?;
+        let actions = nika_cli_host::oracle::action_rows(&children.actions);
+        let machine = self.json || self.output_json;
+        let exit = epilogue::typed_refusal_with_actions(code, &message, actions, machine);
+        Some(RunVerdict::bare(exit))
+    }
+
+    /// The unknown-cost review of a fresh run (split out of `run_admitted_context_over` at the
+    /// 100-line ratchet).
+    fn review_cost(
+        &self,
+        world: &AdmittedWorld,
+        (source, wf): (&str, &nika_schema::raw::RawWorkflow),
+        plan: &nika_providers::ExecutionAccessPlan,
+        inputs: &std::collections::BTreeMap<String, serde_json::Value>,
+    ) -> Result<Option<nika_cli_host::run_cost::RunCost>, u8> {
+        unknown_cost::review_with_model(
+            &world.display_root,
+            self.file,
+            source,
+            world.execution_id.to_string(),
+            wf,
+            self.model_override,
+            plan,
+            inputs,
+            self.invocation_cost,
+            self.review_channel,
+        )
+        .map_err(|why| {
+            epilogue::emit_diagnostic(&why, self.json || self.output_json);
+            exit::ENV
+        })
+    }
+
     /// The access announce and what the seats of the children say (#2424), on the human
     /// surfaces before the first frame.
     fn announce_access(
@@ -363,6 +438,10 @@ impl CliExecutionRequest<'_> {
         plan: &nika_providers::ExecutionAccessPlan,
         inputs: &std::collections::BTreeMap<String, serde_json::Value>,
     ) -> RunVerdict {
+        let children = world.judge_children(plan, inputs, &std::collections::BTreeSet::new());
+        if let Some(stopped) = self.children_refusal(wf, plan, &children) {
+            return stopped;
+        }
         let effective = (self.model_override, inputs);
         let budget = dry_run::BudgetVerdict::judge(wf, report, effective, self.max_cost_usd, plan);
         dry_run::lane(
@@ -373,7 +452,7 @@ impl CliExecutionRequest<'_> {
             world.driver.skills(),
             self.repair_target,
             self.model_override,
-            (plan, budget.as_ref()),
+            (plan, budget.as_ref(), &children),
             self.json,
             self.theme,
             self.output_json,
@@ -412,7 +491,8 @@ pub(crate) fn run_arm_context(
     shot: &nika_arm::fire::RunShot,
     door: nika_cli_host::lane::RunDoor,
 ) -> RunVerdict {
-    let gc = run_start_gc(false, false, None);
+    let traces = trace_home::of(shot.workflow());
+    let gc = run_start_gc(&traces, (false, false), None);
     let vars: Vec<String> = shot.input_vars().collect();
     let request = CliExecutionRequest {
         file: shot.workflow(),
@@ -621,9 +701,8 @@ fn run_admitted_context_over(
     probes: &[nika_providers::probe::ProviderProbe],
 ) -> RunVerdict {
     let machine = request.output_json || request.json;
-    let Some(world) =
-        AdmittedWorld::from_context_over(context, display_root, !request.no_trace_file, probes)
-    else {
+    let kept = (!request.no_trace_file, trace_home::of(request.file));
+    let Some(world) = AdmittedWorld::from_context_over(context, display_root, kept, probes) else {
         return admitted_root_refusal(machine);
     };
     let world = match world.with_task_scope(request.task_filter, machine) {
@@ -641,9 +720,8 @@ fn run_admitted_context_over(
     // One Door · wave 1: the access plan is resolved ONCE per attempt —
     // the dry-run preview, the composer, the announce, the resume
     // judgment and the admission belt all PROJECT this value.
-    let plan = world
-        .driver
-        .resolve_access_plan(request.model_override, request.access_pin);
+    let (model, pin) = (request.model_override, request.access_pin);
+    let plan = world.driver.resolve_access_plan(model, pin, &inputs.values);
     if request.dry_run {
         return request.dry_run_lane(&world, (source, &wf, &report), &plan, &inputs.values);
     }
@@ -653,23 +731,9 @@ fn run_admitted_context_over(
         Ok(setup) => setup,
         Err(code) => return RunVerdict::bare(code),
     };
-    let cost = match unknown_cost::review_with_model(
-        &world.display_root,
-        request.file,
-        source,
-        world.execution_id.to_string(),
-        &wf,
-        request.model_override,
-        &plan,
-        &inputs.values,
-        request.invocation_cost,
-        request.review_channel,
-    ) {
+    let cost = match request.review_cost(&world, (source, &wf), &plan, &inputs.values) {
         Ok(cost) => cost,
-        Err(why) => {
-            epilogue::emit_diagnostic(&why, machine);
-            return RunVerdict::bare(exit::ENV);
-        }
+        Err(code) => return RunVerdict::bare(code),
     };
     // Only a fresh unknown-cost choice replaces the Run's budget gate and cap.
     let unknown = matches!(&cost, Some(c) if !c.account.observes_declared_free_only());
@@ -688,11 +752,15 @@ fn run_admitted_context_over(
     {
         return RunVerdict::bare(code);
     }
+    let children = world.judge_children(&plan, &inputs.values, &setup.settled());
+    if let Some(stopped) = request.children_refusal(&wf, &plan, &children) {
+        return stopped;
+    }
     let setup = match setup.bind_durable(&wf, machine) {
         Ok(setup) => setup,
         Err(code) => return RunVerdict::bare(code),
     };
-    let world = world.witnessed(request, &wf, &inputs.values, &plan);
+    let world = (world.witnessed(request, &wf, &inputs.values, &plan)).with_children(children);
     let cancel = nika_types::cancel::CancelCtx::new();
     let runtime = match composed_runtime(
         request.model_override,
@@ -854,7 +922,7 @@ mod tests {
             let world = AdmittedWorld::from_context_over(
                 session.context(),
                 directory.path().to_path_buf(),
-                false,
+                (false, nika_dap::store::TRACE_DIR.into()),
                 &probes,
             )
             .expect("world");

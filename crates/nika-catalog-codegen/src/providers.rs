@@ -58,6 +58,27 @@ pub struct ProviderEntry {
     /// policy vendored — never an implicit "does not train".
     #[serde(default)]
     pub data_policy: Option<DataPolicyEntry>,
+    /// The model the provider's own documentation names as its most capable
+    /// (schema `@1.4`). Absent = no sourced claim vendored — never "the
+    /// default model is the strongest".
+    #[serde(default)]
+    pub strongest: Option<StrongestEntry>,
+}
+
+/// The model a provider names as its most capable, with where and when that
+/// was read (schema `@1.4`). Every field REQUIRED once the table is present:
+/// a ranking without the provider's own page behind it is a guess, and the
+/// date is what lets a reader see the claim age.
+#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct StrongestEntry {
+    /// Wire identifier; must appear in the provider's models list.
+    pub model: String,
+    /// The provider's own page that names the model (`https://`).
+    pub source: String,
+    /// The day that page was read (`YYYY-MM-DD`).
+    pub as_of: String,
 }
 
 /// One `[[providers.models]]` row. `deny_unknown_fields`: a typo'd fact
@@ -239,6 +260,44 @@ fn validate_one_provider(
                 "provider {:?}: cheap_model {:?} not in models list",
                 p.id, p.cheap_model
             ),
+        ));
+    }
+    if let Some(strongest) = p.strongest.as_ref() {
+        validate_strongest(strongest, &p.id, &p.models)
+            .map_err(|r| CodegenError::schema_validation(ctx, r))?;
+    }
+    Ok(())
+}
+
+/// A strongest-model claim names a wire of this provider, cites an `https://`
+/// page and carries the day that page was read. It never names a model with
+/// a published retirement floor: a provider that names a successor for a
+/// model no longer ranks that model first, so the claim is re-read instead.
+pub(crate) fn validate_strongest(
+    strongest: &StrongestEntry,
+    provider_id: &str,
+    models: &[ProviderModelEntry],
+) -> Result<(), String> {
+    let mut rows = models
+        .iter()
+        .filter(|m| m.model == strongest.model)
+        .peekable();
+    if rows.peek().is_none() {
+        return Err(format!(
+            "provider {provider_id:?}: strongest.model {:?} not in models list",
+            strongest.model
+        ));
+    }
+    if rows.any(|m| m.lifecycle.is_some()) {
+        return Err(format!(
+            "provider {provider_id:?}: strongest.model {:?} carries a retirement floor; \
+             re-read the provider's page and name the model it ranks first",
+            strongest.model
+        ));
+    }
+    if !strongest.source.starts_with("https://") || !crate::pricing::is_iso_date(&strongest.as_of) {
+        return Err(format!(
+            "provider {provider_id:?}: strongest.source must be https:// and as_of YYYY-MM-DD"
         ));
     }
     Ok(())
@@ -442,7 +501,26 @@ fn emit_provider(out: &mut String, p: &ProviderEntry) {
         "        data_policy: {},",
         data_policy_expr(p.data_policy.as_ref())
     );
+    let _ = writeln!(
+        out,
+        "        strongest: {},",
+        strongest_expr(p.strongest.as_ref())
+    );
     let _ = writeln!(out, "    }},");
+}
+
+/// `Option<StrongestEntry>` as Rust source. `None` stays `None`: a provider
+/// with no sourced claim must never reach the binary with a strongest model.
+fn strongest_expr(strongest: Option<&StrongestEntry>) -> String {
+    match strongest {
+        Some(s) => format!(
+            "Some(crate::types::StrongestModel {{ model: {}, source: {}, as_of: {} }})",
+            rstr(&s.model),
+            rstr(&s.source),
+            rstr(&s.as_of),
+        ),
+        None => "None".to_string(),
+    }
 }
 
 /// `Option<DataPolicyEntry>` as Rust source. `None` stays `None` — a
@@ -696,6 +774,7 @@ mod tests {
             tags: vec!["fast".to_string()],
             extra_tags: vec![],
             data_policy: None,
+            strongest: None,
         }
     }
 
@@ -899,5 +978,104 @@ mod tests {
         let mut p = fixture_provider();
         p.data_policy = Some(fixture_policy());
         validate_providers(&[p], Path::new("/x")).expect("sourced policy must validate");
+    }
+
+    // ── @1.4 strongest ─────────────────────────────────────────────
+
+    fn fixture_strongest(model: &str, source: &str, as_of: &str) -> StrongestEntry {
+        StrongestEntry {
+            model: model.to_string(),
+            source: source.to_string(),
+            as_of: as_of.to_string(),
+        }
+    }
+
+    /// Each law of a strongest claim refuses alone: a wire the provider does
+    /// not list, a page that is not `https://`, a day that is not a date. A
+    /// whole claim passes.
+    #[test]
+    fn each_strongest_law_refuses_a_claim_that_breaks_only_it() {
+        let page = "https://example.com/models";
+        let refusal = |claim: StrongestEntry| {
+            let mut p = fixture_provider();
+            p.strongest = Some(claim);
+            validate_providers(&[p], Path::new("/x")).map_err(|e| format!("{e}"))
+        };
+
+        assert_eq!(
+            refusal(fixture_strongest("demo-large", page, "2026-12-19")),
+            Ok(())
+        );
+
+        let unlisted = refusal(fixture_strongest("demo-huge", page, "2026-12-19"))
+            .expect_err("a wire the provider does not list");
+        assert!(
+            unlisted.contains("strongest.model \"demo-huge\" not in models list"),
+            "got: {unlisted}"
+        );
+
+        // A model the provider is retiring is never its strongest one.
+        let mut p = fixture_provider();
+        p.models = vec![
+            retiring(row("large", "demo-large", 200_000, 8192), "demo-next"),
+            row("next", "demo-next", 1_000_000, 128_000),
+        ];
+        p.strongest = Some(fixture_strongest("demo-large", page, "2026-12-19"));
+        let retiring_claim = validate_providers(std::slice::from_ref(&p), Path::new("/x"))
+            .expect_err("a claim on a retiring model")
+            .to_string();
+        assert!(
+            retiring_claim.contains("strongest.model \"demo-large\" carries a retirement floor"),
+            "got: {retiring_claim}"
+        );
+        p.strongest = Some(fixture_strongest("demo-next", page, "2026-12-19"));
+        validate_providers(&[p], Path::new("/x")).expect("its successor may be claimed");
+
+        let law = "strongest.source must be https:// and as_of YYYY-MM-DD";
+        for (source, as_of) in [
+            ("http://example.com/models", "2026-12-19"),
+            ("the provider said so", "2026-12-19"),
+            (page, "19 December 2026"),
+            (page, "2026-13-01"),
+            (page, ""),
+        ] {
+            let msg = refusal(fixture_strongest("demo-large", source, as_of))
+                .expect_err("a claim without its page or its day");
+            assert!(msg.contains(law), "{source} · {as_of} gave: {msg}");
+        }
+    }
+
+    /// A claim reaches the generated source whole; its absence stays `None`,
+    /// so a provider nobody sourced never reads as having a strongest model.
+    #[test]
+    fn generate_emits_strongest_some_and_none() {
+        let mut p = fixture_provider();
+        p.strongest = Some(fixture_strongest(
+            "demo-large",
+            "https://example.com/models",
+            "2026-12-19",
+        ));
+        let s = generate_providers_rs(&[p]);
+        assert!(
+            s.contains(
+                "strongest: Some(crate::types::StrongestModel { model: \"demo-large\", \
+                 source: \"https://example.com/models\", as_of: \"2026-12-19\" })"
+            ),
+            "got: {s}"
+        );
+        let s = generate_providers_rs(&[fixture_provider()]);
+        assert!(s.contains("strongest: None"), "got: {s}");
+        assert!(!s.contains("StrongestModel"), "got: {s}");
+    }
+
+    /// An unknown key inside the table fails the parse: a typo never drops a
+    /// claim silently.
+    #[test]
+    fn a_strongest_table_with_an_unknown_key_is_refused() {
+        let parsed: Result<StrongestEntry, _> = toml::from_str(
+            "model = \"m\"\nsource = \"https://example.com\"\nas_of = \"2026-12-19\"\nurl = \"x\"\n",
+        );
+        let msg = parsed.expect_err("unknown key").to_string();
+        assert!(msg.contains("unknown field `url`"), "got: {msg}");
     }
 }

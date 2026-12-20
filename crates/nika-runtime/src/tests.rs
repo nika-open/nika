@@ -19,6 +19,8 @@ mod declared_acp_infer;
 mod declared_dynamic;
 mod declared_free_receipt;
 mod dynamic_model_admission;
+#[cfg(feature = "access-harness")]
+mod fallback_routes;
 mod fan_out_accounting;
 #[cfg(feature = "access-harness")]
 mod harness_confinement;
@@ -50,6 +52,8 @@ mod opaque_bytes;
 mod returns_contract;
 mod route_identity_trace;
 mod seated_receipt;
+#[cfg(feature = "access-harness")]
+mod task_routes;
 mod tool_warning;
 mod transport_receipt;
 mod unread_ready_spend;

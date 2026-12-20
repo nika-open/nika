@@ -1,0 +1,204 @@
+# Recipe · map-reduce over many files: every file read at once, every text mapped at once into
+# typed rows, then one deterministic reduce, a chart and a report checked before it is saved.
+#
+#   files ── texts ×N ── readable ── map ×N ── rows ─┬─ some_ok
+#            (read)                  (slow)          ├─ chart ───┐
+#                                                    └─ checked ─┴─ admit_rows · save (only when valid)
+#
+# Two fans do the work: `texts` reads every file at once (milliseconds), `map` extracts every
+# text at once up to `max_parallel` (the one slow wave). A file that fails becomes `null` and is
+# named in the report instead of killing the batch. The reduce is one `nika:jq` program, the
+# chart is byte-identical for the same rows (`nika:chart`), and the rows are checked against a
+# JSON Schema (`nika:validate`) in the same wave as the chart. A map step too big for one task
+# becomes a child workflow (`invoke: { workflow: ./lib/one.nika }` under the same `for_each`);
+# `--model` does not reach a child, which keeps its own model.
+#
+# Adapt: `pattern` and the folder in `permits.fs.read`; the extraction (`returns:` and
+# `system:`); the reduce in `rows`; `max_items`; `model:`.
+# Rehearse with no model call: nika run workflow.nika --model mock/echo --max-cost-usd 0.10
+nika: map-reduce-files
+
+model: ollama/qwen3.5:4b # zero key; put the person's own route here (`nika catalog` lists them)
+
+run:
+  clock: system
+
+inputs:
+  out:
+    type: string
+    required: false
+    default: "./out/map-reduce-files"
+    description: "The folder the results go to; keep it under ./out/ or widen permits.fs.write."
+
+const:
+  pattern: "./in/*.md"
+
+permits:
+  tools: ["nika:assert", "nika:chart", "nika:glob", "nika:jq", "nika:read", "nika:validate", "nika:write"]
+  fs:
+    read: ["./in/**"]
+    write: ["./out/**"]
+
+tasks:
+  files:
+    invoke:
+      tool: "nika:glob"
+      args: { pattern: "${{ const.pattern }}" }
+
+  texts:
+    with:
+      f: ${{ tasks.files.output }}
+    for_each:
+      items: ${{ with.f }}
+      max_parallel: 8
+      max_items: 40
+      fail_fast: false
+    on_error:
+      recover: null
+    invoke:
+      tool: "nika:read"
+      args: { path: "${{ item }}" }
+
+  readable:
+    with:
+      f: ${{ tasks.files.output }}
+      t: ${{ tasks.texts.output }}
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: { f: "${{ with.f }}", t: "${{ with.t }}" }
+        expression: >-
+          [.f, (.t // [])] | transpose | {ok: [.[] | select(.[1] != null) | {file: .[0], text: .[1]}],
+                       unreadable: [.[] | select(.[1] == null) | .[0]]}
+
+  # The one slow wave: every text at once.
+  map:
+    with:
+      r: ${{ tasks.readable.output }}
+    for_each:
+      items: ${{ with.r.ok }}
+      max_parallel: 4
+      max_items: 40
+      fail_fast: false
+      deadline: "15m"
+    timeout: "90s"
+    retry:
+      max_attempts: 2
+      backoff_ms: 2000
+      on_codes: [NIKA-INFER-001, NIKA-INFER-002]
+    on_error:
+      recover: null
+    returns:
+      object:
+        items:
+          array:
+            object:
+              owner: { string: { min_len: 1, max_len: 60 } }
+              task: { string: { min_len: 1, max_len: 200 } }
+              due: { string: { max_len: 10 } }
+    infer:
+      temperature: 0
+      max_tokens: 4096
+      system: |
+        You list the action items of one set of meeting notes. An action item is a task someone
+        agreed to do. owner is the person named for it ("unassigned" when nobody is); task is one
+        imperative sentence; due is the date as YYYY-MM-DD when the notes give one, else "none".
+        Never add an item the notes do not contain. Notes that are empty give no item.
+      prompt: |
+        Notes from ${{ item.file }}, between the two rows of dashes:
+        ----------
+        ${{ item.text }}
+        ----------
+
+  # The reduce, deterministic: rows, failures and the count per owner in one program.
+  rows:
+    with:
+      r: ${{ tasks.readable.output }}
+      m: ${{ tasks.map.output }}
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: { ok: "${{ with.r.ok }}", unreadable: "${{ with.r.unreadable }}", m: "${{ with.m }}" }
+        expression: >-
+          .unreadable as $unreadable
+          | ([.ok, (.m // [])] | transpose) as $pairs
+          | [$pairs[] | select(.[1] != null) | .[0].file as $file | .[1].items[] | . + {file: $file}] as $items
+          | {files: (($pairs | length) + ($unreadable | length)),
+             failed: ([$pairs[] | select(.[1] == null) | .[0].file] + $unreadable),
+             items: $items,
+             by_owner: ($items | group_by(.owner) | map({owner: .[0].owner, count: length}) | sort_by(-.count))}
+
+  # Two checks in one wave: something was mapped, and the rows fit their contract.
+  some_ok:
+    with:
+      r: ${{ tasks.rows.output }}
+    invoke:
+      tool: "nika:assert"
+      args:
+        condition: ${{ size(with.r.failed) < with.r.files }}
+        message: "no file could be mapped: see failed in the trace"
+
+  checked:
+    with:
+      r: ${{ tasks.rows.output }}
+    invoke:
+      tool: "nika:validate"
+      args:
+        data: "${{ with.r }}"
+        schema:
+          type: object
+          additionalProperties: false
+          required: [files, failed, items, by_owner]
+          properties:
+            files: { type: integer, minimum: 1 }
+            failed: { type: array, items: { type: string } }
+            items:
+              type: array
+              items:
+                type: object
+                required: [owner, task, due, file]
+            by_owner:
+              type: array
+              items:
+                type: object
+                required: [owner, count]
+
+  chart:
+    with:
+      r: ${{ tasks.rows.output }}
+    invoke:
+      tool: "nika:chart"
+      args:
+        data: "${{ with.r.by_owner }}"
+        chart: { type: bar, x: owner, y: count, title: "Action items per owner" }
+        semantics: { count: count, owner: category }
+        out: "${{ inputs.out }}/owners.svg"
+
+  admit_rows:
+    with:
+      v: ${{ tasks.checked.output }}
+    invoke:
+      tool: "nika:assert"
+      args:
+        condition: ${{ with.v.valid == true }}
+        message: "the rows do not fit their schema: see checked.errors in the trace"
+
+  save:
+    with:
+      r: ${{ tasks.rows.output }}
+      c: ${{ tasks.chart.output }}
+      v: ${{ tasks.checked.output }}
+    when: ${{ with.v.valid == true }}
+    invoke:
+      tool: "nika:write"
+      args:
+        path: "${{ inputs.out }}/report.json"
+        content: { files: "${{ with.r.files }}", failed: "${{ with.r.failed }}", by_owner: "${{ with.r.by_owner }}", items: "${{ with.r.items }}", chart: "${{ with.c.path }}" }
+        create_dirs: true
+        overwrite: true
+
+outputs:
+  files: ${{ tasks.rows.output.files }}
+  failed: ${{ tasks.rows.output.failed }}
+  by_owner: ${{ tasks.rows.output.by_owner }}
+  chart: ${{ tasks.chart.output.path }}

@@ -928,7 +928,13 @@ pub use adapter::AdapterIdentity;
 mod selection;
 pub use selection::{
     AccessFallback, AccessProtocol, AccessRequirement, SelectedValue, SelectionEvidence,
+    SelectionSite,
 };
+
+// A selection's declared alternatives (`fallback:` as a list) and the closed record of the
+// routes a task reached (`routes_tried`).
+mod fallback;
+pub use fallback::{AccessAlternative, MAX_ALTERNATIVES, RouteLeft, RouteLeftAt, RouteTried};
 
 // The service tier a run asks of its route (`run.access.service_tier`): the language's two
 // words, the measured binding of those words to an adapter's own speed control (the ONE table

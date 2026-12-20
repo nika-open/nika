@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
-//! The seat a task's model call goes through, when the file declares one: a `run.access.via`
-//! that names a seat, or a run held to `acp` (declared, or selected by a declared `profile`) that
-//! names none, whose seat a launch chooses. `protocol: api` seats no session. The prompt and what
+//! The seat a task's model call goes through, when the file declares one: the selection that
+//! serves the task, its own `access:` or else `run.access`, whose `via` names a seat, or held to
+//! `acp` (declared, or selected by a declared `profile`) and naming none, whose seat a launch
+//! chooses. Where an input picks the route, the call may go through each member of the choice.
+//! `protocol: api` seats no session. The prompt and what
 //! the seat reads then go through the seat, under the seat's own terms: the journey names the
 //! seat, counts it as where a secret in a seated task's prompt goes, and never prints the API
 //! provider's retention or training for that call. What the seat's terms say is known only where
@@ -15,10 +17,12 @@
 //! and its endpoint reads as it does with no seat. A model an input names may be any model at
 //! launch, whatever its default: its task stays on the seat as one that names no model, its terms
 //! unknown. A model the journey cannot resolve (a template it does not read) stays on the seat:
-//! the journey never drops a seat on a guess.
+//! the journey never drops a seat on a guess. Each alternative of a selection's `fallback:` list
+//! is a route the call may take, judged as if it were the selection, with the model it names.
 
-use nika_schema::raw::{RawAction, RawWorkflow};
-use nika_types::access::{AccessProtocol, HarnessRuntime};
+use nika_schema::raw::{RawAction, RawTask, RawWorkflow};
+use nika_schema::selection::Selection;
+use nika_types::access::{AccessProtocol, AccessRequirement, HarnessRuntime};
 use serde::Serialize;
 
 use crate::journey_types::{EndpointLocus, ModelEndpoint, SeatRef};
@@ -62,74 +66,175 @@ pub struct SeatTerms {
     pub read_on: String,
 }
 
-/// The tasks a declared seat serves, gathered in file order while the journey walks the file.
+/// The tasks one declared seat serves, gathered in file order while the journey walks the file.
 #[derive(Debug)]
-pub struct Seated {
+struct Seated {
     /// The named seat's row; `None` when a launch chooses the seat.
     seat: Option<HarnessRuntime>,
-    /// Whether the workflow's own `model:` is one a launch names.
-    envelope_at_launch: bool,
     tasks: Vec<String>,
     terms_unknown_for: Vec<String>,
     terms: Vec<SeatTerms>,
     local_models: bool,
 }
 
-impl Seated {
-    /// The seat the file declares for its model calls, when it declares one, with no task yet:
-    /// the seat its `via` names, or, with no `via`, the seat a launch chooses for a run held to
-    /// `acp`, which admits only a seat.
-    #[must_use]
-    pub fn declared(wf: &RawWorkflow) -> Option<Self> {
-        let requirement = wf.run.as_ref()?.value.access_requirement()?;
-        let protocol = requirement.effective_protocol();
+/// Every seat the file declares for its model calls, in the order its tasks name them. A task is
+/// on the seat its own selection names, or the run's when it selects none
+/// ([`nika_schema::selection`]): two routes are two seats, and each member of a choice an input
+/// picks is one, since a run can take any of them.
+#[derive(Debug, Default)]
+#[non_exhaustive]
+pub struct JourneySeats {
+    seats: Vec<Seated>,
+}
+
+/// Where one task's model call goes, as the journey records it.
+#[derive(Debug, Default)]
+#[non_exhaustive]
+pub struct RoutedCall {
+    /// The endpoint of each route the call can take.
+    pub endpoints: Vec<ModelEndpoint>,
+    /// The seats its prompt goes through ([`SeatRef::label`]) and the routes of a choice, whatever
+    /// model it names: each receives the prompt whether the model runs on this machine or not.
+    pub through: Vec<String>,
+}
+
+/// The seat one selection puts a call on.
+#[derive(Debug)]
+enum Sits {
+    /// The seat its `via` names.
+    On(Box<HarnessRuntime>),
+    /// No `via`, and held to `acp`, which admits only a seat: a launch chooses it.
+    ChosenAtLaunch,
+}
+
+impl Sits {
+    /// The seat `asked` puts a call on; `None` when it seats no session.
+    fn of(asked: &AccessRequirement) -> Option<Self> {
+        let protocol = asked.effective_protocol();
         if protocol == Some(AccessProtocol::Api) {
             return None;
         }
-        let seat = match requirement.via.as_deref() {
-            Some(via) => Some(HarnessRuntime::lookup(via)?),
-            None if protocol == Some(AccessProtocol::Acp) => None,
-            None => return None,
-        };
-        Some(Self {
-            seat,
-            envelope_at_launch: wf.model.as_ref().is_some_and(|m| bound_at_launch(&m.value)),
-            tasks: Vec::new(),
-            terms_unknown_for: Vec::new(),
-            terms: Vec::new(),
-            local_models: true,
-        })
+        match asked.via.as_deref() {
+            Some(via) => HarnessRuntime::lookup(via).map(|row| Self::On(Box::new(row))),
+            None => (protocol == Some(AccessProtocol::Acp)).then_some(Self::ChosenAtLaunch),
+        }
     }
 
-    /// Note the task `id`, whose action is `action` and whose model endpoint is `endpoint`, on the
-    /// declared seat when there is one and the task calls a model (`infer:` or `agent:`) other
-    /// than the rehearsal backend the file names literally or through a bare `const.` reference.
-    /// A model a launch names counts as no model named:
-    /// whatever its default, its terms read unknown and it is not a local model.
-    /// Returns where that task's prompt goes: the seat ([`SeatRef::label`]), whatever other model
-    /// it names, since the seat receives the prompt whether the model runs on this machine or not.
+    fn row(self) -> Option<HarnessRuntime> {
+        match self {
+            Self::On(row) => Some(*row),
+            Self::ChosenAtLaunch => None,
+        }
+    }
+}
+
+impl JourneySeats {
+    /// Place the model call of `task`, whose model endpoint is `endpoint`, on every route its
+    /// selection can take, when it calls a model other than the rehearsal backend the file names
+    /// literally or through a bare `const.` reference. On a seat the endpoint is named as the
+    /// seat's and its API provider's retention and training are left out, since the call does not
+    /// go through that provider's API. A model a launch names counts as no model named: whatever
+    /// its default, its terms read unknown and it is not a local model.
     #[must_use]
-    pub fn note_on(
-        seated: Option<&mut Self>,
-        id: &str,
-        action: &RawAction,
-        endpoint: Option<&ModelEndpoint>,
-    ) -> Option<String> {
-        let task_model = match action {
+    pub fn route(
+        &mut self,
+        wf: &RawWorkflow,
+        task: &RawTask,
+        endpoint: Option<ModelEndpoint>,
+    ) -> RoutedCall {
+        let task_model = match &task.action {
             RawAction::Infer(a) => a.model.as_ref().map(|m| m.value.as_str()),
             RawAction::Agent(a) => a.model.as_ref().map(|m| m.value.as_str()),
-            _ => return None,
+            _ => return RoutedCall::default(),
         };
-        let seated = seated?;
-        let at_launch = task_model.map_or(seated.envelope_at_launch, bound_at_launch);
-        let named = endpoint.filter(|_| !at_launch);
-        if named.is_some_and(|ep| nika_catalog::is_mock_model(&ep.model)) {
-            return None;
+        let envelope = wf.model.as_ref().map(|model| model.value.as_str());
+        let at_launch = task_model.or(envelope).is_some_and(bound_at_launch);
+        let named = endpoint.as_ref().filter(|_| !at_launch);
+        let rehearsal = named.is_some_and(|ep| nika_catalog::is_mock_model(&ep.model));
+        let whole = Selection::of_task(wf, task);
+        let selection = whole.filter(|_| !rehearsal);
+        let asked = selection.map_or_else(Vec::new, |selection| selection.candidates());
+        let picked = selection.is_some_and(|selection| selection.input().is_some());
+        let mut call = RoutedCall::default();
+        for asked in &asked {
+            if let Some(sits) = Sits::of(asked) {
+                let reference = self.note(sits.row(), &task.id.value, named);
+                call.through.push(reference.label());
+                call.endpoints
+                    .extend(endpoint.clone().map(|ep| on_seat(ep, reference)));
+            } else if picked && let Some(route) = &asked.via {
+                // A provider the caller may pick: its own facts, never the model prefix's.
+                call.through.push(route.clone());
+                call.endpoints
+                    .extend(endpoint.clone().map(|ep| ep.over_route(route)));
+            }
         }
+        // Each alternative of the list is placed after the routes of the selection.
+        let mut listed = RoutedCall::default();
+        // The rehearsal filter is per route: an alternative that runs a real model is placed
+        // even when the selection rehearses on the mock backend.
+        let alternatives = (whole.map_or_else(Vec::new, |selection| selection.alternatives()))
+            .into_iter()
+            .filter(|(_, own)| !own.map_or(rehearsal, nika_catalog::is_mock_model))
+            .collect();
+        let reached = (endpoint.as_ref(), named.filter(|_| !rehearsal));
+        self.alternatives(&task.id.value, alternatives, reached, &mut listed);
+        if call.endpoints.is_empty() {
+            call.endpoints.extend(endpoint);
+        }
+        call.endpoints.extend(listed.endpoints);
+        call.through.extend(listed.through);
+        call
+    }
+
+    /// Each alternative of the task's `fallback:` list is a route its call may take (spec 01 §run ·
+    /// Declared alternatives), with the model it names, else the task's (`endpoint`, the model the
+    /// file `named`): a seat it names receives the prompt, and an API route is a destination of
+    /// its own, read with its own facts.
+    fn alternatives(
+        &mut self,
+        id: &str,
+        alternatives: Vec<(AccessRequirement, Option<&str>)>,
+        (endpoint, named): (Option<&ModelEndpoint>, Option<&ModelEndpoint>),
+        call: &mut RoutedCall,
+    ) {
+        for (route, model) in alternatives {
+            let own = model.map(|model| ModelEndpoint::resolved(id.to_owned(), model.to_owned()));
+            let reached = own.clone().or_else(|| endpoint.cloned());
+            if let Some(sits) = Sits::of(&route) {
+                let reference = self.note(sits.row(), id, own.as_ref().or(named));
+                call.through.push(reference.label());
+                call.endpoints
+                    .extend(reached.map(|ep| on_seat(ep, reference)));
+            } else if let Some(via) = &route.via {
+                call.through.push(via.clone());
+                call.endpoints.extend(reached.map(|ep| ep.over_route(via)));
+            }
+        }
+    }
+
+    /// Note the task `id`, whose model endpoint is `named` when the file names one, on `seat`.
+    fn note(
+        &mut self,
+        seat: Option<HarnessRuntime>,
+        id: &str,
+        named: Option<&ModelEndpoint>,
+    ) -> SeatRef {
+        let known = |seated: &Seated| seated.seat.map(|s| s.id) == seat.map(|s| s.id);
+        let at = self.seats.iter().position(known).unwrap_or_else(|| {
+            self.seats.push(Seated {
+                seat,
+                tasks: Vec::new(),
+                terms_unknown_for: Vec::new(),
+                terms: Vec::new(),
+                local_models: true,
+            });
+            self.seats.len() - 1
+        });
+        let seated = &mut self.seats[at];
         seated.tasks.push(id.to_owned());
-        let local = named.is_some_and(|ep| ep.locus == EndpointLocus::Local);
-        seated.local_models &= local;
-        let free_terms = seated.seat.and_then(|seat| seat.free_model_terms);
+        seated.local_models &= named.is_some_and(|ep| ep.locus == EndpointLocus::Local);
+        let free_terms = seat.and_then(|seat| seat.free_model_terms);
         match named
             .zip(free_terms)
             .filter(|(ep, terms)| terms.covers(&ep.model))
@@ -146,37 +251,33 @@ impl Seated {
             }
             None => seated.terms_unknown_for.push(id.to_owned()),
         }
-        Some(seated.reference().label())
+        seated.reference()
     }
 
-    /// The endpoint `ep` as the journey records it: on the declared seat when its task is the
-    /// seat's ([`Self::note_on`] noted it first), named as the seat's, its API provider's
-    /// retention and training left out, since the call does not go through that provider's API.
-    #[must_use]
-    pub fn place(seated: Option<&Self>, mut ep: ModelEndpoint) -> ModelEndpoint {
-        if let Some(seated) = seated.filter(|s| s.tasks.contains(&ep.task)) {
-            ep.seat = Some(seated.reference());
-            ep.retention = None;
-            ep.trains = None;
-        }
-        ep
-    }
-
-    /// The journey's seats: this one, when it serves a task.
+    /// The journey's seats, each one serving a task.
     #[must_use]
     pub fn finish(self) -> Vec<JourneySeat> {
-        if self.tasks.is_empty() {
-            return Vec::new();
-        }
-        vec![JourneySeat {
-            seat: self.reference(),
-            tasks: self.tasks,
-            terms_unknown_for: self.terms_unknown_for,
-            terms: self.terms,
-            local_models: self.local_models,
-        }]
+        (self.seats.into_iter())
+            .map(|seated| JourneySeat {
+                seat: seated.reference(),
+                tasks: seated.tasks,
+                terms_unknown_for: seated.terms_unknown_for,
+                terms: seated.terms,
+                local_models: seated.local_models,
+            })
+            .collect()
     }
+}
 
+/// `ep` through the seat `reference`, its API provider's retention and training left out.
+fn on_seat(mut ep: ModelEndpoint, reference: SeatRef) -> ModelEndpoint {
+    ep.seat = Some(reference);
+    ep.retention = None;
+    ep.trains = None;
+    ep
+}
+
+impl Seated {
     fn reference(&self) -> SeatRef {
         SeatRef::new(self.seat.map(|seat| seat.id.to_owned()))
     }

@@ -181,7 +181,9 @@ fn parse_task(
     // task fields + the 4 verb keys.
     let mut known: Vec<&str> = TASK_KEYS.to_vec();
     known.extend_from_slice(VERB_KEYS);
-    cx.check_unknown_keys(mapping, &known, &format!("task `{task_label}`"))?;
+    let location = format!("task `{task_label}`");
+    cx.refuse_misplaced_selection(mapping, &known, &location)?;
+    cx.check_unknown_keys(mapping, &known, &location)?;
 
     let action = parse_verb(cx, mapping, &task_label)?;
     let mut task = RawTask::new(id, action);
@@ -1010,7 +1012,8 @@ tasks:
         let err = parse_strict(longer).expect_err("four items over a cap of three");
         assert!(
             matches!(&err, SchemaError::Validation { message, .. }
-                if message.contains("lists 4 items") && message.contains("`max_items: 3`")),
+                if message.contains("lists 4 items") && message.contains("`max_items: 3`")
+                    && message.contains("the run refuses item 4 rather than truncating")),
             "{err:?}"
         );
         let zero = "\

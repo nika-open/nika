@@ -83,7 +83,10 @@ pub(super) fn advertised_ids(config: Option<&Value>) -> String {
 }
 
 fn refusal(reason: String) -> HarnessError {
-    HarnessError::Selection { reason }
+    HarnessError::Selection {
+        reason,
+        selection: None,
+    }
 }
 
 impl<R, W> Driver<R, W>

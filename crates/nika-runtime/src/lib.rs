@@ -56,6 +56,7 @@ mod bags;
 pub mod child;
 pub mod compose;
 pub mod config;
+mod known_values;
 /// The one discovery of a workflow's project connections (ADR-157) and the credential stores a
 /// run withholds, re-exported from the `nika-runtime-guard` member (ADR-160) so every
 /// `nika_runtime::connections::…` path holds. The seams only the run calls stay crate-private.
@@ -167,11 +168,12 @@ pub(crate) use nika_runtime_guard::guard;
 use bags::ValueBags;
 
 pub use admit::{
-    access_pin_refusal, budget_floor_refusal, budget_floor_refusal_bound,
+    TaskSeat, access_pin_refusal, budget_floor_refusal, budget_floor_refusal_bound,
     budget_floor_refusal_bound_over, budget_floor_refusal_remaining, budget_floor_refusal_seated,
-    effective_workflow, first_modelless_task, floor_refusal, harness_agents, modelless_refusal,
-    plan_refusal, remaining_cost, required_inputs_refusal, resolve_model_expr, scope_to_task,
-    seated_file_credential, seated_on_harness, unbounded_breakdown,
+    effective_workflow, first_modelless_task, first_unseated_modelless_task, floor_refusal,
+    foreign_plan_refusal, harness_agents, modelless_refusal, plan_refusal, remaining_cost,
+    required_inputs_refusal, resolve_model_expr, scope_to_task, seated_file_credential,
+    seated_on_harness, task_seats, unbounded_breakdown,
 };
 pub use compose::{
     ProdRuntime, RunSeams, RuntimeCapabilities, SimRuntime, capabilities_of, production_runtime,
@@ -197,6 +199,7 @@ pub use unused_answers::{AnswerUnused, UNUSED_ANSWERS_FIELD};
 // public types keep their `nika_runtime::…` paths below.
 // ADR-130 · the task vocabulary has ONE owner (nika-dataflow); the historical
 // `nika_runtime::…` paths are re-exports of it, never a twin.
+pub use known_values::{KnownValues, MAX_KNOWN_BYTES};
 use nika_dataflow::TaskRecord as DataflowTaskRecord;
 pub use nika_dataflow::{DataflowError, ValueBound};
 pub use nika_dataflow::{TaskErrorRecord, TaskRecord, TaskStatus, TerminalCause, legal};
@@ -733,19 +736,44 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
         self.access_plan.as_ref()
     }
 
-    /// The seat that serves `model` — the plan's lane when a plan is
-    /// attached (a pinned seat serves every model · a resolved seat only
-    /// its own lanes), else the env-declared seat (the bare embedder).
-    pub(crate) fn seat_for(&self, model: &str) -> Option<&str> {
+    /// The seat that serves `task`'s call of `model` on the route at `route` of its list (spec 01
+    /// §run · Declared alternatives: `0` its selection, `i` the alternative `i - 1` of its
+    /// `fallback:` list) — the plan's route when a plan is attached (a pinned seat serves every
+    /// model · a resolved seat only its own lanes), else the env-declared seat (the bare
+    /// embedder). Always asked of the task: two tasks on one model may ride two routes.
+    pub(crate) fn seat_at(&self, task: &str, route: usize, model: &str) -> Option<&str> {
         match &self.access_plan {
-            Some(plan) => plan.seat_for(model),
+            Some(_) => self.route_at(task, route)?.seat_for(model),
             None => self.harness_seat_id.as_deref(),
         }
     }
 
-    /// The workflow's authored access selection the frozen plan carries.
-    pub(crate) fn requirement(&self) -> Option<&nika_types::access::AccessRequirement> {
-        self.access_plan.as_ref()?.requirement()
+    /// The route at `route` of `task`'s list, the one a run takes past the last; `None` without
+    /// a plan.
+    pub(crate) fn route_at(&self, task: &str, route: usize) -> Option<&nika_providers::RoutePlan> {
+        let plan = self.access_plan.as_ref()?;
+        Some(
+            plan.task_route_at(task, route)
+                .unwrap_or_else(|| plan.task(task)),
+        )
+    }
+
+    /// The authored access selection the route at `route` of `task`'s list asks, as the frozen
+    /// plan carries it: the selection, or the alternative's own route.
+    pub(crate) fn requirement_at(
+        &self,
+        task: &str,
+        route: usize,
+    ) -> Option<&nika_types::access::AccessRequirement> {
+        self.route_at(task, route)?.requirement()
+    }
+
+    /// The model the alternative at `route` of `task`'s list names, when it names one; `None`
+    /// for the selection and for an alternative that runs the task's own model.
+    pub(crate) fn route_model(&self, task: &str, route: usize) -> Option<&str> {
+        let index = route.checked_sub(1)?;
+        let listed = &self.requirement_at(task, 0)?.alternatives;
+        listed.get(index)?.model.as_deref()
     }
 
     /// Inject the workflow `secrets:` resolver (MINOR-B · the composer's
@@ -1160,13 +1188,6 @@ where
     D: ToolDefinitionProviderDyn,
     C: ClockDyn + Sync,
 {
-    /// The admitted lane per model of the frozen plan (`model → access
-    /// id`) — the resume identity's chosen-access half (wave 1b). Empty
-    /// for a planless embedder.
-    fn lane_access(&self) -> BTreeMap<String, String> {
-        nika_providers::ExecutionAccessPlan::lane_identity(self.access_plan.as_ref())
-    }
-
     /// This run's resume identity context (ADR-099 · spec 14 law 10 at the
     /// `def_hash` tier) — the secret markers + leak-guard set + the
     /// composer-injected skill texts and child-closure digests, folded once
@@ -1176,25 +1197,18 @@ where
         wf: &RawWorkflow,
         secrets: &BTreeMap<String, Value>,
     ) -> resume::ResumeContext {
-        // The pin half folds the authored selection: a changed route, protocol,
-        // service tier or effort re-runs intelligence tasks, never reuses them.
-        let declared = self
-            .access_plan
-            .as_ref()
-            .filter(|p| p.requirement.is_some());
-        let pin = declared.map_or(
-            self.access_pin.clone(),
-            nika_providers::ExecutionAccessPlan::resume_pin,
-        );
+        // The route of each task folds the selection that serves it: a changed route,
+        // protocol, service tier or effort re-runs that task, never reuses its output.
         resume::ResumeContext::of(
             wf,
             secrets,
             self.model_override.as_deref(),
             &self.skills,
             &self.child_closures,
-            pin.as_deref(),
-            &self.lane_access(),
+            self.access_pin.as_deref(),
+            &BTreeMap::new(),
         )
+        .with_plan(wf, self.access_plan.as_ref())
     }
 
     /// The ledger's snapshot at the run's end, with what its standing world says then (spec 10,
@@ -1212,6 +1226,36 @@ where
         snapshot
     }
 
+    /// The seats the run may spawn, as the boot manifest names them: the declared one, or the one
+    /// its attached plan seats. A plan whose tasks ride several names each, comma-joined (a route
+    /// id holds no comma).
+    fn spawnable_seats(&self) -> Option<String> {
+        let planned = self
+            .access_plan
+            .as_ref()
+            .map(nika_providers::ExecutionAccessPlan::seats)
+            .unwrap_or_default();
+        match planned.as_slice() {
+            [] | [_] => (self.harness_seat_id.as_deref())
+                .or(planned.first().copied())
+                .map(str::to_owned),
+            several => Some(several.join(",")),
+        }
+    }
+
+    /// `wf` with the route its run's `via:` leaves to an input written in, as the caller's value
+    /// or the default picks it: what the boot manifest records is the rendered word (spec 01
+    /// §run). `None` when the file writes the route itself.
+    fn with_picked_route(&self, wf: &RawWorkflow) -> Option<RawWorkflow> {
+        let selection = nika_schema::selection::Selection::of_run(wf);
+        selection.input()?;
+        let picked = selection.requirement(&self.var_overrides).ok()??.via?;
+        let mut rendered = wf.clone();
+        let access = rendered.run.as_mut()?.value.access.as_mut()?;
+        access.via = Some(nika_schema::types::AccessVia::Route(picked));
+        Some(rendered)
+    }
+
     /// The prologue emission (extracted under the fn-length law — the
     /// boot section's arg marshalling, one line at the call site).
     fn emit_run_prologue(
@@ -1223,8 +1267,9 @@ where
         stamper: &mut dyn Stamper,
         sink: &mut dyn EventSink,
     ) {
+        let rendered = self.with_picked_route(wf);
         prologue::emit_prologue(
-            wf,
+            rendered.as_ref().unwrap_or(wf),
             workflow_name,
             self.source_sha256.as_deref(),
             self.source_sha256_lf.as_deref(),
@@ -1239,12 +1284,7 @@ where
             self.config.max_cost_usd,
             self.model_override.as_deref(),
             self.boot_access_fields.clone(),
-            // The seat the run may spawn: the declared one, or the one its attached plan pins.
-            (self.harness_seat_id.as_deref()).or_else(|| {
-                self.access_plan
-                    .as_ref()
-                    .and_then(|plan| plan.seat.as_deref())
-            }),
+            self.spawnable_seats().as_deref(),
             (self.config.standing_admission.as_ref())
                 .map(crate::approval::standing::StandingAdmission::fields)
                 .unwrap_or_default(),

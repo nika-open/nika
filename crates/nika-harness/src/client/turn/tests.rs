@@ -731,7 +731,8 @@ async fn a_reported_model_other_than_the_confirmed_one_is_a_move() {
         ["model=claude-sonnet-4-5-20250929"],
         "recorded once"
     );
-    let Some(HarnessError::Selection { reason }) = moved.selection.moved_refusal() else {
+    let Some(HarnessError::SelectionAfterPrompt { reason }) = moved.selection.moved_refusal()
+    else {
         panic!("an exact selection refuses the answer");
     };
     assert!(
@@ -797,7 +798,8 @@ async fn a_stream_of_moved_ids_keeps_the_first_move_only() {
         moved.selection.changed_mid_turn,
         ["model=claude-sonnet-4-0"]
     );
-    let Some(HarnessError::Selection { reason }) = moved.selection.moved_refusal() else {
+    let Some(HarnessError::SelectionAfterPrompt { reason }) = moved.selection.moved_refusal()
+    else {
         panic!("an exact selection refuses the answer");
     };
     assert!(reason.contains("model=claude-sonnet-4-0"), "{reason}");

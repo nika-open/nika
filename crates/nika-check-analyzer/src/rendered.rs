@@ -140,11 +140,25 @@ pub fn rendered_collections(
 /// Every infer/agent seat as known before any effect: a task's own
 /// `model:`, else the operator's `--model`, else the envelope's; a seat
 /// only the run can decide is left out.
+#[must_use]
 pub fn resolved_infer_models(
     wf: &RawWorkflow,
     model_override: Option<&str>,
     overrides: &BTreeMap<String, Value>,
 ) -> Vec<String> {
+    (resolved_task_models(wf, model_override, overrides).into_iter())
+        .map(|(_, model)| model)
+        .collect()
+}
+
+/// [`resolved_infer_models`] with the task each model is the call of, in file order: two tasks
+/// on one model may ride two routes, so a route is asked of the task.
+#[must_use]
+pub fn resolved_task_models(
+    wf: &RawWorkflow,
+    model_override: Option<&str>,
+    overrides: &BTreeMap<String, Value>,
+) -> Vec<(String, String)> {
     let envelope = wf.model.as_ref().map(|m| m.value.as_str());
     let default = model_override
         .map(str::to_owned)
@@ -157,12 +171,36 @@ pub fn resolved_infer_models(
                 RawAction::Agent(action) => action.model.as_ref().map(|m| m.value.as_str()),
                 _ => return None,
             };
-            match declared {
+            let model = match declared {
                 Some(expr) => resolve_model_expr(expr, wf, overrides, Some(&task.value)),
                 None => default.clone(),
-            }
+            }?;
+            Some((task.value.id.value.clone(), model))
         })
         .collect()
+}
+
+/// The model each alternative of a task's `fallback:` list names, with the task, in file order
+/// (spec 01 §run · Declared alternatives: every route is judged as if it were the selection).
+/// An alternative that names none runs the task's own model, judged with it, so it is not
+/// listed; each `(task, model)` pair once.
+#[must_use]
+pub fn alternative_task_models(wf: &RawWorkflow) -> Vec<(String, String)> {
+    let mut listed: Vec<(String, String)> = Vec::new();
+    for task in &wf.tasks {
+        let Some(selection) = nika_schema::selection::Selection::of_task(wf, &task.value) else {
+            continue;
+        };
+        for (_, model) in selection.alternatives() {
+            let pair = (task.value.id.value.clone(), model.map(str::to_owned));
+            if let (task, Some(model)) = pair
+                && !listed.iter().any(|(t, m)| *t == task && *m == model)
+            {
+                listed.push((task, model));
+            }
+        }
+    }
+    listed
 }
 
 /// A `model:` value as known before any effect (`--var`, a default, const, `with:`), else `None`.
@@ -226,6 +264,43 @@ fn with_alias(
     let (_, bound) = task.with.iter().find(|(k, _)| k.value == name)?;
     let next = bound.value.as_str()?;
     resolve_model_expr(next, wf, overrides, None)
+}
+
+/// The members of the closed choice a `model:` reads, in the file's order: `expr` is exactly
+/// `${{ inputs.<name> }}` and the input declares `type: { enum: [...] }` of model ids. `None` for
+/// any other value, which is a literal or is decided by its default or at run.
+#[must_use]
+pub fn model_choice(expr: &str, wf: &RawWorkflow) -> Option<Vec<String>> {
+    let ("inputs.", name) = crate::bare_static_ref(expr)? else {
+        return None;
+    };
+    let (_, decl) = wf.inputs.iter().find(|(key, _)| key.value == name)?;
+    let VarDecl::Typed { r#type, .. } = decl else {
+        return None;
+    };
+    let members: Vec<String> = (r#type.value.get("enum")?.as_array()?.iter())
+        .map(|member| member.as_str().map(str::to_owned))
+        .collect::<Option<_>>()?;
+    (!members.is_empty()).then_some(members)
+}
+
+/// The model a cost ceiling prices for a task that reads `model`: under a closed choice
+/// ([`model_choice`]), the member whose output costs the most, a member `price` cannot price
+/// first (the ceiling is then unknown, never the cheaper member's); any other model as it is.
+#[must_use]
+pub fn priciest_model(
+    wf: &RawWorkflow,
+    model: Option<String>,
+    price: impl Fn(&str) -> Option<f64>,
+) -> Option<String> {
+    let members = model.as_deref().and_then(|expr| model_choice(expr, wf));
+    let Some(members) = members else {
+        return model;
+    };
+    let rank = |member: &String| price(member).map_or(f64::INFINITY, |usd| usd);
+    members
+        .into_iter()
+        .max_by(|a, b| rank(a).total_cmp(&rank(b)))
 }
 
 #[cfg(test)]
@@ -365,5 +440,50 @@ mod tests {
 
     fn bind_xs(value: Value) -> BTreeMap<String, Value> {
         [("xs".to_owned(), value)].into()
+    }
+
+    const CHOICE: &str = "nika: t\ninputs:\n  model: { type: { enum: [a/cheap, b/dear, c/unknown] \
+                          }, default: a/cheap }\n  free: { type: string, default: a/cheap }\ntasks:\n  \
+                          t:\n    infer: { prompt: hi, model: \"${{ inputs.model }}\" }\n";
+
+    /// A closed `model:` choice is read as its members; a free string input is not one.
+    #[test]
+    fn a_closed_model_choice_lists_its_members() {
+        let wf = wf(CHOICE);
+        assert_eq!(
+            model_choice("${{ inputs.model }}", &wf),
+            Some(vec![
+                "a/cheap".to_owned(),
+                "b/dear".to_owned(),
+                "c/unknown".to_owned()
+            ])
+        );
+        assert_eq!(model_choice("${{ inputs.free }}", &wf), None);
+        assert_eq!(model_choice("a/cheap", &wf), None);
+    }
+
+    /// The ceiling prices the member that costs the most, and a member with no price first.
+    #[test]
+    fn the_ceiling_prices_the_dearest_member() {
+        let wf = wf(CHOICE);
+        let price = |model: &str| match model {
+            "a/cheap" => Some(1.0),
+            "b/dear" => Some(9.0),
+            _ => None,
+        };
+        let asked = Some("${{ inputs.model }}".to_owned());
+        assert_eq!(
+            priciest_model(&wf, asked.clone(), price).as_deref(),
+            Some("c/unknown")
+        );
+        let priced = |model: &str| price(model).or(Some(0.5));
+        assert_eq!(
+            priciest_model(&wf, asked, priced).as_deref(),
+            Some("b/dear")
+        );
+        assert_eq!(
+            priciest_model(&wf, Some("a/cheap".to_owned()), price).as_deref(),
+            Some("a/cheap")
+        );
     }
 }

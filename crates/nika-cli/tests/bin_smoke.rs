@@ -1101,7 +1101,7 @@ fn init_scaffolds_the_client_briefs() {
         .output()
         .expect("binary runs");
     assert_eq!(out.status.code(), Some(0));
-    for rel in [".github/copilot-instructions.md", "CLAUDE.md"] {
+    for rel in [".github/copilot-instructions.md", "CLAUDE.md", "GEMINI.md"] {
         let body = std::fs::read_to_string(dir.join(rel)).expect(rel);
         assert!(body.contains("AGENTS.md"), "{rel} routes to the contract");
         assert!(body.contains("nika check"), "{rel} teaches the loop");

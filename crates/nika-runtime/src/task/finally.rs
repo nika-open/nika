@@ -258,10 +258,7 @@ where
         if !self.cleanup_may_run(cleanup, scope, witness, index, ledger) {
             return Vec::new();
         }
-        let limit = cleanup
-            .timeout
-            .as_ref()
-            .map_or(CLEANUP_TIMEOUT, |t| t.value);
+        let limit = (cleanup.timeout.as_ref()).map_or(CLEANUP_TIMEOUT, |t| t.value);
         // Cleanup agent decisions are NOT collected (best-effort lane ·
         // outcome dropped by design) — a throwaway buffer satisfies the
         // dispatch seam; collecting it is a trigger-gated ratchet.
@@ -292,6 +289,7 @@ where
             &value_taint,
             &cleanup_buffer,
             crate::dispatch::DispatchCtx {
+                task: cleanup.id.value.as_str(),
                 deadline: Some(limit),
                 // law 6 · a cleanup child inherits the run's remaining budget.
                 child_budget: ledger.remaining_usd(),
@@ -308,6 +306,7 @@ where
                 // nor stops a seat's turn: its timeout drops the attempt at once.
                 seat_stop: None,
                 item: None, // a cleanup runs once, never per `for_each` item.
+                route: 0,   // a cleanup mini-task rides its own selection, no list walked.
             },
             None,
         ));

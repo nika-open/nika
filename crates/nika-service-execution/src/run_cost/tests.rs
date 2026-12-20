@@ -375,6 +375,56 @@ fn only_declared_free_lanes_are_judged() {
     );
 }
 
+/// An alternative of a task's `fallback:` list is judged as if it were the selection (spec 01
+/// §run · Declared alternatives): an agent loop whose alternative is a declared-free API route
+/// is refused by its task and that route's model, though its selection is paid.
+#[test]
+fn an_alternative_on_a_declared_free_route_is_judged_as_the_selection() {
+    use nika_providers::probe::{ExecutionLocus, ProviderProbe, ProviderReadiness};
+    let source = format!(
+        "nika: listed\nmodel: deepseek/deepseek-chat\npermits: {{}}\ntasks:\n  first:\n    \
+         agent:\n      prompt: text\n      max_tokens_total: 64\n      access:\n        via: \
+         deepseek\n        protocol: api\n        fallback:\n          - {{ via: openrouter, \
+         protocol: api, model: \"{FREE}\" }}\n"
+    );
+    let wf = parsed(&source);
+    let probes: Vec<ProviderProbe> = [
+        ("deepseek", "DEEPSEEK_API_KEY"),
+        ("openrouter", "OPENROUTER_API_KEY"),
+    ]
+    .into_iter()
+    .map(|(provider, env)| {
+        let ready = ProviderReadiness::new(
+            true,
+            true,
+            None,
+            None,
+            true,
+            ExecutionLocus::Cloud,
+            nika_types::access::AccessClass::Api,
+        );
+        ProviderProbe::new(
+            provider,
+            true,
+            true,
+            env,
+            false,
+            ready,
+            "https://fixture.invalid",
+        )
+    })
+    .collect();
+    let report = nika_check::check(&wf);
+    let plan = crate::access::resolve_plan_over(&wf, &report, None, None, &probes);
+    assert!(plan.is_admitted(), "{:?}", plan.refusal());
+    let refusal = declared_free_shape(&wf, &plan, &nika_providers::ProvidersConfig::new(), None)
+        .expect_err("the free alternative refuses an agent loop");
+    assert_eq!(
+        (refusal.task.as_str(), refusal.model.as_str(), refusal.shape),
+        ("first", FREE, "an agent loop")
+    );
+}
+
 /// The Run's `--model` names the lane a model-less task rides.
 #[test]
 fn the_run_override_names_the_lane_a_modelless_task_rides() {
@@ -1032,4 +1082,66 @@ fn request_bound_is_the_sequential_projection_of_the_one_law() {
         request_bound(&parsed(&required), &plan(), 1),
         Err(E::Cardinality)
     );
+}
+
+/// The declared-free guard reads the route of each task: on one model, the task whose own route
+/// is the declared-free API lane is judged on its shape, and the task the run's seat serves is
+/// not. Asked by the model, one answer would cover both.
+#[test]
+fn the_free_route_guard_reads_the_route_of_each_task() {
+    use nika_providers::probe::{ExecutionLocus, ProviderProbe, ProviderReadiness};
+    let seat = nika_providers::probe::harness_access_probe(
+        "codex",
+        vec!["openrouter".to_owned()],
+        true,
+        true,
+        true,
+    );
+    let key = ProviderProbe::new(
+        "openrouter",
+        true,
+        true,
+        "OPENROUTER_API_KEY",
+        false,
+        ProviderReadiness::new(
+            true,
+            true,
+            None,
+            None,
+            true,
+            ExecutionLocus::Cloud,
+            nika_types::access::AccessClass::Api,
+        ),
+        "https://fixture.invalid",
+    );
+    let look = "vision: [{ source: file, path: './image.png' }]";
+    let source = |own: &str| {
+        format!(
+            "nika: two\nmodel: {FREE}\nrun:\n  access: {{ via: codex, protocol: acp }}\npermits: \
+             {{ fs: {{ read: [\"./image.png\"] }} }}\ntasks:\n  seated:\n    infer: {{ prompt: \
+             text, max_tokens: 64, {look} }}\n  free:\n    infer: {{ prompt: text, max_tokens: \
+             64{own} }}\n"
+        )
+    };
+    let judged = |own: &str| {
+        let wf = parsed(&source(own));
+        let report = nika_check::check(&wf);
+        let plan = crate::access::resolve_plan_over(
+            &wf,
+            &report,
+            None,
+            None,
+            &[seat.clone(), key.clone()],
+        );
+        declared_free_shape(&wf, &plan, &nika_providers::ProvidersConfig::new(), None)
+    };
+    let own_free = ", access: { via: openrouter, protocol: api }";
+    assert_eq!(
+        judged(own_free),
+        Ok(true),
+        "the seated vision is the seat's"
+    );
+    let refusal = judged(&format!("{own_free}, {look}")).expect_err("the free task's vision");
+    assert_eq!((refusal.task.as_str(), refusal.shape), ("free", "vision"));
+    assert_eq!(judged(""), Ok(false), "both on the seat: no free route");
 }

@@ -20,12 +20,11 @@
 //! The native loop runs no application, so it refuses a named profile before
 //! its first call.
 
-#[cfg(feature = "access-harness")]
-use nika_kernel::ai::harness::HarnessSelection;
+use nika_kernel::ai::harness::{HarnessError, HarnessSelection, ModelProvenance};
 use nika_kernel::ai::provider::ReasoningEffort;
-#[cfg(feature = "access-harness")]
-use nika_types::access::ServiceTierEvidence;
-use nika_types::access::{AccessProtocol, AccessRequirement, SelectedValue, SelectionEvidence};
+use nika_types::access::{
+    AccessProtocol, AccessRequirement, SelectedValue, SelectionEvidence, ServiceTierEvidence,
+};
 
 use crate::VerbAgentError;
 
@@ -91,7 +90,6 @@ pub(crate) fn native_evidence(
 }
 
 /// The ACP session's receipt, from what the client sent and read back.
-#[cfg(feature = "access-harness")]
 pub(crate) fn harness_evidence(
     requirement: &AccessRequirement,
     requested_model: Option<String>,
@@ -133,7 +131,6 @@ pub(crate) fn harness_evidence(
 /// asked, the seat's own control it travelled through and the name sent, and the name the
 /// session reported with how it was learned. A session that reports none (Antigravity
 /// 1.5.23) leaves the profile requested, never confirmed.
-#[cfg(feature = "access-harness")]
 pub(crate) fn profile_evidence(
     requirement: &AccessRequirement,
     selection: &HarnessSelection,
@@ -166,7 +163,6 @@ pub(crate) fn requested_tier(requirement: Option<&AccessRequirement>) -> Option<
 /// the word asked, what the session offered for its speed option, the native
 /// value sent and the one read back. The tier a turn carried and the tier
 /// that served it are not facts an ACP session states, so they stay unknown.
-#[cfg(feature = "access-harness")]
 fn tier_evidence(
     requirement: &AccessRequirement,
     selection: &HarnessSelection,
@@ -186,4 +182,33 @@ fn tier_evidence(
                     .map(|source| source.as_str().to_owned()),
             ),
     )
+}
+
+/// The receipt of a route whose session refused the selection before its prompt, from what the
+/// client had sent it and what it reported back ([`HarnessError::Selection`] with its selection):
+/// the file's words, what was sent and what the session confirmed, apart (spec 01 §run · « Four
+/// facts », kept for each route tried). `None` for any other failure, and for a refusal that
+/// came before any session was configured.
+pub(crate) fn refused_evidence(
+    requirement: &AccessRequirement,
+    requested_model: Option<String>,
+    err: &HarnessError,
+) -> Option<SelectionEvidence> {
+    let HarnessError::Selection {
+        selection: Some(selection),
+        ..
+    } = err
+    else {
+        return None;
+    };
+    let source = selection
+        .configured_model_source
+        .map(ModelProvenance::as_str);
+    Some(harness_evidence(
+        requirement,
+        requested_model,
+        selection.configured_model.clone(),
+        source,
+        selection,
+    ))
 }

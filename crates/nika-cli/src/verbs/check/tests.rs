@@ -113,7 +113,7 @@ fn pricing_section_rates_known_null_unknown() {
         "nika: priced\nmodel: anthropic/claude-opus-4-5\ntasks:\n  think:\n    infer:\n      prompt: hi\n  odd:\n    infer:\n      model: custom/never-heard-of-it\n      prompt: hi\n",
     );
     let report = nika_check::check(&wf);
-    let section = pricing_section(&report, &unresolvable_models(&report, &wf).findings);
+    let section = pricing_section(&report, &wf, &unresolvable_models(&report, &wf).findings);
     let models = section["models"].as_array().expect("array");
     assert_eq!(models.len(), 2, "one row per requirements model");
     let by_model = |name: &str| {

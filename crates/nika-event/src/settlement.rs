@@ -51,6 +51,13 @@ pub const OUTPUTS_WITHHELD_FIELD: &str = "outputs_withheld";
 /// The most bytes of compact JSON an outputs map is recorded within.
 pub const OUTPUTS_KEPT: usize = 64 * 1024;
 
+/// The field a terminal frame carries the failed task's error details in, as
+/// one compact JSON object.
+pub const ERROR_DETAILS_FIELD: &str = "error_details";
+/// The most bytes of compact JSON a settlement's error keeps of the failed
+/// task's details ([`SettlementError::details`]).
+pub const DETAILS_KEPT: usize = OUTPUTS_KEPT;
+
 /// The run's state at settlement — the ONE vocabulary every door speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -455,6 +462,21 @@ pub struct SettlementError {
         serde(skip_serializing_if = "Option::is_none", default)
     )]
     pub task: Option<String>,
+    /// The failed task's error details (`tasks.X.error.details`: a fetch's
+    /// failure class, its status and its redirect hops, a stopped call), so
+    /// the settlement says why the task failed without its trace (#2387).
+    /// Whole members, within [`DETAILS_KEPT`] bytes of compact JSON. `None`
+    /// when the error carries none, and for a run-level cause.
+    #[cfg(feature = "serde")]
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub details: Option<serde_json::Map<String, serde_json::Value>>,
+    /// The members of the details past that bound, left out whole and named
+    /// here, never cut: the task's own frame carries them.
+    #[cfg_attr(
+        feature = "serde",
+        serde(skip_serializing_if = "Vec::is_empty", default)
+    )]
+    pub details_left_out: Vec<String>,
 }
 
 impl SettlementError {
@@ -465,8 +487,64 @@ impl SettlementError {
             code: code.into(),
             message: message.into(),
             task,
+            #[cfg(feature = "serde")]
+            details: None,
+            details_left_out: Vec::new(),
         }
     }
+
+    /// Carry the failed task's error details, bounded: while they pass
+    /// [`DETAILS_KEPT`] bytes of compact JSON, the largest member is left out
+    /// whole and named in [`Self::details_left_out`].
+    #[cfg(feature = "serde")]
+    #[must_use]
+    pub fn with_details(
+        mut self,
+        details: Option<serde_json::Map<String, serde_json::Value>>,
+    ) -> Self {
+        let mut kept = details.unwrap_or_default();
+        // What each member adds to the object: `"key":value` and one comma.
+        let mut sizes: Vec<(usize, String)> = kept
+            .iter()
+            .map(|(key, value)| (json_bytes(key) + json_bytes(value) + 2, key.clone()))
+            .collect();
+        sizes.sort();
+        let mut total = sizes.iter().map(|(size, _)| size).sum::<usize>() + 1;
+        self.details_left_out.clear();
+        while total > DETAILS_KEPT
+            && let Some((size, key)) = sizes.pop()
+        {
+            total -= size;
+            kept.remove(&key);
+            self.details_left_out.push(key);
+        }
+        self.details = (!kept.is_empty()).then_some(kept);
+        self
+    }
+}
+
+impl SettlementError {
+    /// The details a terminal frame carries, as it carries them: redacted
+    /// when its stream was. A text that is no JSON object reads as none.
+    fn read_details(&mut self, event: &Event) {
+        #[cfg(feature = "serde")]
+        {
+            self.details = event
+                .str_field(key::ERROR_DETAILS)
+                .and_then(|text| serde_json::from_str(text).ok());
+        }
+        self.details_left_out = event
+            .str_field(key::ERROR_DETAILS_LEFT_OUT)
+            .map(|names| names.split(',').map(str::to_owned).collect())
+            .unwrap_or_default();
+    }
+}
+
+/// The bytes `value` takes as compact JSON; one that cannot be encoded fits
+/// no bound.
+#[cfg(feature = "serde")]
+fn json_bytes<T: serde::Serialize + ?Sized>(value: &T) -> usize {
+    serde_json::to_vec(value).map_or(DETAILS_KEPT + 1, |text| text.len())
 }
 
 /// The run's settlement — built once by the runtime, projected by every
@@ -523,6 +601,8 @@ mod key {
     pub(super) const ERROR_CODE: &str = "error_code";
     pub(super) const ERROR_MESSAGE: &str = "error_message";
     pub(super) const ERROR_TASK: &str = "error_task";
+    pub(super) const ERROR_DETAILS: &str = super::ERROR_DETAILS_FIELD;
+    pub(super) const ERROR_DETAILS_LEFT_OUT: &str = "error_details_left_out";
 }
 
 impl RunSettlement {
@@ -640,6 +720,15 @@ impl RunSettlement {
             if let Some(task) = &e.task {
                 out.push(kv(key::ERROR_TASK, FieldValue::string(task)));
             }
+            #[cfg(feature = "serde")]
+            if let Some(text) = (e.details.as_ref()).and_then(|map| serde_json::to_string(map).ok())
+            {
+                out.push(kv(key::ERROR_DETAILS, FieldValue::string(text)));
+            }
+            if !e.details_left_out.is_empty() {
+                let names = e.details_left_out.join(",");
+                out.push(kv(key::ERROR_DETAILS_LEFT_OUT, FieldValue::string(names)));
+            }
         }
         out
     }
@@ -686,11 +775,13 @@ impl RunSettlement {
         }
         settlement.spend = spend;
         settlement.error = event.str_field(key::ERROR_CODE).map(|code| {
-            SettlementError::new(
+            let mut error = SettlementError::new(
                 code,
                 event.str_field(key::ERROR_MESSAGE).unwrap_or_default(),
                 event.str_field(key::ERROR_TASK).map(str::to_owned),
-            )
+            );
+            error.read_details(event);
+            error
         });
         Some(settlement)
     }
@@ -756,6 +847,78 @@ mod tests {
 
     fn frame(kind: EventKind, fields: Vec<KeyValue>) -> Event {
         Event::new(EventId::new(Uuid::nil()), Timestamp::from_unix_ms(7), kind).with_fields(fields)
+    }
+
+    /// #2387 · the failed task's details ride the settlement through its terminal frame and on the
+    /// wire as one object; an error without any, and a frame written before they rode, carry none.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn the_failed_tasks_details_ride_the_frame_and_the_wire() {
+        let object = |value: serde_json::Value| value.as_object().cloned();
+        let facts = serde_json::json!({"failure": "status", "status_code": 418,
+                                       "redirects": {"hops": [{"status_code": 302}]}});
+        let settled = |details| {
+            let error = SettlementError::new("NIKA-BUILTIN-FETCH-001", "HTTP 418", None);
+            RunSettlement::new(RunState::Failed, RunCause::TaskFailed)
+                .with_error(Some(error.with_details(details)))
+        };
+        let failed = settled(object(facts.clone()));
+        let read = RunSettlement::from_event(&frame(EventKind::WorkflowFailed, failed.fields()));
+        assert_eq!(read.as_ref(), Some(&failed));
+        let wire = serde_json::to_value(&failed).expect("serializes");
+        assert_eq!(wire["error"]["details"], facts);
+        assert!(wire["error"].get("details_left_out").is_none(), "{wire}");
+        for none in [None, object(serde_json::json!({}))] {
+            let plain = settled(none);
+            assert_eq!(plain.error.as_ref().and_then(|e| e.details.clone()), None);
+            let keys: Vec<String> = plain.fields().into_iter().map(|kv| kv.key).collect();
+            assert!(
+                !keys.iter().any(|key| key.starts_with("error_details")),
+                "{keys:?}"
+            );
+            let wire = serde_json::to_value(&plain).expect("serializes");
+            assert!(wire["error"].get("details").is_none(), "{wire}");
+        }
+    }
+
+    /// #2387 · the details are bounded by whole members: the largest is left out first and named,
+    /// nothing is cut, and what is kept fits the bound as compact JSON.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn details_past_the_bound_leave_out_their_largest_members_and_name_them() {
+        let map = |pairs: Vec<(&str, usize)>| {
+            pairs
+                .into_iter()
+                .map(|(key, len)| (key.to_owned(), serde_json::json!("x".repeat(len))))
+                .collect::<serde_json::Map<_, _>>()
+        };
+        let bounded = |details| SettlementError::new("C", "m", None).with_details(Some(details));
+        // `{"a":"…"}` is eight bytes of JSON around its text.
+        let exact = bounded(map(vec![("a", DETAILS_KEPT - 8)]));
+        let kept = exact.details.as_ref().expect("fits exactly");
+        assert_eq!(
+            serde_json::to_string(kept).expect("json").len(),
+            DETAILS_KEPT
+        );
+        assert!(exact.details_left_out.is_empty());
+        let over = bounded(map(vec![("a", DETAILS_KEPT - 7)]));
+        assert_eq!(
+            (over.details, over.details_left_out),
+            (None, vec!["a".to_owned()])
+        );
+        let mixed = bounded(map(vec![("hops", 60_000), ("small", 10), ("text", 70_000)]));
+        let kept = mixed.details.expect("the rest fits");
+        assert_eq!(kept.keys().collect::<Vec<_>>(), ["hops", "small"]);
+        assert_eq!(mixed.details_left_out, ["text"]);
+        // The names cross the frame too.
+        let settled = RunSettlement::new(RunState::Failed, RunCause::TaskFailed).with_error(Some(
+            bounded(map(vec![("a", 70_000), ("b", 80_000), ("c", 1)])),
+        ));
+        let read = RunSettlement::from_event(&frame(EventKind::WorkflowFailed, settled.fields()))
+            .and_then(|settlement| settlement.error)
+            .expect("the error");
+        assert_eq!(read.details_left_out, ["b", "a"]);
+        assert_eq!(read, settled.error.expect("the error"));
     }
 
     #[test]

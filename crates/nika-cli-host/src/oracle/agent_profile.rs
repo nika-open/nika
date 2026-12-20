@@ -38,16 +38,17 @@ const DEFINITION_FILES: usize = 256;
 const HEADER_BYTES: u64 = 8 * 1024;
 
 /// The `agent-profile` hint for `wf`, checked in the project folder `project` under the
-/// operator's access pin `access_pin` (`--access`): `Some` when the file declares
-/// `run.access.profile`, the route is Antigravity (pinned, named, or left to the plan: no other
-/// route runs a profile), and no definition in the project carries that name.
+/// operator's access pin `access_pin` (`--access`): `Some` when a selection that serves a task
+/// declares a `profile:` (`run.access.profile`, or a task's own), the route is Antigravity
+/// (pinned, named, or left to the plan: no other route runs a profile), and no definition in the
+/// project carries that name.
 #[must_use]
 pub fn agent_profile_hint(
     wf: &RawWorkflow,
     project: &Path,
     access_pin: Option<&str>,
 ) -> Option<nika_check::Hint> {
-    let requirement = nika_service_execution::access::declared_requirement(wf)?;
+    let requirement = nika_service_execution::access::declared_profile(wf)?;
     let name = requirement.profile.as_deref()?;
     let binding = ProfileBinding::ANTIGRAVITY;
     // Another route refuses a declared profile before inference, and a name that is not a
@@ -61,8 +62,9 @@ pub fn agent_profile_hint(
     if defined.names.contains(name) {
         return None;
     }
+    let field = requirement.access_field("profile");
     Some(nika_check::Hint::agent_profile(advice(
-        name,
+        (&field, name),
         &defined,
         binding.measured_on,
     )))
@@ -182,7 +184,7 @@ pub(super) fn parse_header_name(text: &str) -> Option<String> {
 }
 
 /// What the hint says: the name, what was looked at and what was not, and the two repairs.
-fn advice(name: &str, defined: &Defined, measured_on: &str) -> String {
+fn advice((field, name): (&str, &str), defined: &Defined, measured_on: &str) -> String {
     let seen = match defined.folder {
         Folder::Missing => "names no agent definition in this project: it has no \
                             `.agents/agents/` folder, where Antigravity reads `<file>.md` and \
@@ -222,7 +224,7 @@ fn advice(name: &str, defined: &Defined, measured_on: &str) -> String {
         String::new()
     };
     format!(
-        "`run.access.profile: {name}` {seen}. Antigravity does not refuse a name it does not \
+        "`{field}: {name}` {seen}. Antigravity does not refuse a name it does not \
          define: the session runs its default agent with no error, and only the input-token \
          count shows it (about 23,000 a turn against about 600 under a lean custom agent, \
          measured on {measured_on}). A definition in the Antigravity home folder was not looked \

@@ -27,7 +27,13 @@
 # Exit: 0 green (every registered vector proven) · 1 yellow (some unproven,
 # listed — the ratchet target) · 2 red (a test failed, or a declaration is
 # missing or names a guard that is not there).
+#
+# No test is run with the git variables of a hook, for the reason vector 46
+# gives: inherited from the pre-push gate, GIT_DIR and friends point a
+# test's throwaway repository at the repository being pushed.
 set -uo pipefail
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR GIT_NAMESPACE \
+  GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"

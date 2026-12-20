@@ -845,10 +845,12 @@ fn major_minor(v: &str) -> Option<(u64, u64)> {
 
 /// One installed plugin-kit row — the kit↔binary handshake nothing
 /// client-side used to surface (the drift contract lived only in the
-/// nika-plugins CI). Same train → ✔. A lagging kit names the refresh
-/// command for ITS client (Claude Code climbs TWO rungs); a kit riding
-/// ahead names the binary upgrade. An unparseable manifest version
-/// warns and never guesses a train.
+/// nika-plugins CI). Same train → ✔. A lagging kit says whether the
+/// marketplace copy on this disk holds a newer one, where the binary
+/// answers for itself meanwhile, and names the refresh command for ITS
+/// client (Claude Code climbs TWO rungs); a kit riding ahead names the
+/// binary upgrade. An unparseable manifest version warns and never guesses
+/// a train.
 fn kit_finding(kit: &KitProbe, bin_version: &str) -> Finding {
     let (Some(k), Some(b)) = (major_minor(&kit.version), major_minor(bin_version)) else {
         return Finding {
@@ -885,8 +887,12 @@ fn kit_finding(kit: &KitProbe, bin_version: &str) -> Finding {
             level: Level::Warn,
             label: "kit".to_owned(),
             detail: format!(
-                "{} plugin kit {} lags the binary ({bin_version})",
-                kit.client, kit.version
+                "{} plugin kit {} lags the binary ({bin_version}) · {} · meanwhile the binary \
+                 answers for itself: nika spec --schema, nika explain <code or nika:builtin>, \
+                 nika mcp",
+                kit.client,
+                kit.version,
+                newer_kit(kit)
             ),
             fix: Some(fix.to_owned()),
         };
@@ -900,6 +906,33 @@ fn kit_finding(kit: &KitProbe, bin_version: &str) -> Finding {
         ),
         fix: Some("brew upgrade nika".to_owned()),
     }
+}
+
+/// What the marketplace copy on this disk says of a kit newer than the
+/// installed one, its patch included (a kit is cut with every release): a
+/// refresh that finds nothing is not a fault.
+fn newer_kit(kit: &KitProbe) -> String {
+    match &kit.offered {
+        Some(offered) if release(offered) > release(&kit.version) => {
+            format!("its marketplace copy here already holds {offered}")
+        }
+        Some(_) => "its marketplace copy here holds no newer kit, so a refresh finds one only if \
+                    one was published since"
+            .to_owned(),
+        None => "a refresh finds a newer kit only once one is published".to_owned(),
+    }
+}
+
+/// `major.minor.patch` of a version, a missing patch read as 0 and a
+/// pre-release or build suffix left out. `None` when it does not parse,
+/// which is never newer than anything.
+fn release(v: &str) -> Option<(u64, u64, u64)> {
+    let core = v.split(['-', '+']).next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch = parts.next().map_or(Some(0), |p| p.parse().ok())?;
+    Some((major, minor, patch))
 }
 
 fn client_finding(client: &ClientProbe, kits: &[KitProbe]) -> Finding {

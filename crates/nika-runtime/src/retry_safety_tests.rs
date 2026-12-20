@@ -461,6 +461,7 @@ fn replay_veto_debits_the_attempt_and_preserves_its_failure() {
         evidence: Some(evidence.clone()),
         access: None,
         child: None,
+        served_nothing: None,
     };
     let ledger = crate::ledger::RunLedger::new(Some(10.0));
     let mut total_cost = Some(0.125);
@@ -490,7 +491,7 @@ fn replay_veto_debits_the_attempt_and_preserves_its_failure() {
 
 /// RFC 3339 in UTC, to the millisecond, of the Unix milliseconds `ms`: the form a seat's reset
 /// is recorded in (Howard Hinnant's civil-from-days).
-fn utc(ms: i64) -> String {
+pub(crate) fn utc(ms: i64) -> String {
     let (days, rem) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000));
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -530,6 +531,7 @@ fn seat_rate_limit(resets_at: Option<&str>) -> crate::dispatch::FailedDispatch {
         evidence: None,
         access: None,
         child: None,
+        served_nothing: None,
     }
 }
 

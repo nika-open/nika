@@ -6,17 +6,65 @@ Read this reference for the matching task; return to [the skill](../SKILL.md) fo
 
 By default the engine runs its own loop over an API or a local model:
 `model: <provider>/<name>` and a key or a local server. `run.access` declares
-another route for the whole run (spec 01 §run):
+another route for every model task of the run, and a task may declare its own
+beside its `model:` (spec 01 §run):
 
 | Key | Values | Meaning |
 |---|---|---|
 | `run.access.via` | a kebab-case id | an agent application (`codex`, `claude-code`; `nika run --help` lists the seats under `--access`) or an API provider id (`openai`) |
 | `run.access.protocol` | `acp` or `api` | `acp`: an Agent Client Protocol session with the application · `api`: the route's inference API |
-| `run.access.fallback` | `none` | the only value, and the meaning of an omitted `fallback`: no other route, protocol or model replaces the declared one |
+| `run.access.fallback` | `none`, or a list of 1 to 4 alternatives | `none` (also an omitted `fallback`): no other route, protocol or model replaces the declared one · a list: the routes that take its place, in order, only when the route before served nothing |
 
-- Every value is a literal. One route serves every `infer:` and `agent:` task
-  of the run; there is no task-level `access:`. A `--access` or `--model` on the
-  command line that contradicts the file is refused, never preferred.
+- A `fallback:` list names whole routes, each `{ via, protocol, service_tier,
+  profile, model, reasoning }` with literal values, all of the selection's
+  protocol (a list needs `via:` and `protocol:` beside it): an API never
+  stands in for a seat, nor the reverse. An alternative's `model:` defaults to
+  the task's, its `reasoning:` to no effort. The next route runs only when the
+  one before served nothing (at launch: no adapter or sign-in, an unknown route
+  id, or a protocol, profile, model, tier or effort the route does not offer;
+  a session that refused the selection before its prompt; an API's first
+  request refused as
+  a billing refusal, a spent quota, a rate limit, a refused key or an unserved
+  model), never
+  after a timeout, a lost session or any output, so the same work is never
+  paid twice. `nika check` judges each alternative as the selection, and the
+  task's terminal frame records `routes_tried`:
+
+  ```yaml
+  run:
+    access:
+      via: codex
+      protocol: acp
+      fallback:
+        - { via: claude-code, protocol: acp, model: anthropic/claude-sonnet-4-6 }
+  ```
+
+- An `infer:` or `agent:` task takes `access:` and `reasoning:` beside its
+  `model:`, in the same shapes. A task's `access:` replaces the run's whole (a
+  key it leaves out is absent, never read from the run's), and a task with its
+  own `access:` and no `reasoning:` asks for no effort. So one file can have a
+  task on `codex` and another on `claude-code`:
+
+  ```yaml
+  run:
+    access: { via: codex, protocol: acp }
+  tasks:
+    write:
+      agent: { prompt: "Write the brief" }             # the run's route
+    review:
+      agent:
+        prompt: "Review the brief"
+        access: { via: claude-code, protocol: acp }    # this task's own
+  ```
+
+  The two keys go beside the `model:` of an `infer:` or `agent:`, never at the
+  task's own level and never under `exec:` or `invoke:`.
+- Every value is a literal, with one exception: `via:` may be exactly one
+  `${{ inputs.<name> }}` whose input declares a closed choice of route ids and
+  always has a value (`required: true`, or a `default:`), with `protocol:` or
+  `profile:` in the same block. The caller picks among the routes the file
+  names; check judges each of them. A `--access` or `--model` on the command
+  line that contradicts a selection serving a task is refused, never preferred.
 - Use `agent:` tasks on a seat. An ACP seat is not thereby fit for `infer:`
   (spec 02 §Subscription harness access).
 - A seat is unpriced: its budget is the subscription's quota, never 0 USD.

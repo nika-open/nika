@@ -1243,6 +1243,7 @@ pub nika_check::CostCeiling::media: alloc::vec::Vec<nika_check::MediaCost>
 pub nika_check::CostCeiling::min_path_total_usd: f64
 pub nika_check::CostCeiling::tasks: alloc::vec::Vec<nika_check::TaskCost>
 impl nika_check::CostCeiling
+pub fn nika_check::CostCeiling::min_path_from(&self, start: impl core::ops::function::Fn(&nika_check::TaskCost) -> core::option::Option<usize>) -> f64
 pub fn nika_check::CostCeiling::zero_budget_refusal(&self, budget: f64) -> core::option::Option<alloc::string::String>
 impl core::clone::Clone for nika_check::CostCeiling
 pub fn nika_check::CostCeiling::clone(&self) -> nika_check::CostCeiling
@@ -2965,6 +2966,8 @@ pub nika_check::TaskCost::max_tokens: core::option::Option<u64>
 pub nika_check::TaskCost::min_path_usd: core::option::Option<f64>
 pub nika_check::TaskCost::model: core::option::Option<alloc::string::String>
 pub nika_check::TaskCost::reasoning_beyond: bool
+pub nika_check::TaskCost::reasoning_model: core::option::Option<alloc::string::String>
+pub nika_check::TaskCost::routes: alloc::vec::Vec<alloc::string::String>
 pub nika_check::TaskCost::task: alloc::string::String
 pub nika_check::TaskCost::unbounded_reason: core::option::Option<nika_check::UnboundedReason>
 pub nika_check::TaskCost::usd: core::option::Option<f64>
@@ -3209,6 +3212,7 @@ pub fn nika_check::mcp_server_sites(wf: &nika_schema::raw::workflow::RawWorkflow
 pub fn nika_check::paid_blockers(hints: &[nika_check::Hint]) -> alloc::vec::Vec<&nika_check::Hint>
 pub fn nika_check::paid_ready(hints: &[nika_check::Hint]) -> bool
 pub fn nika_check::risk_grade(report: &nika_check::CheckReport) -> nika_check::RiskGrade
+pub fn nika_check::route_call_usd(model: &str, max_tokens: core::option::Option<u64>) -> core::option::Option<f64>
 pub fn nika_check::secret_route_leaks(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<nika_check::SecretLeak>
 pub fn nika_check::stamp_paid_ready(obj: &mut serde_json::map::Map<alloc::string::String, serde_json::value::Value>, hints: &[nika_check::Hint])
 pub fn nika_check::task_permits(task: &nika_schema::raw::task::RawTask) -> alloc::vec::Vec<alloc::string::String>

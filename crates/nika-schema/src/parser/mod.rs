@@ -47,6 +47,7 @@ use marked_yaml::{LoadError, LoaderOptions, Span as YamlSpan, parse_yaml_with_op
 use crate::error::SchemaError;
 use crate::raw::RawWorkflow;
 use crate::source::{ByteOffset, FileId, Span, Spanned};
+use crate::types::VarDecl;
 
 /// Forward-compat mode (spec `02-verbs.md` §forward-compat) ·
 ///
@@ -141,6 +142,7 @@ pub fn parse(yaml: &str, file_id: FileId, mode: ParseMode) -> Result<RawWorkflow
         file_id,
         char_to_byte: &char_to_byte,
         mode,
+        inputs: &[],
     };
 
     // W1 « the map » + C2 « the E-split » dead forms get their SPECIFIC
@@ -164,9 +166,16 @@ pub fn parse(yaml: &str, file_id: FileId, mode: ParseMode) -> Result<RawWorkflow
     workflow.consts = envelope::parse_const(&cx, mapping)?;
     workflow.secrets = envelope::parse_store_refs(&cx, mapping)?;
     workflow.permits = envelope::parse_permits(&cx, mapping)?;
+    // A `via:` may read an input's closed choice (spec 01 §run), judged where it is written.
+    let cx = Cx {
+        inputs: &workflow.inputs,
+        ..cx
+    };
     workflow.run = envelope::parse_run(&cx, mapping)?;
     workflow.outputs = envelope::parse_outputs(&cx, mapping)?;
     workflow.tasks = tasks::parse_tasks(&cx, mapping)?;
+    // Two routes of a `fallback:` list are compared once each task's model is known.
+    run_access::alternatives::judge_lists(&workflow)?;
 
     Ok(workflow)
 }
@@ -188,6 +197,7 @@ pub(crate) fn yaml_document_value(text: &str) -> Result<serde_json::Value, Schem
         file_id,
         char_to_byte: &char_to_byte,
         mode: ParseMode::Strict,
+        inputs: &[],
     };
     value::json_value(&cx, &node)
 }
@@ -414,6 +424,9 @@ pub(super) struct Cx<'a> {
     pub(super) file_id: FileId,
     pub(super) char_to_byte: &'a CharToByte,
     pub(super) mode: ParseMode,
+    /// The declared `inputs:`, once they are parsed: an `access.via` that reads one is judged
+    /// against its declaration where it is written.
+    pub(super) inputs: &'a [(Spanned<String>, VarDecl)],
 }
 
 /// A key that ONCE SHIPPED and no longer exists — not a typo.
@@ -460,8 +473,12 @@ fn retired_key_teaching(key: &str, location: &str) -> Option<std::borrow::Cow<'s
         return retired::task(key)
             .or_else(|| retired::foreign(key))
             .or_else(|| retired::envelope_key_at_task_level(key))
+            .or_else(|| retired::selection_key_at_task_level(key))
             .map(Cow::Borrowed)
             .or_else(|| retired::builtin_as_task_key(key).map(Cow::Owned));
+    }
+    if matches!(location, "`exec:`" | "`invoke:`") {
+        return retired::selection_key_where_no_model_is_called(key).map(Cow::Borrowed);
     }
     None
 }
@@ -492,6 +509,22 @@ impl Cx<'_> {
         self.check_unknown_keys_always(mapping, known, location)
     }
 
+    /// Refuse an `access:` or a `reasoning:` where no model is called (a task's own level,
+    /// `exec:`, `invoke:`), in BOTH parse modes: ignored, the task would reach its model by
+    /// another route than the one its author wrote, and say nothing.
+    pub(super) fn refuse_misplaced_selection(
+        &self,
+        mapping: &marked_yaml::types::MarkedMappingNode,
+        known: &[&str],
+        location: &str,
+    ) -> Result<(), SchemaError> {
+        let misplaced = |key: &str| run_access::SELECTION_KEYS.contains(&key);
+        match mapping.iter().find(|(key, _)| misplaced(key.as_str())) {
+            Some((key, _)) => Err(self.unknown_key(key, known, location)),
+            None => Ok(()),
+        }
+    }
+
     /// Reject any mapping key outside `known` in BOTH parse modes.
     ///
     /// Reserved for security-bearing blocks (`permits:`) where a typo'd
@@ -503,64 +536,75 @@ impl Cx<'_> {
         known: &[&str],
         location: &str,
     ) -> Result<(), SchemaError> {
-        for (key, _) in mapping.iter() {
-            if !known.contains(&key.as_str()) {
-                // Two answers, two fields (2026-08-18): `suggestion` is the
-                // TYPED rename target — a bare key from did-you-mean, the
-                // one thing `check --fix` and the editor quickfix splice —
-                // and `teaching` is prose for the human. They rode one
-                // field before, and both repairers spliced whichever they
-                // found: a sentence became a YAML key and the file no
-                // longer parsed. A sentence is never a rename.
-                // The modeline class, valid-YAML form (#323): with the `#`
-                // stripped, `yaml-language-server: $schema=…` parses as a
-                // top-level mapping key — the generic unknown-field message
-                // sends the repairer hunting for a workflow field. Teach the
-                // real fix instead of a Levenshtein guess (no rename at all).
-                let is_modeline = key.as_str() == "yaml-language-server";
-                let suggestion = if is_modeline {
-                    None
-                } else {
-                    nika_types::suggest::did_you_mean(key.as_str(), known.iter().copied())
-                        .map(str::to_owned)
-                };
-                let ordinary = is_modeline.then(|| {
-                    "this is a de-commented editor modeline, not a workflow \
-                     field — restore the `# ` comment prefix (or delete the \
-                     line; it is editor-only)"
-                        .to_owned()
-                });
-                // Every unknown-field context enumerates the keys from the
-                // SAME slice the parser used to reject the key. No threshold,
-                // no mirror, no context-specific hand copy: a large task set
-                // is still more actionable than silence for an agent choosing
-                // among nearby fields.
-                let valid = format!("the fields here: {}", known.join(" · "));
-                // A RETIRED key leads with its migration and KEEPS the
-                // ordinary teaching behind it — the two answer different
-                // questions and neither replaces the other. The set listing
-                // says what is valid NOW; only this says the key once
-                // existed and where its role went. Composed, not preempted:
-                // an earlier draft returned the migration INSTEAD, and the
-                // sibling law's own test caught it.
-                let teaching = match (retired_key_teaching(key.as_str(), location), ordinary) {
-                    (Some(retired), Some(ordinary)) => {
-                        format!("{retired} · {ordinary} · {valid}")
-                    }
-                    (Some(retired), None) => format!("{retired} · {valid}"),
-                    (None, Some(ordinary)) => format!("{ordinary} · {valid}"),
-                    (None, None) => valid,
-                };
-                return Err(SchemaError::UnknownField {
-                    field: key.as_str().to_owned(),
-                    location: location.to_owned(),
-                    span: self.span(key.span()),
-                    suggestion,
-                    teaching: Some(teaching),
-                });
-            }
+        match mapping
+            .iter()
+            .find(|(key, _)| !known.contains(&key.as_str()))
+        {
+            Some((key, _)) => Err(self.unknown_key(key, known, location)),
+            None => Ok(()),
         }
-        Ok(())
+    }
+
+    /// The refusal of one key outside `known`: the typed rename target, and the teaching.
+    fn unknown_key(
+        &self,
+        key: &marked_yaml::types::MarkedScalarNode,
+        known: &[&str],
+        location: &str,
+    ) -> SchemaError {
+        // Two answers, two fields (2026-08-18): `suggestion` is the
+        // TYPED rename target — a bare key from did-you-mean, the
+        // one thing `check --fix` and the editor quickfix splice —
+        // and `teaching` is prose for the human. They rode one
+        // field before, and both repairers spliced whichever they
+        // found: a sentence became a YAML key and the file no
+        // longer parsed. A sentence is never a rename.
+        // The modeline class, valid-YAML form (#323): with the `#`
+        // stripped, `yaml-language-server: $schema=…` parses as a
+        // top-level mapping key — the generic unknown-field message
+        // sends the repairer hunting for a workflow field. Teach the
+        // real fix instead of a Levenshtein guess (no rename at all).
+        let is_modeline = key.as_str() == "yaml-language-server";
+        let suggestion = if is_modeline {
+            None
+        } else {
+            nika_types::suggest::did_you_mean(key.as_str(), known.iter().copied())
+                .map(str::to_owned)
+        };
+        let ordinary = is_modeline.then(|| {
+            "this is a de-commented editor modeline, not a workflow \
+             field — restore the `# ` comment prefix (or delete the \
+             line; it is editor-only)"
+                .to_owned()
+        });
+        // Every unknown-field context enumerates the keys from the
+        // SAME slice the parser used to reject the key. No threshold,
+        // no mirror, no context-specific hand copy: a large task set
+        // is still more actionable than silence for an agent choosing
+        // among nearby fields.
+        let valid = format!("the fields here: {}", known.join(" · "));
+        // A RETIRED key leads with its migration and KEEPS the
+        // ordinary teaching behind it — the two answer different
+        // questions and neither replaces the other. The set listing
+        // says what is valid NOW; only this says the key once
+        // existed and where its role went. Composed, not preempted:
+        // an earlier draft returned the migration INSTEAD, and the
+        // sibling law's own test caught it.
+        let teaching = match (retired_key_teaching(key.as_str(), location), ordinary) {
+            (Some(retired), Some(ordinary)) => {
+                format!("{retired} · {ordinary} · {valid}")
+            }
+            (Some(retired), None) => format!("{retired} · {valid}"),
+            (None, Some(ordinary)) => format!("{ordinary} · {valid}"),
+            (None, None) => valid,
+        };
+        SchemaError::UnknownField {
+            field: key.as_str().to_owned(),
+            location: location.to_owned(),
+            span: self.span(key.span()),
+            suggestion,
+            teaching: Some(teaching),
+        }
     }
 
     /// Extract an optional string scalar by key.

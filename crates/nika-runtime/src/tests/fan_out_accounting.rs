@@ -977,8 +977,9 @@ async fn a_dropped_request_closes_the_account_for_a_later_run_decided_route() {
 
 /// E33 · E32 finding 1: a fan-out's calls used to reach no frame. The parent
 /// now carries every completed iteration's call records once, in input order
-/// whatever order they completed in (a answers last), and invents no meter,
-/// transport or single-route field of its own.
+/// whatever order they completed in (a answers last), and the counts they
+/// reported summed, as a single task does (#2377), so `tokens` is never the
+/// only count a reader finds. It invents no transport or single-route field.
 #[tokio::test]
 async fn a_fan_out_parent_records_every_completed_call_once_in_input_order() {
     let wires = Wires::unobserved(
@@ -1004,14 +1005,15 @@ async fn a_fan_out_parent_records_every_completed_call_once_in_input_order() {
         .iter()
         .find(|e| e.kind == EventKind::TaskCompleted)
         .expect("the parent frame");
-    for key in [
-        "tokens_in",
-        "tokens_out",
-        "attempts",
-        "model_served",
-        "response_id",
-        "pricing_route",
-    ] {
+    // Three items of 10 prompt and 5 completion tokens each, none cached.
+    let count = |key: &str| parent.int_field(key);
+    assert_eq!(
+        (count("tokens_in"), count("tokens_out"), count("tokens")),
+        (Some(30), Some(15), Some(15))
+    );
+    assert_eq!(count("tokens_cache_read"), Some(0));
+    assert_eq!(count("tokens_reasoning"), None, "no item reported any");
+    for key in ["attempts", "model_served", "response_id", "pricing_route"] {
         assert!(
             parent.fields.iter().all(|f| f.key != key),
             "{key} is not invented on the parent"
@@ -1036,6 +1038,17 @@ async fn a_rate_limited_item_inside_a_fan_out_is_one_request_on_the_parent() {
     let (calls, unknown) = parent_calls(&events);
     assert_eq!(calls.len(), 3, "{calls:?}");
     assert_eq!(unknown, Some(1), "{calls:?}");
+    // The failed fan's frame sums what b and c reported; a reported nothing.
+    let failed = (events.iter())
+        .find(|e| e.kind == EventKind::TaskFailed)
+        .expect("the parent frame");
+    assert_eq!(
+        (
+            failed.int_field("tokens_in"),
+            failed.int_field("tokens_out")
+        ),
+        (Some(20), Some(10))
+    );
     assert_eq!(
         ledger(&events),
         (Some(2), Some(1)),

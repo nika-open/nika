@@ -156,6 +156,14 @@ fn validate_provider_models(errors: &mut Vec<CatalogError>) {
                 model: provider.cheap_model,
             });
         }
+        if let Some(strongest) = provider.strongest
+            && models::find_pricing(strongest.model).is_none()
+        {
+            errors.push(CatalogError::MissingPricing {
+                provider: provider.id,
+                model: strongest.model,
+            });
+        }
     }
 }
 

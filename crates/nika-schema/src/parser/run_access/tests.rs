@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
-//! `run.access:` / `run.reasoning:` shape law: exact values on success,
-//! the exact refusal class on every malformed shape, in both modes.
+//! `access:` / `reasoning:` shape law, under `run:` and beside a task's
+//! `model:`: exact values on success, the exact refusal class on every
+//! malformed shape, in both modes.
 
 use nika_types::access::{AccessFallback, AccessProtocol, ServiceTier};
 
 use crate::parser::{ParseMode, parse};
 use crate::source::FileId;
-use crate::types::{RunAccess, RunClock, RunDecl, RunEntropy, RunReasoning};
+use crate::types::{AccessVia, RunAccess, RunClock, RunDecl, RunEntropy, RunReasoning};
 
 const BASE: &str = "nika: demo\n";
 
@@ -128,14 +129,10 @@ fn malformed_shapes_are_refused_with_the_failed_field() {
         ("  access: { via: null }\n", "got null"),
         ("  access: { via: ~ }\n", "got null"),
         ("  access: { via: \" codex\" }\n", "verbatim"),
-        (
-            "  access: { via: \"${{ inputs.via }}\" }\n",
-            "literal value",
-        ),
         ("  access: { protocol: native }\n", "`api` or `acp`"),
         ("  access: { protocol: cli }\n", "`api` or `acp`"),
         ("  access: { protocol: ACP }\n", "`api` or `acp`"),
-        ("  access: { fallback: api }\n", "only `none`"),
+        ("  access: { fallback: api }\n", "a list of 1 to 4"),
         ("  reasoning: { effort: 3 }\n", "YAML number"),
         ("  reasoning: { effort: true }\n", "YAML boolean"),
         ("  reasoning: { effort: \"  \" }\n", "non-empty"),
@@ -477,4 +474,255 @@ fn a_profile_key_outside_run_access_is_refused() {
     let err = parse(&task, FileId::new(0), ParseMode::Strict).expect_err("a task key");
     assert_eq!(err.spec_code().to_string(), "NIKA-PARSE-005", "{err}");
     assert!(err.to_string().contains("profile"), "{err}");
+}
+
+/// A file whose input `seat` declares `input`, with `block` as the access selection of the run
+/// and of one `agent:` task: the two places are judged by one parser.
+fn both_places(input: &str, block: &str) -> [(&'static str, String); 2] {
+    let inputs = format!("{BASE}inputs:\n  seat: {input}\n");
+    [
+        (
+            "run.access",
+            format!("{inputs}run:\n  access: {block}\ntasks:\n  t:\n    agent: {{ prompt: go }}\n"),
+        ),
+        (
+            "agent.access",
+            format!("{inputs}tasks:\n  t:\n    agent: {{ prompt: go, access: {block} }}\n"),
+        ),
+    ]
+}
+
+const CHOICE: &str = "{ type: { enum: [codex, antigravity] }, default: codex }";
+
+/// The one expression of a selection parses to its own form, never to a route.
+#[test]
+fn a_via_reads_one_input_over_a_closed_choice_of_route_ids() {
+    for input in [
+        CHOICE,
+        "{ type: { enum: [codex, antigravity] }, required: true }",
+    ] {
+        for (at, yaml) in both_places(input, "{ via: \"${{ inputs.seat }}\", protocol: acp }") {
+            let wf = parse(&yaml, FileId::new(0), ParseMode::Strict).expect(at);
+            let access = match at {
+                "run.access" => wf.run.and_then(|run| run.value.access),
+                _ => wf.tasks[0]
+                    .value
+                    .action
+                    .own_access()
+                    .map(|access| access.value.clone()),
+            }
+            .expect("an access block");
+            assert_eq!(
+                access.via,
+                Some(AccessVia::Input("seat".to_owned())),
+                "{at}"
+            );
+            assert_eq!(access.protocol, Some(AccessProtocol::Acp));
+        }
+    }
+    // The spacing inside the island is free, and a profile fixes the protocol as well.
+    for (at, yaml) in both_places(CHOICE, "{ via: \"${{inputs.seat}}\", profile: draw }") {
+        parse(&yaml, FileId::new(0), ParseMode::Strict).expect(at);
+    }
+}
+
+/// Any other expression is refused, and the message names the field of the place it was
+/// written in.
+#[test]
+fn any_other_expression_in_a_via_is_refused() {
+    for via in [
+        "${{ inputs.seat }}-code",
+        "x${{ inputs.seat }}",
+        "${{ inputs.seat }}${{ inputs.seat }}",
+        "${{ const.seat }}",
+        "${{ with.seat }}",
+        "${{ item }}",
+        "${{ tasks.pick.output }}",
+        "${{ inputs['seat'] }}",
+        "${{ inputs.seat.id }}",
+        "${{ inputs.9seat }}",
+        "${{ inputs.seat",
+    ] {
+        for (at, yaml) in both_places(CHOICE, &format!("{{ via: \"{via}\", protocol: acp }}")) {
+            let (code, text) = refused(&yaml);
+            assert_eq!(code, "NIKA-PARSE-019", "{via}: {text}");
+            assert!(
+                text.contains(&format!("`{at}.via` takes one route id, or exactly one")),
+                "{via}: {text}"
+            );
+        }
+    }
+}
+
+/// The input a `via:` reads declares a closed choice of route ids and always has a value; the
+/// protocol sits beside it. Each law names the field, the input and what is missing.
+#[test]
+fn the_input_a_via_reads_is_a_closed_choice_that_always_has_a_value() {
+    let over_acp = "{ via: \"${{ inputs.seat }}\", protocol: acp }";
+    for (input, block, needle) in [
+        (
+            "{ type: string, default: codex }",
+            over_acp,
+            "declares no closed choice",
+        ),
+        (
+            "{ type: { enum: [codex, \"Claude Code\"] }, default: codex }",
+            over_acp,
+            "offers \"Claude Code\", which is not a route id",
+        ),
+        (
+            "{ type: { enum: [codex, 3] }, default: codex }",
+            over_acp,
+            "offers 3, which is not a route id",
+        ),
+        (
+            "{ type: { enum: [codex, antigravity] } }",
+            over_acp,
+            "is optional and has no `default:`",
+        ),
+        (
+            CHOICE,
+            "{ via: \"${{ inputs.seat }}\" }",
+            "no protocol is fixed beside it",
+        ),
+        (
+            CHOICE,
+            "{ via: \"${{ inputs.seat }}\", service_tier: fast }",
+            "no protocol is fixed beside it",
+        ),
+    ] {
+        for (at, yaml) in both_places(input, block) {
+            for mode in [ParseMode::Strict, ParseMode::Lenient] {
+                let err = parse(&yaml, FileId::new(0), mode).expect_err(needle);
+                assert_eq!(err.spec_code().to_string(), "NIKA-PARSE-019", "{err}");
+                let text = err.to_string();
+                assert!(
+                    text.contains(&format!("`{at}.via` reads `inputs.seat`"))
+                        && text.contains(needle),
+                    "{needle}: {text}"
+                );
+            }
+        }
+    }
+}
+
+/// An input the file does not declare is the reference scan's refusal (NIKA-VAR-001), never a
+/// shape error: the parser hands it over.
+#[test]
+fn an_undeclared_input_is_left_to_the_reference_scan() {
+    let decl = decl(&run_block(
+        "  access: { via: \"${{ inputs.seat }}\", protocol: acp }\n",
+    ));
+    assert_eq!(
+        decl.access.expect("an access block").via,
+        Some(AccessVia::Input("seat".to_owned()))
+    );
+}
+
+/// `infer:` and `agent:` take the two blocks beside `model:`, in the run's shapes.
+#[test]
+fn a_model_task_writes_its_own_selection_beside_its_model() {
+    for verb in ["infer", "agent"] {
+        let yaml = format!(
+            "{BASE}tasks:\n  t:\n    {verb}:\n      prompt: go\n      access: {{ via: antigravity, \
+             protocol: acp, fallback: none, profile: draw }}\n      reasoning: {{ effort: high }}\n"
+        );
+        let wf = parse(&yaml, FileId::new(0), ParseMode::Strict).expect(verb);
+        let action = &wf.tasks[0].value.action;
+        assert_eq!(
+            action.own_access().expect("own access").value,
+            RunAccess::new(
+                Some("antigravity".to_owned()),
+                Some(AccessProtocol::Acp),
+                Some(AccessFallback::None)
+            )
+            .with_profile(Some("draw".to_owned()))
+        );
+        assert_eq!(
+            action.own_reasoning(),
+            Some(&RunReasoning::new(Some("high".to_owned())))
+        );
+    }
+}
+
+/// Every refusal of a task's own block names that block, never the run's.
+#[test]
+fn a_tasks_own_block_is_refused_with_its_own_field() {
+    for (body, needle) in [
+        ("access: {}", "`agent.access` selects nothing"),
+        (
+            "access: { via: Codex }",
+            "`agent.access.via` names one route id",
+        ),
+        (
+            "access: { via: codex, protocol: \"${{ inputs.wire }}\" }",
+            "`agent.access.protocol` is resolved before task 1",
+        ),
+        (
+            "access: { via: codex, profile: \"${{ inputs.who }}\" }",
+            "`agent.access.profile` is resolved before task 1",
+        ),
+        (
+            "access: { protocol: api, profile: draw }",
+            "`agent.access.profile` runs only on an agent application",
+        ),
+        ("reasoning: {}", "`agent.reasoning` needs `effort:`"),
+        (
+            "reasoning: { effort: \"${{ inputs.effort }}\" }",
+            "`agent.reasoning.effort` is resolved before task 1",
+        ),
+    ] {
+        let (code, text) = refused(&format!(
+            "{BASE}tasks:\n  t:\n    agent: {{ prompt: go, {body} }}\n"
+        ));
+        assert_eq!(code, "NIKA-PARSE-019", "{body}: {text}");
+        assert!(text.contains(needle), "{body}: {text}");
+    }
+    let (code, text) = refused(&format!(
+        "{BASE}tasks:\n  t:\n    infer: {{ prompt: go, access: {{ via: codex, transport: acp }} }}\n"
+    ));
+    assert_eq!(code, "NIKA-PARSE-005", "{text}");
+    assert!(text.contains("`infer.access`"), "{text}");
+}
+
+/// Where no model is called the two keys are unknown in BOTH modes, and the message says where
+/// they go: ignored, the task would reach its model by a route nobody wrote.
+#[test]
+fn a_misplaced_selection_is_refused_in_both_modes_and_says_where_it_goes() {
+    let tasks = |body: &str| format!("{BASE}tasks:\n  t:\n{body}");
+    for (yaml, key, needle) in [
+        (
+            tasks("    access: { via: codex }\n    infer: { prompt: hi }\n"),
+            "access",
+            "beside its `model:`",
+        ),
+        (
+            tasks("    reasoning: { effort: high }\n    infer: { prompt: hi }\n"),
+            "reasoning",
+            "beside its `model:`",
+        ),
+        (
+            tasks("    exec: { command: [\"true\"], access: { via: codex } }\n"),
+            "access",
+            "calls no model",
+        ),
+        (
+            tasks("    invoke: { tool: \"nika:uuid\", reasoning: { effort: high } }\n"),
+            "reasoning",
+            "calls no model",
+        ),
+    ] {
+        for mode in [ParseMode::Strict, ParseMode::Lenient] {
+            let err = parse(&yaml, FileId::new(0), mode).expect_err(key);
+            assert_eq!(err.spec_code().to_string(), "NIKA-PARSE-005", "{yaml}");
+            let text = err.to_string();
+            assert!(text.contains(key) && text.contains(needle), "{text}");
+        }
+    }
+    // A key of the selection itself, beside the verb, is taught where it goes.
+    for key in ["service_tier: fast", "profile: draw", "via: codex"] {
+        let (code, text) = refused(&tasks(&format!("    {key}\n    agent: {{ prompt: hi }}\n")));
+        assert_eq!(code, "NIKA-PARSE-005", "{key}");
+        assert!(text.contains("a key of an `access:` selection"), "{text}");
+    }
 }

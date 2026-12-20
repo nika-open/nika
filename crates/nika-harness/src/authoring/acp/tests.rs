@@ -540,6 +540,7 @@ fn a_selection_refusal_is_shown_in_nika_own_words() {
                   (no prompt was sent)";
     let why = safe_error(&HarnessError::Selection {
         reason: reason.into(),
+        selection: None,
     });
     assert_eq!(
         why,

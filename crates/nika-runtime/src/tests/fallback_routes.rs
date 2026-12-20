@@ -480,9 +480,9 @@ async fn an_agent_whose_seat_moved_its_selection_during_the_turn_never_hands_ove
 }
 
 /// The operator's Stop, asked while the codex session is set up, ends the task on that route
-/// though its session then refuses the selection before any prompt: the claude-code alternative
-/// never gets a prompt after a Stop, and the record leaves codex with no class (spec 01 §run ·
-/// When none does: a cancel).
+/// though its session then refuses the selection before any prompt: a Stop that comes before
+/// the refusal hands nothing over, so the claude-code alternative never gets a prompt, and the
+/// record leaves codex with no class (spec 01 §run · When none does: a cancel).
 #[tokio::test]
 async fn a_stop_while_the_session_is_set_up_never_hands_over() {
     let operator = CancelCtx::new();

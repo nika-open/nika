@@ -6,7 +6,6 @@
 //! sleeps; the clock is paused, so the 30 s deadline passes at once and is read exactly.
 use super::*;
 use nika_error::traits::NikaErrorCode as _;
-use std::os::unix::fs::PermissionsExt as _;
 
 /// The probe of the bundled codex that never answers.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -37,8 +36,7 @@ fn sleeping_codex(dir: &std::path::Path, mode: u32, hangs: Hangs) -> (String, st
          \" --version \") {version} ;;\nesac\nexit 0\n",
         started.display()
     );
-    std::fs::write(&codex, script).expect("codex");
-    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(mode)).expect("mode");
+    crate::fake_program::write(&codex, &script, mode);
     (entry.to_string_lossy().into_owned(), started)
 }
 

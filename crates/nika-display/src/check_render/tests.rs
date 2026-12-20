@@ -2074,6 +2074,77 @@ fn the_rows_that_quote_a_target_show_its_special_characters_escaped() {
     }
 }
 
+/// A permit entry is the file's own word too: the drift hint, the PERMITS row and the verdict
+/// line show its control characters, a newline among them, and its bidi overrides as code
+/// points, so no entry can start a line of the card or restyle it. A plain entry, accents
+/// included, reads as it is written.
+#[test]
+fn the_rows_that_quote_a_permit_entry_show_its_special_characters_escaped() {
+    let card = |entry: &str| {
+        let source = format!(
+            "nika: w\npermits:\n  fs: {{ read: [\"{entry}\"] }}\n  tools: [\"nika:read\"]\n\
+             tasks:\n  a:\n    invoke: {{ tool: \"nika:read\", args: {{ path: \"./elsewhere.txt\" }} }}\n"
+        );
+        let wf = nika_schema::parse(
+            &source,
+            nika_schema::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("fixture parses");
+        let report = nika_check::check(&wf);
+        let drift = nika_dap::drift::scan(&wf);
+        super::render(
+            &report,
+            &wf,
+            &source,
+            "w.nika",
+            super::RepairTarget::WorkspaceFile,
+            crate::theme::Theme::new(false, false, false),
+            &super::ModelsAudit::new(Vec::new(), 0, 0),
+            &nika_schema::ResolvedSkills::default(),
+            &drift,
+            report.is_clean(),
+            &super::VerdictLayers::default(),
+        )
+    };
+    let out = card("./x\\x1b]0;t\\x07\\x9b31m\\u202e\\n ok/**");
+    let shown = "./x\\u{1b}]0;t\\u{7}\\u{9b}31m\\u{202e}\\u{a} ok/**";
+    for line in out.lines() {
+        assert!(
+            !line
+                .chars()
+                .any(|c| c.is_control() || crate::render::is_format_char(c)),
+            "{line:?}"
+        );
+    }
+    let row = |needle: &str| row_of(&out, needle);
+    let drift = row("· drift]");
+    assert!(
+        drift.contains(&format!("`permits.fs.read` entry `{shown}`")),
+        "{drift}"
+    );
+    let permits = row("PERMITS  [NIKA-SEC-004");
+    assert!(permits.contains(shown), "{permits}");
+    let verdict = row("risk unbounded");
+    assert!(verdict.contains(&format!(" read:{shown} · ")), "{verdict}");
+    assert!(
+        verdict.contains(&format!("no ceiling on the grant: fs.read {shown}")),
+        "{verdict}"
+    );
+    let plain = card("./été 1/**");
+    assert!(
+        row_of(&plain, "· drift]").contains("`permits.fs.read` entry `./été 1/**`"),
+        "{plain}"
+    );
+    assert!(row_of(&plain, "risk unbounded").contains(" read:./été 1/** · "));
+}
+
+/// The first line of `card` holding `needle`.
+fn row_of<'a>(card: &'a str, needle: &str) -> &'a str {
+    let row = card.lines().find(|line| line.contains(needle));
+    row.expect("the card holds the row")
+}
+
 /// The boundary a seat agent is told, as the surfaces that show a workflow print it: every
 /// permit entry escaped like the card's own rows (#2500), so an entry holding a newline, an
 /// escape sequence or a text-direction override cannot start a line, repaint the terminal or

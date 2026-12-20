@@ -8,13 +8,11 @@
 use super::*;
 use crate::hosts::Hosts;
 use nika_error::traits::NikaErrorCode as _;
-use std::os::unix::fs::PermissionsExt as _;
 
 /// An executable `name` in `dir` that writes `<name>.started` beside itself, then `body`.
 fn stub(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
     let bin = dir.join(name);
-    std::fs::write(&bin, format!("#!/bin/sh\n: > \"$0.started\"\n{body}\n")).expect("stub");
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    crate::fake_program::executable(&bin, &format!("#!/bin/sh\n: > \"$0.started\"\n{body}\n"));
     bin
 }
 

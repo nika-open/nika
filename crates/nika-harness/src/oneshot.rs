@@ -748,24 +748,18 @@ fn read_copilot(bytes: &[u8]) -> Result<Read, InferGradeError> {
 #[cfg(all(test, unix))]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
-
     use super::*;
 
     /// A scripted CLI: the measured `--version` line, then the body for a call.
     fn scripted(name: &str, version_line: &str, body: &str) -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().expect("tempdir");
         let bin = dir.path().join(name);
-        std::fs::write(
+        crate::fake_program::executable(
             &bin,
-            format!(
+            &format!(
                 "#!/bin/sh\nset -eu\nif [ \"${{1:-}}\" = --version ]; then printf '%s\\n' '{version_line}'; exit 0; fi\n{body}\n"
             ),
-        )
-        .expect("script");
-        let mut permissions = std::fs::metadata(&bin).expect("metadata").permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(&bin, permissions).expect("chmod");
+        );
         (dir, bin)
     }
 
@@ -868,8 +862,7 @@ mod tests {
     async fn an_attestation_past_the_deadline_is_unanswered_not_refused() {
         let dir = tempfile::tempdir().expect("tempdir");
         let bin = dir.path().join("claude");
-        std::fs::write(&bin, "#!/bin/sh\nexec sleep 600\n").expect("script");
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        crate::fake_program::executable(&bin, "#!/bin/sh\nexec sleep 600\n");
         let err = OneShotExec::with_command(Cli::Claude, &bin)
             .run(HarnessInferRequest::new("q", "claude-code/default"))
             .await
@@ -1118,8 +1111,7 @@ mod tests {
         for cli in [Cli::Claude, Cli::Grok, Cli::Copilot] {
             let dir = tempfile::tempdir().expect("tempdir");
             let bin = dir.path().join(cli.command());
-            std::fs::write(&bin, "#!/bin/sh\n: > \"$0.started\"\n").expect("stub");
-            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("mode");
+            crate::fake_program::executable(&bin, "#!/bin/sh\n: > \"$0.started\"\n");
             let marker = bin.with_extension("started");
             let off = OneShotExec {
                 cli,

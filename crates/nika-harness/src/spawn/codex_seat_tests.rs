@@ -10,7 +10,6 @@ use super::*;
 use crate::authoring::acp::{Completion, codex};
 use crate::conversation::{ConversationSetup, ToolOffer};
 use futures_core::Stream as _;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -46,9 +45,9 @@ open({starts:?}, "a").write(value + "\n")
 fn bundled(dir: &Path) -> (SpawnedHarness, PathBuf) {
     let entry = super::codex_profile_tests::package(dir, true);
     let starts = dir.join("starts.log");
-    std::fs::write(
-        &entry,
-        format!(
+    crate::fake_program::executable(
+        Path::new(&entry),
+        &format!(
             r#"#!/usr/bin/env python3
 import json, os, sys
 open({starts:?}, "a").write(os.environ.get({name:?}, "<absent>") + "\n")
@@ -65,9 +64,7 @@ if line:
             // A release every session kind admits, a conversation included.
             version = "1.13.1",
         ),
-    )
-    .expect("entry point");
-    std::fs::set_permissions(&entry, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    );
     let row = (HarnessAdapter::new("codex", &entry).expect("id"))
         .with_handshake_probe()
         .with_identities(vec![codex::NAME.to_owned()]);

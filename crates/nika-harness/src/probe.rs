@@ -1105,11 +1105,9 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_fake_codex_on_the_path_never_starts_while_hosts_are_off() {
-        use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().expect("tempdir");
         let codex = dir.path().join("codex");
-        std::fs::write(&codex, "#!/bin/sh\n: > \"$0.started\"\nexit 0\n").expect("fake codex");
-        std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        crate::fake_program::executable(&codex, "#!/bin/sh\n: > \"$0.started\"\nexit 0\n");
         let marker = codex.with_extension("started");
         let path = dir.path().as_os_str();
         let parent = std::collections::BTreeMap::from([(

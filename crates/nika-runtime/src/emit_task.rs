@@ -265,7 +265,7 @@ pub(crate) fn emit_completed(
         fields.push(("tokens", i(n)));
     }
     // the split that PRICED the call, additive beside `tokens`
-    // (which keeps its historical meaning: the completion count). A
+    // (the completion count, on every verb · #2502). A
     // reader recomputes `cost_usd` from these × the pinned catalog —
     // a warm-cache frame and a price change are no longer the same
     // sight. Absent meters stay absent: `unknown` is never 0.

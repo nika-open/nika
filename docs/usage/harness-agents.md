@@ -746,8 +746,9 @@ completes the task as before.
 
 The task records what the application reported about the turn. The token
 counts of its answer to the prompt ride as `tokens`, `tokens_in` and
-`tokens_out`, with `usage_source: adapter_prompt_result`; an answer that
-carries none (Codex sends `usage: null` on a turn that failed) leaves
+`tokens_out`, with `usage_source: adapter_prompt_result`. `tokens` is the
+completion count, as on an `infer:` task, so it equals `tokens_out`. An answer
+that carries none (Codex sends `usage: null` on a turn that failed) leaves
 `tokens` unknown and says `usage_source: unreported`, never 0. The context occupancy of its latest
 `usage_update` rides as `context_used` and `context_size`. Claude's session
 cost rides as `cost_estimate`: the application's own estimate, cumulative for

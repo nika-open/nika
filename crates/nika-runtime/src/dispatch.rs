@@ -151,8 +151,8 @@ impl FailedDispatch {
     }
 }
 
-/// A successful dispatch — the output value + token spend when the
-/// verb reports it (infer · agent) + an optional non-fatal WARNING
+/// A successful dispatch — the output value + the completion count when
+/// the verb reports it (infer · agent) + an optional non-fatal WARNING
 /// (the success-riding diagnostic channel — no current producer: the
 /// OBS-E empty-answer class was promoted to the typed NIKA-INFER-004
 /// failure at the verb · #651).

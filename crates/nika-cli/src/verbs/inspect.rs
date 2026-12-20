@@ -658,6 +658,43 @@ mod tests {
         );
     }
 
+    /// The boundary line quotes each permit entry, the file's own words: its control characters,
+    /// a newline among them, and its bidi overrides are shown as code points, as on the card.
+    #[test]
+    fn the_boundary_line_shows_a_permit_entrys_special_characters_escaped() {
+        let src = "nika: w\npermits:\n  fs: { read: [\"./x\\x1b]0;t\\x07\\u202e\\n ok/**\"] }\n  \
+                   tools: [\"nika:read\"]\ntasks:\n  a:\n    invoke: { tool: \"nika:read\", args: \
+                   { path: \"./x/a.txt\" } }\n";
+        let wf = nika_schema::parse(
+            src,
+            nika_schema::source::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("the fixture parses");
+        let report = nika_check::check(&wf);
+        let text = render_pair(&wf, &report, Theme::new(false, false, false)).text;
+        let shown = "./x\\u{1b}]0;t\\u{7}\\u{202e}\\u{a} ok/**";
+        let boundary = (text.lines())
+            .find(|line| line.starts_with("boundary "))
+            .expect("the preview has a boundary line");
+        assert!(
+            boundary.contains(&format!(" read:{shown} · ")),
+            "{boundary}"
+        );
+        assert!(
+            boundary.contains(&format!("no ceiling on the grant: fs.read {shown}")),
+            "{boundary}"
+        );
+        for line in text.lines() {
+            assert!(
+                !line
+                    .chars()
+                    .any(|c| c.is_control() || nika_display::render::is_format_char(c)),
+                "{line:?}"
+            );
+        }
+    }
+
     #[test]
     fn anatomy_carries_the_engineering_read() {
         // The diamond: width 2 ({left,right}) · pinch {root,join} ·

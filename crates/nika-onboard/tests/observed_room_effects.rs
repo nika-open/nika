@@ -24,7 +24,7 @@ use room_support::{
 };
 use std::io::ErrorKind;
 use std::net::TcpListener;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[test]
 fn the_fixtures_are_well_formed_before_any_verdict() {
@@ -299,7 +299,6 @@ async fn a_run_past_the_bound_is_stopped_joined_and_leaves_nothing() {
     let world = World::new(&[]);
     let decoy = world.decoy(&[("keep.txt", "decoy")]);
     let (before, decoy_before) = (world.files(), decoy.files());
-    let started = Instant::now();
     let report = rehearsed(
         TEST,
         "only",
@@ -309,15 +308,13 @@ async fn a_run_past_the_bound_is_stopped_joined_and_leaves_nothing() {
         &[],
     )
     .await;
-    assert!(
-        started.elapsed() < Duration::from_millis(1500),
-        "{:?}",
-        started.elapsed()
-    );
     assert!(not_run_because(&report, "time bound"), "{report:?}");
+    // The room's own time, from the run's start to its join: the run began, was stopped at its
+    // bound and joined well before its 2 s wait could end. The screening and the preparation
+    // before it, which a loaded machine slows, are not part of the claim and do not count.
     assert!(
-        matches!(report.attempt, Attempt::Stopped { elapsed_ms } if elapsed_ms >= 150),
-        "a run began, then stopped: {report:?}"
+        matches!(report.attempt, Attempt::Stopped { elapsed_ms } if (150..1500).contains(&elapsed_ms)),
+        "a run began, then stopped at its bound: {report:?}"
     );
     assert!(report.room.prepared && report.room.cleaned, "{report:?}");
     tokio::time::sleep(Duration::from_millis(2500)).await;

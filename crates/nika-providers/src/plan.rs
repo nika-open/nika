@@ -450,7 +450,8 @@ impl<'p> PlanLane<'p> {
 }
 
 /// A route the plan holds and refuses whole (its pin or its selection), for a surface that lists
-/// every route: the run's, a task's own, each member of a choice.
+/// every route: the run's, a task's own, each member of a choice, each alternative of a
+/// `fallback:` list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RefusedRoute<'p> {
@@ -458,7 +459,9 @@ pub struct RefusedRoute<'p> {
     pub task: Option<&'p str>,
     /// Why the route is refused, its message naming the task when the route is its own.
     pub refusal: &'p PinRefusal,
-    /// Whether a run takes this route ([`PlanLane::taken`]).
+    /// Whether a run takes this route ([`PlanLane::taken`]): its refusal blocks. An alternative
+    /// of a `fallback:` list never does (spec 01 §run · Declared alternatives, « At launch »):
+    /// it is named, as the route a run would pass.
     pub taken: bool,
 }
 
@@ -655,16 +658,19 @@ impl ExecutionAccessPlan {
     }
 
     /// Every route a refusal stops, each refusal once: the run's, then each task's own, every
-    /// member of a choice included. A task that rides the run's route shares its refusal.
+    /// member of a choice and every alternative of a `fallback:` list included, so a surface
+    /// names a route a launch would pass. A task that rides the run's route shares its refusal.
     #[must_use]
     pub fn refused_routes(&self) -> Vec<RefusedRoute<'_>> {
         let mut listed: Vec<RefusedRoute<'_>> = Vec::new();
         for (task, routes) in self.every_routes() {
-            for (at, route) in routes.all().enumerate() {
+            let taken = (routes.all().enumerate())
+                .map(|(at, route)| (route, at == 0 && !routes.open && !routes.rescued()));
+            let alternatives = routes.alternatives.iter().map(|route| (route, false));
+            for (route, taken) in taken.chain(alternatives) {
                 let Some(refusal) = route.pin_refusal.as_ref() else {
                     continue;
                 };
-                let taken = at == 0 && !routes.open && !routes.rescued();
                 match listed.iter_mut().find(|known| known.refusal == refusal) {
                     Some(known) => known.taken |= taken,
                     None => listed.push(RefusedRoute {

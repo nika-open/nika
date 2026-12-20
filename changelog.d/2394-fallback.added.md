@@ -9,8 +9,9 @@
   list are equal; each violation is `NIKA-PARSE`. `nika check` judges every
   alternative as if it were the selection (`vision:`, `images.draw`, a
   decision model, and its own `model:` through the provider prefix, the
-  output cap and the sampling and thinking laws), lists each as a
-  destination, and prices the ceiling at the dearest route. At launch a route of a list that cannot be admitted (no
+  output cap, the sampling and thinking laws and the shape a declared-free
+  route admits), lists each as a destination, names on its access line one a
+  launch would pass, and prices the ceiling at the dearest route. At launch a route of a list that cannot be admitted (no
   adapter or sign-in here, a route id no one knows, or a protocol, profile,
   model, tier or effort it does not offer) no longer refuses the run while
   another route of its list can, and is recorded as left at launch; a list

@@ -655,6 +655,45 @@ mod tests {
         );
     }
 
+    /// An alternative of a `fallback:` list a launch would pass is named on the access rung,
+    /// never a blocker (spec 01 §run · Declared alternatives, « At launch »): here codex's
+    /// adapter is absent while the claude-code selection is ready.
+    #[test]
+    fn a_refused_alternative_is_named_never_a_blocker() {
+        use nika_providers::probe::{ExecutionLocus, ProviderProbe, ProviderReadiness};
+        let wf = nika_schema::parse(
+            "nika: listed\nmodel: anthropic/claude-sonnet-4-6\nrun:\n  access:\n    via: \
+             claude-code\n    protocol: acp\n    fallback:\n      - { via: codex, protocol: acp, \
+             model: openai/gpt-5.5 }\ntasks:\n  greet:\n    agent: { prompt: hi }\n",
+            nika_schema::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("fixture");
+        let ready = ProviderReadiness::new(
+            true,
+            true,
+            None,
+            None,
+            false,
+            ExecutionLocus::Loopback,
+            nika_types::access::AccessClass::Harness,
+        );
+        let seat = ProviderProbe::new("claude-code", false, true, "", false, ready, "")
+            .with_serves(vec!["anthropic".to_owned()]);
+        let report = nika_check::check(&wf);
+        let planned = crate::access::resolve_plan_over(&wf, &report, None, None, &[seat]);
+        assert!(planned.is_admitted(), "{:?}", planned.refusal());
+        let layers = verdict_layers_for(&planned, true, &[], None);
+        assert!(layers.blockers.is_empty(), "{:?}", layers.blockers);
+        assert!(
+            (layers.access_lines.iter()).any(
+                |line| line.starts_with("declared access refused · ") && line.contains("codex")
+            ),
+            "{:?}",
+            layers.access_lines
+        );
+    }
+
     /// W3-F13 · an `infer:` with no model and no seat pinned has no path:
     /// ACCESS READY is false, and the blocker names the two fixes.
     #[test]

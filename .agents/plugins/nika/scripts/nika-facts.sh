@@ -156,8 +156,16 @@ try:
     rows = [p for p in json.load(sys.stdin).get("providers", []) if p.get("resolves")]
 except Exception:
     rows = []
-routes = ["%s/%s%s" % (p.get("id"), p.get("strongest_model") or p.get("default_model") or p.get("cheap_model"), " (local)" if p.get("local") else "") for p in rows]
-print("- models, the strongest one per provider (`nika catalog` lists all, cheaper ones too; `access_plan` in `nika check <file> --json` says which route is ready here): " + ("; ".join(routes)[:1500] if routes else "not listed here; read `nika catalog`"))'
+def route(p, model):
+    return "%s/%s%s" % (p.get("id"), model, " (local)" if p.get("local") else "")
+named = [route(p, p.get("strongest_model")) for p in rows if p.get("strongest_model")]
+other = [route(p, p.get("default_model") or p.get("cheap_model")) for p in rows if not p.get("strongest_model")]
+groups = []
+if named:
+    groups.append("the strongest where its provider names one: " + "; ".join(named))
+if other:
+    groups.append("the default elsewhere: " + "; ".join(other))
+print("- models, one per provider (`nika catalog` lists all, cheaper ones too; `access_plan` in `nika check <file> --json` says which route is ready here) · " + (" · ".join(groups)[:1500] if groups else "not listed here; read `nika catalog`"))'
   waiting="$(limited python3 -I "$here/nika-pending.py" "$project" --json | python3 -I -c 'import json, sys
 try:
     listed = json.load(sys.stdin)

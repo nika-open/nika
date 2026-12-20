@@ -97,7 +97,7 @@ say it in one line:
    a property of the job, and the run takes it with `--access harness`;
 3. a local model that answers (`nika doctor --ping`), written as `model:`;
 4. an API key that is set, on its provider's `strongest_model`
-   (`nika catalog`; its `default_model` when the catalog names none),
+   (`nika catalog --json`; its `default_model` when the catalog names none),
    written as `model:` and said to be billed per call, under the ceiling.
    Say the `cheap_model` beside it: the person may prefer to pay less.
 

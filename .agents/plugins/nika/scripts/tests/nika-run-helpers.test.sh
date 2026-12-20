@@ -199,7 +199,8 @@ NO_SERVER="$ROOT/no-server:/usr/bin:/bin"
 SERVER="$ROOT/server:/usr/bin:/bin"
 out="$(env -i PATH="$NO_SERVER" OPENAI_API_KEY=sk-test-value "$HERE/nika-pick-model.sh" || true)"
 check "picker names no model of its own without the binary's catalog" "$out" "No model is ready"
-check "picker says the key is set and why it names no model" "$out" "OPENAI_API_KEY is set, but this binary's catalog names no model for it"
+check "picker says the key is set and that no catalog could be read" "$out" "OPENAI_API_KEY is set, but no catalog could be read to name a model for it"
+refuse "picker does not blame a catalog it could not read" "$out" "catalog names no model"
 refuse "picker does not tell someone with a key to export one" "$out" "export ANTHROPIC_API_KEY"
 refuse "picker offers no key route it cannot name from the catalog" "$out" "openai/"
 refuse "picker never prints the key value" "$out" "sk-test-value"
@@ -233,6 +234,7 @@ check "picker keeps the earlier key routes ahead of an xAI key" "$out" "--model 
 out="$(env -i PATH="$NO_SERVER" NIKA_BIN="$PICK/nika" GROQ_API_KEY=sk-test-value "$HERE/nika-pick-model.sh" || true)"
 check "picker passes over a key whose provider the catalog does not list" "$out" "No model is ready"
 check "picker names that key in its advice" "$out" "GROQ_API_KEY is set, but this binary's catalog names no model for it"
+refuse "picker does not say a catalog it read could not be read" "$out" "no catalog could be read"
 
 # The stub answers `check <file> --json [flag value]` from one document per
 # file and route: <file>.json alone, <file>@<value>.json under a flag. With no

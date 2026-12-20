@@ -20,8 +20,10 @@ beside its `model:` (spec 01 §run):
   protocol (a list needs `via:` and `protocol:` beside it): an API never
   stands in for a seat, nor the reverse. An alternative's `model:` defaults to
   the task's, its `reasoning:` to no effort. The next route runs only when the
-  one before served nothing (no adapter or sign-in at launch, a session that
-  refused the selection before its prompt, an API's first request refused as
+  one before served nothing (at launch: no adapter or sign-in, an unknown route
+  id, or a protocol, profile, model, tier or effort the route does not offer;
+  a session that refused the selection before its prompt; an API's first
+  request refused as
   a spent quota, a rate limit, a refused key or an unserved model), never
   after a timeout, a lost session or any output, so the same work is never
   paid twice. `nika check` judges each alternative as the selection, and the

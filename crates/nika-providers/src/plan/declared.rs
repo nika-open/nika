@@ -61,8 +61,8 @@ pub(super) fn resolve(
 ) -> RoutePlan {
     let route = profile_beside_infer(req, needs, verbs).map_or_else(
         || route_for(req, pin, probes),
-        // The file contradicts itself: the author's error, never a route that served nothing.
-        |message| Err((PinRefusal::NoPath { message }, None)),
+        // The route's `infer:` one-shot runs no named profile: it does not offer one.
+        |message| Err((PinRefusal::NoPath { message }, Some(RouteLeft::NotOffered))),
     );
     let route = match route {
         Ok(route) => route,
@@ -78,6 +78,7 @@ pub(super) fn resolve(
     plan.pin = pin.map(str::to_owned);
     plan.requirement = Some(req.clone());
     if let Some(refusal) = plan.pin_refusal.take() {
+        plan.left = pin_left(&refusal);
         plan.pin_refusal = Some(attribute(req, pin, refusal));
     } else if let Some((message, left)) =
         role_refusal(&plan, req, route.as_deref(), (needs, verbs), scope)
@@ -219,9 +220,21 @@ pub(super) fn route_of(req: &AccessRequirement) -> Option<&str> {
     })
 }
 
+/// The class of « served nothing » the pin judge's refusal of the file's own route is, where it
+/// is not a fact [`RoutePlan::launch_left`] reads itself: a route id no one knows here
+/// (`unreachable`), a route that serves no candidate of the model asked (`not_offered`).
+fn pin_left(refusal: &PinRefusal) -> Option<RouteLeft> {
+    match refusal {
+        PinRefusal::UnknownToken { .. } => Some(RouteLeft::Unreachable),
+        PinRefusal::PinUnsatisfied { .. } => Some(RouteLeft::NotOffered),
+        _ => None,
+    }
+}
+
 /// The token the resolver pins: the file's route, an operator flag the
 /// file allows, or today's flag when the file selects no path. A flag
-/// that contradicts the file refuses here, before any resolution.
+/// that contradicts the file refuses here, before any resolution, and is
+/// the one refusal that names no class: the operator's, never the route's.
 fn route_for(
     req: &AccessRequirement,
     pin: Option<&str>,
@@ -238,7 +251,7 @@ fn route_for(
                 PinRefusal::NoPath {
                     message: unbound_profile(req, via, profile),
                 },
-                None,
+                Some(RouteLeft::NotOffered),
             ));
         }
         if CLASS_WORDS.contains(&via) {
@@ -249,7 +262,10 @@ fn route_for(
                 req.access_field("via"),
                 req.access_field("protocol")
             );
-            return Err((PinRefusal::UnknownToken { message }, None));
+            return Err((
+                PinRefusal::UnknownToken { message },
+                Some(RouteLeft::Unreachable),
+            ));
         }
         // A route the declared protocol can never reach is the file's own
         // contradiction, judged before (and whatever) this machine offers.
@@ -264,7 +280,7 @@ fn route_for(
                 protocol_words(req, protocol),
                 protocol_teaching(protocol)
             );
-            return Err((PinRefusal::NoPath { message }, None));
+            return Err((PinRefusal::NoPath { message }, Some(RouteLeft::NotOffered)));
         }
         return match pin {
             Some(flag) if flag != via => Err((
@@ -374,9 +390,9 @@ fn role_refusal(
     (needs, verbs): (&[ModelNeed], VerbNeeds),
     scope: (&[ModelNeed], VerbNeeds),
 ) -> Option<(String, Option<RouteLeft>)> {
-    // What the file asks against the engine's own tables, the same on every machine: the
-    // author's error, never a route that served nothing (no class, so no alternative takes over).
-    let offered = |witness: String| (witness, None);
+    // What the route does not offer of what the file asks (a protocol, a profile, an effort, a
+    // tier): within a list, a route that served nothing (spec 01 §run · Declared alternatives).
+    let offered = |witness: String| (witness, Some(RouteLeft::NotOffered));
     if let Some(protocol) = req.effective_protocol() {
         for (model, lane) in plan.admitted() {
             if !protocol.admits(lane.plan.chosen) {

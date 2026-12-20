@@ -300,8 +300,23 @@ async fn run_seats(
     Vec<(String, Option<String>)>,
     Vec<(String, Option<String>)>,
 ) {
+    run_listed(tag, SEATS, codex, probes).await
+}
+
+/// [`run_seats`] of `yaml`, an `agent:` whose routes are the codex and claude-code seats.
+async fn run_listed(
+    tag: &str,
+    yaml: &str,
+    codex: Answer,
+    probes: &[ProviderProbe],
+) -> (
+    bool,
+    Vec<Event>,
+    Vec<(String, Option<String>)>,
+    Vec<(String, Option<String>)>,
+) {
     let project = Project::new(tag);
-    let wf = parse(SEATS);
+    let wf = parse(yaml);
     let plan = plan(&wf, probes);
     assert!(plan.is_admitted(), "{:?}", plan.refusal());
     let (codex, claude) = (Seat::new(codex), Seat::new(Answer::Serves));
@@ -633,19 +648,92 @@ async fn a_refusal_only_its_status_names_never_hands_over() {
     assert_eq!(record[0]["left"], Value::Null);
 }
 
-/// A selection refused for the file's own error (a route id no one knows, a route its declared
-/// protocol can never reach) is the author's to fix: no alternative takes its place, and the
-/// run is refused as a single route is, even with the alternative's seat ready.
+/// Within a list, a route that does not offer what the file asks (a route id no one knows here,
+/// a protocol that can never reach it, a tier it binds no control for) served nothing: the
+/// launch reports it and the task starts on the next route (spec 01 §run · Declared
+/// alternatives, « At launch »; 17 §Routes tried, `unreachable`, `not_offered`). The same
+/// selection without a list is refused as it always was, and so is an operator's `--access`
+/// that names another route than the file's.
 #[tokio::test]
-async fn an_error_of_the_file_never_hands_over() {
-    for selection in ["via: nosuch-route", "via: openai"] {
-        let wf = parse(&SEATS.replace("via: codex", selection));
-        let plan = plan(&wf, &both_seats());
-        assert!(
-            !plan.is_admitted(),
-            "{selection}: the alternative never stands in for the author's error"
+async fn a_route_that_does_not_offer_what_the_file_asks_is_passed_at_launch() {
+    let tiered = "nika: tiered\nmodel: openai/gpt-6-astra\npermits: {}\nrun:\n  access:\n    \
+        via: claude-code\n    protocol: acp\n    service_tier: fast\n    fallback:\n      - { \
+        via: codex, protocol: acp }\ntasks:\n  write:\n    agent: { prompt: \"write the brief\" \
+        }\n";
+    let cases = [
+        (
+            SEATS.replace("via: codex", "via: nosuch-route"),
+            "nosuch-route",
+            "unreachable",
+            "claude-code",
+            SPARE,
+        ),
+        (
+            SEATS.replace("via: codex", "via: openai"),
+            "openai",
+            "not_offered",
+            "claude-code",
+            SPARE,
+        ),
+        (
+            tiered.to_owned(),
+            "claude-code",
+            "not_offered",
+            "codex",
+            MODEL,
+        ),
+    ];
+    for (yaml, left, class, served, model) in cases {
+        let (ok, events, codex, claude) =
+            run_listed(left, &yaml, Answer::Serves, &both_seats()).await;
+        assert!(ok, "{left}: {events:?}");
+        let asked = if served == "codex" { codex } else { claude };
+        assert_eq!(asked.len(), 1, "{left}: the next route serves");
+        assert_eq!(text(terminal(&events), "access_id"), Some(served), "{left}");
+        assert_eq!(
+            routes_tried(&events),
+            Some(json!([
+                entry(0, left, MODEL, Some((class, "launch"))),
+                entry(1, served, model, None),
+            ])),
+            "{left}"
         );
     }
+    for selection in ["via: nosuch-route", "via: openai"] {
+        let bare = format!(
+            "nika: bare\nmodel: openai/gpt-6-astra\npermits: {{}}\nrun:\n  access: {{ {selection}, \
+             protocol: acp }}\ntasks:\n  write:\n    agent: {{ prompt: \"write the brief\" }}\n"
+        );
+        let plan = plan(&parse(&bare), &both_seats());
+        assert!(
+            !plan.is_admitted(),
+            "{selection}: a single route keeps its refusal"
+        );
+    }
+    let wf = parse(SEATS);
+    let task = &wf.tasks[0].value;
+    let selection = nika_schema::selection::Selection::of_task(&wf, task).expect("a model task");
+    let alternatives = (selection.alternatives().into_iter())
+        .map(|(route, model)| (route, model.map(str::to_owned)))
+        .collect();
+    let asked = (selection.requirement(&std::collections::BTreeMap::new())).expect("literal");
+    let ask = RouteAsk::new(
+        vec![ModelNeed::new(MODEL, false, true)],
+        VerbNeeds::new(false, true),
+    )
+    .asking(asked)
+    .with_alternatives(alternatives);
+    let pinned = ExecutionAccessPlan::resolve(Some(&ask), &[], &both_seats(), Some("claude-code"));
+    assert!(
+        matches!(
+            pinned.refusal(),
+            Some(nika_providers::PlanRefusal::Pin(
+                nika_providers::PinRefusal::PinUnsatisfied { .. }
+            ))
+        ),
+        "an --access naming an alternative is the operator's contradiction: {:?}",
+        pinned.refusal()
+    );
 }
 
 const CHEAP: &str = "anthropic/claude-haiku-4-5-20251001";

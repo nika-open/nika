@@ -306,19 +306,17 @@ impl RoutePlan {
 
     /// Why a launch refuses this route, as a class of « served nothing » (spec 17 §Routes tried):
     /// nothing was sent on a route a launch refuses, so the next route of a `fallback:` list may
-    /// take its place. `None` when the route is admitted, and when its refusal is one the engine
-    /// cannot place in a class (a policy, a flag that names another route, a route nothing
-    /// picked): such a refusal hands nothing over.
+    /// take its place (spec 01 §run · Declared alternatives, « At launch »). `None` when the route
+    /// is admitted, and when its refusal is one the engine cannot place in a class (a policy, an
+    /// operator's `--access` that contradicts the file, a route nothing picked): such a refusal
+    /// hands nothing over. A route without a list is refused whatever its class.
     ///
-    /// Only a fact of this machine hands over: a refusal the file and the engine's own tables
-    /// decide alike everywhere (the file contradicts itself, names a route id no one knows, or
-    /// asks a profile, tier or effort the route's table never offers) is the author's error, and
-    /// names no class.
-    ///
-    /// - A seat whose application is absent, or a build without adapters, is `unreachable`; so is
-    ///   a local server that answers nothing.
+    /// - A seat whose application is absent, a build without adapters, a local server that
+    ///   answers nothing and a route id no one knows here are `unreachable`.
     /// - A seat whose application is installed and not signed in, and a provider whose every
     ///   candidate lacks its credential, are `signed_out`.
+    /// - A protocol, a profile, a model, a tier or an effort the route does not offer is
+    ///   `not_offered`, whether this machine or the route's own table decides it.
     /// - An `infer:` one-shot a seat cannot give is `not_infer_grade`.
     #[must_use]
     pub fn launch_left(&self) -> Option<RouteLeft> {
@@ -329,7 +327,7 @@ impl RoutePlan {
             return Some(class);
         }
         match &self.pin_refusal {
-            // An adapter or a CLI this machine lacks; an unknown route id is the file's error.
+            // An adapter or a CLI this machine lacks.
             Some(PinRefusal::Unavailable { .. }) => Some(RouteLeft::Unreachable),
             Some(PinRefusal::NoPath { .. }) => self.seat_signed_out().or_else(|| self.lanes_left()),
             Some(_) => None,

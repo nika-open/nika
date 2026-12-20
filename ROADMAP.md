@@ -298,8 +298,8 @@ tracks implementation work; it does not change the default presentation.
 ## Tag scheme (real semver · amended D-2026-06-20-N1)
 
 The plan's scheme until 0.123: real semver toward a 1.0 launch, then
-`MAJOR.MINOR.PATCH`. After 0.123, releases stay on real semver: 0.127 is the
-current line and native video is planned for a later release; the 1.0 rows below are
+`MAJOR.MINOR.PATCH`. After 0.123, releases stay on real semver: 0.129 is the
+current line, kept to maintenance and security; the 1.0 rows below are
 not planned.
 
 - **MINOR** within a major = additive (new crates · builtins · providers · polish).
@@ -978,9 +978,8 @@ Trusted reviewers may be delegated as the community grows. No DAO, no voting.
 
 ## Release cadence
 
-0.127 is the current release line: a release is cut when its fixes or the
-media capabilities workflows need are ready, and native video is planned for
-a later release. The cadence the plan described until 0.123 follows.
+0.129 is the current release line: a release is cut when its security or bug
+fixes are ready. The cadence the plan described until 0.123 follows.
 
 Per ADR-037 the cadence is **admission-driven**, not calendar-driven — and
 per D-2026-06-20-N1 the tag scheme is **real semver** (`MAJOR.MINOR.PATCH` ·

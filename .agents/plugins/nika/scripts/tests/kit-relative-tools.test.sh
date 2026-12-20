@@ -62,13 +62,22 @@ pythons="$(find "$KIT/scripts" -maxdepth 1 -name '*.py' | wc -l | tr -d ' ')"
 check "control kit · the PATH line is off in every script" "$ok" "bash: $turned of $((shells + 1)), python: $kept of $pythons"
 
 # plant <folder> <tool...>: a copy that records its name, then runs the
-# real program found on a fixed absolute PATH.
+# real program found in a fixed list of system folders. The folders are
+# read one by one, never asked of the shell: bash 3.2 answers a
+# `PATH=... command -v` from the place it remembers for a tool it has
+# already run, so on a machine whose PATH opens with a stand-in for that
+# tool the planted copy would start the stand-in, which starts the next
+# one on PATH, the planted copy again, without end.
 plant() {
-  local folder="$1" tool real
+  local folder="$1" tool real dir
   shift
   mkdir -p "$folder"
   for tool in "$@"; do
-    real="$(PATH=/usr/bin:/bin:/usr/sbin:/sbin command -v "$tool")" || continue
+    real=""
+    for dir in /usr/bin /bin /usr/sbin /sbin; do
+      [ -f "$dir/$tool" ] && [ -x "$dir/$tool" ] && real="$dir/$tool" && break
+    done
+    [ -n "$real" ] || continue
     printf '#!/bin/sh\necho %s >>"%s/planted-ran"\nexec %s "$@"\n' "$tool" "$root" "$real" >"$folder/$tool"
     chmod +x "$folder/$tool"
   done

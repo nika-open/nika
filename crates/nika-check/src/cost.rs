@@ -322,6 +322,31 @@ impl CostCeiling {
             )
         })
     }
+
+    /// The cheapest-path total, each task whose [`TaskCost::routes`] `start` places priced at
+    /// the route of that index, per call at its token bound for each of its iterations (a gated
+    /// task at nothing): a launch's frozen plan says where each walk starts. A task `start`
+    /// does not place, or a route with no price, keeps the floor this check priced (the highest
+    /// a priced route of its list can start at). Composed children add their own floor.
+    #[must_use]
+    pub fn min_path_from(&self, start: impl Fn(&TaskCost) -> Option<usize>) -> f64 {
+        let composed: f64 = (self.composed.iter())
+            .map(|call| call.min_path_total_usd)
+            .sum();
+        let tasks: f64 = (self.tasks.iter())
+            .map(|task| {
+                let checked = task.min_path_usd.unwrap_or(0.0);
+                let model = start(task).and_then(|at| task.routes.get(at));
+                match model.and_then(|m| route_call_usd(m, task.max_tokens)) {
+                    Some(_) if task.gated => 0.0,
+                    #[allow(clippy::cast_precision_loss)]
+                    Some(per_call) => per_call * task.iterations as f64,
+                    None => checked,
+                }
+            })
+            .sum();
+        tasks + composed
+    }
 }
 
 /// Compute the cost envelope for a workflow.

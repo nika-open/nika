@@ -2961,6 +2961,7 @@ pub fn nika_providers::stamp::iteration_receipts<'a>(rows: impl core::iter::trai
 pub fn nika_providers::stamp::push_access_fields(fields: &mut alloc::vec::Vec<(&'static str, nika_types::resource::Value)>, model: core::option::Option<&str>, access: core::option::Option<&nika_types::access::AccessPlan>, cost_unpriced: core::option::Option<nika_types::cost::UnpricedReason>)
 pub fn nika_providers::stamp::push_access_refused_field(fields: &mut alloc::vec::Vec<(&'static str, nika_types::resource::Value)>, refused: core::option::Option<&nika_types::access::AccessRefused>)
 pub fn nika_providers::stamp::route_receipt(index: usize, access: core::option::Option<&nika_types::access::AccessPlan>, refused: core::option::Option<&nika_types::access::AccessRefused>) -> serde_json::value::Value
+pub fn nika_providers::stamp::row_with_routes(row: serde_json::value::Value, routes: core::option::Option<&str>) -> serde_json::value::Value
 pub mod nika_providers::system_one
 #[non_exhaustive] pub enum nika_providers::system_one::Refusal
 pub nika_providers::system_one::Refusal::Capacity

@@ -279,19 +279,8 @@ fn consume_iteration(acc: &mut FanOutAccum, index: usize, iter_ran: RanTask) {
         }
     };
     let row = with_attempts(with_child(row, child), attempts);
-    acc.items.push(with_routes(row, routes));
-}
-
-/// The row, carrying the routes of the task's `fallback:` list its iteration reached (spec 17
-/// §Per-item evidence · `routes_tried`, the array the task-level field holds as text): each
-/// iteration starts at the first route not known refused, so each row names its own. The
-/// receipts of the routes it left ride the task's frame ([`fan_usage`]).
-fn with_routes(mut row: Value, routes: Option<String>) -> Value {
-    let value = routes.and_then(|text| serde_json::from_str::<Value>(&text).ok());
-    if let (Some(value), Some(object)) = (value, row.as_object_mut()) {
-        object.insert("routes_tried".to_owned(), value);
-    }
-    row
+    let row = nika_providers::stamp::row_with_routes(row, routes.as_deref());
+    acc.items.push(row);
 }
 
 /// The trace file the child workflow of an iteration wrote (spec 14 law 8),

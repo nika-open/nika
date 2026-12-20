@@ -668,27 +668,12 @@ fn start_floor(cost: &CostCeiling, plan: Option<&ExecutionAccessPlan>) -> f64 {
     let Some(plan) = plan else {
         return cost.min_path_total_usd;
     };
-    let composed: f64 = (cost.composed.iter())
-        .map(|call| call.min_path_total_usd)
-        .sum();
-    let tasks: f64 = (cost.tasks.iter())
-        .map(|task| {
-            let checked = task.min_path_usd.unwrap_or(0.0);
-            if task.routes.len() < 2 || plan.task_route_count(&task.task) != task.routes.len() {
-                return checked;
-            }
-            let first = task.routes.first().map(String::as_str);
-            let start = nika_providers::RouteWalk::of(Some(plan), &task.task, first);
-            let model = task.routes.get(start.route());
-            match model.and_then(|m| nika_check::route_call_usd(m, task.max_tokens)) {
-                Some(_) if task.gated => 0.0,
-                #[allow(clippy::cast_precision_loss)]
-                Some(per_call) => per_call * task.iterations as f64,
-                None => checked,
-            }
-        })
-        .sum();
-    tasks + composed
+    cost.min_path_from(|task| {
+        let (id, routes) = (&task.task, &task.routes);
+        let listed = routes.len() >= 2 && plan.task_route_count(id) == routes.len();
+        let first = routes.first().map(String::as_str);
+        listed.then(|| nika_providers::RouteWalk::of(Some(plan), id, first).route())
+    })
 }
 
 /// The cost envelope of the work still to run: `cost` without the tasks in

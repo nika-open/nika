@@ -165,5 +165,18 @@ pub fn iteration_receipts<'a>(rows: impl IntoIterator<Item = (usize, &'a str)>) 
     (!all.is_empty()).then(|| serde_json::Value::from(all).to_string())
 }
 
+/// A `for_each` row carrying the routes of the task's `fallback:` list its iteration reached
+/// (spec 17 §Per-item evidence · `routes_tried`, the array the task-level field holds as text):
+/// each iteration starts at the first route not known refused, so each row names its own. The
+/// receipts of the routes it left ride the task's frame ([`iteration_receipts`]).
+#[must_use]
+pub fn row_with_routes(mut row: serde_json::Value, routes: Option<&str>) -> serde_json::Value {
+    let value = routes.and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok());
+    if let (Some(value), Some(object)) = (value, row.as_object_mut()) {
+        object.insert("routes_tried".to_owned(), value);
+    }
+    row
+}
+
 #[cfg(test)]
 mod tests;

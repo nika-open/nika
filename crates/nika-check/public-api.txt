@@ -1243,6 +1243,7 @@ pub nika_check::CostCeiling::media: alloc::vec::Vec<nika_check::MediaCost>
 pub nika_check::CostCeiling::min_path_total_usd: f64
 pub nika_check::CostCeiling::tasks: alloc::vec::Vec<nika_check::TaskCost>
 impl nika_check::CostCeiling
+pub fn nika_check::CostCeiling::min_path_from(&self, start: impl core::ops::function::Fn(&nika_check::TaskCost) -> core::option::Option<usize>) -> f64
 pub fn nika_check::CostCeiling::zero_budget_refusal(&self, budget: f64) -> core::option::Option<alloc::string::String>
 impl core::clone::Clone for nika_check::CostCeiling
 pub fn nika_check::CostCeiling::clone(&self) -> nika_check::CostCeiling

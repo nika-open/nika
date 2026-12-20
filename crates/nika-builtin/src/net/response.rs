@@ -130,6 +130,31 @@ impl Policy {
         self.accepted.admits(status)
     }
 
+    /// Whether the call named no `response:`: an accepted answer is then the page itself, so one
+    /// that is not (a bot challenge) fails instead of reaching the workflow as data (#2459).
+    pub(super) fn by_default(&self) -> bool {
+        self.accepted == AcceptedStatuses::Success
+    }
+
+    /// A failure that followed an answer, as the call shows it: the status beside it with
+    /// `response:` ([`Self::annotate`]), and with `redirects:` the answers received as `{hops}`,
+    /// with no `stopped`, the one that failed last (stdlib « Redirects as evidence »). Their
+    /// headers go, as in every redirect evidence a failure keeps.
+    pub(super) fn after_answer(
+        &self,
+        failure: BuiltinFailure,
+        response: &HttpResponse,
+        requested: &str,
+    ) -> BuiltinFailure {
+        let failure = self.annotate(failure, response.status);
+        if self.redirects.is_none() {
+            return failure;
+        }
+        let mut kept = hops(response, requested);
+        unheard(&mut kept);
+        failure.with_redirect(StoppedRedirect::Kept { hops: kept })
+    }
+
     pub(super) fn finish(self, response: &HttpResponse, requested: &str, body: Value) -> Value {
         if self.accepted == AcceptedStatuses::Success && self.redirects.is_none() {
             return body;
@@ -172,7 +197,7 @@ impl Policy {
 
     /// Preserve existing diagnostics while retaining the known status
     /// when extraction fails. The default fetch failure stays byte-identical.
-    pub(super) fn annotate(&self, mut failure: BuiltinFailure, status: u16) -> BuiltinFailure {
+    fn annotate(&self, mut failure: BuiltinFailure, status: u16) -> BuiltinFailure {
         let AcceptedStatuses::Listed(accepted) = &self.accepted else {
             return failure;
         };

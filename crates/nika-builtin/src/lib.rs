@@ -78,8 +78,8 @@ use nika_kernel::io::clock::ClockDyn;
 use nika_kernel::io::fs::{FsListDyn, FsMetaDyn, FsReadDyn, FsWriteDyn};
 use nika_kernel::io::http::{HttpGetDyn, HttpPostDyn};
 use nika_kernel::runtime::tool_executor::{
-    RequestFailure, SpentBeforeFailure, StoppedRedirect, ToolBatchDyn, ToolCall, ToolErrorDetails,
-    ToolErrorMeta, ToolExecError, ToolExecuteDyn, ToolResult,
+    FetchChallenge, RequestFailure, SpentBeforeFailure, StoppedRedirect, ToolBatchDyn, ToolCall,
+    ToolErrorDetails, ToolErrorMeta, ToolExecError, ToolExecuteDyn, ToolResult,
 };
 
 pub use card::card;
@@ -1043,8 +1043,10 @@ fn render(call_id: &str, outcome: BuiltinOutcome) -> ToolResult {
 /// The failure facts that cross into the engine's error plane (stdlib §Status
 /// as data): a typed allowlist owned at this one builtin→wire seam. Only the
 /// received HTTP `status_code` (an integer an HTTP transport can report,
-/// 100..=999) and the call's `accepted` set (re-read through its one validator,
-/// `nika_cap::fetch_response_statuses`) cross. Every other key (a provider's
+/// 100..=999), the call's `accepted` set (re-read through its one validator,
+/// `nika_cap::fetch_response_statuses`) and the bot `challenge` an answer's
+/// headers named (re-judged against the fetch's own closed list) cross. Every
+/// other key (a provider's
 /// text, a URL, a body, a wrapped cause) and every malformed value stay
 /// behind, never coerced.
 fn public_details(details: Option<&serde_json::Value>) -> ToolErrorDetails {
@@ -1064,6 +1066,20 @@ fn public_details(details: Option<&serde_json::Value>) -> ToolErrorDetails {
         nika_cap::fetch_response_statuses(&serde_json::json!({ "accept": set })).ok()
     }) {
         public = public.with_accepted(accepted);
+    }
+    // A bot challenge crosses only as the fetch names one (#2459): a header and a member of its
+    // own closed list, never a server's free text.
+    if let Some((header, value)) = details
+        .get("challenge")
+        .and_then(|named| {
+            Some((
+                named.get("header")?.as_str()?,
+                named.get("value")?.as_str()?,
+            ))
+        })
+        .filter(|(header, value)| net::names_a_challenge(header, value))
+    {
+        public = public.with_challenge(FetchChallenge::new(header, value));
     }
     public
 }

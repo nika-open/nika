@@ -332,7 +332,11 @@ report carries `degraded: true` and the run exits 0. Three limits:
   refused connection, a 404 and a body that is not text all carry it.
   `on_codes` keeps a refused permit loud; it cannot tell a dead network from
   a missing page. The error's `details.failure` can: `connect`, `status`,
-  `extract` and seven more words say why the request failed.
+  `extract` and eight more words say why the request failed. `challenge` is
+  a page behind a bot challenge (an accepted status, no page):
+  `details.challenge` names the header, so a source that challenges
+  automated clients is never read as a page that says nothing. A refused
+  status that names one carries it too, and is not retried.
 - `nika:inspect` `view: records` reports a recovered task as `success`, so a
   run report built from the records alone hides the recovery: the `degraded`
   flag is what tells it. After the run, `nika trace outputs <trace> --json`

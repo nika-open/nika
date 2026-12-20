@@ -257,6 +257,7 @@ pub const nika_kernel_runtime::errors::NIKA_232: nika_error::codes::NikaCode
 pub const nika_kernel_runtime::errors::NIKA_233: nika_error::codes::NikaCode
 pub mod nika_kernel_runtime::tool_executor
 #[non_exhaustive] pub enum nika_kernel_runtime::tool_executor::RequestFailure
+pub nika_kernel_runtime::tool_executor::RequestFailure::Challenge
 pub nika_kernel_runtime::tool_executor::RequestFailure::Connect
 pub nika_kernel_runtime::tool_executor::RequestFailure::Dns
 pub nika_kernel_runtime::tool_executor::RequestFailure::Extract
@@ -346,6 +347,8 @@ pub fn nika_kernel_runtime::tool_executor::StopOutcome::as_any(&self) -> &(dyn c
 pub nika_kernel_runtime::tool_executor::StoppedRedirect::Limit
 pub nika_kernel_runtime::tool_executor::StoppedRedirect::Limit::hops: alloc::vec::Vec<nika_kernel_core::io::http::RedirectHop>
 pub nika_kernel_runtime::tool_executor::StoppedRedirect::Limit::max: u8
+pub nika_kernel_runtime::tool_executor::StoppedRedirect::Kept
+pub nika_kernel_runtime::tool_executor::StoppedRedirect::Kept::hops: alloc::vec::Vec<nika_kernel_core::io::http::RedirectHop>
 pub nika_kernel_runtime::tool_executor::StoppedRedirect::Loop
 pub nika_kernel_runtime::tool_executor::StoppedRedirect::Loop::first: usize
 pub nika_kernel_runtime::tool_executor::StoppedRedirect::Loop::hops: alloc::vec::Vec<nika_kernel_core::io::http::RedirectHop>
@@ -425,6 +428,44 @@ impl<T> core::convert::From<T> for nika_kernel_runtime::tool_executor::ToolExecE
 pub fn nika_kernel_runtime::tool_executor::ToolExecError::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_kernel_runtime::tool_executor::ToolExecError where T: 'static
 pub fn nika_kernel_runtime::tool_executor::ToolExecError::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_kernel_runtime::tool_executor::FetchChallenge
+pub nika_kernel_runtime::tool_executor::FetchChallenge::header: alloc::string::String
+pub nika_kernel_runtime::tool_executor::FetchChallenge::value: alloc::string::String
+impl nika_kernel_runtime::tool_executor::FetchChallenge
+pub fn nika_kernel_runtime::tool_executor::FetchChallenge::new(header: impl core::convert::Into<alloc::string::String>, value: impl core::convert::Into<alloc::string::String>) -> Self
+impl core::clone::Clone for nika_kernel_runtime::tool_executor::FetchChallenge
+pub fn nika_kernel_runtime::tool_executor::FetchChallenge::clone(&self) -> nika_kernel_runtime::tool_executor::FetchChallenge
+impl core::cmp::Eq for nika_kernel_runtime::tool_executor::FetchChallenge
+impl core::cmp::PartialEq for nika_kernel_runtime::tool_executor::FetchChallenge
+pub fn nika_kernel_runtime::tool_executor::FetchChallenge::eq(&self, other: &nika_kernel_runtime::tool_executor::FetchChallenge) -> bool
+impl core::fmt::Debug for nika_kernel_runtime::tool_executor::FetchChallenge
+pub fn nika_kernel_runtime::tool_executor::FetchChallenge::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_kernel_runtime::tool_executor::FetchChallenge
+impl<D> owo_colors::OwoColorize for nika_kernel_runtime::tool_executor::FetchChallenge
+impl<T, U> core::convert::Into<U> for nika_kernel_runtime::tool_executor::FetchChallenge where U: core::convert::From<T>
+pub fn nika_kernel_runtime::tool_executor::FetchChallenge::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_kernel_runtime::tool_executor::FetchChallenge where U: core::convert::Into<T>
+pub type nika_kernel_runtime::tool_executor::FetchChallenge::Error = core::convert::Infallible
+pub fn nika_kernel_runtime::tool_executor::FetchChallenge::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_kernel_runtime::tool_executor::FetchChallenge where U: core::convert::TryFrom<T>
+pub type nika_kernel_runtime::tool_executor::FetchChallenge::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_kernel_runtime::tool_executor::FetchChallenge::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_kernel_runtime::tool_executor::FetchChallenge where T: core::clone::Clone
+pub type nika_kernel_runtime::tool_executor::FetchChallenge::Owned = T
+pub fn nika_kernel_runtime::tool_executor::FetchChallenge::clone_into(&self, target: &mut T)
+pub fn nika_kernel_runtime::tool_executor::FetchChallenge::to_owned(&self) -> T
+impl<T> core::any::Any for nika_kernel_runtime::tool_executor::FetchChallenge where T: 'static + ?core::marker::Sized
+pub fn nika_kernel_runtime::tool_executor::FetchChallenge::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_kernel_runtime::tool_executor::FetchChallenge where T: ?core::marker::Sized
+pub fn nika_kernel_runtime::tool_executor::FetchChallenge::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_kernel_runtime::tool_executor::FetchChallenge where T: ?core::marker::Sized
+pub fn nika_kernel_runtime::tool_executor::FetchChallenge::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_kernel_runtime::tool_executor::FetchChallenge where T: core::clone::Clone
+pub unsafe fn nika_kernel_runtime::tool_executor::FetchChallenge::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_kernel_runtime::tool_executor::FetchChallenge
+pub fn nika_kernel_runtime::tool_executor::FetchChallenge::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_kernel_runtime::tool_executor::FetchChallenge where T: 'static
+pub fn nika_kernel_runtime::tool_executor::FetchChallenge::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_kernel_runtime::tool_executor::SpentBeforeFailure
 impl nika_kernel_runtime::tool_executor::SpentBeforeFailure
 pub fn nika_kernel_runtime::tool_executor::SpentBeforeFailure::and(self, other: Self) -> Self
@@ -602,6 +643,7 @@ pub fn nika_kernel_runtime::tool_executor::ToolCallId::as_any(&self) -> &(dyn co
 impl<T> serde_core::de::DeserializeOwned for nika_kernel_runtime::tool_executor::ToolCallId where T: for<'de> serde_core::de::Deserialize<'de>
 #[non_exhaustive] pub struct nika_kernel_runtime::tool_executor::ToolErrorDetails
 pub nika_kernel_runtime::tool_executor::ToolErrorDetails::accepted: core::option::Option<alloc::vec::Vec<u16>>
+pub nika_kernel_runtime::tool_executor::ToolErrorDetails::challenge: core::option::Option<alloc::boxed::Box<nika_kernel_runtime::tool_executor::FetchChallenge>>
 pub nika_kernel_runtime::tool_executor::ToolErrorDetails::failure: core::option::Option<nika_kernel_runtime::tool_executor::RequestFailure>
 pub nika_kernel_runtime::tool_executor::ToolErrorDetails::redirect: core::option::Option<alloc::boxed::Box<nika_kernel_runtime::tool_executor::StoppedRedirect>>
 pub nika_kernel_runtime::tool_executor::ToolErrorDetails::spent: core::option::Option<nika_kernel_runtime::tool_executor::SpentBeforeFailure>
@@ -612,6 +654,7 @@ pub fn nika_kernel_runtime::tool_executor::ToolErrorDetails::is_empty(&self) -> 
 pub fn nika_kernel_runtime::tool_executor::ToolErrorDetails::new() -> Self
 pub fn nika_kernel_runtime::tool_executor::ToolErrorDetails::to_value(&self) -> serde_json::value::Value
 pub fn nika_kernel_runtime::tool_executor::ToolErrorDetails::with_accepted(self, accepted: alloc::vec::Vec<u16>) -> Self
+pub fn nika_kernel_runtime::tool_executor::ToolErrorDetails::with_challenge(self, challenge: nika_kernel_runtime::tool_executor::FetchChallenge) -> Self
 pub fn nika_kernel_runtime::tool_executor::ToolErrorDetails::with_failure(self, failure: nika_kernel_runtime::tool_executor::RequestFailure) -> Self
 pub fn nika_kernel_runtime::tool_executor::ToolErrorDetails::with_redirect(self, stopped: nika_kernel_runtime::tool_executor::StoppedRedirect) -> Self
 pub fn nika_kernel_runtime::tool_executor::ToolErrorDetails::with_spent(self, spent: nika_kernel_runtime::tool_executor::SpentBeforeFailure) -> Self

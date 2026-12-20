@@ -151,7 +151,8 @@ impl JourneySeats {
         let at_launch = task_model.or(envelope).is_some_and(bound_at_launch);
         let named = endpoint.as_ref().filter(|_| !at_launch);
         let rehearsal = named.is_some_and(|ep| nika_catalog::is_mock_model(&ep.model));
-        let selection = Selection::of_task(wf, task).filter(|_| !rehearsal);
+        let whole = Selection::of_task(wf, task);
+        let selection = whole.filter(|_| !rehearsal);
         let asked = selection.map_or_else(Vec::new, |selection| selection.candidates());
         let picked = selection.is_some_and(|selection| selection.input().is_some());
         let mut call = RoutedCall::default();
@@ -170,8 +171,13 @@ impl JourneySeats {
         }
         // Each alternative of the list is placed after the routes of the selection.
         let mut listed = RoutedCall::default();
-        let alternatives = selection.map_or_else(Vec::new, |selection| selection.alternatives());
-        let reached = (endpoint.as_ref(), named);
+        // The rehearsal filter is per route: an alternative that runs a real model is placed
+        // even when the selection rehearses on the mock backend.
+        let alternatives = (whole.map_or_else(Vec::new, |selection| selection.alternatives()))
+            .into_iter()
+            .filter(|(_, own)| !own.map_or(rehearsal, nika_catalog::is_mock_model))
+            .collect();
+        let reached = (endpoint.as_ref(), named.filter(|_| !rehearsal));
         self.alternatives(&task.id.value, alternatives, reached, &mut listed);
         if call.endpoints.is_empty() {
             call.endpoints.extend(endpoint);

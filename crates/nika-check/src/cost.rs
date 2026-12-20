@@ -69,7 +69,9 @@ pub struct TaskCost {
     /// structural path spends $0 on it).
     pub gated: bool,
     /// Cheapest-path USD — gates closed, first-try success, at the
-    /// declared budget (`None` exactly when [`TaskCost::usd`] is).
+    /// declared budget, on the route a run starts on (the selection, or the cheapest priced
+    /// route of its `fallback:` list when the selection has no price) · `None` when no route
+    /// the task can take has a price, or its tokens or iterations are unbounded.
     pub min_path_usd: Option<f64>,
     /// Worst-case USD (× `iterations` × `attempts`) · `None` = unbounded
     /// tokens, unknown iterations, OR the model has no catalog price
@@ -81,6 +83,12 @@ pub struct TaskCost {
     /// (the dated admission tariffs say so): `usd` then bounds the visible output only (live
     /// gauntlet r04 B7, 2026-10-17: « ≤ $0.0123 » beside runs of $0.016 to $0.021).
     pub reasoning_beyond: bool,
+    /// The model of every route the task can take when its route declares a `fallback:` list,
+    /// the selection's first (spec 01 §run · Declared alternatives): what a zero budget judges,
+    /// since a run starts on the selection whatever the dearest route costs. Empty without a
+    /// list.
+    #[serde(skip)]
+    pub(crate) routes: Vec<String>,
 }
 
 /// Why a task's cost could not be bounded.
@@ -295,7 +303,8 @@ impl CostCeiling {
             .tasks
             .iter()
             .filter(|t| !t.gated && t.iterations > 0 && t.max_tokens.is_none())
-            .filter(|t| priced(t.model.as_deref()))
+            // Any route of a `fallback:` list that has a price may be the one that serves.
+            .filter(|t| priced(t.model.as_deref()) || t.routes.iter().any(|m| priced(Some(m))))
             .map(|t| format!("`{}`", t.task))
             .collect();
         (budget <= 0.0 && !tasks.is_empty()).then(|| {
@@ -343,9 +352,8 @@ pub(super) fn ceiling(wf: &RawWorkflow) -> CostCeiling {
             model_override.or_else(|| default_model.clone()),
             output_price_per_million,
         );
-        // So is a `fallback:` list, at the route that costs the most: a route that served
-        // nothing spent nothing, so the ceiling is the highest one route can reach.
-        let model = dearest_route(wf, &task.value, model);
+        // A `fallback:` list adds a route per alternative (spec 01 §run · Declared alternatives).
+        let routes = route_models(wf, &task.value, model);
 
         let iterations = nika_check_analyzer::iteration_count(wf, &task.value);
         // every retry attempt can spend the full per-call budget
@@ -356,34 +364,23 @@ pub(super) fn ceiling(wf: &RawWorkflow) -> CostCeiling {
             .map_or(1, |r| u64::from(r.value.max_attempts.max(1)));
         let gated = task.value.when.is_some();
 
-        // A free output bounds the call by the request limit, never by max_tokens (spec 07).
-        let free = model
-            .as_deref()
-            .and_then(nika_check_analyzer::free_output_call_usd);
-        let (usd, min_path_usd, unbounded_reason) =
-            match (max_tokens.or(free.map(|_| 0)), iterations) {
-                (None, _) => (None, None, Some(UnboundedReason::NoTokenLimit)),
-                (Some(_), None) => (None, None, Some(UnboundedReason::UnknownIterations)),
-                (Some(tokens), Some(n)) => match free.or_else(|| {
-                    #[allow(clippy::cast_precision_loss)]
-                    let at = |price: f64| (tokens as f64) * price / 1_000_000.0;
-                    model.as_deref().and_then(output_price_per_million).map(at)
-                }) {
-                    Some(per_call) => {
-                        #[allow(clippy::cast_precision_loss)]
-                        let worst = per_call * (n as f64) * (attempts as f64);
-                        #[allow(clippy::cast_precision_loss)]
-                        let cheapest = if gated { 0.0 } else { per_call * (n as f64) };
-                        bounded_total_usd += worst;
-                        min_path_total_usd += cheapest;
-                        (Some(worst), Some(cheapest), None)
-                    }
-                    None => (None, None, Some(UnboundedReason::NoPrice)),
-                },
-            };
+        let priced = RoutesPriced::of(&routes, max_tokens);
+        #[allow(clippy::cast_precision_loss)]
+        let (n, a) = (iterations.map(|n| n as f64), attempts as f64);
+        let (usd, unbounded_reason) = match (priced.worst, n) {
+            (Err(UnboundedReason::NoTokenLimit), _) => (None, Some(UnboundedReason::NoTokenLimit)),
+            (_, None) => (None, Some(UnboundedReason::UnknownIterations)),
+            (Err(reason), Some(_)) => (None, Some(reason)),
+            (Ok(per_call), Some(n)) => (Some(per_call * n * a), None),
+        };
+        let min_path_usd =
+            (priced.floor.zip(n)).map(|(per_call, n)| if gated { 0.0 } else { per_call * n });
+        bounded_total_usd += usd.unwrap_or(0.0);
+        min_path_total_usd += min_path_usd.unwrap_or(0.0);
         if usd.is_none() {
             has_unbounded = true;
         }
+        let model = priced.model;
         let reasoning_beyond =
             (model.as_deref()).is_some_and(nika_catalog::admission::reasons_beyond_bound);
         tasks.push(TaskCost {
@@ -397,6 +394,11 @@ pub(super) fn ceiling(wf: &RawWorkflow) -> CostCeiling {
             usd,
             unbounded_reason,
             reasoning_beyond,
+            routes: if routes.len() > 1 {
+                routes.into_iter().flatten().collect()
+            } else {
+                Vec::new()
+            },
         });
     }
 
@@ -411,27 +413,73 @@ pub(super) fn ceiling(wf: &RawWorkflow) -> CostCeiling {
     }
 }
 
-/// The model a task's ceiling is priced at once its `fallback:` list is read (spec 01 §run ·
-/// Declared alternatives): `model`, or the model an alternative names when it costs more. An
-/// alternative that names none runs `model`; a model with no price ranks above every price, so
-/// the ceiling reads unknown rather than low.
-fn dearest_route(wf: &RawWorkflow, task: &RawTask, model: Option<String>) -> Option<String> {
-    let Some(selection) = nika_schema::selection::Selection::of_task(wf, task) else {
-        return model;
-    };
-    let rank = |m: Option<&str>| {
-        m.map_or(f64::NEG_INFINITY, |m| {
-            output_price_per_million(m).map_or(f64::INFINITY, |usd| usd)
-        })
-    };
-    let named = (selection.alternatives().into_iter()).filter_map(|(_, model)| model);
-    named.fold(model, |dearest, alt| {
-        if rank(Some(alt)) > rank(dearest.as_deref()) {
-            Some(alt.to_owned())
-        } else {
-            dearest
+/// The model of every route `task` can take (spec 01 §run · Declared alternatives): `model` on
+/// its selection, then each alternative's own, else `model` again. One route without a list.
+fn route_models(wf: &RawWorkflow, task: &RawTask, model: Option<String>) -> Vec<Option<String>> {
+    let alternatives = nika_schema::selection::Selection::of_task(wf, task)
+        .map_or_else(Vec::new, |selection| selection.alternatives());
+    let listed: Vec<Option<String>> = (alternatives.into_iter())
+        .map(|(_, own)| own.map(str::to_owned).or_else(|| model.clone()))
+        .collect();
+    std::iter::once(model).chain(listed).collect()
+}
+
+/// One route's cost per call at the task's token bound, as the ceiling charges it (spec 07): a
+/// free-output model's request limit at its input rate, else `max_tokens` at its output rate.
+fn call_usd(model: Option<&str>, max_tokens: Option<u64>) -> Result<f64, UnboundedReason> {
+    if let Some(free) = model.and_then(nika_check_analyzer::free_output_call_usd) {
+        return Ok(free);
+    }
+    let tokens = max_tokens.ok_or(UnboundedReason::NoTokenLimit)?;
+    #[allow(clippy::cast_precision_loss)]
+    let at = |price: f64| (tokens as f64) * price / 1_000_000.0;
+    (model.and_then(output_price_per_million).map(at)).ok_or(UnboundedReason::NoPrice)
+}
+
+/// The routes of one task priced per call, apart: the worst case at the route that costs the
+/// most (an unbounded route first, then one with no price), and the floor at the route a run
+/// starts on first try, the selection, or the cheapest priced route when the selection has no
+/// price. A route that served nothing spent nothing, so no two routes are paid for one call.
+struct RoutesPriced {
+    /// The model the worst case is priced at.
+    model: Option<String>,
+    /// The worst per-call cost, or why it is unknown.
+    worst: Result<f64, UnboundedReason>,
+    /// The per-call cost of the floor, `None` when no route has a price.
+    floor: Option<f64>,
+}
+
+impl RoutesPriced {
+    fn of(routes: &[Option<String>], max_tokens: Option<u64>) -> Self {
+        let costs: Vec<Result<f64, UnboundedReason>> = (routes.iter())
+            .map(|model| call_usd(model.as_deref(), max_tokens))
+            .collect();
+        let rank = |cost: &Result<f64, UnboundedReason>| match cost {
+            Err(UnboundedReason::NoTokenLimit) => (2, 0.0),
+            Err(_) => (1, 0.0),
+            Ok(usd) => (0, *usd),
+        };
+        let worst = (0..costs.len()).reduce(|best, at| {
+            let (now, then) = (rank(&costs[at]), rank(&costs[best]));
+            if now.0 > then.0 || (now.0 == then.0 && now.1 > then.1) {
+                at
+            } else {
+                best
+            }
+        });
+        let floor = (costs.first().and_then(|first| first.as_ref().ok().copied())).or_else(|| {
+            (costs.iter().filter_map(|cost| cost.as_ref().ok().copied())).reduce(f64::min)
+        });
+        let at = worst.unwrap_or(0);
+        Self {
+            model: routes.get(at).cloned().flatten(),
+            worst: costs
+                .get(at)
+                .copied()
+                .unwrap_or(Err(UnboundedReason::NoPrice)),
+            floor,
         }
-    })
+    }
 }
 
 /// The paid-media builtin calls of `wf` ([`MediaCost`]): a literal provider

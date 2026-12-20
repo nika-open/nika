@@ -197,3 +197,99 @@ fn a_draw_on_an_alternative_that_brings_its_own_channel_names_the_alternative() 
         "{detail}"
     );
 }
+
+/// A task under `infer:` on `selection` (reached `via0`) with `alternative` (reached `via1`)
+/// behind it, every route an API, with `max_tokens` when given.
+fn priced_list(
+    (selection, via0): (&str, &str),
+    (alternative, via1): (&str, &str),
+    max_tokens: Option<u32>,
+    classify: bool,
+) -> String {
+    let tokens = max_tokens.map_or_else(String::new, |n| format!("      max_tokens: {n}\n"));
+    let options = if classify {
+        "      classify:\n        options:\n          a: \"the first\"\n          b: \"the second\"\n"
+    } else {
+        ""
+    };
+    format!(
+        "nika: priced\ntasks:\n  ask:\n    infer:\n      model: {selection}\n{tokens}      prompt: \
+         hi\n{options}      access:\n        via: {via0}\n        protocol: api\n        fallback:\n          \
+         - {{ via: {via1}, protocol: api, model: {alternative} }}\n"
+    )
+}
+
+/// The ceiling charges each route per call (spec 07): a free-output decision model at its
+/// request limit and input rate, a generative one at `max_tokens` and its output rate. With a
+/// small `max_tokens`, the decision model is the dearest route whatever its output price, in
+/// either order.
+#[test]
+fn each_route_is_ranked_by_what_the_ceiling_charges_per_call() {
+    let (decision, generative) = ("typesafe/jev-1.14.0", "anthropic/claude-haiku-4-5-20251001");
+    let free = nika_check::analyzer::free_output_call_usd(decision).expect("a free-output model");
+    let rate = nika_catalog::find_pricing_for(generative)
+        .expect("a priced model")
+        .output_per_million;
+    let small = 10.0 * rate / 1_000_000.0;
+    assert!(small < free, "{small} per call is below {free}");
+    for routes in [
+        ((generative, "anthropic"), (decision, "typesafe")),
+        ((decision, "typesafe"), (generative, "anthropic")),
+    ] {
+        let report = check(&priced_list(routes.0, routes.1, Some(10), true));
+        let task = &report.cost.tasks[0];
+        assert_eq!(task.model.as_deref(), Some(decision), "{routes:?}");
+        assert_eq!(task.usd, Some(free), "{routes:?}");
+    }
+}
+
+/// A priced selection with an unpriced local alternative: the worst case reads unknown, and the
+/// floor stays the selection's, which a run starts on first try. A zero budget and a budget
+/// below that floor both refuse, as they do without the list.
+#[test]
+fn an_unpriced_alternative_never_hides_the_floor_of_a_priced_selection() {
+    let selection = ("anthropic/claude-haiku-4-5-20251001", "anthropic");
+    let local = ("ollama/llama3", "ollama");
+    let rate = nika_catalog::find_pricing_for(selection.0)
+        .expect("a priced model")
+        .output_per_million;
+    let floor = 1_000.0 * rate / 1_000_000.0;
+    let bounded = check(&priced_list(selection, local, Some(1_000), false));
+    let task = &bounded.cost.tasks[0];
+    assert_eq!(
+        task.usd, None,
+        "an unpriced route makes the worst case unknown"
+    );
+    assert_eq!(task.min_path_usd, Some(floor));
+    assert!(bounded.cost.has_unbounded);
+    assert!((bounded.cost.min_path_total_usd - floor).abs() < f64::EPSILON);
+    assert!(nika_check::floor_refusal(bounded.cost.min_path_total_usd, 0.0).is_some());
+    assert!(nika_check::floor_refusal(bounded.cost.min_path_total_usd, floor / 2.0).is_some());
+    let unbounded = check(&priced_list(selection, local, None, false));
+    let refused = unbounded
+        .cost
+        .zero_budget_refusal(0.0)
+        .expect("a zero budget refuses");
+    assert!(refused.contains("`ask`"), "{refused}");
+}
+
+/// A task that rehearses on the mock backend still names a real alternative: it is a route the
+/// call may take, a destination of its own, and where a secret in the prompt goes.
+#[test]
+fn a_rehearsal_task_names_its_real_alternative_and_where_a_secret_goes() {
+    let report = check(
+        "nika: rehearse\nsecrets:\n  token: { source: env, key: T }\ntasks:\n  ask:\n    \
+         infer:\n      model: mock/echo\n      prompt: \"use ${{ secrets.token }}\"\n      \
+         access:\n        via: mock\n        protocol: api\n        fallback:\n          - { via: \
+         openrouter, protocol: api, model: openrouter/openai/gpt-5.5 }\n",
+    );
+    let providers: Vec<&str> = (report.data_journey.model_endpoints.iter())
+        .map(|ep| ep.provider.as_str())
+        .collect();
+    assert!(providers.contains(&"openrouter"), "{providers:?}");
+    let flows: Vec<&str> = (report.data_journey.secrets_used.iter())
+        .filter(|used| used.name == "token")
+        .flat_map(|used| used.flows_to.iter().map(String::as_str))
+        .collect();
+    assert!(flows.contains(&"openrouter"), "{flows:?}");
+}

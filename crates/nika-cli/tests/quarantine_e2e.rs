@@ -359,9 +359,12 @@ tasks:
 /// (f) A refused restore: the person put their own `report.md` where the
 /// failed run's file must go back. The resumed run never counts `report`
 /// completed while the run's bytes sit in quarantine: it runs again, says
-/// so, and writes the run's report anew.
+/// so, and writes the run's report anew. #2509 · before anything writes
+/// there, the person's file is copied into the quarantine, and the resume
+/// names where each of the two files is: a green run that writes over the
+/// path never leaves the person's bytes without a copy.
 #[test]
-fn a_refused_restore_runs_its_task_again() {
+fn a_refused_restore_copies_the_persons_file_then_runs_its_task_again() {
     let dir = tempfile::tempdir().expect("tmpdir");
     std::fs::write(dir.path().join("w.nika"), GATE_WF).expect("workflow");
     let envs = signing_key(dir.path());
@@ -387,9 +390,19 @@ fn a_refused_restore_runs_its_task_again() {
         "the resumed run completes: {stderr}"
     );
     assert!(
-        stderr.contains(&format!("report.md stays in {qdir}"))
+        stderr.lines().any(|line| line
+            == format!(
+                "nika run: --resume: a file stands at report.md, so the run's file stays at \
+                 {qdir}/report.md; the file at the path is copied to {qdir}/standing/report.md \
+                 before any task writes there"
+            ))
             && stderr.contains("report runs again"),
-        "the refusal and the re-run are said: {stderr}"
+        "the conflict names both files, and the re-run is said: {stderr}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(&qdir).join("standing/report.md"))
+            .expect("the person's file was copied"),
+        "the person's own report"
     );
     let all = journals(dir.path());
     let second = all
@@ -407,11 +420,57 @@ fn a_refused_restore_runs_its_task_again() {
         [
             format!("{qdir}/manifest.json"),
             format!("{qdir}/report.md"),
+            format!("{qdir}/standing/report.md"),
             "go".to_owned(),
             "report.md".to_owned(),
             "w.nika".to_owned(),
         ],
-        "the first run's file stays in its quarantine; nothing staged is left"
+        "the first run's file stays in its quarantine, the person's beside it; nothing staged \
+         is left"
+    );
+}
+
+/// #2509 · What stands at the path and cannot be copied aside (a directory) stops the resume
+/// before any task runs, and says what to do: nothing is written there, nothing is claimed kept.
+#[test]
+fn a_restore_that_cannot_copy_what_stands_there_refuses_the_resume() {
+    let dir = tempfile::tempdir().expect("tmpdir");
+    std::fs::write(dir.path().join("w.nika"), GATE_WF).expect("workflow");
+    let envs = signing_key(dir.path());
+    let first = nika_run(dir.path(), "w.nika", &envs);
+    assert_eq!(first.status.code(), Some(1), "the gate failed the run");
+    let trace = journal(dir.path());
+    std::fs::create_dir(dir.path().join("report.md")).expect("a directory takes the path");
+    std::fs::write(dir.path().join("go"), "").expect("the cause fixed");
+
+    let resumed = bin()
+        .args(["run", "w.nika", "--json", "--color", "never", "--resume"])
+        .arg(&trace)
+        .current_dir(dir.path())
+        .envs(envs.iter().map(|(k, v)| (k, v)))
+        .output()
+        .expect("binary runs");
+
+    let stderr = String::from_utf8_lossy(&resumed.stderr);
+    assert_eq!(
+        resumed.status.code(),
+        Some(3),
+        "the resume is refused: {stderr}"
+    );
+    assert!(
+        stderr.lines().any(|line| line
+            == "nika run: --resume: no copy could be made of what stands at report.md (a \
+                directory stands at the path): move it aside, then resume again"),
+        "the refusal names the path and why: {stderr}"
+    );
+    assert!(
+        dir.path().join("report.md").is_dir(),
+        "nothing was written there"
+    );
+    assert_eq!(
+        journals(dir.path()).len(),
+        1,
+        "no task of a resumed run ran: {stderr}"
     );
 }
 
@@ -768,6 +827,126 @@ fn a_runs_close_names_only_what_that_run_wrote() {
         wrote_lines(&stderr),
         ["    wrote keep.txt (8B)", "    wrote .nika/traces"],
         "{stderr}"
+    );
+}
+
+/// A batch that refuses its input on purpose (#2480): it writes its clean
+/// rows, its rejects and the report that says why, then an assert refuses
+/// past the threshold. The rejects and the report are marked
+/// `keep_on_failure: true`.
+const REFUSING_WF: &str = r#"
+nika: quarantine-refusing
+permits:
+  tools: ["nika:write", "nika:assert"]
+  fs: { write: ["out/**"] }
+tasks:
+  clean:
+    invoke: { tool: "nika:write", args: { path: "out/clean.csv", content: "id\n1\n", create_dirs: true } }
+  rejects:
+    invoke: { tool: "nika:write", args: { path: "out/rejects.csv", content: "id\n2\n", create_dirs: true, keep_on_failure: true } }
+  report:
+    invoke: { tool: "nika:write", args: { path: "out/report.md", content: "2 of 10 rows rejected", create_dirs: true, keep_on_failure: true } }
+  threshold:
+    after: { clean: success, rejects: success, report: success }
+    invoke: { tool: "nika:assert", args: { condition: false, message: "more than 10% of the rows are bad" } }
+"#;
+
+/// #2480 · A run that fails as designed delivers what explains the refusal:
+/// the marked files stay where the person looks for them, the rest moves as
+/// before, the end says which is which, and the seal attests both.
+#[test]
+fn a_run_that_fails_as_designed_keeps_its_marked_report() {
+    let dir = tempfile::tempdir().expect("tmpdir");
+    std::fs::write(dir.path().join("w.nika"), REFUSING_WF).expect("workflow");
+    let envs = signing_key(dir.path());
+
+    let run = nika_run_close(dir.path(), "w.nika", &[], &envs);
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(run.status.code(), Some(1), "the run refused: {stderr}");
+    let qdir = format!(".nika/quarantine/{}", stamp(&journal(dir.path())));
+    assert!(
+        stderr.lines().any(|line| line
+            == format!(
+                "nika run: failed as designed: more than 10% of the rows are bad · kept: \
+                 out/rejects.csv, out/report.md · quarantined: out/clean.csv in {qdir}"
+            )),
+        "the end says what was kept and what moved: {stderr}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("out/report.md")).expect("the report stays"),
+        "2 of 10 rows rejected"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("out/rejects.csv")).expect("the rejects stay"),
+        "id\n2\n"
+    );
+    assert!(
+        !dir.path().join("out/clean.csv").exists(),
+        "the clean rows moved"
+    );
+    assert!(dir.path().join(&qdir).join("clean.csv").is_file());
+
+    let covers = sealed_covers(&journal(dir.path()));
+    let fold = &covers["quarantine"];
+    assert_eq!(
+        fold["kept"],
+        serde_json::json!([
+            { "path": "out/rejects.csv", "action": "kept_in_place", "reason": "keep_on_failure" },
+            { "path": "out/report.md", "action": "kept_in_place", "reason": "keep_on_failure" },
+        ]),
+        "the seal names the kept report: {fold}"
+    );
+}
+
+/// A marked report another task rewrites afterwards, through a path only the run knows: the
+/// static judge cannot see the second writer.
+const REWRITTEN_WF: &str = r#"
+nika: quarantine-rewritten
+permits:
+  tools: ["nika:write", "nika:jq", "nika:assert"]
+  fs: { write: ["out/**"] }
+tasks:
+  where:
+    invoke: { tool: "nika:jq", args: { expression: '"out/report.csv"', input: {} } }
+  report:
+    with: { p: "${{ tasks.where.output }}" }
+    invoke: { tool: "nika:write", args: { path: "${{ with.p }}", content: "the bad rows", create_dirs: true, keep_on_failure: true } }
+  clean:
+    after: { report: success }
+    with: { p: "${{ tasks.where.output }}" }
+    invoke: { tool: "nika:write", args: { path: "${{ with.p }}", content: "every row, the bad ones too", create_dirs: true } }
+  threshold:
+    after: { clean: success }
+    invoke: { tool: "nika:assert", args: { condition: false, message: "too many bad rows" } }
+"#;
+
+/// #2480 · A kept file holds the bytes its marked write left, or it is no report: rewritten by
+/// a later task, it moves with the rest, and the end says why.
+#[test]
+fn a_marked_report_rewritten_by_a_later_task_is_quarantined() {
+    let dir = tempfile::tempdir().expect("tmpdir");
+    std::fs::write(dir.path().join("w.nika"), REWRITTEN_WF).expect("workflow");
+    let envs = signing_key(dir.path());
+
+    let run = nika_run_close(dir.path(), "w.nika", &[], &envs);
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(run.status.code(), Some(1), "the run refused: {stderr}");
+    let qdir = format!(".nika/quarantine/{}", stamp(&journal(dir.path())));
+    assert!(
+        stderr.lines().any(|line| line
+            == format!(
+                "nika run: failed as designed: too many bad rows · kept: nothing · quarantined: \
+                 out/report.csv (not the bytes its marked write left) in {qdir}"
+            )),
+        "the end says the file is no longer the report: {stderr}"
+    );
+    assert!(
+        !dir.path().join("out/report.csv").exists(),
+        "the withheld rows are not delivered"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(&qdir).join("report.csv")).expect("moved"),
+        "every row, the bad ones too"
     );
 }
 

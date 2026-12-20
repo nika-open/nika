@@ -868,13 +868,20 @@ where
     }
 
     /// After a judged write landed, record the digest of a created file's
-    /// bytes, so a later run can tell them from a person's edit.
+    /// bytes, so a later run can tell them from a person's edit. A write marked
+    /// `keep_on_failure: true` also records the digest of the very bytes it
+    /// wrote: a failed run keeps the file only while it still holds them.
     async fn note_written(&self, args: &Args) {
         if let (Some(origins), Some(path)) = (
             self.write_origins.as_deref(),
             args.get("path").and_then(serde_json::Value::as_str),
         ) {
-            origins.wrote(self.ledger_fs(), path).await;
+            let marked = args.get("keep_on_failure") == Some(&serde_json::Value::Bool(true));
+            let report = marked
+                .then(|| file::write_content(args, "NIKA-BUILTIN-WRITE-001").ok())
+                .flatten()
+                .map(|bytes| -> [u8; 32] { <sha2::Sha256 as sha2::Digest>::digest(&bytes).into() });
+            origins.wrote(self.ledger_fs(), path, report).await;
         }
     }
 
@@ -1079,6 +1086,9 @@ where
 {
     async fn execute(&self, call: ToolCall) -> Result<ToolResult, ToolExecError> {
         if let Some(refused) = image::engine_only_refused(&call) {
+            return Ok(render(call.id.as_str(), Err(refused)));
+        }
+        if let Some(refused) = file::mark_refused(&call) {
             return Ok(render(call.id.as_str(), Err(refused)));
         }
         let jq_clock = call.run_start().map_or(self.jq_clock, |run_start| {
@@ -1596,6 +1606,32 @@ mod tests {
     /// Producer to wire: the real `nika:fetch` failures through the dispatcher
     /// carry their status facts and why they failed (#2361); a transport
     /// failure fabricates no status, and says only why.
+    /// #2480 · Through the dispatcher, a mark a model's call carries is refused before the
+    /// write, and the workflow's own task writes with it.
+    #[tokio::test]
+    async fn a_mark_from_any_call_but_a_workflow_task_is_refused_before_the_write() {
+        let args =
+            serde_json::json!({ "path": "report.md", "content": "why", "keep_on_failure": true });
+        let fs = MockFs::new();
+        let d = dispatcher(fs, MockHttp::new(), MockClock::new());
+        let refused = d
+            .execute(call("nika:write", args.clone()))
+            .await
+            .expect("dispatches");
+        assert!(refused.is_error, "{}", refused.content);
+        assert!(
+            refused.content.starts_with("NIKA-BUILTIN-WRITE-001")
+                && refused.content.contains("mark of the workflow file"),
+            "{}",
+            refused.content
+        );
+        let wrote = d
+            .execute(call("nika:write", args).with_workflow_task())
+            .await
+            .expect("dispatches");
+        assert!(!wrote.is_error, "{}", wrote.content);
+    }
+
     #[tokio::test]
     async fn fetch_failures_through_the_dispatcher_carry_their_status_facts() {
         use serde_json::json;

@@ -14,7 +14,7 @@
 //! cannot drift.
 
 use nika_schema::error::SchemaError;
-use nika_schema::raw::{RawAction, RawTask};
+use nika_schema::raw::{RawAction, RawTask, RawWorkflow};
 use nika_schema::source::Spanned;
 
 /// Run every builtin arg-shape rule over a task's action (and its
@@ -46,6 +46,74 @@ fn check_action(action: &RawAction, task: &str, errors: &mut Vec<SchemaError>) {
             span: Some(span),
         });
     }
+}
+
+/// The builtins whose static `path:` a run writes, rewrites or removes.
+const PATH_WRITERS: [&str; 3] = ["nika:write", "nika:edit", "nika:remove_file"];
+
+/// A `nika:write` marked `keep_on_failure: true` keeps its file out of a failed run's
+/// quarantine, so the file must hold the bytes that task wrote alone (builtins-v0.1.md
+/// §nika:write): a marked static path that another task's static `path:` also names is refused
+/// on the marked task. A static path is a literal or a whole `const` reference to a string,
+/// compared once lexically normalized (`out/./a`, `out//a` and `x/../out/a` name `out/a`). A
+/// path computed at run is the run's: the run keeps the file only while it holds the marked
+/// write's bytes.
+pub(super) fn check_marked_paths(wf: &RawWorkflow, errors: &mut Vec<SchemaError>) {
+    let targets: Vec<(&str, String)> = (wf.tasks.iter())
+        .filter_map(|task| {
+            let (tool, path) = static_path(wf, &task.value.action)?;
+            PATH_WRITERS
+                .contains(&tool)
+                .then_some((task.value.id.value.as_str(), path))
+        })
+        .collect();
+    for task in &wf.tasks {
+        let RawAction::Invoke(invoke) = &task.value.action else {
+            continue;
+        };
+        let marked = invoke.args.as_ref().is_some_and(|args| {
+            args.value.get("keep_on_failure") == Some(&serde_json::Value::Bool(true))
+        });
+        let Some(("nika:write", path)) = static_path(wf, &task.value.action).filter(|_| marked)
+        else {
+            continue;
+        };
+        let id = task.value.id.value.as_str();
+        if let Some((other, _)) = (targets.iter()).find(|(other, p)| *other != id && *p == path) {
+            errors.push(SchemaError::BadBuiltinArgs {
+                task: id.to_owned(),
+                tool: "nika:write".to_owned(),
+                reason: format!(
+                    "`keep_on_failure: true` marks `{path}`, and task `{other}` writes it too: a \
+                     kept file holds the bytes the marked task wrote alone \
+                     (builtins-v0.1.md §nika:write)"
+                ),
+                span: invoke.tool().map(|tool| tool.span),
+            });
+        }
+    }
+}
+
+/// The tool and the static `path:` of an `invoke:`, lexically normalized: a literal, or a whole
+/// `${{ const.<name> }}` naming a string constant. `None` for a path computed at run or any
+/// other action.
+fn static_path<'w>(wf: &'w RawWorkflow, action: &'w RawAction) -> Option<(&'w str, String)> {
+    let RawAction::Invoke(invoke) = action else {
+        return None;
+    };
+    let tool = invoke.tool()?.value.as_str();
+    let raw = invoke.args.as_ref()?.value.get("path")?.as_str()?;
+    let path = if raw.contains("${{") {
+        let name = (raw.trim().strip_prefix("${{"))
+            .and_then(|rest| rest.strip_suffix("}}"))
+            .map(str::trim)
+            .and_then(|inner| inner.strip_prefix("const."))
+            .filter(|name| name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))?;
+        crate::sink_url::const_string(wf, name)?
+    } else {
+        raw
+    };
+    Some((tool, nika_cap::lexically_normalize(path)))
 }
 
 #[cfg(test)]
@@ -517,5 +585,40 @@ mod tests {
         let agent = "nika: t\ntasks:\n  a:\n    agent:\n      \
                      prompt: \"go\"\n      tools: [\"nika:compose\", \"nika:done\"]\n";
         assert!(!has_shape_error(agent, "nika:compose"));
+    }
+
+    /// #2480 · A marked path another task also writes would hold bytes the marked task did not
+    /// write: refused on the marked task, whatever the order.
+    #[test]
+    fn a_marked_path_another_task_writes_is_refused() {
+        let wf = |second: &str| {
+            format!(
+                "nika: t\ntasks:\n  report:\n    invoke:\n      tool: \"nika:write\"\n      \
+                 args: {{ path: \"out/report.csv\", content: \"x\", keep_on_failure: true }}\n  \
+                 clean:\n    after: {{ report: success }}\n    invoke:\n      tool: \
+                 \"nika:write\"\n      args: {{ path: \"{second}\", content: \"y\" }}\n"
+            )
+        };
+        let refused = |yaml: &str| {
+            let parsed = parse(yaml, FileId::new(0), ParseMode::Strict).expect("parse");
+            analyze(&parsed).err().unwrap_or_default().iter().any(|e| {
+                matches!(e, SchemaError::BadBuiltinArgs { task, reason, .. }
+                    if task == "report" && reason.contains("task `clean` writes it too"))
+            })
+        };
+        assert!(refused(&wf("out/report.csv")), "the same path");
+        for same in [
+            "./out/report.csv",
+            "out/./report.csv",
+            "out//report.csv",
+            "x/../out/report.csv",
+        ] {
+            assert!(refused(&wf(same)), "the same path, spelled {same}");
+        }
+        assert!(!refused(&wf("out/clean.csv")), "another path");
+        assert!(
+            !refused(&wf("${{ const.out }}")),
+            "a computed path is the run's"
+        );
     }
 }

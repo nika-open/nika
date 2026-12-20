@@ -176,7 +176,7 @@ async fn a_created_files_record_carries_the_digest_of_its_last_write() {
 
     origins.note(&TokioFs, &report).await;
     std::fs::write(&report, "first draft").expect("write");
-    origins.wrote(&TokioFs, &report).await;
+    origins.wrote(&TokioFs, &report, None).await;
     assert_eq!(
         record(&scratch, 1)["sha256"],
         serde_json::json!(digest("first draft"))
@@ -198,7 +198,7 @@ async fn a_created_files_record_carries_the_digest_of_its_last_write() {
         );
     }
     std::fs::write(&report, "the report").expect("write again");
-    origins.wrote(&TokioFs, &report).await;
+    origins.wrote(&TokioFs, &report, None).await;
     assert_eq!(
         record(&scratch, 1)["sha256"],
         serde_json::json!(digest("the report"))
@@ -206,7 +206,7 @@ async fn a_created_files_record_carries_the_digest_of_its_last_write() {
 
     origins.note(&TokioFs, &notes).await;
     std::fs::write(&notes, "edited by the run").expect("edit");
-    origins.wrote(&TokioFs, &notes).await;
+    origins.wrote(&TokioFs, &notes, None).await;
     assert!(
         record(&scratch, 2).get("sha256").is_none(),
         "a person's file has no digest"
@@ -325,4 +325,36 @@ async fn an_original_is_kept_0600_in_a_0700_folder_also_through_a_link() {
             assert_eq!(bits(&notes), mode, "{case}: the original is as it was");
         }
     }
+}
+
+/// A write marked `keep_on_failure: true` leaves the digest of its bytes on
+/// the created file; any later write of the path clears it (#2480): the file
+/// is the run's report only while its last write was the marked one.
+#[tokio::test]
+async fn only_the_last_write_decides_whether_a_file_is_the_report() {
+    let scratch = Scratch::new();
+    let report = scratch.path("report.csv");
+    let origins = WriteOrigins::new(scratch.0.join("staging"));
+    let digest = [7_u8; 32];
+    let report_of = |origins: &WriteOrigins| match origins.origin(&report) {
+        Some(WriteOrigin::Created { file: Some(known) }) => known.report,
+        other => panic!("the file the run created is known: {other:?}"),
+    };
+
+    origins.note(&TokioFs, &report).await;
+    std::fs::write(&report, "the rejects").expect("write");
+    origins.wrote(&TokioFs, &report, Some(digest)).await;
+    assert_eq!(
+        report_of(&origins),
+        Some(digest),
+        "the marked write is the report"
+    );
+
+    std::fs::write(&report, "the rows a refused run withholds").expect("overwrite");
+    origins.wrote(&TokioFs, &report, None).await;
+    assert_eq!(
+        report_of(&origins),
+        None,
+        "a later unmarked write clears it"
+    );
 }

@@ -98,6 +98,10 @@ pub struct InvokeInput {
     /// only then does a builtin take its engine-only arguments. `false` for every call a
     /// workflow or a model names.
     pub engine_served: bool,
+    /// Whether the call is a workflow's own `invoke:` task: only then does a builtin take the
+    /// arguments a workflow file alone may give (`nika:write` `keep_on_failure`). `false` for
+    /// every call a model or a seat makes.
+    pub workflow_task: bool,
 }
 
 impl InvokeInput {
@@ -113,6 +117,7 @@ impl InvokeInput {
             secrets: RequestSecrets::default(),
             connection: None,
             engine_served: false,
+            workflow_task: false,
         }
     }
 
@@ -362,6 +367,9 @@ where
             .with_connection(input.connection);
         if input.engine_served {
             call = call.with_engine_served();
+        }
+        if input.workflow_task {
+            call = call.with_workflow_task();
         }
 
         // An `mcp:` name rides the installed plane (offloaded · the plane

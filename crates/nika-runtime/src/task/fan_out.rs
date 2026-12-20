@@ -207,7 +207,8 @@ fn consume_iteration(acc: &mut FanOutAccum, index: usize, iter_ran: RanTask) {
     acc.decisions.extend(iter_ran.decisions);
     let identity = identity_from_note(&iter_ran.note);
     let child = child_trace(&iter_ran.result);
-    let routes = (iter_ran.usage.as_ref()).and_then(|usage| usage.routes_tried.clone());
+    let usage = iter_ran.usage.as_deref();
+    let routes = usage.map(|usage| (usage.routes_tried.clone(), usage.route_receipts.clone()));
     let row = match iter_ran.result {
         RunResult::Success {
             value,
@@ -278,16 +279,19 @@ fn consume_iteration(acc: &mut FanOutAccum, index: usize, iter_ran: RanTask) {
         }
     };
     let row = with_attempts(with_child(row, child), attempts);
-    acc.items.push(with_routes(row, routes.as_deref()));
+    acc.items.push(with_routes(row, routes.unwrap_or_default()));
 }
 
 /// The row, carrying the routes of the task's `fallback:` list its iteration reached (spec 17
-/// §Per-item evidence · `routes_tried`, the array the task-level field holds as text): each
-/// iteration starts at the first route not known refused, so each row names its own.
-fn with_routes(mut row: Value, routes: Option<&str>) -> Value {
-    let routes = routes.and_then(|text| serde_json::from_str::<Value>(text).ok());
-    if let (Some(routes), Some(object)) = (routes, row.as_object_mut()) {
-        object.insert("routes_tried".to_owned(), routes);
+/// §Per-item evidence · `routes_tried`, the array the task-level field holds as text) and the
+/// receipts of those it left (`route_receipts`): each iteration starts at the first route not
+/// known refused, so each row names its own.
+fn with_routes(mut row: Value, (routes, receipts): (Option<String>, Option<String>)) -> Value {
+    for (key, text) in [("routes_tried", routes), ("route_receipts", receipts)] {
+        let value = text.and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        if let (Some(value), Some(object)) = (value, row.as_object_mut()) {
+            object.insert(key.to_owned(), value);
+        }
     }
     row
 }

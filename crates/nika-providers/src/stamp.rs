@@ -114,5 +114,34 @@ pub fn push_access_refused_field(
     }
 }
 
+/// The receipt of one route of a `fallback:` list its task left once it dispatched on it (spec 01
+/// §run · « Four facts, kept apart »: with a list, kept for each route tried, apart; 17 §Routes
+/// tried, whose entries hold no such fact): its place in the list, then the stamps its own
+/// attempt carried, as a terminal frame carries them (`model` · `provider` · `access` ·
+/// `access_id` · `billing`, the requirement, the selection evidence and the adapter, a seat's
+/// typed refusal), the JSON ones as objects. A fact of one route is never read as another's.
+#[must_use]
+pub fn route_receipt(
+    index: usize,
+    access: Option<&nika_types::access::AccessPlan>,
+    refused: Option<&nika_types::access::AccessRefused>,
+) -> serde_json::Value {
+    let mut fields = Vec::new();
+    push_access_fields(&mut fields, None, access, None);
+    push_access_refused_field(&mut fields, refused);
+    let mut receipt = serde_json::Map::new();
+    receipt.insert("index".to_owned(), serde_json::json!(index));
+    for (key, value) in fields {
+        let FieldValue::String(text) = value else {
+            continue;
+        };
+        let json = key.starts_with("access_") && key != "access_id";
+        let value = (json.then(|| serde_json::from_str(&text).ok()).flatten())
+            .unwrap_or(serde_json::Value::String(text));
+        receipt.insert(key.to_owned(), value);
+    }
+    serde_json::Value::Object(receipt)
+}
+
 #[cfg(test)]
 mod tests;

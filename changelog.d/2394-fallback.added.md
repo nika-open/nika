@@ -26,10 +26,13 @@
   once its prompt went out (a selection its agent moved during the turn, or
   one a re-ask's session refused, included), a status alone, an answer that
   fails a schema and a refusal about the request's content hand nothing over,
-  and no route changes once the run is stopped or its cost cap is crossed.
-  `retry:` stays on
+  and no route changes once the run is stopped or its cost cap is crossed: a
+  handover the cap cannot pay leaves the task failed on the route in force,
+  with that route's code. `retry:` stays on
   the route in force, the task's `timeout:` bounds all its routes, and an
   alternative equal to the selection an input rendered is skipped. The task's
   terminal frame carries `routes_tried`, each route it reached with why it
-  left it, and each `for_each` row carries its own; the whole list enters the
-  task's resume identity.
+  left it and the model asked of it, and `route_receipts`, the stamps of each
+  route it left once it dispatched on it, apart from the route in force; each
+  `for_each` row carries its own. The whole list enters the task's resume
+  identity.

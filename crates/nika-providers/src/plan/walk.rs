@@ -14,6 +14,8 @@
 //! - The record ends with the route that served, or the route the task failed on: `left` is
 //!   null there unless every route served nothing. A route never reached has no entry. A task
 //!   whose route declares no list records nothing.
+//! - Each route the task left once it dispatched on it keeps its own receipt, apart
+//!   ([`crate::stamp::route_receipt`]): the route in force is the terminal frame's own.
 
 use nika_types::access::{AccessRequirement, RouteLeft, RouteLeftAt, RouteTried};
 
@@ -34,31 +36,31 @@ pub struct RouteWalk {
     nothing: Option<(RouteLeft, RouteLeftAt)>,
     /// How many attempts ran on the route in force.
     attempts: u32,
-    /// What each route asks, as the record names it, by index.
-    asked: Vec<(Option<AccessRequirement>, Option<String>)>,
-    /// The model each route runs, as the run resolves it (an alternative's own, else the task's
-    /// effective one); `None` where only a render decides it.
+    /// What each route asks, by index.
+    asked: Vec<Option<AccessRequirement>>,
+    /// The model each route is asked, as the run resolves it (an alternative's own, else the
+    /// task's effective one, a render's once it decides it): the record names it. `None` where
+    /// only a render decides it and none has yet.
     effective: Vec<Option<String>>,
     /// Whether the task's effective model is known, so a rehearsal is judged on it; until it
     /// is, no route takes the place of another (fail closed).
     decided: bool,
     /// Whether the launch admitted each route, and the class of its refusal.
     admitted: Vec<(bool, Option<RouteLeft>)>,
+    /// The receipt of each route left once the task dispatched on it, in order.
+    receipts: Vec<serde_json::Value>,
 }
 
 impl RouteWalk {
     /// The walk of the task `id` over the routes `plan` holds for it, standing on its first
-    /// usable route. `record` is the model the task asks as the record names it; `effective` the
-    /// model the run resolves for it before any dispatch (its own `model:`, the operator's
-    /// `--model` or the envelope's, inputs and defaults applied), `None` when only a render
-    /// decides it: until a render says ([`Self::rendered`]), no route takes the place of
-    /// another. Without a plan, or without a list, it stays on route `0` and records nothing.
+    /// usable route: a route a launch refused is passed whether or not the task's model is
+    /// decided yet, since nothing ran on it. `effective` is the model the run resolves for the
+    /// task before any dispatch (its own `model:`, the operator's `--model` or the envelope's,
+    /// inputs and defaults applied), `None` when only a render decides it: until a render says
+    /// ([`Self::rendered`]), no route takes the place of another once the task started on it.
+    /// Without a plan, or without a list, it stays on route `0` and records nothing.
     #[must_use]
-    pub fn of(
-        plan: Option<&ExecutionAccessPlan>,
-        id: &str,
-        (record, effective): (Option<&str>, Option<&str>),
-    ) -> Self {
+    pub fn of(plan: Option<&ExecutionAccessPlan>, id: &str, effective: Option<&str>) -> Self {
         let Some(plan) = plan else {
             return Self::default();
         };
@@ -77,11 +79,8 @@ impl RouteWalk {
             let own = (at.checked_sub(1).zip(listed.as_ref()))
                 .and_then(|(i, listed)| listed.get(i))
                 .and_then(|alt| alt.model.clone());
-            let requirement = route.and_then(|r| r.requirement().cloned());
-            walk.asked.push((
-                requirement,
-                own.clone().or_else(|| record.map(str::to_owned)),
-            ));
+            walk.asked
+                .push(route.and_then(|r| r.requirement().cloned()));
             walk.effective
                 .push(own.or_else(|| effective.map(str::to_owned)));
             walk.admitted.push(route.map_or((false, None), |route| {
@@ -89,12 +88,7 @@ impl RouteWalk {
             }));
         }
         walk.keep_rehearsals();
-        // Undecided, the task starts on its selection: no alternative stands in yet.
-        walk.at = if walk.decided {
-            walk.first_usable(0).unwrap_or(0)
-        } else {
-            0
-        };
+        walk.at = walk.first_usable(0).unwrap_or(0);
         walk
     }
 
@@ -115,14 +109,11 @@ impl RouteWalk {
     /// A selection that rehearses (the mock backend, by its effective model or its route)
     /// never hands its task to a route that is not a rehearsal: a rehearsal spends nothing and
     /// reaches no one, and a real route behind it would do both. The list stops at the first
-    /// such alternative. Judged only once the effective model is known.
+    /// such alternative. Its route is judged at once, its model once it is known.
     fn keep_rehearsals(&mut self) {
-        if !self.decided {
-            return;
-        }
         let rehearses = |at: usize| {
             let mock = self.effective.get(at).and_then(Option::as_deref);
-            let via = (self.asked.get(at)).and_then(|(asked, _)| asked.as_ref()?.via.as_deref());
+            let via = (self.asked.get(at)).and_then(|asked| asked.as_ref()?.via.as_deref());
             mock.is_some_and(nika_catalog::is_mock_model) || via == Some("mock")
         };
         if !rehearses(0) {
@@ -189,7 +180,7 @@ impl RouteWalk {
     /// §run · Never the same route twice): route, protocol, model, profile, tier and effort.
     fn equals_selection(&self, at: usize) -> bool {
         let words = |index: usize| {
-            let asked = self.asked.get(index)?.0.as_ref()?;
+            let asked = self.asked.get(index)?.as_ref()?;
             let model = self.effective.get(index).cloned().flatten();
             Some((
                 asked.via.clone(),
@@ -203,9 +194,11 @@ impl RouteWalk {
         words(0).is_some() && words(0) == words(at)
     }
 
-    /// The record's entry for the route at `at`, as requested.
+    /// The record's entry for the route at `at`, as requested: the model a render gave it
+    /// included, once one did.
     fn entry(&self, at: usize) -> RouteTried {
-        let (asked, model) = self.asked.get(at).cloned().unwrap_or_default();
+        let asked = self.asked.get(at).cloned().flatten();
+        let model = self.effective.get(at).cloned().flatten();
         let via = asked.as_ref().and_then(|asked| asked.via.clone());
         let protocol = asked
             .as_ref()
@@ -223,6 +216,29 @@ impl RouteWalk {
         };
         self.attempts = self.attempts.saturating_add(1);
         self.attempts
+    }
+
+    /// [`Self::hand_over`], keeping the receipt of the route left: the lane its last attempt
+    /// rode and a seat's typed refusal, when it had either.
+    pub fn hand_over_with(
+        &mut self,
+        (lane, refused): (
+            Option<&nika_types::access::AccessPlan>,
+            Option<&nika_types::access::AccessRefused>,
+        ),
+    ) -> bool {
+        let at = self.at;
+        let handed = self.hand_over();
+        if handed && (lane.is_some() || refused.is_some()) {
+            (self.receipts).push(crate::stamp::route_receipt(at, lane, refused));
+        }
+        handed
+    }
+
+    /// The route in force keeps the task whatever its failure served (a handover the cost cap
+    /// refuses, spec 01 §run · When none does): the record leaves it with no class.
+    pub const fn stays(&mut self) {
+        self.nothing = None;
     }
 
     /// Hand the task to the next route, once `retry:` allows no further attempt on the route in
@@ -279,6 +295,14 @@ impl RouteWalk {
     #[must_use]
     pub fn record(&self) -> Option<String> {
         (self.count > 0).then(|| RouteTried::record(&self.tried))
+    }
+
+    /// The receipts of the routes left once dispatched on (`route_receipts`): one compact JSON
+    /// array as text, `None` when no route was.
+    #[must_use]
+    pub fn receipts(&self) -> Option<String> {
+        (!self.receipts.is_empty())
+            .then(|| serde_json::Value::from(self.receipts.clone()).to_string())
     }
 }
 

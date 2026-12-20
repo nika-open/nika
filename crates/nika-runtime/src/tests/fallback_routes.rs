@@ -633,6 +633,20 @@ async fn a_first_request_refused_as_a_spent_quota_hands_over_to_the_next_api() {
     assert_eq!(record[1]["model"], "openrouter/openai/gpt-6-astra");
     assert_eq!(record[1]["left"], Value::Null);
     assert_eq!(record.as_array().map(Vec::len), Some(2));
+    // The route left keeps its own receipt, apart; the terminal's own stamps are the one that
+    // served (spec 01 §run · Four facts, kept apart).
+    assert_eq!(text(terminal(&events), "access_id"), Some("openrouter"));
+    let receipts: Value = text(terminal(&events), "route_receipts")
+        .map(|text| serde_json::from_str(text).expect("one JSON array as text"))
+        .expect("the route left keeps its receipt");
+    let [left] = receipts.as_array().expect("an array").as_slice() else {
+        panic!("one route left: {receipts}");
+    };
+    assert_eq!(
+        (&left["index"], &left["access_id"], &left["access"]),
+        (&json!(0), &json!("openai"), &json!("api")),
+        "{left}"
+    );
 }
 
 #[tokio::test]
@@ -835,8 +849,8 @@ fn the_launch_floor_is_the_route_the_plan_starts_on() {
 }
 
 /// Before a route takes the place of another, its floor per call is judged against what the
-/// cap leaves: a dear alternative the cap cannot pay is never asked, and the task fails
-/// `NIKA-1704`.
+/// cap leaves: a dear alternative the cap cannot pay is never asked, and the task fails on the
+/// route in force, with that route's code.
 #[tokio::test]
 async fn a_handover_the_cap_cannot_pay_is_refused_before_the_next_route_is_asked() {
     let project = Project::new("cap");
@@ -883,14 +897,18 @@ async fn a_handover_the_cap_cannot_pay_is_refused_before_the_next_route_is_asked
         1,
         "the dear route is never asked"
     );
+    // The task fails on the route in force with that route's code, never the cap's (spec 01
+    // §run · When none does: a cost cap), and its record leaves the route with no class.
     let failed = terminal(&events);
+    let detail = text(failed, "detail").unwrap_or_default();
     assert!(
-        text(failed, "detail").is_some_and(|d| d.starts_with("NIKA-1704")),
-        "{failed:?}"
+        !detail.starts_with("NIKA-1704") && detail.ends_with("so it was not tried"),
+        "{detail}"
     );
     let record = routes_tried(&events).expect("a list records");
     assert_eq!(record.as_array().map(Vec::len), Some(1));
-    assert_eq!(record[0]["left"], "quota");
+    assert_eq!(record[0]["left"], Value::Null);
+    assert_eq!(text(failed, "route_receipts"), None, "no route was left");
 }
 
 /// The spec checkout the conformance suites read: `$NIKA_SPEC_DIR`, else the sibling checkout.

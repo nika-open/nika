@@ -678,7 +678,7 @@ fn start_floor(cost: &CostCeiling, plan: Option<&ExecutionAccessPlan>) -> f64 {
                 return checked;
             }
             let first = task.routes.first().map(String::as_str);
-            let start = nika_providers::RouteWalk::of(Some(plan), &task.task, (first, first));
+            let start = nika_providers::RouteWalk::of(Some(plan), &task.task, first);
             let model = task.routes.get(start.route());
             match model.and_then(|m| nika_check::route_call_usd(m, task.max_tokens)) {
                 Some(_) if task.gated => 0.0,

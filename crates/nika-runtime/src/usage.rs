@@ -66,6 +66,9 @@ pub(crate) struct UsageSplit {
     /// The routes of the task's `fallback:` list it reached and why it left each (spec 17
     /// §Routes tried): one compact JSON array as text. `None` for a task without a list.
     pub routes_tried: Option<String>,
+    /// The receipt of each route of that list the task left once it dispatched on it, apart
+    /// (spec 01 §run · Four facts): one compact JSON array as text, `None` when none was.
+    pub route_receipts: Option<String>,
     /// Round-trips the transport sent for this task (1 = the seat
     /// answered first time · summed across a `schema:` task's re-asks
     /// like the meters). `None` = the verb reported no transport (a
@@ -196,6 +199,7 @@ impl UsageSplit {
             response_id: None,
             model_reported: None,
             routes_tried: None,
+            route_receipts: None,
             attempts: None,
             waited_ms: None,
             retried_on: Vec::new(),
@@ -366,8 +370,13 @@ pub(crate) fn push_usage_fields(
         fields.push(("model_reported", s(model)));
         fields.push(("model_reported_source", s(source)));
     }
-    if let Some(routes) = &split.routes_tried {
-        fields.push(("routes_tried", s(routes)));
+    for (key, text) in [
+        ("routes_tried", &split.routes_tried),
+        ("route_receipts", &split.route_receipts),
+    ] {
+        if let Some(text) = text {
+            fields.push((key, s(text)));
+        }
     }
     if let Some(seat) = &split.seat {
         seat.push(fields);

@@ -2396,12 +2396,15 @@ impl nika_providers::RouteWalk
 pub fn nika_providers::RouteWalk::attempt_failed(&mut self, served: core::option::Option<(nika_types::access::fallback::RouteLeft, nika_types::access::fallback::RouteLeftAt)>) -> u32
 pub fn nika_providers::RouteWalk::failed(&mut self)
 pub fn nika_providers::RouteWalk::hand_over(&mut self) -> bool
+pub fn nika_providers::RouteWalk::hand_over_with(&mut self, (lane, refused): (core::option::Option<&nika_types::access::AccessPlan>, core::option::Option<&nika_types::access::AccessRefused>)) -> bool
 pub fn nika_providers::RouteWalk::next_model(&self) -> core::option::Option<core::option::Option<&str>>
-pub fn nika_providers::RouteWalk::of(plan: core::option::Option<&nika_providers::plan::ExecutionAccessPlan>, id: &str, (record, effective): (core::option::Option<&str>, core::option::Option<&str>)) -> Self
+pub fn nika_providers::RouteWalk::of(plan: core::option::Option<&nika_providers::plan::ExecutionAccessPlan>, id: &str, effective: core::option::Option<&str>) -> Self
+pub fn nika_providers::RouteWalk::receipts(&self) -> core::option::Option<alloc::string::String>
 pub fn nika_providers::RouteWalk::record(&self) -> core::option::Option<alloc::string::String>
 pub fn nika_providers::RouteWalk::rendered(&mut self, model: core::option::Option<&str>)
 pub const fn nika_providers::RouteWalk::route(&self) -> usize
 pub fn nika_providers::RouteWalk::served(&mut self)
+pub const fn nika_providers::RouteWalk::stays(&mut self)
 pub fn nika_providers::RouteWalk::unsettled(&mut self)
 impl core::default::Default for nika_providers::RouteWalk
 pub fn nika_providers::RouteWalk::default() -> nika_providers::RouteWalk
@@ -2946,9 +2949,6 @@ pub fn nika_providers::served_nothing::first_request(err: &nika_kernel_ai::provi
 pub fn nika_providers::served_nothing::seat(err: &nika_kernel_ai::harness::HarnessError) -> core::option::Option<(nika_types::access::fallback::RouteLeft, nika_types::access::fallback::RouteLeftAt)>
 pub fn nika_providers::served_nothing::typed(details: &nika_kernel_ai::provider::http_error::ProviderHttpError) -> core::option::Option<nika_types::access::fallback::RouteLeft>
 pub fn nika_providers::served_nothing::unless_stopped(served: core::option::Option<(nika_types::access::fallback::RouteLeft, nika_types::access::fallback::RouteLeftAt)>, (stopped, replay_forbidden): (bool, bool)) -> core::option::Option<(nika_types::access::fallback::RouteLeft, nika_types::access::fallback::RouteLeftAt)>
-pub fn nika_providers::served_nothing::unless_stopped(served: core::option::Option<(nika_types::access::fallback::RouteLeft, nika_types::access::fallback::RouteLeftAt)>, (stopped, replay_forbidden): (bool, bool)) -> core::option::Option<(nika_types::access::fallback::RouteLeft, nika_types::access::fallback::RouteLeftAt)>
-pub fn nika_providers::served_nothing::unless_stopped(served: core::option::Option<(nika_types::access::fallback::RouteLeft, nika_types::access::fallback::RouteLeftAt)>, (stopped, replay_forbidden): (bool, bool)) -> core::option::Option<(nika_types::access::fallback::RouteLeft, nika_types::access::fallback::RouteLeftAt)>
-pub fn nika_providers::served_nothing::unless_stopped(served: core::option::Option<(nika_types::access::fallback::RouteLeft, nika_types::access::fallback::RouteLeftAt)>, (stopped, replay_forbidden): (bool, bool)) -> core::option::Option<(nika_types::access::fallback::RouteLeft, nika_types::access::fallback::RouteLeftAt)>
 pub mod nika_providers::spend
 pub fn nika_providers::spend::price_failed_spend(spend: core::option::Option<&nika_types::cost::SpendOnFailure>) -> (core::option::Option<f64>, core::option::Option<alloc::string::String>, core::option::Option<nika_types::cost::UnpricedReason>)
 pub fn nika_providers::spend::spend_for_calls(calls: &[nika_types::cost::inference::InferenceCall]) -> (core::option::Option<f64>, core::option::Option<nika_types::cost::UnpricedReason>)
@@ -2956,6 +2956,7 @@ pub fn nika_providers::spend::spend_for_model(model: &str, usage: &nika_types::t
 pub mod nika_providers::stamp
 pub fn nika_providers::stamp::push_access_fields(fields: &mut alloc::vec::Vec<(&'static str, nika_types::resource::Value)>, model: core::option::Option<&str>, access: core::option::Option<&nika_types::access::AccessPlan>, cost_unpriced: core::option::Option<nika_types::cost::UnpricedReason>)
 pub fn nika_providers::stamp::push_access_refused_field(fields: &mut alloc::vec::Vec<(&'static str, nika_types::resource::Value)>, refused: core::option::Option<&nika_types::access::AccessRefused>)
+pub fn nika_providers::stamp::route_receipt(index: usize, access: core::option::Option<&nika_types::access::AccessPlan>, refused: core::option::Option<&nika_types::access::AccessRefused>) -> serde_json::value::Value
 pub mod nika_providers::system_one
 #[non_exhaustive] pub enum nika_providers::system_one::Refusal
 pub nika_providers::system_one::Refusal::Capacity
@@ -4425,12 +4426,15 @@ impl nika_providers::RouteWalk
 pub fn nika_providers::RouteWalk::attempt_failed(&mut self, served: core::option::Option<(nika_types::access::fallback::RouteLeft, nika_types::access::fallback::RouteLeftAt)>) -> u32
 pub fn nika_providers::RouteWalk::failed(&mut self)
 pub fn nika_providers::RouteWalk::hand_over(&mut self) -> bool
+pub fn nika_providers::RouteWalk::hand_over_with(&mut self, (lane, refused): (core::option::Option<&nika_types::access::AccessPlan>, core::option::Option<&nika_types::access::AccessRefused>)) -> bool
 pub fn nika_providers::RouteWalk::next_model(&self) -> core::option::Option<core::option::Option<&str>>
-pub fn nika_providers::RouteWalk::of(plan: core::option::Option<&nika_providers::plan::ExecutionAccessPlan>, id: &str, (record, effective): (core::option::Option<&str>, core::option::Option<&str>)) -> Self
+pub fn nika_providers::RouteWalk::of(plan: core::option::Option<&nika_providers::plan::ExecutionAccessPlan>, id: &str, effective: core::option::Option<&str>) -> Self
+pub fn nika_providers::RouteWalk::receipts(&self) -> core::option::Option<alloc::string::String>
 pub fn nika_providers::RouteWalk::record(&self) -> core::option::Option<alloc::string::String>
 pub fn nika_providers::RouteWalk::rendered(&mut self, model: core::option::Option<&str>)
 pub const fn nika_providers::RouteWalk::route(&self) -> usize
 pub fn nika_providers::RouteWalk::served(&mut self)
+pub const fn nika_providers::RouteWalk::stays(&mut self)
 pub fn nika_providers::RouteWalk::unsettled(&mut self)
 impl core::default::Default for nika_providers::RouteWalk
 pub fn nika_providers::RouteWalk::default() -> nika_providers::RouteWalk

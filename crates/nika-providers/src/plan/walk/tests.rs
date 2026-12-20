@@ -21,7 +21,7 @@ fn walk(routes: &[(&str, &str, bool, Option<RouteLeft>)]) -> RouteWalk {
         let asked = AccessRequirement::new()
             .with_via(Some((*via).to_owned()))
             .with_protocol(Some(AccessProtocol::Acp));
-        walk.asked.push((Some(asked), Some((*model).to_owned())));
+        walk.asked.push(Some(asked));
         walk.effective.push(Some((*model).to_owned()));
         walk.admitted.push((*admitted, *left));
     }
@@ -44,10 +44,9 @@ fn behind(written: &str, effective: Option<&str>) -> RouteWalk {
         decided: effective.is_some(),
         ..RouteWalk::default()
     };
-    walk.asked
-        .push((Some(api("openai")), Some(written.to_owned())));
-    walk.asked
-        .push((Some(api("openrouter")), Some(real.to_owned())));
+    let _ = written; // the record names the model the run resolves, never the one written
+    walk.asked.push(Some(api("openai")));
+    walk.asked.push(Some(api("openrouter")));
     walk.effective.push(effective.map(str::to_owned));
     walk.effective.push(Some(real.to_owned()));
     walk.admitted.extend([(true, None), (true, None)]);
@@ -240,7 +239,7 @@ fn a_rehearsal_never_hands_its_task_to_a_real_route() {
         let asked = AccessRequirement::new()
             .with_via(Some(via.to_owned()))
             .with_protocol(Some(AccessProtocol::Api));
-        walk.asked.push((Some(asked), Some(model.to_owned())));
+        walk.asked.push(Some(asked));
         walk.effective.push(Some(model.to_owned()));
         walk.admitted.push((true, None));
     }
@@ -299,4 +298,76 @@ fn a_real_selection_keeps_its_whole_list() {
     let mut walk = walk(&[CODEX, CLAUDE]);
     walk.keep_rehearsals();
     assert_eq!(walk.count, 2);
+}
+
+/// An API selection over `openai` (its key set or not on this machine) with an `openrouter`
+/// alternative of its own model behind it, for one `agent:` task `t`, resolved as a run does.
+fn api_plan(openai_signed_in: bool) -> crate::ExecutionAccessPlan {
+    use crate::probe::{ExecutionLocus, ProviderProbe, ProviderReadiness};
+    use nika_types::access::{AccessClass, SelectionSite};
+    let probe = |id: &str, configured: bool| {
+        let ready = ProviderReadiness::new(
+            true,
+            configured,
+            None,
+            None,
+            true,
+            ExecutionLocus::Cloud,
+            AccessClass::Api,
+        );
+        ProviderProbe::new(
+            id,
+            true,
+            configured,
+            "",
+            false,
+            ready,
+            "https://api.example.test",
+        )
+    };
+    let api = |via: &str| {
+        AccessRequirement::new()
+            .with_via(Some(via.to_owned()))
+            .with_protocol(Some(AccessProtocol::Api))
+            .written_in(SelectionSite::Agent, SelectionSite::Agent)
+    };
+    let need = crate::ModelNeed::new("openai/gpt-5-mini", false, true);
+    let ask = crate::RouteAsk::new(vec![need], crate::VerbNeeds::new(false, true))
+        .asking(Some(api("openai")))
+        .with_alternatives(vec![(
+            api("openrouter"),
+            Some("openrouter/openai/gpt-5.5".to_owned()),
+        )]);
+    let probes = [probe("openai", openai_signed_in), probe("openrouter", true)];
+    crate::ExecutionAccessPlan::resolve(None, &[("t".to_owned(), ask)], &probes, None)
+}
+
+/// A model only a render decides does not keep a task on a selection the launch refused: nothing
+/// ran there, so the task starts on the first route the launch admits (spec 01 §run · « At
+/// launch »), and only a handover once it started waits for the render.
+#[test]
+fn an_undecided_task_starts_on_the_first_route_the_launch_admits() {
+    let plan = api_plan(false);
+    assert!(plan.is_admitted(), "{:?}", plan.refusal());
+    let walk = RouteWalk::of(Some(&plan), "t", None);
+    assert_eq!(walk.route(), 1, "the signed-out selection is passed");
+    let decided = RouteWalk::of(Some(&plan), "t", Some("openai/gpt-5-mini"));
+    assert_eq!(decided.route(), 1);
+}
+
+/// The record names the model each route was asked: once a render decides a model only it
+/// could, the route that runs it records that model, never `null` (spec 17 §Routes tried).
+#[test]
+fn the_record_names_the_model_a_render_decided() {
+    let plan = api_plan(true);
+    let mut walk = RouteWalk::of(Some(&plan), "t", None);
+    assert_eq!(walk.route(), 0);
+    walk.rendered(Some("openai/gpt-5-mini"));
+    walk.served();
+    assert_eq!(
+        record(&walk)[0]["model"],
+        "openai/gpt-5-mini",
+        "{}",
+        record(&walk)
+    );
 }

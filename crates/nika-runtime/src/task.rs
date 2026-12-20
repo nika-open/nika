@@ -1060,7 +1060,10 @@ where
     fn route_walk(&self, task: &RawTask, wf: &RawWorkflow) -> Mutex<RouteWalk> {
         let model_override = self.model_override.as_deref();
         let record = asked_model(task, wf, model_override);
-        let effective = effective_model(task, wf, model_override, &self.var_overrides);
+        let overrides = &self.var_overrides;
+        let effective = (nika_check::analyzer::resolved_task_models(wf, model_override, overrides))
+            .into_iter()
+            .find_map(|(id, model)| (id == task.id.value).then_some(model));
         let models = (record.as_deref(), effective.as_deref());
         Mutex::new(RouteWalk::of(
             self.access_plan.as_ref(),
@@ -1250,29 +1253,6 @@ fn asked_model(task: &RawTask, wf: &RawWorkflow, model_override: Option<&str>) -
         .or(model_override)
         .or_else(|| wf.model.as_ref().map(|m| m.value.as_str()))?;
     (!model.contains("${{")).then(|| model.to_owned())
-}
-
-/// The model the run resolves for `task` before any dispatch: its own `model:`, else `--model`,
-/// else the envelope's, inputs and defaults applied; `None` when only a render decides it.
-fn effective_model(
-    task: &RawTask,
-    wf: &RawWorkflow,
-    model_override: Option<&str>,
-    overrides: &BTreeMap<String, Value>,
-) -> Option<String> {
-    let resolve =
-        |expr: &str, task| nika_check::analyzer::resolve_model_expr(expr, wf, overrides, task);
-    let own = match &task.action {
-        RawAction::Infer(infer) => infer.model.as_ref(),
-        RawAction::Agent(agent) => agent.model.as_ref(),
-        _ => None,
-    };
-    match own {
-        Some(model) => resolve(&model.value, Some(task)),
-        None => model_override
-            .map(str::to_owned)
-            .or_else(|| resolve(&wf.model.as_ref()?.value, None)),
-    }
 }
 
 /// The refusal a handover meets when the next route's floor per call, at the task's token

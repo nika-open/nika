@@ -28,6 +28,9 @@ pub mod compile_seat;
 pub mod conversation;
 pub mod declaration;
 mod draw_server;
+#[cfg(test)]
+#[cfg(unix)]
+mod fake_program;
 mod hosts;
 pub mod infer;
 mod media;

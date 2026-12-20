@@ -8,7 +8,6 @@
 use super::*;
 use futures_core::Stream as _;
 use nika_kernel::ai::harness::{HarnessEvent, HarnessOutcome, TurnFailureCategory};
-use std::os::unix::fs::PermissionsExt as _;
 use std::time::Duration;
 
 /// The registry's own Antigravity row, its program replaced by a scripted one in `dir`. That
@@ -54,8 +53,7 @@ for line in sys.stdin:
 "#,
         counts = if counts { "True" } else { "False" },
     );
-    std::fs::write(&program, script).expect("script");
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    crate::fake_program::executable(&program, &script);
     let rows = crate::registry::registry_with(&|_| None).expect("the table loads");
     let mut adapter = (rows.into_iter())
         .find(|row| row.adapter.id == "antigravity")

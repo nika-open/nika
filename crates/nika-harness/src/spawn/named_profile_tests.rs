@@ -10,7 +10,6 @@
 use super::*;
 use futures_core::Stream as _;
 use nika_kernel::ai::harness::{HarnessEvent, HarnessOutcome};
-use std::os::unix::fs::PermissionsExt as _;
 use std::time::Duration;
 
 /// The registry's own row `id`, its program replaced by the scripted `agy` in `dir`, which
@@ -65,8 +64,7 @@ for line in sys.stdin:
         methods = methods.to_string_lossy(),
         refuse = refuse.to_string_lossy(),
     );
-    std::fs::write(&program, script).expect("script");
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    crate::fake_program::executable(&program, &script);
     let rows = crate::registry::registry_with(&|_| None).expect("the table loads");
     let mut adapter = (rows.into_iter())
         .find(|row| row.adapter.id == id)

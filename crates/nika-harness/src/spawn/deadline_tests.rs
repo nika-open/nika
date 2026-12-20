@@ -6,7 +6,6 @@
 //! sleeps; the clock is paused, so the 30 s deadline passes at once and is read exactly.
 use super::*;
 use nika_error::traits::NikaErrorCode as _;
-use std::os::unix::fs::PermissionsExt as _;
 
 /// The measured npm layout (`<package>/dist/index.js` beside its bundled
 /// `<package>/node_modules/@openai/codex/bin/codex.js`) around a codex whose `mcp list` never
@@ -19,8 +18,7 @@ fn sleeping_codex(dir: &std::path::Path, mode: u32) -> String {
     std::fs::create_dir_all(codex.parent().expect("bin")).expect("bin");
     let script =
         "#!/bin/sh\ncase \" $* \" in\n  *\" mcp list \"*) exec sleep 600 ;;\nesac\nexit 0\n";
-    std::fs::write(&codex, script).expect("codex");
-    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(mode)).expect("mode");
+    crate::fake_program::write(&codex, script, mode);
     entry.to_string_lossy().into_owned()
 }
 

@@ -1019,8 +1019,6 @@ mod quote_tests;
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
-
     use super::*;
 
     /// The real CLI's `--version` answer on the measured minor and its
@@ -1058,10 +1056,7 @@ mod tests {
     pub(super) fn scripted_codex_with(prelude: &str, body: &str) -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().expect("tempdir");
         let bin = dir.path().join("codex");
-        std::fs::write(&bin, format!("#!/bin/sh\nset -eu\n{prelude}\n{body}\n")).expect("script");
-        let mut permissions = std::fs::metadata(&bin).expect("metadata").permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(&bin, permissions).expect("chmod");
+        crate::fake_program::executable(&bin, &format!("#!/bin/sh\nset -eu\n{prelude}\n{body}\n"));
         (dir, bin)
     }
 

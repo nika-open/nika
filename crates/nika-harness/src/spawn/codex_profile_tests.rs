@@ -7,7 +7,6 @@
 use super::*;
 use crate::authoring::acp::codex;
 use serde_json::{Value, json};
-use std::os::unix::fs::PermissionsExt as _;
 
 /// The measured npm layout (`<package>/dist/index.js`, its bundled
 /// `<package>/node_modules/@openai/codex/bin/codex.js`) around a codex that lists each feature
@@ -23,9 +22,9 @@ pub(super) fn package(dir: &std::path::Path, applies_route: bool) -> String {
     std::fs::create_dir_all(script.parent().expect("bin")).expect("bin");
     let features = crate::infer::tool_free::DISABLED_FEATURES.join(" ");
     let applies = if applies_route { "True" } else { "False" };
-    std::fs::write(
+    crate::fake_program::executable(
         &script,
-        format!(
+        &format!(
             r#"#!/usr/bin/env python3
 import json, sys
 args = sys.argv[1:]
@@ -49,9 +48,7 @@ elif words[:2] == ["mcp", "list"]:
 "#,
             route = codex::APPROVAL_FEATURE,
         ),
-    )
-    .expect("script");
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    );
     entry.to_string_lossy().into_owned()
 }
 

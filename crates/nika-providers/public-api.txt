@@ -3106,6 +3106,202 @@ pub fn nika_providers::system_one::choice_reply(parsed: &serde_json::value::Valu
 pub fn nika_providers::system_one::choice_request(model: &str, id: &str, instructions: &str, state: &serde_json::value::Value, criteria: &serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> serde_json::value::Value
 pub fn nika_providers::system_one::refusal(status: u16, body: &[u8]) -> core::option::Option<nika_providers::system_one::Refusal>
 pub fn nika_providers::system_one::unit(value: core::option::Option<&serde_json::value::Value>) -> core::option::Option<f64>
+pub mod nika_providers::usage
+pub struct nika_providers::usage::McpSpendMarkers
+pub nika_providers::usage::McpSpendMarkers::as_of: alloc::string::String
+pub nika_providers::usage::McpSpendMarkers::catalog: alloc::string::String
+impl core::clone::Clone for nika_providers::usage::McpSpendMarkers
+pub fn nika_providers::usage::McpSpendMarkers::clone(&self) -> nika_providers::usage::McpSpendMarkers
+impl core::cmp::Eq for nika_providers::usage::McpSpendMarkers
+impl core::cmp::PartialEq for nika_providers::usage::McpSpendMarkers
+pub fn nika_providers::usage::McpSpendMarkers::eq(&self, other: &nika_providers::usage::McpSpendMarkers) -> bool
+impl core::fmt::Debug for nika_providers::usage::McpSpendMarkers
+pub fn nika_providers::usage::McpSpendMarkers::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_providers::usage::McpSpendMarkers
+impl<D> owo_colors::OwoColorize for nika_providers::usage::McpSpendMarkers
+impl<T, U> core::convert::Into<U> for nika_providers::usage::McpSpendMarkers where U: core::convert::From<T>
+pub fn nika_providers::usage::McpSpendMarkers::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_providers::usage::McpSpendMarkers where U: core::convert::Into<T>
+pub type nika_providers::usage::McpSpendMarkers::Error = core::convert::Infallible
+pub fn nika_providers::usage::McpSpendMarkers::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_providers::usage::McpSpendMarkers where U: core::convert::TryFrom<T>
+pub type nika_providers::usage::McpSpendMarkers::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_providers::usage::McpSpendMarkers::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_providers::usage::McpSpendMarkers where T: core::clone::Clone
+pub type nika_providers::usage::McpSpendMarkers::Owned = T
+pub fn nika_providers::usage::McpSpendMarkers::clone_into(&self, target: &mut T)
+pub fn nika_providers::usage::McpSpendMarkers::to_owned(&self) -> T
+impl<T> core::any::Any for nika_providers::usage::McpSpendMarkers where T: 'static + ?core::marker::Sized
+pub fn nika_providers::usage::McpSpendMarkers::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_providers::usage::McpSpendMarkers where T: ?core::marker::Sized
+pub fn nika_providers::usage::McpSpendMarkers::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_providers::usage::McpSpendMarkers where T: ?core::marker::Sized
+pub fn nika_providers::usage::McpSpendMarkers::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_providers::usage::McpSpendMarkers where T: core::clone::Clone
+pub unsafe fn nika_providers::usage::McpSpendMarkers::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_providers::usage::McpSpendMarkers
+pub fn nika_providers::usage::McpSpendMarkers::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_providers::usage::McpSpendMarkers where T: 'static
+pub fn nika_providers::usage::McpSpendMarkers::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> typenum::type_operators::Same for nika_providers::usage::McpSpendMarkers
+pub type nika_providers::usage::McpSpendMarkers::Output = T
+pub struct nika_providers::usage::SeatFacts
+pub nika_providers::usage::SeatFacts::context: core::option::Option<(u64, u64)>
+pub nika_providers::usage::SeatFacts::cost_estimate: core::option::Option<alloc::string::String>
+pub nika_providers::usage::SeatFacts::notices: u32
+pub nika_providers::usage::SeatFacts::stop_reason: core::option::Option<alloc::string::String>
+pub nika_providers::usage::SeatFacts::token_ceiling: core::option::Option<&'static str>
+pub nika_providers::usage::SeatFacts::transcript: core::option::Option<alloc::string::String>
+pub nika_providers::usage::SeatFacts::usage_source: core::option::Option<&'static str>
+impl nika_providers::usage::SeatFacts
+pub const nika_providers::usage::SeatFacts::UNREPORTED: &'static str
+impl core::clone::Clone for nika_providers::usage::SeatFacts
+pub fn nika_providers::usage::SeatFacts::clone(&self) -> nika_providers::usage::SeatFacts
+impl core::cmp::Eq for nika_providers::usage::SeatFacts
+impl core::cmp::PartialEq for nika_providers::usage::SeatFacts
+pub fn nika_providers::usage::SeatFacts::eq(&self, other: &nika_providers::usage::SeatFacts) -> bool
+impl core::default::Default for nika_providers::usage::SeatFacts
+pub fn nika_providers::usage::SeatFacts::default() -> nika_providers::usage::SeatFacts
+impl core::fmt::Debug for nika_providers::usage::SeatFacts
+pub fn nika_providers::usage::SeatFacts::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_providers::usage::SeatFacts
+impl<D> owo_colors::OwoColorize for nika_providers::usage::SeatFacts
+impl<T, U> core::convert::Into<U> for nika_providers::usage::SeatFacts where U: core::convert::From<T>
+pub fn nika_providers::usage::SeatFacts::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_providers::usage::SeatFacts where U: core::convert::Into<T>
+pub type nika_providers::usage::SeatFacts::Error = core::convert::Infallible
+pub fn nika_providers::usage::SeatFacts::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_providers::usage::SeatFacts where U: core::convert::TryFrom<T>
+pub type nika_providers::usage::SeatFacts::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_providers::usage::SeatFacts::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_providers::usage::SeatFacts where T: core::clone::Clone
+pub type nika_providers::usage::SeatFacts::Owned = T
+pub fn nika_providers::usage::SeatFacts::clone_into(&self, target: &mut T)
+pub fn nika_providers::usage::SeatFacts::to_owned(&self) -> T
+impl<T> core::any::Any for nika_providers::usage::SeatFacts where T: 'static + ?core::marker::Sized
+pub fn nika_providers::usage::SeatFacts::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_providers::usage::SeatFacts where T: ?core::marker::Sized
+pub fn nika_providers::usage::SeatFacts::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_providers::usage::SeatFacts where T: ?core::marker::Sized
+pub fn nika_providers::usage::SeatFacts::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_providers::usage::SeatFacts where T: core::clone::Clone
+pub unsafe fn nika_providers::usage::SeatFacts::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_providers::usage::SeatFacts
+pub fn nika_providers::usage::SeatFacts::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_providers::usage::SeatFacts where T: 'static
+pub fn nika_providers::usage::SeatFacts::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> typenum::type_operators::Same for nika_providers::usage::SeatFacts
+pub type nika_providers::usage::SeatFacts::Output = T
+pub struct nika_providers::usage::SeatNotices
+pub nika_providers::usage::SeatNotices::count: u64
+pub nika_providers::usage::SeatNotices::listed: alloc::string::String
+impl nika_providers::usage::SeatNotices
+pub fn nika_providers::usage::SeatNotices::push(&self, fields: &mut alloc::vec::Vec<(&'static str, nika_types::resource::Value)>)
+impl core::clone::Clone for nika_providers::usage::SeatNotices
+pub fn nika_providers::usage::SeatNotices::clone(&self) -> nika_providers::usage::SeatNotices
+impl core::cmp::Eq for nika_providers::usage::SeatNotices
+impl core::cmp::PartialEq for nika_providers::usage::SeatNotices
+pub fn nika_providers::usage::SeatNotices::eq(&self, other: &nika_providers::usage::SeatNotices) -> bool
+impl core::fmt::Debug for nika_providers::usage::SeatNotices
+pub fn nika_providers::usage::SeatNotices::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_providers::usage::SeatNotices
+impl<D> owo_colors::OwoColorize for nika_providers::usage::SeatNotices
+impl<T, U> core::convert::Into<U> for nika_providers::usage::SeatNotices where U: core::convert::From<T>
+pub fn nika_providers::usage::SeatNotices::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_providers::usage::SeatNotices where U: core::convert::Into<T>
+pub type nika_providers::usage::SeatNotices::Error = core::convert::Infallible
+pub fn nika_providers::usage::SeatNotices::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_providers::usage::SeatNotices where U: core::convert::TryFrom<T>
+pub type nika_providers::usage::SeatNotices::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_providers::usage::SeatNotices::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_providers::usage::SeatNotices where T: core::clone::Clone
+pub type nika_providers::usage::SeatNotices::Owned = T
+pub fn nika_providers::usage::SeatNotices::clone_into(&self, target: &mut T)
+pub fn nika_providers::usage::SeatNotices::to_owned(&self) -> T
+impl<T> core::any::Any for nika_providers::usage::SeatNotices where T: 'static + ?core::marker::Sized
+pub fn nika_providers::usage::SeatNotices::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_providers::usage::SeatNotices where T: ?core::marker::Sized
+pub fn nika_providers::usage::SeatNotices::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_providers::usage::SeatNotices where T: ?core::marker::Sized
+pub fn nika_providers::usage::SeatNotices::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_providers::usage::SeatNotices where T: core::clone::Clone
+pub unsafe fn nika_providers::usage::SeatNotices::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_providers::usage::SeatNotices
+pub fn nika_providers::usage::SeatNotices::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_providers::usage::SeatNotices where T: 'static
+pub fn nika_providers::usage::SeatNotices::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> typenum::type_operators::Same for nika_providers::usage::SeatNotices
+pub type nika_providers::usage::SeatNotices::Output = T
+pub struct nika_providers::usage::UsageSplit
+pub nika_providers::usage::UsageSplit::attempts: core::option::Option<u32>
+pub nika_providers::usage::UsageSplit::cache_read: core::option::Option<u64>
+pub nika_providers::usage::UsageSplit::cache_write: core::option::Option<u64>
+pub nika_providers::usage::UsageSplit::inference_calls: alloc::vec::Vec<nika_types::cost::inference::InferenceCall>
+pub nika_providers::usage::UsageSplit::input: u64
+pub nika_providers::usage::UsageSplit::mcp_price: core::option::Option<nika_providers::usage::McpSpendMarkers>
+pub nika_providers::usage::UsageSplit::model_reported: core::option::Option<(alloc::string::String, &'static str)>
+pub nika_providers::usage::UsageSplit::model_served: core::option::Option<alloc::string::String>
+pub nika_providers::usage::UsageSplit::notices: core::option::Option<nika_providers::usage::SeatNotices>
+pub nika_providers::usage::UsageSplit::output: u64
+pub nika_providers::usage::UsageSplit::pricing: core::option::Option<alloc::string::String>
+pub nika_providers::usage::UsageSplit::reasoning: core::option::Option<u64>
+pub nika_providers::usage::UsageSplit::response_id: core::option::Option<alloc::string::String>
+pub nika_providers::usage::UsageSplit::retried_on: alloc::vec::Vec<u16>
+pub nika_providers::usage::UsageSplit::route_receipts: core::option::Option<alloc::string::String>
+pub nika_providers::usage::UsageSplit::routes_tried: core::option::Option<alloc::string::String>
+pub nika_providers::usage::UsageSplit::seat: core::option::Option<nika_providers::usage::SeatFacts>
+pub nika_providers::usage::UsageSplit::waited_ms: core::option::Option<u64>
+impl nika_providers::usage::UsageSplit
+pub fn nika_providers::usage::UsageSplit::carried(self) -> core::option::Option<alloc::boxed::Box<Self>>
+pub fn nika_providers::usage::UsageSplit::has_signal(&self) -> bool
+pub fn nika_providers::usage::UsageSplit::join_calls(target: &mut core::option::Option<alloc::boxed::Box<Self>>, prior: &[nika_types::cost::inference::InferenceCall], append_current: bool)
+pub fn nika_providers::usage::UsageSplit::of(usage: &nika_types::token_usage::TokenUsage) -> Self
+pub fn nika_providers::usage::UsageSplit::plus_counts(self, other: &Self) -> Self
+pub fn nika_providers::usage::UsageSplit::retried(&self) -> bool
+pub fn nika_providers::usage::UsageSplit::served_by(self, model_served: core::option::Option<alloc::string::String>, response_id: core::option::Option<alloc::string::String>) -> Self
+pub fn nika_providers::usage::UsageSplit::transported(self, report: &nika_providers::retry::TransportReport) -> Self
+pub fn nika_providers::usage::UsageSplit::unknown_calls(&self) -> core::option::Option<u32>
+pub fn nika_providers::usage::UsageSplit::with_calls(self, calls: &[nika_types::cost::inference::InferenceCall]) -> Self
+pub fn nika_providers::usage::UsageSplit::with_mcp_price(self, markers: core::option::Option<nika_providers::usage::McpSpendMarkers>) -> Self
+impl core::clone::Clone for nika_providers::usage::UsageSplit
+pub fn nika_providers::usage::UsageSplit::clone(&self) -> nika_providers::usage::UsageSplit
+impl core::cmp::Eq for nika_providers::usage::UsageSplit
+impl core::cmp::PartialEq for nika_providers::usage::UsageSplit
+pub fn nika_providers::usage::UsageSplit::eq(&self, other: &nika_providers::usage::UsageSplit) -> bool
+impl core::default::Default for nika_providers::usage::UsageSplit
+pub fn nika_providers::usage::UsageSplit::default() -> nika_providers::usage::UsageSplit
+impl core::fmt::Debug for nika_providers::usage::UsageSplit
+pub fn nika_providers::usage::UsageSplit::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_providers::usage::UsageSplit
+impl<D> owo_colors::OwoColorize for nika_providers::usage::UsageSplit
+impl<T, U> core::convert::Into<U> for nika_providers::usage::UsageSplit where U: core::convert::From<T>
+pub fn nika_providers::usage::UsageSplit::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_providers::usage::UsageSplit where U: core::convert::Into<T>
+pub type nika_providers::usage::UsageSplit::Error = core::convert::Infallible
+pub fn nika_providers::usage::UsageSplit::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_providers::usage::UsageSplit where U: core::convert::TryFrom<T>
+pub type nika_providers::usage::UsageSplit::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_providers::usage::UsageSplit::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_providers::usage::UsageSplit where T: core::clone::Clone
+pub type nika_providers::usage::UsageSplit::Owned = T
+pub fn nika_providers::usage::UsageSplit::clone_into(&self, target: &mut T)
+pub fn nika_providers::usage::UsageSplit::to_owned(&self) -> T
+impl<T> core::any::Any for nika_providers::usage::UsageSplit where T: 'static + ?core::marker::Sized
+pub fn nika_providers::usage::UsageSplit::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_providers::usage::UsageSplit where T: ?core::marker::Sized
+pub fn nika_providers::usage::UsageSplit::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_providers::usage::UsageSplit where T: ?core::marker::Sized
+pub fn nika_providers::usage::UsageSplit::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_providers::usage::UsageSplit where T: core::clone::Clone
+pub unsafe fn nika_providers::usage::UsageSplit::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_providers::usage::UsageSplit
+pub fn nika_providers::usage::UsageSplit::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_providers::usage::UsageSplit where T: 'static
+pub fn nika_providers::usage::UsageSplit::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> typenum::type_operators::Same for nika_providers::usage::UsageSplit
+pub type nika_providers::usage::UsageSplit::Output = T
+pub fn nika_providers::usage::push_mcp_price_fields(fields: &mut alloc::vec::Vec<(&'static str, nika_types::resource::Value)>, cost_usd: core::option::Option<f64>, usage: core::option::Option<&nika_providers::usage::UsageSplit>)
+pub fn nika_providers::usage::push_usage_fields(fields: &mut alloc::vec::Vec<(&'static str, nika_types::resource::Value)>, split: core::option::Option<&nika_providers::usage::UsageSplit>)
 pub mod nika_providers::wire
 #[non_exhaustive] pub enum nika_providers::AdmissionState
 pub nika_providers::AdmissionState::Closed

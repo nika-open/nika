@@ -1137,14 +1137,15 @@ pub enum HarnessError {
         /// What the harness reported, on one bounded line: Nika's words around the adapter's
         /// title.
         reason: String,
-        /// The limit is a spent usage quota, when the adapter's report says so by its shape
-        /// (never by its title): with the instant the quota comes back, when it was read.
+        /// The limit is a spent usage quota or a rate limit, when the adapter's report says so
+        /// by its shape (never by its title): with the instant it comes back, when it was read.
         quota: Option<SeatQuota>,
     },
 }
 
-/// A spent usage quota a seat reported (the `quota` of [`HarnessError::TurnFailed`]), and when it
-/// comes back, when the seat said so in a form that reads to one instant.
+/// A spent usage quota or a rate limit a seat reported (the `quota` of
+/// [`HarnessError::TurnFailed`]), and when it comes back, when the seat said so in a form that
+/// reads to one instant.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct SeatQuota {
@@ -1153,9 +1154,24 @@ pub struct SeatQuota {
     /// The time zone the seat's wall-clock time was read in (an IANA name, or `localtime` when
     /// the system names none).
     pub reset_zone: Option<String>,
+    /// A rate limit (an HTTP 429 the seat's own retries did not outlast), which a later turn
+    /// may pass, rather than a spent allowance: recorded as `limit: rate`.
+    pub rate_limit: bool,
 }
 
 impl SeatQuota {
+    /// A rate limit, coming back at `resets_at` (RFC 3339, UTC, read in `reset_zone`) when the
+    /// seat named when.
+    #[must_use]
+    pub fn rate_limited(resets: Option<(String, String)>) -> Self {
+        let (resets_at, reset_zone) = resets.unzip();
+        Self {
+            resets_at,
+            reset_zone,
+            rate_limit: true,
+        }
+    }
+
     /// A spent quota whose reset was not read.
     #[must_use]
     pub fn unread() -> Self {
@@ -1168,6 +1184,7 @@ impl SeatQuota {
         Self {
             resets_at: Some(resets_at),
             reset_zone: Some(reset_zone),
+            rate_limit: false,
         }
     }
 }

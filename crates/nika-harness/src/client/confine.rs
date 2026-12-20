@@ -16,7 +16,11 @@
 //! A row is found by the adapter's reported name. On a release the row was not measured on
 //! (a carried session) the same mode is selected and read back and the same stricter readings
 //! hold; the witness, and a refusal of the mode before the prompt, add one sentence naming the
-//! release measured and the one the adapter reports.
+//! release measured and the one the adapter reports. A release no row holds (a major none was
+//! measured on, or one the client cannot read, on an adapter measured on several majors) keeps
+//! the hold of the adapter's name: the mode its measured rows share is selected and read back,
+//! or the run refuses before the prompt, and its witness states what the harness does unasked
+//! as unmeasured, never as a row's text.
 //!
 //! Whatever was settled rides `HarnessEvent::SessionConfined` before the prompt, and the
 //! mode is then held for the whole turn: a `config_option_update` or `current_mode_update`
@@ -90,8 +94,11 @@ fn self_approving(entry: Option<&Value>, mode: &str) -> bool {
                 words.push(text.to_ascii_lowercase());
             }
         }
-        if let Some(kind) = entry.pointer("/_meta/kind").and_then(Value::as_str) {
-            words.push(kind.to_ascii_lowercase());
+        // The kind as ACP's `_meta` carries it, and as the AIR extension does (codex-acp 2.x).
+        for pointer in ["/_meta/kind", "/_meta/jetbrains/air/kind"] {
+            if let Some(kind) = entry.pointer(pointer).and_then(Value::as_str) {
+                words.push(kind.to_ascii_lowercase());
+            }
         }
     }
     words
@@ -156,15 +163,34 @@ where
     ) -> Result<(), HarnessError> {
         // The row of the adapter's name, measured or carried by its release: the rule is the
         // row's either way, and a carried session's text names both releases.
-        let release = self.agent_version.as_deref();
-        let boundary = (self.agent_name.as_deref())
-            .and_then(|name| HarnessBoundary::for_release(name, release));
+        let boundary = self.session_boundary();
+        let writes = confinement == HarnessConfinement::WorkspaceWrite;
         let (mode, selected, mut unasked) = if let Some(boundary) = boundary {
-            let writes = confinement == HarnessConfinement::WorkspaceWrite;
             let wanted = boundary.row().mode_for_writes(writes);
-            self.select_confined(sid, session, config, wanted, &boundary)
+            let held = (boundary.row().measured_on, boundary.note());
+            self.select_confined(sid, session, config, wanted, held)
                 .await?;
             (Some(wanted.to_owned()), true, boundary.unasked(writes))
+        } else if let Some((wanted, measured)) = self.shared_mode(writes) {
+            // No row holds this release, but its name has measured rows: their shared mode is
+            // still held, and what it lets the harness do here is stated as unmeasured.
+            let release = self.agent_version.as_deref();
+            let required = unrowed_note(release, wanted, Unrowed::Required);
+            let note = unrowed_note(release, wanted, Unrowed::Held);
+            self.select_confined(
+                sid,
+                session,
+                config,
+                wanted,
+                (measured.as_str(), Some(required)),
+            )
+            .await?;
+            let unasked = format!(
+                "{note} {} {}",
+                nika_types::access::UNMEASURED_HARNESS_UNASKED,
+                nika_types::access::HARNESS_SHARED_RESIDUAL
+            );
+            (Some(wanted.to_owned()), true, unasked)
         } else {
             let current = self.unmeasured_mode(session, config)?;
             let unasked = format!(
@@ -193,21 +219,18 @@ where
     }
 
     /// Select `wanted` through the mode option (read back from its answer) or the legacy
-    /// `session/set_mode` door, or refuse before the prompt. A carried session's refusal ends
-    /// with the sentence naming the release measured and the one the adapter reports.
+    /// `session/set_mode` door, or refuse before the prompt. `measured` names the release(s)
+    /// the mode was measured on; a session on another release (`note`: the sentence naming it)
+    /// ends its refusal with that sentence.
     async fn select_confined(
         &mut self,
         sid: &str,
         session: &wire::NewSessionResult,
         config: Option<&Value>,
         wanted: &str,
-        boundary: &SessionBoundary,
+        (measured, note): (&str, Option<String>),
     ) -> Result<(), HarnessError> {
-        let measured = boundary.row().measured_on;
-        let carried = boundary
-            .note()
-            .map(|note| format!(". {note}"))
-            .unwrap_or_default();
+        let carried = note.map(|note| format!(". {note}")).unwrap_or_default();
         let option = mode_option(config);
         let offered = match option {
             Some(option) => seats::choice_values(option),
@@ -278,17 +301,49 @@ where
         Ok(())
     }
 
-    /// Whether the held mode runs ordinary commands in the harness's own sandbox without asking,
-    /// so a command it asks about asks to leave that sandbox (NIK-274: codex-acp `read-only`).
-    /// Only a measured mode the client selected and read back says so, on any release of the
-    /// adapter the row names: a carried session keeps this stricter reading.
+    /// The row of this session's adapter, measured or carried by the release it reported
+    /// ([`HarnessBoundary::for_release`]): `None` before `initialize`, and on an adapter or a
+    /// release no row holds.
+    pub(super) fn session_boundary(&self) -> Option<SessionBoundary> {
+        let name = self.agent_name.as_deref()?;
+        HarnessBoundary::for_release(name, self.agent_version.as_deref())
+    }
+
+    /// Whether this session's adapter release answers the AIR extension the client declares
+    /// ([`HarnessBoundary::answers_air`]), measured on that release or carried from its major's.
+    pub(super) fn answers_air(&self) -> bool {
+        self.session_boundary()
+            .is_some_and(|boundary| boundary.row().answers_air())
+    }
+
+    /// Whether this session's adapter reported the very release whose AIR asks were measured:
+    /// only there is an ask with no `kind` read as the call it names.
+    pub(super) fn asks_as_measured_air(&self) -> bool {
+        matches!(self.session_boundary(), Some(SessionBoundary::Measured(row)) if row.answers_air())
+    }
+
+    /// Whether a command the harness asks about asks to leave its own sandbox (NIK-274:
+    /// codex-acp `read-only` runs ordinary commands sandboxed without asking). The adapter's
+    /// name alone decides, whatever its release and whatever mode was settled: a carried
+    /// session, one no row holds and one that held no mode all keep this stricter reading.
     pub(super) fn commands_escalate(&self) -> bool {
-        self.confined.is_some()
-            && self
-                .agent_name
-                .as_deref()
-                .and_then(HarnessBoundary::for_agent)
-                .is_some_and(|row| row.asked_command_leaves_sandbox)
+        (self.agent_name.as_deref())
+            .and_then(HarnessBoundary::for_agent)
+            .is_some_and(|row| row.asked_command_leaves_sandbox)
+    }
+
+    /// The mode every measured row of this session's adapter selects for `writes`, and the
+    /// releases they were measured on, when its name has measured rows and they agree on it
+    /// (both Codex rows hold `read-only`). `None` otherwise.
+    fn shared_mode(&self, writes: bool) -> Option<(&'static str, String)> {
+        let name = self.agent_name.as_deref()?;
+        let rows: Vec<HarnessBoundary> = (HarnessBoundary::MEASURED.into_iter())
+            .filter(|row| row.agents.contains(&name))
+            .collect();
+        let mode = rows.first()?.mode_for_writes(writes);
+        let shared = rows.iter().all(|row| row.mode_for_writes(writes) == mode);
+        let measured: Vec<&str> = rows.iter().map(|row| row.measured_on).collect();
+        shared.then(|| (mode, measured.join(" and ")))
     }
 
     /// The session's own mode on an unmeasured adapter: observed, never selected, refused when
@@ -313,6 +368,34 @@ where
         }
         Ok(Some(current))
     }
+}
+
+/// Where a session no measured row holds stands with the mode its measured releases share.
+#[derive(Clone, Copy)]
+enum Unrowed {
+    /// Selected and read back: what the session states it does without asking follows.
+    Held,
+    /// Not offered or not confirmed: the refusal before the prompt ends with it.
+    Required,
+}
+
+/// The sentence a session no measured row holds adds: the release its adapter reports
+/// (repeated as a carried note repeats it), and `wanted`, the mode its measured releases share,
+/// as held before what the session states it does without asking, or as required at the end of
+/// a refusal, in either case without knowing what that mode lets the harness do there.
+fn unrowed_note(reported: Option<&str>, wanted: &str, stand: Unrowed) -> String {
+    let release = match nika_types::access::shown_release(reported) {
+        Some(release) => format!("reports release `{release}`, which no measured row holds"),
+        None => "reports no release Nika can read, so no measured row holds it".to_owned(),
+    };
+    let verb = match stand {
+        Unrowed::Held => "holds",
+        Unrowed::Required => "requires",
+    };
+    format!(
+        "This session's adapter {release}: Nika {verb} the mode `{wanted}` its measured releases \
+         share, and what that mode lets it do on this release is not measured."
+    )
 }
 
 #[cfg(test)]

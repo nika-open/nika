@@ -26,10 +26,7 @@ use tokio::io::{AsyncRead, AsyncWrite, BufReader};
 use tokio::sync::{mpsc, oneshot};
 
 use super::turn::Messages;
-use super::{
-    Driver, ID_INITIALIZE, ID_SESSION_NEW, answered_error, parse_payload, read_bounded_line,
-    session_err,
-};
+use super::{Driver, ID_INITIALIZE, ID_SESSION_NEW, parse_payload, read_bounded_line, session_err};
 use crate::authoring::acp::{
     self, Completion, Deadline, Milestone, OneShot, Phase, Profile, Progress, activity, conclude,
 };
@@ -108,6 +105,7 @@ where
             title_offered: false,
             title_call: None,
             close_offered: false,
+            quota_snapshot: None,
             tool_calls: super::tool_calls::ToolCalls::default(),
             image_requests: super::image_requests::ImageRequests::default(),
             session_folder: None,
@@ -448,11 +446,11 @@ where
                 code,
                 message,
                 kind,
+                resets_at,
             } if current == Some(id) => {
                 if let Some(failed) = turn.take() {
-                    failed
-                        .fail(answered_error(code, message, kind.as_deref()))
-                        .await;
+                    let failure = self.answered(code, message, kind.as_deref(), resets_at);
+                    failed.fail(failure).await;
                 }
             }
             Incoming::Notification { method, params } if method == wire::METHOD_SESSION_UPDATE => {

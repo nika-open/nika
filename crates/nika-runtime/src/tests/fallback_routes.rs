@@ -60,6 +60,9 @@ enum Answer {
     MovesMidTurn,
     /// The turn ran and completed with this text.
     Says(&'static str),
+    /// The prompt went out and the turn failed on a rate limit the seat's own retries did not
+    /// outlast, which lifts this many seconds from now (#2458).
+    RateLimited(i64),
 }
 
 /// A seat that records each session's prompt and model, and answers each session as its script
@@ -94,6 +97,24 @@ impl Seat {
 
     fn asked(&self) -> Vec<(String, Option<String>)> {
         self.asked.lock().expect("asked").clone()
+    }
+}
+
+/// A turn failed on a rate limit that lifts `seconds` from now, as the Codex seat marks one.
+fn rate_limited(seconds: i64) -> HarnessError {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let now_ms = now.map_or(0, |since| {
+        i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+    });
+    let at = crate::retry_safety_tests::utc(now_ms + seconds * 1000);
+    HarnessError::TurnFailed {
+        category: TurnFailureCategory::Limit,
+        retry_offered: true,
+        reason: "the harness reported a rate limit its own retries did not outlast".to_owned(),
+        quota: Some(nika_kernel::ai::harness::SeatQuota::rate_limited(Some((
+            at,
+            "UTC".to_owned(),
+        )))),
     }
 }
 
@@ -161,6 +182,7 @@ impl DynAgentBackend for Seat {
                     Err(turn_failed()),
                 ],
                 Answer::FailsTurn => vec![Err(turn_failed())],
+                Answer::RateLimited(seconds) => vec![Err(rate_limited(seconds))],
                 Answer::Dies => vec![Err(HarnessError::Session {
                     reason: "the adapter exited".to_owned(),
                 })],
@@ -460,6 +482,60 @@ async fn no_failure_once_the_prompt_went_out_ever_hands_over() {
             "{tag}"
         );
     }
+}
+
+/// A seat's rate limit on a route that names an alternative (#2458 with spec 01 §run, Declared
+/// alternatives): the retry waits on the route in force until the limit lifts, and the chain
+/// never moves on, since the prompt went out there. A limit that lifts past the retry's longest
+/// wait is not retried, says why, and does not hand over either.
+#[tokio::test]
+async fn a_rate_limited_route_waits_within_the_route_before_the_chain_moves_on() {
+    let yaml = SEATS.replace(
+        "  write:\n",
+        "  write:\n    retry: { max_attempts: 2, backoff_ms: 1000, backoff_max_ms: 60000 }\n",
+    );
+    let codex = Seat::script(vec![Answer::RateLimited(30), Answer::Serves]);
+    let (ok, events, asked, claude) =
+        run_with("rate-within", &yaml, (codex, &both_seats()), |rt| rt).await;
+    assert!(ok, "{events:?}");
+    assert_eq!(asked.len(), 2, "retried on the route in force");
+    assert!(claude.is_empty(), "the alternative is never asked");
+    let retried: Vec<&Event> = (events.iter())
+        .filter(|e| e.kind == EventKind::TaskRetrying)
+        .collect();
+    assert_eq!(retried.len(), 1);
+    let delay = (retried[0].fields.iter())
+        .find_map(|f| match (&*f.key, &f.value) {
+            ("delay_ms", FieldValue::Int(ms)) => Some(*ms),
+            _ => None,
+        })
+        .expect("a delay");
+    // The run's clock was read when the runtime was built, the reset a moment later.
+    assert!(
+        (25_000..=35_000).contains(&delay),
+        "the retry waits until the limit lifts, not the backoff: {delay}"
+    );
+    assert_eq!(text(terminal(&events), "access_id"), Some("codex"));
+    assert_eq!(
+        routes_tried(&events),
+        Some(json!([entry(0, "codex", MODEL, None)]))
+    );
+    let codex = Seat::new(Answer::RateLimited(6 * 86_400));
+    let (ok, events, asked, claude) =
+        run_with("rate-beyond", &yaml, (codex, &both_seats()), |rt| rt).await;
+    assert!(!ok, "{events:?}");
+    assert_eq!(asked.len(), 1, "not retried");
+    assert!(claude.is_empty(), "the alternative is never asked");
+    let message = text(terminal(&events), "detail").unwrap_or_default();
+    assert!(
+        message.contains("not retried: the seat's limit lifts at")
+            && message.contains("(backoff_max_ms 60000)"),
+        "{message}"
+    );
+    assert_eq!(
+        routes_tried(&events),
+        Some(json!([entry(0, "codex", MODEL, None)]))
+    );
 }
 
 /// A seat whose turn ran and whose agent moved the applied model during it fails the task on

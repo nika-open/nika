@@ -641,10 +641,10 @@ async fn an_adapter_without_a_measured_binding_refuses() {
 /// and the agent it bundles, so nothing is sent.
 #[tokio::test]
 async fn another_release_of_the_measured_adapter_refuses() {
-    for (version, needle) in [
-        (Some("2.6.0"), "release `2.6.0`"),
-        (Some("1.13.10"), "release `1.13.10`"),
-        (None, "no release"),
+    for (version, measured, needle) in [
+        (Some("2.6.0"), "2.16.1", "release `2.6.0`"),
+        (Some("1.13.10"), "1.13.1", "release `1.13.10`"),
+        (None, "2.16.1", "no release"),
     ] {
         let err = dialogue(
             ask(None, None, Some("fast")),
@@ -667,7 +667,7 @@ async fn another_release_of_the_measured_adapter_refuses() {
         .expect_err("refused");
         let reason = selection_refusal(err);
         assert!(
-            reason.contains("is measured on codex-acp 1.13.1")
+            reason.contains(&format!("is measured on codex-acp {measured} "))
                 && reason.contains(needle)
                 && reason.contains("run.access.service_tier: fast"),
             "{reason}"
@@ -680,7 +680,10 @@ async fn another_release_of_the_measured_adapter_refuses() {
 /// release. Nothing is sent.
 #[tokio::test]
 async fn the_refusal_repeats_the_reported_release_as_the_note_does() {
-    for (version, answers_as) in [("1.13.1` x", "release `1.13.1? x`"), (" \t", "no release")] {
+    for (version, measured, answers_as) in [
+        ("1.13.1` x", "1.13.1", "release `1.13.1? x`"),
+        (" \t", "2.16.1", "no release"),
+    ] {
         let err = dialogue(
             ask(None, None, Some("fast")),
             move |mut r, mut w| async move {
@@ -696,7 +699,7 @@ async fn the_refusal_repeats_the_reported_release_as_the_note_does() {
             selection_refusal(err),
             format!(
                 "`run.access.service_tier: fast` cannot be applied: the speed control of \
-                 `{CODEX_ACP}` is measured on codex-acp 1.13.1 and this session answers as \
+                 `{CODEX_ACP}` is measured on codex-acp {measured} and this session answers as \
                  {answers_as} — what its `fast-mode` option does on a turn is not measured for \
                  that release (install the measured release, or remove the key to keep its own \
                  tier; no prompt was sent)"
@@ -739,7 +742,8 @@ async fn a_codex_session_with_only_a_legacy_model_list_never_reaches_the_tier() 
     };
     assert!(
         reason.contains("offers no model `opus`")
-            && reason.ends_with("so its legacy model list is not used"),
+            && reason.contains("so its legacy model list is not used")
+            && reason.ends_with("`npm i -g @agentclientprotocol/codex-acp@2.16.1`"),
         "{reason}"
     );
 }

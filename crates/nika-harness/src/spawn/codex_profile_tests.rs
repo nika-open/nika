@@ -16,6 +16,25 @@ use std::os::unix::fs::PermissionsExt as _;
 /// `applies_route: false` is a codex whose route stays off whatever it is told. Each listing it
 /// answers is logged, one line, in `codex.js.calls` beside it.
 pub(super) fn package(dir: &std::path::Path, applies_route: bool) -> String {
+    package_on(dir, applies_route, "0.156.1", true)
+}
+
+/// The catalog a scripted codex ships: one model whose own entry shows it tools.
+const SHIPPED: &str = r#"{"models": [{"slug": "gpt-6.3-astra", "display_name": "6.3 Astra",
+    "tool_mode": "code_mode_only", "apply_patch_tool_type": "freeform",
+    "experimental_supported_tools": ["clock"]}]}"#;
+
+/// [`package`] around a codex that prints `codex-cli <version>`; on a 0.178 minor it lists
+/// `worktrees` and `realtime_conversation` at the stage `removed`, on whatever it is told, as
+/// the real 0.178.0 does, and renders its catalog: the one it ships ([`SHIPPED`]) for
+/// `debug models --bundled`, and for `debug models` the file `model_catalog_json` names when
+/// `honors_catalog`, else the shipped one again.
+pub(super) fn package_on(
+    dir: &std::path::Path,
+    applies_route: bool,
+    version: &str,
+    honors_catalog: bool,
+) -> String {
     let entry = dir.join("codex-acp/dist/index.js");
     std::fs::create_dir_all(entry.parent().expect("dist")).expect("dist");
     std::fs::write(&entry, "// the adapter's entry point").expect("entry");
@@ -34,9 +53,19 @@ if not {applies}:
     told["features.{route}"] = "false"
 words = [a for i, a in enumerate(args) if a != "-c" and (i == 0 or args[i - 1] != "-c")]
 open(__file__ + ".calls", "a").write(" ".join(words) + "\n")
-if words[:2] == ["features", "list"]:
+if words == ["--version"]:
+    print("codex-cli {version}")
+elif words[:2] == ["features", "list"]:
     for name in "{features}".split():
-        print(name, "stable", told.get("features." + name, "true"))
+        if "{version}".startswith("0.178.") and name in ("worktrees", "realtime_conversation"):
+            print(name, "removed", "true")
+        else:
+            print(name, "stable", told.get("features." + name, "true"))
+elif words[:3] == ["debug", "models", "--bundled"]:
+    print({shipped:?})
+elif words[:2] == ["debug", "models"]:
+    path = told.get("model_catalog_json")
+    print(open(json.loads(path)).read() if path and {honors} else {shipped:?})
 elif words[:2] == ["mcp", "list"]:
     servers = {{"olympus": True}}
     for key, value in told.items():
@@ -48,6 +77,8 @@ elif words[:2] == ["mcp", "list"]:
     print(json.dumps([{{"name": name, "enabled": on}} for name, on in servers.items()]))
 "#,
             route = codex::APPROVAL_FEATURE,
+            shipped = SHIPPED.replace('\n', " "),
+            honors = if honors_catalog { "True" } else { "False" },
         ),
     )
     .expect("script");
@@ -74,18 +105,112 @@ async fn a_conversation_reads_codexs_approval_route_back_on() {
     let dir = tempfile::tempdir().expect("dir");
     let row = HarnessAdapter::new("codex", package(dir.path(), true)).expect("id");
     let harness = SpawnedHarness::new(row);
-    let env = (harness.codex_profile_env(Some(("nika", nika_server()))))
+    let (env, catalog) = (harness.codex_profile_env(Some(("nika", nika_server()))))
         .await
         .expect("the conversation profile holds");
+    assert!(
+        catalog.is_none(),
+        "codex-cli 0.156 takes the features alone"
+    );
     let config = config_of(&env);
     assert_eq!(config["features"][codex::APPROVAL_FEATURE], json!(true));
     assert_eq!(config["mcp_servers"]["olympus"], json!({"enabled": false}));
     assert_eq!(config["mcp_servers"]["nika"], nika_server());
-    let completion = (harness.codex_profile_env(None))
+    let (completion, _) = (harness.codex_profile_env(None))
         .await
         .expect("the completion profile holds");
     let config = config_of(&completion);
     assert_eq!(config["features"][codex::APPROVAL_FEATURE], json!(false));
+}
+
+/// codex-cli 0.178 (bundled by codex-acp 2.16.1) takes the catalog half: the catalog it ships
+/// is handed back with every tool setting neutral, from a private directory the seat keeps,
+/// and read back in effect; its two `removed` features are forgiven, as on the `codex exec`
+/// profile of a catalog minor.
+#[tokio::test]
+async fn codex_0_178_hands_its_catalog_back_neutral_and_reads_it_in_effect() {
+    let dir = tempfile::tempdir().expect("dir");
+    let entry = package_on(dir.path(), true, "0.178.0", true);
+    let harness = SpawnedHarness::new(HarnessAdapter::new("codex", entry).expect("id"));
+    let (env, catalog) = (harness.codex_profile_env(None))
+        .await
+        .expect("the profile holds on 0.178");
+    let catalog = catalog.expect("a catalog was handed over");
+    let config = config_of(&env);
+    let file = config["model_catalog_json"].as_str().expect("a path");
+    assert!(
+        std::path::Path::new(file).starts_with(catalog.path()),
+        "{file}"
+    );
+    let handed: Value =
+        serde_json::from_str(&std::fs::read_to_string(file).expect("the file")).expect("JSON");
+    let model = &handed["models"][0];
+    assert_eq!(model["slug"], "gpt-6.3-astra");
+    assert_eq!(model["tool_mode"], Value::Null);
+    assert_eq!(model["apply_patch_tool_type"], Value::Null);
+    assert_eq!(model["experimental_supported_tools"], json!([]));
+    assert_eq!(model["display_name"], "6.3 Astra", "the rest is kept");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(file).expect("meta").permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    let calls = std::fs::read_to_string(
+        dir.path()
+            .join("codex-acp/node_modules/@openai/codex/bin/codex.js.calls"),
+    )
+    .expect("calls");
+    let words: Vec<&str> = calls.lines().collect();
+    assert_eq!(
+        words,
+        [
+            "--version",
+            "mcp list --json",
+            "features list",
+            "mcp list --json",
+            "debug models --bundled",
+            "debug models"
+        ]
+    );
+    // The directory goes with the last holder.
+    let path = catalog.path().to_path_buf();
+    drop(catalog);
+    assert!(!path.exists());
+}
+
+/// A catalog the binary does not take, and a minor no measured release bundles, open nothing.
+#[tokio::test]
+async fn an_ignored_catalog_or_an_unmeasured_minor_opens_nothing() {
+    let dir = tempfile::tempdir().expect("dir");
+    let entry = package_on(dir.path(), true, "0.178.0", false);
+    let harness = SpawnedHarness::new(HarnessAdapter::new("codex", entry).expect("id"));
+    let refused = (harness.codex_profile_env(None))
+        .await
+        .expect_err("the catalog in effect keeps its tools");
+    let HarnessError::Refused { reason } = refused else {
+        panic!("a refusal: {refused:?}");
+    };
+    assert!(
+        reason.contains("the catalog in effect keeps gpt-6.3-astra.tool_mode"),
+        "{reason}"
+    );
+    let dir = tempfile::tempdir().expect("dir");
+    let entry = package_on(dir.path(), true, "0.177.4", true);
+    let harness = SpawnedHarness::new(HarnessAdapter::new("codex", entry).expect("id"));
+    let refused = (harness.codex_profile_env(None))
+        .await
+        .expect_err("an unmeasured minor");
+    let HarnessError::Refused { reason } = refused else {
+        panic!("a refusal: {refused:?}");
+    };
+    assert!(
+        reason.contains(
+            "the codex it bundles is codex-cli 0.177, and the profile was measured on codex-cli \
+             0.178, 0.156 only"
+        ),
+        "{reason}"
+    );
 }
 
 /// A codex whose route stays off opens no conversation, and the refusal names the feature: on

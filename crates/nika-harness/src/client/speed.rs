@@ -111,6 +111,8 @@ where
             self.agent_name.clone(),
             self.agent_version.clone(),
         ));
+        let air = self.answers_air();
+        self.media.answering_air(air);
     }
 
     /// The selections that depend on the model, in order: the effort, then the
@@ -185,13 +187,13 @@ where
             )));
         };
         let agent = self.agent_name.clone().unwrap_or_default();
-        let Some(binding) = ServiceTierBinding::for_agent(&agent) else {
+        let release = self.agent_version.clone();
+        let Some(binding) = ServiceTierBinding::for_release(&agent, release.as_deref()) else {
             return Err(refusal(format!(
                 "{field} cannot be applied: no speed control is measured for the harness that \
                  answers as `{agent}` — remove the key to keep its own tier (no prompt was sent)"
             )));
         };
-        let release = self.agent_version.clone();
         if !release.as_deref().is_some_and(|v| binding.measures(v)) {
             return Err(refusal(format!(
                 "{field} cannot be applied: the speed control of `{agent}` is measured on {} \
@@ -261,7 +263,10 @@ where
     /// advertised as measured, or its current value is not a string. Only a
     /// session whose release was judged at selection ever asks.
     fn current_service_tier(&self, config: Option<&Value>) -> Option<String> {
-        let binding = ServiceTierBinding::for_agent(self.agent_name.as_deref()?)?;
+        let binding = ServiceTierBinding::for_release(
+            self.agent_name.as_deref()?,
+            self.agent_version.as_deref(),
+        )?;
         effort::current(tier_option(config, &binding).ok()?)
     }
 

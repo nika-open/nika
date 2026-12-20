@@ -1251,14 +1251,12 @@ where
                 Err(err) => {
                     let refused = verb_outcome::proven_seat_refusal(seat_id, &err, access.as_ref());
                     let left = served_nothing::infer(&err);
-                    Dispatched::verb_err_spent(
-                        format!("infer · seat {seat_id}"),
-                        &err,
-                        (None, None, None),
-                    )
-                    .with_access_refused(refused)
-                    .with_failed_access(access.map(|lane| err.witnessed(lane)))
-                    .with_served_nothing(left)
+                    let (split, spend) = verb_outcome::harness_infer_failure_spend(&err);
+                    Dispatched::verb_err_spent(format!("infer · seat {seat_id}"), &err, spend)
+                        .with_failed_usage(split)
+                        .with_access_refused(refused)
+                        .with_failed_access(access.map(|lane| err.witnessed(lane)))
+                        .with_served_nothing(left)
                 }
             };
         }

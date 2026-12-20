@@ -69,6 +69,13 @@ impl fmt::Display for AdapterRelease {
     }
 }
 
+/// The major number a reported release starts with (`2` for `2.17.0` and for `2.17.0-beta.1`):
+/// its digits before the first dot, read as one component is. `None` when it starts with none.
+/// Only the choice of a carried row reads it; a measured release is always compared whole.
+pub(super) fn major_of(reported: &str) -> Option<u32> {
+    number(reported.split('.').next()?)
+}
+
 /// The release an adapter reported, when it reported one: an empty or blank text is none.
 pub(super) fn reported_release(reported: Option<&str>) -> Option<&str> {
     reported.filter(|release| !release.trim().is_empty())
@@ -113,6 +120,16 @@ fn shown(reported: &str) -> String {
 mod tests {
     use super::*;
     use alloc::string::ToString;
+
+    #[test]
+    fn a_major_is_read_from_the_leading_component_only() {
+        assert_eq!(major_of("2.17.0"), Some(2));
+        assert_eq!(major_of("2.16.1-beta.1"), Some(2));
+        assert_eq!(major_of("1"), Some(1));
+        for none in ["", "v2.0.0", "02.1.0", " 2.1.0", "nightly", ".1.0"] {
+            assert_eq!(major_of(none), None, "{none:?}");
+        }
+    }
 
     #[test]
     fn a_release_is_read_strictly_and_printed_as_read() {

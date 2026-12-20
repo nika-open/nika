@@ -84,7 +84,7 @@ impl Completion {
 pub(crate) enum Profile {
     /// claude-agent-acp 0.81.1.
     ClaudeCode,
-    /// codex-acp 1.13.1 (codex 0.156.1).
+    /// codex-acp 2.16.1 (codex 0.178.0) and 1.13.1 (codex 0.156.1).
     Codex,
 }
 
@@ -113,10 +113,47 @@ impl Profile {
         }
     }
 
-    /// The exact adapter version the profile was audited on.
+    /// The newest adapter version the profile was audited on.
     pub(crate) const fn version(self) -> &'static str {
         self.identity().1
     }
+
+    /// Every adapter version the profile was audited on for `role`, newest first: a
+    /// conversation only where one was measured.
+    pub(crate) fn versions(self, role: Completion) -> Vec<&'static str> {
+        match self {
+            Self::ClaudeCode => vec![VERSION],
+            Self::Codex => (codex::MEASURED.iter())
+                .filter(|measured| role != Completion::Conversation || measured.conversation)
+                .map(|measured| measured.adapter)
+                .collect(),
+        }
+    }
+}
+
+/// What the measured releases of the seat `seat`'s adapter serve, when a Session conversation
+/// was not measured on all of them: the releases measured for one-shots only serve `agent:` and
+/// `infer:`, and a Session conversation refuses there, so it stays on a release it was measured
+/// on. The sentence `nika doctor` adds to its advice to update an adapter. `None` for a seat
+/// with no audited profile, one whose every measured release serves a conversation, and one
+/// with no release measured for a conversation.
+#[must_use]
+pub fn conversation_note(seat: &str) -> Option<String> {
+    let profile = Profile::for_seat(seat)?;
+    let conversing = profile.versions(Completion::Conversation);
+    let one_shots: Vec<&str> = (profile.versions(Completion::Infer).into_iter())
+        .filter(|release| !conversing.contains(release))
+        .collect();
+    let kept = *conversing.first()?;
+    if one_shots.is_empty() {
+        return None;
+    }
+    let (one_shots, conversing) = (one_shots.join(" and "), conversing.join(" and "));
+    Some(format!(
+        "{one_shots} serves `agent:` and `infer:`; a Session conversation is measured only on \
+         {conversing} and refuses on {one_shots}, so it stays on {kept} until a newer release is \
+         measured for it"
+    ))
 }
 
 /// One audited one-shot: the role that asked and the adapter profile it runs under.
@@ -149,7 +186,7 @@ impl OneShot {
         }
     }
 
-    /// The exact adapter version the profile was audited on.
+    /// The newest adapter version the profile was audited on.
     pub(crate) const fn version(self) -> &'static str {
         self.profile.version()
     }
@@ -161,17 +198,21 @@ pub(crate) fn refusal(reason: &str) -> HarnessError {
     }
 }
 
-/// Exact local admission, checked on the active connection before session/new.
+/// Exact local admission, checked on the active connection before session/new: the adapter's
+/// name, one of the exact releases its profile was audited on for this role, and ACP v1.
 /// A future version requires a renewed contract test; a name alone grants nothing.
 pub(crate) fn admit(init: &Value, one_shot: OneShot) -> Result<(), HarnessError> {
-    let (name, version) = one_shot.profile.identity();
+    let (name, _) = one_shot.profile.identity();
+    let versions = one_shot.profile.versions(one_shot.role);
+    let reported = init.pointer("/agentInfo/version").and_then(Value::as_str);
     if init.pointer("/agentInfo/name").and_then(Value::as_str) != Some(name)
-        || init.pointer("/agentInfo/version").and_then(Value::as_str) != Some(version)
+        || !reported.is_some_and(|reported| versions.contains(&reported))
         || init.get("protocolVersion").and_then(Value::as_u64) != Some(1)
     {
         return Err(refusal(&format!(
-            "{} requires the audited {name} {version} profile; no native or API fallback",
-            one_shot.label()
+            "{} requires the audited {name} {} profile; no native or API fallback",
+            one_shot.label(),
+            versions.join(" or ")
         )));
     }
     Ok(())
@@ -445,7 +486,11 @@ pub(crate) async fn run(
             HarnessEvent::Notice { .. } => {}
             HarnessEvent::Completed { outcome } if outcome.images.is_empty() => {
                 progress.reach(Phase::Completion);
-                return completed(*outcome, one_shot.version());
+                // The release admitted at `initialize` (`admit`): one of the audited ones.
+                let attested = (outcome.agent_info.as_ref())
+                    .and_then(|info| info.version.clone())
+                    .unwrap_or_else(|| one_shot.version().to_owned());
+                return completed(*outcome, &attested);
             }
             HarnessEvent::PermissionAsked { reply, .. }
             | HarnessEvent::EscalationAsked { reply, .. } => {

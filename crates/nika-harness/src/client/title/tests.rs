@@ -540,7 +540,8 @@ async fn a_conversation_records_what_the_adapter_answered_to_its_title() {
         let (mut agent, read, write) = pipe();
         let script = tokio::spawn(async move {
             let hello = agent.expect("initialize").await;
-            let init = initialized(codex::NAME, codex::VERSION, &capabilities);
+            // The release a conversation is admitted on.
+            let init = initialized(codex::NAME, "1.13.1", &capabilities);
             agent.reply(&hello["id"], init).await;
             let new = agent.expect("session/new").await;
             let configured = json!({"sessionId": "s-title", "configOptions": codex_modes("agent")});

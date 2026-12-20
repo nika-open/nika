@@ -2,6 +2,7 @@
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Model choice dialogues: an explicit variant never degrades to its family.
 use super::*;
+use nika_types::access::HarnessBoundary;
 
 const BASE: &str = "gpt-6-astra";
 const HIGH: &str = "gpt-6-astra[high]";
@@ -712,7 +713,13 @@ async fn a_named_model_on_an_option_only_seat_never_falls_back_to_set_model() {
             "openai/opus",
             nothing,
         ),
-        ((codex, "1.12.0"), legacy_only, "openai/opus", nothing),
+        (
+            (codex, "1.12.0"),
+            legacy_only.clone(),
+            "openai/opus",
+            nothing,
+        ),
+        ((codex, "2.16.1"), legacy_only, "openai/opus", nothing),
         (
             (codex, "1.13.1"),
             beside_an_option.clone(),
@@ -754,10 +761,12 @@ async fn a_named_model_on_an_option_only_seat_never_falls_back_to_set_model() {
                     reason.contains(offers),
                     "the legacy ids are not offered: {reason}"
                 );
-                assert!(
-                    reason.ends_with("so its legacy model list is not used"),
-                    "{reason}"
-                );
+                // An adapter older than its seat's newest measured release is told the one to
+                // install: the list it gives is its own release's (#2475).
+                let newer = HarnessBoundary::newer_release_hint(agent.0, Some(agent.1));
+                let tail = newer.map_or_else(String::new, |hint| format!("; {hint}"));
+                let unused = "so its legacy model list is not used";
+                assert!(reason.ends_with(&format!("{unused}{tail}")), "{reason}");
             }
             other => panic!("expected a selection refusal on {agent:?}, got {other}"),
         }

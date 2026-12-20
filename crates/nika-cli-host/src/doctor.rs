@@ -1715,6 +1715,39 @@ fn harness_finding_from_parts(
     )
 }
 
+/// The fix of a seat whose adapter, at `version`, is older than the newest release its seat
+/// was measured on (#2475): the models a seat lists are its adapter's own, so an older one can
+/// hide newer ones. When a Session conversation was not measured on that newest release, the
+/// fix says what each release serves ([`with_conversation_note`]). `None` on the newest release,
+/// a later one, or no version read.
+#[cfg(feature = "access-harness")]
+fn newer_adapter_fix(id: &str, version: Option<(u32, u32)>) -> Option<String> {
+    let (major, minor) = version?;
+    let newer = nika_types::access::HarnessBoundary::newer_release(id, (major, minor, None))?;
+    Some(with_conversation_note(
+        id,
+        format!(
+            "its adapter lists only the models its own release knows; update it to {} {}, the \
+             newest release measured for this engine: `{}`",
+            newer.package,
+            newer.release,
+            newer.install()
+        ),
+    ))
+}
+
+/// An advice to update the seat `id`'s adapter, followed by what its measured releases serve
+/// when a Session conversation was not measured on all of them
+/// ([`nika_harness::conversation_note`]): the update serves `agent:` and `infer:`, and a
+/// conversation stays on the release it was measured on.
+#[cfg(feature = "access-harness")]
+pub(crate) fn with_conversation_note(id: &str, advice: String) -> String {
+    match nika_harness::conversation_note(id) {
+        Some(note) => format!("{advice}; {note}"),
+        None => advice,
+    }
+}
+
 /// The runtime row of one seat, its sign-in told by the `witness` that read it.
 #[cfg(feature = "access-harness")]
 fn harness_finding_witnessed(
@@ -1756,15 +1789,16 @@ fn harness_finding_witnessed(
             fix: Some(serves.to_owned()),
         };
     }
+    let newer = newer_adapter_fix(id, version);
     match (product_present, version, authenticated) {
         (_, Some((major, minor)), Some(true)) => Finding {
-            level: Level::Ok,
+            level: newer.as_ref().map_or(Level::Ok, |_| Level::Warn),
             label: "runtime".to_owned(),
             detail: format!(
                 "{id} — {display} · detected (v{major}.{minor}) · {} · `--access {id}`",
                 witness.signed_in()
             ),
-            fix: None,
+            fix: newer,
         },
         (_, Some((major, minor)), _) => Finding {
             // A login check that did not answer observed nothing: unknown,

@@ -1338,6 +1338,7 @@ mod tests {
             names,
             [
                 ("gemini-cli", "gemini-cli 0.62.0".to_owned()),
+                ("codex", "@agentclientprotocol/codex-acp 2.16.1".to_owned()),
                 ("codex", "@agentclientprotocol/codex-acp 1.13.1".to_owned()),
                 (
                     "claude-code",
@@ -1372,10 +1373,10 @@ mod tests {
                 other => panic!("an unavailable adapter, got {other:?}"),
             };
         assert_eq!(
-            refused(&codex, answer("@agentclientprotocol/codex-acp", "2.12.0")),
-            "adapter `codex`: handshake version 2.12 is outside the pin (>= 0.16 · major <= \
-             1); install the release its boundary was measured on, \
-             @agentclientprotocol/codex-acp 1.13.1"
+            refused(&codex, answer("@agentclientprotocol/codex-acp", "3.0.0")),
+            "adapter `codex`: handshake version 3.0 is outside the pin (>= 0.16 · major <= \
+             2); install the release its boundary was measured on, \
+             @agentclientprotocol/codex-acp 2.16.1"
         );
         assert_eq!(
             refused(
@@ -1402,6 +1403,15 @@ mod tests {
             codex.judge_handshake(&codex_older).ok(),
             Some(Some((1, 12)))
         );
+        // Both measured majors are inside the pin, the 2.x line from its first release.
+        for (version, seen) in [("1.13.1", (1, 13)), ("2.16.1", (2, 16)), ("2.0.0", (2, 0))] {
+            let init = answer("@agentclientprotocol/codex-acp", version);
+            assert_eq!(
+                codex.judge_handshake(&init).ok(),
+                Some(Some(seen)),
+                "{version}"
+            );
+        }
     }
 
     #[test]

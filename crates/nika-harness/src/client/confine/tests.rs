@@ -53,10 +53,12 @@ fn codex_modes(current: &str) -> Value {
                     mode("agent-full-access", "Full access", "full_access")]}])
 }
 
-/// The release a named adapter reports in these dialogues: the one its row was measured on,
-/// so each session below is a measured one unless it says otherwise.
+/// The release a named adapter reports in these dialogues: one its oldest row was measured
+/// on, so each session below is a measured one unless it says otherwise. On codex that is
+/// 1.13.1, whose shapes these dialogues speak; 2.16.1's are spoken where a test names it.
 fn measured_release(name: &str) -> String {
-    HarnessBoundary::for_agent(name)
+    (HarnessBoundary::MEASURED.iter())
+        .rfind(|row| row.agents.contains(&name))
         .and_then(|row| row.releases.first().map(ToString::to_string))
         .unwrap_or_else(|| "1.0.0".to_owned())
 }
@@ -1011,7 +1013,9 @@ async fn a_carried_release_keeps_the_rule_and_names_both_releases() {
         ((claude, Some("next")), claude_modes.clone(), "default"),
         ((claude, None), claude_modes, "default"),
         ((codex, Some("1.13.1")), codex_modes.clone(), "read-only"),
-        ((codex, Some("1.12.0")), codex_modes, "read-only"),
+        ((codex, Some("1.12.0")), codex_modes.clone(), "read-only"),
+        ((codex, Some("2.16.1")), codex_modes.clone(), "read-only"),
+        ((codex, Some("2.17.0")), codex_modes, "read-only"),
     ];
     for (agent, modes, mode) in cases {
         for confinement in [
@@ -1024,7 +1028,9 @@ async fn a_carried_release_keeps_the_rule_and_names_both_releases() {
                 json!({"sessionId": "s-confine", "configId": "mode", "value": mode}),
                 "{agent:?}: the row's asking mode is selected"
             );
-            let row = HarnessBoundary::for_agent(agent.0).expect("a measured row");
+            // The row of the reported release, else of its major release.
+            let session = HarnessBoundary::for_release(agent.0, agent.1).expect("a row");
+            let row = session.row();
             let writes = confinement == HarnessConfinement::WorkspaceWrite;
             let mut text = match carried_sentence(&row, agent.1) {
                 None => row.unasked(writes),
@@ -1213,6 +1219,228 @@ async fn a_carried_codex_release_still_reads_a_command_ask_as_leaving_its_sandbo
     }
 }
 
+/// codex-acp 2.16.1's mode option, as its `session/new` reports it (2026-12-17): `read-only`
+/// is a read-only sandbox there, and a session starts in the mode the user's configuration
+/// names.
+fn codex_2_modes(current: &str) -> Value {
+    let kind = |kind: &str| json!({"jetbrains": {"air": {"version": 1, "kind": kind}}});
+    let mode =
+        |value: &str, name: &str, k: &str| json!({"value": value, "name": name, "_meta": kind(k)});
+    json!([{"id": "mode", "name": "Mode", "category": "mode", "type": "select",
+        "currentValue": current,
+        "options": [mode("read-only", "Read-only", "standard"),
+                    mode("workspace-write", "Workspace access", "standard"),
+                    mode("agent", "Auto review", "auto_review"),
+                    mode("agent-full-access", "Full access", "full_access")]}])
+}
+
+/// One ask as the engine saw it with its kind: `(question, kind, paths named, escalation)`.
+type Kinded = (String, Option<String>, usize, Option<HarnessEscalation>);
+
+/// The AIR permission presentation codex-acp 2.16.1 puts on an ask.
+fn air_permission(title: &str, description: Option<&str>) -> Value {
+    let mut permission = json!({"version": 1, "title": title});
+    if let Some(description) = description {
+        permission["description"] = json!(description);
+    }
+    json!({"jetbrains": {"air": {"version": 1, "permission": permission}}})
+}
+
+/// A session whose peer answers as codex-acp 2.16.1, holds `read-only`, then for each of
+/// `turns` announces the call and asks about it: what the engine saw of each ask
+/// ([`asks_after_calls`]).
+async fn codex_2_asks(turns: Vec<(Value, Value, Value)>) -> Vec<Kinded> {
+    asks_after_calls(
+        ("@agentclientprotocol/codex-acp", Some("2.16.1")),
+        (
+            codex_2_modes("agent-full-access"),
+            codex_2_modes("read-only"),
+        ),
+        turns,
+    )
+    .await
+}
+
+/// A session whose peer answers as `agent`, starts in the mode option `start`, holds `held`
+/// once the client selects its mode, then for each of `turns` announces the call and asks about
+/// it: what the engine saw of each ask. A plain ask is answered `Deny`, an escalation left
+/// unanswered.
+async fn asks_after_calls(
+    agent: (&'static str, Option<&'static str>),
+    (start, held): (Value, Value),
+    turns: Vec<(Value, Value, Value)>,
+) -> Vec<Kinded> {
+    let (ours, theirs) = tokio::io::duplex(64 * 1024);
+    let (client_read, client_write) = tokio::io::split(ours);
+    let (agent_read, mut w) = tokio::io::split(theirs);
+    let mut r = BufReader::new(agent_read);
+    tokio::spawn(async move {
+        handshake_at(&mut r, &mut w, agent, json!({"configOptions": start})).await;
+        let set = read(&mut r).await;
+        assert_eq!(set["params"]["value"], held[0]["currentValue"], "{agent:?}");
+        let held = json!({"jsonrpc": "2.0", "id": set["id"], "result": {"configOptions": held}});
+        write(&mut w, &held).await;
+        let prompt = read(&mut r).await;
+        for (i, (call, tool_call, meta)) in turns.into_iter().enumerate() {
+            let update = json!({"jsonrpc": "2.0", "method": "session/update",
+                "params": {"sessionId": "s-confine", "update": call}});
+            write(&mut w, &update).await;
+            let id = format!("ask-{i}");
+            let ask = json!({"jsonrpc": "2.0", "id": id, "method": "session/request_permission",
+                "params": {"sessionId": "s-confine", "toolCall": tool_call, "_meta": meta,
+                    "options": [{"optionId": "allow_once", "name": "Yes", "kind": "allow_once"}]}});
+            write(&mut w, &ask).await;
+            assert_eq!(read(&mut r).await["id"], id);
+        }
+        end_turn(&mut w, &prompt).await;
+    });
+    let request = request(HarnessConfinement::ReadOnly);
+    let mut stream = crate::client::drive(client_read, client_write, request);
+    let mut seen = Vec::new();
+    loop {
+        match std::future::poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
+            Some(Ok(HarnessEvent::PermissionAsked {
+                question,
+                reply,
+                kind,
+                locations,
+                ..
+            })) => {
+                seen.push((question, kind, locations.len(), None));
+                reply.respond(PermissionDecision::Deny);
+            }
+            Some(Ok(HarnessEvent::EscalationAsked {
+                question,
+                reply,
+                kind,
+                escalation,
+                ..
+            })) => {
+                seen.push((question, kind, 0, Some(escalation)));
+                drop(reply);
+            }
+            Some(Ok(_)) => {}
+            Some(Err(e)) => panic!("stream error: {e}"),
+            None => return seen,
+        }
+    }
+}
+
+/// codex-acp 2.16.1 announces a call with its kind, then asks about it with no kind and its
+/// presentation under the AIR extension's key (measured 2026-12-17). The ask is an update of
+/// that call, so it keeps the call's kind: in `read-only`, the command ask still asks to leave
+/// the sandbox, with its reason, and the edit ask is judged as an edit of the paths it names.
+/// An ask about a call announced with no kind stays without one.
+#[tokio::test]
+async fn a_codex_2_ask_without_a_kind_keeps_the_kind_its_call_was_announced_with() {
+    let command = "/bin/zsh -lc 'echo hello > probe.txt'";
+    let turns = vec![
+        (
+            json!({"sessionUpdate": "tool_call", "toolCallId": "exec-sh", "kind": "execute",
+                "name": "exec_command", "title": "echo hello > probe.txt",
+                "status": "in_progress", "rawInput": {"command": command, "cwd": "/w"}}),
+            json!({"toolCallId": "exec-sh", "title": "echo hello > probe.txt",
+                "rawInput": {"command": command, "cwd": "/w"}}),
+            air_permission(
+                "Run command?",
+                Some("The read-only sandbox refused the write"),
+            ),
+        ),
+        (
+            json!({"sessionUpdate": "tool_call", "toolCallId": "exec-patch", "kind": "edit",
+                "title": "Editing files", "status": "in_progress",
+                "locations": [{"path": "/w/probe.txt"}]}),
+            json!({"toolCallId": "exec-patch", "title": "Editing files",
+                "locations": [{"path": "/w/probe.txt"}]}),
+            air_permission("Make edits?", None),
+        ),
+        (
+            json!({"sessionUpdate": "tool_call", "toolCallId": "exec-bare", "title": "Something",
+                "status": "in_progress"}),
+            json!({"toolCallId": "exec-bare", "title": "Something"}),
+            air_permission("Run command?", None),
+        ),
+    ];
+    let reason = "The read-only sandbox refused the write";
+    assert_eq!(
+        codex_2_asks(turns).await,
+        [
+            (
+                format!("echo hello > probe.txt: {command} (reason: {reason})"),
+                Some("execute".to_owned()),
+                0,
+                Some(
+                    HarnessEscalation::new()
+                        .with_escalated_command(format!("{command} — reason: {reason}"))
+                )
+            ),
+            ("Editing files".to_owned(), Some("edit".to_owned()), 1, None),
+            ("Something".to_owned(), None, 0, None),
+        ]
+    );
+}
+
+/// A call announced with each kind, then asked about with no kind: on codex-acp 2.16.1, the
+/// release measured to ask that way, the ask is read as that call (a command one asks to leave
+/// the sandbox), except a `think`, which needs no grant: an ask to act is never read as one. On
+/// codex-acp 1.13.1, a carried 2.17.0 and claude-agent-acp an ask with no kind stays one, so
+/// the engine judges it unverifiable, whatever its call was announced as.
+#[tokio::test]
+async fn only_the_measured_2x_release_reads_an_ask_with_no_kind_as_its_call() {
+    let kinds = [
+        "think", "read", "edit", "execute", "search", "delete", "move",
+    ];
+    let turns = || {
+        (kinds.iter())
+            .map(|kind| {
+                let (id, title) = (format!("call-{kind}"), format!("A {kind} call"));
+                (
+                    json!({"sessionUpdate": "tool_call", "toolCallId": id, "kind": kind,
+                        "title": title, "status": "in_progress"}),
+                    json!({"toolCallId": id, "title": title}),
+                    air_permission("Allow?", None),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let read_as_call: Vec<Kinded> = (kinds.iter())
+        .map(|kind| {
+            let leaves = (*kind == "execute")
+                .then(|| HarnessEscalation::new().with_escalated_command("an unnamed command"));
+            let named = (*kind != "think").then(|| (*kind).to_owned());
+            (format!("A {kind} call"), named, 0, leaves)
+        })
+        .collect();
+    assert_eq!(codex_2_asks(turns()).await, read_as_call);
+    let unverifiable: Vec<Kinded> = (kinds.iter())
+        .map(|kind| (format!("A {kind} call"), None, 0, None))
+        .collect();
+    let others = [
+        (
+            ("@agentclientprotocol/codex-acp", Some("1.13.1")),
+            (codex_modes("agent"), codex_modes("read-only")),
+        ),
+        (
+            ("@agentclientprotocol/codex-acp", Some("2.17.0")),
+            (
+                codex_2_modes("agent-full-access"),
+                codex_2_modes("read-only"),
+            ),
+        ),
+        (
+            ("@agentclientprotocol/claude-agent-acp", Some("0.81.1")),
+            (claude_mode_option("auto"), claude_mode_option("default")),
+        ),
+    ];
+    for (agent, modes) in others {
+        assert_eq!(
+            asks_after_calls(agent, modes, turns()).await,
+            unverifiable,
+            "{agent:?}"
+        );
+    }
+}
+
 /// On a codex-acp that lets a client set the title, the witness says Nika set it, once: the
 /// title call goes right after `session/new` and is accepted before the mode is selected.
 #[tokio::test]
@@ -1266,4 +1494,221 @@ async fn the_witness_says_nika_set_the_codex_session_title() {
         seen[0].2
     );
     assert!(!seen[0].2.contains("second model"), "{}", seen[0].2);
+}
+
+/// The Codex adapter on a release no measured row holds (a major none was measured on, a
+/// release that cannot be read, none at all): its name keeps the hold. The mode both Codex rows
+/// share, `read-only`, is selected and read back from a 2.x-shaped session that starts in
+/// `workspace-write`, and the witness says what the harness does unasked is unmeasured, after
+/// a sentence naming the release and saying Nika holds that mode; never a row's text.
+#[tokio::test]
+async fn a_codex_release_no_row_holds_still_holds_read_only() {
+    let codex = "@agentclientprotocol/codex-acp";
+    for (release, named) in [
+        (
+            Some("3.0.0"),
+            "reports release `3.0.0`, which no measured row holds",
+        ),
+        (
+            Some("0.21.3"),
+            "reports release `0.21.3`, which no measured row holds",
+        ),
+        (
+            Some("nightly"),
+            "reports release `nightly`, which no measured row holds",
+        ),
+        (
+            None,
+            "reports no release Nika can read, so no measured row holds it",
+        ),
+    ] {
+        for confinement in [
+            HarnessConfinement::ReadOnly,
+            HarnessConfinement::WorkspaceWrite,
+        ] {
+            let modes = (codex_2_modes("workspace-write"), codex_2_modes("read-only"));
+            let (asked, seen) = confined_at((codex, release), confinement, modes).await;
+            assert_eq!(
+                asked,
+                json!({"sessionId": "s-confine", "configId": "mode", "value": "read-only"}),
+                "{release:?}"
+            );
+            let note = format!(
+                "This session's adapter {named}: Nika holds the mode `read-only` its measured \
+                 releases share, and what that mode lets it do on this release is not measured."
+            );
+            let text = format!(
+                "{note} {} {} {UNOFFERED_TITLE}",
+                nika_types::access::UNMEASURED_HARNESS_UNASKED,
+                nika_types::access::HARNESS_SHARED_RESIDUAL
+            );
+            assert_eq!(
+                seen,
+                [(Some("read-only".to_owned()), true, text)],
+                "{release:?} {confinement:?}"
+            );
+        }
+    }
+}
+
+/// The same adapter offering no mode at all, or not confirming `read-only`, refuses before the
+/// prompt: no session no row holds runs without the hold, and its refusal says Nika requires
+/// the mode, never that it holds it.
+#[tokio::test]
+async fn a_codex_release_no_row_holds_refuses_without_read_only() {
+    let codex = "@agentclientprotocol/codex-acp";
+    for (advertised, confirmed, words) in [
+        (json!({}), None, "(it offers no mode)"),
+        (
+            json!({"configOptions": codex_2_modes("workspace-write")}),
+            Some(codex_2_modes("workspace-write")),
+            "did not confirm the confined mode `read-only` (it reports `workspace-write`)",
+        ),
+    ] {
+        let (events, error) = drain(request(HarnessConfinement::ReadOnly), |mut r, mut w| {
+            tokio::spawn(async move {
+                handshake_at(&mut r, &mut w, (codex, Some("3.0.0")), advertised).await;
+                if let Some(confirmed) = confirmed {
+                    let set = read(&mut r).await;
+                    assert_eq!(set["params"]["value"], "read-only");
+                    let held = json!({"jsonrpc": "2.0", "id": set["id"],
+                        "result": {"configOptions": confirmed}});
+                    write(&mut w, &held).await;
+                }
+                let next = read_opt(&mut r).await;
+                assert!(
+                    next.as_ref()
+                        .is_none_or(|n| n["method"] != "session/prompt"),
+                    "no prompt is sent: {next:?}"
+                );
+            })
+        })
+        .await;
+        assert!(confined(&events).is_empty(), "nothing is claimed");
+        let Some(HarnessError::Refused { reason }) = &error else {
+            panic!("refused before the prompt, got {error:?}");
+        };
+        // A refused session never held the mode: its last sentence says Nika requires it.
+        assert!(reason.contains(words), "{reason}");
+        assert!(
+            reason.ends_with(
+                "no prompt was sent. This session's adapter reports release `3.0.0`, which no \
+                 measured row holds: Nika requires the mode `read-only` its measured releases \
+                 share, and what that mode lets it do on this release is not measured."
+            ),
+            "{reason}"
+        );
+        assert!(!reason.contains("Nika holds"), "{reason}");
+    }
+}
+
+/// A command the Codex adapter asks about asks to leave its sandbox on a release no row holds
+/// too: it rides as an escalation, which no `exec:` grant answers.
+#[tokio::test]
+async fn a_codex_command_ask_on_a_release_no_row_holds_asks_to_leave_the_sandbox() {
+    let turns = vec![(
+        json!({"sessionUpdate": "tool_call", "toolCallId": "exec-git", "kind": "execute",
+            "title": "Run git", "status": "in_progress",
+            "rawInput": {"command": "git push", "cwd": "/w"}}),
+        json!({"toolCallId": "exec-git", "kind": "execute", "title": "Run git",
+            "rawInput": {"command": "git push", "cwd": "/w"}}),
+        air_permission("Run command?", None),
+    )];
+    let seen = asks_after_calls(
+        ("@agentclientprotocol/codex-acp", Some("3.0.0")),
+        (codex_2_modes("workspace-write"), codex_2_modes("read-only")),
+        turns,
+    )
+    .await;
+    assert_eq!(seen.len(), 1);
+    let (_, kind, _, escalation) = &seen[0];
+    assert_eq!(kind.as_deref(), Some("execute"));
+    assert_eq!(
+        escalation.as_ref(),
+        Some(&HarnessEscalation::new().with_escalated_command("git push"))
+    );
+}
+
+/// A mode an unmeasured adapter is in approves on its own when the AIR extension's kind says so
+/// (`_meta.jetbrains.air.kind`, codex-acp 2.x's shape), whatever its id and name: it refuses.
+#[tokio::test]
+async fn an_air_kind_that_approves_on_its_own_refuses() {
+    let mode = |value: &str, name: &str, kind: &str| {
+        json!({"value": value, "name": name,
+            "_meta": {"jetbrains": {"air": {"version": 1, "kind": kind}}}})
+    };
+    let advertised = json!({"configOptions": [{"id": "mode", "name": "Mode", "category": "mode",
+        "type": "select", "currentValue": "guardian",
+        "options": [mode("guardian", "Guardian", "auto_review"),
+                    mode("ask", "Ask", "standard")]}]});
+    let (events, error) = drain(request(HarnessConfinement::ReadOnly), |mut r, mut w| {
+        tokio::spawn(async move {
+            handshake(&mut r, &mut w, "Some Agent", advertised).await;
+            assert!(read_opt(&mut r).await.is_none(), "nothing is sent");
+        })
+    })
+    .await;
+    assert!(confined(&events).is_empty());
+    let Some(HarnessError::Refused { reason }) = &error else {
+        panic!("a self-approving AIR kind refuses, got {error:?}");
+    };
+    assert!(
+        reason.contains("runs in mode `guardian`, which approves actions on its own"),
+        "{reason}"
+    );
+}
+
+/// A command the Codex adapter asks about asks to leave its sandbox whatever mode was settled:
+/// in a session that held none (a request with no confinement, on an adapter that offers no
+/// mode), it still rides as an escalation, never as a command an `exec:` grant could allow.
+#[tokio::test]
+async fn a_codex_command_ask_without_a_held_mode_still_asks_to_leave_the_sandbox() {
+    let (ours, theirs) = tokio::io::duplex(64 * 1024);
+    let (client_read, client_write) = tokio::io::split(ours);
+    let (agent_read, mut w) = tokio::io::split(theirs);
+    let mut r = BufReader::new(agent_read);
+    tokio::spawn(async move {
+        let agent = ("@agentclientprotocol/codex-acp", Some("3.0.0"));
+        handshake_at(&mut r, &mut w, agent, json!({})).await;
+        let prompt = read(&mut r).await;
+        assert_eq!(prompt["method"], "session/prompt", "nothing is selected");
+        let call = json!({"sessionUpdate": "tool_call", "toolCallId": "exec-git",
+            "kind": "execute", "title": "Run git", "status": "in_progress",
+            "rawInput": {"command": "git push", "cwd": "/w"}});
+        let update = json!({"jsonrpc": "2.0", "method": "session/update",
+            "params": {"sessionId": "s-confine", "update": call}});
+        write(&mut w, &update).await;
+        let ask = json!({"jsonrpc": "2.0", "id": "ask-0", "method": "session/request_permission",
+            "params": {"sessionId": "s-confine", "toolCall": {"toolCallId": "exec-git",
+                "kind": "execute", "title": "Run git",
+                "rawInput": {"command": "git push", "cwd": "/w"}},
+                "options": [{"optionId": "allow_once", "name": "Yes", "kind": "allow_once"}]}});
+        write(&mut w, &ask).await;
+        assert_eq!(read(&mut r).await["id"], "ask-0");
+        end_turn(&mut w, &prompt).await;
+    });
+    let request = HarnessRequest::new("go", "/work/project");
+    let mut stream = crate::client::drive(client_read, client_write, request);
+    let mut escalations = Vec::new();
+    loop {
+        match std::future::poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await {
+            Some(Ok(HarnessEvent::EscalationAsked {
+                escalation, reply, ..
+            })) => {
+                escalations.push(escalation);
+                drop(reply);
+            }
+            Some(Ok(HarnessEvent::PermissionAsked { reply, .. })) => {
+                reply.respond(PermissionDecision::Deny);
+                panic!("a command ask on Codex is never a plain ask");
+            }
+            Some(Ok(_)) => {}
+            Some(Err(e)) => panic!("stream error: {e}"),
+            None => break,
+        }
+    }
+    assert_eq!(
+        escalations,
+        [HarnessEscalation::new().with_escalated_command("git push")]
+    );
 }

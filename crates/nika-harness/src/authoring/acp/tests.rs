@@ -203,7 +203,10 @@ fn text_only_and_configured_identity_never_become_served_or_free() {
             && tools.contains("any tool beat refuses the answer"),
         "{tools}"
     );
-    assert_eq!(codex["adapter_version"], "1.13.1");
+    assert_eq!(
+        codex["adapter_version"], "2.16.1",
+        "the newest audited release"
+    );
 }
 
 #[tokio::test]
@@ -827,4 +830,82 @@ async fn a_one_shot_answer_under_two_message_ids_is_its_text_as_received() {
         .await
         .unwrap()
         .unwrap();
+}
+
+/// The Codex profile admits each release it was measured on, for the roles measured there:
+/// 2.16.1 and 1.13.1 for a one-shot, 1.13.1 alone for a conversation. Any other release, name or
+/// protocol is refused at `initialize`, naming what is audited.
+#[test]
+fn the_codex_profile_admits_each_measured_release_for_its_roles() {
+    let init = |name: &str, version: &str, protocol: u64| json!({"protocolVersion": protocol, "agentInfo": {"name": name, "version": version}});
+    let shot = |role| OneShot {
+        role,
+        profile: Profile::Codex,
+    };
+    for role in [Completion::Infer, Completion::Authoring] {
+        for version in ["2.16.1", "1.13.1"] {
+            assert!(
+                admit(&init(codex::NAME, version, 1), shot(role)).is_ok(),
+                "{role:?} {version}"
+            );
+        }
+        let refused = admit(&init(codex::NAME, "2.17.0", 1), shot(role)).expect_err("unaudited");
+        assert!(
+            refused.to_string().contains(
+                "requires the audited @agentclientprotocol/codex-acp 2.16.1 or 1.13.1 profile"
+            ),
+            "{refused}"
+        );
+    }
+    let talk = shot(Completion::Conversation);
+    assert!(admit(&init(codex::NAME, "1.13.1", 1), talk).is_ok());
+    let refused = admit(&init(codex::NAME, "2.16.1", 1), talk).expect_err("not measured");
+    assert!(
+        refused.to_string().contains(
+            "ACP conversation requires the audited @agentclientprotocol/codex-acp 1.13.1 profile"
+        ),
+        "{refused}"
+    );
+    for (name, version, protocol) in [
+        ("codex-acp", "2.16.1", 1),
+        (codex::NAME, "2.16.1", 2),
+        (codex::NAME, "1.13.0", 1),
+        (codex::NAME, "", 1),
+    ] {
+        assert!(
+            admit(&init(name, version, protocol), shot(Completion::Infer)).is_err(),
+            "{name} {version} v{protocol}"
+        );
+    }
+    assert_eq!(codex::VERSION, "2.16.1");
+    assert_eq!(
+        codex::form_on((0, 178)),
+        Some(crate::infer::tool_free::Profile::FlagsAndCatalog)
+    );
+    assert_eq!(
+        codex::form_on((0, 156)),
+        Some(crate::infer::tool_free::Profile::Flags)
+    );
+    assert_eq!(
+        codex::form_on((0, 174)),
+        None,
+        "a minor no measured release bundles"
+    );
+}
+
+/// Codex's measured releases serve different roles: 2.16.1 one-shots (`agent:`, `infer:`), a
+/// Session conversation only 1.13.1, so the advice to update says where a conversation stays.
+/// Claude Code's one release serves both, and a seat with no audited profile says nothing.
+#[test]
+fn the_conversation_note_says_where_a_conversation_stays() {
+    assert_eq!(
+        super::conversation_note("codex").as_deref(),
+        Some(
+            "2.16.1 serves `agent:` and `infer:`; a Session conversation is measured only on \
+             1.13.1 and refuses on 2.16.1, so it stays on 1.13.1 until a newer release is \
+             measured for it"
+        )
+    );
+    assert_eq!(super::conversation_note("claude-code"), None);
+    assert_eq!(super::conversation_note("gemini-cli"), None);
 }

@@ -51,6 +51,100 @@ fn retry_eligible(task: &RawTask, error: &TaskErrorRecord, destructive: bool) ->
     }
 }
 
+/// What a seat's limit makes of a retry's wait (#2458).
+#[derive(Debug, PartialEq, Eq)]
+enum LimitWait {
+    /// No seat limit: the backoff as the strategy draws it.
+    Plain,
+    /// Wait at least this many milliseconds.
+    AtLeast(u64),
+    /// The limit lifts later than the longest wait the retry allows: no retry, for this reason.
+    Beyond(String),
+}
+
+/// A seat failure on a limit the seat attributed (`details.access.limit`: `rate`, a rate limit,
+/// or `quota`, a spent allowance) is never retried blind: the retry waits at least the declared
+/// `backoff_ms` (full jitter never draws under it), and until the limit lifts when the seat
+/// named when (`resets_at`, RFC 3339 in UTC). A limit that lifts later than `backoff_max_ms`
+/// from now is not retried: the wait it needs is not one the retry allows. Every other failure
+/// keeps its drawn backoff. `now_ms` is the clock seam's Unix time.
+fn seat_limit_wait(
+    error: &TaskErrorRecord,
+    cfg: &nika_schema::types::RetryConfig,
+    now_ms: i64,
+) -> LimitWait {
+    let Some(access) = (error.details.as_ref()).and_then(|details| details.get("access")) else {
+        return LimitWait::Plain;
+    };
+    let kind = access.get("limit").and_then(serde_json::Value::as_str);
+    if !matches!(kind, Some("rate" | "quota")) {
+        return LimitWait::Plain;
+    }
+    let resets_at = access.get("resets_at").and_then(serde_json::Value::as_str);
+    let Some((at, at_ms)) = resets_at.and_then(|at| utc_unix_ms(at).map(|ms| (at, ms))) else {
+        return LimitWait::AtLeast(cfg.backoff_ms);
+    };
+    let wait = u64::try_from(at_ms.saturating_sub(now_ms)).unwrap_or(0);
+    if wait > cfg.backoff_max_ms {
+        return LimitWait::Beyond(format!(
+            "not retried: the seat's limit lifts at {at}, later than the retry's longest wait \
+             (backoff_max_ms {})",
+            cfg.backoff_max_ms
+        ));
+    }
+    LimitWait::AtLeast(cfg.backoff_ms.max(wait))
+}
+
+/// Unix milliseconds of an RFC 3339 instant in UTC as Nika writes a seat's reset
+/// (`YYYY-MM-DDTHH:MM:SS`, an optional fraction, `Z`). `None` for any other form.
+fn utc_unix_ms(text: &str) -> Option<i64> {
+    let text = text.strip_suffix('Z')?;
+    let (date, time) = text.split_once('T')?;
+    let (time, fraction) = time.split_once('.').unwrap_or((time, ""));
+    let number = |part: &str, len: usize| -> Option<i64> {
+        (part.len() == len && part.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| part.parse().ok())
+            .flatten()
+    };
+    let mut d = date.split('-');
+    let (year, month, day) = (
+        number(d.next()?, 4)?,
+        number(d.next()?, 2)?,
+        number(d.next()?, 2)?,
+    );
+    let mut t = time.split(':');
+    let (hour, minute, second) = (
+        number(t.next()?, 2)?,
+        number(t.next()?, 2)?,
+        number(t.next()?, 2)?,
+    );
+    if d.next().is_some()
+        || t.next().is_some()
+        || !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
+        || !fraction.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let millis = fraction
+        .bytes()
+        .chain(std::iter::repeat(b'0'))
+        .take(3)
+        .fold(0_i64, |ms, b| ms * 10 + i64::from(b - b'0'));
+    // Days from the civil date (Howard Hinnant's algorithm), the epoch 1970-01-01.
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(((days * 24 + hour) * 60 + minute) * 60_000 + second * 1_000 + millis)
+}
+
 /// Does this task invoke an `mcp:<server>/<tool>` the catalog's vendored
 /// manifest marks destructive? `false` for every other verb and target,
 /// and for a tool with no vendored hint (no claim · never « safe »).
@@ -151,10 +245,20 @@ where
         let error = failed.debit_and_fold(ledger, failed_cost, failed_unpriced);
         // An effect replay veto wins over `on_codes`, after the attempt is debited.
         // A run a changed world stopped starts no attempt (spec 13 `world_changed`).
+        let mut error = error;
         let delay = if retry_forbidden || operator_cancelled || self.world_stopped() {
             None
         } else {
-            self.retry_delay(task, &error, attempt, max_attempts, jitter_key)
+            match self.retry_delay(task, &error, attempt, max_attempts, jitter_key) {
+                Ok(delay) => delay,
+                // A seat's limit that lifts past the longest wait the retry allows: the
+                // failure stays final, and says why it was not retried (#2458).
+                Err(beyond) => {
+                    error.message.push_str("; ");
+                    error.message.push_str(&beyond);
+                    None
+                }
+            }
         };
         let Some(delay) = delay else {
             return Err(Box::new(
@@ -174,9 +278,11 @@ where
         })
     }
 
-    /// The retry decision — `Some(delay_ms)` when attempts remain AND
+    /// The retry decision — `Ok(Some(delay_ms))` when attempts remain AND
     /// the policy admits the error (spec 05 · the config is present by
-    /// construction past the gate) · `None` = the failure is final.
+    /// construction past the gate) · `Ok(None)` = the failure is final ·
+    /// `Err(why)` = final too: a seat's limit lifts past the longest wait
+    /// the retry allows, which `why` says ([`seat_limit_wait`]).
     fn retry_delay(
         &self,
         task: &RawTask,
@@ -184,15 +290,22 @@ where
         attempt: u32,
         max_attempts: u32,
         jitter_key: &str,
-    ) -> Option<u64> {
+    ) -> Result<Option<u64>, String> {
         let eligible =
             attempt < max_attempts && retry_eligible(task, error, destructive_mcp_target(task));
-        let cfg = task.retry.as_ref().filter(|_| eligible).map(|r| &r.value)?;
-        Some(delay_ms(
+        let Some(cfg) = task.retry.as_ref().filter(|_| eligible).map(|r| &r.value) else {
+            return Ok(None);
+        };
+        let jittered = delay_ms(
             cfg,
             attempt,
             rand_unit(self.config.jitter_seed, jitter_key, attempt),
-        ))
+        );
+        match seat_limit_wait(error, cfg, self.now_unix_ms()) {
+            LimitWait::Plain => Ok(Some(jittered)),
+            LimitWait::AtLeast(floor) => Ok(Some(jittered.max(floor))),
+            LimitWait::Beyond(why) => Err(why),
+        }
     }
 }
 
@@ -217,6 +330,104 @@ mod tests {
 
     const MCP_INVOKE: &str =
         "    invoke:\n      tool: \"mcp:github/delete_repo\"\n      args: { name: x }\n";
+
+    /// A seat task's failure record whose `details.access` is `access`.
+    fn seat_failure(access: serde_json::Value) -> TaskErrorRecord {
+        let mut details = serde_json::Map::new();
+        details.insert("access".to_owned(), access);
+        let mut error = TaskErrorRecord::new("NIKA-INFER-001", "the seat failed", true);
+        error.details = Some(details);
+        error
+    }
+
+    /// #2458 · a seat's rate limit or spent quota is never retried blind: the wait is at least
+    /// `backoff_ms`, and until the limit lifts when the seat named when; a limit that lifts later
+    /// than `backoff_max_ms` from now is not retried, and says why. Any other failure keeps the
+    /// drawn backoff.
+    #[test]
+    fn a_seat_limit_waits_for_its_reset_or_is_not_retried() {
+        let mut cfg = RetryConfig::new(2);
+        cfg.backoff_ms = 3_000;
+        cfg.backoff_max_ms = 60_000;
+        let now = utc_unix_ms("2026-12-17T16:00:00Z").expect("an instant");
+        let rate = |resets: Option<&str>| {
+            let mut access = serde_json::json!({"class": "turn_failed", "category": "limit",
+                "limit": "rate", "retry_offered": true});
+            if let Some(at) = resets {
+                access["resets_at"] = serde_json::json!(at);
+            }
+            seat_failure(access)
+        };
+        assert_eq!(
+            seat_limit_wait(&rate(None), &cfg, now),
+            LimitWait::AtLeast(3_000)
+        );
+        assert_eq!(
+            seat_limit_wait(&rate(Some("2026-12-17T16:00:20.500Z")), &cfg, now),
+            LimitWait::AtLeast(20_500)
+        );
+        assert_eq!(
+            seat_limit_wait(&rate(Some("2026-12-17T16:00:01Z")), &cfg, now),
+            LimitWait::AtLeast(3_000),
+            "never under the declared backoff"
+        );
+        assert_eq!(
+            seat_limit_wait(&rate(Some("2026-12-17T15:59:00Z")), &cfg, now),
+            LimitWait::AtLeast(3_000),
+            "a reset already past waits the backoff"
+        );
+        let LimitWait::Beyond(why) =
+            seat_limit_wait(&rate(Some("2026-12-23T20:49:57Z")), &cfg, now)
+        else {
+            panic!("a week away is past the retry's longest wait");
+        };
+        assert_eq!(
+            why,
+            "not retried: the seat's limit lifts at 2026-12-23T20:49:57Z, later than the \
+             retry's longest wait (backoff_max_ms 60000)"
+        );
+        let quota = seat_failure(serde_json::json!({"limit": "quota",
+            "resets_at": "2026-12-17T16:00:30Z", "reset_zone": "UTC"}));
+        assert_eq!(
+            seat_limit_wait(&quota, &cfg, now),
+            LimitWait::AtLeast(30_000)
+        );
+        // An unreadable reset waits the backoff; an unattributed limit and a failure with no
+        // access details keep the drawn backoff.
+        assert_eq!(
+            seat_limit_wait(&rate(Some("Dec 17th 4 PM")), &cfg, now),
+            LimitWait::AtLeast(3_000)
+        );
+        let unattributed = seat_failure(serde_json::json!({"limit": "unattributed"}));
+        assert_eq!(seat_limit_wait(&unattributed, &cfg, now), LimitWait::Plain);
+        let plain = TaskErrorRecord::new("NIKA-EXEC-001", "exit 1", true);
+        assert_eq!(seat_limit_wait(&plain, &cfg, now), LimitWait::Plain);
+    }
+
+    /// The reset is read only in the form Nika writes it: RFC 3339, UTC, `Z`.
+    #[test]
+    fn a_utc_instant_reads_to_its_unix_milliseconds() {
+        assert_eq!(utc_unix_ms("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(utc_unix_ms("2000-03-01T00:00:00Z"), Some(951_868_800_000));
+        assert_eq!(
+            utc_unix_ms("2026-12-23T20:49:57.000Z"),
+            Some(1_798_058_997_000)
+        );
+        assert_eq!(
+            utc_unix_ms("2026-12-23T20:49:57.25Z"),
+            Some(1_798_058_997_250)
+        );
+        for other in [
+            "2026-12-23T20:49:57+01:00",
+            "2026-12-23 20:49:57Z",
+            "2026-13-01T00:00:00Z",
+            "2026-12-23T24:00:00Z",
+            "26-12-23T20:49:57Z",
+            "",
+        ] {
+            assert_eq!(utc_unix_ms(other), None, "{other:?}");
+        }
+    }
 
     /// #1470 · the MCP spec's own defaults, spelled once: read-only wins,
     /// an explicit destructive hint speaks, not-read-only alone means

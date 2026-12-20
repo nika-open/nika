@@ -376,7 +376,9 @@ the adapter's; any other error answer stays « transport ended before a complete
 answer ». This is adapter-specific
 capability admission, not a generic claim about ACP read-only modes. Codex
 over ACP runs under its own completion profile (`@agentclientprotocol/codex-acp`
-1.13.1 with its bundled codex 0.156.1), which is not an empty-tools profile.
+1.13.1 with its bundled codex 0.156.1, or 2.16.1 with its bundled codex
+0.178.0, whose model catalog is also handed back with every tool setting
+neutral and read back), which is not an empty-tools profile.
 Before the adapter starts, every tool-bearing feature, the plugins and every
 MCP server the user configuration defines are disabled through `CODEX_CONFIG`
 and read back on the exact bundled binary (`CODEX_PATH`). The session mode

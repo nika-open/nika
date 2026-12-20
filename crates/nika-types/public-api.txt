@@ -1107,8 +1107,10 @@ pub nika_types::access::HarnessBoundary::writes_unasked: core::option::Option<&'
 impl nika_types::access::HarnessBoundary
 pub const nika_types::access::HarnessBoundary::CLAUDE_AGENT_ACP: Self
 pub const nika_types::access::HarnessBoundary::CODEX_ACP: Self
+pub const nika_types::access::HarnessBoundary::CODEX_ACP_2: Self
 pub const nika_types::access::HarnessBoundary::GEMINI_CLI: Self
-pub const nika_types::access::HarnessBoundary::MEASURED: [Self; 3]
+pub const nika_types::access::HarnessBoundary::MEASURED: [Self; 4]
+pub fn nika_types::access::HarnessBoundary::answers_air(&self) -> bool
 pub fn nika_types::access::HarnessBoundary::carried_note(&self, reported: core::option::Option<&str>) -> alloc::string::String
 pub fn nika_types::access::HarnessBoundary::check_advice(&self, writes_granted: bool) -> alloc::string::String
 pub fn nika_types::access::HarnessBoundary::for_agent(agent_name: &str) -> core::option::Option<Self>
@@ -1116,6 +1118,9 @@ pub fn nika_types::access::HarnessBoundary::for_release(agent_name: &str, report
 pub fn nika_types::access::HarnessBoundary::for_seat(id: &str) -> core::option::Option<Self>
 pub fn nika_types::access::HarnessBoundary::measures(&self, reported: &str) -> bool
 pub const fn nika_types::access::HarnessBoundary::mode_for_writes(&self, writes: bool) -> &'static str
+pub fn nika_types::access::HarnessBoundary::newer_release(seat: &str, reported: (u32, u32, core::option::Option<u32>)) -> core::option::Option<nika_types::access::NewerRelease>
+pub fn nika_types::access::HarnessBoundary::newer_release_hint(agent_name: &str, reported: core::option::Option<&str>) -> core::option::Option<alloc::string::String>
+pub fn nika_types::access::HarnessBoundary::seat_check_advice(seat: &str, writes_granted: bool) -> core::option::Option<alloc::string::String>
 pub fn nika_types::access::HarnessBoundary::unasked(&self, writes_granted: bool) -> alloc::string::String
 impl core::clone::Clone for nika_types::access::HarnessBoundary
 pub fn nika_types::access::HarnessBoundary::clone(&self) -> nika_types::access::HarnessBoundary
@@ -1213,6 +1218,44 @@ impl<T> core::clone::CloneToUninit for nika_types::access::HarnessRuntime where 
 pub unsafe fn nika_types::access::HarnessRuntime::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_types::access::HarnessRuntime
 pub fn nika_types::access::HarnessRuntime::from(t: T) -> T
+#[non_exhaustive] pub struct nika_types::access::NewerRelease
+pub nika_types::access::NewerRelease::package: &'static str
+pub nika_types::access::NewerRelease::release: nika_types::access::AdapterRelease
+impl nika_types::access::NewerRelease
+pub fn nika_types::access::NewerRelease::install(&self) -> alloc::string::String
+impl core::clone::Clone for nika_types::access::NewerRelease
+pub fn nika_types::access::NewerRelease::clone(&self) -> nika_types::access::NewerRelease
+impl core::cmp::Eq for nika_types::access::NewerRelease
+impl core::cmp::PartialEq for nika_types::access::NewerRelease
+pub fn nika_types::access::NewerRelease::eq(&self, other: &nika_types::access::NewerRelease) -> bool
+impl core::fmt::Debug for nika_types::access::NewerRelease
+pub fn nika_types::access::NewerRelease::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for nika_types::access::NewerRelease
+pub fn nika_types::access::NewerRelease::hash<__H: core::hash::Hasher>(&self, state: &mut __H)
+impl core::marker::Copy for nika_types::access::NewerRelease
+impl core::marker::StructuralPartialEq for nika_types::access::NewerRelease
+impl<T, U> core::convert::Into<U> for nika_types::access::NewerRelease where U: core::convert::From<T>
+pub fn nika_types::access::NewerRelease::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_types::access::NewerRelease where U: core::convert::Into<T>
+pub type nika_types::access::NewerRelease::Error = core::convert::Infallible
+pub fn nika_types::access::NewerRelease::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_types::access::NewerRelease where U: core::convert::TryFrom<T>
+pub type nika_types::access::NewerRelease::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_types::access::NewerRelease::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_types::access::NewerRelease where T: core::clone::Clone
+pub type nika_types::access::NewerRelease::Owned = T
+pub fn nika_types::access::NewerRelease::clone_into(&self, target: &mut T)
+pub fn nika_types::access::NewerRelease::to_owned(&self) -> T
+impl<T> core::any::Any for nika_types::access::NewerRelease where T: 'static + ?core::marker::Sized
+pub fn nika_types::access::NewerRelease::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_types::access::NewerRelease where T: ?core::marker::Sized
+pub fn nika_types::access::NewerRelease::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_types::access::NewerRelease where T: ?core::marker::Sized
+pub fn nika_types::access::NewerRelease::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_types::access::NewerRelease where T: core::clone::Clone
+pub unsafe fn nika_types::access::NewerRelease::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_types::access::NewerRelease
+pub fn nika_types::access::NewerRelease::from(t: T) -> T
 #[non_exhaustive] pub struct nika_types::access::OneShotEffort
 pub nika_types::access::OneShotEffort::flag: &'static str
 pub nika_types::access::OneShotEffort::levels: &'static [&'static str]
@@ -1500,8 +1543,10 @@ pub nika_types::access::ServiceTierBinding::seat: &'static str
 pub nika_types::access::ServiceTierBinding::standard: &'static str
 impl nika_types::access::ServiceTierBinding
 pub const nika_types::access::ServiceTierBinding::CODEX_ACP: Self
-pub const nika_types::access::ServiceTierBinding::MEASURED: [Self; 1]
+pub const nika_types::access::ServiceTierBinding::CODEX_ACP_2: Self
+pub const nika_types::access::ServiceTierBinding::MEASURED: [Self; 2]
 pub fn nika_types::access::ServiceTierBinding::for_agent(agent_name: &str) -> core::option::Option<Self>
+pub fn nika_types::access::ServiceTierBinding::for_release(agent_name: &str, version: core::option::Option<&str>) -> core::option::Option<Self>
 pub fn nika_types::access::ServiceTierBinding::for_seat(id: &str) -> core::option::Option<Self>
 pub fn nika_types::access::ServiceTierBinding::measures(&self, version: &str) -> bool
 pub const fn nika_types::access::ServiceTierBinding::native(&self, tier: nika_types::access::ServiceTier) -> &'static str

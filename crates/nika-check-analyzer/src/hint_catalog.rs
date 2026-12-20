@@ -263,8 +263,10 @@ const ROWS: &[(&str, &str)] = &[
          judged where the system lands, through every symlink \
          and `..`; an ask for network access, for a wider harness sandbox or to approve one \
          of its own MCP tool calls always pauses, `permits.exec: true` included. What the mode lets the harness do WITHOUT asking stays \
-         outside permits: (Codex reads any file and writes the project, /tmp and $TMPDIR in \
-         its own sandbox); a command asked as a shell string is admitted only by \
+         outside permits: (Codex reads any file; on codex-acp 1.13.1 it also writes the \
+         project, /tmp and $TMPDIR in its own sandbox, while 2.16.1's `read-only` is a \
+         read-only sandbox in which every write asks); a command asked as a shell string is \
+         admitted only by \
          `permits.exec: true`, and a command Codex asks about in `read-only` asks to leave \
          its sandbox and always pauses; an allowed command runs under the harness's \
          sandbox, not Nika's; Codex also calls its MCP tools marked readOnlyHint, opens \

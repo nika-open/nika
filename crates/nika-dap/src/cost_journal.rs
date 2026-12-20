@@ -554,8 +554,12 @@ fn derive(
 /// that trace id whose first frame names the same execution. Diagnostic only
 /// (any failure is `None`): the refusal hands it to `nika trace show`.
 pub(crate) fn trace_of(nika: &OwnedDir, invocation: &str) -> Option<String> {
+    trace_in(&nika.open_below(&["traces"]).ok()?, invocation)
+}
+
+/// [`trace_of`], in the trace folder `traces`.
+pub(crate) fn trace_in(traces: &OwnedDir, invocation: &str) -> Option<String> {
     let id = uuid::Uuid::parse_str(invocation.strip_prefix("exe-")?).ok()?;
-    let traces = nika.open_below(&["traces"]).ok()?;
     let mut names = traces.names().ok()?;
     names.sort();
     names.into_iter().find(|name| {

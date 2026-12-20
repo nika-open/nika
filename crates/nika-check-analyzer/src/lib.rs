@@ -61,6 +61,7 @@ mod mcp_cost;
 mod media_quote;
 pub mod model_scope;
 pub mod native_first;
+pub mod producer_edges;
 pub mod read_paths;
 mod rendered;
 mod scan;

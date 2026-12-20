@@ -34,8 +34,9 @@ mod mcp_price;
 pub(crate) use mcp_price::{McpSpendMarkers, push_mcp_price_fields};
 
 /// The provider-reported split of ONE metered task (summed across the
-/// task's round-trips, exactly like the `tokens` it rides beside) plus
-/// the responder's own identity when the wire returned it.
+/// task's round-trips, and across a `for_each` task's iterations, exactly
+/// like the `tokens` it rides beside) plus the responder's own identity when
+/// the wire returned it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct UsageSplit {
     /// Individual invocation evidence; routes are never merged for pricing.
@@ -301,6 +302,21 @@ impl UsageSplit {
             || self.mcp_price.is_some();
         (self.has_signal() || named || self.attempts.is_some() || !self.inference_calls.is_empty())
             .then(|| Box::new(self))
+    }
+
+    /// The same split with the counts of `other` added, and nothing else of it: the sum a fan-out
+    /// carries over its iterations. A subset no iteration reported stays absent, never a zero.
+    pub(crate) fn plus_counts(mut self, other: &Self) -> Self {
+        let subset = |a: Option<u64>, b: Option<u64>| match (a, b) {
+            (None, None) => None,
+            (a, b) => Some(a.unwrap_or(0).saturating_add(b.unwrap_or(0))),
+        };
+        self.input = self.input.saturating_add(other.input);
+        self.output = self.output.saturating_add(other.output);
+        self.cache_read = subset(self.cache_read, other.cache_read);
+        self.cache_write = subset(self.cache_write, other.cache_write);
+        self.reasoning = subset(self.reasoning, other.reasoning);
+        self
     }
 
     /// The same split, carrying the markers of an `mcp:` call's price.

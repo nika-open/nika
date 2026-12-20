@@ -843,6 +843,44 @@ pub fn nika_kernel_core::io::fs::FsWriteDyn::write(&self, path: &std::path::Path
 pub fn nika_kernel_core::io::fs::FsWriteDyn::write_in_folder(&self, folder: &std::path::Path, name: &str, contents: &[u8], exclusive: bool) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send + core::marker::Send
 pub fn nika_kernel_core::io::fs::FsWriteDyn::write_new(&self, path: &std::path::Path, contents: &[u8]) -> impl core::future::future::Future<Output = core::result::Result<(), nika_kernel_core::io::fs::FsError>> + core::marker::Send + core::marker::Send
 pub mod nika_kernel_core::io::http
+#[non_exhaustive] pub enum nika_kernel_core::io::http::AcceptedStatuses
+pub nika_kernel_core::io::http::AcceptedStatuses::Listed(alloc::vec::Vec<u16>)
+pub nika_kernel_core::io::http::AcceptedStatuses::Success
+impl nika_kernel_core::io::http::AcceptedStatuses
+pub fn nika_kernel_core::io::http::AcceptedStatuses::admits(&self, status: u16) -> bool
+impl core::clone::Clone for nika_kernel_core::io::http::AcceptedStatuses
+pub fn nika_kernel_core::io::http::AcceptedStatuses::clone(&self) -> nika_kernel_core::io::http::AcceptedStatuses
+impl core::cmp::Eq for nika_kernel_core::io::http::AcceptedStatuses
+impl core::cmp::PartialEq for nika_kernel_core::io::http::AcceptedStatuses
+pub fn nika_kernel_core::io::http::AcceptedStatuses::eq(&self, other: &nika_kernel_core::io::http::AcceptedStatuses) -> bool
+impl core::fmt::Debug for nika_kernel_core::io::http::AcceptedStatuses
+pub fn nika_kernel_core::io::http::AcceptedStatuses::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_kernel_core::io::http::AcceptedStatuses
+impl<D> owo_colors::OwoColorize for nika_kernel_core::io::http::AcceptedStatuses
+impl<T, U> core::convert::Into<U> for nika_kernel_core::io::http::AcceptedStatuses where U: core::convert::From<T>
+pub fn nika_kernel_core::io::http::AcceptedStatuses::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_kernel_core::io::http::AcceptedStatuses where U: core::convert::Into<T>
+pub type nika_kernel_core::io::http::AcceptedStatuses::Error = core::convert::Infallible
+pub fn nika_kernel_core::io::http::AcceptedStatuses::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_kernel_core::io::http::AcceptedStatuses where U: core::convert::TryFrom<T>
+pub type nika_kernel_core::io::http::AcceptedStatuses::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_kernel_core::io::http::AcceptedStatuses::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_kernel_core::io::http::AcceptedStatuses where T: core::clone::Clone
+pub type nika_kernel_core::io::http::AcceptedStatuses::Owned = T
+pub fn nika_kernel_core::io::http::AcceptedStatuses::clone_into(&self, target: &mut T)
+pub fn nika_kernel_core::io::http::AcceptedStatuses::to_owned(&self) -> T
+impl<T> core::any::Any for nika_kernel_core::io::http::AcceptedStatuses where T: 'static + ?core::marker::Sized
+pub fn nika_kernel_core::io::http::AcceptedStatuses::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_kernel_core::io::http::AcceptedStatuses where T: ?core::marker::Sized
+pub fn nika_kernel_core::io::http::AcceptedStatuses::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_kernel_core::io::http::AcceptedStatuses where T: ?core::marker::Sized
+pub fn nika_kernel_core::io::http::AcceptedStatuses::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_kernel_core::io::http::AcceptedStatuses where T: core::clone::Clone
+pub unsafe fn nika_kernel_core::io::http::AcceptedStatuses::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_kernel_core::io::http::AcceptedStatuses
+pub fn nika_kernel_core::io::http::AcceptedStatuses::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_kernel_core::io::http::AcceptedStatuses where T: 'static
+pub fn nika_kernel_core::io::http::AcceptedStatuses::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub enum nika_kernel_core::io::http::HttpError
 pub nika_kernel_core::io::http::HttpError::Connection
 pub nika_kernel_core::io::http::HttpError::Connection::reason: alloc::string::String
@@ -992,6 +1030,7 @@ pub fn nika_kernel_core::io::http::CallConnection::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_kernel_core::io::http::CallConnection where T: 'static
 pub fn nika_kernel_core::io::http::CallConnection::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_kernel_core::io::http::HttpRequest
+pub nika_kernel_core::io::http::HttpRequest::accepted: core::option::Option<nika_kernel_core::io::http::AcceptedStatuses>
 pub nika_kernel_core::io::http::HttpRequest::body: core::option::Option<bytes::bytes::Bytes>
 pub nika_kernel_core::io::http::HttpRequest::credential: core::option::Option<nika_kernel_core::io::http::RequestCredential>
 pub nika_kernel_core::io::http::HttpRequest::follow_redirects: bool
@@ -1110,6 +1149,7 @@ pub nika_kernel_core::io::http::RedirectHop::status: u16
 pub nika_kernel_core::io::http::RedirectHop::url: alloc::string::String
 impl nika_kernel_core::io::http::RedirectHop
 pub fn nika_kernel_core::io::http::RedirectHop::headers_value(&self) -> serde_json::value::Value
+pub fn nika_kernel_core::io::http::RedirectHop::masked(self, secrets: &nika_kernel_core::io::http::RequestSecrets) -> Self
 pub fn nika_kernel_core::io::http::RedirectHop::new(url: impl core::convert::Into<alloc::string::String>, status: u16) -> Self
 pub fn nika_kernel_core::io::http::RedirectHop::to_value(&self) -> serde_json::value::Value
 pub fn nika_kernel_core::io::http::RedirectHop::with_content_type(self, content_type: core::option::Option<alloc::string::String>) -> Self
@@ -1189,7 +1229,9 @@ impl nika_kernel_core::io::http::RequestSecrets
 pub fn nika_kernel_core::io::http::RequestSecrets::found_in(&self, bytes: &[u8]) -> bool
 pub fn nika_kernel_core::io::http::RequestSecrets::found_in_host(&self, host: &str) -> bool
 pub fn nika_kernel_core::io::http::RequestSecrets::found_in_url(&self, bytes: &[u8]) -> bool
+pub fn nika_kernel_core::io::http::RequestSecrets::from_secrets<I, S>(raw: I) -> Self where I: core::iter::traits::collect::IntoIterator<Item = S>, S: core::convert::AsRef<str>
 pub fn nika_kernel_core::io::http::RequestSecrets::is_empty(&self) -> bool
+pub fn nika_kernel_core::io::http::RequestSecrets::masked(&self, text: &str) -> core::option::Option<alloc::string::String>
 pub fn nika_kernel_core::io::http::RequestSecrets::new<I, S>(values: I) -> Self where I: core::iter::traits::collect::IntoIterator<Item = S>, S: core::convert::Into<alloc::boxed::Box<str>>
 pub fn nika_kernel_core::io::http::RequestSecrets::values(&self) -> impl core::iter::traits::iterator::Iterator<Item = &str>
 impl core::clone::Clone for nika_kernel_core::io::http::RequestSecrets

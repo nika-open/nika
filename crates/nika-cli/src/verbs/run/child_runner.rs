@@ -14,23 +14,24 @@ use nika_service_execution::{ChildTrace, ChildTraceFactory, ChildTraceMetadata};
 use nika_types::id::{ExecutionId, TraceId};
 
 pub(super) struct CliChildTraceFactory {
-    enabled: bool,
+    /// The folder the run keeps its traces in; `None` when it keeps none.
+    traces: Option<std::path::PathBuf>,
 }
 
 impl CliChildTraceFactory {
-    pub(super) const fn new(enabled: bool) -> Self {
-        Self { enabled }
+    pub(super) const fn new(traces: Option<std::path::PathBuf>) -> Self {
+        Self { traces }
     }
 }
 
 impl ChildTraceFactory for CliChildTraceFactory {
     fn create(&self) -> Box<dyn ChildTrace> {
-        let sink = if self.enabled {
-            let execution = ExecutionId::generate();
-            TraceFileSink::new(nika_dap::store::TRACE_DIR)
-                .for_execution(execution, TraceId::from(execution))
-        } else {
-            TraceFileSink::disabled()
+        let sink = match &self.traces {
+            Some(traces) => {
+                let execution = ExecutionId::generate();
+                TraceFileSink::new(traces).for_execution(execution, TraceId::from(execution))
+            }
+            None => TraceFileSink::disabled(),
         };
         Box::new(CliChildTrace { sink })
     }

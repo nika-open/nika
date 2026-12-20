@@ -226,7 +226,7 @@ fn attempt(
     let host = host.into();
     let invocation_cost = max_cost_usd;
     let (output_json, max_cost_usd, gc) =
-        match preflight(output, json, max_cost_usd, (no_gc, dry_run), resume) {
+        match preflight(file, output, json, max_cost_usd, (no_gc, dry_run), resume) {
             Ok(triple) => triple,
             Err(verdict) => return *verdict,
         };

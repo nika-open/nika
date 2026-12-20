@@ -962,6 +962,7 @@ pub fn nika_cli::verbs::run::FoldSink<W>::set_explore_hint(&mut self, line: allo
 pub fn nika_cli::verbs::run::FoldSink<W>::set_map(&mut self, doc: nika_graph::GraphDoc, waves: alloc::vec::Vec<alloc::vec::Vec<usize>>)
 pub fn nika_cli::verbs::run::FoldSink<W>::set_plan(&mut self, waves: alloc::vec::Vec<alloc::vec::Vec<alloc::string::String>>)
 pub fn nika_cli::verbs::run::FoldSink<W>::set_source_path(&mut self, path: impl core::convert::Into<alloc::string::String>)
+pub fn nika_cli::verbs::run::FoldSink<W>::set_trace_folder(&mut self, folder: core::option::Option<&std::path::Path>)
 pub fn nika_cli::verbs::run::FoldSink<W>::set_trace_recorded(&mut self, on: bool)
 pub fn nika_cli::verbs::run::FoldSink<W>::show_outputs(&mut self, on: bool)
 pub fn nika_cli::verbs::run::FoldSink<W>::view(&self) -> &nika_display::state::RunView

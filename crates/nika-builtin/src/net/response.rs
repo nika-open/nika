@@ -7,16 +7,20 @@
 //! the response headers of the final answer and of each hop (#2331).
 
 use nika_cap::FetchRedirects;
-use nika_kernel::io::http::{HttpError, HttpRequest, HttpResponse, RedirectHop};
+use nika_kernel::io::http::{
+    AcceptedStatuses, HttpError, HttpRequest, HttpResponse, RedirectHop, RequestSecrets,
+};
 use nika_kernel::runtime::tool_executor::StoppedRedirect;
 use serde_json::Value;
 
 use crate::{Args, BuiltinFailure};
 
 pub(super) struct Policy {
-    accepted: Option<Vec<u16>>,
+    accepted: AcceptedStatuses,
     redirects: Option<FetchRedirects>,
     headers: bool,
+    /// The run's secrets, masked in every address and answer the output shows.
+    secrets: RequestSecrets,
 }
 
 impl Policy {
@@ -25,7 +29,8 @@ impl Policy {
             .get("response")
             .map(nika_cap::fetch_response_statuses)
             .transpose()
-            .map_err(|finding| BuiltinFailure::new(code, finding))?;
+            .map_err(|finding| BuiltinFailure::new(code, finding))?
+            .map_or(AcceptedStatuses::Success, AcceptedStatuses::Listed);
         let redirects = args
             .get("redirects")
             .map(nika_cap::fetch_redirects)
@@ -41,7 +46,14 @@ impl Policy {
             accepted,
             redirects,
             headers,
+            secrets: RequestSecrets::default(),
         })
+    }
+
+    /// This policy, masking `secrets` in what it shows ([`RequestSecrets::masked`]).
+    pub(super) fn with_secrets(mut self, secrets: &RequestSecrets) -> Self {
+        self.secrets = secrets.clone();
+        self
     }
 
     /// The response as the extraction reads it: the hops and hop headers the output does not
@@ -65,8 +77,11 @@ impl Policy {
         crate::net_echo::Echo::mask_maybe(echo, response)
     }
 
-    /// The request follows the call's `redirects:` (whether, and how many), when it names one.
+    /// The request accepts the statuses this policy does, so the transport judges the status at
+    /// the answer's head (#2388), and follows the call's `redirects:` (whether, and how many), when
+    /// it names one.
     pub(super) fn steer(&self, request: &mut HttpRequest) {
+        request.accepted = Some(self.accepted.clone());
         if let Some(redirects) = self.redirects {
             request.follow_redirects = redirects.follow;
             request.max_redirects = redirects.max;
@@ -112,21 +127,21 @@ impl Policy {
     }
 
     pub(super) fn admits(&self, status: u16) -> bool {
-        self.accepted
-            .as_ref()
-            .map_or_else(|| (200..300).contains(&status), |set| set.contains(&status))
+        self.accepted.admits(status)
     }
 
     pub(super) fn finish(self, response: &HttpResponse, requested: &str, body: Value) -> Value {
-        if self.accepted.is_none() && self.redirects.is_none() {
+        if self.accepted == AcceptedStatuses::Success && self.redirects.is_none() {
             return body;
         }
         let mut observed = serde_json::json!({
             "status_code": response.status,
-            "url": observation_url(&response.final_url),
+            "url": observation_url(&response.final_url).map(|url| masked(&self.secrets, url)),
             "body": body,
         });
-        let chain = hops(response, requested);
+        let chain: Vec<RedirectHop> = (hops(response, requested).into_iter())
+            .map(|hop| shown(hop, &self.secrets))
+            .collect();
         if self.headers
             && let Some(last) = chain.last()
         {
@@ -134,7 +149,7 @@ impl Policy {
             if last.headers_left_out > 0 {
                 observed["headers_left_out"] = last.headers_left_out.into();
             }
-            observed["links"] = links_value(last);
+            observed["links"] = masked_value(links_value(last), &self.secrets);
         }
         if self.redirects.is_some() {
             observed["hops"] = Value::Array(chain.iter().map(|hop| self.hop_value(hop)).collect());
@@ -150,7 +165,7 @@ impl Policy {
             if hop.headers_left_out > 0 {
                 value["headers_left_out"] = hop.headers_left_out.into();
             }
-            value["links"] = links_value(hop);
+            value["links"] = masked_value(links_value(hop), &self.secrets);
         }
         value
     }
@@ -158,7 +173,7 @@ impl Policy {
     /// Preserve existing diagnostics while retaining the known status
     /// when extraction fails. The default fetch failure stays byte-identical.
     pub(super) fn annotate(&self, mut failure: BuiltinFailure, status: u16) -> BuiltinFailure {
-        let Some(accepted) = &self.accepted else {
+        let AcceptedStatuses::Listed(accepted) = &self.accepted else {
             return failure;
         };
         let mut details = match failure.details.take() {
@@ -212,9 +227,119 @@ fn hops(response: &HttpResponse, requested: &str) -> Vec<RedirectHop> {
     ]
 }
 
+/// `text` with `secrets` masked in it ([`RequestSecrets::masked`]).
+pub(super) fn masked(secrets: &RequestSecrets, text: String) -> String {
+    secrets.masked(&text).unwrap_or(text)
+}
+
+/// `value` with `secrets` masked in each of its strings, at any depth: a link resolved from a
+/// masked header, whose parser may have rebuilt a secret (a tab or a `\` it drops, a host it
+/// lowercases, a `title*` it decodes), is masked again.
+pub(super) fn masked_value(mut value: Value, secrets: &RequestSecrets) -> Value {
+    fn walk(value: &mut Value, secrets: &RequestSecrets) {
+        match value {
+            Value::String(text) => {
+                if let Some(masked) = secrets.masked(text) {
+                    *text = masked;
+                }
+            }
+            Value::Array(items) => items.iter_mut().for_each(|item| walk(item, secrets)),
+            Value::Object(fields) => fields.values_mut().for_each(|item| walk(item, secrets)),
+            Value::Null | Value::Bool(_) | Value::Number(_) => {}
+        }
+    }
+    walk(&mut value, secrets);
+    value
+}
+
+/// An answer as the workflow reads it, once a connection's echo scan read it as received: its
+/// `Location` without the userinfo of the URL it names, then the run's `secrets` masked in it.
+pub(super) fn shown(mut hop: RedirectHop, secrets: &RequestSecrets) -> RedirectHop {
+    if let Some(location) = hop.location.take() {
+        hop.location = Some(without_userinfo(&hop.url, location));
+    }
+    hop.masked(secrets)
+}
+
+/// A failure as the workflow reads it, once a connection's echo scan read it: the run's `secrets`
+/// masked in its message, and each answer it keeps [`shown`].
+pub(super) fn masked_failure(
+    mut failure: BuiltinFailure,
+    secrets: &RequestSecrets,
+) -> BuiltinFailure {
+    failure.message = masked(secrets, std::mem::take(&mut failure.message));
+    if let Some(stopped) = failure.redirect.as_mut() {
+        for hop in stopped.hops_mut() {
+            *hop = shown(hop.clone(), secrets);
+        }
+    }
+    failure
+}
+
+/// `location` as written, unless the URL it names carries userinfo, read as a browser reads it
+/// (WHATWG), against `base`, the URL of the answer that wrote it, less its own userinfo (a
+/// relative `Location` names none): that URL then, without it.
+fn without_userinfo(base: &str, location: String) -> String {
+    let base = url::Url::parse(base).ok().map(|mut base| {
+        let _ = base.set_username("");
+        let _ = base.set_password(None);
+        base
+    });
+    match url::Url::options().base_url(base.as_ref()).parse(&location) {
+        Ok(mut named) if !named.username().is_empty() || named.password().is_some() => {
+            let _ = named.set_username("");
+            let _ = named.set_password(None);
+            named.to_string()
+        }
+        Ok(_) => location,
+        // A `Location` the parser refuses (a port out of range, an unclosed address): the userinfo
+        // of its authority is cut as text.
+        Err(_) => userinfo_cut(&location).unwrap_or(location),
+    }
+}
+
+/// `location` without the userinfo of its authority, read as text the way a browser finds the
+/// authority: after the slashes that follow a special scheme (`/` and `\` alike, any number) or
+/// begin a reference (two of them; the base is always `http` or `https`), after `//` for another
+/// scheme. The authority ends at the first `/`, `\`, `?` or `#`; its text up to the last `@` goes.
+/// `None` when there is no authority or it names no userinfo.
+fn userinfo_cut(location: &str) -> Option<String> {
+    const SPECIAL: [&str; 6] = ["http", "https", "ws", "wss", "ftp", "file"];
+    let scheme = (location.split_once(':').map(|(scheme, _)| scheme)).filter(|scheme| {
+        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    });
+    let after_scheme = scheme.map_or(0, |scheme| scheme.len() + 1);
+    let rest = location.get(after_scheme..)?;
+    let slashes = rest
+        .find(|c: char| !matches!(c, '/' | '\\'))
+        .unwrap_or(rest.len());
+    let has_authority = match scheme {
+        Some(scheme) if SPECIAL.iter().any(|s| scheme.eq_ignore_ascii_case(s)) => true,
+        Some(_) => rest.starts_with("//"),
+        None => slashes >= 2,
+    };
+    if !has_authority {
+        return None;
+    }
+    let start = after_scheme + slashes;
+    let authority = location.get(start..)?;
+    let end = authority
+        .find(['/', '\\', '?', '#'])
+        .unwrap_or(authority.len());
+    let at = authority.get(..end)?.rfind('@')?;
+    Some(format!(
+        "{}{}",
+        location.get(..start)?,
+        authority.get(at + 1..)?
+    ))
+}
+
 /// A final route identity, never a credential-bearing URL. No fallback
 /// to the authored URL: an unreported redirect destination is unknown.
-fn observation_url(raw: &str) -> Option<String> {
+pub(super) fn observation_url(raw: &str) -> Option<String> {
     let mut url = url::Url::parse(raw).ok()?;
     if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
         return None;

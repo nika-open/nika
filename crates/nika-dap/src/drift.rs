@@ -73,7 +73,11 @@
 //! refuses the same tokens when undeclared, so this pass must never name
 //! the corresponding grant dead (the F15 two-lanes contradiction class);
 //! a shell-form exec — or a dynamic/unparseable token — poisons the host
-//! set (no provable completeness · no claim, never wrong).
+//! set (no provable completeness · no claim, never wrong). A redirect is
+//! judged by the same permits, and where it leads is known only at run
+//! (#2379): while a `nika:fetch` declares `redirects:` and follows them, no
+//! net entry is named, and while a call follows them by default an entry no
+//! URL names is said unused unless a redirect leads there, never removable.
 //!
 //! The harness bridge (NIK-266): an `agent:` task on a harness seat runs the
 //! harness's OWN tools, and every permission the harness asks is judged
@@ -430,6 +434,8 @@ struct BodyUsage {
     tools: BTreeSet<String>,
     /// Literal hosts from net-effect invokes.
     hosts: Option<BTreeSet<String>>,
+    /// Whether a net call of the body can be led elsewhere by a redirect.
+    redirects: Redirects,
     /// Literal fs read paths (`nika:glob`'s walk root · fetch `multipart:`
     /// file parts included) · `None` when a dynamic consumer — ANY `exec:`
     /// task included — hides the set.
@@ -437,6 +443,37 @@ struct BodyUsage {
     /// Literal fs write paths (incl. `nika:chart`'s `vega_lite` sibling) ·
     /// poisoned alongside `reads`.
     writes: Option<BTreeSet<String>>,
+}
+
+/// Whether a net call can reach a host no URL of the body names, led there by a redirect (every
+/// hop is judged by `permits.net.http`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Redirects {
+    /// No call follows one.
+    #[default]
+    None,
+    /// A call follows them, as the engine does by default.
+    Followed,
+    /// A `nika:fetch` declares `redirects:` and follows them: its author expects a chain.
+    Asked,
+}
+
+impl Redirects {
+    /// Of one net call. A connection's request never leaves its origin. A `redirects:` only the
+    /// run can read follows.
+    fn of(a: &RawInvokeAction) -> Self {
+        let arg = |name: &str| a.args.as_ref().and_then(|args| args.value.get(name));
+        if arg("connection").is_some() {
+            return Self::None;
+        }
+        let Some(declared) = arg("redirects") else {
+            return Self::Followed;
+        };
+        match nika_cap::fetch_redirects(declared) {
+            Ok(policy) if !policy.follow || policy.max == Some(0) => Self::None,
+            _ => Self::Asked,
+        }
+    }
 }
 
 impl BodyUsage {
@@ -493,6 +530,7 @@ impl BodyUsage {
                             &mut self.hosts,
                             literal_arg(a, url_arg).as_deref().and_then(url_host),
                         );
+                        self.redirects = self.redirects.max(Redirects::of(a));
                     }
                     Some(BuiltinEffect::Fs {
                         path_arg,
@@ -744,6 +782,15 @@ fn push_net_drift(permits: &Permits, usage: &BodyUsage, held: &Permits, out: &mu
     let Some(hosts) = &usage.hosts else {
         return; // a dynamic URL hides the host set — no claim
     };
+    let advice = match usage.redirects {
+        Redirects::None => "matches no host the body reaches — remove the entry",
+        Redirects::Followed => {
+            "matches no host a URL of the body names — it is unused unless a redirect leads \
+             there (a call follows redirects by default, and the run judges every hop)"
+        }
+        // The author asked to follow a chain: where it leads is the run's to say.
+        Redirects::Asked => return,
+    };
     for entry in &net.http {
         let floor_dead = !entry.contains('*')
             && nika_types::net::host_is_blocked(entry)
@@ -755,10 +802,7 @@ fn push_net_drift(permits: &Permits, usage: &BodyUsage, held: &Permits, out: &mu
             .iter()
             .any(|h| nika_types::net::host_glob_matches(entry, h))
         {
-            out.push(format!(
-                "`permits.net.http` entry `{entry}` matches no host the body reaches \
-                 — remove the entry"
-            ));
+            out.push(format!("`permits.net.http` entry `{entry}` {advice}"));
         }
     }
 }
@@ -1372,6 +1416,48 @@ mod tests {
             !advice.iter().any(|a| a.contains("entry `api.example.com`")),
             "net entry matching no literal host is hinted"
         );
+    }
+
+    /// #2379 · a redirect leads where no URL says, and the run judges every hop by the permits: the
+    /// hint never orders the removal of a host a redirect may reach. A fetch that declares
+    /// `redirects:` and follows them silences it; one that follows by default gets the condition;
+    /// only a body that follows none is told to remove the entry.
+    #[test]
+    fn a_host_a_redirect_may_reach_is_never_ordered_removed() {
+        let body = |args: &str| {
+            drifted(&format!(
+                "nika: w\npermits:\n  net: {{ http: [\"www.example.com\", \"example.com\"] }}\n  tools: [\"nika:fetch\"]\ntasks:\n  a:\n    invoke: {{ tool: \"nika:fetch\", args: {{ url: \"https://www.example.com/\"{args} }} }}\n"
+            ))
+        };
+        let net = |advice: Vec<String>| -> Vec<String> {
+            let net = |a: &String| a.starts_with("`permits.net.http`");
+            advice.into_iter().filter(net).collect()
+        };
+        for asked in [
+            ", redirects: {}",
+            ", redirects: { follow: true }",
+            ", redirects: { max: 3 }",
+        ] {
+            assert_eq!(net(body(asked)), Vec::<String>::new(), "{asked}");
+        }
+        assert_eq!(
+            net(body("")),
+            [
+                "`permits.net.http` entry `example.com` matches no host a URL of the body names — \
+                 it is unused unless a redirect leads there (a call follows redirects by default, \
+                 and the run judges every hop)"
+            ]
+        );
+        for none in [", redirects: { follow: false }", ", redirects: { max: 0 }"] {
+            assert_eq!(
+                net(body(none)),
+                [
+                    "`permits.net.http` entry `example.com` matches no host the body reaches — \
+                     remove the entry"
+                ],
+                "{none}"
+            );
+        }
     }
 
     #[test]

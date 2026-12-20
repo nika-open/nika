@@ -84,9 +84,7 @@ pub(crate) fn refused(
     why: &str,
     tool_call_id: Option<&str>,
 ) -> AgentEvent {
-    let plane = match *judged {
-        HarnessGate::Inside { plane, .. } | HarnessGate::Outside { plane, .. } => plane,
-    };
+    let plane = judged.plane();
     AgentEvent::PermissionJudged {
         plane,
         gate,

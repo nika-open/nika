@@ -21,7 +21,7 @@ in one line.
 | `nika:fetch` `traverse: { max_pages, respect_robots }` | a bounded same-origin crawl (1 to 25 pages, robots honored) returning page digests | stdlib §`nika:fetch` |
 | `exec:` with `ok_exit: [0, 1]` | an exit other than 0 is an answer too, and any other one fails | spec 02 §exec |
 | `nika:fetch` `response: { accept: [200, 404] }` | a status is an answer, not a failure (a health probe) | stdlib §`nika:fetch` |
-| `tasks.<id>.error.details.failure` after a failed fetch | why it failed, one word: `status`, `timeout`, `dns`, `connect`, `tls`, `too_large`, `loop`, `limit`, `extract`, `other`; read it in a task on the `failure` edge | stdlib §`nika:fetch` |
+| `tasks.<id>.error.details.failure` after a failed fetch | why it failed, one word: `status`, `timeout`, `dns`, `connect`, `tls`, `too_large`, `loop`, `limit`, `extract`, `challenge` (a bot challenge, not the page: `details.challenge` names the header), `other`; read it in a task on the `failure` edge | stdlib §`nika:fetch` |
 | `nika:fetch` `redirects: { follow?, max? }` | where a link leads, hop by hop: `hops` holds each answer's URL, status, `location`, type and time; `follow: false` stops at the first answer | stdlib §`nika:fetch` |
 | `nika:fetch` `response: { accept: [200], headers: true }` | what an answer says in its headers: `headers` as `[{name, value}]`, credentials `[redacted]`, and `links`, the `Link` headers parsed (`href`, `rel`), on the answer and on each hop; `rel="next"` is a field read | stdlib §`nika:fetch` |
 | `nika:fetch` `connection: <name>`, `path: /…` | an API the project's `nika.yaml` declares under `connections:` (base URL, credential store, header): the engine adds the key, the workflow never holds it | spec 01 §connections |

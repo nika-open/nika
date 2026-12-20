@@ -76,9 +76,42 @@ pub fn builtin_shape_findings(tool: &str, args: Option<&serde_json::Value>) -> V
         "nika:decide" => check_decide_shape(args, &mut out),
         "nika:hash" => check_hash_shape(args, &mut out),
         "nika:remove_file" => check_remove_file_shape(args, &mut out),
+        "nika:write" => check_write_shape(args, &mut out),
         _ => {}
     }
     out
+}
+
+/// `nika:write`'s `keep_on_failure:` (builtins-v0.1.md `§nika:write`) is a
+/// literal boolean or absent: a failed run's teardown reads it from the
+/// file to decide which files explain the run and stay in place, so a value
+/// computed at run (a `${{ }}` template) or any other spelling is refused
+/// here rather than read as `false`.
+fn check_write_shape(args: Option<&serde_json::Value>, out: &mut Vec<String>) {
+    let Some(value) = args.and_then(|args| args.get("keep_on_failure")) else {
+        return;
+    };
+    if !value.is_boolean() {
+        out.push(
+            "`keep_on_failure:` takes a literal `true` or `false`: a failed run's teardown \
+             reads it from the file, never a computed value (builtins-v0.1.md §nika:write)"
+                .to_owned(),
+        );
+    }
+    // A kept file of a failed run in a state folder would be read as state by the next run.
+    let path = args
+        .and_then(|args| args.get("path"))
+        .and_then(serde_json::Value::as_str);
+    if value == &serde_json::Value::Bool(true)
+        && let Some(path) = path.filter(|p| !p.contains("${{"))
+        && crate::names_state_folder(path)
+    {
+        out.push(format!(
+            "`keep_on_failure: true` cannot mark `{path}`: it is in a state folder, and a failed \
+             run's kept file there would be read as state by the next run \
+             (builtins-v0.1.md §nika:write)"
+        ));
+    }
 }
 
 /// `nika:remove_file` static contracts (builtins-v0.1.md `§nika:remove_file`):
@@ -1281,5 +1314,56 @@ mod remove_file_shape_tests {
         assert!(object[0].contains("must be an object"), "{object:?}");
         // A missing path is the closed catalog row's required-arg refusal.
         assert!(findings(&json!({})).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod write_shape_tests {
+    use super::builtin_shape_findings;
+    use serde_json::json;
+
+    fn findings(args: &serde_json::Value) -> Vec<String> {
+        builtin_shape_findings("nika:write", Some(args))
+    }
+
+    #[test]
+    fn keep_on_failure_is_a_literal_boolean_or_absent() {
+        for args in [
+            json!({ "path": "a.md", "content": "x" }),
+            json!({ "path": "a.md", "content": "x", "keep_on_failure": true }),
+            json!({ "path": "a.md", "content": "x", "keep_on_failure": false }),
+        ] {
+            assert!(findings(&args).is_empty(), "{args}");
+        }
+        for value in [
+            json!("${{ inputs.keep }}"),
+            json!("true"),
+            json!(1),
+            json!(null),
+        ] {
+            let found =
+                findings(&json!({ "path": "a.md", "content": "x", "keep_on_failure": value }));
+            assert_eq!(found.len(), 1, "{value}: {found:?}");
+            assert!(found[0].contains("literal `true` or `false`"), "{found:?}");
+        }
+    }
+
+    #[test]
+    fn a_literal_marked_path_in_a_state_folder_is_refused() {
+        for path in [
+            ".nika/state/radar/entries.json",
+            "./.NIKA/State/radar/x.json",
+        ] {
+            let found = findings(&json!({ "path": path, "content": "x", "keep_on_failure": true }));
+            assert_eq!(found.len(), 1, "{path}: {found:?}");
+            assert!(found[0].contains("state folder"), "{found:?}");
+        }
+        for args in [
+            json!({ "path": ".nika/state/radar/x.json", "content": "x", "keep_on_failure": false }),
+            json!({ "path": "out/report.md", "content": "x", "keep_on_failure": true }),
+            json!({ "path": "${{ const.state }}", "content": "x", "keep_on_failure": true }),
+        ] {
+            assert!(findings(&args).is_empty(), "{args}");
+        }
     }
 }

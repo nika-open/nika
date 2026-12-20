@@ -282,7 +282,7 @@ fn names_a_credential(word: &str) -> bool {
 /// A key or token by its shape: a known prefix, a run of 32 or more letters and
 /// digits, a run of 16 or more mixing both, or a UUID. A shape filter, not a
 /// general secret detector: the credential the call sent is withheld by value.
-fn credential_shaped(word: &str) -> bool {
+pub(crate) fn credential_shaped(word: &str) -> bool {
     let prefixed = (KEY_PREFIXES.split_whitespace()).any(|prefix| {
         word.strip_prefix(prefix)
             .is_some_and(|rest| rest.len() >= 6)

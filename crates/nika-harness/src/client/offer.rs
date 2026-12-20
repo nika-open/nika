@@ -73,8 +73,10 @@ where
         confined: None,
         turn: super::turn::TurnLedger::default(),
         title_offered: false,
+        known_models_offered: false,
         title_call: None,
         close_offered: false,
+        quota_snapshot: None,
         tool_calls: super::tool_calls::ToolCalls::default(),
         image_requests: super::image_requests::ImageRequests::default(),
         session_folder: None,
@@ -175,7 +177,11 @@ where
             ));
         };
         let option = |name: &str| seats::offered_option(model_option, name);
-        let Some((config_id, value)) = seats::exact_first(requested, &wanted, option) else {
+        let offered = match seats::exact_first(requested, &wanted, option) {
+            Some(offered) => Some(offered),
+            None => self.spelled_otherwise(model_option, &wanted).await?,
+        };
+        let Some((config_id, value)) = offered else {
             // A run never selects through the legacy list of an option-only adapter.
             let list = seats::legacy_list(self.option_only_models(), session.models.as_ref());
             let legacy =
@@ -212,14 +218,14 @@ where
     /// adapter that answered `initialize`, at its measured release only.
     fn service_tier_offer(&self, config: Option<&Value>) -> ServiceTierOffer {
         let agent = self.agent_name.clone().unwrap_or_default();
-        let Some(binding) = ServiceTierBinding::for_agent(&agent) else {
+        let release = self.agent_version.as_deref();
+        let Some(binding) = ServiceTierBinding::for_release(&agent, release) else {
             return ServiceTierOffer::Unobserved {
                 reason: format!(
                     "no speed control is measured for the harness that answers as `{agent}`"
                 ),
             };
         };
-        let release = self.agent_version.as_deref();
         if !release.is_some_and(|version| binding.measures(version)) {
             return ServiceTierOffer::Unobserved {
                 reason: format!(

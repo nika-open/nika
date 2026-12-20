@@ -61,7 +61,8 @@ if line:
             starts = starts.to_string_lossy(),
             name = codex::SUGGESTIONS_ENV.0,
             agent = codex::NAME,
-            version = codex::VERSION,
+            // A release every session kind admits, a conversation included.
+            version = "1.13.1",
         ),
     );
     let row = (HarnessAdapter::new("codex", &entry).expect("id"))

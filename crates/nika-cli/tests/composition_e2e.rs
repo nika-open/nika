@@ -1031,3 +1031,120 @@ fn a_child_writing_the_parents_untrusted_content_out_is_refused_before_any_effec
         "refused before any effect"
     );
 }
+
+/// A child that asks one question before it goes on.
+const ASK_CHILD: &str = r#"
+nika: ask-child
+permits:
+  tools: ["nika:prompt"]
+tasks:
+  ok:
+    invoke:
+      tool: nika:prompt
+      args: { mode: confirm, message: "Go on?" }
+outputs:
+  ok: ${{ tasks.ok.output }}
+"#;
+
+/// A parent that calls the asking child once.
+const ASK_PARENT: &str = r#"
+nika: ask-parent
+permits:
+  tools: ["nika:prompt"]
+tasks:
+  call:
+    invoke:
+      workflow: "./ask-child.nika"
+outputs:
+  ok: ${{ tasks.call.output.ok }}
+"#;
+
+/// A parent that calls the asking child once per item.
+const ASK_PARENT_EACH: &str = r#"
+nika: ask-parent-each
+permits:
+  tools: ["nika:prompt"]
+tasks:
+  call:
+    for_each:
+      items: [first, second]
+    invoke:
+      workflow: "./ask-child.nika"
+outputs:
+  ok: ${{ tasks.call.output }}
+"#;
+
+/// The trace a pause's resume line names after `--resume`.
+fn resume_trace(text: &str, answers: &[&str]) -> String {
+    let line = text
+        .lines()
+        .find(|line| line.contains("--resume") && answers.iter().all(|a| line.contains(a)))
+        .unwrap_or_else(|| panic!("one resume line answers {answers:?}:\n{text}"));
+    let mut words = line
+        .split_whitespace()
+        .skip_while(|word| *word != "--resume");
+    words.nth(1).expect("the trace after --resume").to_owned()
+}
+
+/// #2452 · A question inside a child is a question of the run (spec 14 §A question inside a
+/// child): the parent pauses with exit 4, the child's question and one resume line that answers
+/// its gate by its call path, and that line resumes the run to green.
+#[test]
+#[ignore = "#2452: a gate inside a child still fails its parent; the engine half of spec 14 §A question inside a child is not implemented"]
+fn a_question_inside_a_child_pauses_its_parent_and_one_line_resumes_it() {
+    let dir = tmp_dir("comp-child-gate");
+    write_fixture(&dir, "ask-child.nika", ASK_CHILD);
+    let parent = write_fixture(&dir, "ask-parent.nika", ASK_PARENT);
+    let parent = parent.to_str().expect("utf8");
+    let (code, text) = run_in(&dir, &["run", parent]);
+    assert_eq!(
+        code, 4,
+        "the parent pauses on the child's question:\n{text}"
+    );
+    assert!(text.contains("Go on?"), "the question is shown:\n{text}");
+    assert!(!text.contains("NIKA-BUILTIN-PROMPT-001"), "{text}");
+    let trace = resume_trace(&text, &["--answer call.ok="]);
+    let (code, text) = run_in(
+        &dir,
+        &[
+            "run",
+            parent,
+            "--resume",
+            &trace,
+            "--answer",
+            "call.ok=true",
+        ],
+    );
+    assert_eq!(code, 0, "the answer resumes the run:\n{text}");
+}
+
+/// #2452 · The same inside a `for_each`: each iteration's gate is named by its call path, and
+/// one resume line answers them all.
+#[test]
+#[ignore = "#2452: a gate inside a child still fails its parent; the engine half of spec 14 §A question inside a child is not implemented"]
+fn a_question_inside_each_child_of_a_fan_pauses_its_parent_once() {
+    let dir = tmp_dir("comp-child-gate-each");
+    write_fixture(&dir, "ask-child.nika", ASK_CHILD);
+    let parent = write_fixture(&dir, "ask-parent-each.nika", ASK_PARENT_EACH);
+    let parent = parent.to_str().expect("utf8");
+    let (code, text) = run_in(&dir, &["run", parent]);
+    assert_eq!(
+        code, 4,
+        "the parent pauses on its children's questions:\n{text}"
+    );
+    let trace = resume_trace(&text, &["--answer call.0.ok=", "--answer call.1.ok="]);
+    let (code, text) = run_in(
+        &dir,
+        &[
+            "run",
+            parent,
+            "--resume",
+            &trace,
+            "--answer",
+            "call.0.ok=true",
+            "--answer",
+            "call.1.ok=false",
+        ],
+    );
+    assert_eq!(code, 0, "one resume answers both:\n{text}");
+}

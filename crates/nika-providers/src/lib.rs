@@ -79,6 +79,7 @@ pub mod stamp;
 pub mod system_one;
 #[cfg(test)]
 mod test_support;
+pub mod usage;
 pub mod wire;
 
 pub use census::{AccessCensus, AccessPath, SeatFact};

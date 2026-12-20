@@ -9,7 +9,9 @@
 //!
 //! - `codex`: the call titled `Image generation`; its text is `rawOutput.revisedPrompt`, the
 //!   image service's rewrite of the prompt (read from codex-acp's source, pending a
-//!   measurement).
+//!   measurement). codex-acp 2.16.1 sends a client of the AIR tool call contract no
+//!   `rawOutput`: the same text then opens the call's text content, after `Revised prompt: `
+//!   (measured live on 2026-12-17), and is read from there as if the raw output said it.
 //! - `antigravity`, `antigravity.generate_image`: the call titled `Run generate_image`
 //!   (measured on 1.5.24, in a session opened with an agent profile, where the seat's agent
 //!   calls its image tool itself); its text is the raw input's `Prompt`, and its references are
@@ -125,6 +127,23 @@ impl Route {
 /// The raw value `key` of `fields`, when present and not `null`.
 fn raw<'f>(fields: &'f Value, key: &str) -> Option<&'f Value> {
     fields.get(key).filter(|value| !value.is_null())
+}
+
+/// The words codex-acp 2.16.1 puts before an image call's revised prompt in its content under
+/// the AIR tool call contract (`ImageGenerationReporter`).
+const AIR_REVISED: &str = "Revised prompt: ";
+
+/// The raw output codex-acp 2.16.1 leaves out under the AIR tool call contract, as far as a
+/// request reads it: the revised prompt its content's text opens with ([`AIR_REVISED`]).
+/// `None` when no text block of the content opens with it.
+fn air_revised(fields: &Value) -> Option<Value> {
+    let blocks = fields.get("content")?.as_array()?;
+    let text = (blocks.iter())
+        .filter_map(|block| block.get("content"))
+        .filter(|inner| inner.get("type").and_then(Value::as_str) == Some("text"))
+        .filter_map(|inner| inner.get("text").and_then(Value::as_str))
+        .find_map(|text| text.strip_prefix(AIR_REVISED))?;
+    Some(serde_json::json!({ "revisedPrompt": text }))
 }
 
 /// Whether an Antigravity call's raw input names its image subagent.
@@ -401,7 +420,10 @@ impl ImageRequests {
         let Some(route) = self.route else {
             return;
         };
-        let Some(value) = raw(fields, route.raw_key()) else {
+        let air = (route == Route::Codex && raw(fields, route.raw_key()).is_none())
+            .then(|| air_revised(fields))
+            .flatten();
+        let Some(value) = raw(fields, route.raw_key()).or(air.as_ref()) else {
             return;
         };
         let text = value.get(route.text_key()).and_then(Value::as_str);

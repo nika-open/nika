@@ -165,6 +165,7 @@ where
         self.record_agent(&value);
         self.mount = self.admit_mount(&value, request)?;
         self.title_offered = super::title::advertised(&value);
+        self.known_models_offered = super::known::advertised(&value);
         self.close_offered = super::close::advertised(&value);
         let init: wire::InitializeResult = parse_payload(value, "initialize")?;
         if init.protocol_version != wire::PROTOCOL_V1 {

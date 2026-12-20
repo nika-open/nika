@@ -662,8 +662,9 @@ impl VerbAgentError {
 /// spec's `NIKA-INFER-001` whatever the class, so this is where a reader tells them apart. A
 /// failed turn adds the adapter's `category`, whether it offered a retry (`retry_offered`)
 /// and, for a limit, which one: `limit: quota` for a spent usage quota the seat's report
-/// marks by its shape, with `resets_at` (RFC 3339, UTC) and `reset_zone` when the seat dated
-/// the reset; `limit: unattributed` when the adapter does not say which limit it reached.
+/// marks by its shape, `limit: rate` for a rate limit it marks so (#2458), each with
+/// `resets_at` (RFC 3339, UTC) and `reset_zone` when the seat dated the reset;
+/// `limit: unattributed` when the adapter does not say which limit it reached.
 fn access_details(source: &HarnessError) -> serde_json::Value {
     let mut access = serde_json::json!({
         "class": source.class(),
@@ -687,7 +688,9 @@ fn access_details(source: &HarnessError) -> serde_json::Value {
         if *category == TurnFailureCategory::Limit {
             match quota {
                 Some(quota) => {
-                    access["limit"] = serde_json::json!("quota");
+                    // A rate limit passes; a spent allowance comes back at its reset.
+                    let kind = if quota.rate_limit { "rate" } else { "quota" };
+                    access["limit"] = serde_json::json!(kind);
                     if let Some(at) = &quota.resets_at {
                         access["resets_at"] = serde_json::json!(at);
                     }

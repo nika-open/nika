@@ -19,8 +19,9 @@
 //! - **Asks.** A `session/request_permission` of this session about one of the offered tools,
 //!   read exactly (`crate::conversation::engine_tool_ask`: its `_meta.claudeCode.mcpServer.name`
 //!   is this attempt's server name and its `_meta.claudeCode.toolName` is
-//!   `mcp__<server>__<tool>`, the two keys claude-agent-acp 0.81.1 sets; an ask without both is
-//!   any other ask), is answered by the client with the first `allow_once` option the harness
+//!   `mcp__<server>__<tool>`, the two keys claude-agent-acp 0.81.1 sets; claude-agent-acp
+//!   0.118.1 asks with the server alone, about a call whose announcement named the tool that
+//!   way, `crate::conversation::claude_update_ask`; any other ask is any other ask), is answered by the client with the first `allow_once` option the harness
 //!   offers,
 //!   `cancelled` when it offers none, never `allow_always` (`crate::conversation::answer`). The
 //!   ask is not handed to the caller and no permits bridge judges it: the client sends the
@@ -39,7 +40,7 @@
 //!   ends a seat that never reports the end of a call. Once no such call is open the idle
 //!   deadline applies again, and a turn's end closes every call it left open.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use nika_kernel::ai::harness::{
@@ -79,6 +80,10 @@ pub(super) struct Mount {
     /// most `tool_calls::MAX_OPEN`: a call past it is not held open, so the idle deadline
     /// applies to it.
     open: BTreeSet<String>,
+    /// The offered tool each open call was announced as, read exactly
+    /// ([`law::announced_engine_tool`]), by the same bounded id: what a claude-agent-acp 0.118.1
+    /// ask, which names only the server, is about ([`law::claude_update_ask`]).
+    announced: BTreeMap<String, String>,
 }
 
 impl Mount {
@@ -88,10 +93,21 @@ impl Mount {
         law::mounts(&self.offer, Transport::Http, Profile::ClaudeCode)
     }
 
-    /// Whether `ask` is this session's and about one of the offered tools, read exactly
-    /// ([`law::engine_tool_ask`]): its `_meta` names this attempt's server and the tool.
+    /// Whether `ask` is this session's and about one of the offered tools ([`Self::tool`]).
     fn serves(&self, ask: &PermissionRequestIn, session_id: &str) -> bool {
-        ask.session_id == session_id && law::engine_tool_ask(&ask.tool_call, &self.offer).is_some()
+        ask.session_id == session_id && self.tool(ask).is_some()
+    }
+
+    /// The offered tool `ask` is about, read exactly: its `_meta` names this attempt's server
+    /// and the tool ([`law::engine_tool_ask`], claude-agent-acp 0.81.1), or names this server
+    /// and no tool, about a call announced as one of them ([`law::claude_update_ask`],
+    /// claude-agent-acp 0.118.1).
+    fn tool(&self, ask: &PermissionRequestIn) -> Option<String> {
+        law::engine_tool_ask(&ask.tool_call, &self.offer).or_else(|| {
+            let call = law::claude_update_ask(&ask.tool_call, &self.offer.name)?;
+            let id = HarnessToolCall::new(call).tool_call_id().to_owned();
+            self.announced.get(&id).cloned()
+        })
     }
 
     /// Follow the call a session update reports: a call that names an offered tool is open
@@ -110,10 +126,19 @@ impl Mount {
         let status = update.get("status").and_then(Value::as_str);
         if matches!(status, Some("completed" | "failed")) {
             self.open.remove(&id);
+            self.announced.remove(&id);
             return;
         }
         if (status.is_none() && word == Some("tool_call_update")) || !law::names_tool(update) {
             return;
+        }
+        match law::announced_engine_tool(update, &self.offer) {
+            Some(tool) if self.announced.len() < tool_calls::MAX_OPEN => {
+                self.announced.insert(id.clone(), tool);
+            }
+            _ => {
+                self.announced.remove(&id);
+            }
         }
         if law::nika_tool(update, &self.offer).is_some() {
             self.opened(id);
@@ -155,6 +180,7 @@ fn admit(
     Ok(Mount {
         offer,
         open: BTreeSet::new(),
+        announced: BTreeMap::new(),
     })
 }
 
@@ -205,6 +231,7 @@ where
     pub(super) fn end_mounted_calls(&mut self) {
         if let Some(mount) = &mut self.mount {
             mount.open.clear();
+            mount.announced.clear();
         }
     }
 
@@ -223,8 +250,37 @@ where
             return Ok(None);
         };
         let ask: PermissionRequestIn = parse_payload(params.clone(), "session/request_permission")?;
-        let served = mount.serves(&ask, session_id);
+        let served = mount.serves(&ask, session_id)
+            && (mount.tool(&ask)).is_some_and(|tool| self.agrees_with_its_call(&ask, &tool));
         Ok(served.then_some(ask))
+    }
+
+    /// Whether the call `ask` is about announced the offered tool `tool` and nothing else: a
+    /// call the session follows (or one never announced), never left unjudged, that names no
+    /// command (nor does the ask), whose announcements named no tool or `mcp__<server>__<tool>`
+    /// alone. A call announced as another
+    /// tool, or renamed, is judged on the bridge like any other ask.
+    fn agrees_with_its_call(&self, ask: &PermissionRequestIn, tool: &str) -> bool {
+        let Some(mount) = &self.mount else {
+            return false;
+        };
+        let named = format!("mcp__{}__{tool}", mount.offer.name);
+        let basis = match tool_calls::id_of(&ask.tool_call) {
+            Some(id) => self.tool_calls.announced(id),
+            None => Some(super::reach::AskBasis::default()),
+        };
+        // A call or an ask that names a command is a command, judged and refused on the bridge.
+        let own = super::reach::Reach::of(&ask.tool_call);
+        !own.commanded
+            && basis.is_some_and(|basis| {
+                !basis.conflicted
+                    && !basis.reach.commanded
+                    && basis
+                        .reach
+                        .tools
+                        .iter()
+                        .all(|announced| *announced == named)
+            })
     }
 
     /// The call `ask` is about is marked asked, as the caller's path marks it: its row says
@@ -247,7 +303,7 @@ where
     ) -> Result<(), HarnessError> {
         if !self.answer_engine_ask(session_id, &id, &params).await? {
             asks.asked(id.clone());
-            self.on_permission_ask(id, params, &request.cwd, ptx)
+            self.on_permission_ask((session_id, id, params), &request.cwd, ptx)
                 .await?;
         }
         Ok(())
@@ -296,7 +352,7 @@ where
         let tool_call_id = tool_calls::id_of(&ask.tool_call)
             .map(|call| HarnessToolCall::new(call).tool_call_id().to_owned());
         let tool = (self.mount.as_ref())
-            .and_then(|mount| law::engine_tool_ask(&ask.tool_call, &mount.offer))
+            .and_then(|mount| mount.tool(ask))
             .unwrap_or_default();
         (tool_call_id, tool)
     }

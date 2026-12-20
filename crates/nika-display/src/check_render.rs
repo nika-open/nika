@@ -689,6 +689,14 @@ fn findings_line(
     )
 }
 
+/// What a seat's `agent:` task is told before its first prompt, word for word, from the
+/// workflow's `permits:` alone (`nika_cap::seat_preamble`): the surfaces that show a workflow
+/// to its author print it, so nothing reaches the agent that the author cannot read.
+#[must_use]
+pub fn seat_told(permits: &nika_cap::Permits) -> String {
+    nika_cap::seat_preamble(permits)
+}
+
 /// What the file may touch, and how it graded — the check card's OWN two
 /// clauses, from the one derivation, so every surface that previews a
 /// workflow says the same thing about its boundary.

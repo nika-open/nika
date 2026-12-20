@@ -5,6 +5,14 @@
 //! report or notice. One fold for every crate that shows such words, so no two of them disagree
 //! on what a terminal may be sent.
 
+/// Whether `word` is shaped like a key: a known key prefix (`sk-`, `ghp_`…), a run of 32 or more
+/// letters and digits, a run of 16 or more mixing both, or a UUID. The shape the provider errors
+/// withhold by; a program or a host shaped so is never shown, its ask refused.
+#[must_use]
+pub fn shaped_like_a_key(word: &str) -> bool {
+    crate::provider::http_error::credential_shaped(word)
+}
+
 /// `text` on one line that cannot steer the terminal it is shown on: every run of control
 /// characters and whitespace (a newline, a carriage return, an escape) becomes one space, every
 /// [`invisible`] character is dropped, and the line is trimmed at its end, so received words
@@ -132,6 +140,21 @@ pub fn blank(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A key's shapes, and words that are none.
+    #[test]
+    fn a_key_is_read_by_its_shape() {
+        for key in [
+            "sk-live-7f3a91c2d4e5f6a7",
+            "a1b2c3d4e5f6g7h8i9.example",
+            "0123456789abcdef0123456789abcdef",
+        ] {
+            assert!(shaped_like_a_key(key), "{key}");
+        }
+        for word in ["curl", "evil.example", "git", "eur-lex.europa.eu"] {
+            assert!(!shaped_like_a_key(word), "{word}");
+        }
+    }
 
     /// Line breaks, tabs and an escape become one space each run; a direction override, a
     /// zero-width space and a tag vanish; the end is trimmed and the start keeps no space.

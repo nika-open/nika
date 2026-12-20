@@ -248,6 +248,47 @@ fn only_an_ask_by_id_alone_refers_to_an_announced_call() {
     }
 }
 
+/// A claude-agent-acp 0.118.1 ask names Nika's server and no tool: it refers to the call its id
+/// announced. An ask that names a tool, another server or no server is judged by what it says.
+#[test]
+fn a_0118_update_ask_refers_to_its_call_only_under_the_named_server() {
+    let ask = |meta: Value| {
+        json!({"toolCallId": "toolu_1", "title": "nika: echo",
+        "rawInput": {"text": "x"}, "_meta": meta})
+    };
+    let nika = json!({"claudeCode": {"mcpServer": {"name": "nika", "source": "dynamic"}}});
+    assert_eq!(
+        claude_update_ask(&ask(nika.clone()), "nika"),
+        Some("toolu_1")
+    );
+    assert_eq!(claude_update_ask(&ask(nika), "other"), None);
+    let named = json!({"claudeCode": {"toolName": "mcp__nika__echo",
+        "mcpServer": {"name": "nika"}}});
+    assert_eq!(
+        claude_update_ask(&ask(named), "nika"),
+        None,
+        "judged by what it says"
+    );
+    assert_eq!(claude_update_ask(&ask(json!({})), "nika"), None);
+    let no_id = json!({"title": "nika: echo",
+        "_meta": {"claudeCode": {"mcpServer": {"name": "nika"}}}});
+    assert_eq!(claude_update_ask(&no_id, "nika"), None);
+    let offer = ToolOffer::new("nika", vec!["echo".to_owned()]);
+    let announced = json!({"toolCallId": "toolu_1", "name": "mcp__nika__echo",
+        "_meta": {"claudeCode": {"toolName": "mcp__nika__echo"}}});
+    assert_eq!(
+        announced_engine_tool(&announced, &offer).as_deref(),
+        Some("echo")
+    );
+    for other in [
+        json!({"_meta": {"claudeCode": {"toolName": "mcp__nika__draw"}}}),
+        json!({"_meta": {"claudeCode": {"toolName": "mcp__other__echo"}}}),
+        json!({"name": "mcp__nika__echo"}),
+    ] {
+        assert_eq!(announced_engine_tool(&other, &offer), None, "{other}");
+    }
+}
+
 /// The two frames codex-acp 1.13.1 sent for `candidate_write` in a live conversation
 /// (2026-10-11), the arguments redacted to their keys: Codex's call
 /// id form, the title, the mark and the routing the law reads. The announcement names Nika's
@@ -321,7 +362,8 @@ fn the_opening_record_tells_the_choice_and_never_the_secret() {
     assert_eq!(record["server"], json!({"name": "nika", "tools": 2}));
     assert_eq!(
         (record["profile"].clone(), record["adapter_version"].clone()),
-        (json!("conversation"), json!("0.81.1"))
+        (json!("conversation"), json!("0.118.1")),
+        "an init that names no release records the newest the profile audited"
     );
     assert_eq!(record["load_session"], true);
     let text = record.to_string();

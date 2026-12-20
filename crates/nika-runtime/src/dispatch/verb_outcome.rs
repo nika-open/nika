@@ -191,19 +191,57 @@ pub(super) fn harness_infer_success(
         .observed_model
         .as_deref()
         .map_or_else(String::new, |model| format!(" · harness reported {model}"));
+    // The counts the seat reported for the task's turns (#2474), split as an agent task's are:
+    // its frame names where they came from, or that it reported none.
+    let tokens = (out.usage.as_ref()).map(|usage| {
+        let sum = usage.input_tokens.saturating_add(usage.output_tokens);
+        i64::try_from(sum).unwrap_or(i64::MAX)
+    });
+    let mut split = out.usage.as_ref().map_or_else(
+        crate::usage::UsageSplit::default,
+        crate::usage::UsageSplit::of,
+    );
+    split.seat = Some(crate::usage::SeatFacts {
+        usage_source: out
+            .usage
+            .as_ref()
+            .map(|_| nika_kernel::ai::harness::AdapterReport::PromptResult.as_str()),
+        ..crate::usage::SeatFacts::default()
+    });
     Dispatched::ok_metered(
         format!(
             "infer · seat {seat_id} · requested {}{reported}",
             out.requested_model
         ),
         out.output,
-        None,
+        tokens,
         None,
         None,
         None,
         Some(UnpricedReason::SubscriptionQuota),
     )
+    .with_usage(split.carried())
     .with_access(access.map(|lane| lane.with_selection(out.selection).with_adapter(out.adapter)))
+}
+
+/// A seated `infer:` task that failed: the counts its error kept of the turns the seat ran (a
+/// schema failure keeps every turn's, #2474) ride the frame split as a seated success's are,
+/// with where they came from, and the call is the subscription's, named unpriced (never a
+/// fabricated $0). A failure that kept none carries no counts and no spend.
+#[cfg(feature = "access-harness")]
+pub(super) fn harness_infer_failure_spend(
+    err: &nika_verb_infer::VerbInferError,
+) -> (Option<Box<UsageSplit>>, FailedSpend) {
+    let Some(spend) = err.spend() else {
+        return (None, (None, None, None));
+    };
+    let mut split = UsageSplit::of(&spend.usage);
+    split.seat = Some(crate::usage::SeatFacts {
+        usage_source: Some(nika_kernel::ai::harness::AdapterReport::PromptResult.as_str()),
+        ..crate::usage::SeatFacts::default()
+    });
+    let unpriced = (None, None, Some(UnpricedReason::SubscriptionQuota));
+    (split.carried(), unpriced)
 }
 
 /// An `agent:` loop that settled — BOTH spend channels ride: the loop's

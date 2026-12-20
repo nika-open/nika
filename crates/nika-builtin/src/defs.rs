@@ -169,7 +169,7 @@ fn file_defs() -> Vec<ToolDef> {
         ),
         def(
             "write",
-            "Write a FILE · returns the path. path names a file, never a directory — to create a directory, write its first file with create_dirs: true; never write an empty file at a directory's path (a file there blocks the directory and nothing deletes it). create_dirs (default false) creates the missing parent directories; overwrite defaults true.",
+            "Write a FILE · returns the path. path names a file, never a directory — to create a directory, write its first file with create_dirs: true; never write an empty file at a directory's path (a file there blocks the directory and nothing deletes it). create_dirs (default false) creates the missing parent directories; overwrite defaults true. keep_on_failure: true marks the file as part of the run's report (the rejects, the page that says why the run stopped): when the run fails, it stays in place while the run's other created files move to .nika/quarantine/<run>/, as long as it still holds the bytes this write left. Only a workflow's own invoke task gives the mark, never a model's call, and never on a file in a state folder.",
             serde_json::json!({
                 "path": s("destination path"),
                 "content": {
@@ -177,7 +177,11 @@ fn file_defs() -> Vec<ToolDef> {
                     "description": "value to write — strings are written verbatim; objects, arrays, numbers and booleans become compact JSON. Pass structured output directly, without a tojson pre-pass. An opaque bytes_base64 value is decoded to bytes. Null is refused; use the string \"null\" for that literal text."
                 },
                 "overwrite": { "type": "boolean" },
-                "create_dirs": { "type": "boolean" }
+                "create_dirs": { "type": "boolean" },
+                "keep_on_failure": {
+                    "type": "boolean",
+                    "description": "a literal true in the workflow file keeps this file in place when the run fails, while it holds this write's bytes: it explains the run (default false; refused on a model's call)"
+                }
             }),
             &["path", "content"],
         ),

@@ -7,19 +7,37 @@
 use super::*;
 use nika_error::traits::NikaErrorCode as _;
 
+/// The probe of the bundled codex that never answers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hangs {
+    /// `codex --version`, the profile's first probe.
+    Version,
+    /// `codex mcp list`, the listing after it; `--version` names a measured minor at once.
+    Listing,
+}
+
 /// The measured npm layout (`<package>/dist/index.js` beside its bundled
-/// `<package>/node_modules/@openai/codex/bin/codex.js`) around a codex whose `mcp list` never
-/// answers, with the bundled program's `mode`.
-fn sleeping_codex(dir: &std::path::Path, mode: u32) -> String {
+/// `<package>/node_modules/@openai/codex/bin/codex.js`) around a codex whose probe `hangs`
+/// never answers, with the bundled program's `mode`. Its entry point, and the file its
+/// `mcp list` creates as it starts (so a test knows the version probe is behind it).
+fn sleeping_codex(dir: &std::path::Path, mode: u32, hangs: Hangs) -> (String, std::path::PathBuf) {
     let entry = dir.join("codex-acp/dist/index.js");
     std::fs::create_dir_all(entry.parent().expect("dist")).expect("dist");
     std::fs::write(&entry, "// the adapter's entry point").expect("entry");
     let codex = dir.join("codex-acp/node_modules/@openai/codex/bin/codex.js");
     std::fs::create_dir_all(codex.parent().expect("bin")).expect("bin");
-    let script =
-        "#!/bin/sh\ncase \" $* \" in\n  *\" mcp list \"*) exec sleep 600 ;;\nesac\nexit 0\n";
-    crate::fake_program::write(&codex, script, mode);
-    entry.to_string_lossy().into_owned()
+    let started = dir.join("listing-started");
+    let version = match hangs {
+        Hangs::Version => "exec sleep 600",
+        Hangs::Listing => "echo \"codex-cli 0.156.1\"",
+    };
+    let script = format!(
+        "#!/bin/sh\ncase \" $* \" in\n  *\" mcp list \"*) : > '{}'; exec sleep 600 ;;\n  \
+         \" --version \") {version} ;;\nesac\nexit 0\n",
+        started.display()
+    );
+    crate::fake_program::write(&codex, &script, mode);
+    (entry.to_string_lossy().into_owned(), started)
 }
 
 /// The deadline's own class, code and words, and that it passed exactly at the deadline.
@@ -48,16 +66,29 @@ fn unavailable(error: &HarnessError) -> String {
     reason.clone()
 }
 
-/// The Codex profile listing that misses the deadline on a loaded machine is unanswered.
+/// The Codex profile listing that misses the deadline on a loaded machine is unanswered:
+/// `codex --version` answers, `codex mcp list` never does, and the deadline cuts the listing.
 #[tokio::test(start_paused = true)]
 async fn a_codex_profile_listing_past_the_deadline_is_unanswered_and_transient() {
     let dir = tempfile::tempdir().expect("dir");
-    let entry = sleeping_codex(dir.path(), 0o755);
+    let (entry, listing) = sleeping_codex(dir.path(), 0o755, Hangs::Listing);
     let harness = SpawnedHarness::new(HarnessAdapter::new("codex", entry).expect("id"));
     let started = tokio::time::Instant::now();
-    let error = (harness.codex_profile_env(None))
-        .await
-        .expect_err("the listing never answers");
+    let profile = harness.codex_profile_env(None);
+    tokio::pin!(profile);
+    // The version probe is a real process that answers on the wall clock, and a paused clock
+    // jumps to the next deadline whenever the runtime has nothing to run: left alone, it could
+    // cut `--version` before the answer is read. The runtime is kept busy (a task that keeps
+    // yielding holds the clock) until the listing has started, so the deadline cuts the probe
+    // that never answers, and only that one.
+    while !listing.exists() {
+        tokio::select! {
+            biased;
+            settled = &mut profile => panic!("settled before its listing started: {settled:?}"),
+            () = tokio::task::yield_now() => {}
+        }
+    }
+    let error = profile.await.expect_err("the listing never answers");
     let reason = unanswered(&error, started);
     assert!(
         reason.starts_with("adapter `codex`: codex mcp list `"),
@@ -67,6 +98,32 @@ async fn a_codex_profile_listing_past_the_deadline_is_unanswered_and_transient()
         reason
             .ends_with("codex.js -c features.plugins=false mcp list --json` did not answer in 30s"),
         "{reason}"
+    );
+}
+
+/// The bundled codex's version, the profile's first probe (its minor decides the profile's
+/// form), that never answers is unanswered too, in its own words.
+#[tokio::test(start_paused = true)]
+async fn a_codex_version_probe_past_the_deadline_is_unanswered_and_transient() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (entry, listing) = sleeping_codex(dir.path(), 0o755, Hangs::Version);
+    let harness = SpawnedHarness::new(HarnessAdapter::new("codex", entry).expect("id"));
+    let started = tokio::time::Instant::now();
+    let error = (harness.codex_profile_env(None))
+        .await
+        .expect_err("the version never answers");
+    let reason = unanswered(&error, started);
+    assert!(
+        reason.starts_with("adapter `codex`: codex --version `"),
+        "{reason}"
+    );
+    assert!(
+        reason.ends_with("codex.js --version` did not answer in 30s"),
+        "{reason}"
+    );
+    assert!(
+        !listing.exists(),
+        "no listing runs after an unanswered version"
     );
 }
 
@@ -116,14 +173,14 @@ async fn a_program_that_cannot_be_found_or_started_stays_unavailable() {
         "`/nonexistent/nika-codex-acp-2026` is not on the adapter PATH"
     );
     let dir = tempfile::tempdir().expect("dir");
-    let entry = sleeping_codex(dir.path(), 0o644);
+    let (entry, _) = sleeping_codex(dir.path(), 0o644, Hangs::Listing);
     let error = (SpawnedHarness::new(HarnessAdapter::new("codex", entry).expect("id")))
         .codex_profile_env(None)
         .await
         .expect_err("the bundled codex cannot start");
     let reason = unavailable(&error);
     assert!(
-        reason.starts_with("adapter `codex`: cannot start codex mcp list `"),
+        reason.starts_with("adapter `codex`: cannot start codex --version `"),
         "{reason}"
     );
     let version = HarnessAdapter::new("ghost", "/nonexistent/nika-ghost-2026")

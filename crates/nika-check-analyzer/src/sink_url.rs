@@ -58,7 +58,7 @@ pub fn url_path(url: &str) -> Option<String> {
 
 /// A `const.<name>` string value: the bare literal, or the typed constant
 /// whose `value:` rides `default` (nika-vocab `VarDecl`).
-fn const_string<'a>(wf: &'a RawWorkflow, name: &str) -> Option<&'a str> {
+pub(crate) fn const_string<'a>(wf: &'a RawWorkflow, name: &str) -> Option<&'a str> {
     let (_, decl) = wf.consts.iter().find(|(n, _)| n.value == name)?;
     match decl {
         VarDecl::Untyped(serde_json::Value::String(s))

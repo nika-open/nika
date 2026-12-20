@@ -239,6 +239,11 @@ while it fails, and the gate that clears each one:
 
 - `after: { <assert>: success }` stops the writer before it writes, and
   `after: { <assert>: terminal }` keeps its file from a red run;
+- a `nika:write` marked `keep_on_failure: true` keeps its file from a red
+  run wherever it sits, before the assert included, while the file holds the
+  bytes that write left: mark the files that explain a refusal (the rejects,
+  the report) on paths no other task writes, never the outputs the refusal
+  withholds, and never a file in the state folder;
 - a writer that records the failure (it reads `tasks.<assert>.error`, or a
   task that does) is offered `after: { <assert>: failure }` only: a passing
   assert cancels it, so `success` would leave it nothing to run on.

@@ -138,6 +138,9 @@ impl<H> InferVerb<H> {
             }
         };
         let mut outcome = turn(asked.clone()).await?;
+        // Every turn's counts, a repair's included: what the seat spent on the task, unknown as
+        // soon as one turn reported none (`summed`).
+        let mut usage = outcome.usage.clone();
         let value = match (input.schema.as_ref(), validator.as_ref()) {
             (Some(schema), Some(validator)) => {
                 let mut attempts: u32 = 1;
@@ -152,15 +155,12 @@ impl<H> InferVerb<H> {
                         structured::Validation::Invalid(errors) => errors,
                     };
                     if attempts > u32::from(self.schema_retry_budget) {
-                        return Err(VerbInferError::SchemaValidation {
-                            attempts,
-                            detail: errors.join("; "),
-                            spend: Box::default(),
-                        });
+                        return Err(schema_failure(attempts, &errors, usage.take()));
                     }
                     attempts += 1;
                     let repair = repair_prompt(&asked, &outcome, &errors, schema);
                     outcome = turn(repair).await.map_err(after_the_first_turn)?;
+                    usage = summed(usage, outcome.usage.as_ref());
                 }
             }
             _ => serde_json::Value::String(outcome.output.clone()),
@@ -172,8 +172,37 @@ impl<H> InferVerb<H> {
             .map(|info| AdapterIdentity::received(info.name.as_deref(), info.version.as_deref()));
         Ok(HarnessInferOutput::new(value, requested_model)
             .with_selection(evidence)
-            .with_adapter(adapter))
+            .with_adapter(adapter)
+            .with_usage(usage))
     }
+}
+
+/// The failure of a schema task whose `attempts` never validated, `errors` the last one's: the
+/// counts the seat reported for every turn it ran (`usage`) stay the task's, since its
+/// subscription paid them whether or not the shape converged. No model prices them.
+fn schema_failure(
+    attempts: u32,
+    errors: &[String],
+    usage: Option<nika_kernel::provider::TokenUsage>,
+) -> VerbInferError {
+    let spent = nika_types::cost::SpendOnFailure::new(usage.unwrap_or_default(), None, None);
+    VerbInferError::SchemaValidation {
+        attempts,
+        detail: errors.join("; "),
+        spend: Box::new(spent),
+    }
+}
+
+/// The counts of the task's turns so far and of one more: summed when both were reported,
+/// unknown otherwise. A turn that reported none leaves the task's counts unknown: a sum that
+/// leaves out a turn is never recorded as what the adapter reported.
+fn summed(
+    sum: Option<nika_kernel::provider::TokenUsage>,
+    more: Option<&nika_kernel::provider::TokenUsage>,
+) -> Option<nika_kernel::provider::TokenUsage> {
+    let (mut sum, more) = (sum?, more?);
+    sum.absorb(more);
+    Some(sum)
 }
 
 /// A repair turn's failure: the task's first prompt was answered on this route, so a selection

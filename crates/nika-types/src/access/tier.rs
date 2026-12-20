@@ -17,7 +17,7 @@ use core::fmt;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
-use super::release::AdapterRelease;
+use super::release::{AdapterRelease, major_of};
 
 /// `run.access.service_tier` — how fast the route is asked to serve, apart
 /// from WHICH route (`via`), the model and the reasoning effort. A closed
@@ -116,16 +116,61 @@ impl ServiceTierBinding {
         standard: "off",
     };
 
-    /// Every measured adapter.
-    pub const MEASURED: [Self; 1] = [Self::CODEX_ACP];
+    /// codex-acp 2.16.1 (it bundles codex 0.178.0). Its speed option keeps the id `fast-mode`
+    /// and moved to the category `speed`, a select for every client: `off` (Standard), `fast`
+    /// when the model offers Codex's fast tier, `ultrafast` when it offers that one. The
+    /// catalog is per account, so a tier the plan does not include is not listed (2026-12-17,
+    /// a `ChatGPT` Pro sign-in: `off` and `fast` for `gpt-6.3-astra`). Read in its source
+    /// (`FastModeConfig.ts`): `fast` sends Codex the `fast` service tier on each turn, `off`
+    /// clears it, and a selected tier the current model does not offer reads back as `off`,
+    /// which is what a live `ultrafast` selection answered. Setting a value it does not list
+    /// is refused with `-32602`, except for that silent fallback, so the client still sends
+    /// only a listed value and reads it back. Nothing a client can read names the tier a turn
+    /// carried or the tier that served it.
+    pub const CODEX_ACP_2: Self = Self {
+        seat: "codex",
+        agents: &["@agentclientprotocol/codex-acp"],
+        releases: &[AdapterRelease::new(2, 16, 1)],
+        measured_on: "codex-acp 2.16.1",
+        option: "fast-mode",
+        category: "speed",
+        fast: "fast",
+        standard: "off",
+    };
+
+    /// Every measured adapter, the rows of one adapter newest first.
+    pub const MEASURED: [Self; 2] = [Self::CODEX_ACP_2, Self::CODEX_ACP];
 
     /// The measured binding of the adapter that reported `agent_name` on `initialize`,
-    /// whatever its release: [`Self::measures`] then judges the release.
+    /// whatever its release: its newest row. [`Self::for_release`] finds the row of a release,
+    /// and [`Self::measures`] judges one.
     #[must_use]
     pub fn for_agent(agent_name: &str) -> Option<Self> {
         Self::MEASURED
             .into_iter()
             .find(|row| row.agents.contains(&agent_name))
+    }
+
+    /// The binding of the adapter that reported `agent_name` measured on the release `version`
+    /// it reported; else its row of the same major release, else its newest row, neither of
+    /// which then [`Self::measures`] that release (a refusal names the release it was measured
+    /// on). `None`: no row for that name.
+    #[must_use]
+    pub fn for_release(agent_name: &str, version: Option<&str>) -> Option<Self> {
+        let rows = || {
+            Self::MEASURED
+                .into_iter()
+                .filter(move |row| row.agents.contains(&agent_name))
+        };
+        let version = version.filter(|version| !version.trim().is_empty());
+        let measured = version.and_then(|version| rows().find(|row| row.measures(version)));
+        let same_major = || {
+            let major = version.and_then(major_of)?;
+            rows().find(|row| row.releases.iter().any(|release| release.major == major))
+        };
+        measured
+            .or_else(same_major)
+            .or_else(|| Self::for_agent(agent_name))
     }
 
     /// Whether the measurement holds for the release an adapter reported on `initialize`
@@ -293,9 +338,50 @@ mod tests {
     }
 
     #[test]
-    fn the_codex_binding_names_its_option_and_both_native_values() {
+    fn the_codex_2_binding_names_its_option_and_both_native_values() {
         let binding = ServiceTierBinding::for_seat("codex").expect("measured");
-        assert_eq!(binding, ServiceTierBinding::CODEX_ACP);
+        assert_eq!(binding, ServiceTierBinding::CODEX_ACP_2, "the newest row");
+        assert_eq!(binding.option, "fast-mode");
+        assert_eq!(binding.category, "speed");
+        assert_eq!(binding.native(ServiceTier::Fast), "fast");
+        assert_eq!(binding.native(ServiceTier::Standard), "off");
+        assert_eq!(binding.tier_of("fast"), Some(ServiceTier::Fast));
+        assert_eq!(binding.tier_of("off"), Some(ServiceTier::Standard));
+        for native in ["on", "ultrafast", "standard", "true", "priority", ""] {
+            assert_eq!(binding.tier_of(native), None, "{native:?}");
+        }
+        let codex = "@agentclientprotocol/codex-acp";
+        assert_eq!(ServiceTierBinding::for_agent(codex), Some(binding));
+        assert_eq!(
+            ServiceTierBinding::for_release(codex, Some("2.16.1")),
+            Some(binding)
+        );
+        assert_eq!(
+            ServiceTierBinding::for_release(codex, Some("1.13.1")),
+            Some(ServiceTierBinding::CODEX_ACP)
+        );
+        for (other, row) in [
+            (Some("2.17.0"), binding),
+            (Some("3.0.0"), binding),
+            (Some(""), binding),
+            (None, binding),
+            (Some("1.12.0"), ServiceTierBinding::CODEX_ACP),
+            (Some("1.13.1` x"), ServiceTierBinding::CODEX_ACP),
+        ] {
+            let found = ServiceTierBinding::for_release(codex, other).expect("a row");
+            assert_eq!(found, row, "{other:?}");
+            assert!(!other.is_some_and(|v| found.measures(v)), "{other:?}");
+        }
+        // The deprecated package never had a 2.x.
+        assert_eq!(
+            ServiceTierBinding::for_agent("codex-acp"),
+            Some(ServiceTierBinding::CODEX_ACP)
+        );
+    }
+
+    #[test]
+    fn the_codex_binding_names_its_option_and_both_native_values() {
+        let binding = ServiceTierBinding::CODEX_ACP;
         assert_eq!(binding.option, "fast-mode");
         assert_eq!(binding.category, "model_config");
         assert_eq!(binding.native(ServiceTier::Fast), "on");
@@ -307,7 +393,11 @@ mod tests {
             assert_eq!(binding.tier_of(native), None, "{native:?}");
         }
         for name in ["@agentclientprotocol/codex-acp", "codex-acp"] {
-            assert_eq!(ServiceTierBinding::for_agent(name), Some(binding), "{name}");
+            assert_eq!(
+                ServiceTierBinding::for_release(name, Some("1.13.1")),
+                Some(binding),
+                "{name}"
+            );
         }
     }
 

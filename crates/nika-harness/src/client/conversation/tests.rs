@@ -1306,3 +1306,117 @@ async fn an_empty_chunk_a_thought_or_a_notice_changes_no_message() {
         ["Reading the file. Still reading.\nDone.", "Hello."]
     );
 }
+
+/// claude-agent-acp 0.118.1 announces an MCP call with its tool's name, then asks about it with
+/// only what changed (its title, raw input and server), as measured on 2026-12-17. Nika's own
+/// `candidate_read` is allowed once by its announcement; an ask that names another server, a
+/// call announced as a foreign tool and a call never announced are rejected.
+#[tokio::test]
+async fn a_0118_ask_naming_only_nikas_server_is_for_the_call_it_announced() {
+    let (mut agent, read, write) = pipe();
+    let script = tokio::spawn(async move {
+        handshake(&mut agent, initialized(true, "0.118.1")).await;
+        let turn = agent.expect("session/prompt").await;
+        let announced = |id: &str, tool: &str| {
+            json!({"sessionUpdate": "tool_call", "toolCallId": id, "name": tool,
+                "status": "pending", "kind": "other", "title": "nika: candidate_read",
+                "_meta": {"claudeCode": {"toolName": tool}, "is_mcp_tool_call": true}})
+        };
+        let update_ask = |id: &str, server: &str| {
+            json!({"toolCallId": id, "title": "nika: candidate_read", "rawInput": {},
+                "_meta": {"claudeCode": {"mcpServer": {"name": server, "source": "dynamic"}}}})
+        };
+        let mut outcomes = Vec::new();
+        agent
+            .update(announced("toolu_a", "mcp__nika__candidate_read"))
+            .await;
+        outcomes.push(agent.ask(1, update_ask("toolu_a", "nika")).await);
+        agent
+            .update(announced("toolu_b", "mcp__nika__candidate_read"))
+            .await;
+        outcomes.push(agent.ask(2, update_ask("toolu_b", "other")).await);
+        agent.update(announced("toolu_c", "mcp__shell__run")).await;
+        outcomes.push(agent.ask(3, update_ask("toolu_c", "nika")).await);
+        outcomes.push(agent.ask(4, update_ask("toolu_never", "nika")).await);
+        agent
+            .reply(&turn["id"], json!({"stopReason": "end_turn"}))
+            .await;
+        outcomes
+    });
+    let conversation = open(read, write, opening(offer(), ConversationSetup::new()), ())
+        .await
+        .expect("0.118.1 opens a conversation");
+    assert_eq!(conversation.record()["adapter_version"], "0.118.1");
+    let seen = beats(conversation.prompt("Read the candidate.").expect("a turn")).await;
+    let (_, decided) = told(&seen);
+    assert_eq!(
+        decided,
+        [
+            (None, Some("candidate_read"), true),
+            (None, None, false),
+            (None, None, false),
+            (None, None, false),
+        ]
+    );
+    drop(conversation);
+    let outcomes = script.await.expect("the script ends");
+    let allowed = json!({"outcome": "selected", "optionId": "allow-once"});
+    let rejected = json!({"outcome": "selected", "optionId": "reject"});
+    assert_eq!(
+        outcomes,
+        [allowed, rejected.clone(), rejected.clone(), rejected]
+    );
+}
+
+/// A Session conversation on claude-agent-acp 0.118.1 reaches Fable 5.2, which the session lists
+/// only as `fable`: the conversation reads the adapter's known models, as an agent session does,
+/// and selects the row shown `Fable 5.2`, read back before any prompt.
+#[tokio::test]
+async fn a_0118_conversation_selects_a_model_listed_by_its_alias() {
+    let (mut agent, read, write) = pipe();
+    let options = |current: &str| {
+        json!([{"id": "model", "category": "model", "type": "select", "currentValue": current,
+            "options": [{"value": "default", "name": "Default (recommended)"},
+                {"value": "opus", "name": "Opus 5.5"}, {"value": "fable", "name": "Fable 5.2"}]}])
+    };
+    let script = tokio::spawn(async move {
+        let hello = agent.expect("initialize").await;
+        let mut init = initialized(true, "0.118.1");
+        init["_meta"] = json!({"jetbrains": {"air": {"version": 1,
+            "capabilities": ["sessionFailure", "knownModels"]}}});
+        agent.reply(&hello["id"], init).await;
+        let new = agent.expect("session/new").await;
+        agent
+            .reply(
+                &new["id"],
+                json!({"sessionId": "s-1", "configOptions": options("default")}),
+            )
+            .await;
+        let asked = agent.expect("_providers/models").await;
+        assert_eq!(
+            asked["params"],
+            json!({"candidateModels": ["claude-fable-5-2"]})
+        );
+        let known = json!({"knownModels": [{"id": "claude-fable-5-2", "name": "Fable 5.2"}],
+            "knownCandidates": [{"id": "claude-fable-5-2", "knownId": "claude-fable-5-2"}]});
+        agent.reply(&asked["id"], known).await;
+        let select = agent.expect("session/set_config_option").await;
+        assert_eq!(select["params"]["value"], "fable");
+        agent
+            .reply(&select["id"], json!({"configOptions": options("fable")}))
+            .await;
+        agent.read().await
+    });
+    let opening = Opening {
+        setup: ConversationSetup::new().with_requested_model("anthropic/claude-fable-5-2"),
+        offer: offer(),
+        profile: Profile::ClaudeCode,
+        cwd: PathBuf::from("/scratch/conversation"),
+    };
+    let conversation = open(read, write, opening, ())
+        .await
+        .expect("the conversation opens on Fable 5.2");
+    assert_eq!(conversation.record()["configured_model"], "fable");
+    drop(conversation);
+    assert_eq!(script.await.expect("the script ends"), None);
+}

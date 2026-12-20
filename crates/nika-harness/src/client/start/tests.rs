@@ -37,13 +37,13 @@ async fn reply(peer: &mut PeerWriter, request: &Value, result: Value) {
 }
 
 /// The judgment of the shipped `codex` row: it answers as `codex-acp` (its
-/// command), under its npm scope or as `Codex`, from 0.16 up to any 1.x.
+/// command), under its npm scope or as `Codex`, from 0.16 up to any 2.x.
 fn codex_judge() -> super::StartJudge {
     let row = HarnessAdapter::new("codex", "codex-acp")
         .expect("row")
         .with_identities(vec!["Codex".to_owned()])
         .with_handshake_probe()
-        .with_version_pin(VersionPin::new((0, 16), 1));
+        .with_version_pin(VersionPin::new((0, 16), 2));
     SpawnedHarness::new(row).start_judge()
 }
 
@@ -156,8 +156,8 @@ async fn another_program_is_unavailable_before_any_session() {
 async fn a_release_outside_the_pin_is_unavailable_before_any_session() {
     for (agent_info, needle) in [
         (
-            json!({"name":"codex-acp","version":"2.6.0"}),
-            "handshake version 2.6 is outside the pin (>= 0.16 · major <= 1)",
+            json!({"name":"codex-acp","version":"3.0.0"}),
+            "handshake version 3.0 is outside the pin (>= 0.16 · major <= 2)",
         ),
         (
             json!({"name":"codex-acp","version":"0.9.0"}),

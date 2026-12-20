@@ -252,6 +252,11 @@ fn rows() -> Result<Vec<AdapterRow>, HarnessError> {
             // permissions.defaultMode: auto. »; the pin accepts both, the refusal rides
             // verbatim). Auth is Claude Code's own login: a credential-shaped variable never
             // crosses, so a seat runs on the subscription, never on an ambient API key.
+            // 0.118.1 measured 2026-12-17 (it bundles Claude Code 2.1.347): the same name, title
+            // and modes, one-shots admitted (`authoring::acp`); it lists the newest model of a
+            // family by its alias only (`fable` for Fable 5.2), which its `_providers/models`
+            // names (`client::known`). The pin's 0.x already accepts it; an older one is told
+            // to update, with the command (`HarnessBoundary::newer_release_hint`).
             adapter: HarnessAdapter::new("claude-code", "claude-agent-acp")?
                 .with_identities(vec!["Claude Agent".to_owned()])
                 .with_handshake_probe()
@@ -330,10 +335,16 @@ fn codex_row() -> Result<AdapterRow, HarnessError> {
         // version flag — the probe is the initialize self-report. The 0.16.0 model
         // override (`-c model=gpt-5.5`, 2026-08-07) is retired: the adapter's own default
         // is the vendor's current model, and a run names its model through the session.
+        // 2.16.1 with codex-cli 0.178.0 measured 2026-12-17: a rewrite over Codex's app
+        // server that still speaks ACP v1 and answers the same `agentInfo.name`, with a
+        // read-only sandbox under its `read-only` mode, its effort as its own
+        // `reasoning_effort` option, its speed under the `speed` category, the AIR tool call
+        // contract (no `rawOutput` on an image, no `kind` on an ask) and a spent quota as
+        // `-32003`. The pin admits both measured majors; a 3.x is refused.
         adapter: HarnessAdapter::new("codex", "codex-acp")?
             .with_identities(vec!["Codex".to_owned()])
             .with_handshake_probe()
-            .with_version_pin(VersionPin::new((0, 16), 1))
+            .with_version_pin(VersionPin::new((0, 16), 2))
             .with_passthrough_env(vec!["CODEX_HOME".to_owned()]),
         serves: &["openai"],
         auth: AuthProbe::Command {
@@ -341,11 +352,11 @@ fn codex_row() -> Result<AdapterRow, HarnessError> {
             args: &["login", "status"],
         },
         directory_auth: None,
-        // The install line names a release: the package now publishes a 2.x major, outside the
-        // pin above, so an install without a version gets an adapter the handshake refuses.
+        // The install line names a release: an install without a version gets whatever the
+        // package publishes next, which the seat would run as a release it has not measured.
         // The release is the newest one the seat's boundary was measured on; a test holds this
         // line, that row, the pin and the missing-speaker sentence together.
-        package: "@agentclientprotocol/codex-acp (npm i -g @agentclientprotocol/codex-acp@1.13.1, the release this seat was measured on · wraps the codex CLI's own auth · @zed-industries/codex-acp is deprecated)",
+        package: "@agentclientprotocol/codex-acp (npm i -g @agentclientprotocol/codex-acp@2.16.1, the release this seat was measured on · wraps the codex CLI's own auth · @zed-industries/codex-acp is deprecated)",
     })
 }
 
@@ -620,11 +631,11 @@ mod tests {
         );
     }
 
-    /// The Codex install pointer names a release, because its package now publishes a major
-    /// the pin does not accept. That release is the newest one the seat's boundary was
-    /// measured on, the pin accepts it, and the sentence for a missing ACP speaker installs
-    /// the same package at the same release: none of the four moves without the others. The
-    /// `claude-code` pointer names no release.
+    /// The Codex install pointer names a release: the newest one the seat's boundary was
+    /// measured on. The pin accepts it and the older measured major, refuses the next major,
+    /// and the sentence for a missing ACP speaker installs the same package at the same
+    /// release: none of the four moves without the others. The `claude-code` pointer names no
+    /// release.
     #[test]
     fn the_codex_install_pointer_names_the_measured_release_the_pin_accepts() {
         use nika_types::access::{HarnessBoundary, HarnessRuntime};
@@ -635,10 +646,13 @@ mod tests {
         let newest = boundary.releases.iter().max().expect("a measured release");
         let pin = row.adapter.version_pin.as_ref().expect("a pinned row");
         assert!(pin.accepts(newest.major, newest.minor), "{newest}");
-        assert!(!pin.accepts(2, 0), "the major npm installs by default");
+        assert!(pin.accepts(1, 13), "the 1.x line keeps its measured row");
+        assert!(pin.accepts(0, 16), "the deprecated package's floor");
+        assert!(!pin.accepts(0, 15));
+        assert!(!pin.accepts(3, 0), "a major nobody measured");
 
         let install = format!("npm i -g @agentclientprotocol/codex-acp@{newest}");
-        assert_eq!(install, "npm i -g @agentclientprotocol/codex-acp@1.13.1");
+        assert_eq!(install, "npm i -g @agentclientprotocol/codex-acp@2.16.1");
         assert!(row.package.contains(&install), "{}", row.package);
         let sentence = HarnessRuntime::CODEX.acp_missing();
         assert!(sentence.contains(&format!("(`{install}`)")), "{sentence}");

@@ -258,6 +258,7 @@ fn first_prompt(input: &AgentInput) -> String {
 }
 
 /// One beat of the session's read: a call of the engine's tool, or the session's own.
+#[allow(clippy::large_enum_variant)] // moved once per beat; a box would allocate every event
 enum Beat {
     Draw(DrawCall),
     Harness(Option<Result<HarnessEvent, HarnessError>>),

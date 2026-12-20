@@ -100,6 +100,22 @@ fn a_write_beside_the_assert_is_named_and_either_printed_gate_clears_it() {
 }
 
 #[test]
+fn a_write_marked_keep_on_failure_beside_the_assert_is_spared() {
+    // A red assert leaves the marked file in place: it is the run's report,
+    // so the hint has nothing to say about it, and the file checks clean.
+    let open = LAW_THEN_WRITE.replace("GATE", "");
+    assert!(advice(&open, "assert-quarantine").contains("`keep_on_failure: true`"));
+    let marked = open.replace(
+        "content: \"${{ with.v }}\" }",
+        "content: \"${{ with.v }}\", keep_on_failure: true }",
+    );
+    assert_ne!(marked, open, "the fixture took the mark");
+    assert_eq!(hints(&marked), Vec::<(String, String)>::new());
+    let wf = parse(&marked, FileId::new(0), ParseMode::Strict).expect("fixture parses");
+    assert!(crate::check(&wf).is_clean(), "the mark checks clean");
+}
+
+#[test]
 fn a_write_past_a_terminal_hop_still_finishes_on_a_red_assert() {
     // `report` runs whatever `proven` did, and `save` reads it: the assert
     // gates `report`'s predecessor, not the write.
@@ -399,7 +415,8 @@ fn quarantine_lead(writers: &str) -> String {
          and a failed run (this assert or any task) moves each file a `nika:write`/`nika:edit` \
          task created into `.nika/quarantine/<run>/`. A file that existed before the run stays \
          in place, its prior bytes kept under `originals/`; a writer admitted by `after:` on \
-         `failure`, `terminal` or `unwind` keeps its file."
+         `failure`, `terminal` or `unwind` keeps its file, and so does a `nika:write` marked \
+         `keep_on_failure: true`, the run's report."
     )
 }
 

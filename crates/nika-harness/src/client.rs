@@ -8,8 +8,9 @@
 //! narrow waist (`initialize` → `session/new` → `session/prompt`),
 //! routes incoming beats into the kernel's [`HarnessEvent`] stream, and
 //! bridges `session/request_permission` through the seam's
-//! [`PermissionReply`] under the fail-closed law: a refusal selects the
-//! agent's first `reject_once` option when offered (the harness then lets
+//! [`PermissionReply`](nika_kernel::ai::harness::PermissionReply) under
+//! the fail-closed law: a refusal selects the agent's first `reject_once`
+//! option when offered (the harness then lets
 //! the agent go on without the tool or ends the turn, as that option
 //! does), and a reply DROPPED unanswered answers the agent `cancelled` —
 //! never a hang, never a silent allow (A-5).
@@ -27,15 +28,13 @@ use futures_core::Stream;
 use nika_kernel::ai::harness::{
     AgentInfo, FollowUpReply, HarnessError, HarnessEvent, HarnessEventStream, HarnessOutcome,
     HarnessRequest, HarnessSelection, HarnessStopReason, ModelProvenance, PermissionDecision,
-    PermissionReply, TokenUsage,
+    TokenUsage,
 };
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::wire::{
-    self, Incoming, PermissionRequestIn, PermissionResult, PromptResult, SessionUpdateParams,
-};
+use crate::wire::{self, Incoming, PermissionResult, PromptResult, SessionUpdateParams};
 
 /// One incoming line may not exceed this (bounded reads · spec §4): a
 /// hostile or broken peer overflows into a refusal, never an OOM.
@@ -154,8 +153,10 @@ where
             confined: None,
             turn: turn::TurnLedger::default(),
             title_offered: false,
+            known_models_offered: false,
             title_call: None,
             close_offered: false,
+            quota_snapshot: None,
             tool_calls: tool_calls::ToolCalls::default(),
             image_requests,
             session_folder,
@@ -233,11 +234,17 @@ struct Driver<R, W> {
     /// Whether the adapter's `initialize` answer lets a client set the session's title
     /// (`title.rs`).
     title_offered: bool,
+    /// Whether the adapter's `initialize` answer advertises the models it knows behind its
+    /// rows (`known.rs`).
+    known_models_offered: bool,
     /// What the adapter answered to the session's title call, when one was sent (`title.rs`):
     /// the witness of what the harness does unasked says it on codex-acp.
     title_call: Option<title::TitleCall>,
     /// Whether the adapter's `initialize` answer lets a client close the session (`close.rs`).
     close_offered: bool,
+    /// The seat's latest account snapshot (`quota/status_update` params: its pools and their
+    /// meters), kept only to date a rate limit's reset (#2458); never recorded.
+    quota_snapshot: Option<Value>,
     /// The tool calls the harness reports on the agent path (`tool_calls.rs`).
     tool_calls: tool_calls::ToolCalls,
     /// Those of the calls the route's recognizer reads as image requests, and the prompts
@@ -457,20 +464,19 @@ where
                         // turn's answer (`title.rs`).
                         Incoming::ErrorResponse { id, .. } if id == title::ID_SESSION_TITLE => {}
                         Incoming::ErrorResponse {
-                            code, message, kind, ..
+                            code,
+                            message,
+                            kind,
+                            resets_at,
+                            ..
                         } => {
-                            return Err(answered_error(code, message, kind.as_deref()));
+                            return Err(self.answered(code, message, kind.as_deref(), resets_at));
                         }
-                        Incoming::Notification { method, params }
-                            if method == wire::METHOD_SESSION_UPDATE =>
-                        {
-                            self.on_update(session_id, params).await?;
+                        Incoming::Notification { method, params } => {
+                            self.on_notification(session_id, &method, params).await?;
                         }
-                        // A late/unknown correlation or a foreign
-                        // notification mid-pump: observed, never fatal
-                        // (the narrow waist has no other request in
-                        // flight · reader leniency).
-                        Incoming::Response { .. } | Incoming::Notification { .. } => {}
+                        // A late/unknown correlation: observed, never fatal (reader leniency).
+                        Incoming::Response { .. } => {}
                         Incoming::Request { id, method, params } if method == wire::METHOD_REQUEST_PERMISSION => {
                             if let Some(completion) = self.completion {
                                 let line = wire::response_line(&id, &serde_json::json!({"outcome":{"outcome":"cancelled"}})).map_err(session_err)?;
@@ -495,6 +501,24 @@ where
                 }
             }
         }
+    }
+
+    /// A notification mid-pump: a session update is the turn's ([`Self::on_update`]); the seat's
+    /// account snapshot is kept to date a rate limit (#2458); any other is foreign, observed and
+    /// never fatal (the narrow waist has no other request in flight · reader leniency).
+    async fn on_notification(
+        &mut self,
+        session_id: &str,
+        method: &str,
+        params: Value,
+    ) -> Result<(), HarnessError> {
+        if method == wire::METHOD_SESSION_UPDATE {
+            return self.on_update(session_id, params).await;
+        }
+        if method == wire::METHOD_QUOTA_STATUS_UPDATE {
+            self.quota_snapshot = Some(params);
+        }
+        Ok(())
     }
 
     async fn on_update(&mut self, session_id: &str, params: Value) -> Result<(), HarnessError> {
@@ -560,89 +584,6 @@ where
         Ok(())
     }
 
-    async fn on_permission_ask(
-        &mut self,
-        id: Value,
-        params: Value,
-        root: &std::path::Path,
-        ptx: &mpsc::UnboundedSender<(Value, PermissionDecision, Vec<wire::PermissionOptionIn>)>,
-    ) -> Result<(), HarnessError> {
-        // The request-level `_meta` (codex-acp's `Allow network access?`) is read before the
-        // typed payload drops it (NIK-266).
-        let meta = params.get("_meta").cloned();
-        let ask: PermissionRequestIn = parse_payload(params, "session/request_permission")?;
-        // B5: the judgeable facts ride beside the question (kind ·
-        // locations · command · url — the wire's own words, absent when
-        // the agent did not speak them).
-        let (kind, locations, command, url) = wire::ask_facts(&ask.tool_call);
-        // The call the ask is about is marked asked; the reply lane carries its id.
-        let pushed_out = self.tool_calls.asked(&ask.tool_call);
-        self.note_image_request(&ask.tool_call, &pushed_out);
-        self.send_tool_calls(pushed_out).await;
-        let about = tool_calls::id_of(&ask.tool_call).map(str::to_owned);
-        // NIK-266: network access, a wider harness sandbox or one of the harness's own MCP tool
-        // calls, from every signal the ask carries. NIK-274: under a mode that runs ordinary
-        // commands sandboxed unasked, any command ask asks to leave that sandbox; beside a
-        // widening, the witness names the command the widening is for.
-        let mut escalation = wire::ask_escalation(&ask.tool_call, meta.as_ref());
-        if kind.as_deref() == Some("execute") {
-            let leaves = escalation.is_empty() && self.commands_escalate();
-            if leaves || escalation.widens.is_some() {
-                let named = wire::escalated_command(&ask.tool_call, meta.as_ref())
-                    .or_else(|| leaves.then(|| "an unnamed command".to_owned()));
-                if let Some(command) = named {
-                    escalation = escalation.with_escalated_command(command);
-                }
-            }
-        }
-        // The harness's own words, with the command and reason it names; an ask with no title
-        // (codex-acp's correlated MCP approval) is named from what it approves.
-        let fallback = match &escalation.mcp {
-            Some(call) => format!("the harness asked to approve its MCP tool call ({call})"),
-            None => "the harness asked to perform an action".to_owned(),
-        };
-        let question = wire::ask_question(&ask.tool_call, meta.as_ref(), fallback);
-        // NIK-266: in the workflow's vocabulary — root-relative inside the session root,
-        // absolute outside, plus each path's physical identity when a link or `..` moves it.
-        let locations = anchor::anchor(locations, root, &mut self.walks).await;
-        // The drop-reads-as-Deny guard: if the engine never answers,
-        // the closure is DROPPED, the guard fires with no options, the
-        // agent hears `cancelled` — fail-closed, never a hang (A-5 twin).
-        let reply = {
-            let mut guard = ReplyGuard {
-                tx: Some(ptx.clone()),
-                id,
-                options: ask.options,
-            };
-            let reply = PermissionReply::new(Box::new(move |decision| guard.answer(decision)));
-            match &about {
-                Some(id) => reply.about(id),
-                None => reply,
-            }
-        };
-        let event = if escalation.is_empty() {
-            HarnessEvent::PermissionAsked {
-                question,
-                reply,
-                kind,
-                locations,
-                command,
-                url,
-            }
-        } else {
-            HarnessEvent::EscalationAsked {
-                question,
-                reply,
-                kind,
-                command,
-                locations,
-                escalation,
-            }
-        };
-        let _ = self.event_tx.send(Ok(event)).await;
-        Ok(())
-    }
-
     /// Refuse a client method this client does not offer (it advertises no fs and no terminal
     /// capability): a JSON-RPC error, never an empty success the agent would read as served,
     /// and the refusal rides the stream so the engine witnesses it (NIK-266).
@@ -690,6 +631,11 @@ where
         outcome.selection.configured_model_source = self.observed_source;
         if self.completion.is_none() {
             self.close_agent_turn(&mut outcome, usage);
+        } else if let Some(usage) = usage {
+            // A one-shot's own counts, as its prompt result reported them (#2474): the turn
+            // spent them whatever its answer becomes. Absent, they stay unknown, never zero.
+            outcome.usage = Some(usage);
+            outcome.usage_source = Some(nika_kernel::ai::harness::AdapterReport::PromptResult);
         }
         outcome
     }
@@ -727,9 +673,11 @@ where
     /// models through the option only); the current model is observed either way. A task
     /// that names no model keeps the session's own, which the client selects and reads back
     /// itself on an adapter that reports it apart from its program (`hold.rs`).
-    /// Model ids and display names must match a live offer; a family match must not
-    /// discard an explicit variant. A requested mode (`read-only`) picks an advertised
-    /// plan / read-only mode, best effort.
+    /// Model ids and display names must match a live offer, or a spelling the live adapter
+    /// states for the same model (`known.rs`: the context-size variant it appends, the alias
+    /// its known models name the model by); a family match must not discard an explicit
+    /// variant. A requested mode (`read-only`) picks an advertised plan / read-only mode, best
+    /// effort.
     async fn seat_session(
         &mut self,
         session: &wire::NewSessionResult,
@@ -747,75 +695,27 @@ where
         let legacy = seats::legacy_list(self.option_only_models(), session.models.as_ref());
         if let Some(wanted) = seats::wanted(requested) {
             let option = |name: &str| seats::offered_option(model_option, name);
-            if let Some((config_id, value)) = seats::exact_first(requested, &wanted, option) {
-                self.selection.model_option = Some(config_id.clone());
-                self.selection.transmitted_model = value.as_str().map(str::to_owned);
-                self.send_request(
-                    ID_SESSION_SEAT,
-                    wire::METHOD_SET_CONFIG_OPTION,
-                    &wire::SetConfigOptionParams {
-                        session_id: sid.clone(),
-                        config_id,
-                        value: value.clone(),
-                    },
-                )
-                .await?;
-                let answered: Value = self
-                    .await_response(ID_SESSION_SEAT, "session/set_config_option")
+            let offered = match seats::exact_first(requested, &wanted, option) {
+                Some(offered) => Some(offered),
+                None => self.spelled_otherwise(model_option, &wanted).await?,
+            };
+            if let Some((config_id, value)) = offered {
+                config = self
+                    .select_option(&sid, &wanted, (config_id, value))
                     .await?;
-                // ACP returns an object containing the complete configuration, not the
-                // array itself. Never recycle session/new's stale currentValue or promote
-                // the requested value into an observation when the peer did not confirm it.
-                let confirmed =
-                    seats::current_model(seats::model_option(answered.get("configOptions")), None);
-                self.observe(confirmed, ModelProvenance::ConfirmedSelection);
-                if self.observed_model.as_deref() != value.as_str() || self.observed_model.is_none()
-                {
-                    return Err(HarnessError::Selection {
-                        reason: format!(
-                            "the harness did not confirm requested model `{wanted}` after \
-                             selection (it reports {}; name that exact id to accept it, no \
-                             prompt was sent)",
-                            self.observed_model
-                                .as_deref()
-                                .map_or_else(|| "none".to_owned(), |m| format!("`{m}`"))
-                        ),
-                        selection: None,
-                    });
-                }
-                config = answered.get("configOptions").cloned();
             } else if let Some(model_id) = seats::exact_first(requested, &wanted, |name| {
                 seats::offered_model(legacy, name)
             }) {
-                // A legacy selection answers no configuration: its efforts cannot be re-read.
-                if let Some(effort) = &request.requested_effort {
-                    return Err(HarnessError::Selection {
-                        reason: format!(
-                            "the harness selects `{wanted}` only through the legacy model list, \
-                             which reports no refreshed options — reasoning effort `{effort}` \
-                             cannot be judged for it (no prompt was sent)"
-                        ),
-                        selection: None,
-                    });
-                }
-                self.selection.model_option = Some(wire::METHOD_SET_MODEL.to_owned());
-                self.selection.transmitted_model = Some(model_id.clone());
-                self.send_request(
-                    ID_SESSION_SEAT,
-                    wire::METHOD_SET_MODEL,
-                    &wire::SetModelParams {
-                        session_id: sid.clone(),
-                        model_id: model_id.clone(),
-                    },
-                )
-                .await?;
-                let _: Value = self
-                    .await_response(ID_SESSION_SEAT, "session/set_model")
-                    .await?;
-                self.observe(Some(model_id), ModelProvenance::AcceptedRequest);
+                self.select_legacy(&sid, &wanted, model_id, request).await?;
             } else {
                 let listed = session.models.is_some();
-                return Err(seats::no_such_model(&wanted, model_option, legacy, listed));
+                let adapter = (self.agent_name.as_deref(), self.agent_version.as_deref());
+                return Err(seats::no_such_model(
+                    &wanted,
+                    (model_option, legacy),
+                    listed,
+                    adapter,
+                ));
             }
         } else if let Some(held) = self.hold_reported_model(&sid, model_option).await? {
             config = Some(held);
@@ -974,6 +874,7 @@ where
                     code,
                     message,
                     kind,
+                    ..
                 } if got == id => {
                     return Ok(Err(ErrorAnswer {
                         code,
@@ -989,6 +890,13 @@ where
                     } else if self.turn.ours(params["sessionId"].as_str()) {
                         self.agent_notice(&params["update"]).await;
                     }
+                }
+                // The seat's account snapshot, sent after `initialize`: kept to date a rate
+                // limit (#2458).
+                Incoming::Notification { method, params }
+                    if method == wire::METHOD_QUOTA_STATUS_UPDATE =>
+                {
+                    self.quota_snapshot = Some(params);
                 }
                 Incoming::Request { id, method, .. } => {
                     if let Some(completion) = self.completion {
@@ -1034,6 +942,9 @@ struct ErrorAnswer {
 /// availableModes[{id, name}]}`).
 mod seats;
 
+/// The model a session offers under another spelling, from what the adapter states.
+mod known;
+
 /// The native reasoning effort: discovered on the refreshed configuration, applied through
 /// the session's own option id, read back before the prompt.
 mod effort;
@@ -1077,6 +988,9 @@ mod confine;
 /// The paths a permission ask names, projected onto the session root (NIK-266).
 mod anchor;
 
+/// The state folders a search reaches, found on disk.
+mod state_walk;
+
 /// One ACP session kept open across turns (`crate::conversation`).
 pub(crate) mod conversation;
 
@@ -1103,6 +1017,14 @@ mod mount;
 mod notice;
 /// The tool calls an agent session's harness reports, each sent once (`HarnessToolCall`).
 mod tool_calls;
+
+/// A permission ask on the bridge path: read on the union of its facts and its call's, handed to
+/// the engine with what it reaches.
+mod ask;
+/// What a permission ask is judged with: its own facts and its call's, together.
+mod reach;
+/// The model a session is seated on, through its model option or the legacy list.
+mod select;
 /// The session's blocking file reads, each off the async executor within its idle deadline.
 /// The session reads off the executor, also run by the engine's image tool server.
 pub(crate) mod walk;
@@ -1280,14 +1202,82 @@ pub(crate) fn is_signed_out(error: &HarnessError) -> bool {
 
 /// The failure an error answer to the prompt is. The adapter's typed kind it knows keeps its
 /// classification: `authentication_failed` is a lost sign-in, whatever the code, and codex-acp's
-/// `usageLimitExceeded` is a final refusal, never the retried `-32603` it rides. Without one
-/// (no kind, or a kind this client does not know), the code decides, by the same table as an
-/// answer to a request before the prompt ([`request_error`]): `-32000` (authentication
-/// required) is a lost sign-in, final; `-32603` (internal error) is a session that ended before
-/// a complete answer, which a retry may heal; every other code, an undefined one or none
-/// included, is the final refusal it is. An unknown code fails closed: it is never retried.
-fn answered_error(code: i64, message: String, kind: Option<&str>) -> HarnessError {
+/// `usageLimitExceeded` is a final refusal, never the retried `-32603` it rides. ACP's quota
+/// error (`-32003`), from a release that answers a spent quota with it (`air`: codex-acp 2.x,
+/// `HarnessBoundary::answers_air`), is a failed turn on a spent quota, no retry offered, with
+/// the instant the quota comes back when the answer named one (`resets_at`, in UTC), else when
+/// Codex's own sentence dates it (`wire::titled_reset`): the record
+/// a spent quota leaves on 1.13.1 too (`wire::with_codex_quota`). From any other adapter or
+/// release, `-32003` is a code like any other. Without one (no kind, or a
+/// kind this client does not know), the code decides, by the same table as an answer to a
+/// request before the prompt ([`request_error`]): `-32000` (authentication required) is a lost
+/// sign-in, final; `-32603` (internal error) is a session that ended before a complete answer,
+/// which a retry may heal; every other code, an undefined one or none included, is the final
+/// refusal it is. An unknown code fails closed: it is never retried.
+fn answered_error(
+    code: i64,
+    message: String,
+    kind: Option<&str>,
+    (resets_at, air): (Option<String>, bool),
+) -> HarnessError {
+    answered_error_dated(code, message, kind, (resets_at, air), wire::titled_reset)
+}
+
+/// [`answered_error`], a spent quota whose answer names no instant dated by `dated` from
+/// Codex's own sentence, the words before Nika's code.
+fn answered_error_dated(
+    code: i64,
+    message: String,
+    kind: Option<&str>,
+    (resets_at, air): (Option<String>, bool),
+    dated: impl FnOnce(&str) -> Option<nika_kernel::ai::harness::SeatQuota>,
+) -> HarnessError {
+    if air && code == wire::QUOTA_EXCEEDED && kind != Some(SIGN_IN_KIND) {
+        let quota = match resets_at {
+            Some(at) => nika_kernel::ai::harness::SeatQuota::resetting(at, "UTC".to_owned()),
+            None => (message.strip_suffix(&format!(" (jsonrpc {code})")))
+                .and_then(dated)
+                .unwrap_or_else(nika_kernel::ai::harness::SeatQuota::unread),
+        };
+        return spent_quota(&message, quota);
+    }
     request_error(code, message, kind)
+}
+
+impl<R, W> Driver<R, W>
+where
+    R: AsyncRead + Unpin + Send,
+    W: AsyncWrite + Unpin + Send,
+{
+    /// The failure an error answer to the prompt is ([`answered_error`]): its `-32003` is a spent
+    /// quota only from a release that answers one so ([`Self::answers_air`]).
+    fn answered(
+        &self,
+        code: i64,
+        message: String,
+        kind: Option<&str>,
+        resets_at: Option<String>,
+    ) -> HarnessError {
+        answered_error(code, message, kind, (resets_at, self.answers_air()))
+    }
+}
+
+/// The failed turn a spent quota is, in Nika's words around the adapter's: until when, when the
+/// answer or its sentence said so.
+fn spent_quota(message: &str, quota: nika_kernel::ai::harness::SeatQuota) -> HarnessError {
+    let until = quota
+        .resets_at
+        .as_deref()
+        .map(|at| format!(" until {at}"))
+        .unwrap_or_default();
+    HarnessError::TurnFailed {
+        category: nika_kernel::ai::harness::TurnFailureCategory::Limit,
+        retry_offered: false,
+        reason: format!(
+            "the harness reported its usage quota is spent{until}; its report: \"{message}\""
+        ),
+        quota: Some(quota),
+    }
 }
 
 /// ACP's `auth_required` error code: authentication is required before the operation (ACP v1
@@ -1325,6 +1315,103 @@ fn request_error(code: i64, message: String, kind: Option<&str>) -> HarnessError
 mod tests {
     use super::*;
     use tokio::io::BufReader as TestReader;
+
+    /// ACP's quota error, as codex-acp 2.16.1 answers a prompt on a spent quota (read in its
+    /// source, `QuotaExceededError`): a failed turn on a limit that offers no retry, a spent
+    /// quota with the instant it comes back when the answer named one, unread when it did not.
+    /// A lost sign-in's kind still reads as a lost sign-in. From a release that does not answer
+    /// a spent quota so, the code is a refusal like any other.
+    #[test]
+    fn a_quota_error_is_a_spent_quota_with_its_reset() {
+        use nika_kernel::ai::harness::{SeatQuota, TurnFailureCategory};
+        let said = "You've hit your usage limit. (jsonrpc -32003)";
+        let at = "2026-12-23T20:49:57Z";
+        let failure = answered_error(
+            wire::QUOTA_EXCEEDED,
+            said.into(),
+            None,
+            (Some(at.into()), true),
+        );
+        assert!(!failure.is_transient());
+        let HarnessError::TurnFailed {
+            category,
+            retry_offered,
+            reason,
+            quota,
+        } = failure
+        else {
+            panic!("a failed turn");
+        };
+        assert_eq!(category, TurnFailureCategory::Limit);
+        assert!(!retry_offered);
+        assert_eq!(
+            quota,
+            Some(SeatQuota::resetting(at.to_owned(), "UTC".to_owned()))
+        );
+        assert_eq!(
+            reason,
+            format!(
+                "the harness reported its usage quota is spent until {at}; its report: \"{said}\""
+            )
+        );
+        // codex-acp 2.16.1's answer on a session that has not read the account's allowance
+        // names no instant (measured 2026-12-19): its sentence dates the reset, read as a title.
+        let live = "You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to \
+                    purchase more credits or try again at Dec 23rd, 2026 9:49 PM.";
+        let dated = answered_error_dated(
+            wire::QUOTA_EXCEEDED,
+            format!("{live} (jsonrpc -32003)"),
+            None,
+            (None, true),
+            // Paris in December, read on the day the run failed.
+            |said| wire::titled_reset_on(said, "2026-12-19T18:49:00Z", 1),
+        );
+        let HarnessError::TurnFailed { quota, reason, .. } = dated else {
+            panic!("a failed turn");
+        };
+        assert_eq!(
+            quota,
+            Some(SeatQuota::resetting(
+                "2026-12-23T20:49:00Z".to_owned(),
+                "Test/Zone".to_owned()
+            ))
+        );
+        assert!(
+            reason.starts_with(
+                "the harness reported its usage quota is spent until 2026-12-23T20:49:00Z; "
+            ),
+            "{reason}"
+        );
+        let unread = answered_error(wire::QUOTA_EXCEEDED, said.into(), None, (None, true));
+        let HarnessError::TurnFailed { quota, reason, .. } = unread else {
+            panic!("a failed turn");
+        };
+        assert_eq!(quota, Some(SeatQuota::unread()));
+        assert!(reason.starts_with("the harness reported its usage quota is spent; "));
+        let expired = answered_error(
+            wire::QUOTA_EXCEEDED,
+            "m".into(),
+            Some(SIGN_IN_KIND),
+            (None, true),
+        );
+        assert!(is_signed_out(&expired), "{expired:?}");
+        // Any other code keeps its table.
+        assert!(matches!(
+            answered_error(-32602, "m".into(), None, (Some(at.into()), true)),
+            HarnessError::Refused { .. }
+        ));
+        // Another adapter's or release's -32003 is no spent quota: the final refusal it is.
+        let elsewhere = answered_error(
+            wire::QUOTA_EXCEEDED,
+            said.into(),
+            None,
+            (Some(at.into()), false),
+        );
+        let HarnessError::Refused { reason } = &elsewhere else {
+            panic!("a refusal: {elsewhere:?}");
+        };
+        assert!(reason.contains(said), "{reason}");
+    }
 
     /// Read one line from the scripted agent's side of the pipe.
     async fn agent_read(
@@ -1725,7 +1812,8 @@ mod tests {
                 "method":"session/request_permission","params":{
                     "sessionId":"s-test",
                     "toolCall":{"title":"run `ls`","kind":"execute",
-                                "rawInput":{"command":["ls"]}},
+                                "_meta":{"claudeCode":{"toolName":"Bash"}},
+                                "rawInput":{"command":"ls"}},
                     "options":[
                         {"optionId":"opt-always","name":"Always","kind":"allow_always"},
                         {"optionId":"opt-once","name":"Once","kind":"allow_once"}
@@ -1761,11 +1849,16 @@ mod tests {
                     kind,
                     locations,
                     command,
+                    command_prose,
                     ..
                 })) => {
-                    assert_eq!(question, "run `ls`");
+                    // The question's head: the ask's tool and kind, never its title.
+                    assert_eq!(question, "Bash · execute");
                     assert_eq!(kind.as_deref(), Some("execute"));
-                    assert_eq!(command, vec!["ls"]);
+                    assert_eq!(
+                        (command, command_prose),
+                        (Vec::<String>::new(), Some("ls".to_owned()))
+                    );
                     assert!(locations.is_empty());
                     reply.respond(PermissionDecision::AllowOnce);
                 }

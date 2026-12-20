@@ -257,17 +257,23 @@ const ROWS: &[(&str, &str)] = &[
          mode whose approvals reach it (codex-acp `read-only`, claude-agent-acp `default`, \
          gemini-cli `default`), never one that approves on its own, reads it back (or takes the \
          legacy acknowledgement) before the prompt or refuses, and judges every ask against \
-         permits: — allowed once inside, a pause for you outside (NIKA-1806), each journaled \
-         as permit_checked. Each measured mode holds for the adapter release its row names; on \
+         permits: — allowed once inside, refused outside them or when Nika cannot read it \
+         whole (the agent goes on, told its boundary before its first prompt), each journaled \
+         as permit_checked; a command for the seat's own shell is always refused (that shell \
+         runs outside Nika's sandbox: a nika:exec task runs it under permits.exec), and the one \
+         ask that pauses for you is an approval of one of the harness's own MCP tool calls \
+         (NIKA-1806). Each measured mode holds for the adapter release its row names; on \
          another release the seat accepts, the run's permit_checked record says so. A path is \
-         judged where the system lands, through every symlink \
-         and `..`; an ask for network access, for a wider harness sandbox or to approve one \
-         of its own MCP tool calls always pauses, `permits.exec: true` included. What the mode lets the harness do WITHOUT asking stays \
-         outside permits: (Codex reads any file and writes the project, /tmp and $TMPDIR in \
-         its own sandbox); a command asked as a shell string is admitted only by \
-         `permits.exec: true`, and a command Codex asks about in `read-only` asks to leave \
-         its sandbox and always pauses; an allowed command runs under the harness's \
-         sandbox, not Nika's; Codex also calls its MCP tools marked readOnlyHint, opens \
+         judged where the system lands, through every symlink and `..`; a fetch of an http or \
+         https URL is allowed once when permits.net.http names its host exactly (never a \
+         target the SSRF floor refuses, never a host `*` alone covers), a web search Claude \
+         Code runs only under `net: { http: [\"*\"] }`; any other ask for network access or \
+         for a wider harness sandbox is refused, `permits.exec: true` included. What the mode \
+         lets the harness do WITHOUT asking stays \
+         outside permits: (Codex reads any file; on codex-acp 1.13.1 it also writes the \
+         project, /tmp and $TMPDIR in its own sandbox, while 2.16.1's `read-only` is a \
+         read-only sandbox in which every write asks); an action Nika allows runs under the \
+         harness's sandbox, not Nika's; Codex also calls its MCP tools marked readOnlyHint, opens \
          pages with its hosted web tool, writes its own ~/.codex, starts its configured MCP \
          servers and applies your global AGENTS.md and plugins, all unasked; a Claude Code \
          session is opened without your own permission rules (allow, ask or deny), hooks, MCP \
@@ -380,10 +386,11 @@ const ROWS: &[(&str, &str)] = &[
          still write when the assert fails, and a failed run (any failed task) \
          moves each file such a writer created into `.nika/quarantine/<run>/`; \
          a file that existed before stays in place and a writer admitted by \
-         `after:` on `failure`/`terminal`/`unwind` keeps its file. Gate the \
-         writer with `after: { <assert>: success }` and the hint clears. A \
-         `nika:write` that only creates its file, under the assert's own \
-         `when:` over the same values, runs beside it and is not named",
+         `after:` on `failure`/`terminal`/`unwind` keeps its file, as does a \
+         `nika:write` marked `keep_on_failure: true`. Gate the writer with \
+         `after: { <assert>: success }` and the hint clears. A `nika:write` \
+         that only creates its file, under the assert's own `when:` over the \
+         same values, runs beside it and is not named",
     ),
     (
         "silent-literal",

@@ -332,7 +332,11 @@ report carries `degraded: true` and the run exits 0. Three limits:
   refused connection, a 404 and a body that is not text all carry it.
   `on_codes` keeps a refused permit loud; it cannot tell a dead network from
   a missing page. The error's `details.failure` can: `connect`, `status`,
-  `extract` and seven more words say why the request failed.
+  `extract` and eight more words say why the request failed. `challenge` is
+  a page behind a bot challenge (an accepted status, no page):
+  `details.challenge` names the header, so a source that challenges
+  automated clients is never read as a page that says nothing. A refused
+  status that names one carries it too, and is not retried.
 - `nika:inspect` `view: records` reports a recovered task as `success`, so a
   run report built from the records alone hides the recovery: the `degraded`
   flag is what tells it. After the run, `nika trace outputs <trace> --json`
@@ -352,6 +356,22 @@ exception is a writer admitted by an `after:` edge on `failure`, `terminal`
 or `unwind`: its file is the point of that path and stays. So the report's
 own writer carries `after: { <last task>: terminal }`. A report reached only
 through data from such a task is quarantined with the rest (measured).
+
+A job that refuses its input on purpose (a `nika:assert` past a threshold)
+writes its explanation before the refusal: the rejects list, the page that
+says why the run stopped. Mark each such `nika:write` with
+`keep_on_failure: true` (a literal boolean): when the run fails, that file
+stays in place while the others move, and the run ends with
+`failed as designed: <assert message> · kept: <files> · quarantined: <files>`.
+Leave the mark off the outputs a refused run must not deliver, such as the
+clean rows of a rejected batch. A kept file holds the bytes its marked write
+left: give it a path no other task writes (check refuses a second static
+writer), since a file rewritten later moves with the rest. Only a file the
+run created is withheld or kept: an output written over an existing file
+stays in place either way. The mark is the
+workflow file's alone (a model's tool call cannot give it), and it is refused
+on a file in the workflow's state folder, which the next run would read as
+state.
 
 What the report may bind: a task that failed or was blocked blocks every
 reader of its `output`; its `status` passes whether it succeeded or failed.

@@ -635,3 +635,41 @@ async fn an_outcome_carries_how_the_adapter_named_itself() {
         assert_eq!(failed, Some(Some(expected)), "{agent_info:?}");
     }
 }
+
+/// An image call the AIR contract completes (no `rawOutput`, the image in its content) is the
+/// turn's image on codex-acp 2.16.1, the release that sends it so, and the turn completes; on
+/// codex-acp 1.13.1, which confirms an image in `rawOutput`, the same call confirms nothing and
+/// the turn is refused.
+#[tokio::test]
+async fn an_air_image_completes_a_turn_only_on_the_release_that_sends_it() {
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6lmYAAAAASUVORK5CYII=";
+    let frames = || {
+        vec![
+            update(
+                json!({"sessionUpdate":"tool_call","toolCallId":"exec-im","kind":"other",
+                "title":"Image generation","status":"in_progress"}),
+            ),
+            update(
+                json!({"sessionUpdate":"tool_call_update","toolCallId":"exec-im",
+                "status":"completed","content":[
+                    {"type":"content","content":{"type":"text","text":"Revised prompt: a dot"}},
+                    {"type":"content","content":{"type":"image","data":png,
+                        "mimeType":"image/png","uri":"/home/u/.codex/generated_images/s/i.png"}}]}),
+            ),
+        ]
+    };
+    let answer = json!({"result":{"stopReason":"end_turn"}});
+    let codex =
+        |version: &str| Some(json!({"name":"@agentclientprotocol/codex-acp","version":version}));
+    let on_2 = session_of(codex("2.16.1"), opened(), frames(), answer.clone()).await;
+    assert!(on_2.error.is_none(), "{:?}", on_2.error);
+    assert_eq!(on_2.beats, vec![Beat::Completed]);
+    let on_1 = session_of(codex("1.13.1"), opened(), frames(), answer).await;
+    let Some(HarnessError::Refused { reason }) = on_1.error else {
+        panic!("the image turn is refused, got {:?}", on_1.error);
+    };
+    assert!(
+        reason.contains("image completion is unconfirmed by the harness result"),
+        "{reason}"
+    );
+}

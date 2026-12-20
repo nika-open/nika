@@ -22,6 +22,9 @@ pub(crate) struct MediaState {
     tracked: BTreeSet<String>,
     images: BTreeMap<String, HarnessImage>,
     encoded: usize,
+    /// Whether the session's adapter release answers the AIR extension (codex-acp 2.x): only
+    /// there does a completed image call confirm itself with no `rawOutput`.
+    air: bool,
 }
 /// The update's tool-call id when it can name an image: 1 to 256 bytes and no control character.
 /// A folder image's local key starts with NUL (`crate::session_folder`), so a seat can never name
@@ -32,6 +35,11 @@ fn call_id(update: &Value) -> Option<&str> {
         .filter(|id| !id.is_empty() && id.len() <= 256 && !id.chars().any(char::is_control))
 }
 impl MediaState {
+    /// Read the session's image calls as its adapter release reports them: `air` when it answers
+    /// the AIR extension the client declares (`HarnessBoundary::answers_air`).
+    pub(crate) fn answering_air(&mut self, air: bool) {
+        self.air = air;
+    }
     pub(crate) fn starting(&self, update: &Value) -> Option<String> {
         let id = call_id(update)?;
         (update["sessionUpdate"] == "tool_call"
@@ -85,7 +93,23 @@ impl MediaState {
             Some("completed") => {}
             _ => return Ok(None),
         }
-        let raw = &update["rawOutput"];
+        // codex-acp 1.13.1 confirms the image in `rawOutput`; 2.16.1 sends a client that
+        // declares the AIR extension its tool call contract instead, with no `rawOutput` at
+        // all: on that release the call's own `completed` status is the confirmation, and the
+        // image is the one the call's content carries (`air_result`). From any other release,
+        // a call with no `rawOutput` confirms nothing.
+        let (air, unconfirmed);
+        let raw = match update.get("rawOutput") {
+            Some(raw) => raw,
+            None if self.air => {
+                air = air_result(update.get("content"))?;
+                &air
+            }
+            None => {
+                unconfirmed = Value::Null;
+                &unconfirmed
+            }
+        };
         if raw["status"] != "completed" {
             return Err(refusal(
                 "image completion is unconfirmed by the harness result",
@@ -114,6 +138,44 @@ impl MediaState {
         Ok(Some(image))
     }
 }
+/// The result a completed image call reports under the AIR tool call contract (codex-acp
+/// 2.16.1, `ImageGenerationReporter`), in the shape `rawOutput` gives it on 1.13.1: the bytes
+/// and the saved path of its one image block (`{type: image, data, mimeType, uri}`), or the
+/// path of its one `resource_link` when the image was saved without bytes. Its text block (the
+/// revised prompt) is no result. Two results, or a result of another type, are refused: they
+/// are not the call's one image.
+fn air_result(content: Option<&Value>) -> Result<Value, HarnessError> {
+    let blocks = content
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    let mut results = (blocks.iter())
+        .filter_map(|block| block.get("content"))
+        .filter(|inner| inner["type"] != "text");
+    let first = results.next();
+    if results.next().is_some() {
+        return Err(refusal(
+            "image result carries more than one image or link; nothing was kept",
+        ));
+    }
+    Ok(match first {
+        None => serde_json::json!({"status": "completed"}),
+        Some(image) if image["type"] == "image" => serde_json::json!({
+            "status": "completed",
+            "result": image.get("data").cloned().unwrap_or(Value::Null),
+            "savedPath": image.get("uri").cloned().unwrap_or(Value::Null),
+        }),
+        Some(link) if link["type"] == "resource_link" => serde_json::json!({
+            "status": "completed",
+            "savedPath": link.get("uri").cloned().unwrap_or(Value::Null),
+        }),
+        Some(_) => {
+            return Err(refusal(
+                "image result is neither an image nor a link to one; nothing was kept",
+            ));
+        }
+    })
+}
+
 fn refusal(reason: impl Into<String>) -> HarnessError {
     HarnessError::Refused {
         reason: reason.into(),
@@ -265,6 +327,118 @@ mod tests {
                 })
                 .is_transient()
         );
+    }
+    /// codex-acp 2.16.1's AIR tool call contract, as a live image turn sent it (2026-12-17):
+    /// no `rawOutput`, the revised prompt as text, the image as one content block whose `uri`
+    /// is the copy Codex saved. Its bytes and that path are kept as 1.13.1's are.
+    fn air_complete() -> Value {
+        json!({"sessionUpdate":"tool_call_update","toolCallId":"exec-im","status":"completed",
+            "content":[
+                {"type":"content","content":{"type":"text","text":"Revised prompt: a red circle"}},
+                {"type":"content","content":{"type":"image","data":PNG,"mimeType":"image/png",
+                    "uri":"/home/u/.codex/generated_images/s/exec-im.png"}}]})
+    }
+    fn air_start() -> Value {
+        json!({"sessionUpdate":"tool_call","toolCallId":"exec-im","kind":"other",
+            "title":"Image generation","status":"in_progress"})
+    }
+    /// The state of a session whose adapter release answers the AIR extension.
+    fn air_state() -> MediaState {
+        let mut state = MediaState::default();
+        state.answering_air(true);
+        state
+    }
+    #[test]
+    fn the_air_contract_delivers_the_bytes_of_its_one_image_block() {
+        let mut state = air_state();
+        assert_eq!(state.starting(&air_start()).as_deref(), Some("exec-im"));
+        assert!(state.observe(&air_start()).unwrap().is_none());
+        let image = state.observe(&air_complete()).unwrap().unwrap();
+        assert_eq!(
+            image.data.as_deref(),
+            Some(STANDARD.decode(PNG).unwrap().as_slice())
+        );
+        assert_eq!(
+            image.reported_saved_path.as_deref(),
+            Some("/home/u/.codex/generated_images/s/exec-im.png")
+        );
+        assert_eq!(image.mime_type.as_deref(), Some("image/png"));
+        assert!(state.check_stop("end_turn").is_ok());
+        // A link alone is a path-only report, with no bytes.
+        let mut state = air_state();
+        state.observe(&air_start()).unwrap();
+        let mut link = air_complete();
+        link["content"][1]["content"] =
+            json!({"type":"resource_link","name":"p.png","uri":"/home/u/p.png"});
+        let image = state.observe(&link).unwrap().unwrap();
+        assert!(image.data.is_none());
+        assert_eq!(image.reported_saved_path.as_deref(), Some("/home/u/p.png"));
+    }
+    #[test]
+    fn the_air_contract_refuses_what_is_not_one_png_image() {
+        let refused = |update: Value| {
+            let mut state = air_state();
+            state.observe(&air_start()).unwrap();
+            match state.observe(&update) {
+                Err(HarnessError::Refused { reason }) => reason,
+                other => panic!("a refusal, not {other:?}"),
+            }
+        };
+        let mut two = air_complete();
+        let block = two["content"][1].clone();
+        two["content"].as_array_mut().unwrap().push(block);
+        assert_eq!(
+            refused(two),
+            "image result carries more than one image or link; nothing was kept",
+            "two images are not the call's one image"
+        );
+        let mut nothing = air_complete();
+        nothing["content"] = json!([{"type":"content","content":{"type":"text","text":"x"}}]);
+        assert_eq!(
+            refused(nothing),
+            "image result contains neither bytes nor a reported path"
+        );
+        let mut svg = air_complete();
+        svg["content"][1]["content"]["data"] = json!("PHN2Zy8+");
+        assert_eq!(
+            refused(svg),
+            "image bytes do not contain a PNG header with nonzero dimensions",
+            "SVG never qualifies as a PNG"
+        );
+        let mut mime = air_complete();
+        mime["content"][1]["content"]["mimeType"] = json!("image/jpeg");
+        assert_eq!(
+            refused(mime),
+            "image payload/MIME disagrees with its reported native PNG result"
+        );
+        let mut other = air_complete();
+        other["content"][1]["content"] = json!({"type":"audio","data":"AAAA"});
+        assert_eq!(
+            refused(other),
+            "image result is neither an image nor a link to one; nothing was kept"
+        );
+        let mut failed = air_complete();
+        failed["status"] = json!("failed");
+        assert_eq!(
+            refused(failed),
+            "the harness reported image generation failed"
+        );
+        // An untracked call never becomes an image, whatever it carries.
+        assert!(air_state().observe(&air_complete()).unwrap().is_none());
+    }
+    /// A release that does not answer the AIR extension (codex-acp 1.13.1) confirms an image in
+    /// `rawOutput`: a completed call without one is refused, whatever its content carries.
+    #[test]
+    fn without_the_air_contract_a_call_with_no_raw_output_confirms_nothing() {
+        let mut state = MediaState::default();
+        state.observe(&air_start()).unwrap();
+        let refused = state.observe(&air_complete());
+        assert!(
+            matches!(&refused, Err(HarnessError::Refused { reason })
+                if reason == "image completion is unconfirmed by the harness result"),
+            "{refused:?}"
+        );
+        assert!(state.images().is_empty());
     }
     #[test]
     fn an_id_holding_a_control_character_never_names_an_image() {

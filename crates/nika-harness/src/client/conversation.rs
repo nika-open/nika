@@ -26,10 +26,7 @@ use tokio::io::{AsyncRead, AsyncWrite, BufReader};
 use tokio::sync::{mpsc, oneshot};
 
 use super::turn::Messages;
-use super::{
-    Driver, ID_INITIALIZE, ID_SESSION_NEW, answered_error, parse_payload, read_bounded_line,
-    session_err,
-};
+use super::{Driver, ID_INITIALIZE, ID_SESSION_NEW, parse_payload, read_bounded_line, session_err};
 use crate::authoring::acp::{
     self, Completion, Deadline, Milestone, OneShot, Phase, Profile, Progress, activity, conclude,
 };
@@ -106,8 +103,10 @@ where
             confined: None,
             turn: super::turn::TurnLedger::default(),
             title_offered: false,
+            known_models_offered: false,
             title_call: None,
             close_offered: false,
+            quota_snapshot: None,
             tool_calls: super::tool_calls::ToolCalls::default(),
             image_requests: super::image_requests::ImageRequests::default(),
             session_folder: None,
@@ -308,6 +307,7 @@ where
         let init: Value = self.await_response(ID_INITIALIZE, "initialize").await?;
         acp::admit(&init, one_shot)?;
         self.title_offered = super::title::advertised(&init);
+        self.known_models_offered = super::known::advertised(&init);
         let profile = one_shot.profile;
         let http = profile == Profile::Codex || law::advertises_http(&init);
         let transport = law::choose(http, offer)?;
@@ -448,11 +448,11 @@ where
                 code,
                 message,
                 kind,
+                resets_at,
             } if current == Some(id) => {
                 if let Some(failed) = turn.take() {
-                    failed
-                        .fail(answered_error(code, message, kind.as_deref()))
-                        .await;
+                    let failure = self.answered(code, message, kind.as_deref(), resets_at);
+                    failed.fail(failure).await;
                 }
             }
             Incoming::Notification { method, params } if method == wire::METHOD_SESSION_UPDATE => {
@@ -547,7 +547,11 @@ where
         params: Value,
     ) -> Result<(), HarnessError> {
         let ask: wire::PermissionRequestIn = parse_payload(params, "session/request_permission")?;
-        let announced = (turn.as_deref().zip(law::referenced(&ask.tool_call)))
+        // An ask by the call's id alone (codex-acp 1.13.1), or by what changed of the call
+        // (claude-agent-acp 0.118.1, naming Nika's server), is for the call it announced.
+        let by_id = law::referenced(&ask.tool_call)
+            .or_else(|| law::claude_update_ask(&ask.tool_call, &offer.name));
+        let announced = (turn.as_deref().zip(by_id))
             .and_then(|(current, call)| current.open.get(call).cloned().flatten());
         let nika_tool = law::nika_tool(&ask.tool_call, offer).or(announced);
         let allowed = nika_tool.is_some() && ask.session_id == session && turn.is_some();

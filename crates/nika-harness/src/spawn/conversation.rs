@@ -19,6 +19,8 @@ struct Kept {
     _child: tokio::process::Child,
     group: Option<u32>,
     _scratch: tempfile::TempDir,
+    /// The directory holding the model catalog the Codex profile handed the session, if any.
+    _catalog: Option<std::sync::Arc<tempfile::TempDir>>,
 }
 
 impl Drop for Kept {
@@ -60,16 +62,16 @@ impl SpawnedHarness {
             ))
         })?;
         self.probe_version().await?;
-        let profile_env = match profile {
+        let (profile_env, catalog) = match profile {
             Profile::Codex => {
                 let (server, env) = law::codex_mount(&offer, law::choose(true, &offer)?);
-                let mut proven = self
+                let (mut proven, catalog) = self
                     .codex_profile_env(Some((offer.name.as_str(), server)))
                     .await?;
                 proven.extend(env);
-                proven
+                (proven, catalog)
             }
-            Profile::ClaudeCode => Vec::new(),
+            Profile::ClaudeCode => (Vec::new(), None),
         };
         let scratch = crate::scratch::private("nika-talk-", parent);
         let scratch = scratch.map_err(|_| HarnessError::Unavailable {
@@ -89,6 +91,7 @@ impl SpawnedHarness {
             group: child.id(),
             _child: child,
             _scratch: scratch,
+            _catalog: catalog,
         };
         let opening = Opening {
             setup,

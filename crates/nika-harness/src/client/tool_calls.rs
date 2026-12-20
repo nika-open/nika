@@ -12,6 +12,11 @@
 //! status and paths, bounded in bytes, and the sizes of its raw input and output, never the
 //! values. Its content (diffs, terminals, text) and the plan and thought updates are not read.
 //!
+//! Beside each open call, every fact its announcements stated (`reach::AskBasis`), for a later
+//! permission ask about it to be judged on together with its own: claude-agent-acp 0.118.1 asks
+//! with only what changed of the call (measured 2026-12-17: a write's ask names no path, its
+//! announcements did), as ACP lets an update do. Only announcements add to it, and only add.
+//!
 //! Bounds against a harness that reports without end: at most `MAX_OPEN` (256) calls are
 //! followed at once (a new call past it sends the oldest one as it stands), and at most
 //! `MAX_DONE` (65,536) ended calls are remembered, so that an update after a call's end sends
@@ -19,9 +24,11 @@
 //! the turn path of an agent session follows calls; a one-shot completion profile reads none of
 //! this.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use nika_kernel::ai::harness::{HarnessEvent, HarnessToolCall};
+
+use super::reach::{AskBasis, Reach};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -39,6 +46,16 @@ pub(super) struct ToolCalls {
     open: Vec<HarnessToolCall>,
     /// The ids of the calls already sent.
     done: BTreeSet<String>,
+    /// The ask basis of each open call, by id.
+    bases: BTreeMap<String, AskBasis>,
+    /// The ids of the calls no longer followed whose announcements named a command: an ask about
+    /// one still names it.
+    commanded: BTreeSet<String>,
+}
+
+/// `id` as the session keeps it ([`HarnessToolCall::new`] bounds it).
+fn bounded_id(id: &str) -> String {
+    HarnessToolCall::new(id).tool_call_id().to_owned()
 }
 
 /// The id a tool call or an update names, when it names one.
@@ -65,19 +82,69 @@ impl ToolCalls {
             call.count_update();
         }
         apply(call, update);
-        if call.status().is_final()
-            && let Some(at) = at
-        {
+        let (id, ended) = (call.tool_call_id().to_owned(), call.status().is_final());
+        state(self.bases.entry(id.clone()).or_default(), update);
+        if ended && let Some(at) = at {
             let call = self.open.remove(at);
+            self.forget(&id);
             self.remember(&call);
             sent.push(call);
         }
         sent
     }
 
+    /// Whether the call `id` (as bounded), no longer followed, announced a command.
+    pub(super) fn named_a_command(&self, id: &str) -> bool {
+        self.commanded.contains(&bounded_id(id))
+    }
+
+    /// Let the basis of the call `id` go, keeping whether it named a command (while the bound
+    /// leaves room; past it, no ended call is followed at all).
+    fn forget(&mut self, id: &str) {
+        let commanded = self
+            .bases
+            .remove(id)
+            .is_some_and(|basis| basis.reach.commanded);
+        if commanded && self.commanded.len() < MAX_DONE {
+            self.commanded.insert(id.to_owned());
+        }
+    }
+
+    /// What the announcements of the open call `id` (as bounded) state that its ask may leave
+    /// out.
+    #[cfg(test)]
+    pub(super) fn basis(&self, id: &str) -> Option<&AskBasis> {
+        self.bases.get(&bounded_id(id))
+    }
+
+    /// What an ask about the call `id` is read against, before the ask is followed: the call's
+    /// announcements; an empty basis for a call never announced (the ask is judged on its own
+    /// words); `None` for a call the session no longer follows (it ended, or was evicted past
+    /// [`MAX_OPEN`], or every ended call is no longer remembered) and for a followed call with
+    /// no basis: the ask is then judged on its own facts and refused, its reason beside.
+    pub(super) fn announced(&self, id: &str) -> Option<AskBasis> {
+        let id = bounded_id(id);
+        if self.open.iter().any(|call| call.tool_call_id() == id) {
+            return self.bases.get(&id).cloned();
+        }
+        let forgotten = self.done.contains(&id) || self.done.len() >= MAX_DONE;
+        (!forgotten).then(AskBasis::default)
+    }
+
+    /// An ask about the call `id` (as bounded) could not be judged: its later asks cannot be
+    /// either, though what it announced still marks them.
+    pub(super) fn conflict(&mut self, id: &str) {
+        let id = bounded_id(id);
+        if self.open.iter().any(|call| call.tool_call_id() == id) {
+            // What the call announced stays (a command it named still marks its later asks).
+            self.bases.entry(id).or_default().conflicted = true;
+        }
+    }
+
     /// A permission ask about the call `tool_call` names: the call is marked asked (followed
-    /// from here when it was not yet), with what the ask says of it. Returns the oldest open
-    /// call when following this one goes past [`MAX_OPEN`].
+    /// from here when it was not yet), with what the ask says of it in its row. Its basis is
+    /// never changed: an ask is read against its call's announcements, never written into them.
+    /// Returns the oldest open call when following this one goes past [`MAX_OPEN`].
     pub(super) fn asked(&mut self, tool_call: &Value) -> Vec<HarnessToolCall> {
         let Some(id) = id_of(tool_call) else {
             return Vec::new();
@@ -92,12 +159,14 @@ impl ToolCalls {
 
     /// The open call whose id is `id` (as bounded), when the session still follows it.
     pub(super) fn open_call(&self, id: &str) -> Option<&HarnessToolCall> {
+        let id = bounded_id(id);
         self.open.iter().find(|call| call.tool_call_id() == id)
     }
 
     /// Every open call, in the order they were created, at the turn's end.
     pub(super) fn drain(&mut self) -> Vec<HarnessToolCall> {
         let open = std::mem::take(&mut self.open);
+        self.bases.clear();
         for call in &open {
             self.remember(call);
         }
@@ -119,6 +188,7 @@ impl ToolCalls {
         let mut sent = Vec::new();
         if self.open.len() >= MAX_OPEN {
             let oldest = self.open.remove(0);
+            self.forget(oldest.tool_call_id());
             self.remember(&oldest);
             sent.push(oldest);
         }
@@ -158,6 +228,11 @@ fn apply(call: &mut HarnessToolCall, fields: &Value) {
     if let Some(bytes) = fields.get("rawOutput").and_then(size_of) {
         call.set_raw_output_bytes(bytes);
     }
+}
+
+/// Add what an announcement (`fields`) states to its call's basis: facts only accumulate.
+fn state(basis: &mut AskBasis, fields: &Value) {
+    basis.reach.merge(&Reach::of(fields));
 }
 
 /// The size of `value` written as compact JSON, in bytes, counted without keeping the text;

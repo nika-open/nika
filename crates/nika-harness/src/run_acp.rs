@@ -25,14 +25,17 @@
 //!   profile enforces no schema, so its structured output is text: a
 //!   `schema:` task is validated by the `infer:` verb (spec 02, the
 //!   subscription meet's conjunct 3), never by the adapter.
-//! - `codex` — the codex-acp 1.13.1 completion profile (codex 0.156.1),
-//!   whose contract is NOT « no tools »: every tool surface that can reach
-//!   beyond the call is closed before the adapter starts and read back on
-//!   the exact binary (shell and exec, code mode, web, apps, plugins, every
-//!   configured MCP server, browser and computer use, image tools,
-//!   subagents, hooks); the ACP mode `read-only` is applied and read back
-//!   (the per-call scratch the only writable root, no network, every
-//!   approval denied). One residue stays callable: `apply_patch`, which the
+//! - `codex` — the codex-acp completion profile, on 1.13.1 (codex 0.156.1)
+//!   and on 2.16.1 (codex 0.178.0), whose contract is NOT « no tools »:
+//!   every tool surface that can reach beyond the call is closed before the
+//!   adapter starts and read back on the exact binary (shell and exec, code
+//!   mode, web, apps, plugins, every configured MCP server, browser and
+//!   computer use, image tools, subagents, hooks), and on 0.178.0 the
+//!   binary's own model catalog is handed back with every model's tool
+//!   settings neutral and read back in effect; the ACP mode `read-only` is
+//!   applied and read back (on 1.13.1 the per-call scratch the only writable
+//!   root, on 2.16.1 a read-only sandbox; no network, every approval
+//!   denied). One residue stays callable on 1.13.1: `apply_patch`, which the
 //!   model catalogue registers whenever the turn has an environment; it can
 //!   only write inside the scratch, removed after the call, and a turn that
 //!   carried any tool beat has its answer refused. Output level text.
@@ -92,7 +95,7 @@ const CODEX: InferGradeAttestation = InferGradeAttestation {
     no_implicit_tools: true,
     structured_output: StructuredOutputGrade::Text,
     model_identity_observable: true,
-    proof: "codex-acp 1.13.1 completion profile (codex 0.156.1): every tool-bearing feature off, plugins off and every configured MCP server disabled, web search, agents, plan and user-input tools off, all read back with features list and mcp list on the exact bundled binary before the spawn, CODEX_CONFIG and CODEX_PATH pinning it · ACP mode read-only applied and read back (the per-call scratch the only writable root, no network, every approval denied) · identity admitted at initialize · model and native effort applied and read back before the prompt · every update judged, a tool, plan or permission beat refuses the answer · end_turn required · RESIDUE: apply_patch stays callable and can write inside the per-call scratch, removed after the call",
+    proof: "codex-acp completion profile, 2.16.1 (codex 0.178.0) or 1.13.1 (codex 0.156.1), the bundled codex's minor read before anything else: every tool-bearing feature off, plugins off and every configured MCP server disabled, web search, agents, plan and user-input tools off, all read back with features list and mcp list on the exact bundled binary before the spawn, and on 0.178.0 the binary's own model catalog handed back with every tool setting neutral and read back in effect (live 2026-12-17, gpt-6.3-astra: listed no tool and called none, where the features alone left a code-mode exec, apply_patch and MCP resource tools, one of which it called), CODEX_CONFIG and CODEX_PATH pinning it · ACP mode read-only applied and read back (2.16.1: a read-only sandbox; 1.13.1: the per-call scratch the only writable root; no network, every approval denied) · identity admitted at initialize · model and native effort applied and read back before the prompt · every update judged, a tool, plan or permission beat refuses the answer · end_turn required · RESIDUE on 1.13.1: apply_patch stays callable and can write inside the per-call scratch, removed after the call",
 };
 
 /// Meet `seat` for an ACP one-shot `infer:`.

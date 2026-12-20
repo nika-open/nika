@@ -61,11 +61,13 @@ fn claude(model: &str, effort: &str) -> Value {
     ])
 }
 
-/// What one scripted session answers, and whether its `initialize` advertises image prompts.
+/// What one scripted session answers, whether its `initialize` advertises image prompts, and
+/// the input and output counts its prompt result reports, if any.
 #[derive(Clone, Copy)]
 struct Turn {
     answer: &'static str,
     images: bool,
+    usage: Option<(u64, u64)>,
 }
 
 async fn claude_peer(mut r: Reader, mut w: Writer, seen: Arc<Mutex<Vec<Value>>>, turn: Turn) {
@@ -97,7 +99,12 @@ async fn claude_peer(mut r: Reader, mut w: Writer, seen: Arc<Mutex<Vec<Value>>>,
                     "sessionId":"s-infer","update":{"sessionUpdate":"agent_message_chunk",
                     "content":{"type":"text","text":turn.answer}}}});
                 send(&mut w, &chunk).await;
-                json!({"stopReason":"end_turn"})
+                match turn.usage {
+                    Some((input, output)) => json!({"stopReason":"end_turn","usage":{
+                        "inputTokens":input,"outputTokens":output,
+                        "totalTokens":input + output}}),
+                    None => json!({"stopReason":"end_turn"}),
+                }
             }
             other => panic!("unexpected client request {other:?}"),
         };
@@ -119,6 +126,8 @@ struct Scripted {
     /// Session n answers `answers[n]` (the last one repeats).
     answers: Vec<&'static str>,
     images: bool,
+    /// Session n's prompt result reports `usages[n]` (none past the list).
+    usages: Vec<Option<(u64, u64)>>,
 }
 
 impl DynAgentBackend for Scripted {
@@ -136,6 +145,7 @@ impl DynAgentBackend for Scripted {
         let turn = Turn {
             answer,
             images: self.images,
+            usage: self.usages.get(n).copied().flatten(),
         };
         let (ours, theirs) = tokio::io::duplex(64 * 1024);
         let (client_read, client_write) = tokio::io::split(ours);
@@ -190,6 +200,20 @@ fn scripted_answering(seat: &'static str, answers: &[&'static str], images: bool
         seen: Arc::new(Mutex::new(Vec::new())),
         answers: answers.to_vec(),
         images,
+        usages: Vec::new(),
+    })
+}
+
+/// A scripted claude-agent-acp peer whose session n answers `answers[n]` and reports
+/// `usages[n]` with it.
+fn scripted_reporting(answers: &[&'static str], usages: &[Option<(u64, u64)>]) -> Arc<Scripted> {
+    Arc::new(Scripted {
+        seat: "claude-code",
+        opened: AtomicUsize::new(0),
+        seen: Arc::new(Mutex::new(Vec::new())),
+        answers: answers.to_vec(),
+        images: false,
+        usages: usages.to_vec(),
     })
 }
 
@@ -293,8 +317,9 @@ async fn the_codex_route_admits_only_codex_acp() {
         .expect_err("another adapter answered");
     assert_eq!(err.nika_code().to_string(), "NIKA-1805", "{err}");
     assert!(
-        err.to_string()
-            .contains("requires the audited @agentclientprotocol/codex-acp 1.13.1 profile"),
+        err.to_string().contains(
+            "requires the audited @agentclientprotocol/codex-acp 2.16.1 or 1.13.1 profile"
+        ),
         "{err}"
     );
     let seen = transport.seen.lock().expect("seen").clone();
@@ -374,6 +399,69 @@ async fn a_schema_task_that_never_validates_fails_infer_002_after_its_repairs() 
         2,
         "the first turn and exactly the budgeted repair"
     );
+}
+
+/// #2474 · a schema task's counts are every turn's, a repair's included, when every turn
+/// reported them; one turn that reported none leaves them unknown, never a partial sum recorded
+/// as the adapter's report.
+#[tokio::test]
+async fn a_schema_repair_counts_every_turn_or_none() {
+    let answers = ["Here you go: a = yes", "{\"a\": \"yes\"}"];
+    let schema = json!({"type":"object","required":["a"],"properties":{"a":{"type":"string"}}});
+    let run = |usages: &[Option<(u64, u64)>]| {
+        let transport = scripted_reporting(&answers, usages);
+        let mut input = ask("claude-code", "max");
+        input.schema = Some(schema.clone());
+        async move {
+            verb(transport)
+                .run_on_harness("claude-code", input)
+                .await
+                .expect("the repair validates")
+                .usage
+        }
+    };
+    let both = run(&[Some((100, 7)), Some((150, 9))]).await;
+    let both = both.expect("both turns reported their counts");
+    assert_eq!((both.input_tokens, both.output_tokens), (250, 16));
+    assert_eq!(
+        run(&[Some((100, 7)), None]).await,
+        None,
+        "the repair reported none"
+    );
+    assert_eq!(
+        run(&[None, Some((150, 9))]).await,
+        None,
+        "the first turn reported none"
+    );
+}
+
+/// A schema task that never validates keeps the counts its turns reported on its failure:
+/// the seat spent them whether or not the shape converged. No model prices them.
+#[tokio::test]
+async fn a_schema_failure_keeps_the_counts_its_turns_reported() {
+    let transport = scripted_reporting(&["no json here"], &[Some((100, 7)), Some((120, 8))]);
+    let mut input = ask("claude-code", "max");
+    input.schema = Some(json!({"type":"object","required":["a"]}));
+    let registry = Arc::new(ProviderRegistry::without_http(ProvidersConfig::default()));
+    let err = InferVerb::new(registry, "anthropic/opus")
+        .with_acp_transport(transport)
+        .with_schema_retry_budget(1)
+        .run_on_harness("claude-code", input)
+        .await
+        .expect_err("never validates");
+    let VerbInferError::SchemaValidation {
+        attempts, spend, ..
+    } = &err
+    else {
+        panic!("a schema failure, not {err:?}");
+    };
+    assert_eq!(*attempts, 2);
+    assert_eq!(
+        (spend.usage.input_tokens, spend.usage.output_tokens),
+        (220, 15)
+    );
+    assert_eq!(spend.model_resolved, None, "a seat's counts are not priced");
+    assert_eq!(err.spend().map(|spend| spend.usage.output_tokens), Some(15));
 }
 
 /// D2 · `vision:` files ride as ACP image blocks after the text, to an agent whose

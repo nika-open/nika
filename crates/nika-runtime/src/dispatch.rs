@@ -1251,14 +1251,12 @@ where
                 Err(err) => {
                     let refused = verb_outcome::proven_seat_refusal(seat_id, &err, access.as_ref());
                     let left = served_nothing::infer(&err);
-                    Dispatched::verb_err_spent(
-                        format!("infer · seat {seat_id}"),
-                        &err,
-                        (None, None, None),
-                    )
-                    .with_access_refused(refused)
-                    .with_failed_access(access.map(|lane| err.witnessed(lane)))
-                    .with_served_nothing(left)
+                    let (split, spend) = verb_outcome::harness_infer_failure_spend(&err);
+                    Dispatched::verb_err_spent(format!("infer · seat {seat_id}"), &err, spend)
+                        .with_failed_usage(split)
+                        .with_access_refused(refused)
+                        .with_failed_access(access.map(|lane| err.witnessed(lane)))
+                        .with_served_nothing(left)
                 }
             };
         }
@@ -1681,7 +1679,7 @@ fn bound_and_held<'a>(
 /// The invoke verb's input for one call: its rendered args and the run's stop slot, the task
 /// `timeout:` (a fetch honors it, stdlib §fetch), and the run's secrets (a fetch drops a header
 /// that carries one on a redirect to another origin, and refuses a hop that would resend one in
-/// its URL or body).
+/// its URL or body). The call is the workflow's own task: its arguments come from the file.
 fn invoke_input(
     tool: String,
     args: serde_json::Value,
@@ -1694,6 +1692,7 @@ fn invoke_input(
     input.timeout = ctx.deadline;
     input.secrets = crate::secret::call_secrets(&scope.guarded());
     input.connection = connection;
+    input.workflow_task = true;
     input
 }
 

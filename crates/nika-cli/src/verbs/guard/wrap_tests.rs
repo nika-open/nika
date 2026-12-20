@@ -1074,10 +1074,10 @@ fn a_line_that_runs_no_nika_is_left_alone() {
 }
 
 /// A short list of wrappers runs the command behind its own words:
-/// `caffeinate`, `doas`, `arch`, `op run`, `dotenv run` and `mise exec`.
-/// They are read like the others, and an option the guard does not know
-/// makes the reading unsure in the same way. Their other commands start
-/// nothing, and a program off the list is never read as a wrapper.
+/// `caffeinate`, `doas` and `arch` here, the wrappers through one command
+/// of theirs in the next test. They are read like the others, and an
+/// option the guard does not know makes the reading unsure in the same
+/// way. A program off the list is never read as a wrapper.
 #[test]
 fn a_known_wrapper_runs_the_command_behind_its_words() {
     let dir = room();
@@ -1105,6 +1105,22 @@ fn a_known_wrapper_runs_the_command_behind_its_words() {
             ("arch -e FOO=1 -x86_64 nika run wf.nika", Want::Clean),
             ("arch -arch arm64 echo nika run bad.nika", Want::NotOurs),
             ("arch -d nika run bad.nika", Want::NotOurs),
+            // A program off the list runs its own words.
+            ("ssh host nika run bad.nika", Want::NotOurs),
+            ("echo nika run bad.nika", Want::NotOurs),
+            ("caffeinate ssh host nika run bad.nika", Want::NotOurs),
+        ],
+    );
+}
+
+/// `op run`, `dotenv run` and `mise exec` run the command behind their own
+/// words, and their other commands start nothing.
+#[test]
+fn a_wrapper_through_one_command_of_its_own_runs_the_command_behind_it() {
+    let dir = room();
+    assert_lines(
+        dir.path(),
+        &[
             // `op run` and `dotenv run`: the words after their options, and
             // after a `--`.
             ("op run -- nika run bad.nika", Want::Refused),
@@ -1173,10 +1189,6 @@ fn a_known_wrapper_runs_the_command_behind_its_words() {
             // A tool the shell computes may be the `--` itself.
             ("mise exec $TOOLS -- nika run bad.nika", Want::Refused),
             ("mise exec $T nika run @bad -- true", Want::Refused),
-            // A program off the list runs its own words.
-            ("ssh host nika run bad.nika", Want::NotOurs),
-            ("echo nika run bad.nika", Want::NotOurs),
-            ("caffeinate ssh host nika run bad.nika", Want::NotOurs),
         ],
     );
 }

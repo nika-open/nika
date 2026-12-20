@@ -959,19 +959,9 @@ fn walk(
             continue;
         }
         let opt = grammar.option(t);
-        // An option the shell computes may be the one that splits a string
-        // (`-$O 'nika run wf.nika'`): the guard never guesses it, where a
-        // word after it or a script fed to it could make a run.
-        let splits = word.dynamic && !opt.known && !grammar.splits.is_empty();
-        if splits
-            && (ctx.fed_by_pipe
-                || ctx.feed.is_some()
-                || may_carry_a_run(words.get(k + 1..).unwrap_or_default(), ctx.written))
-        {
-            return Walk::Split(Some(Verdict::Unavailable(
-                "an option of the wrapper rides an expansion, and it may be the one that splits a string into a command — the guard judges static text, it never guesses"
-                    .to_owned(),
-            )));
+        let after = words.get(k + 1..).unwrap_or_default();
+        if let Some(refused) = computed_split(grammar, word, &opt, after, ctx) {
+            return Walk::Split(Some(refused));
         }
         seen.unsure |= !opt.known;
         // An option the guard does not know may be the one that starts
@@ -1016,6 +1006,27 @@ fn walk(
             }),
     );
     Walk::Command(k + grammar.before)
+}
+
+/// An option the shell computes may be the one that splits a string
+/// (`-$O 'nika run wf.nika'`): the guard never guesses it, where a word
+/// after it or a script fed to it could make a run.
+fn computed_split(
+    grammar: &Grammar,
+    word: &Tok,
+    opt: &Opt<'_>,
+    after: &[&Tok],
+    ctx: SegCtx,
+) -> Option<Verdict> {
+    let splits = word.dynamic && !opt.known && !grammar.splits.is_empty();
+    let may_run =
+        splits && (ctx.fed_by_pipe || ctx.feed.is_some() || may_carry_a_run(after, ctx.written));
+    may_run.then(|| {
+        Verdict::Unavailable(
+            "an option of the wrapper rides an expansion, and it may be the one that splits a string into a command — the guard judges static text, it never guesses"
+                .to_owned(),
+        )
+    })
 }
 
 /// Judge the command the wrapper's words leave, where the wrapper starts

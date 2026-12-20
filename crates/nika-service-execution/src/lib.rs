@@ -1507,10 +1507,14 @@ impl ServiceExecutionResult {
             result.outputs.clone_from(&outcome.outputs);
             // Preserve runtime facts and the local forensic outcome. Only
             // diagnostic text crosses the same public redaction boundary as
-            // the top-level error; the nested copy must not bypass it.
+            // the top-level error; the nested copy must not bypass it. The
+            // error's details (a page's addresses, a model's rejected text)
+            // are task payload: they stay in the job's journal.
             let mut settlement = outcome.settlement.clone();
             if let Some(error) = &mut settlement.error {
                 error.message = redact_service_message(&error.message);
+                error.details = None;
+                error.details_left_out.clear();
             }
             result.settlement = Some(settlement);
         }

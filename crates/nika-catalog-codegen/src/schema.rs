@@ -46,7 +46,13 @@ pub const MCP_SERVERS_SCHEMA: &str = "nika/mcp-servers@1.1";
 ///
 /// `@1.3` (2026-12-15): an optional per-model `interface` — `generative` (text, the reading of an
 /// absent key) or `decision` (a bounded choice answered natively · spec 02 §Classification).
-pub const LLM_PROVIDERS_SCHEMA: &str = "nika/llm-providers@1.3";
+///
+/// `@1.4` (2026-12-19): an optional per-provider `strongest` table — the model the provider's own
+/// documentation names as its most capable, with the page (`source`) and the day it was read
+/// (`as_of`). Bumped because absence changes meaning: under `@1.4` a provider without the table
+/// has no sourced claim, which is never "its default model is its strongest".
+/// The model is a wire of the provider and carries no retirement floor.
+pub const LLM_PROVIDERS_SCHEMA: &str = "nika/llm-providers@1.4";
 
 /// Schema version for `data/embeddings.toml`.
 pub const EMBEDDINGS_SCHEMA: &str = "nika/embeddings@1.0";
@@ -153,7 +159,7 @@ mod tests {
         // Lock the exact string — any drift here breaks parity with
         // legacy nika-catalog/build.rs output (Gate 10).
         assert_eq!(MCP_SERVERS_SCHEMA, "nika/mcp-servers@1.1");
-        assert_eq!(LLM_PROVIDERS_SCHEMA, "nika/llm-providers@1.3");
+        assert_eq!(LLM_PROVIDERS_SCHEMA, "nika/llm-providers@1.4");
         assert_eq!(EMBEDDINGS_SCHEMA, "nika/embeddings@1.0");
         assert_eq!(CAPABILITIES_SCHEMA, "nika/model-capabilities@1.0");
         assert_eq!(PRICING_SCHEMA, "nika/model-pricing@1.3");

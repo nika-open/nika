@@ -47,6 +47,7 @@ use super::ByteSpan;
 // domain (the bitset · the pass-set masks) live in the analyzer member —
 // ONE copy, shared with the consent lane (descended 2026-09-18).
 use crate::analyzer::gates::parse_gate;
+use crate::analyzer::producer_edges::{self, state_names};
 use crate::analyzer::settle::{S_ALL, S_CANCELLED, S_FAILURE, S_SKIPPED, S_SUCCESS, edge_mask};
 use crate::analyzer::status_gate::{
     StatusBindings, collect_bad_literals, collect_status_refs, judge_gate, status_bindings,
@@ -254,7 +255,7 @@ fn gate_can_admit(
     span: Option<ByteSpan>,
     findings: &mut Vec<GateFinding>,
 ) -> bool {
-    let mut gate_live = true;
+    let (mut gate_live, before) = (true, findings.len());
     for &(from, kind) in incoming {
         let producer = wf.tasks[from].value.id.value.as_str();
         let producer_possible = possible.get(producer).copied().unwrap_or(S_ALL);
@@ -274,7 +275,18 @@ fn gate_can_admit(
             });
         }
     }
-    gate_live
+    // Each edge can admit alone: the ones from one producer compose by intersection (#2380).
+    let settles = |id: &str| possible.get(id).copied().unwrap_or(S_ALL);
+    for why in producer_edges::disagreements(wf, incoming, settles).filter(|_| gate_live) {
+        findings.push(GateFinding {
+            task: id.to_owned(),
+            kind: GateFindingKind::DeadTask,
+            detail: why,
+            fix: None,
+            span,
+        });
+    }
+    gate_live && findings.len() == before
 }
 
 /// The diagnostic for a dead gate — names the upstream sets so the
@@ -283,17 +295,7 @@ fn dead_detail<'e>(expr: &'e Expr, possible: &BTreeMap<&str, u8>, b: &'e StatusB
     let mut parts: Vec<String> = Vec::new();
     for id in collect_status_refs(expr, b) {
         let set = possible.get(id).copied().unwrap_or(S_ALL);
-        let names: Vec<&str> = [
-            (S_SUCCESS, "success"),
-            (S_FAILURE, "failure"),
-            (S_SKIPPED, "skipped"),
-            (S_CANCELLED, "cancelled"),
-        ]
-        .iter()
-        .filter(|(bit, _)| set & bit != 0)
-        .map(|(_, n)| *n)
-        .collect();
-        parts.push(format!("`{id}` can only be {{{}}}", names.join(", ")));
+        parts.push(format!("`{id}` can only be {{{}}}", state_names(set)));
     }
     let upstream = if parts.is_empty() {
         String::new()
@@ -331,6 +333,47 @@ mod tests {
         assert_eq!(f[0].task, "b");
         assert!(f[0].detail.contains("can never run"), "{}", f[0].detail);
         assert!(f[0].span.is_some(), "the gate carries its span");
+    }
+
+    /// #2380 · edges from one producer compose by intersection: each admits alone, no state admits
+    /// both, so the task is cancelled on every run. An output beside an error names the fold that
+    /// reads both; a skip route makes the pair reachable, and the dead claim goes.
+    #[test]
+    fn edges_of_one_producer_that_never_admit_together_are_dead() {
+        let pair = |producer: &str, reader: &str| {
+            gates(&wf(&format!(
+                "  a:\n    exec: {{ command: [\"true\"] }}\n{producer}  b:\n{reader}    exec: {{ command: [\"true\"] }}\n"
+            )))
+        };
+        let both =
+            "    with: { out: \"${{ tasks.a.output }}\", code: \"${{ tasks.a.error.code }}\" }\n";
+        let dead = pair("", both);
+        assert_eq!(dead.len(), 1, "{dead:?}");
+        assert_eq!(
+            (dead[0].kind, dead[0].task.as_str()),
+            (GateFindingKind::DeadTask, "b")
+        );
+        assert_eq!(
+            dead[0].detail,
+            "no one state of `a` admits every edge from it: value {success, skipped} · \
+             failure-observation {failure, skipped}, and `a` can only settle {success, failure, \
+             cancelled} (edges from one task compose by intersection · spec 03 §gate algebra \
+             v2); this task is cancelled on every run; to read whichever there is, give `a` a \
+             group (`group: a_outcome`) and bind `${{ group.a_outcome }}`: one record per \
+             member, its `status`, `output` and `error`, whatever happened"
+        );
+        let after = "    after: { a: failure }\n    with: { out: \"${{ tasks.a.output }}\" }\n";
+        let dead = pair("", after);
+        assert_eq!(dead.len(), 1, "{dead:?}");
+        assert!(!dead[0].detail.contains("group"), "{}", dead[0].detail);
+        assert!(pair("    on_error: { skip: true }\n", both).is_empty());
+        // Two edges one state admits, and edges of two producers, are no pair.
+        let live = "    after: { a: success }\n    with: { out: \"${{ tasks.a.output }}\" }\n";
+        assert!(pair("", live).is_empty());
+        let apart = "  z:\n    exec: { command: [\"true\"] }\n";
+        let two =
+            "    with: { out: \"${{ tasks.z.output }}\", code: \"${{ tasks.a.error.code }}\" }\n";
+        assert!(pair(apart, two).is_empty());
     }
 
     #[test]

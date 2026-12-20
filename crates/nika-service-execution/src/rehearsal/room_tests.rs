@@ -221,9 +221,9 @@ async fn rehearsed(
         "event": "begin", "test": test, "subrun": subrun, "candidate": handed(source),
         "admitted_digest": digest,
     }));
-    let end = driver
-        .rehearse_over(Arc::clone(&fs), plan, Arc::clone(&tally))
-        .await;
+    // The run's future rides the heap: inline, it makes this helper's own future, and every
+    // caller's, larger than `clippy::large_futures` allows.
+    let end = Box::pin(driver.rehearse_over(Arc::clone(&fs), plan, Arc::clone(&tally))).await;
     evidence(&json!({
         "event": "return", "test": test, "subrun": subrun, "candidate": handed(source),
         "end": ended(&end), "denied": counts(&tally.counted()),

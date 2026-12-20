@@ -10,7 +10,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use nika_event::settlement::{
-    OUTPUTS_BYTES_FIELD, OUTPUTS_FIELD, OUTPUTS_KEPT, OUTPUTS_WITHHELD_FIELD,
+    ERROR_DETAILS_FIELD, OUTPUTS_BYTES_FIELD, OUTPUTS_FIELD, OUTPUTS_KEPT, OUTPUTS_WITHHELD_FIELD,
 };
 use nika_event::{Event, EventKind};
 use nika_types::resource::Value as FieldValue;
@@ -164,6 +164,23 @@ impl<'a> RedactingSink<'a> {
         }
     }
 
+    /// A settlement's error details (#2387): one JSON object whose strings are scrubbed as values,
+    /// at any depth, so a short needle cannot rewrite a status, a key or the grammar a reader
+    /// parses. Anything but an object, and one whose keys hold a secret, is withheld whole.
+    fn scrub_details<'t>(&self, text: &'t str) -> Cow<'t, str> {
+        let Ok(mut details @ Value::Object(_)) = serde_json::from_str::<Value>(text) else {
+            return Cow::Owned(REDACTED.to_owned());
+        };
+        if !holds(&details, &self.needles) {
+            return Cow::Borrowed(text);
+        }
+        if keyed(&details, &self.needles) {
+            return Cow::Owned(REDACTED.to_owned());
+        }
+        scrub_value(&mut details, &self.needles);
+        Cow::Owned(details.to_string())
+    }
+
     /// The rows of the JSON array `text`, field `field`, with the string
     /// `values` of each row scrubbed as values of that field and nothing
     /// else rewritten. Anything but an array of objects whose `values` are
@@ -219,6 +236,20 @@ fn holds(value: &Value, needles: &[hits::Needle]) -> bool {
         Value::String(text) => hit(text),
         Value::Object(map) => map.iter().any(|(key, v)| hit(key) || holds(v, needles)),
         Value::Array(items) => items.iter().any(|v| holds(v, needles)),
+        _ => false,
+    }
+}
+
+/// Whether a key of `value`, at any depth, holds a hit of a needle of at least
+/// [`WIDE_SCRUB_MIN`] bytes: a shorter one rides inside the engine's own key names.
+fn keyed(value: &Value, needles: &[hits::Needle]) -> bool {
+    let hit = |key: &str| {
+        let wide = needles.iter().filter(|n| n.raw.len() >= WIDE_SCRUB_MIN);
+        matches!(hits::mask(key, wide, WIDE_SCRUB_MIN), Cow::Owned(_))
+    };
+    match value {
+        Value::Object(map) => map.iter().any(|(key, v)| hit(key) || keyed(v, needles)),
+        Value::Array(items) => items.iter().any(|v| keyed(v, needles)),
         _ => false,
     }
 }
@@ -301,13 +332,12 @@ pub fn scrub_outputs(outputs: &mut BTreeMap<String, Value>, resolved: &BTreeMap<
 }
 
 /// The run's resolved secrets as a tool call carries them: the masker's own needles, each value
-/// raw and JSON-escaped, so a transport judges a rendered request by the forms this sink masks.
+/// raw and JSON-escaped, so a transport judges a rendered request by the forms this sink masks,
+/// and each form knows the length of the secret it spells.
 #[must_use]
 pub fn call_secrets(resolved: &BTreeMap<String, Value>) -> nika_kernel::http::RequestSecrets {
-    nika_kernel::http::RequestSecrets::new(
-        needles_of(resolved)
-            .into_iter()
-            .flat_map(|needle| [needle.raw, needle.escaped]),
+    nika_kernel::http::RequestSecrets::from_secrets(
+        needles_of(resolved).into_iter().map(|needle| needle.raw),
     )
 }
 
@@ -358,6 +388,7 @@ impl EventSink for RedactingSink<'_> {
                 if let FieldValue::String(text) = &mut kv.value {
                     let scrubbed = match kv.key.as_str() {
                         "items" => self.scrub_items(text),
+                        ERROR_DETAILS_FIELD => self.scrub_details(text),
                         crate::resume_fields::fields::PARKED => self.scrub_parked(text),
                         crate::resume_fields::fields::RECOVERED_FROM => {
                             self.scrub_recovered_from(text)
@@ -842,6 +873,60 @@ mod tests {
             assert_eq!(projected.cause, settlement.cause);
             assert_eq!(projected.elapsed_ms, settlement.elapsed_ms);
         }
+    }
+
+    /// #2387 · the failed task's details on the terminal frame are scrubbed as JSON values, at any
+    /// depth and whatever the secret's length, and stay the object a reader parses: a short secret
+    /// rewrites no status, no key and no grammar. A key that holds a secret, or a text that is no
+    /// object, withholds them whole.
+    #[test]
+    fn terminal_error_details_are_scrubbed_as_values_and_stay_an_object() {
+        use nika_event::settlement::{RunCause, RunSettlement, RunState, SettlementError};
+        use serde_json::json;
+
+        let published = |secret: &str, details: &Value| {
+            let error = SettlementError::new("NIKA-TEST-001", "failed", Some("t".to_owned()))
+                .with_details(details.as_object().cloned());
+            let settlement =
+                RunSettlement::new(RunState::Failed, RunCause::TaskFailed).with_error(Some(error));
+            let mut event = Event::new(
+                EventId::new(uuid::Uuid::nil()),
+                Timestamp::from_unix_ms(0),
+                settlement.terminal_kind(),
+            );
+            for field in settlement.fields() {
+                event = event.with_field(field);
+            }
+            let events = scrubbed(secret, event);
+            let text = field_text(&events[0], ERROR_DETAILS_FIELD).to_owned();
+            let read = RunSettlement::from_event(&events[0]).expect("a terminal frame");
+            (
+                text,
+                read.error.expect("the error").details.map(Value::Object),
+            )
+        };
+        for secret in ["4", "to", "\"\n", "sk-live-9f2c7e4a1b6d"] {
+            let details = |held: &str| {
+                json!({"status_code": 404, "failure": "status",
+                       "redirects": {"hops": [{"url": format!("https://a.test/?k={held}")}]}})
+            };
+            let (text, read) = published(secret, &details(secret));
+            let mut expected = details(REDACTED);
+            if secret == "to" {
+                // The word holds the two letters nowhere else in a value.
+                assert!(!text.contains("k=to"), "{text}");
+            }
+            assert_eq!(read, Some(expected.take()), "{secret:?}: {text}");
+        }
+        let secret = "sk-live-9f2c7e4a1b6d";
+        let (text, read) = published(secret, &json!({"seen": {(secret): 1}}));
+        assert_eq!((text.as_str(), read), (REDACTED, None));
+        let frame = outcome_event("x").with_field(KeyValue::new(
+            ERROR_DETAILS_FIELD,
+            FieldValue::String(format!("not an object {secret}")),
+        ));
+        let events = scrubbed(secret, frame);
+        assert_eq!(field_text(&events[0], ERROR_DETAILS_FIELD), REDACTED);
     }
 
     /// Drive one event through the scrub and return the collected stream.

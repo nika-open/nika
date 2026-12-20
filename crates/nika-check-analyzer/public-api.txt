@@ -771,6 +771,11 @@ pub mod nika_check_analyzer::native_first
 pub fn nika_check_analyzer::native_first::classify(command: &nika_schema::raw::action::RawCommand) -> core::option::Option<(&'static str, alloc::string::String)>
 pub fn nika_check_analyzer::native_first::classify_all(command: &nika_schema::raw::action::RawCommand) -> alloc::vec::Vec<(&'static str, alloc::string::String)>
 pub fn nika_check_analyzer::native_first::scan_sites(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<(alloc::string::String, &'static str, alloc::string::String)>
+pub mod nika_check_analyzer::producer_edges
+pub fn nika_check_analyzer::producer_edges::disagreements<'a>(wf: &'a nika_schema::raw::workflow::RawWorkflow, incoming: &[(usize, nika_check_analyzer::edges::EdgeKind)], settles: impl core::ops::function::Fn(&str) -> u8 + 'a) -> impl core::iter::traits::iterator::Iterator<Item = alloc::string::String> + 'a
+pub fn nika_check_analyzer::producer_edges::scan(wf: &nika_schema::raw::workflow::RawWorkflow, edges: &[nika_check_analyzer::edges::Edge], dead: impl core::ops::function::Fn(&str) -> bool) -> alloc::vec::Vec<nika_check_analyzer::producer_edges::Site>
+pub fn nika_check_analyzer::producer_edges::state_names(set: u8) -> alloc::string::String
+pub type nika_check_analyzer::producer_edges::Site = (alloc::string::String, alloc::string::String)
 pub mod nika_check_analyzer::read_paths
 pub fn nika_check_analyzer::read_paths::static_read_paths(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
 pub mod nika_check_analyzer::schema_typing

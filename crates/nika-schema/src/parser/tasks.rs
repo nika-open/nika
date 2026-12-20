@@ -1012,7 +1012,8 @@ tasks:
         let err = parse_strict(longer).expect_err("four items over a cap of three");
         assert!(
             matches!(&err, SchemaError::Validation { message, .. }
-                if message.contains("lists 4 items") && message.contains("`max_items: 3`")),
+                if message.contains("lists 4 items") && message.contains("`max_items: 3`")
+                    && message.contains("the run refuses item 4 rather than truncating")),
             "{err:?}"
         );
         let zero = "\

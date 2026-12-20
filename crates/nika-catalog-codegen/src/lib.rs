@@ -141,8 +141,8 @@ pub use crate::pricing::{
     EnergyEntry, PricingEntry, PricingFile, PricingMeta, codegen_pricing, parse_pricing_bytes,
 };
 pub use crate::providers::{
-    DataPolicyEntry, LlmProvidersFile, ProviderEntry, ProviderModelEntry, codegen_providers,
-    parse_llm_providers_bytes,
+    DataPolicyEntry, LlmProvidersFile, ProviderEntry, ProviderModelEntry, StrongestEntry,
+    codegen_providers, parse_llm_providers_bytes,
 };
 pub use crate::schema::{
     CAPABILITIES_SCHEMA, EMBEDDINGS_SCHEMA, LLM_PROVIDERS_SCHEMA, MCP_SERVERS_SCHEMA,

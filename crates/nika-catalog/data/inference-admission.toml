@@ -331,6 +331,26 @@ provider = "openai"
 billing_provider = "openai"
 currency = "USD"
 output_token_param = "max_completion_tokens"
+model = "gpt-6.3-astra"
+endpoints = ["https://api.openai.com/v1/chat/completions", "https://api.openai.com/v1/responses"]
+source = "https://developers.openai.com/api/docs/models/gpt-6.3-astra.md"
+limits_source = "https://developers.openai.com/api/docs/models/gpt-6.3-astra.md"
+route_source = "https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create"
+as_of = "2026-12-19"
+source_sha256 = "7f2147460d072d67859de3d57abc4c76270830ae17d619b5405645060dc9770f"
+limits_sha256 = "7f2147460d072d67859de3d57abc4c76270830ae17d619b5405645060dc9770f"
+context_tokens = 272000
+max_output_tokens = 128000
+input_nano_per_token = 8000
+output_nano_per_token = 40000
+cached_nano_per_token = 400
+cache_write_nano_per_token = 10000
+
+[[tariffs]]
+provider = "openai"
+billing_provider = "openai"
+currency = "USD"
+output_token_param = "max_completion_tokens"
 model = "gpt-6.1-terra"
 endpoints = ["https://api.openai.com/v1/chat/completions", "https://api.openai.com/v1/responses"]
 source = "https://developers.openai.com/api/docs/models/gpt-6.1-terra.md"
@@ -882,7 +902,7 @@ cached_nano_per_token = 200
 # text requests to that exact variant only: never inferred from a `:free`
 # suffix, an absent price or a 0/0 snapshot row.
 
-# z-ai/glm-5.3-flash: 32 endpoints.
+# z-ai/glm-5.3-flash: 46 endpoints.
 [[tariffs]]
 provider = "openrouter"
 billing_provider = "openrouter"
@@ -893,16 +913,16 @@ endpoints = ["https://openrouter.ai/api/v1/chat/completions"]
 source = "https://openrouter.ai/api/v1/models/z-ai/glm-5.3-flash-20260826/endpoints"
 limits_source = "https://openrouter.ai/api/v1/models/z-ai/glm-5.3-flash-20260826/endpoints"
 route_source = "https://openrouter.ai/docs/api/api-reference/chat/send-chat-completion-request"
-as_of = "2026-10-12"
-source_sha256 = "56f3ff10298a56380f043300b374370ddc0cd22a461b2ff981f1ba8fe11e9955"
-limits_sha256 = "56f3ff10298a56380f043300b374370ddc0cd22a461b2ff981f1ba8fe11e9955"
-context_tokens = 262144
-max_output_tokens = 128000
-input_nano_per_token = 225
-output_nano_per_token = 1600
-cached_nano_per_token = 99
+as_of = "2026-12-19"
+source_sha256 = "57fb32014a6cfd49b8b0e86de69c73f1a569de0997205313ad95455da486ba1e"
+limits_sha256 = "57fb32014a6cfd49b8b0e86de69c73f1a569de0997205313ad95455da486ba1e"
+context_tokens = 524288
+max_output_tokens = 131072
+input_nano_per_token = 400
+output_nano_per_token = 1300
+cached_nano_per_token = 80
 
-# xiaomi/mimo-v2.6-flash: 8 endpoints.
+# xiaomi/mimo-v2.6-flash: 5 endpoints.
 [[tariffs]]
 provider = "openrouter"
 billing_provider = "openrouter"
@@ -913,14 +933,14 @@ endpoints = ["https://openrouter.ai/api/v1/chat/completions"]
 source = "https://openrouter.ai/api/v1/models/xiaomi/mimo-v2.6-flash-20260921/endpoints"
 limits_source = "https://openrouter.ai/api/v1/models/xiaomi/mimo-v2.6-flash-20260921/endpoints"
 route_source = "https://openrouter.ai/docs/api/api-reference/chat/send-chat-completion-request"
-as_of = "2026-10-12"
-source_sha256 = "a92bb94eafd3d8622b503ff6f8f9dc629339a7e3bd46ea276b6f7a86dd6898db"
-limits_sha256 = "a92bb94eafd3d8622b503ff6f8f9dc629339a7e3bd46ea276b6f7a86dd6898db"
+as_of = "2026-12-19"
+source_sha256 = "a92f424090fbd5cdab764dbee0ff2737b04a1b72738271c27c5b63e6e70aa419"
+limits_sha256 = "a92f424090fbd5cdab764dbee0ff2737b04a1b72738271c27c5b63e6e70aa419"
 context_tokens = 1000000
-max_output_tokens = 131072
-input_nano_per_token = 190
-output_nano_per_token = 350
-cached_nano_per_token = 50
+max_output_tokens = 32768
+input_nano_per_token = 350
+output_nano_per_token = 800
+cached_nano_per_token = 60
 
 # stepfun/step-5-preview: 1 endpoint.
 [[tariffs]]
@@ -962,7 +982,7 @@ input_nano_per_token = 834
 output_nano_per_token = 2501
 cached_nano_per_token = 42
 
-# openai/gpt-6-luna: 7 endpoints; web_search not admitted; long-prompt override from 272000 excluded; input rate is the cache-write peak.
+# openai/gpt-6-luna: 6 endpoints; web_search not admitted; long-prompt override from 272000 excluded; input rate is the cache-write peak.
 [[tariffs]]
 provider = "openrouter"
 billing_provider = "openrouter"
@@ -973,9 +993,9 @@ endpoints = ["https://openrouter.ai/api/v1/chat/completions"]
 source = "https://openrouter.ai/api/v1/models/openai/gpt-6-luna-20260922/endpoints"
 limits_source = "https://openrouter.ai/api/v1/models/openai/gpt-6-luna-20260922/endpoints"
 route_source = "https://openrouter.ai/docs/api/api-reference/chat/send-chat-completion-request"
-as_of = "2026-10-12"
-source_sha256 = "025ce853fb5f03a723248233aada355034d7068bb630aebcd6e6d52958f220ab"
-limits_sha256 = "025ce853fb5f03a723248233aada355034d7068bb630aebcd6e6d52958f220ab"
+as_of = "2026-12-19"
+source_sha256 = "72c66899b90ff820a4b40ec344ff65487975d36687e8c96e4c2cc1f0a54c4827"
+limits_sha256 = "72c66899b90ff820a4b40ec344ff65487975d36687e8c96e4c2cc1f0a54c4827"
 context_tokens = 271999
 max_output_tokens = 128000
 input_nano_per_token = 250

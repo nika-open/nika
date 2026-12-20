@@ -59,7 +59,9 @@
 //! `max_response_bytes` (default 64 MiB) activates the kernel's
 //! [`HttpError::TooLarge`]: a `Content-Length` above the cap fails
 //! fast; bodies without one are capped while reading; streaming bodies
-//! get a counting wrapper that yields `TooLarge` mid-stream.
+//! get a counting wrapper that yields `TooLarge` mid-stream. A request
+//! that names the statuses it accepts (`HttpRequest::accepted`) has the
+//! body of any other status left unread, so no cap applies to it.
 //!
 //! # Compression (transparent) + HTTP/2
 //!
@@ -456,21 +458,37 @@ impl ReqwestHttp {
         })
     }
 
-    /// Read a full response under the size cap.
+    /// Send a request and read its answer: the status judged at the head against the request's
+    /// accepted set, then the body under the size cap. An answer outside the set comes back with
+    /// an empty body, which is never read: a cut, slow or oversized error page cannot change what
+    /// the answer says (#2388).
+    async fn buffered(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
+        let deadline = request.timeout.unwrap_or(self.config.timeout);
+        let accepted = request.accepted.clone();
+        let (response, final_url, hops) = self.execute(request, Some(deadline)).await?;
+        let status = response.status().as_u16();
+        let headers = headers_to_btreemap(response.headers());
+        let body = if accepted.is_none_or(|statuses| statuses.admits(status)) {
+            self.read_capped(response, &final_url, deadline).await?
+        } else {
+            Bytes::new()
+        };
+        Ok(HttpResponse::new(status, headers, body, final_url).with_hops(hops))
+    }
+
+    /// Read a full response body under the size cap.
     async fn read_capped(
         &self,
-        (response, final_url, hops): (reqwest::Response, String, Vec<RedirectHop>),
+        mut response: reqwest::Response,
+        final_url: &str,
         deadline: Duration,
-    ) -> Result<HttpResponse, HttpError> {
+    ) -> Result<Bytes, HttpError> {
         let max = self.config.max_response_bytes;
         if let Some(len) = response.content_length()
             && len > max
         {
             return Err(HttpError::TooLarge { size: len, max });
         }
-
-        let status = response.status().as_u16();
-        let headers = headers_to_btreemap(response.headers());
 
         // Pre-size from Content-Length, BOUNDED: the header is
         // attacker-influenced and already ≤ max here, but a lying value
@@ -482,11 +500,10 @@ impl ReqwestHttp {
             .min(max)
             .min(PREALLOC_FLOOR);
         let mut collected: Vec<u8> = Vec::with_capacity(usize::try_from(hint).unwrap_or(0));
-        let mut response = response;
         while let Some(chunk) = response
             .chunk()
             .await
-            .map_err(|e| map_send_error(&e, deadline, &final_url))?
+            .map_err(|e| map_send_error(&e, deadline, final_url))?
         {
             let next_len = collected.len() as u64 + chunk.len() as u64;
             if next_len > max {
@@ -497,8 +514,7 @@ impl ReqwestHttp {
             }
             collected.extend_from_slice(&chunk);
         }
-
-        Ok(HttpResponse::new(status, headers, Bytes::from(collected), final_url).with_hops(hops))
+        Ok(Bytes::from(collected))
     }
 }
 
@@ -509,9 +525,8 @@ impl HttpGetDyn for ReqwestHttp {
     /// dropping the future releases the connection and discards unread
     /// bytes.
     async fn get(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
-        let deadline = request.timeout.unwrap_or(self.config.timeout);
-        let answered = self.execute(request, Some(deadline)).await?;
-        self.read_capped(answered, deadline).await
+        // Boxed: one pointer in every future that holds this call, however deep the chain inside.
+        Box::pin(self.buffered(request)).await
     }
 }
 
@@ -529,9 +544,8 @@ impl HttpPostDyn for ReqwestHttp {
     /// key or accept that retry-on-cancel may double-commit (kernel
     /// contract verbatim).
     async fn post(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
-        let deadline = request.timeout.unwrap_or(self.config.timeout);
-        let answered = self.execute(request, Some(deadline)).await?;
-        self.read_capped(answered, deadline).await
+        // Boxed: one pointer in every future that holds this call, however deep the chain inside.
+        Box::pin(self.buffered(request)).await
     }
 
     /// Send a request and receive a streaming response. The body stream

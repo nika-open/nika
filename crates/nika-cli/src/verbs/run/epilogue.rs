@@ -22,6 +22,7 @@ pub(super) use nika_cli_host::run_protocol::{
 };
 use nika_runtime::{AnswerUnused, RunOutcome};
 
+use super::trace_home::Recorded;
 use crate::Theme;
 use crate::verbs::exit;
 use nika_dap::resume;
@@ -84,18 +85,15 @@ pub(super) fn print_flow_epilogue(
     outputs: &BTreeMap<String, Value>,
     theme: Theme,
     file: &str,
-    (trace_recorded, previews): (bool, bool),
+    (recorded, previews): (Recorded<'_>, bool),
 ) {
     for line in crate::display::flow::waterfall(view, &theme) {
         println!("{line}");
     }
-    let mut notes = fruit_notes(
-        view,
-        trace_recorded,
-        super::example::try_rehearsal_slug(file),
-    );
+    let mut notes = fruit_notes(view, recorded, super::example::try_rehearsal_slug(file));
     if previews {
-        notes.extend(output_previews(outputs, trace_recorded));
+        // The door names `nika trace outputs` only where that verb finds this run's trace.
+        notes.extend(output_previews(outputs, recorded == Recorded::Here));
     } else {
         notes.extend(outputs_note(outputs));
     }
@@ -131,12 +129,16 @@ pub(super) fn explore_hint_line(theme: Theme, file: &str) -> Option<String> {
 /// and a path that stat fails (deleted since · sandbox) simply drops
 /// its size cell, never the line: the fruit is the run's claim, the
 /// size is today's disk.
-pub(super) fn fruit_notes(
+///
+/// A trace kept in another project is named by its folder, and the zero-arg
+/// trace verbs are taught from there: from here they read this folder's.
+pub(super) fn fruit_notes<'a>(
     view: &crate::RunView,
-    trace_recorded: bool,
+    recorded: impl Into<Recorded<'a>>,
     try_slug: Option<&str>,
 ) -> Vec<String> {
     use crate::display::{fruit, shape};
+    let recorded = recorded.into();
     let mut notes = Vec::new();
     let (files, uncounted) = fruit::written(view);
     if let Some(slug) = try_slug {
@@ -167,18 +169,25 @@ pub(super) fn fruit_notes(
         if more > 0 {
             notes.push(format!("… +{more} more files"));
         }
-        if trace_recorded {
+        if recorded != Recorded::No {
             // The trace is the one engine file this run is known to have
             // written when the frame prints. Nothing else under `.nika/`
             // is named here: a folder that exists says nothing about this
             // run (`.nika/quarantine` stays from an earlier failed run),
             // and the teardown that quarantines runs after the frame and
             // says on stderr what it moved (`teardown::say_quarantine`).
-            notes.push("wrote .nika/traces".to_owned());
             // #1651 · the card taught `trace outputs` and never the proof.
             // Zero-arg, the verb judges the workspace's latest trace (this
             // run's) and prints the head the `trace:` line names.
-            notes.push(VERIFY_NOTE.to_owned());
+            if let Recorded::In(folder) = recorded {
+                let folder = folder.to_string_lossy();
+                let folder = crate::display::render::escape_controls(&folder);
+                notes.push(format!("wrote {folder}"));
+                notes.push(format!("from that project, {VERIFY_NOTE}"));
+            } else {
+                notes.push("wrote .nika/traces".to_owned());
+                notes.push(VERIFY_NOTE.to_owned());
+            }
         }
     }
     // The model's last word — the answer SEEN, not narrated (bounded by
@@ -200,8 +209,12 @@ pub(super) fn fruit_notes(
         // wave 3 — the same law, one recursion deeper).
         let cut = shape::summarize(text, usize::MAX)
             .is_some_and(|full| full.chars().count() > SAID_CELLS);
-        if cut && trace_recorded {
-            notes.push("see it whole: nika trace outputs".to_owned());
+        match recorded {
+            Recorded::Here if cut => notes.push("see it whole: nika trace outputs".to_owned()),
+            Recorded::In(_) if cut => {
+                notes.push("from that project, see it whole: nika trace outputs".to_owned());
+            }
+            _ => {}
         }
     }
     notes

@@ -187,6 +187,20 @@ mod tests {
                 p.cheap_model,
                 wires,
             );
+            if let Some(strongest) = p.strongest {
+                assert!(
+                    wires.contains(&strongest.model),
+                    "{:?}: strongest model {:?} not in models list (wires: {:?})",
+                    p.id,
+                    strongest.model,
+                    wires,
+                );
+                assert!(
+                    strongest.source.starts_with("https://"),
+                    "{:?}: strongest model without its page",
+                    p.id,
+                );
+            }
         }
     }
 

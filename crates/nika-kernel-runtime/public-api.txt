@@ -344,11 +344,11 @@ pub fn nika_kernel_runtime::tool_executor::StopOutcome::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_kernel_runtime::tool_executor::StopOutcome where T: 'static
 pub fn nika_kernel_runtime::tool_executor::StopOutcome::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub enum nika_kernel_runtime::tool_executor::StoppedRedirect
+pub nika_kernel_runtime::tool_executor::StoppedRedirect::Kept
+pub nika_kernel_runtime::tool_executor::StoppedRedirect::Kept::hops: alloc::vec::Vec<nika_kernel_core::io::http::RedirectHop>
 pub nika_kernel_runtime::tool_executor::StoppedRedirect::Limit
 pub nika_kernel_runtime::tool_executor::StoppedRedirect::Limit::hops: alloc::vec::Vec<nika_kernel_core::io::http::RedirectHop>
 pub nika_kernel_runtime::tool_executor::StoppedRedirect::Limit::max: u8
-pub nika_kernel_runtime::tool_executor::StoppedRedirect::Kept
-pub nika_kernel_runtime::tool_executor::StoppedRedirect::Kept::hops: alloc::vec::Vec<nika_kernel_core::io::http::RedirectHop>
 pub nika_kernel_runtime::tool_executor::StoppedRedirect::Loop
 pub nika_kernel_runtime::tool_executor::StoppedRedirect::Loop::first: usize
 pub nika_kernel_runtime::tool_executor::StoppedRedirect::Loop::hops: alloc::vec::Vec<nika_kernel_core::io::http::RedirectHop>

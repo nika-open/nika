@@ -30,8 +30,17 @@
 #     answers (spec 02 §Classification). An absent key means generative. A
 #     model a provider's rows do not list takes the provider's interface
 #     when every listed row shares one (nika_catalog::model_interface).
+#   * strongest (@1.4 · optional) = { model, source, as_of }: the model the
+#     provider's OWN documentation names as its most capable, a wire of its
+#     models list, with the page that says so and the day it was read. An
+#     ABSENT table means no sourced claim, never "the default model is the
+#     strongest". A model restricted to approved organizations is not a
+#     strongest model: the row names what any key can call. It never
+#     names a model that carries a `lifecycle` floor (the build refuses
+#     it). Re-read the page when the provider ships a model, and move
+#     `as_of` with it.
 
-schema = "nika/llm-providers@1.3"
+schema = "nika/llm-providers@1.4"
 
 [[providers]]
 id = "anthropic"
@@ -45,6 +54,9 @@ key_prefixes = ["sk-ant-"]
 # decision on 2026-10-15 to Claude Sonnet 5.5, Haiku 5.5 and Opus 5.5.
 default_model = "claude-sonnet-5-5"
 cheap_model = "claude-haiku-5-5"
+# "Anthropic's most capable model open to all customers" (Claude Mythos 5.2
+# is for verified organizations only, so it is not the row's claim).
+strongest = { model = "claude-fable-5-2", source = "https://platform.claude.com/docs/en/about-claude/models/choosing-a-model", as_of = "2026-12-19" }
 requires_key = true
 description = "Claude models (Opus, Sonnet, Haiku)."
 api_dialect = "anthropic"
@@ -173,6 +185,8 @@ env_var = "OPENAI_API_KEY"
 key_prefixes = ["sk-proj-", "sk-"]
 default_model = "gpt-6.1-sol"
 cheap_model = "gpt-6-luna"
+# "our flagship model for complex reasoning and coding".
+strongest = { model = "gpt-6.3-astra", source = "https://developers.openai.com/api/docs/models", as_of = "2026-12-19" }
 requires_key = true
 description = "GPT-5.x, the o-series, and other OpenAI models."
 api_dialect = "openai-chat"
@@ -256,6 +270,14 @@ context_window_tokens = 1050000
 max_output_tokens = 128000
 limits_source = "https://developers.openai.com/api/docs/models/gpt-6.2-astra.md"
 as_of = "2026-11-24"
+
+[[providers.models]]
+id = "gpt-6.3-astra"
+model = "gpt-6.3-astra"
+context_window_tokens = 1050000
+max_output_tokens = 128000
+limits_source = "https://developers.openai.com/api/docs/models/gpt-6.3-astra.md"
+as_of = "2026-12-19"
 
 [[providers.models]]
 id = "gpt-6.1-terra"
@@ -432,6 +454,9 @@ aliases = ["google"]
 env_var = "GEMINI_API_KEY"
 default_model = "gemini-3.5-flash-lite"
 cheap_model = "gemini-3.1-flash-lite"
+# "Our strongest reasoning model for complex software engineering" (the
+# page ai.google.dev/gemini-api/docs/models now redirects there).
+strongest = { model = "gemini-4-carbon", source = "https://aistudio.google.com/docs/models", as_of = "2026-12-19" }
 requires_key = true
 description = "Gemini Pro, Flash, and Ultra models."
 api_dialect = "gemini"
@@ -562,6 +587,8 @@ aliases = ["grok"]
 env_var = "XAI_API_KEY"
 default_model = "grok-4.7"
 cheap_model = "grok-4.3"
+# "It is the most capable model we've built." (docs.x.ai redirects there).
+strongest = { model = "grok-4.7", source = "https://docs.grok.com/docs/models", as_of = "2026-12-19" }
 requires_key = true
 description = "Grok models (grok-4.7, grok-4.3; grok-3 and grok-3-mini-fast are retired)."
 api_dialect = "openai-chat"

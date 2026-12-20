@@ -1151,6 +1151,8 @@ pub nika_catalog::export::ProviderExport::models: alloc::vec::Vec<nika_catalog::
 pub nika_catalog::export::ProviderExport::name: &'static str
 pub nika_catalog::export::ProviderExport::requires_key: bool
 pub nika_catalog::export::ProviderExport::resolves: bool
+pub nika_catalog::export::ProviderExport::strongest_model: core::option::Option<&'static str>
+pub nika_catalog::export::ProviderExport::strongest_model_as_of: core::option::Option<&'static str>
 pub nika_catalog::export::ProviderExport::tags: alloc::vec::Vec<&'static str>
 impl nika_catalog::export::ProviderExport
 pub fn nika_catalog::export::ProviderExport::human_model_ids(&self) -> alloc::string::String
@@ -2915,9 +2917,12 @@ pub nika_catalog::provider::Provider::key_prefixes: &'static [&'static str]
 pub nika_catalog::provider::Provider::models: &'static [nika_catalog::provider::ProviderModel]
 pub nika_catalog::provider::Provider::name: &'static str
 pub nika_catalog::provider::Provider::requires_key: bool
+pub nika_catalog::provider::Provider::strongest: core::option::Option<nika_catalog::provider::StrongestModel>
 pub nika_catalog::provider::Provider::tags: &'static [nika_catalog::tags::Tag]
 impl nika_catalog::provider::Provider
 pub const fn nika_catalog::provider::Provider::new(id: &'static str, name: &'static str, aliases: &'static [&'static str], env_var: &'static str, key_prefixes: &'static [&'static str], default_model: &'static str, cheap_model: &'static str, requires_key: bool, description: &'static str, models: &'static [nika_catalog::provider::ProviderModel], api_dialect: core::option::Option<&'static str>, tags: &'static [nika_catalog::tags::Tag], extra_tags: &'static [&'static str], data_policy: core::option::Option<nika_catalog::provider::DataPolicy>) -> Self
+pub const fn nika_catalog::provider::Provider::strongest_or_default(&self) -> (&'static str, bool)
+pub const fn nika_catalog::provider::Provider::with_strongest(self, strongest: nika_catalog::provider::StrongestModel) -> Self
 impl core::clone::Clone for nika_catalog::provider::Provider
 pub fn nika_catalog::provider::Provider::clone(&self) -> nika_catalog::provider::Provider
 impl core::cmp::Eq for nika_catalog::provider::Provider
@@ -2998,6 +3003,48 @@ impl<T> core::convert::From<T> for nika_catalog::provider::ProviderModel
 pub fn nika_catalog::provider::ProviderModel::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_catalog::provider::ProviderModel where T: 'static
 pub fn nika_catalog::provider::ProviderModel::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_catalog::provider::StrongestModel
+pub nika_catalog::provider::StrongestModel::as_of: &'static str
+pub nika_catalog::provider::StrongestModel::model: &'static str
+pub nika_catalog::provider::StrongestModel::source: &'static str
+impl nika_catalog::provider::StrongestModel
+pub const fn nika_catalog::provider::StrongestModel::new(model: &'static str, source: &'static str, as_of: &'static str) -> Self
+impl core::clone::Clone for nika_catalog::provider::StrongestModel
+pub fn nika_catalog::provider::StrongestModel::clone(&self) -> nika_catalog::provider::StrongestModel
+impl core::cmp::Eq for nika_catalog::provider::StrongestModel
+impl core::cmp::PartialEq for nika_catalog::provider::StrongestModel
+pub fn nika_catalog::provider::StrongestModel::eq(&self, other: &nika_catalog::provider::StrongestModel) -> bool
+impl core::fmt::Debug for nika_catalog::provider::StrongestModel
+pub fn nika_catalog::provider::StrongestModel::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_catalog::provider::StrongestModel
+impl core::marker::StructuralPartialEq for nika_catalog::provider::StrongestModel
+impl serde_core::ser::Serialize for nika_catalog::provider::StrongestModel
+pub fn nika_catalog::provider::StrongestModel::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<D> owo_colors::OwoColorize for nika_catalog::provider::StrongestModel
+impl<T, U> core::convert::Into<U> for nika_catalog::provider::StrongestModel where U: core::convert::From<T>
+pub fn nika_catalog::provider::StrongestModel::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_catalog::provider::StrongestModel where U: core::convert::Into<T>
+pub type nika_catalog::provider::StrongestModel::Error = core::convert::Infallible
+pub fn nika_catalog::provider::StrongestModel::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_catalog::provider::StrongestModel where U: core::convert::TryFrom<T>
+pub type nika_catalog::provider::StrongestModel::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_catalog::provider::StrongestModel::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_catalog::provider::StrongestModel where T: core::clone::Clone
+pub type nika_catalog::provider::StrongestModel::Owned = T
+pub fn nika_catalog::provider::StrongestModel::clone_into(&self, target: &mut T)
+pub fn nika_catalog::provider::StrongestModel::to_owned(&self) -> T
+impl<T> core::any::Any for nika_catalog::provider::StrongestModel where T: 'static + ?core::marker::Sized
+pub fn nika_catalog::provider::StrongestModel::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_catalog::provider::StrongestModel where T: ?core::marker::Sized
+pub fn nika_catalog::provider::StrongestModel::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_catalog::provider::StrongestModel where T: ?core::marker::Sized
+pub fn nika_catalog::provider::StrongestModel::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_catalog::provider::StrongestModel where T: core::clone::Clone
+pub unsafe fn nika_catalog::provider::StrongestModel::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_catalog::provider::StrongestModel
+pub fn nika_catalog::provider::StrongestModel::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_catalog::provider::StrongestModel where T: 'static
+pub fn nika_catalog::provider::StrongestModel::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub fn nika_catalog::provider::validate_key_format(provider: &nika_catalog::provider::Provider, key: &str) -> bool
 pub mod nika_catalog::region
 #[non_exhaustive] pub enum nika_catalog::region::Region
@@ -5738,9 +5785,12 @@ pub nika_catalog::types::provider::Provider::key_prefixes: &'static [&'static st
 pub nika_catalog::types::provider::Provider::models: &'static [nika_catalog::provider::ProviderModel]
 pub nika_catalog::types::provider::Provider::name: &'static str
 pub nika_catalog::types::provider::Provider::requires_key: bool
+pub nika_catalog::types::provider::Provider::strongest: core::option::Option<nika_catalog::provider::StrongestModel>
 pub nika_catalog::types::provider::Provider::tags: &'static [nika_catalog::tags::Tag]
 impl nika_catalog::provider::Provider
 pub const fn nika_catalog::provider::Provider::new(id: &'static str, name: &'static str, aliases: &'static [&'static str], env_var: &'static str, key_prefixes: &'static [&'static str], default_model: &'static str, cheap_model: &'static str, requires_key: bool, description: &'static str, models: &'static [nika_catalog::provider::ProviderModel], api_dialect: core::option::Option<&'static str>, tags: &'static [nika_catalog::tags::Tag], extra_tags: &'static [&'static str], data_policy: core::option::Option<nika_catalog::provider::DataPolicy>) -> Self
+pub const fn nika_catalog::provider::Provider::strongest_or_default(&self) -> (&'static str, bool)
+pub const fn nika_catalog::provider::Provider::with_strongest(self, strongest: nika_catalog::provider::StrongestModel) -> Self
 impl core::clone::Clone for nika_catalog::provider::Provider
 pub fn nika_catalog::provider::Provider::clone(&self) -> nika_catalog::provider::Provider
 impl core::cmp::Eq for nika_catalog::provider::Provider
@@ -5821,6 +5871,48 @@ impl<T> core::convert::From<T> for nika_catalog::provider::ProviderModel
 pub fn nika_catalog::provider::ProviderModel::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_catalog::provider::ProviderModel where T: 'static
 pub fn nika_catalog::provider::ProviderModel::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_catalog::types::provider::StrongestModel
+pub nika_catalog::types::provider::StrongestModel::as_of: &'static str
+pub nika_catalog::types::provider::StrongestModel::model: &'static str
+pub nika_catalog::types::provider::StrongestModel::source: &'static str
+impl nika_catalog::provider::StrongestModel
+pub const fn nika_catalog::provider::StrongestModel::new(model: &'static str, source: &'static str, as_of: &'static str) -> Self
+impl core::clone::Clone for nika_catalog::provider::StrongestModel
+pub fn nika_catalog::provider::StrongestModel::clone(&self) -> nika_catalog::provider::StrongestModel
+impl core::cmp::Eq for nika_catalog::provider::StrongestModel
+impl core::cmp::PartialEq for nika_catalog::provider::StrongestModel
+pub fn nika_catalog::provider::StrongestModel::eq(&self, other: &nika_catalog::provider::StrongestModel) -> bool
+impl core::fmt::Debug for nika_catalog::provider::StrongestModel
+pub fn nika_catalog::provider::StrongestModel::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_catalog::provider::StrongestModel
+impl core::marker::StructuralPartialEq for nika_catalog::provider::StrongestModel
+impl serde_core::ser::Serialize for nika_catalog::provider::StrongestModel
+pub fn nika_catalog::provider::StrongestModel::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<D> owo_colors::OwoColorize for nika_catalog::provider::StrongestModel
+impl<T, U> core::convert::Into<U> for nika_catalog::provider::StrongestModel where U: core::convert::From<T>
+pub fn nika_catalog::provider::StrongestModel::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_catalog::provider::StrongestModel where U: core::convert::Into<T>
+pub type nika_catalog::provider::StrongestModel::Error = core::convert::Infallible
+pub fn nika_catalog::provider::StrongestModel::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_catalog::provider::StrongestModel where U: core::convert::TryFrom<T>
+pub type nika_catalog::provider::StrongestModel::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_catalog::provider::StrongestModel::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_catalog::provider::StrongestModel where T: core::clone::Clone
+pub type nika_catalog::provider::StrongestModel::Owned = T
+pub fn nika_catalog::provider::StrongestModel::clone_into(&self, target: &mut T)
+pub fn nika_catalog::provider::StrongestModel::to_owned(&self) -> T
+impl<T> core::any::Any for nika_catalog::provider::StrongestModel where T: 'static + ?core::marker::Sized
+pub fn nika_catalog::provider::StrongestModel::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_catalog::provider::StrongestModel where T: ?core::marker::Sized
+pub fn nika_catalog::provider::StrongestModel::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_catalog::provider::StrongestModel where T: ?core::marker::Sized
+pub fn nika_catalog::provider::StrongestModel::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_catalog::provider::StrongestModel where T: core::clone::Clone
+pub unsafe fn nika_catalog::provider::StrongestModel::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_catalog::provider::StrongestModel
+pub fn nika_catalog::provider::StrongestModel::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_catalog::provider::StrongestModel where T: 'static
+pub fn nika_catalog::provider::StrongestModel::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub fn nika_catalog::types::provider::validate_key_format(provider: &nika_catalog::provider::Provider, key: &str) -> bool
 pub mod nika_catalog::types::region
 #[non_exhaustive] pub enum nika_catalog::types::region::Region
@@ -8505,9 +8597,12 @@ pub nika_catalog::types::Provider::key_prefixes: &'static [&'static str]
 pub nika_catalog::types::Provider::models: &'static [nika_catalog::provider::ProviderModel]
 pub nika_catalog::types::Provider::name: &'static str
 pub nika_catalog::types::Provider::requires_key: bool
+pub nika_catalog::types::Provider::strongest: core::option::Option<nika_catalog::provider::StrongestModel>
 pub nika_catalog::types::Provider::tags: &'static [nika_catalog::tags::Tag]
 impl nika_catalog::provider::Provider
 pub const fn nika_catalog::provider::Provider::new(id: &'static str, name: &'static str, aliases: &'static [&'static str], env_var: &'static str, key_prefixes: &'static [&'static str], default_model: &'static str, cheap_model: &'static str, requires_key: bool, description: &'static str, models: &'static [nika_catalog::provider::ProviderModel], api_dialect: core::option::Option<&'static str>, tags: &'static [nika_catalog::tags::Tag], extra_tags: &'static [&'static str], data_policy: core::option::Option<nika_catalog::provider::DataPolicy>) -> Self
+pub const fn nika_catalog::provider::Provider::strongest_or_default(&self) -> (&'static str, bool)
+pub const fn nika_catalog::provider::Provider::with_strongest(self, strongest: nika_catalog::provider::StrongestModel) -> Self
 impl core::clone::Clone for nika_catalog::provider::Provider
 pub fn nika_catalog::provider::Provider::clone(&self) -> nika_catalog::provider::Provider
 impl core::cmp::Eq for nika_catalog::provider::Provider
@@ -8588,6 +8683,48 @@ impl<T> core::convert::From<T> for nika_catalog::provider::ProviderModel
 pub fn nika_catalog::provider::ProviderModel::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_catalog::provider::ProviderModel where T: 'static
 pub fn nika_catalog::provider::ProviderModel::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_catalog::types::StrongestModel
+pub nika_catalog::types::StrongestModel::as_of: &'static str
+pub nika_catalog::types::StrongestModel::model: &'static str
+pub nika_catalog::types::StrongestModel::source: &'static str
+impl nika_catalog::provider::StrongestModel
+pub const fn nika_catalog::provider::StrongestModel::new(model: &'static str, source: &'static str, as_of: &'static str) -> Self
+impl core::clone::Clone for nika_catalog::provider::StrongestModel
+pub fn nika_catalog::provider::StrongestModel::clone(&self) -> nika_catalog::provider::StrongestModel
+impl core::cmp::Eq for nika_catalog::provider::StrongestModel
+impl core::cmp::PartialEq for nika_catalog::provider::StrongestModel
+pub fn nika_catalog::provider::StrongestModel::eq(&self, other: &nika_catalog::provider::StrongestModel) -> bool
+impl core::fmt::Debug for nika_catalog::provider::StrongestModel
+pub fn nika_catalog::provider::StrongestModel::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_catalog::provider::StrongestModel
+impl core::marker::StructuralPartialEq for nika_catalog::provider::StrongestModel
+impl serde_core::ser::Serialize for nika_catalog::provider::StrongestModel
+pub fn nika_catalog::provider::StrongestModel::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<D> owo_colors::OwoColorize for nika_catalog::provider::StrongestModel
+impl<T, U> core::convert::Into<U> for nika_catalog::provider::StrongestModel where U: core::convert::From<T>
+pub fn nika_catalog::provider::StrongestModel::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_catalog::provider::StrongestModel where U: core::convert::Into<T>
+pub type nika_catalog::provider::StrongestModel::Error = core::convert::Infallible
+pub fn nika_catalog::provider::StrongestModel::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_catalog::provider::StrongestModel where U: core::convert::TryFrom<T>
+pub type nika_catalog::provider::StrongestModel::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_catalog::provider::StrongestModel::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_catalog::provider::StrongestModel where T: core::clone::Clone
+pub type nika_catalog::provider::StrongestModel::Owned = T
+pub fn nika_catalog::provider::StrongestModel::clone_into(&self, target: &mut T)
+pub fn nika_catalog::provider::StrongestModel::to_owned(&self) -> T
+impl<T> core::any::Any for nika_catalog::provider::StrongestModel where T: 'static + ?core::marker::Sized
+pub fn nika_catalog::provider::StrongestModel::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_catalog::provider::StrongestModel where T: ?core::marker::Sized
+pub fn nika_catalog::provider::StrongestModel::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_catalog::provider::StrongestModel where T: ?core::marker::Sized
+pub fn nika_catalog::provider::StrongestModel::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_catalog::provider::StrongestModel where T: core::clone::Clone
+pub unsafe fn nika_catalog::provider::StrongestModel::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_catalog::provider::StrongestModel
+pub fn nika_catalog::provider::StrongestModel::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_catalog::provider::StrongestModel where T: 'static
+pub fn nika_catalog::provider::StrongestModel::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_catalog::types::ToolEffectHints
 pub nika_catalog::types::ToolEffectHints::destructive: core::option::Option<bool>
 pub nika_catalog::types::ToolEffectHints::read_only: core::option::Option<bool>
@@ -11302,9 +11439,12 @@ pub nika_catalog::Provider::key_prefixes: &'static [&'static str]
 pub nika_catalog::Provider::models: &'static [nika_catalog::provider::ProviderModel]
 pub nika_catalog::Provider::name: &'static str
 pub nika_catalog::Provider::requires_key: bool
+pub nika_catalog::Provider::strongest: core::option::Option<nika_catalog::provider::StrongestModel>
 pub nika_catalog::Provider::tags: &'static [nika_catalog::tags::Tag]
 impl nika_catalog::provider::Provider
 pub const fn nika_catalog::provider::Provider::new(id: &'static str, name: &'static str, aliases: &'static [&'static str], env_var: &'static str, key_prefixes: &'static [&'static str], default_model: &'static str, cheap_model: &'static str, requires_key: bool, description: &'static str, models: &'static [nika_catalog::provider::ProviderModel], api_dialect: core::option::Option<&'static str>, tags: &'static [nika_catalog::tags::Tag], extra_tags: &'static [&'static str], data_policy: core::option::Option<nika_catalog::provider::DataPolicy>) -> Self
+pub const fn nika_catalog::provider::Provider::strongest_or_default(&self) -> (&'static str, bool)
+pub const fn nika_catalog::provider::Provider::with_strongest(self, strongest: nika_catalog::provider::StrongestModel) -> Self
 impl core::clone::Clone for nika_catalog::provider::Provider
 pub fn nika_catalog::provider::Provider::clone(&self) -> nika_catalog::provider::Provider
 impl core::cmp::Eq for nika_catalog::provider::Provider
@@ -11385,6 +11525,48 @@ impl<T> core::convert::From<T> for nika_catalog::provider::ProviderModel
 pub fn nika_catalog::provider::ProviderModel::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_catalog::provider::ProviderModel where T: 'static
 pub fn nika_catalog::provider::ProviderModel::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_catalog::StrongestModel
+pub nika_catalog::StrongestModel::as_of: &'static str
+pub nika_catalog::StrongestModel::model: &'static str
+pub nika_catalog::StrongestModel::source: &'static str
+impl nika_catalog::provider::StrongestModel
+pub const fn nika_catalog::provider::StrongestModel::new(model: &'static str, source: &'static str, as_of: &'static str) -> Self
+impl core::clone::Clone for nika_catalog::provider::StrongestModel
+pub fn nika_catalog::provider::StrongestModel::clone(&self) -> nika_catalog::provider::StrongestModel
+impl core::cmp::Eq for nika_catalog::provider::StrongestModel
+impl core::cmp::PartialEq for nika_catalog::provider::StrongestModel
+pub fn nika_catalog::provider::StrongestModel::eq(&self, other: &nika_catalog::provider::StrongestModel) -> bool
+impl core::fmt::Debug for nika_catalog::provider::StrongestModel
+pub fn nika_catalog::provider::StrongestModel::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_catalog::provider::StrongestModel
+impl core::marker::StructuralPartialEq for nika_catalog::provider::StrongestModel
+impl serde_core::ser::Serialize for nika_catalog::provider::StrongestModel
+pub fn nika_catalog::provider::StrongestModel::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<D> owo_colors::OwoColorize for nika_catalog::provider::StrongestModel
+impl<T, U> core::convert::Into<U> for nika_catalog::provider::StrongestModel where U: core::convert::From<T>
+pub fn nika_catalog::provider::StrongestModel::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_catalog::provider::StrongestModel where U: core::convert::Into<T>
+pub type nika_catalog::provider::StrongestModel::Error = core::convert::Infallible
+pub fn nika_catalog::provider::StrongestModel::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_catalog::provider::StrongestModel where U: core::convert::TryFrom<T>
+pub type nika_catalog::provider::StrongestModel::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_catalog::provider::StrongestModel::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_catalog::provider::StrongestModel where T: core::clone::Clone
+pub type nika_catalog::provider::StrongestModel::Owned = T
+pub fn nika_catalog::provider::StrongestModel::clone_into(&self, target: &mut T)
+pub fn nika_catalog::provider::StrongestModel::to_owned(&self) -> T
+impl<T> core::any::Any for nika_catalog::provider::StrongestModel where T: 'static + ?core::marker::Sized
+pub fn nika_catalog::provider::StrongestModel::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_catalog::provider::StrongestModel where T: ?core::marker::Sized
+pub fn nika_catalog::provider::StrongestModel::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_catalog::provider::StrongestModel where T: ?core::marker::Sized
+pub fn nika_catalog::provider::StrongestModel::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_catalog::provider::StrongestModel where T: core::clone::Clone
+pub unsafe fn nika_catalog::provider::StrongestModel::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_catalog::provider::StrongestModel
+pub fn nika_catalog::provider::StrongestModel::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_catalog::provider::StrongestModel where T: 'static
+pub fn nika_catalog::provider::StrongestModel::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_catalog::Suggestion
 pub nika_catalog::Suggestion::name: &'static str
 pub nika_catalog::Suggestion::namespace: nika_catalog::suggest::Namespace

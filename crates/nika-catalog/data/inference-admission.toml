@@ -331,6 +331,26 @@ provider = "openai"
 billing_provider = "openai"
 currency = "USD"
 output_token_param = "max_completion_tokens"
+model = "gpt-6.3-astra"
+endpoints = ["https://api.openai.com/v1/chat/completions", "https://api.openai.com/v1/responses"]
+source = "https://developers.openai.com/api/docs/models/gpt-6.3-astra.md"
+limits_source = "https://developers.openai.com/api/docs/models/gpt-6.3-astra.md"
+route_source = "https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create"
+as_of = "2026-12-19"
+source_sha256 = "7f2147460d072d67859de3d57abc4c76270830ae17d619b5405645060dc9770f"
+limits_sha256 = "7f2147460d072d67859de3d57abc4c76270830ae17d619b5405645060dc9770f"
+context_tokens = 272000
+max_output_tokens = 128000
+input_nano_per_token = 8000
+output_nano_per_token = 40000
+cached_nano_per_token = 400
+cache_write_nano_per_token = 10000
+
+[[tariffs]]
+provider = "openai"
+billing_provider = "openai"
+currency = "USD"
+output_token_param = "max_completion_tokens"
 model = "gpt-6.1-terra"
 endpoints = ["https://api.openai.com/v1/chat/completions", "https://api.openai.com/v1/responses"]
 source = "https://developers.openai.com/api/docs/models/gpt-6.1-terra.md"

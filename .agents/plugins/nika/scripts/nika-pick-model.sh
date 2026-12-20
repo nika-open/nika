@@ -328,8 +328,9 @@ fi
 
 # 4 · a key that is already in the environment (names only, never values).
 # The model is the strongest one its provider names, read from the binary's
-# own catalog (`strongest_model`, a claim that carries the provider's page and
-# the day it was read), else the provider's default model. No model name is
+# own catalog (`strongest_model`, a sourced claim: the catalog's data keeps the
+# provider's page, and `catalog --json` gives the day it was read), else the
+# provider's default model. No model name is
 # written here: a name kept in a script outlives the model, so a provider the
 # catalog does not answer for is passed over. The cheaper tier is said beside
 # the route, for the person who would rather pay less.
@@ -372,7 +373,9 @@ echo "No model is ready on this machine. Pick one:"
 [ -n "$blocked" ] && echo "  (waiting for a route: $blocked; a child workflow keeps the model it names, so a missing one is named in that file)"
 echo "  - use an agent subscription you already have (Claude Code, Codex, Antigravity...): sign in to it; \`nika doctor\` prints the exact line for each"
 echo "  - use a local model: install Ollama, then: ollama pull qwen3.5:4b"
-if [ -n "$unnamed" ]; then
+if [ -n "$unnamed" ] && [ -z "$catalog" ]; then
+  echo "  - $unnamed is set, but no catalog could be read to name a model for it (the pick reads \`nika catalog --json\`, which needs the nika binary and Python 3): \`nika doctor\` checks the installation; or name the model yourself: --model <provider>/<model>"
+elif [ -n "$unnamed" ]; then
   echo "  - $unnamed is set, but this binary's catalog names no model for it: \`nika catalog\` lists the providers it knows and \`nika doctor\` checks the installation; or name the model yourself: --model <provider>/<model>"
 else
   echo "  - use an API key, billed per call: export ANTHROPIC_API_KEY=... (or OPENAI_API_KEY, GEMINI_API_KEY)"

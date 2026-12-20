@@ -92,7 +92,8 @@ asked: do not offer to lift one.
    `paid` when a model is billed per call), an agent subscription signed in
    here on which the permits hold (`seat`: Claude Code, Codex, Antigravity…),
    a `local` model, a `paid` API key on the strongest model its provider
-   names (the line also names the cheaper tier: say both). Say it in one
+   names, or on its default model when the catalog names none (the line
+   also names the cheaper tier: say both). Say it in one
    line and go on: it is a default, not a question. Two kinds call for one question: `paid` when
    nobody set a ceiling, and `ask` always, with what its line states (a
    seat's own tools could act outside the permits, or a route cannot be read

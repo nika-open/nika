@@ -58,8 +58,9 @@ add nothing), then the route in plain words, which starts with its kind:
 - `local`: a model on this computer;
 - `paid`: an API key, or a model the file or a child workflow names, billed
   per call. For a key the script takes the strongest model its provider
-  names and its line says so, with the cheaper tier when there is one: say
-  both, so the person can ask for the cheaper one;
+  names, and its line says so; when the catalog names none it takes the
+  provider's default model. The line gives the cheaper tier when there is
+  one: say both, so the person can ask for the cheaper one;
 - `ask`: one question, the one its line states: a seat whose own tools can act
   outside what the file allows, or a route that cannot be read before the run
   and may be paid.

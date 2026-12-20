@@ -823,7 +823,10 @@ async fn store_image(
 /// an ask's absolute paths may name it by.
 fn session_roots(cwd: &std::path::Path) -> Vec<String> {
     let mut roots = vec![cwd.to_string_lossy().into_owned()];
-    if let Ok(real) = std::fs::canonicalize(cwd) {
+    // The seat's own process resolves its root through the OS, not through Nika's fs seam: its
+    // spelling with links resolved is read the same way, path identity only.
+    let real = std::fs::canonicalize(cwd); // seam-bypass-ok: the seat's root as the OS resolves it
+    if let Ok(real) = real {
         let real = real.to_string_lossy().into_owned();
         if !roots.contains(&real) {
             roots.push(real);

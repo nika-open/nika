@@ -10,7 +10,7 @@
 //! links; every folder named `.nika` (in any letter case) under it is the state folder it holds,
 //! judged beside the roots as `<folder>/state`, and the walk goes on through the `.nika` folder's
 //! other folders (a project may sit inside one), never into its `state`. The walk is bounded: past
-//! [`MAX_ENTRIES`] entries, or when it does not answer within the session's deadline, the
+//! `MAX_ENTRIES` entries, or when it does not answer within the session's deadline, the
 //! subtree is not looked through, and the agent is told to name a narrower path. A folder that
 //! cannot be listed is one the search cannot read either, and is passed by.
 

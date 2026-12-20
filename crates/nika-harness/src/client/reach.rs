@@ -16,7 +16,7 @@
 //! ([`Judged::names_a_command`]).
 //!
 //! What cannot be read whole is refused, never a part of it judged: a call with a key ACP does
-//! not define, a raw input that is not held to its one tool's measured keys ([`schemas`]: an
+//! not define, a raw input that is not held to its one tool's measured keys (`schemas`: an
 //! allowlist, at every depth), a tool with no measured table, a kind its tool never asks with, a
 //! fact that is no text, a list member that is no word, a URL that names no scheme, an MCP name
 //! outside a closed set of characters, a path from a home folder, a fact past its bound, two
@@ -25,6 +25,10 @@
 //! beside), and a call an earlier ask left unjudged (what it announced still marks it). A
 //! relative path, and a search that names no folder, are refused with how to ask again: the
 //! harness may resolve them from a folder Nika does not see.
+//!
+//! [`AskBasis`]: crate::client::reach::AskBasis
+//! [`judged`]: crate::client::reach::judged
+//! [`Judged::names_a_command`]: crate::client::reach::Judged::names_a_command
 
 use serde_json::{Map, Value};
 

@@ -15,6 +15,12 @@
 //! asks, every one of them listed: an ask naming more than can be shown is refused
 //! ([`too_many`]). The title the agent gave is its own text, never evidence: it is not shown. A
 //! program or a host shaped like a key is never shown at all ([`suspect`]).
+//!
+//! [`command`]: crate::harness_path::shown::command
+//! [`question`]: crate::harness_path::shown::question
+//! [`kind`]: crate::harness_path::shown::kind
+//! [`too_many`]: crate::harness_path::shown::too_many
+//! [`suspect`]: crate::harness_path::shown::suspect
 
 use nika_cap::HarnessAskFacts;
 

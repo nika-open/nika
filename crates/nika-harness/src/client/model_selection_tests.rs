@@ -537,7 +537,7 @@ async fn a_report_of_another_model_refuses_a_pin_and_not_a_hold() {
         [format!("model={SONNET}")]
     );
     let reason = match pinned.selection.moved_refusal() {
-        Some(HarnessError::Selection { reason }) => reason,
+        Some(HarnessError::SelectionAfterPrompt { reason }) => reason,
         _ => String::new(),
     };
     assert!(reason.contains(&format!("model={SONNET}")), "{reason:?}");

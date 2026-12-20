@@ -18,8 +18,11 @@
   answer (a spent quota, a rate limit, a refused key, a permission the key
   lacks, a model the route does not serve) on the status its provider
   documents for it. A timeout, a lost session, any output, a seat's failure
-  once its prompt went out, a status alone, an answer that fails a schema and
-  a refusal about the request's content hand nothing over. `retry:` stays on
+  once its prompt went out (a selection its agent moved during the turn, or
+  one a re-ask's session refused, included), a status alone, an answer that
+  fails a schema and a refusal about the request's content hand nothing over,
+  and no route changes once the run is stopped or its cost cap is crossed.
+  `retry:` stays on
   the route in force, the task's `timeout:` bounds all its routes, and an
   alternative equal to the selection an input rendered is skipped. The task's
   terminal frame carries `routes_tried`, each route it reached with why it

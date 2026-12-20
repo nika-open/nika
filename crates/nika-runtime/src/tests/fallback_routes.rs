@@ -51,18 +51,28 @@ enum Answer {
     FailsTurn,
     /// The session died.
     Dies,
+    /// The turn ran and completed, and the agent moved the model the client had applied
+    /// during it (a `config_option_update` · its read-back after the turn).
+    MovesMidTurn,
+    /// The turn ran and completed with this text.
+    Says(&'static str),
 }
 
-/// A seat that records each session's prompt and model, and answers as scripted.
+/// A seat that records each session's prompt and model, and answers each session as its script
+/// says, the last answer for every later one.
 struct Seat {
-    answer: Answer,
+    script: Vec<Answer>,
     asked: Mutex<Vec<(String, Option<String>)>>,
 }
 
 impl Seat {
     fn new(answer: Answer) -> Arc<Self> {
+        Self::script(vec![answer])
+    }
+
+    fn script(script: Vec<Answer>) -> Arc<Self> {
         Arc::new(Self {
-            answer,
+            script,
             asked: Mutex::new(Vec::new()),
         })
     }
@@ -87,13 +97,27 @@ impl DynAgentBackend for Seat {
         request: HarnessRequest,
     ) -> Pin<Box<dyn Future<Output = Result<HarnessEventStream, HarnessError>> + Send + '_>> {
         let asked = (request.prompt.clone(), request.requested_model.clone());
-        self.asked.lock().expect("asked").push(asked);
-        let answer = self.answer;
+        let mut seen = self.asked.lock().expect("asked");
+        seen.push(asked);
+        let answer = (self.script.get(seen.len() - 1).or(self.script.last()))
+            .copied()
+            .unwrap_or(Answer::Serves);
+        drop(seen);
+        let completed = |outcome: HarnessOutcome| {
+            vec![Ok(HarnessEvent::Completed {
+                outcome: Box::new(outcome),
+            })]
+        };
         Box::pin(async move {
             let events: Vec<Result<HarnessEvent, HarnessError>> = match answer {
-                Answer::Serves => vec![Ok(HarnessEvent::Completed {
-                    outcome: Box::new(HarnessOutcome::new("done")),
-                })],
+                Answer::Serves => completed(HarnessOutcome::new("done")),
+                Answer::Says(text) => completed(HarnessOutcome::new(text)),
+                Answer::MovesMidTurn => {
+                    let mut outcome = HarnessOutcome::new("an answer under another model");
+                    outcome.selection.transmitted_model = request.requested_model.clone();
+                    outcome.selection.changed_mid_turn = vec!["model=openai/gpt-5-mini".into()];
+                    completed(outcome)
+                }
                 Answer::RefusesBeforePrompt => {
                     return Err(HarnessError::Selection {
                         reason: "the session offers no such model".to_owned(),
@@ -164,6 +188,11 @@ fn parse(yaml: &str) -> RawWorkflow {
 /// The plan the run door resolves for the one task of `wf`, an `agent:`, over `probes`: its
 /// selection and the routes of its list, as `nika_service_execution::access` asks them.
 fn plan(wf: &RawWorkflow, probes: &[ProviderProbe]) -> ExecutionAccessPlan {
+    plan_for(wf, probes, VerbNeeds::new(false, true))
+}
+
+/// [`plan`] for a task of `verbs`.
+fn plan_for(wf: &RawWorkflow, probes: &[ProviderProbe], verbs: VerbNeeds) -> ExecutionAccessPlan {
     let task = &wf.tasks[0].value;
     let selection = nika_schema::selection::Selection::of_task(wf, task).expect("a model task");
     let alternatives = (selection.alternatives().into_iter())
@@ -172,12 +201,9 @@ fn plan(wf: &RawWorkflow, probes: &[ProviderProbe]) -> ExecutionAccessPlan {
     let asked = selection
         .requirement(&std::collections::BTreeMap::new())
         .expect("literal");
-    let ask = RouteAsk::new(
-        vec![ModelNeed::new(MODEL, false, true)],
-        VerbNeeds::new(false, true),
-    )
-    .asking(asked)
-    .with_alternatives(alternatives);
+    let ask = RouteAsk::new(vec![ModelNeed::new(MODEL, verbs.infer, verbs.agent)], verbs)
+        .asking(asked)
+        .with_alternatives(alternatives);
     ExecutionAccessPlan::resolve(Some(&ask), &[], probes, None)
 }
 
@@ -367,6 +393,121 @@ async fn no_failure_once_the_prompt_went_out_ever_hands_over() {
             "{tag}"
         );
     }
+}
+
+/// A seat whose turn ran and whose agent moved the applied model during it fails the task on
+/// that route: its refusal came after the prompt, so the alternative is never asked, and the
+/// record leaves the route with no class (spec 01 §run, When none does: a turn that emitted
+/// anything).
+#[tokio::test]
+async fn an_agent_whose_seat_moved_its_selection_during_the_turn_never_hands_over() {
+    let (ok, events, codex, claude) = run_seats("moved", Answer::MovesMidTurn, &both_seats()).await;
+    assert!(!ok, "{events:?}");
+    assert_eq!(codex.len(), 1, "the selection's turn ran once");
+    assert!(claude.is_empty(), "the alternative is never asked");
+    assert_eq!(terminal(&events).kind, EventKind::TaskFailed);
+    assert_eq!(
+        routes_tried(&events),
+        Some(json!([entry(0, "codex", MODEL, None)]))
+    );
+}
+
+const INFER_SEATS: &str = "nika: listed-infer\nmodel: openai/gpt-6-astra\npermits: {}\nrun:\n  \
+    access:\n    via: codex\n    protocol: acp\n    fallback:\n      - { via: claude-code, \
+    protocol: acp, model: anthropic/claude-sonnet-4-6 }\ntasks:\n  write:\n    infer:\n      \
+    prompt: \"write the brief\"\n";
+
+/// One run of `yaml`, an `infer:` over the ACP one-shot of a codex seat with a claude-code
+/// alternative, every session answered by `seat` (one lent transport serves both routes, so the
+/// model of each request says which route it was): whether it succeeded, the events, and what
+/// each session was asked.
+async fn run_infer_seats(
+    tag: &str,
+    yaml: &str,
+    seat: Arc<Seat>,
+) -> (bool, Vec<Event>, Vec<(String, Option<String>)>) {
+    let project = Project::new(tag);
+    let wf = parse(yaml);
+    let plan = plan_for(&wf, &both_seats(), VerbNeeds::new(true, false));
+    assert!(plan.is_admitted(), "{:?}", plan.refusal());
+    let invoke = Arc::new(InvokeVerb::new(Arc::new(MockToolExecutor::new())));
+    let infer = InferVerb::new(
+        Arc::new(nika_providers::ProviderRegistry::without_http(
+            nika_providers::ProvidersConfig::new(),
+        )),
+        MODEL,
+    )
+    .with_acp_transport(seat.clone() as Arc<dyn DynAgentBackend>);
+    let runtime: Seated = Runtime::new(
+        ExecVerb::new(Arc::new(MockShell::new())),
+        Arc::clone(&invoke),
+        infer,
+        AgentVerb::new(
+            Arc::new(MockProvider::new("mock")),
+            invoke,
+            Arc::new(MockToolDefinitionProvider::new()),
+            MODEL,
+        ),
+        MockClock::new(),
+        RuntimeConfig::default().with_sandbox_root(project.0.clone()),
+    )
+    .with_access_plan(plan);
+    let mut sink = VecSink::new();
+    let report = nika_check::check(&wf);
+    let outcome = runtime
+        .run(&wf, &report, &mut DeterministicStamper::new(), &mut sink)
+        .await
+        .expect("the run settles");
+    (outcome.ok, sink.into_events(), seat.asked())
+}
+
+/// An ACP `infer:` whose one-shot turn ran and whose agent moved the applied model during it
+/// never hands over: the claude-code alternative's model is never asked.
+#[tokio::test]
+async fn an_acp_infer_whose_turn_moved_its_selection_never_hands_over() {
+    let seat = Seat::new(Answer::MovesMidTurn);
+    let (ok, events, asked) = run_infer_seats("infer-moved", INFER_SEATS, seat).await;
+    assert!(!ok, "{events:?}");
+    let models: Vec<Option<String>> = asked.into_iter().map(|(_, model)| model).collect();
+    let detail = text(terminal(&events), "detail");
+    assert_eq!(
+        models,
+        [Some(MODEL.to_owned())],
+        "one turn, on codex: {detail:?}"
+    );
+    assert_eq!(
+        routes_tried(&events),
+        Some(json!([entry(0, "codex", MODEL, None)]))
+    );
+}
+
+/// A `schema:` re-ask is a fresh one-shot session on the same route: a selection that session
+/// refuses before its own prompt comes after the task's first prompt was answered there, so it
+/// never hands over either.
+#[tokio::test]
+async fn an_acp_infer_whose_schema_re_ask_meets_a_refused_selection_never_hands_over() {
+    let yaml = INFER_SEATS.replace(
+        "prompt: \"write the brief\"\n",
+        "prompt: \"write the brief\"\n      schema: { type: object, required: [a], properties: \
+         { a: { type: string } } }\n",
+    );
+    let seat = Seat::script(vec![
+        Answer::Says("not an object"),
+        Answer::RefusesBeforePrompt,
+        Answer::Says("{\"a\": \"from the alternative\"}"),
+    ]);
+    let (ok, events, asked) = run_infer_seats("infer-reask", &yaml, seat).await;
+    assert!(!ok, "{events:?}");
+    let models: Vec<Option<String>> = asked.into_iter().map(|(_, model)| model).collect();
+    assert_eq!(
+        models,
+        [Some(MODEL.to_owned()), Some(MODEL.to_owned())],
+        "the answer and its re-ask, on codex alone"
+    );
+    assert_eq!(
+        routes_tried(&events),
+        Some(json!([entry(0, "codex", MODEL, None)]))
+    );
 }
 
 #[tokio::test]

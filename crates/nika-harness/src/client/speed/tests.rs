@@ -810,7 +810,8 @@ async fn a_mid_turn_tier_change_is_recorded_and_refuses_the_answer() {
             vec![change.to_owned()],
             "{change}"
         );
-        let Some(HarnessError::Selection { reason }) = outcome.selection.moved_refusal() else {
+        let Some(HarnessError::SelectionAfterPrompt { reason }) = outcome.selection.moved_refusal()
+        else {
             panic!("a moved tier owes a refusal")
         };
         assert!(reason.contains(change), "{reason}");

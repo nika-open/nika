@@ -1453,7 +1453,7 @@ fn agent_failed(
     access: Option<nika_types::access::AccessPlan>,
     lane_model: &str,
 ) -> Dispatched {
-    let left = served_nothing::agent(&err);
+    let left = served_nothing::agent(&err, (agent_buffer, start));
     let retry_forbidden = agent_buffer.block_connection_replay(&mut err);
     let (split, spend) = verb_outcome::agent_failure_spend(&err, agent_buffer, start);
     let refused =

@@ -8,10 +8,12 @@ use nika_kernel::ai::harness::{HarnessError, TurnFailureCategory};
 use nika_kernel::ai::provider::{ProviderError, ProviderHttpError};
 use nika_types::access::{RouteLeft, RouteLeftAt};
 use nika_types::cost::SpendOnFailure;
-use nika_verb_agent::VerbAgentError;
+use nika_verb_agent::{AgentEvent, AgentObserver as _, VerbAgentError};
 use nika_verb_infer::VerbInferError;
 
 use nika_providers::served_nothing::typed;
+
+use crate::agent_events::BufferingObserver;
 
 use super::{agent, infer};
 
@@ -123,6 +125,11 @@ fn a_refusal_after_an_answered_round_trip_never_hands_over() {
     );
 }
 
+/// No event of an attempt: what a route that served nothing leaves.
+fn quiet() -> BufferingObserver {
+    BufferingObserver::new()
+}
+
 #[test]
 fn a_seat_hands_over_only_for_its_session_refused_before_the_prompt() {
     let selection = HarnessError::Selection {
@@ -132,6 +139,16 @@ fn a_seat_hands_over_only_for_its_session_refused_before_the_prompt() {
         infer(&VerbInferError::Harness { source: selection }),
         Some((RouteLeft::NotOffered, RouteLeftAt::Session))
     );
+    // The same selection not held once the prompt went out: the turn ran, work began.
+    let moved = || HarnessError::SelectionAfterPrompt {
+        reason: "the route moved model=gpt-5 during the turn".to_owned(),
+    };
+    assert_eq!(infer(&VerbInferError::Harness { source: moved() }), None);
+    let err = VerbAgentError::Harness {
+        source: moved(),
+        spend: Box::default(),
+    };
+    assert_eq!(agent(&err, (&quiet(), 0)), None, "an agent's moved turn");
     let after_prompt = [
         HarnessError::Unavailable {
             reason: "sign-in expired".to_owned(),
@@ -155,7 +172,7 @@ fn a_seat_hands_over_only_for_its_session_refused_before_the_prompt() {
             source,
             spend: Box::default(),
         };
-        assert_eq!(agent(&err), None, "{class}");
+        assert_eq!(agent(&err, (&quiet(), 0)), None, "{class}");
     }
 }
 
@@ -166,22 +183,86 @@ fn an_agent_loop_hands_over_only_before_its_first_turn_answered() {
         spend: Box::new(spend),
     };
     assert_eq!(
-        agent(&refused(SpendOnFailure::default())),
+        agent(&refused(SpendOnFailure::default()), (&quiet(), 0)),
         Some((RouteLeft::SignedOut, RouteLeftAt::FirstRequest))
     );
     let mut answered = SpendOnFailure::default();
     answered.usage.output_tokens = 40;
     assert_eq!(
-        agent(&refused(answered)),
+        agent(&refused(answered), (&quiet(), 0)),
         None,
         "a turn that answered is work begun"
     );
     let calls = vec![nika_types::cost::InferenceCall::new(); 2];
     let second = SpendOnFailure::default().with_inference_calls(calls);
     assert_eq!(
-        agent(&refused(second)),
+        agent(&refused(second), (&quiet(), 0)),
         None,
         "a second request is not the first"
+    );
+}
+
+/// The attempt's own events decide where its error alone cannot: a provider that attaches no
+/// observation to its spend still left a tool that ran, a turn past the first or a seat's
+/// report of a prompted turn, and none of them hands over. What the attempt did before its
+/// first request (the loop opened, its first turn asked, a session opened) does not count, nor
+/// does an earlier attempt's event.
+#[test]
+fn an_attempt_whose_events_show_a_request_never_hands_over() {
+    let refused = || VerbAgentError::Inference {
+        source: http(429, Some("rate_limit_exceeded"), None),
+        spend: Box::default(),
+    };
+    let seat = || VerbAgentError::Harness {
+        source: HarnessError::Selection {
+            reason: "the session offers no `gpt-6`".to_owned(),
+        },
+        spend: Box::default(),
+    };
+    let with = |events: &[AgentEvent]| {
+        let buffer = BufferingObserver::new();
+        for event in events {
+            buffer.on_event(event);
+        }
+        buffer
+    };
+    let tool = AgentEvent::ToolCompleted {
+        turn: 1,
+        name: "nika:read".to_owned(),
+        is_error: false,
+    };
+    let opening = [
+        AgentEvent::RunStarted {
+            model: "openai/gpt-6".to_owned(),
+            universe: 1,
+            routed: false,
+        },
+        AgentEvent::TurnStarted { turn: 1 },
+    ];
+    assert_eq!(
+        agent(&refused(), (&with(&opening), 0)),
+        Some((RouteLeft::RateLimited, RouteLeftAt::FirstRequest)),
+        "the loop's opening is no request"
+    );
+    let ran = [opening[0].clone(), opening[1].clone(), tool.clone()];
+    assert_eq!(agent(&refused(), (&with(&ran), 0)), None, "a tool ran");
+    let second = [AgentEvent::TurnStarted { turn: 2 }];
+    assert_eq!(agent(&refused(), (&with(&second), 0)), None, "turn 2");
+    let reported = AgentEvent::HarnessTurnFailed {
+        usage: None,
+        seat: Box::new(nika_verb_agent::SeatReport::new()),
+        model_reported: None,
+        model_reported_source: None,
+    };
+    assert_eq!(
+        agent(&seat(), (&with(&[reported]), 0)),
+        None,
+        "a prompted turn"
+    );
+    assert_eq!(
+        agent(&refused(), (&with(&[tool]), 1)),
+        Some((RouteLeft::RateLimited, RouteLeftAt::FirstRequest)),
+        "an earlier attempt's tool is that attempt's"
     );
 }
 

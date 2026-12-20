@@ -690,6 +690,8 @@ pub nika_kernel_ai::harness::HarnessError::Refused
 pub nika_kernel_ai::harness::HarnessError::Refused::reason: alloc::string::String
 pub nika_kernel_ai::harness::HarnessError::Selection
 pub nika_kernel_ai::harness::HarnessError::Selection::reason: alloc::string::String
+pub nika_kernel_ai::harness::HarnessError::SelectionAfterPrompt
+pub nika_kernel_ai::harness::HarnessError::SelectionAfterPrompt::reason: alloc::string::String
 pub nika_kernel_ai::harness::HarnessError::Session
 pub nika_kernel_ai::harness::HarnessError::Session::reason: alloc::string::String
 pub nika_kernel_ai::harness::HarnessError::TurnFailed

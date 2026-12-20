@@ -7,7 +7,9 @@
 
 use nika_providers::served_nothing::{first_request, seat};
 use nika_types::access::{RouteLeft, RouteLeftAt};
-use nika_verb_agent::VerbAgentError;
+use nika_verb_agent::{AgentEvent, VerbAgentError};
+
+use crate::agent_events::BufferingObserver;
 use nika_verb_infer::VerbInferError;
 
 /// The class of an `infer:` failure that served nothing, and when its route was left.
@@ -20,8 +22,15 @@ pub(super) fn infer(err: &VerbInferError) -> Option<(RouteLeft, RouteLeftAt)> {
 }
 
 /// The class of an `agent:` failure that served nothing: its seat refused before the prompt, or
-/// its loop's first request was refused (the spend of the turns that ran before it is empty).
-pub(super) fn agent(err: &VerbAgentError) -> Option<(RouteLeft, RouteLeftAt)> {
+/// its loop's first request was refused (the spend of the turns that ran before it is empty),
+/// and the attempt's events from `start` on show no request ([`AgentEvent::shows_a_request`]).
+pub(super) fn agent(
+    err: &VerbAgentError,
+    (events, start): (&BufferingObserver, usize),
+) -> Option<(RouteLeft, RouteLeftAt)> {
+    if events.any_since(start, AgentEvent::shows_a_request) {
+        return None;
+    }
     match err {
         VerbAgentError::Harness { source, .. } => seat(source),
         VerbAgentError::Inference { source, spend } => first_request(source, spend),

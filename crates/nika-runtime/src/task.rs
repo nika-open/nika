@@ -46,7 +46,7 @@ use with_map::{render_boundary_with, render_with};
 mod fan_out;
 mod with_map;
 
-use nika_providers::RouteWalk;
+use nika_providers::{RouteWalk, served_nothing::unless_stopped};
 
 /// The spec wire code for a task-level timeout (spec 03 §timeout ·
 /// catchable by `on_error:` · never retryable).
@@ -1095,7 +1095,10 @@ where
         // The model the attempt rendered decides a rehearsal where only a render could.
         let rendered = failed.access.as_ref().map(|lane| lane.model.clone());
         walked(walk, |walk| walk.rendered(rendered.as_deref()));
-        let route_attempt = walked(walk, |walk| walk.attempt_failed(failed.served_nothing));
+        // A route changes as a retry starts: never once the run stopped (01 « When none does »).
+        let stopped = failed.operator_cancelled || self.world_stopped() || ledger.tripped();
+        let served = unless_stopped(failed.served_nothing, (stopped, failed.retry_forbidden));
+        let route_attempt = walked(walk, |walk| walk.attempt_failed(served));
         let retry = self.failed_attempt_retry(
             task,
             failed,

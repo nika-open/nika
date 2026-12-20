@@ -128,7 +128,7 @@ fn only_a_move_of_an_applied_dimension_refuses() {
     };
     assert!(selection.moved_refusal().is_none(), "nothing was applied");
     let reason = |selection: &HarnessSelection| match selection.moved_refusal() {
-        Some(HarnessError::Selection { reason }) => reason,
+        Some(HarnessError::SelectionAfterPrompt { reason }) => reason,
         _ => String::new(),
     };
     selection.transmitted_effort = Some("max".into());
@@ -154,7 +154,7 @@ fn a_move_of_a_held_model_stays_a_fact() {
     assert!(selection.moved_refusal().is_none(), "a hold is not a pin");
     selection.held_model = false;
     let reason = match selection.moved_refusal() {
-        Some(HarnessError::Selection { reason }) => reason,
+        Some(HarnessError::SelectionAfterPrompt { reason }) => reason,
         _ => String::new(),
     };
     assert!(
@@ -173,7 +173,7 @@ fn a_moved_service_tier_refuses_only_when_a_tier_was_applied() {
     };
     assert!(selection.moved_refusal().is_none(), "no tier was applied");
     let reason = |selection: &HarnessSelection| match selection.moved_refusal() {
-        Some(HarnessError::Selection { reason }) => reason,
+        Some(HarnessError::SelectionAfterPrompt { reason }) => reason,
         _ => String::new(),
     };
     selection.transmitted_service_tier = Some("on".into());
@@ -382,6 +382,11 @@ fn a_failed_turn_is_its_own_class_and_the_offered_retry_is_its_transience() {
         ),
         (
             HarnessError::Selection { reason: reason() },
+            "selection",
+            "NIKA-1805",
+        ),
+        (
+            HarnessError::SelectionAfterPrompt { reason: reason() },
             "selection",
             "NIKA-1805",
         ),

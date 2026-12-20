@@ -392,7 +392,7 @@ async fn a_tool_beat_refuses_the_whole_answer() {
 async fn a_model_moved_mid_turn_refuses_the_answer() {
     let (result, _) = one_shot(Ending::MovesModel, ask("high"), Duration::from_secs(5)).await;
     match result {
-        Err(HarnessError::Selection { reason }) => {
+        Err(HarnessError::SelectionAfterPrompt { reason }) => {
             assert!(reason.contains("model=sonnet"), "{reason}");
             assert!(
                 reason.contains("an explicit selection is exact"),

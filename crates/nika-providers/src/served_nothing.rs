@@ -11,10 +11,16 @@
 //! - On a seat, a route served nothing only when it was refused before its prompt was sent.
 //!   The engine knows that for sure of one failure: its own judgment of the session's offer
 //!   against the selection, made before any prompt ([`HarnessError::Selection`], a model, an
-//!   effort, a tier or a profile the session does not offer or hold): `not_offered`. Every other
-//!   seat failure (a lost sign-in, a refused request, a session that died, a turn the adapter
-//!   failed) may come after the prompt, so it hands nothing over. A turn the route documents as
-//!   not run has no typed failure the verb tells apart yet.
+//!   effort, a tier or a profile the session does not offer or hold): `not_offered`. The same
+//!   selection not held once a prompt of the task went out ([`HarnessError::SelectionAfterPrompt`]:
+//!   the agent moved it during its turn, or a re-ask's session refused it) came once work
+//!   began, and hands nothing over. Every other seat failure (a lost sign-in, a refused request,
+//!   a session that died, a turn the adapter failed) may come after the prompt, so it hands
+//!   nothing over. A turn the route documents as not run has no typed failure the verb tells
+//!   apart yet.
+//! - Whatever a failure served, its task changes route only as a retry starts
+//!   ([`unless_stopped`]): never once the run stopped, never past a replay veto on a request
+//!   that went out.
 //! - On an API route, only the task's FIRST request may hand over: no round-trip of the attempt
 //!   answered before it (no round-trip of the attempt answered, no meter, at most the one
 //!   dispatch that failed). Its answer is read by the provider's typed error on the status the
@@ -33,6 +39,19 @@ use nika_types::cost::SpendOnFailure;
 pub fn seat(err: &HarnessError) -> Option<(RouteLeft, RouteLeftAt)> {
     matches!(err, HarnessError::Selection { .. })
         .then_some((RouteLeft::NotOffered, RouteLeftAt::Session))
+}
+
+/// `served`, kept only while the run lets the task change route, as it lets a retry start
+/// (01 « When none does »): never once the run `stopped` (the operator cancelled, a changed world
+/// stopped it, or its cost cap tripped), and never past a replay veto (`replay_forbidden`: an
+/// effect may have happened) on a request that went out. A route refused before anything was
+/// sent on it (`at: session`) carries a veto only as « the same route refuses again ».
+#[must_use]
+pub fn unless_stopped(
+    served: Option<(RouteLeft, RouteLeftAt)>,
+    (stopped, replay_forbidden): (bool, bool),
+) -> Option<(RouteLeft, RouteLeftAt)> {
+    served.filter(|&(_, at)| !stopped && (!replay_forbidden || at == RouteLeftAt::Session))
 }
 
 /// An API route's failure, when it is the task's first request on the route, refused before
@@ -87,3 +106,6 @@ pub fn typed(details: &ProviderHttpError) -> Option<RouteLeft> {
         (details.status() == status && words.contains(&Some(word))).then_some(class)
     })
 }
+
+#[cfg(test)]
+mod tests;

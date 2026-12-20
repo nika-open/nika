@@ -19,6 +19,7 @@ use nika_kernel::http::HttpPostDyn;
 use nika_kernel::process::ShellRunDyn;
 use nika_kernel::tool_executor::ToolExecuteDyn;
 use nika_schema::raw::{RawAction, RawCommand, RawTask, RawWorkflow};
+use nika_types::access::{RouteLeft, RouteLeftAt};
 use nika_types::cost::UnpricedReason;
 use nika_verb_agent::AgentInput;
 use nika_verb_exec::{CaptureMode, ExecCommand, ExecValue};
@@ -36,6 +37,7 @@ mod exec_io;
 mod masked;
 mod permits;
 mod regate;
+mod served_nothing;
 mod spend;
 mod verb_outcome;
 mod vision;
@@ -97,6 +99,11 @@ pub(crate) struct FailedDispatch {
     /// terminal frame as the same typed `child` row a success carries.
     /// `None` off a child call. Boxed: cold.
     pub child: Option<Box<crate::child::ChildRunSummary>>,
+    /// The route in force served nothing, and why (spec 01 §run · Declared alternatives):
+    /// refused before the task's first request on it, or that request refused before any
+    /// content by an answer the route types. Only such a failure hands the task to the next
+    /// route of a `fallback:` list; `None` for every other failure, which hands nothing over.
+    pub served_nothing: Option<(RouteLeft, RouteLeftAt)>,
 }
 
 impl FailedDispatch {
@@ -116,6 +123,7 @@ impl FailedDispatch {
             usage: None,
             access_refused: None,
             child: None,
+            served_nothing: None,
         }
     }
 
@@ -390,6 +398,14 @@ impl Dispatched {
         self
     }
 
+    /// The class of « served nothing » this failure is, when it is one (`routes.rs`).
+    pub(crate) fn with_served_nothing(mut self, left: Option<(RouteLeft, RouteLeftAt)>) -> Self {
+        if let Err(failed) = &mut self.result {
+            failed.served_nothing = left;
+        }
+        self
+    }
+
     /// the usage split of a billed-then-failed attempt — the
     /// receipt rides `task_failed` beside the spend it explains.
     fn with_failed_usage(mut self, usage: Option<Box<crate::usage::UsageSplit>>) -> Self {
@@ -642,6 +658,9 @@ pub(crate) struct DispatchCtx<'a> {
     /// iteration scope carries it; `None` off a fan-out. A case file's sample is looked up by
     /// it (`samples.rs`).
     pub item: Option<usize>,
+    /// The route in force of the task's list (spec 01 §run · Declared alternatives): `0` its
+    /// selection, `i` the alternative `i - 1` of its `fallback:` list (`task/routes.rs`).
+    pub route: usize,
 }
 
 impl<'a> DispatchCtx<'a> {
@@ -663,6 +682,7 @@ impl<'a> DispatchCtx<'a> {
             witness,
             gate_answer: None,
             run_start: nika_kernel::tool_executor::ToolRunStart::new(0),
+            route: 0,
             attempt: None,
             stopped: None,
             seat_stop: None,
@@ -807,21 +827,28 @@ where
     /// cannot serve it.
     fn task_lane(
         &self,
-        task: &str,
+        ctx: &DispatchCtx<'_>,
         model: &str,
         verb: &str,
     ) -> Result<Option<nika_types::access::AccessPlan>, Box<Dispatched>> {
-        let Some(plan) = &self.access_plan else {
+        let Some(route) = self.route_at(ctx.task, ctx.route) else {
             return Ok(None);
         };
-        let route = plan.task(task);
         let verbs = nika_providers::VerbNeeds::new(verb == "infer", verb == "agent");
-        route.task_lane(model, verbs).map_err(|refusal| {
-            let err = crate::admit::map_pin_refusal(refusal);
-            let note = format!("{verb} · {model}");
-            let declared = route.requirement().is_some();
-            Box::new(verb_outcome::lane_refusal(&note, &err, declared).with_retry_forbidden(true))
-        })
+        route
+            .task_lane_left(model, verbs)
+            .map_err(|(refusal, left)| {
+                let err = crate::admit::map_pin_refusal(refusal);
+                let note = format!("{verb} · {model}");
+                let declared = route.requirement().is_some();
+                // Refused before the task's first request on this route: nothing was sent.
+                let left = left.map(|class| (class, RouteLeftAt::Session));
+                Box::new(
+                    verb_outcome::lane_refusal(&note, &err, declared)
+                        .with_retry_forbidden(true)
+                        .with_served_nothing(left),
+                )
+            })
     }
 
     /// B9 phase C · a seat only the run decides, refused before any provider
@@ -835,7 +862,7 @@ where
         ctx: &DispatchCtx<'_>,
     ) -> Option<Dispatched> {
         let (_, wf, task) = ctx.attempt?;
-        let on_harness = self.seat_for(ctx.task, seat).is_some();
+        let on_harness = self.seat_at(ctx.task, ctx.route, seat).is_some();
         let (code, why) = crate::admit::run_decided_refusal(
             (wf, task),
             (&self.var_overrides, self.model_override.as_deref()),
@@ -1178,11 +1205,12 @@ where
         // plan's seat for THIS task (a pinned seat serves every model of
         // its route), never a run-wide « a seat exists » flag, and never
         // the seat another task rides with the same model.
+        self.ask_route_model(ctx, &mut input.model);
         let lane_model = input
             .model
             .clone()
             .unwrap_or_else(|| self.infer.default_model().to_owned());
-        let access = match self.task_lane(ctx.task, &lane_model, "infer") {
+        let access = match self.task_lane(ctx, &lane_model, "infer") {
             Ok(access) => access,
             Err(refused) => return *refused,
         };
@@ -1200,9 +1228,9 @@ where
         if let Some(sample) = self.sampled(ctx, false) {
             return verb_outcome::sample_success("infer", sample);
         }
-        let input = input.with_requirement(self.requirement(ctx.task));
+        let input = input.with_requirement(self.requirement_at(ctx.task, ctx.route));
         #[cfg(feature = "access-harness")]
-        if let Some(seat_id) = self.seat_for(ctx.task, &lane_model) {
+        if let Some(seat_id) = self.seat_at(ctx.task, ctx.route, &lane_model) {
             if let Some(refused) = state_folder_seat_refusal(ctx, seat_id, &note) {
                 return refused;
             }
@@ -1222,13 +1250,15 @@ where
                 // never a fall-through onto the metered path beside it.
                 Err(err) => {
                     let refused = verb_outcome::proven_seat_refusal(seat_id, &err, access.as_ref());
+                    let left = served_nothing::infer(&err);
                     Dispatched::verb_err_spent(
                         format!("infer · seat {seat_id}"),
                         &err,
                         (None, None, None),
                     )
                     .with_access_refused(refused)
-                    .with_failed_access(access)
+                    .with_failed_access(access.map(|lane| err.witnessed(lane)))
+                    .with_served_nothing(left)
                 }
             };
         }
@@ -1243,11 +1273,13 @@ where
             Err(err) => {
                 let split = failed_usage_split(err.spend());
                 let spend = price_failed_spend(err.spend());
+                let left = served_nothing::infer(&err);
                 // The note names the model the lane was asked for (the
                 // W1 gauntlet read `infer · ?` in a sealed trace).
                 Dispatched::verb_err_spent(format!("infer · {lane_model}"), &err, spend)
                     .with_failed_usage(split)
                     .with_failed_access(access)
+                    .with_served_nothing(left)
             }
         }
     }
@@ -1285,13 +1317,14 @@ where
             return Dispatched::template_err("agent · ?", &err);
         }
         input.tools = action.tools.iter().map(|t| t.value.clone()).collect();
+        self.ask_route_model(ctx, &mut input.model);
         // One Door · wave 1: the lane decides — an agent whose model's
         // lane is a provider path runs the native loop even when a seat
         // is attached for another lane (the plan, never the seat's mere
         // presence, routes the task).
         let lane_model =
             (input.model.clone()).unwrap_or_else(|| self.agent.default_model().to_owned());
-        let access = match self.task_lane(ctx.task, &lane_model, "agent") {
+        let access = match self.task_lane(ctx, &lane_model, "agent") {
             Ok(access) => access,
             Err(refused) => return *refused,
         };
@@ -1304,11 +1337,11 @@ where
         if let Some(sample) = self.sampled(ctx, true) {
             return verb_outcome::sample_success("agent", sample);
         }
-        let seat = self.seat_for(ctx.task, &lane_model).map(str::to_owned);
+        let seat = (self.seat_at(ctx.task, ctx.route, &lane_model)).map(str::to_owned);
         input.native_only = self.access_plan.is_some() && seat.is_none();
         // Under a plan the task rides the seat its own route names and no other attached one.
         input.seat = seat.clone().filter(|_| self.access_plan.is_some());
-        input.requirement = self.requirement(ctx.task).cloned();
+        input.requirement = self.requirement_at(ctx.task, ctx.route).cloned();
         Self::bridge_inputs(&mut input, scope, ctx);
         input.cancel.clone_from(&self.cancel);
         input.max_turns = action.max_turns.as_ref().map(|t| t.value);
@@ -1331,25 +1364,21 @@ where
             .await;
         match ran {
             Ok(out) => self.model_answered(verb_outcome::agent_success(out, access)),
-            Err(mut err) => {
-                let retry_forbidden = agent_buffer.block_connection_replay(&mut err);
-                let (split, spend) = verb_outcome::agent_failure_spend(&err, agent_buffer, start);
-                // A proven seat/access refusal carries the typed field; tool,
-                // max-turns and schema failures after a seat ran are not a pin.
-                let refused = seat.as_deref().and_then(|seat| {
-                    verb_outcome::proven_seat_refusal(seat, &err, access.as_ref())
-                });
-                Dispatched::verb_err_spent(format!("agent · {lane_model}"), &err, spend)
-                    .with_unpriced_inner_calls(err.spend())
-                    .with_operator_cancelled(matches!(
-                        &err,
-                        nika_verb_agent::VerbAgentError::OperatorStopped { .. }
-                    ))
-                    .with_retry_forbidden(retry_forbidden)
-                    .with_failed_usage(split)
-                    .with_access_refused(refused)
-                    .with_failed_access(access)
-            }
+            Err(err) => agent_failed(
+                err,
+                (agent_buffer, start),
+                seat.as_deref(),
+                access,
+                &lane_model,
+            ),
+        }
+    }
+
+    /// An alternative of the task's `fallback:` list asks its own model, when it names one
+    /// (spec 01 §run · Declared alternatives): it replaces the task's on the route in force.
+    fn ask_route_model(&self, ctx: &DispatchCtx<'_>, model: &mut Option<String>) {
+        if let Some(own) = self.route_model(ctx.task, ctx.route) {
+            *model = Some(own.to_owned());
         }
     }
 
@@ -1410,6 +1439,37 @@ where
         }
         Ok(docs)
     }
+}
+
+/// The record of an `agent:` dispatch that failed on `seat` (the provider path when `None`), its
+/// lane `access` and its model `lane_model`, with what the attempt spent since `start` of
+/// `agent_buffer`: a proven seat refusal carries its typed field (tool, max-turns and schema
+/// failures after a seat ran are not a pin), a failure that served nothing names its class
+/// (`served_nothing.rs`), and a selection its session refused keeps what was sent and read back
+/// on the lane. Split out of `dispatch_agent` at the 100-line ratchet.
+fn agent_failed(
+    mut err: nika_verb_agent::VerbAgentError,
+    (agent_buffer, start): (&crate::agent_events::BufferingObserver, usize),
+    seat: Option<&str>,
+    access: Option<nika_types::access::AccessPlan>,
+    lane_model: &str,
+) -> Dispatched {
+    let left = served_nothing::agent(&err, (agent_buffer, start));
+    let retry_forbidden = agent_buffer.block_connection_replay(&mut err);
+    let (split, spend) = verb_outcome::agent_failure_spend(&err, agent_buffer, start);
+    let refused =
+        seat.and_then(|seat| verb_outcome::proven_seat_refusal(seat, &err, access.as_ref()));
+    Dispatched::verb_err_spent(format!("agent · {lane_model}"), &err, spend)
+        .with_unpriced_inner_calls(err.spend())
+        .with_operator_cancelled(matches!(
+            &err,
+            nika_verb_agent::VerbAgentError::OperatorStopped { .. }
+        ))
+        .with_retry_forbidden(retry_forbidden)
+        .with_failed_usage(split)
+        .with_access_refused(refused)
+        .with_failed_access(access.map(|lane| err.witnessed(lane)))
+        .with_served_nothing(left)
 }
 
 /// Why a folder the engine made is witnessed: its own effect, never the command's.

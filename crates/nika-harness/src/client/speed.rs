@@ -40,7 +40,10 @@ use crate::wire;
 const ID_SESSION_SPEED: u64 = 8;
 
 fn refusal(reason: String) -> HarnessError {
-    HarnessError::Selection { reason }
+    HarnessError::Selection {
+        reason,
+        selection: None,
+    }
 }
 
 /// The one option `binding` names, when the configuration advertises it under

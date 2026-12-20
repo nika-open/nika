@@ -272,6 +272,7 @@ impl super::Dispatched {
                 unpriced_inner_calls: 0,
                 evidence: Some(CommitEvidence::Refused(Box::new(divergence))),
                 access: None,
+                served_nothing: None,
                 usage: None,
                 child: None,
             }),

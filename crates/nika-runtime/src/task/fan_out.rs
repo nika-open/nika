@@ -207,6 +207,8 @@ fn consume_iteration(acc: &mut FanOutAccum, index: usize, iter_ran: RanTask) {
     acc.decisions.extend(iter_ran.decisions);
     let identity = identity_from_note(&iter_ran.note);
     let child = child_trace(&iter_ran.result);
+    let usage = iter_ran.usage.as_deref();
+    let routes = usage.and_then(|usage| usage.routes_tried.clone());
     let row = match iter_ran.result {
         RunResult::Success {
             value,
@@ -276,8 +278,9 @@ fn consume_iteration(acc: &mut FanOutAccum, index: usize, iter_ran: RanTask) {
             row
         }
     };
-    acc.items
-        .push(with_attempts(with_child(row, child), attempts));
+    let row = with_attempts(with_child(row, child), attempts);
+    let row = nika_providers::stamp::row_with_routes(row, routes.as_deref());
+    acc.items.push(row);
 }
 
 /// The trace file the child workflow of an iteration wrote (spec 14 law 8),
@@ -739,21 +742,29 @@ fn identity_from_note(note: &str) -> String {
 /// The fan-out's receipt on its terminal frame: every yielded iteration's
 /// provider calls, in index order, the counts its iterations reported summed
 /// (`tokens_in` · `tokens_out` and their subsets, as a single task carries
-/// them · #2377), and the markers of the price an `mcp:` call's figure was
-/// read from, the first iteration's that carries them (every item calls the
-/// task's one tool). The responder, its response id and the transport's
-/// account name one call: no sum of them is made.
+/// them · #2377), the markers of the price an `mcp:` call's figure was read
+/// from, the first iteration's that carries them (every item calls the
+/// task's one tool), and the receipts of the routes each iteration left,
+/// each naming its iteration. The responder, its response id and the
+/// transport's account name one call: no sum of them is made.
 pub(super) fn fan_usage(
     usages: BTreeMap<usize, Option<Box<UsageSplit>>>,
 ) -> Option<Box<UsageSplit>> {
+    let left =
+        (usages.iter()).filter_map(|(at, u)| Some((*at, u.as_ref()?.route_receipts.as_deref()?)));
+    let route_receipts = nika_providers::stamp::iteration_receipts(left);
     let usages: Vec<Box<UsageSplit>> = usages.into_values().flatten().collect();
     let calls: Vec<_> = usages
         .iter()
         .flat_map(|usage| usage.inference_calls.iter().cloned())
         .collect();
     let priced_by = usages.iter().find_map(|usage| usage.mcp_price.clone());
+    let split = UsageSplit {
+        route_receipts,
+        ..UsageSplit::default()
+    };
     (usages.iter())
-        .fold(UsageSplit::default(), |sum, usage| sum.plus_counts(usage))
+        .fold(split, |sum, usage| sum.plus_counts(usage))
         .with_calls(&calls)
         .with_mcp_price(priced_by)
         .carried()

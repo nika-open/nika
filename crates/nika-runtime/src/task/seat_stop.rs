@@ -82,9 +82,10 @@ pub(super) fn timeout_details(
     (!details.is_empty()).then_some(Value::Object(details))
 }
 
-/// The timeout record of a task whose stopped seat turn was handed back, with that turn's spend:
-/// the usage, the cost and why it is unpriced, which the attempt loop already folded into the
-/// handed-back failure. A record whose attempt was dropped (no turn handed back) keeps none.
+/// The timeout record of a task whose stopped seat turn was handed back, with that turn's spend
+/// and lane: the usage, the cost and why it is unpriced, which the attempt loop already folded
+/// into the handed-back failure, and the route it rode, which the terminal names. A record whose
+/// attempt was dropped (no turn handed back) keeps none.
 pub(super) fn counted(
     mut timeout: FailedOutcome,
     handed_back: Option<Result<DispatchOk, FailedOutcome>>,
@@ -93,6 +94,7 @@ pub(super) fn counted(
         timeout.usage = turn.usage;
         timeout.cost_usd = turn.cost_usd;
         timeout.cost_unpriced = turn.cost_unpriced;
+        timeout.access = turn.access;
     }
     timeout
 }

@@ -52,7 +52,7 @@
 //! launch resolves is the run's.
 
 use nika_schema::raw::{RawAction, RawAgentAction, RawWorkflow, VisionInput};
-use nika_schema::selection::task_candidates;
+use nika_schema::selection::task_routes;
 use nika_schema::types::RunEntropy;
 use nika_types::access::{AccessProtocol, AccessRequirement, HarnessRuntime};
 
@@ -108,8 +108,9 @@ pub(crate) fn scan(wf: &RawWorkflow) -> Vec<RunDeclFinding> {
 
 /// Every `agent:` task with each route its selection can take (its own `access:`, else the run's
 /// · [`nika_schema::selection`]): one for a literal, one per member of a choice an input picks,
-/// each judged as if it were written there. Nothing for a task the file selects no route for: its
-/// route resolves at launch, and the run judges it.
+/// then each alternative of its `fallback:` list, each judged as if it were written there (spec 01
+/// §run · Declared alternatives). Nothing for a task the file selects no route for: its route
+/// resolves at launch, and the run judges it.
 fn agent_routes(
     wf: &RawWorkflow,
 ) -> impl Iterator<Item = (&str, &RawAgentAction, AccessRequirement)> {
@@ -119,7 +120,7 @@ fn agent_routes(
             _ => None,
         })
         .flat_map(move |(task, agent)| {
-            (task_candidates(wf, task).into_iter())
+            (task_routes(wf, task).into_iter())
                 .map(move |asked| (task.id.value.as_str(), agent, asked))
         })
 }

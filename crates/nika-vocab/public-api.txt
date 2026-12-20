@@ -359,6 +359,7 @@ pub mod nika_vocab::glossary
 pub const nika_vocab::glossary::GLOSSARY: &[(&str, &str)]
 pub fn nika_vocab::glossary::entry(word: &str) -> core::option::Option<(&'static str, &'static str)>
 pub mod nika_vocab::keys
+pub const nika_vocab::keys::ACCESS_ALTERNATIVE_KEYS: &[&str]
 pub const nika_vocab::keys::AGENT_IMAGES_DRAW_KEYS: &[&str]
 pub const nika_vocab::keys::AGENT_IMAGES_KEYS: &[&str]
 pub const nika_vocab::keys::AGENT_KEYS: &[&str]
@@ -1789,6 +1790,7 @@ pub unsafe fn nika_vocab::run::RunEntropy::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_vocab::run::RunEntropy
 pub fn nika_vocab::run::RunEntropy::from(t: T) -> T
 #[non_exhaustive] pub struct nika_vocab::run::RunAccess
+pub nika_vocab::run::RunAccess::alternatives: alloc::vec::Vec<nika_types::access::fallback::AccessAlternative>
 pub nika_vocab::run::RunAccess::fallback: core::option::Option<nika_types::access::selection::AccessFallback>
 pub nika_vocab::run::RunAccess::profile: core::option::Option<alloc::string::String>
 pub nika_vocab::run::RunAccess::protocol: core::option::Option<nika_types::access::selection::AccessProtocol>
@@ -1797,6 +1799,7 @@ pub nika_vocab::run::RunAccess::via: core::option::Option<nika_vocab::run::Acces
 impl nika_vocab::run::RunAccess
 pub fn nika_vocab::run::RunAccess::new(via: core::option::Option<alloc::string::String>, protocol: core::option::Option<nika_types::access::selection::AccessProtocol>, fallback: core::option::Option<nika_types::access::selection::AccessFallback>) -> Self
 pub fn nika_vocab::run::RunAccess::requirement(&self, via: core::option::Option<alloc::string::String>) -> nika_types::access::selection::AccessRequirement
+pub fn nika_vocab::run::RunAccess::with_alternatives(self, alternatives: alloc::vec::Vec<nika_types::access::fallback::AccessAlternative>) -> Self
 pub fn nika_vocab::run::RunAccess::with_profile(self, profile: core::option::Option<alloc::string::String>) -> Self
 pub const fn nika_vocab::run::RunAccess::with_service_tier(self, service_tier: core::option::Option<nika_types::access::tier::ServiceTier>) -> Self
 pub fn nika_vocab::run::RunAccess::with_via(self, via: core::option::Option<nika_vocab::run::AccessVia>) -> Self
@@ -3272,6 +3275,7 @@ impl<T> core::convert::From<T> for nika_vocab::retry::RetryConfig
 pub fn nika_vocab::retry::RetryConfig::from(t: T) -> T
 impl<T> serde_core::de::DeserializeOwned for nika_vocab::retry::RetryConfig where T: for<'de> serde_core::de::Deserialize<'de>
 #[non_exhaustive] pub struct nika_vocab::RunAccess
+pub nika_vocab::RunAccess::alternatives: alloc::vec::Vec<nika_types::access::fallback::AccessAlternative>
 pub nika_vocab::RunAccess::fallback: core::option::Option<nika_types::access::selection::AccessFallback>
 pub nika_vocab::RunAccess::profile: core::option::Option<alloc::string::String>
 pub nika_vocab::RunAccess::protocol: core::option::Option<nika_types::access::selection::AccessProtocol>
@@ -3280,6 +3284,7 @@ pub nika_vocab::RunAccess::via: core::option::Option<nika_vocab::run::AccessVia>
 impl nika_vocab::run::RunAccess
 pub fn nika_vocab::run::RunAccess::new(via: core::option::Option<alloc::string::String>, protocol: core::option::Option<nika_types::access::selection::AccessProtocol>, fallback: core::option::Option<nika_types::access::selection::AccessFallback>) -> Self
 pub fn nika_vocab::run::RunAccess::requirement(&self, via: core::option::Option<alloc::string::String>) -> nika_types::access::selection::AccessRequirement
+pub fn nika_vocab::run::RunAccess::with_alternatives(self, alternatives: alloc::vec::Vec<nika_types::access::fallback::AccessAlternative>) -> Self
 pub fn nika_vocab::run::RunAccess::with_profile(self, profile: core::option::Option<alloc::string::String>) -> Self
 pub const fn nika_vocab::run::RunAccess::with_service_tier(self, service_tier: core::option::Option<nika_types::access::tier::ServiceTier>) -> Self
 pub fn nika_vocab::run::RunAccess::with_via(self, via: core::option::Option<nika_vocab::run::AccessVia>) -> Self

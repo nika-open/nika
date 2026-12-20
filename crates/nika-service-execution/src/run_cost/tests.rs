@@ -375,6 +375,56 @@ fn only_declared_free_lanes_are_judged() {
     );
 }
 
+/// An alternative of a task's `fallback:` list is judged as if it were the selection (spec 01
+/// §run · Declared alternatives): an agent loop whose alternative is a declared-free API route
+/// is refused by its task and that route's model, though its selection is paid.
+#[test]
+fn an_alternative_on_a_declared_free_route_is_judged_as_the_selection() {
+    use nika_providers::probe::{ExecutionLocus, ProviderProbe, ProviderReadiness};
+    let source = format!(
+        "nika: listed\nmodel: deepseek/deepseek-chat\npermits: {{}}\ntasks:\n  first:\n    \
+         agent:\n      prompt: text\n      max_tokens_total: 64\n      access:\n        via: \
+         deepseek\n        protocol: api\n        fallback:\n          - {{ via: openrouter, \
+         protocol: api, model: \"{FREE}\" }}\n"
+    );
+    let wf = parsed(&source);
+    let probes: Vec<ProviderProbe> = [
+        ("deepseek", "DEEPSEEK_API_KEY"),
+        ("openrouter", "OPENROUTER_API_KEY"),
+    ]
+    .into_iter()
+    .map(|(provider, env)| {
+        let ready = ProviderReadiness::new(
+            true,
+            true,
+            None,
+            None,
+            true,
+            ExecutionLocus::Cloud,
+            nika_types::access::AccessClass::Api,
+        );
+        ProviderProbe::new(
+            provider,
+            true,
+            true,
+            env,
+            false,
+            ready,
+            "https://fixture.invalid",
+        )
+    })
+    .collect();
+    let report = nika_check::check(&wf);
+    let plan = crate::access::resolve_plan_over(&wf, &report, None, None, &probes);
+    assert!(plan.is_admitted(), "{:?}", plan.refusal());
+    let refusal = declared_free_shape(&wf, &plan, &nika_providers::ProvidersConfig::new(), None)
+        .expect_err("the free alternative refuses an agent loop");
+    assert_eq!(
+        (refusal.task.as_str(), refusal.model.as_str(), refusal.shape),
+        ("first", FREE, "an agent loop")
+    );
+}
+
 /// The Run's `--model` names the lane a model-less task rides.
 #[test]
 fn the_run_override_names_the_lane_a_modelless_task_rides() {

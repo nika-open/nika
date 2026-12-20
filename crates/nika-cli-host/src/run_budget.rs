@@ -138,7 +138,7 @@ fn preflight_remaining(
         report,
         Some(budget),
         (model_override, bindings),
-        seated_on_harness,
+        (seated_on_harness, None),
         &nika_service_execution::access::provider_probes_env(),
         settled,
     ) {

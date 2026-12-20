@@ -64,6 +64,12 @@ pub(crate) struct UsageSplit {
     /// A harness's session model and how it was learned (`session_config` ·
     /// `confirmed_selection` · `accepted_request`): reported, never served.
     pub model_reported: Option<(String, &'static str)>,
+    /// The routes of the task's `fallback:` list it reached and why it left each (spec 17
+    /// §Routes tried): one compact JSON array as text. `None` for a task without a list.
+    pub routes_tried: Option<String>,
+    /// The receipt of each route of that list the task left once it dispatched on it, apart
+    /// (spec 01 §run · Four facts): one compact JSON array as text, `None` when none was.
+    pub route_receipts: Option<String>,
     /// Round-trips the transport sent for this task (1 = the seat
     /// answered first time · summed across a `schema:` task's re-asks
     /// like the meters). `None` = the verb reported no transport (a
@@ -193,6 +199,8 @@ impl UsageSplit {
             model_served: None,
             response_id: None,
             model_reported: None,
+            routes_tried: None,
+            route_receipts: None,
             attempts: None,
             waited_ms: None,
             retried_on: Vec::new(),
@@ -298,6 +306,8 @@ impl UsageSplit {
         let named = self.model_served.is_some()
             || self.response_id.is_some()
             || self.model_reported.is_some()
+            || self.routes_tried.is_some()
+            || self.route_receipts.is_some()
             || self.seat.is_some()
             || self.mcp_price.is_some();
         (self.has_signal() || named || self.attempts.is_some() || !self.inference_calls.is_empty())
@@ -376,6 +386,14 @@ pub(crate) fn push_usage_fields(
     if let Some((model, source)) = &split.model_reported {
         fields.push(("model_reported", s(model)));
         fields.push(("model_reported_source", s(source)));
+    }
+    for (key, text) in [
+        ("routes_tried", &split.routes_tried),
+        ("route_receipts", &split.route_receipts),
+    ] {
+        if let Some(text) = text {
+            fields.push((key, s(text)));
+        }
     }
     if let Some(seat) = &split.seat {
         seat.push(fields);

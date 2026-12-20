@@ -121,7 +121,7 @@ tasks:
 | `agent:` with `tools:`, `max_turns:`, `max_tokens_total:`, `nika:done` | open-ended work in a bounded loop | `06-code-review` |
 | `agent.skills:` | the loop should follow a `SKILL.md` | spec 02 §Agent Skills |
 | `for_each` over `agent:` | one read-only reviewer per item | `pr-review-fanout` |
-| `run.access: { via, protocol: acp \| api, fallback: none }` | the run must go through an agent application's seat (`codex`, `claude-code`) or a named API route | [seats and images](seats-and-images.md) |
+| `run.access: { via, protocol: acp \| api, fallback: none \| [alternatives] }` | the run must go through an agent application's seat (`codex`, `claude-code`) or a named API route | [seats and images](seats-and-images.md) |
 | `run.reasoning: { effort }` | the route offers a native effort the job needs | spec 01 §run |
 | `agent.images: { save }` | keep the images a seat draws during its turn | [seats and images](seats-and-images.md) |
 

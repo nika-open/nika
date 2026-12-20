@@ -101,9 +101,10 @@ impl NikaErrorCode for HarnessError {
                 retry_offered: true,
                 ..
             } => codes::NIKA_1804,
-            Self::Refused { .. } | Self::Selection { .. } | Self::TurnFailed { .. } => {
-                codes::NIKA_1805
-            }
+            Self::Refused { .. }
+            | Self::Selection { .. }
+            | Self::SelectionAfterPrompt { .. }
+            | Self::TurnFailed { .. } => codes::NIKA_1805,
         }
     }
 

@@ -62,6 +62,18 @@ pub const RUN_ENTROPY_MAP_KEYS: &[&str] = &["seeded"];
 /// misspelled `profile:` would silently run the application's default).
 pub const RUN_ACCESS_KEYS: &[&str] = &["via", "protocol", "fallback", "service_tier", "profile"];
 
+/// Keys of one alternative of a `fallback:` list (closed in both modes, spec 01 §run · Declared
+/// alternatives): a whole route of its own, with its own model and effort, and no list of its
+/// own.
+pub const ACCESS_ALTERNATIVE_KEYS: &[&str] = &[
+    "via",
+    "protocol",
+    "service_tier",
+    "profile",
+    "model",
+    "reasoning",
+];
+
 /// Keys of a `reasoning:` block, the run's or a task's own (closed).
 pub const RUN_REASONING_KEYS: &[&str] = &["effort"];
 

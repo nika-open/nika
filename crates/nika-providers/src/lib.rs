@@ -67,6 +67,7 @@ pub use nika_providers_access::resolve_access;
 pub mod retry;
 #[cfg(test)]
 mod retry_tests;
+pub mod served_nothing;
 pub use nika_providers_access::route_identity;
 #[cfg(test)]
 mod route_identity_observation_tests;
@@ -85,7 +86,7 @@ pub use key_check::{KeyCheck, check_key};
 pub use model_choice::{Delegation, ModelAsk, ModelChoice, ModelInventory, ModelOffer, ModelRole};
 pub use plan::{
     ExecutionAccessPlan, LaneVerdict, ModelNeed, PlanLane, PlanRefusal, ResolvedLane, RouteAsk,
-    RoutePlan, lane_label, resolve_execution_plan, resolve_execution_plan_declared,
+    RoutePlan, RouteWalk, lane_label, resolve_execution_plan, resolve_execution_plan_declared,
     resolve_execution_plan_for,
 };
 pub use probe::{KeyAuth, classify_http_status, classify_key_value};

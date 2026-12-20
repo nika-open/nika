@@ -203,7 +203,7 @@ these from this file alone.
 | `NIKA-VALUES-001` | the pre-flip envelope `vars:` block — dead since the E-split; classify each use into the authority its role commands ([04 §values](./04-variables.md)) | `validation_error` | false |
 | `NIKA-VALUES-002` | the pre-flip envelope `env:` block — dead since the E-split; a deployment knob is an `inputs:` entry with `required: false`, `exec.env` is one subprocess's OS environment ([04 §values](./04-variables.md)) | `validation_error` | false |
 | `NIKA-VALUES-003` | a value-namespace read outside the three-authority family (`inputs` · `const` · `secrets`) (`${{ params.X }}` and friends) ([04 §values](./04-variables.md)) | `validation_error` | false |
-| `NIKA-INFER-001` | provider call failed (HTTP error · provider refusal) | `provider_error` | engine-assessed |
+| `NIKA-INFER-001` | provider call failed (HTTP error · provider refusal) · on a task whose route declares a `fallback:` list, a route that served nothing (refused before the task's first request on it, on a seat before its prompt is sent · an API route's first request refused before any content by an answer typed as sign-in, billing or quota, a rate limit, region, permission, a model it does not serve, or a service unavailable that dispatched nothing · a seat's first turn answered as the route documents a turn not run) hands the task to the next alternative instead of failing it, while an untyped refusal, a refusal about the request's content and a seat's typed failure once its prompt was sent fail the task on that route, and the task fails with the code of the route in force once no route is left ([01 §run](./01-envelope.md#runaccess--runreasoning--the-route-and-the-native-effort-normative), Declared alternatives) | `provider_error` | engine-assessed |
 | `NIKA-INFER-003` | the provider reported no token usage for a priced model — the ledger cannot bill the call honestly (fail-closed · the usage-absence gate, R3-F1) | `validation_error` | false |
 | `NIKA-INFER-002` | structured output failed `schema:` validation, or a classification's answer does not fit the options offered: a `choice` that is not an offered key, `probabilities` that do not map exactly the offered keys to numbers in `[0, 1]`, a `confidence` that is neither such a number nor `null` ([02 §Classification](./02-verbs.md#classification--classify-normative)) (after any engine-internal retries) | `validation_error` | false |
 | `NIKA-INFER-004` | the provider spent tokens yet the visible answer is empty — a thinking model ate the budget on its reasoning trace (fail-closed · raise `max_tokens` or use a no-think variant) | `validation_error` | false |
@@ -262,7 +262,7 @@ these from this file alone.
 | `NIKA-DECIDE-002` | the evidence snapshot does not satisfy the bundle's evidence schema (type misfit · unauthorized source · integrity below the declared floor · undeclared key · [11 §evidence IR](./11-decision.md#evidence-ir-normative--g14)) | `validation_error` | false |
 | `NIKA-PORT-001` | a gateway artifact (deployment bundle · capabilities report · lowering report · fidelity report · authority delta) is malformed or violates its laws (an unknown promoted · a `permissive_unsafe` row without refusal · the disclosure ⊆-chain violated · a child authority exceeding its parent · [12 §errors](./12-gateway.md#errors-the-nika-port-namespace--new-in-this-chapter)) | `validation_error` | false |
 | `NIKA-PORT-002` | authority lowering is `permissive_unsafe` — the backend would allow what the declared boundary forbids · refused with the divergence witness ([12 §ExecutionBackend](./12-gateway.md#executionbackend--the-enforcement-contract-normative)) | `security_error` | false |
-| `NIKA-TIMEOUT-001` | task (or for_each iteration) exceeded `timeout:` | `timeout_error` | false |
+| `NIKA-TIMEOUT-001` | task (or for_each iteration) exceeded `timeout:` · on a task whose route declares a `fallback:` list, the clock bounds all its routes together, and a timeout never hands the task to an alternative ([01 §run](./01-envelope.md#runaccess--runreasoning--the-route-and-the-native-effort-normative)) | `timeout_error` | false |
 | `NIKA-CANCEL-001` | task cancelled (workflow failure gate · user cancellation) | `cancelled` | false |
 | `NIKA-ASSERT-001` | ⚰️ RESERVED, not emitted in v0.1 (the envelope key it judged was removed 2026-08-11) · an assertion claims a level the evidence does not support (a `StaticProof` the IR cannot decide · a mis-leveled obligation · [15 §assert](./15-proof.md#assert--the-authors-obligations-normative)) | `validation_error` | false |
 | `NIKA-LOCK-001` | a dependency resolved that `nika.lock` does not pin, or a hand-edited lock digest does not match ([15 §lock](./15-proof.md#nikalock--the-single-lock-normative--f7)) | `validation_error` | false |
@@ -390,6 +390,21 @@ A task MAY declare a `retry:` block. Retries apply to **transient** errors only 
 > that fails to evaluate, settles the task `failure` with the armor bypassed
 > ([03 §the dispatch pipeline](./03-dag.md#the-gate-algebra-v2-normative)).
 
+**Retry and declared alternatives.** On an `infer:` or `agent:` task whose
+route declares a `fallback:` list ([01 §run](./01-envelope.md#runaccess--runreasoning--the-route-and-the-native-effort-normative),
+Declared alternatives), `retry:` stays on the route in force: `max_attempts`
+counts the attempts on that route. The next alternative takes over once
+`retry:` allows no further attempt on it, and only when the route served
+nothing on every attempt, as 01 defines it: refused before the task's first
+request on it, or a first request refused before any content by an answer the
+route types as one that hands over. Any other failure (a timeout, a lost
+session, any other server error, an untyped refusal, a refusal about the
+request's content, a turn that emitted anything, an answer that fails its
+`schema:`) fails the task on the route in force once its retries are spent,
+with that route's code. `on_error:` fires once, on the last failure of the
+task, whichever route it came from. The task's `timeout:` bounds all its
+routes together.
+
 ### Syntax
 
 ```yaml
@@ -440,6 +455,7 @@ A v0.1-compliant engine MUST ·
 - Use the configured backoff between attempts
 - Only retry transient errors (`error.transient == true`) unless `on_codes` is configured
 - Surface the LAST error if all retries fail
+- On a task with declared alternatives, count `max_attempts` on each route, retry on the route in force only, hand the task to the next route only after that route served nothing on every attempt, and surface the error of the route in force when no route is left
 - Type every failure of a keyless effect-capable `nika:fetch` call `transient: false` ([§the effect-safe retry law](#the-effect-safe-retry-law-normative--issue-1371))
 
 ### The effect-safe retry law (normative · issue #1371)

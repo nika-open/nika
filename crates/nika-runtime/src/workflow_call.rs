@@ -231,11 +231,11 @@ where
                 cost_source,
                 cost_unpriced: None,
                 unpriced_inner_calls: out.unpriced_calls,
-                // F-P6 · the child's own trace attests its steps.
-                evidence: None,
+                evidence: None, // F-P6 · the child's own trace attests its steps.
                 // The child's own frames carry its metered calls' splits.
                 usage: None,
                 access: None,
+                served_nothing: None, // a child runs no route of a list
                 // spec 14 law 8 · the failed child rides the same typed row a
                 // success does (`outcome: "failure"`), not a text note.
                 child: out.trace.clone().map(Box::new),

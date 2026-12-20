@@ -191,11 +191,12 @@ pub fn declared_requirement(wf: &RawWorkflow) -> Option<AccessRequirement> {
 }
 
 /// The first selection that serves a task of `wf` and names a profile (`profile:`), as the file
-/// writes it: what a check reads a project's profile definitions for.
+/// writes it, an alternative of its `fallback:` list included (spec 01 §run · Declared
+/// alternatives): what a check reads a project's profile definitions for.
 #[must_use]
 pub fn declared_profile(wf: &RawWorkflow) -> Option<AccessRequirement> {
     (wf.tasks.iter())
-        .flat_map(|task| nika_schema::selection::task_candidates(wf, &task.value))
+        .flat_map(|task| nika_schema::selection::task_routes(wf, &task.value))
         .find(|asked| asked.profile.is_some())
 }
 
@@ -205,7 +206,7 @@ pub fn declared_profile(wf: &RawWorkflow) -> Option<AccessRequirement> {
 #[must_use]
 pub fn selects_a_path(wf: &RawWorkflow) -> bool {
     (wf.tasks.iter())
-        .flat_map(|task| nika_schema::selection::task_candidates(wf, &task.value))
+        .flat_map(|task| nika_schema::selection::task_routes(wf, &task.value))
         .any(|asked| asked.selects_path())
 }
 
@@ -331,8 +332,13 @@ fn own_effort<'w>(
     Selection::of_task(wf, task)?.own_effort()
 }
 
-/// `ask` under what `selection` asks of its route, its input read as `inputs` says.
+/// `ask` under what `selection` asks of its route, its input read as `inputs` says, with the
+/// routes its `fallback:` list declares, each with the model it names.
 fn asking(ask: RouteAsk, selection: Selection<'_>, inputs: RouteInputs<'_>) -> RouteAsk {
+    let alternatives = (selection.alternatives().into_iter())
+        .map(|(route, model)| (route, model.map(str::to_owned)))
+        .collect();
+    let ask = ask.with_alternatives(alternatives);
     let given = match inputs {
         RouteInputs::Given(inputs) => inputs,
         RouteInputs::NotGiven if selection.input().is_some() => {
@@ -372,7 +378,8 @@ pub use nika_runtime::first_modelless_task;
 /// `witness`. A refused lane carries `resolved: false` and its witnesses.
 /// A lane a task selects for itself also names it, `task`: two tasks on one
 /// model can ride two routes, and one row each says so. A check's row of a
-/// member of a choice that no default takes says `choice: true`.
+/// member of a choice that no default takes says `choice: true`, and a row of
+/// an alternative of a `fallback:` list names its place, `fallback`.
 #[must_use]
 pub fn lane_rows(plan: &ExecutionAccessPlan) -> Vec<Value> {
     plan.lanes()
@@ -381,8 +388,14 @@ pub fn lane_rows(plan: &ExecutionAccessPlan) -> Vec<Value> {
             if let (Some(task), Some(object)) = (row.task, json.as_object_mut()) {
                 object.insert("task".to_owned(), task.into());
             }
-            if let (false, Some(object)) = (row.taken, json.as_object_mut()) {
-                object.insert("choice".to_owned(), true.into());
+            match (row.alternative, json.as_object_mut()) {
+                (Some(at), Some(object)) => {
+                    object.insert("fallback".to_owned(), at.into());
+                }
+                (None, Some(object)) if !row.taken => {
+                    object.insert("choice".to_owned(), true.into());
+                }
+                _ => {}
             }
             json
         })

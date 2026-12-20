@@ -174,6 +174,8 @@ pub fn parse(yaml: &str, file_id: FileId, mode: ParseMode) -> Result<RawWorkflow
     workflow.run = envelope::parse_run(&cx, mapping)?;
     workflow.outputs = envelope::parse_outputs(&cx, mapping)?;
     workflow.tasks = tasks::parse_tasks(&cx, mapping)?;
+    // Two routes of a `fallback:` list are compared once each task's model is known.
+    run_access::alternatives::judge_lists(&workflow)?;
 
     Ok(workflow)
 }

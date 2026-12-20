@@ -221,6 +221,7 @@ impl nika_verb_agent::errors::VerbAgentError
 pub fn nika_verb_agent::errors::VerbAgentError::details_of(err: &dyn nika_error::traits::NikaErrorCode) -> core::option::Option<serde_json::value::Value>
 pub fn nika_verb_agent::errors::VerbAgentError::spend(&self) -> core::option::Option<&nika_types::cost::SpendOnFailure>
 pub fn nika_verb_agent::errors::VerbAgentError::with_spend(self, incurred: nika_types::cost::SpendOnFailure) -> Self
+pub fn nika_verb_agent::errors::VerbAgentError::witnessed(&self, lane: nika_types::access::AccessPlan) -> nika_types::access::AccessPlan
 impl core::error::Error for nika_verb_agent::errors::VerbAgentError
 pub fn nika_verb_agent::errors::VerbAgentError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
 impl core::fmt::Debug for nika_verb_agent::errors::VerbAgentError
@@ -337,6 +338,7 @@ pub fn nika_verb_agent::observe::AgentEvent::image_row(&self, attempt: u32, iter
 pub fn nika_verb_agent::observe::AgentEvent::is_harness_image(&self) -> bool
 pub fn nika_verb_agent::observe::AgentEvent::record_into(log: &mut alloc::vec::Vec<Self>, event: &Self)
 pub fn nika_verb_agent::observe::AgentEvent::settle_image(&mut self, later: &Self) -> bool
+pub fn nika_verb_agent::observe::AgentEvent::shows_a_request(&self) -> bool
 impl core::clone::Clone for nika_verb_agent::observe::AgentEvent
 pub fn nika_verb_agent::observe::AgentEvent::clone(&self) -> nika_verb_agent::observe::AgentEvent
 impl core::cmp::PartialEq for nika_verb_agent::observe::AgentEvent
@@ -680,6 +682,7 @@ pub fn nika_verb_agent::observe::AgentEvent::image_row(&self, attempt: u32, iter
 pub fn nika_verb_agent::observe::AgentEvent::is_harness_image(&self) -> bool
 pub fn nika_verb_agent::observe::AgentEvent::record_into(log: &mut alloc::vec::Vec<Self>, event: &Self)
 pub fn nika_verb_agent::observe::AgentEvent::settle_image(&mut self, later: &Self) -> bool
+pub fn nika_verb_agent::observe::AgentEvent::shows_a_request(&self) -> bool
 impl core::clone::Clone for nika_verb_agent::observe::AgentEvent
 pub fn nika_verb_agent::observe::AgentEvent::clone(&self) -> nika_verb_agent::observe::AgentEvent
 impl core::cmp::PartialEq for nika_verb_agent::observe::AgentEvent
@@ -948,6 +951,7 @@ impl nika_verb_agent::errors::VerbAgentError
 pub fn nika_verb_agent::errors::VerbAgentError::details_of(err: &dyn nika_error::traits::NikaErrorCode) -> core::option::Option<serde_json::value::Value>
 pub fn nika_verb_agent::errors::VerbAgentError::spend(&self) -> core::option::Option<&nika_types::cost::SpendOnFailure>
 pub fn nika_verb_agent::errors::VerbAgentError::with_spend(self, incurred: nika_types::cost::SpendOnFailure) -> Self
+pub fn nika_verb_agent::errors::VerbAgentError::witnessed(&self, lane: nika_types::access::AccessPlan) -> nika_types::access::AccessPlan
 impl core::error::Error for nika_verb_agent::errors::VerbAgentError
 pub fn nika_verb_agent::errors::VerbAgentError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
 impl core::fmt::Debug for nika_verb_agent::errors::VerbAgentError

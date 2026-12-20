@@ -400,7 +400,11 @@ fn spend_rows(cost: &nika_check::CostCeiling) -> Vec<String> {
 fn beyond_row(cost: &nika_check::CostCeiling) -> Option<String> {
     let named: Vec<String> = (cost.tasks.iter())
         .filter(|task| task.reasoning_beyond)
-        .map(|task| format!("`{}` ({})", task.task, task.model.as_deref().unwrap_or("?")))
+        .map(|task| {
+            // The route that reasons beyond its bound, which a `fallback:` list may name apart.
+            let model = task.reasoning_model.as_deref().or(task.model.as_deref());
+            format!("`{}` ({})", task.task, model.unwrap_or("?"))
+        })
         .collect();
     (!named.is_empty()).then(|| {
         format!(

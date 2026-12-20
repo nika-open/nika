@@ -102,8 +102,9 @@ pub use media_quote::{
     media_cap_hold, media_cap_refusal, media_cap_remedy, media_quote, media_spend_unpriced,
 };
 pub use rendered::{
-    effective_workflow, model_choice, priciest_model, rendered_collections, rendered_models,
-    resolve_model_expr, resolved_infer_models, resolved_task_models, with_model_override,
+    alternative_task_models, effective_workflow, model_choice, priciest_model,
+    rendered_collections, rendered_models, resolve_model_expr, resolved_infer_models,
+    resolved_task_models, with_model_override,
 };
 pub use static_ref::{bare_static_ref, static_literal_of};
 pub use task_scope::scope_to_task;

@@ -664,26 +664,30 @@ pub fn declared_free_shape(
             RawAction::Agent(a) => (a.model.as_ref(), None),
             _ => continue,
         };
-        let Some(model) = declared.map(|m| m.value.as_str()).or(fallback) else {
+        let Some(task_model) = declared.map(|m| m.value.as_str()).or(fallback) else {
             continue;
         };
-        // The task's own route decides whether its call rides the declared-free API lane.
-        let route = plan.task(&task.value.id.value);
-        if !route.lane(model).is_some_and(api) {
-            continue;
-        }
-        let Some(max) = declared_free_max(model, config) else {
-            continue;
-        };
-        // This first slice admits direct infer only: an agent loop (tools,
-        // turns, its own output bounds) stays refused on a free route.
-        let shape = infer.map_or(Some("an agent loop"), |a| free_infer_shape(a, max));
-        if let Some(shape) = shape {
-            return Err(FreeShapeRefusal {
-                task: task.value.id.value.clone(),
-                model: (*model).to_owned(),
-                shape,
-            });
+        // Each route of the task decides whether its call rides a declared-free API lane: the
+        // selection, then each alternative of its `fallback:` list with the model it names
+        // (spec 01 §run · Declared alternatives: every route judged as if it were the selection).
+        for (route, own) in plan.task_routes_with_models(&task.value.id.value) {
+            let model = own.unwrap_or(task_model);
+            if !route.lane(model).is_some_and(api) {
+                continue;
+            }
+            let Some(max) = declared_free_max(model, config) else {
+                continue;
+            };
+            // This first slice admits direct infer only: an agent loop (tools,
+            // turns, its own output bounds) stays refused on a free route.
+            let shape = infer.map_or(Some("an agent loop"), |a| free_infer_shape(a, max));
+            if let Some(shape) = shape {
+                return Err(FreeShapeRefusal {
+                    task: task.value.id.value.clone(),
+                    model: model.to_owned(),
+                    shape,
+                });
+            }
         }
     }
     Ok(any_free)

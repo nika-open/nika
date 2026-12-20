@@ -120,6 +120,12 @@ impl BufferingObserver {
             .cloned()
     }
 
+    /// Whether an event buffered from `start` on (the attempt's own) is one `seen` names.
+    /// Poisoned evidence reads as seen: what it guards fails closed.
+    pub(crate) fn any_since(&self, start: usize, seen: impl Fn(&AgentEvent) -> bool) -> bool {
+        (self.events.lock()).map_or(true, |e| e.get(start..).is_some_and(|e| e.iter().any(seen)))
+    }
+
     /// Take the buffered events (poisoning recovers the inner state —
     /// telemetry must never panic a run).
     pub(crate) fn into_events(self) -> Vec<AgentEvent> {

@@ -287,6 +287,7 @@ fn every_refused_route_is_listed_and_only_a_taken_one_refuses() {
                 taken: refused("antigravity is not signed in"),
                 others: vec![refused("claude-code is not installed")],
                 open: false,
+                alternatives: Vec::new(),
             },
         )],
     };

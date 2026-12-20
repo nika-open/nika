@@ -953,7 +953,7 @@ async fn a_held_model_is_selected_before_the_mode_and_must_hold_until_the_prompt
             assert_eq!(confined(&events)[0].0.as_deref(), Some("default"));
             continue;
         }
-        let Some(HarnessError::Selection { reason }) = error else {
+        let Some(HarnessError::Selection { reason, .. }) = error else {
             panic!("a held model that moved before the prompt refuses, got {error:?}");
         };
         assert!(

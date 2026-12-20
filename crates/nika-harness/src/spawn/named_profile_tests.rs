@@ -181,7 +181,7 @@ async fn a_name_that_is_not_kebab_case_refuses_before_any_process() {
             panic!("{name:?}: refused before the session");
         };
         assert!(
-            matches!(&error, HarnessError::Selection { reason } if reason.contains("kebab-case")),
+            matches!(&error, HarnessError::Selection { reason, .. } if reason.contains("kebab-case")),
             "{name:?}: a kebab-case refusal"
         );
         assert_eq!(launches(dir.path()), Vec::<Vec<String>>::new(), "{name:?}");
@@ -198,7 +198,7 @@ async fn a_seat_with_no_profile_binding_refuses_before_any_process() {
     let Err(error) = seat(dir.path(), "codex").run_agent(request).await else {
         panic!("refused before the session");
     };
-    let HarnessError::Selection { reason } = &error else {
+    let HarnessError::Selection { reason, .. } = &error else {
         panic!("a selection refusal");
     };
     assert_eq!(
@@ -249,7 +249,7 @@ async fn a_one_shot_completion_refuses_a_named_profile_before_any_process() {
     .expect("the codex row has an audited one-shot");
     let request =
         HarnessRequest::new("p", dir.path()).with_requested_profile(Some("draw".to_owned()));
-    let Err(HarnessError::Selection { reason }) = one_shot.named_profile(&request) else {
+    let Err(HarnessError::Selection { reason, .. }) = one_shot.named_profile(&request) else {
         panic!("a selection refusal");
     };
     assert_eq!(

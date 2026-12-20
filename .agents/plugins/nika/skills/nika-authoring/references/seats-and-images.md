@@ -13,7 +13,31 @@ beside its `model:` (spec 01 §run):
 |---|---|---|
 | `run.access.via` | a kebab-case id | an agent application (`codex`, `claude-code`; `nika run --help` lists the seats under `--access`) or an API provider id (`openai`) |
 | `run.access.protocol` | `acp` or `api` | `acp`: an Agent Client Protocol session with the application · `api`: the route's inference API |
-| `run.access.fallback` | `none` | the only value, and the meaning of an omitted `fallback`: no other route, protocol or model replaces the declared one |
+| `run.access.fallback` | `none`, or a list of 1 to 4 alternatives | `none` (also an omitted `fallback`): no other route, protocol or model replaces the declared one · a list: the routes that take its place, in order, only when the route before served nothing |
+
+- A `fallback:` list names whole routes, each `{ via, protocol, service_tier,
+  profile, model, reasoning }` with literal values, all of the selection's
+  protocol (a list needs `via:` and `protocol:` beside it): an API never
+  stands in for a seat, nor the reverse. An alternative's `model:` defaults to
+  the task's, its `reasoning:` to no effort. The next route runs only when the
+  one before served nothing (at launch: no adapter or sign-in, an unknown route
+  id, or a protocol, profile, model, tier or effort the route does not offer;
+  a session that refused the selection before its prompt; an API's first
+  request refused as
+  a billing refusal, a spent quota, a rate limit, a refused key or an unserved
+  model), never
+  after a timeout, a lost session or any output, so the same work is never
+  paid twice. `nika check` judges each alternative as the selection, and the
+  task's terminal frame records `routes_tried`:
+
+  ```yaml
+  run:
+    access:
+      via: codex
+      protocol: acp
+      fallback:
+        - { via: claude-code, protocol: acp, model: anthropic/claude-sonnet-4-6 }
+  ```
 
 - An `infer:` or `agent:` task takes `access:` and `reasoning:` beside its
   `model:`, in the same shapes. A task's `access:` replaces the run's whole (a

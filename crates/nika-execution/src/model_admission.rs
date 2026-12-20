@@ -71,6 +71,15 @@ pub fn model_admission_findings_for_plan(
                 .map(|(refusal, _)| format!("model `{model}`: {}", refusal.why)),
         );
     }
+    // An alternative's own `model:` is judged as the selection's: the form law holds everywhere
+    // (spec 01 §run · Declared alternatives); its route's offer is the plan's to judge.
+    for (task, model) in nika_check::analyzer::alternative_task_models(workflow) {
+        if let Some(refusal) = (nika_providers::resolve_refusal(&model))
+            .filter(|refusal| refusal.code.is_some() && !nika_providers::seat_namespace(&model))
+        {
+            findings.push(format!("model `{model}` (task `{task}`): {}", refusal.why));
+        }
+    }
     findings.extend(
         nika_check::thinking_findings(workflow)
             .into_iter()
@@ -225,6 +234,27 @@ mod tests {
         assert_eq!(
             model_admission_findings(&literal, None),
             Vec::<String>::new()
+        );
+    }
+
+    /// An alternative's own `model:` is judged as the selection's at launch too (spec 01 §run ·
+    /// Declared alternatives): a prefix the stdlib does not list refuses before any effect.
+    #[test]
+    fn an_alternative_whose_provider_is_unknown_is_refused_at_launch() {
+        let wf = nika_schema::parse(
+            "nika: listed\nmodel: openai/gpt-5.5\nrun:\n  access:\n    via: codex\n    \
+             protocol: acp\n    fallback:\n      - { via: claude-code, protocol: acp, model: \
+             fakecloud/agent-model }\ntasks:\n  greet:\n    agent: { prompt: hi }\n",
+            nika_schema::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("fixture");
+        let findings = model_admission_findings(&wf, None);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(
+            findings[0].starts_with("model `fakecloud/agent-model` (task `greet`): "),
+            "{}",
+            findings[0]
         );
     }
 }

@@ -68,7 +68,10 @@ impl BudgetVerdict {
             report,
             Some(cap),
             effective,
-            nika_runtime::seated_on_harness(wf, effective, plan),
+            (
+                nika_runtime::seated_on_harness(wf, effective, plan),
+                Some(plan),
+            ),
             &nika_service_execution::access::provider_probes_env(),
             &BTreeSet::new(),
         )

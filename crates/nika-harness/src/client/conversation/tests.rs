@@ -993,7 +993,7 @@ async fn a_conversation_never_selects_a_model_through_the_legacy_list() {
             None,
             "nothing follows session/new on {profile:?}"
         );
-        let Err(HarnessError::Selection { reason }) = opened else {
+        let Err(HarnessError::Selection { reason, .. }) = opened else {
             panic!("a selection refusal on {profile:?}: {opened:?}");
         };
         assert!(

@@ -59,7 +59,10 @@ pub(crate) fn gates_with_transport(
         (model_override, overrides),
         // With no frozen plan the run is judged unseated: a declared seat id alone does not
         // prove that a seat is attached for every call.
-        plan.is_some_and(|plan| seated_on_harness(wf, (model_override, overrides), plan)),
+        (
+            plan.is_some_and(|plan| seated_on_harness(wf, (model_override, overrides), plan)),
+            plan,
+        ),
         probes,
         settled,
     ) {
@@ -123,8 +126,8 @@ pub fn seated_on_harness(
     let calls = resolved_task_models(wf, model_override, overrides);
     !calls.is_empty()
         && (calls.iter()).all(|(task, model)| {
-            plan.task_routes(task)
-                .all(|route| route.seat_for(model).is_some())
+            (plan.task_routes_with_models(task))
+                .all(|(route, own)| route.seat_for(own.unwrap_or(model)).is_some())
         })
 }
 
@@ -166,7 +169,9 @@ pub fn task_seats(
             seats.push(seat);
         }
     };
-    for route in plan.task_routes(&task.id.value) {
+    // Each alternative of a `fallback:` list is judged as the selection, with the model it names.
+    for (route, own) in plan.task_routes_with_models(&task.id.value) {
+        let model = own.unwrap_or(model);
         match route.requirement() {
             Some(asked) => push(
                 (route.seat_for(model).or_else(|| named(asked))).map(|seat| TaskSeat {
@@ -341,14 +346,14 @@ pub fn first_modelless_task(wf: &RawWorkflow) -> Option<&str> {
 }
 
 /// The first model-less task whose route under `plan` spawns no seat: it rides a seat or
-/// nothing, so it has no path ([`modelless_refusal`]). Each task asks its own route: a seat
-/// another task's route spawns does not serve it.
+/// nothing, so it has no path ([`modelless_refusal`]). Each task asks the route it starts on (the
+/// first of its `fallback:` list a launch admits): a seat another route spawns does not serve it.
 #[must_use]
 pub fn first_unseated_modelless_task<'w>(
     wf: &'w RawWorkflow,
     plan: &ExecutionAccessPlan,
 ) -> Option<&'w str> {
-    modelless_tasks(wf).find(|task| plan.task(task).seat().is_none())
+    modelless_tasks(wf).find(|task| plan.task_start(task).seat().is_none())
 }
 
 /// The `infer:`/`agent:` tasks without a task or envelope model, in file order.
@@ -578,7 +583,7 @@ pub fn budget_floor_refusal_bound_over(
         report,
         budget,
         (model_override, overrides),
-        seated_on_harness,
+        (seated_on_harness, None),
         probes,
         &BTreeSet::new(),
     )
@@ -593,13 +598,18 @@ pub fn budget_floor_refusal_bound_over(
 /// answer was never recorded. Every `when:` branch already prices closed on
 /// this cheapest path, so an answer that closes one costs nothing there.
 /// With nothing settled this is [`budget_floor_refusal_bound_over`].
+///
+/// A task whose route declares a `fallback:` list is priced at the route the frozen `plan`
+/// starts it on (the first a launch admits, as its walk takes it, [`nika_providers::RouteWalk`]);
+/// without a plan, at the conservative floor the check prices, the highest a priced route of the
+/// list can start at.
 #[must_use]
 pub fn budget_floor_refusal_remaining(
     wf: &RawWorkflow,
     report: &CheckReport,
     budget: Option<f64>,
     (model_override, overrides): (Option<&str>, &BTreeMap<String, Value>),
-    seated_on_harness: bool,
+    (seated_on_harness, plan): (bool, Option<&ExecutionAccessPlan>),
     probes: &[ProviderProbe],
     settled: &BTreeSet<String>,
 ) -> Option<RuntimeError> {
@@ -642,12 +652,28 @@ pub fn budget_floor_refusal_remaining(
             .map(|call| call.min_path_total_usd)
             .sum::<f64>()
     } else {
-        cost.min_path_total_usd
+        start_floor(&cost, plan)
     };
     let floor =
         models_floor + priced_builtin_floor(&unsettled(wf, settled)) + mcp_floor(report, settled);
     let message = floor_refusal(floor, budget)?;
     Some(RuntimeError::BudgetFloor { message })
+}
+
+/// The cheapest-path floor of `cost`, each task whose route declares a `fallback:` list priced at
+/// the route the frozen `plan` starts it on: the first route its launch admits, as its walk
+/// takes it. Without a plan, or for a route whose price is unknown, the floor the check priced
+/// (the highest a priced route of the list can start at).
+fn start_floor(cost: &CostCeiling, plan: Option<&ExecutionAccessPlan>) -> f64 {
+    let Some(plan) = plan else {
+        return cost.min_path_total_usd;
+    };
+    cost.min_path_from(|task| {
+        let (id, routes) = (&task.task, &task.routes);
+        let listed = routes.len() >= 2 && plan.task_route_count(id) == routes.len();
+        let first = routes.first().map(String::as_str);
+        listed.then(|| nika_providers::RouteWalk::of(Some(plan), id, first).route())
+    })
 }
 
 /// The cost envelope of the work still to run: `cost` without the tasks in

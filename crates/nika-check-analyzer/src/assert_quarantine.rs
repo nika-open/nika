@@ -22,8 +22,16 @@
 //! A writer the assert waits for (through a `with:` read, an `after:` entry or
 //! a `group.<name>` fold, directly or through other tasks) has settled before
 //! the assert runs: no gate on the assert can apply to it, so it is not
-//! listed. When no writer is left, the assert already runs before every
-//! write it can stop and the hint is silent.
+//! listed. A `nika:write` that only creates its file (only a literal
+//! `overwrite: false`: the builtin's `overwrite` defaults to `true`), under
+//! the assert's own `when:`, the same expression over the same bound values,
+//! runs beside it under one condition: the pair is the form with no extra
+//! wave, and a red assert fails the run, whose teardown moves the file that
+//! writer created, so it is not listed either. A `nika:edit`, or a write that
+//! may replace a file (no `overwrite:`, or any other value), is still listed:
+//! a file that existed before the run stays in place with the failed run's
+//! bytes.
+//! When no writer is left, the hint is silent.
 //!
 //! The gate each listed writer is told to take must clear the hint and raise
 //! no other. A writer that reads the assert's `.error` writes the record of
@@ -43,6 +51,7 @@ use std::fmt::Write as _;
 
 use nika_schema::raw::{RawAction, RawTask, RawWorkflow};
 use nika_schema::types::AfterPredicate;
+use serde_json::Value;
 
 use crate::edges::{EdgeKind, SettledState, derive_edges};
 
@@ -51,12 +60,11 @@ use crate::edges::{EdgeKind, SettledState, derive_edges};
 #[must_use]
 pub fn scan(wf: &RawWorkflow) -> Vec<(String, String)> {
     let mut rows = Vec::new();
-    let writers: Vec<&str> = wf
+    let writers: Vec<&RawTask> = wf
         .tasks
         .iter()
         .map(|task| &task.value)
         .filter(|t| moves_on_a_failed_run(t))
-        .map(|t| t.id.value.as_str())
         .collect();
     if writers.is_empty() {
         return rows;
@@ -71,9 +79,11 @@ pub fn scan(wf: &RawWorkflow) -> Vec<(String, String)> {
         let gated = graph.cancelled_when(id, SettledState::Failure);
         let on_failure = graph.cancelled_when(id, SettledState::Success);
         let upstream = graph.upstream_of(id);
+        let condition = guard(t);
         let open: Vec<&str> = writers
             .iter()
-            .copied()
+            .filter(|w| condition.is_none() || guard(w) != condition || !creates_its_file(w))
+            .map(|w| w.id.value.as_str())
             .filter(|w| !gated.contains(w) && !upstream.contains(*w))
             .collect();
         if open.is_empty() {
@@ -134,6 +144,39 @@ fn ticked(ids: &[&str]) -> String {
         .map(|w| format!("`{w}`"))
         .collect::<Vec<_>>()
         .join(" · ")
+}
+
+/// What a task's `when:` expression tests: its text with whitespace folded, and
+/// the value each `with.<name>` it reads is bound to. `None` without an
+/// expression (no `when:`, or a literal one).
+fn guard(t: &RawTask) -> Option<(String, Vec<Option<&Value>>)> {
+    let source = t.when.as_ref()?.value.as_expr()?;
+    let text = source.split_whitespace().collect::<Vec<_>>().join(" ");
+    let bound = text
+        .match_indices("with.")
+        .map(|(at, _)| {
+            let name: String = text[at + "with.".len()..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            (t.with.iter())
+                .find(|(key, _)| key.value == name)
+                .map(|(_, value)| &value.value)
+        })
+        .collect();
+    Some((text, bound))
+}
+
+/// A `nika:write` that only creates its file: only a literal `overwrite: false` (the builtin's
+/// default is `true`), so a write that settles `Success` made a new file, which the teardown of
+/// a failed run moves. An edit, or a write that may replace a file, leaves that file in place
+/// with its new bytes.
+fn creates_its_file(t: &RawTask) -> bool {
+    let RawAction::Invoke(invoke) = &t.action else {
+        return false;
+    };
+    let overwrite = (invoke.args.as_ref()).and_then(|args| args.value.get("overwrite"));
+    invokes(t, "nika:write") && overwrite.is_some_and(|value| value.as_bool() == Some(false))
 }
 
 /// A writer whose created file the teardown moves when the run fails: not
@@ -237,5 +280,95 @@ impl<'w> Graph<'w> {
             }
         }
         dead
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::scan;
+    use nika_schema::{FileId, ParseMode, parse};
+
+    fn rows(tasks: &str) -> Vec<String> {
+        let wf = parse(
+            &format!("nika: q\ntasks:\n  src:\n    invoke: {{ tool: nika:jq, args: {{ input: 1, expression: . }} }}\n  other:\n    invoke: {{ tool: nika:jq, args: {{ input: 1, expression: . }} }}\n{tasks}"),
+            FileId::new(0),
+            ParseMode::Strict,
+        )
+        .expect("fixture");
+        scan(&wf).into_iter().map(|(id, _)| id).collect()
+    }
+
+    const CHECK: &str = "  check:\n    with: { ok: \"${{ tasks.src.output }}\" }\n    when: ${{ with.ok == 1 }}\n    invoke: { tool: nika:assert, args: { condition: \"${{ with.ok == 1 }}\", message: no } }\n";
+
+    fn save(with: &str, when: &str) -> String {
+        writer(
+            with,
+            when,
+            "tool: nika:write, args: { path: out/a.json, content: x }",
+        )
+    }
+
+    fn writer(with: &str, when: &str, call: &str) -> String {
+        format!("  save:\n{with}{when}    invoke: {{ {call} }}\n")
+    }
+
+    const SAME_WITH: &str = "    with: { ok: \"${{ tasks.src.output }}\" }\n";
+    const SAME_WHEN: &str = "    when: ${{ with.ok == 1 }}\n";
+
+    /// A write that only creates its file (a literal `overwrite: false`) beside its check, under
+    /// the same `when:` over the same value, needs no extra wave: a red check fails the run and
+    /// the new file moves to quarantine. The hint leaves it out.
+    #[test]
+    fn a_write_under_the_check_s_own_when_is_not_listed() {
+        let refusing = writer(
+            SAME_WITH,
+            "    when: ${{ with.ok  ==  1 }}\n",
+            "tool: nika:write, args: { path: out/a.json, content: x, overwrite: false }",
+        );
+        assert!(rows(&format!("{CHECK}{refusing}")).is_empty());
+    }
+
+    /// A write that may replace a file (no `overwrite:`, whose default is `true`, or any value
+    /// but a literal `false`), or an edit, under the same `when:` is still listed: a file that
+    /// existed before the run stays in place with the failed run's bytes.
+    #[test]
+    fn a_write_that_may_replace_a_file_under_the_check_s_when_is_listed() {
+        for call in [
+            "tool: nika:write, args: { path: .nika/state/q/seen.json, content: x, overwrite: true }",
+            "tool: nika:write, args: { path: out/a.json, content: x, overwrite: \"${{ with.ok }}\" }",
+            "tool: nika:edit, args: { path: notes.md, find: a, replace: b }",
+        ] {
+            let same = writer(SAME_WITH, SAME_WHEN, call);
+            assert_eq!(rows(&format!("{CHECK}{same}")), ["check"], "{call}");
+        }
+        let same = save(SAME_WITH, "    when: ${{ with.ok  ==  1 }}\n");
+        assert_eq!(rows(&format!("{CHECK}{same}")), ["check"]);
+    }
+
+    /// The hint still names a write the check does not stop: no `when:`, the
+    /// same `when:` over another value, or another `when:`.
+    #[test]
+    fn a_write_beside_the_check_under_another_condition_is_listed() {
+        for writer in [
+            save("", ""),
+            save(
+                "    with: { ok: \"${{ tasks.other.output }}\" }\n",
+                "    when: ${{ with.ok == 1 }}\n",
+            ),
+            save(
+                "    with: { ok: \"${{ tasks.src.output }}\" }\n",
+                "    when: ${{ with.ok == 2 }}\n",
+            ),
+        ] {
+            assert_eq!(rows(&format!("{CHECK}{writer}")), ["check"], "{writer}");
+        }
+        // An assert with no `when:` lists the writer whatever its own.
+        let bare = CHECK.replace("    when: ${{ with.ok == 1 }}\n", "");
+        let guarded = save(
+            "    with: { ok: \"${{ tasks.src.output }}\" }\n",
+            "    when: ${{ with.ok == 1 }}\n",
+        );
+        assert_eq!(rows(&format!("{bare}{guarded}")), ["check"]);
     }
 }

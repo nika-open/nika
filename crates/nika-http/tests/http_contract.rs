@@ -445,6 +445,49 @@ async fn a_self_redirect_is_a_loop_before_the_limit() {
     assert_eq!(hops.len(), 2);
 }
 
+/// #2388 · a request that names the statuses it accepts has any other answer handed over at its
+/// head, its body unread: past the cap, cut or whole, the status is what comes back. An accepted
+/// one is read as before, and a request that names none has every body read.
+#[tokio::test]
+async fn an_answer_outside_the_accepted_statuses_is_handed_over_unread() {
+    use nika_kernel::io::http::AcceptedStatuses;
+    let _guard = net_guard();
+    let page = "x".repeat(64);
+    let answer = |length: usize| {
+        format!(
+            "HTTP/1.1 404 Not Found\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{page}"
+        )
+    };
+    for (length, cap) in [(64, 8), (900, 1024), (64, 1024)] {
+        let client = mechanics_client_with(|config| config.max_response_bytes = cap);
+        let addr = serve(vec![answer(length)]).await;
+        for accepted in [
+            AcceptedStatuses::Success,
+            AcceptedStatuses::Listed(vec![200, 410]),
+        ] {
+            let mut request = HttpRequest::get(format!("http://{addr}/"));
+            request.accepted = Some(accepted);
+            let answered = client.get(request).await.expect("the head is the answer");
+            assert_eq!((answered.status, answered.body.len()), (404, 0));
+            assert_eq!(answered.headers["content-length"], length.to_string());
+            assert_eq!(answered.hops.len(), 1);
+        }
+        let mut request = HttpRequest::get(format!("http://{addr}/"));
+        request.accepted = Some(AcceptedStatuses::Listed(vec![404]));
+        let read = client.get(request).await;
+        let unnamed = client
+            .get(HttpRequest::get(format!("http://{addr}/")))
+            .await;
+        for read in [read, unnamed] {
+            match (length, cap) {
+                (64, 8) => assert!(matches!(read, Err(HttpError::TooLarge { max: 8, .. }))),
+                (900, _) => assert!(matches!(read, Err(HttpError::Connection { .. }))),
+                _ => assert_eq!(read.expect("a whole body").body.as_ref(), page.as_bytes()),
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn missing_location_on_redirect_is_an_error() {
     let _net = net_guard();

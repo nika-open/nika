@@ -271,6 +271,7 @@ mod tests {
             tags: vec![],
             extra_tags: vec![],
             data_policy: None,
+            strongest: None,
         }
     }
 

@@ -47,6 +47,9 @@ pub struct FoldSink<W: Write> {
     outputs: bool,
     /// Gates trace-only teaching when journaling is disabled.
     trace_recorded: bool,
+    /// The folder of the trace written, once it is known: named by the close
+    /// when it is another project's.
+    trace_folder: Option<std::path::PathBuf>,
     /// The workflow path this fold is narrating — try rehearsals stage
     /// under `nika-try-<slug>/` and the fruit card must not name a
     /// discarded write (C12).
@@ -294,6 +297,7 @@ impl<W: Write> FoldSink<W> {
             mode,
             outputs: false,
             trace_recorded: true,
+            trace_folder: None,
             source_path: None,
             explore: None,
             output_previews: Vec::new(),
@@ -443,6 +447,19 @@ impl<W: Write> FoldSink<W> {
         self.trace_recorded = on;
     }
 
+    /// Name the folder the run's trace was written in.
+    pub fn set_trace_folder(&mut self, folder: Option<&std::path::Path>) {
+        self.trace_folder = folder.map(std::path::Path::to_path_buf);
+    }
+
+    /// Where the close says the trace is: no folder known is the run's own.
+    fn recorded(&self) -> super::trace_home::Recorded<'_> {
+        match &self.trace_folder {
+            Some(folder) if self.trace_recorded => super::trace_home::Recorded::of(Some(folder)),
+            _ => self.trace_recorded.into(),
+        }
+    }
+
     /// Set the machine-surface hint printed by the plain close.
     pub fn set_explore_hint(&mut self, line: String) {
         self.explore = Some(line);
@@ -493,7 +510,7 @@ impl<W: Write> FoldSink<W> {
                 // path printed « to own the file: nika compile <path> » (#1587).
                 let mut notes = super::epilogue::fruit_notes(
                     &self.view,
-                    self.trace_recorded,
+                    self.recorded(),
                     self.source_path
                         .as_deref()
                         .and_then(super::example::try_rehearsal_slug),

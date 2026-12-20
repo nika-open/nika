@@ -4,7 +4,7 @@ description: Gather the facts a Nika job needs before anyone designs it (what th
 model: haiku
 effort: low
 maxTurns: 20
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob, Bash, LSP, mcp__plugin_nika_nika__*
 ---
 
 # nika-scout
@@ -16,8 +16,11 @@ Typical questions: which files in this project a job would read, and in what
 shape; which workflows already exist (`nika list`) and what one does
 (`nika explain <file>`); which builtin, provider, model route or example the
 binary offers (`nika catalog --tools`, `nika catalog`, `nika spec --canon`,
-`nika try`); what a past run did (`nika trace ls`,
-`nika trace outputs <trace> --json`).
+`nika try`); which recipe of the plugin fits the job (`recipes/INDEX.md`,
+then that recipe's `recipe.yaml`); what a past run did (`nika trace ls`,
+`nika trace outputs <trace> --json`). Where the host offers them, the
+oracle's read-only tools (`nika_catalog`, `nika_tools`, `nika_examples`,
+`nika_inspect`) answer the same questions without a shell.
 
 - Read names and headers first, and open a file only when it decides the
   answer. A short answer is the whole point of asking you.

@@ -43,6 +43,7 @@ pub use nika_tmpl::expression;
 pub mod parser;
 pub mod project_file;
 pub mod raw;
+pub mod selection;
 pub mod skill;
 pub mod source;
 pub mod types;

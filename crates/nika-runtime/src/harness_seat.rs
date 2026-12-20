@@ -72,8 +72,10 @@ pub(crate) const fn declared_id() -> Option<String> {
 }
 
 impl<S, T, H, P, D, C> crate::Runtime<S, T, H, P, D, C> {
-    /// Attach the selected backend. The seat `id` decides whether a task's `max_turns:` is
-    /// sent to it or refused before anything is sent (`nika_harness::applies_max_turns`).
+    /// Attach one selected backend under the seat `id`, which the tasks the plan routes there
+    /// ride and no other does; a plan whose tasks ride two seats attaches two. The `id` also
+    /// decides whether a task's `max_turns:` is sent to the seat or refused before anything is
+    /// sent (`nika_harness::applies_max_turns`).
     ///
     /// # Errors
     /// Refuses when the adapter cannot be seated or the admitted project
@@ -88,7 +90,7 @@ impl<S, T, H, P, D, C> crate::Runtime<S, T, H, P, D, C> {
             .map_err(nika_harness::seat_http_err)?
             .applying_max_turns(nika_harness::applies_max_turns(&id));
         let seat = drawing(seat, Some(&id));
-        let mut runtime = self.with_seat(Some(seat))?;
+        let mut runtime = self.seated(Some(id.clone()), Some(seat))?;
         runtime.harness_seat_id = Some(id);
         Ok(runtime)
     }
@@ -101,14 +103,29 @@ impl<S, T, H, P, D, C> crate::Runtime<S, T, H, P, D, C> {
     /// root the seat keeps the launch directory, which IS the project root of
     /// a local run, no store is attached and a received image fails its task.
     #[cfg(feature = "access-harness")]
-    pub(crate) fn with_seat(mut self, seat: Seat) -> Result<Self, nika_kernel::HttpError> {
+    pub(crate) fn with_seat(self, seat: Seat) -> Result<Self, nika_kernel::HttpError> {
+        let id = self.harness_seat_id.clone();
+        self.seated(id, seat)
+    }
+
+    /// [`Self::with_seat`] under the name a task is routed to it by, when it has one.
+    #[cfg(feature = "access-harness")]
+    fn seated(mut self, id: Option<String>, seat: Seat) -> Result<Self, nika_kernel::HttpError> {
         let Some(mut seat) = seat else {
             return Ok(self);
         };
         if let Some(root) = &self.config.sandbox_root {
             seat.cwd.clone_from(root);
         }
+        // Named for a plan's routing; unnamed for a run with no plan, whose one seat it is.
+        if let Some(id) = id {
+            self.agent = self.agent.with_named_harness_seat(id, seat.clone());
+        }
         self.agent = self.agent.with_harness_seat(seat);
+        // One room per run, whichever seat an image comes from.
+        if self.image_room.is_some() {
+            return Ok(self);
+        }
         let Some(project_path) = &self.config.sandbox_root else {
             return Ok(self);
         };

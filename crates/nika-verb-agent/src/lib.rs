@@ -210,9 +210,14 @@ pub struct AgentVerb<P, T, D> {
     // (the pre-spill behavior is the default — feature-defaults law).
     spill: Option<Arc<dyn spill::SpillStoreDyn>>,
     // The harness seat (P3 B4): delegates to the user's own harness —
-    // same dyn-seam rationale as the observer.
+    // same dyn-seam rationale as the observer. The one a caller attaches
+    // without naming it, for an input that names none.
     #[cfg(feature = "access-harness")]
     harness: Option<harness_path::HarnessSeat>,
+    // The seats an access plan routes tasks to, each by its id: two tasks may
+    // ride two (spec 01 §A task's own route).
+    #[cfg(feature = "access-harness")]
+    seats: std::collections::BTreeMap<String, harness_path::HarnessSeat>,
     #[cfg(feature = "access-harness")]
     harness_images: Option<Arc<dyn spill::SpillStoreDyn>>,
 }
@@ -248,6 +253,8 @@ impl<P, T, D> AgentVerb<P, T, D> {
             #[cfg(feature = "access-harness")]
             harness: None,
             #[cfg(feature = "access-harness")]
+            seats: std::collections::BTreeMap::new(),
+            #[cfg(feature = "access-harness")]
             harness_images: None,
         }
     }
@@ -259,14 +266,57 @@ impl<P, T, D> AgentVerb<P, T, D> {
         &self.default_model
     }
 
-    /// Seat the harness backend (P3 B4): every run then delegates to
-    /// the user's own harness (one verb instance per access plan · the
-    /// resolver never re-selects).
+    /// Seat the harness backend (P3 B4): every run whose input names no
+    /// seat then delegates to the user's own harness (the resolver never
+    /// re-selects).
     #[cfg(feature = "access-harness")]
     #[must_use]
     pub fn with_harness_seat(mut self, seat: harness_path::HarnessSeat) -> Self {
         self.harness = Some(seat);
         self
+    }
+
+    /// Seat a harness under the `id` the access plan knows it by: a run
+    /// whose input names `id` ([`AgentInput::seat`]) rides this seat, and no
+    /// other run does.
+    #[cfg(feature = "access-harness")]
+    #[must_use]
+    pub fn with_named_harness_seat(
+        mut self,
+        id: impl Into<String>,
+        seat: harness_path::HarnessSeat,
+    ) -> Self {
+        self.seats.insert(id.into(), seat);
+        self
+    }
+
+    /// The seat `input` rides: the one it names, else the one attached with no name; `None` for
+    /// the native loop. A verb that holds named seats fails a task naming one it does not hold
+    /// before any session: another seat is another application, never a stand-in. A verb that
+    /// holds none answers as it always did, with the one seat it was given or the native loop.
+    #[cfg(feature = "access-harness")]
+    fn seat_of(
+        &self,
+        input: &AgentInput,
+    ) -> Result<Option<&harness_path::HarnessSeat>, VerbAgentError> {
+        if input.native_only {
+            return Ok(None);
+        }
+        let Some(id) = input.seat.as_ref().filter(|_| !self.seats.is_empty()) else {
+            return Ok(self.harness.as_ref());
+        };
+        let reason = || {
+            format!(
+                "the seat `{id}` this task is routed to is not attached to the run (no prompt was sent)"
+            )
+        };
+        match self.seats.get(id) {
+            Some(seat) => Ok(Some(seat)),
+            None => Err(VerbAgentError::Harness {
+                source: nika_kernel::ai::harness::HarnessError::Unavailable { reason: reason() },
+                spend: Box::default(),
+            }),
+        }
     }
 
     /// Store received ACP image bytes through the existing blob owner. This does
@@ -410,9 +460,7 @@ where
         // loop's arm/whitelist/budget machinery governs the native
         // path only; the harness boundary is the permission bridge.
         #[cfg(feature = "access-harness")]
-        if let Some(seat) = &self.harness
-            && !input.native_only
-        {
+        if let Some(seat) = self.seat_of(&input)? {
             // Match the native loop's model inheritance before leaving this
             // verb: the seat must receive the model used to resolve its lane.
             let mut input = input;

@@ -47,7 +47,7 @@
       "affects_layers": ["L0","L0.5","L1","L2","L3","L4","L5"],
       "supersedes": [],
       "superseded_by": [],
-      "related": ["ADR-001","ADR-004","ADR-006","ADR-009","ADR-011","ADR-037","ADR-038","ADR-081","ADR-083","ADR-084","ADR-090","ADR-091","ADR-093","ADR-094","ADR-095","ADR-107"],
+      "related": ["ADR-001","ADR-004","ADR-006","ADR-009","ADR-011","ADR-037","ADR-038","ADR-081","ADR-083","ADR-084","ADR-090","ADR-091","ADR-093","ADR-094","ADR-095","ADR-107","ADR-161"],
       "requires": ["ADR-001","ADR-004"],
       "enables": ["ADR-009","ADR-011"],
       "amends": []
@@ -115,7 +115,7 @@
       "affects_layers": ["L0","L0.5"],
       "supersedes": [],
       "superseded_by": [],
-      "related": ["ADR-002","ADR-005","ADR-006","ADR-008","ADR-010","ADR-012","ADR-015","ADR-016","ADR-019","ADR-020","ADR-028","ADR-033","ADR-034","ADR-039","ADR-040","ADR-027"],
+      "related": ["ADR-002","ADR-005","ADR-006","ADR-008","ADR-010","ADR-012","ADR-015","ADR-016","ADR-019","ADR-020","ADR-028","ADR-033","ADR-034","ADR-039","ADR-040","ADR-027","ADR-161"],
       "requires": ["ADR-002","ADR-006"],
       "enables": ["ADR-015"],
       "amends": []
@@ -778,7 +778,7 @@
       "affects_layers": ["L1"],
       "supersedes": [],
       "superseded_by": [],
-      "related": ["ADR-003","ADR-005","ADR-014","ADR-016","ADR-017","ADR-083","ADR-090","ADR-091","ADR-095"],
+      "related": ["ADR-003","ADR-005","ADR-014","ADR-016","ADR-017","ADR-083","ADR-090","ADR-091","ADR-095","ADR-161"],
       "requires": ["ADR-003"],
       "enables": [],
       "amends": []
@@ -812,7 +812,7 @@
       "affects_layers": ["L1"],
       "supersedes": [],
       "superseded_by": [],
-      "related": ["ADR-003","ADR-016","ADR-081"],
+      "related": ["ADR-003","ADR-016","ADR-081","ADR-161"],
       "requires": ["ADR-003"],
       "enables": [],
       "amends": []
@@ -999,7 +999,7 @@
       "affects_layers": ["L0","L1","L2","L4"],
       "supersedes": [],
       "superseded_by": [],
-      "related": ["ADR-092","ADR-091","ADR-003"],
+      "related": ["ADR-092","ADR-091","ADR-003","ADR-161"],
       "requires": ["ADR-092"],
       "enables": [],
       "amends": []
@@ -2040,6 +2040,23 @@
       "requires": ["ADR-110"],
       "enables": [],
       "amends": []
+    }
+    ,
+    {
+      "id": "ADR-161",
+      "title": "Remove the computer-use effect crates, their kernel traits and the pck manifest crate: nothing used them",
+      "status": "accepted",
+      "date": "2026-12-17",
+      "filename": "adr-161-remove-unused-computer-use-and-manifest-crates.md",
+      "tags": ["architecture","crates","removal","computer-use","kernel","simplification"],
+      "affects_crates": ["nika-screen","nika-ocr","nika-a11y","nika-input","nika-browser","nika-pck-manifest","nika-kernel-core","nika-kernel","nika-error"],
+      "affects_layers": ["L0","L0.5","L1"],
+      "supersedes": [],
+      "superseded_by": [],
+      "related": ["ADR-003","ADR-007","ADR-081","ADR-083","ADR-094"],
+      "requires": [],
+      "enables": [],
+      "amends": ["ADR-081","ADR-083","ADR-094"]
     }
   ]
 }

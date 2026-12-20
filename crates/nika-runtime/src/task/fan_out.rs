@@ -737,9 +737,12 @@ fn identity_from_note(note: &str) -> String {
 }
 
 /// The fan-out's receipt on its terminal frame: every yielded iteration's
-/// provider calls, in index order, and the markers of the price an `mcp:`
-/// call's figure was read from, the first iteration's that carries them
-/// (every item calls the task's one tool).
+/// provider calls, in index order, the counts its iterations reported summed
+/// (`tokens_in` · `tokens_out` and their subsets, as a single task carries
+/// them · #2377), and the markers of the price an `mcp:` call's figure was
+/// read from, the first iteration's that carries them (every item calls the
+/// task's one tool). The responder, its response id and the transport's
+/// account name one call: no sum of them is made.
 pub(super) fn fan_usage(
     usages: BTreeMap<usize, Option<Box<UsageSplit>>>,
 ) -> Option<Box<UsageSplit>> {
@@ -749,7 +752,8 @@ pub(super) fn fan_usage(
         .flat_map(|usage| usage.inference_calls.iter().cloned())
         .collect();
     let priced_by = usages.iter().find_map(|usage| usage.mcp_price.clone());
-    UsageSplit::default()
+    (usages.iter())
+        .fold(UsageSplit::default(), |sum, usage| sum.plus_counts(usage))
         .with_calls(&calls)
         .with_mcp_price(priced_by)
         .carried()

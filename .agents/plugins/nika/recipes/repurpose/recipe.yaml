@@ -1,0 +1,17 @@
+# Metadata of this recipe: what it is for, its shape and its evidence.
+recipe: repurpose
+family: ensemble-judge
+intent: Turn one article into posts for several channels, each with its own lead, every number from the article, every limit kept.
+signals: [repurpose, turn this article into posts, social posts, LinkedIn post, X thread, newsletter blurb, décline cet article, posts réseaux sociaux]
+skeleton: article → leads (editor) → pairs (jq) → drafts ×(channels × angles) (one wave) → laws (jq) → judge (as a set) → posts (jq) → save ×2
+tasks: 9
+waves: 8
+slow_waves: 3
+builtins: [nika:jq, nika:read, nika:write]
+children: []
+knobs: [const.channels (rule, max, parts), const.angles, the editor's channel audiences, model (strong drafts and judge), max_parallel (seat rate limit)]
+pack_examples: [23-parallel-review, model-bench]
+template: parallel-review
+checked: nika 0.128.0, nika check --json --native-strict, clean
+rehearsal: none on mock: the drafts sit on the Codex seat
+measured: Real runs on 2026-12-17, nika 0.128.0, Codex seat (gpt-6-luna editor, gpt-6-astra drafts and judge), on one public research article of 6.9 KB. Baseline: codex exec, astra, ultra, one prompt, 176 s. Judged blind by Gemini 4 Neon in both orders: V3 wins clearly in both, 91 against 70, in 158 s. V1 (two angles per channel, judge per channel) lost 66 against 83: three channels opened with the same figure. V2 (an editor gives each channel a different lead) split the judge, 75 against 82: the X thread reused the other channels' leads. V3 tells each channel which findings the others lead with. Every chosen post passed its laws; no number outside the article in either arm. provenance: written and measured for the plugin on 2026-12-16 and 2026-12-17

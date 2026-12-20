@@ -117,9 +117,9 @@ pub(crate) fn check_url(raw: &str, net_permits: &[String]) -> Result<url::Url, H
 }
 
 /// The single range oracle: true when `ip` is NOT a public unicast address.
-/// Now the ONE canonical predicate in [`nika_types::net`], shared with
-/// `nika-browser` navigate (and any future resolver) so no egress boundary
-/// can drift on the ranges — re-exported here so every `nika-http` call site
+/// Now the ONE canonical predicate in [`nika_types::net`], shared with any
+/// future resolver so no egress boundary can drift on the ranges —
+/// re-exported here so every `nika-http` call site
 /// (`check_url`, the `GuardedResolver`, the property tests) keeps its
 /// `ip_is_blocked(..)` spelling. See the hoisted definition's doc for the
 /// full range list.

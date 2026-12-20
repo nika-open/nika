@@ -2,11 +2,10 @@
 
 Read this reference for the matching task; return to [the skill](../SKILL.md) for scope and completion.
 
-A real job is not « read, ask a model, write ». It gathers from its sources,
-makes the data trustworthy, decides what deserves attention, acts only on
-that, and says what it did. Write the design first, then build the richest
-honest version: craft additions by default, effect additions only when the
-person accepts them ([capabilities](capabilities.md)).
+Build what the request asks for, in as few waves as its data allows. Add a
+step only when the request or a real risk needs it; propose an effect nobody
+asked for, never add it ([capabilities](capabilities.md)). The phases below
+are a vocabulary, not a list to fill: a job uses the ones its request needs.
 
 ## The five phases
 
@@ -18,33 +17,21 @@ person accepts them ([capabilities](capabilities.md)).
 | Act | write, edit, draw, send, each effect gated on the data that justifies it | `nika:write`, `nika:edit`, `nika:chart`, `nika:image_generate`, `nika:notify` |
 | Report | build the run report as a value, write it, return it | `nika:inspect` `view: cost`, `nika:jq`, `nika:write`, `nika:emit`, `outputs:` |
 
-## The depth bar
+## Add a step only for a reason
 
-Before handing a job over, it clears this bar or the hand-over says why not:
+Each task reads data another task needs, makes a decision, or carries an
+effect the request named. Before adding one, name its reason: the request
+asked for it, or a real risk needs it (a source that can fail, a model value
+an effect relies on, a job that repeats and must remember, spend that can
+run away). A step added for completeness is padding: a report, a chart, a
+judge or a rewrite of the person's own prompt that nobody asked for adds a
+wave, time and cost, and makes the result no better. The patterns below
+answer such reasons; they are not a list to fill.
 
-- **Real steps.** Each task changes data or makes a decision. A task that only
-  logs is not a step.
-- **Branch points.** At least one `when:` that skips work on a quiet run, and
-  a failure route: an `on_error:` with `on_codes`, or an `after: { <task>: failure }`.
-- **A join.** At least one task binds two or more upstream outputs, or folds a
-  `group:`.
-- **Every phase present.** A job that validates what it reads, keeps state
-  and reports its run ends up calling many builtins; one that calls three is
-  usually missing a phase. Name the missing phase and add it, or say why it
-  does not apply. The count is a symptom to read, never a number to reach: a
-  task added to raise it is padding.
-- **State** when the job repeats: it reports what is new since the last run
-  (offered, not added, where it would bring a gate: « When an addition
-  brings a gate »).
-- **A run report**: what was read, what was decided, what was written, what it
-  cost, and whether a source was missing.
-- **At most one human gate**, on a ground « Approve once, then let it run »
-  names, and none otherwise.
-
-Calibrate on the deep examples: `release-radar` (state and a root gate),
-`config-drift-sentinel` (fingerprint, merge patch, diff, triage),
-`competitor-radar` (date window, bounded fan-out, zip join), `ceo-monday-brief`
-(three-branch gather, one gate, capped synthesis).
+The deep examples show the patterns inside whole jobs: `release-radar`
+(memory between runs), `config-drift-sentinel` (fingerprint, merge patch,
+diff), `competitor-radar` (date window, bounded fan-out, zip join),
+`ceo-monday-brief` (three-branch gather, capped synthesis).
 
 ## Patterns
 
@@ -86,10 +73,11 @@ From `release-radar`. One path on both sides: the same literal is in
       args: { path: "${{ const.state_path }}", content: "${{ with.entries }}", create_dirs: true, overwrite: true }
 ```
 
-Keep the state file in the folder the person named for output; when they
-named none, propose its path in one line. In a job that fetches, the state
-read brings a gate with it: offer state there instead of adding it (next
-section).
+In a job that fetches, keep the state in the workflow's own state folder,
+`.nika/state/<name>/`, and keep the workflow closed: its read of that folder
+is then not a private read and brings no gate (« A fetching job that keeps
+state » below). A state file anywhere else, in a job that fetches, brings a
+gate at every run.
 
 ### When an addition brings a gate
 
@@ -103,16 +91,20 @@ stands at the root. Measured on 0.128.0:
 
 | The job already | The addition | Check |
 |---|---|---|
-| fetches and writes in the project | a state file, a read-back of its own output, a config file: any new `fs.read` entry, even one no fetched value touches | refused `NIKA-SEC-009` |
+| fetches and writes in the project | a state file outside `.nika/state/<name>/`, a read-back of its own output, a config file: any new `fs.read` entry, even one no fetched value touches | refused `NIKA-SEC-009` |
+| fetches and writes in the project, and is closed | its memory in its own state folder, `.nika/state/<name>/` | clean, no gate |
 | fetches and writes in the project | a program (`permits.exec`), no read | clean: the fetch's host already was the way out |
 | calls an `mcp:` tool, reads a local file, writes in the project | a program (`permits.exec`), even one that touches none of the tool's data | refused `NIKA-SEC-009` |
 | reads and writes local files only | state, a read-back, validation | clean |
 
-So in a job that fetches or calls an MCP tool, an addition that needs a new
-`fs.read` entry or a new program is an offer, not a free craft addition: say
-in one line what it adds and that it brings one question at every run. And
-when an addition you made turns a clean check into `NIKA-SEC-009`, take the
-addition back out and offer it. Repairing that finding with a gate nobody
+So in a job that fetches, state between runs goes first to the workflow's
+own state folder, `.nika/state/<name>/`, with the workflow kept closed: that
+brings no question (« A fetching job that keeps state »). Any other new
+`fs.read` entry, or a new program, in a job that fetches or calls an MCP
+tool, is an offer, not a free craft addition: say in one line what it adds
+and that it brings one question at every run. And when an addition you made
+turns a clean check into `NIKA-SEC-009`, take the addition back out and
+offer it. Repairing that finding with a gate nobody
 asked for makes every scheduled fire wait for a person.
 
 ### Idempotency and dedupe
@@ -495,9 +487,14 @@ they chose to schedule it. A question at every step trains them to click
 through without reading, so a human gate is the exception. It has three
 grounds, and any one is enough:
 
-- **`nika check` requires it** (`NIKA-SEC-009`). Never design around that
-  one with a `default:`; either the gate stays or the addition that brought
-  it goes (« When an addition brings a gate »).
+- **`nika check` requires it** (`NIKA-SEC-009`). When the private read is
+  the workflow's own memory, move it first into its state folder,
+  `.nika/state/<name>/`, and keep the workflow closed: the trifecta is then
+  incomplete and no gate is needed (« A fetching job that keeps state »;
+  a loopback host in `net.http` keeps such a workflow from being closed,
+  `NIKA-AUTH-013`). Otherwise never design around it with a `default:`;
+  either the gate stays or the addition that brought it goes (« When an
+  addition brings a gate »).
 - **A send.** The run delivers something to a person or to a destination
   outside the machine: a message, a post, an upload, a ticket, a push. The
   model the person chose is not a send: text going to their own model route
@@ -534,9 +531,9 @@ it now runs without asking. Around the rule:
   run you start from an agent host still asks, unless they kept the yes for
   agents too (`k`), and then for at most its number of runs a day. Say so
   before it is armed, and
-  design the gate out where the risk allows: keep state on local
-  sources, drop a send the job does not need, or write a draft for the
-  person instead of sending it.
+  design the gate out where the risk allows: keep a fetching job's state
+  in its own state folder and the workflow closed, drop a send the job does
+  not need, or write a draft for the person instead of sending it.
 - Never answer a gate for the person and never pass `--answer` on your own
   initiative. A paused run is shown to the person with its question, and
   resumed only with their answer: `--resume <trace> --answer <task>=<answer>`,
@@ -570,11 +567,88 @@ How check counts a gate, measured on 0.128.0:
 
 ### A fetching job that keeps state
 
-State between runs plus a fetch completes the lethal trifecta: the state read
-is a private read, the feed is untrusted ingress, `net.http` is egress. Check
-refuses that file `NIKA-SEC-009` until one confirm gate stands at the root.
-Say it plainly to the person: this job asks once per run, and a scheduled run
-waits for them. The gate's answer reaches every effect:
+Measured on 0.128.0. A workflow may keep what it fetched for its next run in
+its own **state folder**, `.nika/state/<name>/`, where `<name>` is its
+`nika:` name, granted by literal `permits.fs` entries under that folder. In a
+**closed** workflow, that read is not the private read of the lethal
+trifecta: fetch, memory and a write in the project check clean with no gate,
+and a scheduled run never waits for a person. The plugin's recipe
+`monitor-new` is the full job. Closed means all of these:
+
+- no `inputs:` key at all (the feed, the URL, the output folder are `const:`);
+- every `permits.fs.read` entry is in its own state folder;
+- its tasks invoke only `nika:fetch`, `nika:read`, `nika:write`, `nika:jq`,
+  `nika:json_diff`, `nika:json_merge_patch`, `nika:date`, `nika:uuid`,
+  `nika:assert`, `nika:wait`, `nika:notify`, `nika:log` and `nika:emit`, or
+  `infer:` through a model API; no child workflow, `agent:` task, `exec:`,
+  `mcp:` tool, `nika:prompt` or file read into a prompt;
+- no expression reads a group or a task's error beyond its `.error.code`;
+- no `net.http` entry is a loopback host (`localhost`, `127.x.y.z`, `::1`) or
+  a `*.localhost` name: a monitor tested against a local server is refused,
+  which does not mean the state folder failed;
+- every `nika:write` outside the state folder says `overwrite: true`.
+
+Break one and check refuses the file `NIKA-AUTH-013`. On the first run the
+memory file does not exist: the read fails `NIKA-BUILTIN-READ-001`, recover it
+to `[]`. The engine serves a state read only bytes a closed run wrote there,
+so a file a person or a program put there is refused, and a resumed run never
+writes it.
+
+```yaml
+nika: release-watch
+const:
+  releases_feed: "https://github.com/tokio-rs/tokio/releases.atom"
+  state_path: ".nika/state/release-watch/seen.json"
+permits:
+  tools: ["nika:fetch", "nika:read", "nika:jq", "nika:json_diff", "nika:write"]
+  net:
+    http: ["github.com"]
+  fs:
+    read: [".nika/state/release-watch/seen.json"]
+    write: [".nika/state/release-watch/seen.json"]
+tasks:
+  previous:
+    invoke:
+      tool: "nika:read"
+      args: { path: "${{ const.state_path }}" }
+    on_error:
+      on_codes: [NIKA-BUILTIN-READ-001]
+      recover: []
+  feed:
+    invoke:
+      tool: "nika:fetch"
+      args: { url: "${{ const.releases_feed }}", mode: feed }
+    extract:
+      entries: "[.items[] | {title, link}]"
+  previous_parsed:
+    with: { previous: "${{ tasks.previous.output }}" }
+    invoke:
+      tool: "nika:jq"
+      args: { input: "${{ with.previous }}", expression: 'if type == "string" then fromjson else . end' }
+  fresh:
+    with:
+      previous: ${{ tasks.previous_parsed.output }}
+      entries: ${{ tasks.feed.entries }}
+    invoke:
+      tool: "nika:json_diff"
+      args: { before: "${{ with.previous }}", after: "${{ with.entries }}" }
+  save_state:
+    with: { entries: "${{ tasks.feed.entries }}" }
+    after: { fresh: success }
+    invoke:
+      tool: "nika:write"
+      args: { path: "${{ const.state_path }}", content: "${{ with.entries }}", create_dirs: true, overwrite: true }
+outputs:
+  new_entries: ${{ tasks.fresh.output }}
+```
+
+A job that cannot be closed (it takes `inputs:`, runs an agent or a program,
+calls a child) and keeps its state anywhere else completes the lethal
+trifecta: the state read is a private read, the feed is untrusted ingress,
+`net.http` is egress. Check refuses that file `NIKA-SEC-009` until one confirm
+gate stands at the root. Say it plainly to the person: this job asks once per
+run, and a scheduled run waits for them. The gate's answer reaches every
+effect:
 
 ```yaml
 nika: release-watch
@@ -733,14 +807,14 @@ and which writes an assert leaves behind: each lives in
 [engine behaviors](engine-behaviors.md). Read it before you design
 around a refusal; none of them is a defect of your file.
 
-## Before handing over: the thin-workflow checklist
+## Before handing over: the checklist
 
-Count and report: tasks, distinct builtins, branch points, joins, state, the
-report, gates. Then answer each line, or say in the hand-over why it does not
-apply:
+Report the tasks and the waves `nika inspect` prints. Then answer each line,
+or say in the hand-over why it does not apply:
 
-- [ ] More than three tasks, and more than one phase. A read, infer, write
-      chain is the thin shape.
+- [ ] No step without a reason: each task reads data another task needs,
+      decides, or carries an effect the request named, and no wave waits for
+      a task it reads nothing from.
 - [ ] Every external value (a file, a page, an API answer, a model answer that
       is data) is validated before an effect or a model uses it.
 - [ ] Every `infer:` has `max_tokens:`, and `schema:` when its output is data.
@@ -748,15 +822,16 @@ apply:
       on a seat other than `claude-code`, which refuses it.
 - [ ] A quiet run spends nothing: `when:` on `size(...) > 0` before paid work.
 - [ ] A repeated job keeps state and reports only what is new (a fetching
-      job offers it, since it brings the gate).
+      job keeps it in `.nika/state/<name>/` and stays closed, so no gate).
 - [ ] Every fan-out has `max_parallel`; a batch that must survive one bad item
       has `fail_fast: false` and a `recover:`.
 - [ ] Every source that can fail either fails the run or recovers to an
       empty sentinel whose `degraded` flag reaches the report and closes the
       state write. None recovers to invented data.
 - [ ] Every retried mutating call carries an `idempotency-key`.
-- [ ] A run report exists as a value, written and returned, by a writer with
-      `after: { <last task>: terminal }` so a failed run keeps it.
+- [ ] When the person asked for a run report, or the job runs unattended, it
+      is written by a writer with `after: { <last task>: terminal }`, so a
+      failed run keeps it.
 - [ ] Every enum lists its safe value first (mock takes the first).
 - [ ] A write behind `when:` either always writes, or removes its stale file
       on the quiet branch.

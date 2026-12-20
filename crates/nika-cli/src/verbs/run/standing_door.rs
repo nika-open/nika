@@ -431,7 +431,8 @@ fn parts_of(leg: &Leg<'_>) -> Result<WorldParts, &'static str> {
     }
     let registry =
         nika_providers::ProviderRegistry::without_http(nika_runtime::compose::config_from_env());
-    for (model, verdict) in &leg.plan.lanes {
+    for row in leg.plan.lanes() {
+        let (model, verdict) = (row.label(), row.verdict);
         let (route, endpoint) = match verdict {
             nika_providers::LaneVerdict::Admitted(lane) => {
                 let plan = &lane.plan;
@@ -450,14 +451,16 @@ fn parts_of(leg: &Leg<'_>) -> Result<WorldParts, &'static str> {
             }
             _ => ("refused".to_owned(), String::new()),
         };
-        parts = parts.with_model(model.clone(), route, endpoint);
+        parts = parts.with_model(model, route, endpoint);
     }
     for (name, url) in nika_runtime::compose::media_endpoints() {
         parts = parts.with_model(name, "media", url.unwrap_or_default());
     }
     // A seat the plan pins serves a task that names no model: moving onto or off it is a change.
-    if let Some(seat) = &leg.plan.seat {
-        parts = parts.with_model("\0seat".to_owned(), format!("seat:{seat}"), String::new());
+    let seats = leg.plan.seats();
+    if !seats.is_empty() {
+        let seats = seats.join(",");
+        parts = parts.with_model("\0seat".to_owned(), format!("seat:{seats}"), String::new());
     }
     Ok(parts.with_project_file(project_files(leg)?))
 }

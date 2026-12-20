@@ -111,6 +111,14 @@ const TABLE: &[Row] = &[
         "123",
         "{ options: { invoice: \"asks for payment\" } }",
     ),
+    row("infer", "access", FieldType::Map, "123", "{ via: codex }"),
+    row(
+        "infer",
+        "reasoning",
+        FieldType::Map,
+        "123",
+        "{ effort: high }",
+    ),
     // ── exec (spec 02 §exec + 09 §decode) ───────────────────────────
     row(
         "exec",
@@ -177,6 +185,14 @@ const TABLE: &[Row] = &[
         FieldType::SeqMap,
         "123",
         "[{ source: file, path: \"./ref.png\" }]",
+    ),
+    row("agent", "access", FieldType::Map, "123", "{ via: codex }"),
+    row(
+        "agent",
+        "reasoning",
+        FieldType::Map,
+        "123",
+        "{ effort: high }",
     ),
 ];
 

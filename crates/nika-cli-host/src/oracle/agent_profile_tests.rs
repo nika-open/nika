@@ -235,3 +235,22 @@ fn links_other_files_and_foreign_names_define_nothing() {
     assert_eq!(defined.foreign, 1, "`Draw Agent` is counted, not kept");
     assert!(!defined.capped);
 }
+
+/// A profile a task's own selection declares is judged as the run's is, and the hint names the
+/// block that wrote it.
+#[test]
+fn a_tasks_own_profile_is_judged_and_named_where_it_is_written() {
+    let project = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(project.path().join(".agents/agents")).unwrap();
+    let source = "nika: w\ntasks:\n  draw:\n    agent:\n      prompt: \"a crane\"\n      access: \
+                  { via: antigravity, profile: draw }\n";
+    let own = nika_schema::parse(source, nika_schema::FileId::new(0), ParseMode::Strict)
+        .expect("the fixture parses");
+    let hint = agent_profile_hint(&own, project.path(), None).expect("no definition");
+    assert!(
+        hint.advice
+            .starts_with("`agent.access.profile: draw` names no agent definition"),
+        "{}",
+        hint.advice
+    );
+}

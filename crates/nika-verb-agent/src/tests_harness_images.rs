@@ -760,6 +760,44 @@ async fn a_refused_session_id_fails_a_save_and_only_journals_without_one() {
     assert_eq!(value["images"], serde_json::json!([]));
 }
 
+/// A task the access plan routes to a seat by its id (spec 01 §A task's own route) is delivered
+/// like any seat's: a draw its image tool refused opens the failed save with that cause, and the
+/// seat it names ran the turn.
+#[tokio::test]
+async fn a_named_seats_refused_draw_opens_the_failed_save_with_its_cause() {
+    let quota = "Encountered error in tool execution: image generation quota exceeded, try again \
+                 later: transport error (ResourceExhausted, HTTP 429): You have exhausted your \
+                 capacity on this model. Your quota will reset after 3h19m2s.";
+    let backend = Arc::new(Tape {
+        tape: Mutex::new(vec![completed(quota)]),
+        asked: Mutex::new(Vec::new()),
+    });
+    let tools = Arc::new(MockToolExecutor::new());
+    let verb: Verb = AgentVerb::new(
+        Arc::new(MockProvider::new("mock")),
+        Arc::new(nika_verb_invoke::InvokeVerb::new(Arc::clone(&tools))),
+        Arc::new(MockToolDefinitionProvider::new()),
+        "openai/gpt-6-luna",
+    )
+    .with_named_harness_seat("antigravity", HarnessSeat::new(backend.clone(), "/tmp"))
+    .with_harness_image_store(Arc::new(Kept::default()));
+    let mut input = saving("./out/boat.png");
+    input.seat = Some("antigravity".to_owned());
+    let err = verb.run(input).await.expect_err("no image");
+    assert_eq!(err.spec_code(), "NIKA-AGENT-007");
+    assert!(
+        err.to_string().starts_with(
+            "its image tool refused to draw: the seat's image quota is spent (HTTP 429), and the \
+             seat says it resets after 3h19m2s (its own estimate; a draw may pass sooner). Nothing \
+             was saved: the task declares `images: { save: }`"
+        ),
+        "{err}"
+    );
+    let asked = backend.asked.lock().unwrap().len();
+    assert_eq!(asked, 1, "the named seat ran the turn");
+    assert!(tools.captured_calls().is_empty(), "nothing was written");
+}
+
 /// Spec 02 §Harness images · a save with no image says why the folder gave none.
 #[tokio::test]
 async fn a_save_with_no_folder_image_names_the_folder_state() {

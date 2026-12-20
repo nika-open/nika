@@ -1007,6 +1007,9 @@ impl<T> tracing::instrument::WithSubscriber for nika_cli_host::door::DoorId
 impl<T> typenum::type_operators::Same for nika_cli_host::door::DoorId
 pub type nika_cli_host::door::DoorId::Output = T
 pub mod nika_cli_host::explain
+pub mod nika_cli_host::explain::builtin
+pub fn nika_cli_host::explain::builtin::is_builtin(wire: &str) -> bool
+pub fn nika_cli_host::explain::builtin::run(wire: &str, json: bool, theme: nika_display::theme::Theme) -> nika_cli_host::output::VerbOutput
 #[non_exhaustive] pub enum nika_cli_host::explain::Door
 pub nika_cli_host::explain::Door::Cli
 pub nika_cli_host::explain::Door::Oracle
@@ -2139,10 +2142,13 @@ pub fn nika_cli_host::oracle::AuditOptions<'a>::null_value() -> T
 #[non_exhaustive] pub struct nika_cli_host::oracle::ChildAccess
 pub nika_cli_host::oracle::ChildAccess::actions: alloc::vec::Vec<nika_cli_host::oracle::Action>
 pub nika_cli_host::oracle::ChildAccess::blockers: alloc::vec::Vec<alloc::string::String>
+pub nika_cli_host::oracle::ChildAccess::code: core::option::Option<alloc::string::String>
 pub nika_cli_host::oracle::ChildAccess::warnings: alloc::vec::Vec<alloc::string::String>
 impl nika_cli_host::oracle::ChildAccess
 pub fn nika_cli_host::oracle::ChildAccess::boot_field(&self) -> core::option::Option<(&'static str, nika_types::resource::Value)>
 pub fn nika_cli_host::oracle::ChildAccess::is_empty(&self) -> bool
+pub fn nika_cli_host::oracle::ChildAccess::json(&self) -> serde_json::value::Value
+pub fn nika_cli_host::oracle::ChildAccess::refusal(&self) -> core::option::Option<(&str, alloc::string::String)>
 impl core::clone::Clone for nika_cli_host::oracle::ChildAccess
 pub fn nika_cli_host::oracle::ChildAccess::clone(&self) -> nika_cli_host::oracle::ChildAccess
 impl core::cmp::Eq for nika_cli_host::oracle::ChildAccess
@@ -2410,7 +2416,7 @@ pub fn nika_cli_host::oracle::audit_json(wf: &nika_schema::raw::workflow::RawWor
 pub fn nika_cli_host::oracle::audit_source(source: &str, logical_path: &str, read: core::option::Option<nika_cli_host::oracle::Reader<'_>>, skills_base: core::option::Option<&std::path::Path>, opts: nika_cli_host::oracle::AuditOptions<'_>) -> core::result::Result<nika_cli_host::oracle::Audit, nika_schema::error::SchemaError>
 pub fn nika_cli_host::oracle::child_access(children: &[nika_service_execution::reached::ReachedChild], access_pin: core::option::Option<&str>, probes: impl core::ops::function::FnOnce() -> alloc::vec::Vec<nika_providers_access::probe::ProviderProbe>) -> nika_cli_host::oracle::ChildAccess
 pub fn nika_cli_host::oracle::child_references(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<alloc::string::String>
-pub fn nika_cli_host::oracle::codex_project_hint(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, plan: &nika_providers::plan::ExecutionAccessPlan, launch: &std::path::Path) -> core::option::Option<nika_check::hints::Hint>
+pub fn nika_cli_host::oracle::codex_project_hint(wf: &nika_schema::raw::workflow::RawWorkflow, plan: &nika_providers::plan::ExecutionAccessPlan, launch: &std::path::Path) -> core::option::Option<nika_check::hints::Hint>
 pub fn nika_cli_host::oracle::fold_reached_children(verdict: &mut nika_cli_host::oracle::Verdict, wf: &nika_schema::raw::workflow::RawWorkflow, root: &str, read: nika_cli_host::oracle::Reader<'_>, access_pin: core::option::Option<&str>)
 pub fn nika_cli_host::oracle::install_approval_lookup(lookup: nika_cli_host::oracle::ApprovalLookup) -> bool
 pub fn nika_cli_host::oracle::judge(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, skills: &nika_schema::skill::ResolvedSkills, judged: nika_cli_host::oracle::Judged, access_pin: core::option::Option<&str>) -> nika_cli_host::oracle::Verdict
@@ -2769,6 +2775,7 @@ pub type nika_cli_host::probe::ImageProbe::NoneType = T
 pub fn nika_cli_host::probe::ImageProbe::null_value() -> T
 pub struct nika_cli_host::probe::KitProbe
 pub nika_cli_host::probe::KitProbe::client: alloc::string::String
+pub nika_cli_host::probe::KitProbe::offered: core::option::Option<alloc::string::String>
 pub nika_cli_host::probe::KitProbe::version: alloc::string::String
 impl core::clone::Clone for nika_cli_host::probe::KitProbe
 pub fn nika_cli_host::probe::KitProbe::clone(&self) -> nika_cli_host::probe::KitProbe
@@ -3069,10 +3076,12 @@ pub use nika_cli_host::retention::collect
 pub use nika_cli_host::retention::collect_resuming
 pub use nika_cli_host::retention::newest_per_workflow
 #[non_exhaustive] pub struct nika_cli_host::retention::RunStartGc
+pub nika_cli_host::retention::RunStartGc::dir: core::option::Option<std::path::PathBuf>
 pub nika_cli_host::retention::RunStartGc::ran: bool
 pub nika_cli_host::retention::RunStartGc::report: core::option::Option<nika_dap::retention::GcReport>
 impl nika_cli_host::retention::RunStartGc
 pub fn nika_cli_host::retention::RunStartGc::line(&self) -> core::option::Option<alloc::string::String>
+pub fn nika_cli_host::retention::RunStartGc::none_in(dir: &std::path::Path) -> Self
 pub fn nika_cli_host::retention::RunStartGc::removed(&self) -> &[alloc::string::String]
 impl core::cmp::Eq for nika_cli_host::retention::RunStartGc
 impl core::cmp::PartialEq for nika_cli_host::retention::RunStartGc

@@ -14,6 +14,8 @@
 //! text the MCP tool returns. Never invents: a token in no registry is
 //! a finding (`exit 2`), not a guess.
 
+pub mod builtin;
+
 use nika_error::codes::{code_help, lookup};
 
 use crate::display::theme::Theme;
@@ -86,6 +88,11 @@ fn run_with_seat_tail(
     // wrapping `NIKA-` — `jq-as-map` is not `NIKA-jq-as-map` (#1038).
     if let Some(help) = nika_check::hint_help(wire) {
         return VerbOutput::ok(format!("{wire} · hint\n\n  {help}\n"));
+    }
+    // The name a workflow writes after `tool:` (`nika:fetch`) teaches that
+    // builtin, not a code.
+    if builtin::is_builtin(wire) {
+        return builtin::run(wire, false, theme);
     }
     // The resident's wire codes (`nika serve` · #1441 · ADR-131): the same
     // voice as the engine's, from the same table the MCP tool reads.
@@ -572,10 +579,12 @@ fn cli_fix_hint(code: &str) -> Option<&'static str> {
         "NIKA-DAG-006" => Some(
             "the task is statically dead — an incoming edge's pass-set \
              excludes every state its producer can reach (e.g. `after: \
-             {x: skipped}` on a task that can never skip), or the `when:` \
-             gate is false under every reachable upstream combination; \
-             loosen the predicate, give the producer the missing route, \
-             or delete the dead task",
+             {x: skipped}` on a task that can never skip), the edges from \
+             one producer admit no state in common (its output beside its \
+             error), or the `when:` gate is false under every reachable \
+             upstream combination; loosen the predicate, give the producer \
+             the missing route, fold it through a `group:`, or delete the \
+             dead task",
         ),
         "NIKA-DAG-007" => Some(
             "the status vocabulary is closed — compare against `success` · \
@@ -1968,5 +1977,25 @@ mod tests {
                 "{wire} sober register is escape-free"
             );
         }
+    }
+
+    /// The name a workflow writes after `tool:` teaches that builtin through
+    /// the verb, on both doors, and asks for no seat.
+    #[test]
+    fn a_builtin_name_teaches_the_builtin() {
+        let plain = Theme::new(false, false, false);
+        for door in [Door::Cli, Door::Oracle] {
+            let (page, asked) = run_counting("nika:fetch", door, None);
+            assert_eq!(page.code, exit::OK, "{}", page.text);
+            assert_eq!(page.text, builtin::run("nika:fetch", false, plain).text);
+            assert_eq!(asked, 0, "a builtin's page asks for no seat");
+        }
+        let unknown = run("nika:ftch");
+        assert_eq!(unknown.code, exit::FILE, "{}", unknown.text);
+        assert!(
+            unknown.text.contains("did you mean `nika:fetch`"),
+            "{}",
+            unknown.text
+        );
     }
 }

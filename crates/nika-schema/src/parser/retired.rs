@@ -236,6 +236,39 @@ pub(super) fn envelope_key_at_task_level(key: &str) -> Option<&'static str> {
     )
 }
 
+/// A key of a model task's own route written beside the verb (spec 01 §A task's own route):
+/// the word exists, one level down, beside the `model:` it goes with.
+pub(super) fn selection_key_at_task_level(key: &str) -> Option<&'static str> {
+    match key {
+        "access" | "reasoning" => Some(
+            "a model task writes its own route beside its `model:`, inside the verb — \
+             `agent: { model: …, access: { via: codex, protocol: acp }, reasoning: { effort: \
+             high } }` (`infer:` takes the same two keys); for every model task of the run, \
+             write them under `run:`",
+        ),
+        "via" | "protocol" | "fallback" | "service_tier" | "profile" => Some(
+            "this is a key of an `access:` selection, never of a task — a task that needs its \
+             own writes it in the `access:` of its `infer:` or `agent:`, with the route it is \
+             asked of (`agent: { access: { via: antigravity, profile: draw } }`)",
+        ),
+        "effort" => Some(
+            "the native effort rides `reasoning:`, beside the `model:` it is asked of — \
+             `infer: { reasoning: { effort: high } }` for one task, `run: { reasoning: { \
+             effort: high } }` for every model task of the run",
+        ),
+        _ => None,
+    }
+}
+
+/// The two selection keys inside `exec:` or `invoke:`, which call no model.
+pub(super) fn selection_key_where_no_model_is_called(key: &str) -> Option<&'static str> {
+    super::run_access::SELECTION_KEYS.contains(&key).then_some(
+        "this verb calls no model, so it takes no route — `access:` and `reasoning:` go \
+         beside the `model:` of an `infer:` or an `agent:`, or under `run:` for every model \
+         task; a child workflow reads its own file's",
+    )
+}
+
 /// A builtin tool's name written as a task key (`fetch:` · #1600). The
 /// author knows the tool and not the verb that calls it: a builtin is the
 /// `invoke:` verb's `tool:`, its arguments one level down in `args:`. The

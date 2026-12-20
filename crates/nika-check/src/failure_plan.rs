@@ -137,11 +137,14 @@ fn priced_image(report: &CheckReport) -> Vec<FailurePlanEntry> {
 }
 
 fn unpriced_cloud(report: &CheckReport) -> Vec<FailurePlanEntry> {
+    // A task whose route an input picks has one endpoint per member: one cap refusal all the same.
+    let mut named = std::collections::BTreeSet::new();
     report
         .data_journey
         .model_endpoints
         .iter()
         .filter(|ep| ep.locus == crate::EndpointLocus::Cloud && !ep.priced)
+        .filter(|ep| named.insert((ep.task.as_str(), ep.model.as_str())))
         .map(|ep| {
             FailurePlanEntry::new(
                 "unpriced_cloud_cap",

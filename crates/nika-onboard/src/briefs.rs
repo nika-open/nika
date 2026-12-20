@@ -303,6 +303,20 @@ mechanical renames) · `nika explain <code|file>` teaches · `nika welcome`
 mirrors this machine.
 ";
 
+/// `GEMINI.md` — a thin pointer like `CLAUDE.md`. Gemini CLI reads
+/// `GEMINI.md` and not `AGENTS.md` by default, so the pointer imports the
+/// contract with its `@file` syntax instead of copying it. Antigravity reads
+/// both files; measured with `agy` 1.5.32, an `AGENTS.md` beside a
+/// `GEMINI.md` that imports it reaches the agent once.
+const GEMINI_MD: &str = r"# Nika workflows in this repo
+
+@AGENTS.md
+
+The file imported above is the Nika contract for every agent. Quick
+oracle: `nika check <file>` after every edit (`--fix` heals the mechanical
+renames) · `nika explain <code|file>` teaches.
+";
+
 /// `.agents/skills/nika-authoring/SKILL.md` — the repo-level agent skill
 /// (agentskills.io shape · discovered by Codex and every `.agents`-aware
 /// client). Canonical copy: the engine's own Codex plugin at
@@ -376,6 +390,11 @@ const AGENT_ENGINE_BEHAVIORS: &str = include_str!(concat!(
 const AGENT_ROUTING: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../.agents/plugins/nika/skills/nika-authoring/references/routing.md"
+));
+
+const AGENT_PATTERNS: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../.agents/plugins/nika/skills/nika-authoring/references/patterns.md"
 ));
 
 /// `.cursor/agents/nika-*.md` — the three kit subagents, project-side.
@@ -493,6 +512,7 @@ pub(crate) fn purpose(path: &str) -> &'static str {
         "AGENTS.md" => "shared workflow instructions for coding agents",
         "NIKA.md" => "human guide: first workflow, team settings and Git",
         "CLAUDE.md" => "Claude entrypoint to the shared agent guide",
+        "GEMINI.md" => "Gemini CLI entrypoint importing the shared agent guide",
         ".vscode/settings.json" => "YAML schema validation in the editor",
         ".cursor/hooks.json" | ".claude/settings.json" => {
             "connect session, edit and execution hooks"
@@ -530,7 +550,7 @@ pub fn agents_md() -> &'static str {
 
 /// The scaffold set · (relative path, body). The ONE source of what `init`
 /// writes — `plan` and the docs both read it.
-pub(super) fn targets() -> [(&'static str, &'static str); 35] {
+pub(super) fn targets() -> [(&'static str, &'static str); 37] {
     [
         (".vscode/settings.json", VSCODE_SETTINGS),
         ("AGENTS.md", AGENTS_MD),
@@ -610,8 +630,13 @@ pub(super) fn targets() -> [(&'static str, &'static str); 35] {
             ".agents/skills/nika-authoring/references/routing.md",
             AGENT_ROUTING,
         ),
+        (
+            ".agents/skills/nika-authoring/references/patterns.md",
+            AGENT_PATTERNS,
+        ),
         (".github/copilot-instructions.md", COPILOT_INSTRUCTIONS),
         ("CLAUDE.md", CLAUDE_MD),
+        ("GEMINI.md", GEMINI_MD),
     ]
 }
 
@@ -1013,7 +1038,11 @@ mod tests {
         // The per-client briefs must ROUTE to AGENTS.md (the parity-tested
         // contract), teach the check loop, and carry the cost-honesty law —
         // thin by design so they cannot drift into a second truth.
-        for (name, body) in [("copilot", COPILOT_INSTRUCTIONS), ("claude", CLAUDE_MD)] {
+        for (name, body) in [
+            ("copilot", COPILOT_INSTRUCTIONS),
+            ("claude", CLAUDE_MD),
+            ("gemini", GEMINI_MD),
+        ] {
             assert!(body.contains("AGENTS.md"), "{name} routes to the contract");
             assert!(body.contains("nika check"), "{name} teaches the loop");
         }
@@ -1024,6 +1053,17 @@ mod tests {
         assert!(
             CLAUDE_MD.contains("nika welcome"),
             "the Claude pointer names the mirror"
+        );
+    }
+
+    #[test]
+    fn the_gemini_pointer_imports_the_contract_on_its_own_line() {
+        // Gemini CLI expands an `@path` import only as its own token; a
+        // pointer that merely names the file would leave Gemini CLI without
+        // the contract, since it does not read AGENTS.md by default.
+        assert!(
+            GEMINI_MD.lines().any(|line| line.trim() == "@AGENTS.md"),
+            "GEMINI.md imports AGENTS.md on a line of its own"
         );
     }
 
@@ -1069,6 +1109,7 @@ mod tests {
             ("AGENTS.md", AGENTS_MD),
             ("copilot-instructions.md", COPILOT_INSTRUCTIONS),
             ("CLAUDE.md", CLAUDE_MD),
+            ("GEMINI.md", GEMINI_MD),
             ("nika.mdc", CURSOR_RULES),
         ] {
             assert!(body.contains("--fix"), "{name} teaches check --fix");
@@ -1227,8 +1268,10 @@ mod tests {
             ".agents/skills/nika-authoring/references/seats-and-images.md",
             ".agents/skills/nika-authoring/references/engine-behaviors.md",
             ".agents/skills/nika-authoring/references/routing.md",
+            ".agents/skills/nika-authoring/references/patterns.md",
             ".github/copilot-instructions.md",
             "CLAUDE.md",
+            "GEMINI.md",
         ] {
             assert!(paths.contains(&expected), "{expected} missing");
         }

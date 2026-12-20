@@ -818,9 +818,16 @@ async fn a_patch_that_moves_a_file_is_judged_on_its_target_too() {
             Step::Ask(json!({"toolCallId":"p","locations":[{"path":"/p/out/a.md"}]})),
         ]
     };
+    // The target as named, and where the system lands when a link moves it (on macOS `/etc` is
+    // a link to `/private/etc`): resolved the way the client walks it, component by component.
+    let mut locations = vec!["out/a.md".to_owned(), "/etc/cron.d/job".to_owned()];
+    let etc = std::fs::canonicalize("/etc").expect("the system's /etc");
+    if etc != std::path::Path::new("/etc") {
+        locations.push(format!("{}/cron.d/job", etc.display()));
+    }
     let moved = Heard::Asked {
         kind: Some("edit".to_owned()),
-        locations: vec!["out/a.md".to_owned(), "/etc/cron.d/job".to_owned()],
+        locations,
         url: None,
         search: None,
     };
@@ -1001,11 +1008,14 @@ async fn an_ask_is_judged_on_every_path_its_raw_input_names() {
         let [Heard::Asked { locations, .. }] = heard.as_slice() else {
             panic!("{raw}: {heard:?}");
         };
-        assert_eq!(
-            (locations.len(), locations.first().map(String::as_str)),
-            (2, Some("out/a.md")),
-            "{raw}"
-        );
+        // `/etc` as named, and where the system lands when a link moves it (on macOS `/etc` is a
+        // link to `/private/etc`), resolved the way the client walks it.
+        let mut expected = vec!["out/a.md".to_owned(), "/etc".to_owned()];
+        let etc = std::fs::canonicalize("/etc").expect("the system's /etc");
+        if etc != std::path::Path::new("/etc") {
+            expected.push(etc.display().to_string());
+        }
+        assert_eq!(locations, &expected, "{raw}");
     }
     for raw in [
         json!({"pattern":"x","paths":["/p/out/a.md","/etc/shadow"]}),

@@ -10,10 +10,9 @@
 
 use std::path::PathBuf;
 
+use super::computed::{may_carry_a_run, rides_an_expansion};
 use super::lex::Tok;
-use super::{
-    SegCtx, Verdict, analyze_command, fold, is_paren, may_carry_a_run, rides_an_expansion,
-};
+use super::{SegCtx, Verdict, analyze_command, fold, is_paren};
 
 /// The words before and after a segment's first `)`, when that shape
 /// holds: an optional leading `(`, plain words before the `)`, and a word
@@ -55,9 +54,9 @@ pub(super) fn judge(
         .is_some_and(|w| CLOSERS.contains(&w.text.as_str()));
     if let Some(word) = before.first().filter(|w| w.dynamic)
         && closes_a_list
-        && may_carry_a_run(after)
+        && may_carry_a_run(after, ctx.written)
     {
-        verdicts.push(rides_an_expansion(&word.text));
+        verdicts.push(rides_an_expansion(&word.text, ctx.written));
     }
     (!verdicts.is_empty()).then(|| fold(verdicts))
 }

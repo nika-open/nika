@@ -239,3 +239,77 @@ fn help_all_plain_is_the_full_surface() {
         Some(HelpKind::All)
     );
 }
+
+/// The guard reads the words of a run as the run reads them. Every long
+/// option of `nika run`, as the clap tree declares it, is put before a
+/// workflow `nika check` refuses: the guard must refuse that file. The
+/// line is judged from a folder that holds no workflow, so an option read
+/// the wrong way finds nothing to refuse: one that takes a value and is
+/// read as a switch leaves its value where the file stands, and a switch
+/// read as taking a value swallows the file.
+#[test]
+fn the_guard_reads_every_run_option_the_clap_tree_declares() {
+    let dir = tempfile::tempdir().expect("fixture directory");
+    let refused = dir.path().join("refused.nika");
+    std::fs::write(&refused, "nika: v1\nworkflow: oops\n").expect("fixture written");
+    let elsewhere = tempfile::tempdir().expect("an empty directory");
+    let here = elsewhere.path().to_str().expect("utf-8 path");
+
+    let mut tree = Cli::command();
+    tree.build(); // global options reach the verb only once the tree is built
+    let run = tree.find_subcommand("run").expect("the run verb");
+    let mut valued = Vec::new();
+    let mut switches = Vec::new();
+    for arg in run.get_arguments() {
+        let Some(long) = arg.get_long() else {
+            continue; // the positional workflow file
+        };
+        if matches!(long, "help" | "version") {
+            continue; // these print and exit: no workflow runs
+        }
+        let takes_a_value = arg.get_action().takes_values();
+        // The guard reads a short option of a run as a switch.
+        assert!(
+            !takes_a_value || (arg.get_short().is_none() && arg.get_all_short_aliases().is_none()),
+            "`--{long}` takes a value under a short name the guard does not read"
+        );
+        let mut names = vec![long];
+        names.extend(arg.get_all_aliases().unwrap_or_default());
+        for name in names {
+            let line = if takes_a_value {
+                valued.push(name);
+                format!("nika run --{name} value {}", refused.display())
+            } else {
+                switches.push(name);
+                format!("nika run --{name} {}", refused.display())
+            };
+            let out = nika_cli::verbs::guard::run(
+                false,
+                Some(&line),
+                Some(here),
+                true,
+                nika_cli::Theme::new(false, false, false),
+            );
+            assert_eq!(out.code, 2, "`{line}` must be refused: {}", out.text);
+            assert!(
+                out.text.contains("refused.nika") && out.text.contains("does not parse"),
+                "`{line}` must judge the workflow file: {}",
+                out.text
+            );
+        }
+    }
+    // The walk read the real tree: the options every run is taught with,
+    // the hidden ones and the global ones are all in it, on both sides.
+    for known in ["model", "var", "access", "expect-source", "color"] {
+        assert!(
+            valued.contains(&known),
+            "the walk missed `--{known}`: {valued:?}"
+        );
+    }
+    for known in ["json", "dry-run"] {
+        assert!(
+            switches.contains(&known),
+            "the walk missed `--{known}`: {switches:?}"
+        );
+    }
+}

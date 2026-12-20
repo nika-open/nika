@@ -42,6 +42,9 @@ pub struct RouteWalk {
     /// task's effective one, a render's once it decides it): the record names it. `None` where
     /// only a render decides it and none has yet.
     effective: Vec<Option<String>>,
+    /// Whether each route names a `model:` of its own: the model its attempt rides is then the
+    /// route's, never the task's, and decides nothing for the other routes.
+    own: Vec<bool>,
     /// Whether the task's effective model is known, so a rehearsal is judged on it; until it
     /// is, no route takes the place of another (fail closed).
     decided: bool,
@@ -81,6 +84,7 @@ impl RouteWalk {
                 .and_then(|alt| alt.model.clone());
             walk.asked
                 .push(route.and_then(|r| r.requirement().cloned()));
+            walk.own.push(own.is_some());
             walk.effective
                 .push(own.or_else(|| effective.map(str::to_owned)));
             walk.admitted.push(route.map_or((false, None), |route| {
@@ -94,9 +98,12 @@ impl RouteWalk {
 
     /// The model a render gave the route in force, read before any route takes its place: it
     /// decides the task's effective model where only a render could, and a rehearsal is judged
-    /// on it. A render that names none leaves the walk undecided, and nothing hands over.
+    /// on it. A render that names none leaves the walk undecided, and nothing hands over. On a
+    /// route that names its own `model:` the attempt rode that model, not the task's: it
+    /// decides nothing, and the walk stays as it was.
     pub fn rendered(&mut self, model: Option<&str>) {
-        let Some(model) = model.filter(|_| !self.decided && self.count > 0) else {
+        let own = self.own.get(self.at).copied().unwrap_or(false);
+        let Some(model) = model.filter(|_| !self.decided && !own && self.count > 0) else {
             return;
         };
         for effective in &mut self.effective {
@@ -123,6 +130,7 @@ impl RouteWalk {
         self.count = reach;
         self.asked.truncate(reach);
         self.effective.truncate(reach);
+        self.own.truncate(reach);
         self.admitted.truncate(reach);
     }
 
@@ -262,8 +270,9 @@ impl RouteWalk {
     }
 
     /// The route in force served the task on `lane`, the lane its attempt rode: its model
-    /// decides the task's effective model where only a render could ([`Self::rendered`]), so the
-    /// record names the model asked of the route that served (spec 17 §Routes tried, `model`).
+    /// decides the task's effective model where only a render could ([`Self::rendered`]: never
+    /// on a route that names its own), so the record names the model asked of the route that
+    /// served (spec 17 §Routes tried, `model`).
     pub fn served_on(&mut self, lane: Option<&nika_types::access::AccessPlan>) {
         self.rendered(lane.map(|lane| lane.model.as_str()));
         self.served();

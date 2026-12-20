@@ -447,3 +447,105 @@ fn a_riders_effort_the_route_does_not_offer_passes_it_at_launch() {
         "without a list the effort refuses the run"
     );
 }
+
+/// A task `t` whose model only a render decides, under an `openai` selection no one knows here
+/// (refused at launch), with two API alternatives behind it: `openrouter` naming a model of its
+/// own, then `deepseek` naming none, so it asks the task's.
+fn own_model_plan() -> crate::ExecutionAccessPlan {
+    use crate::probe::{ExecutionLocus, ProviderProbe, ProviderReadiness};
+    use nika_types::access::{AccessAlternative, AccessClass, SelectionSite};
+    let probe = |id: &str| {
+        let ready = ProviderReadiness::new(
+            true,
+            true,
+            None,
+            None,
+            true,
+            ExecutionLocus::Cloud,
+            AccessClass::Api,
+        );
+        ProviderProbe::new(id, true, true, "", false, ready, "https://api.example.test")
+    };
+    let api = |via: &str| {
+        AccessRequirement::new()
+            .with_via(Some(via.to_owned()))
+            .with_protocol(Some(AccessProtocol::Api))
+            .written_in(SelectionSite::Agent, SelectionSite::Agent)
+    };
+    // The selection carries its list as the file wrote it, and the ask each route of it.
+    let listed = vec![
+        AccessAlternative::new("openrouter")
+            .with_protocol(Some(AccessProtocol::Api))
+            .with_model(Some(OWN_MODEL.to_owned())),
+        AccessAlternative::new("deepseek").with_protocol(Some(AccessProtocol::Api)),
+    ];
+    let routes = (listed.iter().enumerate())
+        .map(|(at, alt)| (alt.requirement(SelectionSite::Agent, at), alt.model.clone()))
+        .collect();
+    let ask = crate::RouteAsk::new(Vec::new(), crate::VerbNeeds::new(false, true))
+        .asking(Some(api("openai").with_alternatives(listed)))
+        .with_alternatives(routes);
+    let probes = [probe("openrouter"), probe("deepseek")];
+    crate::ExecutionAccessPlan::resolve(None, &[("t".to_owned(), ask)], &probes, None)
+}
+
+const OWN_MODEL: &str = "openrouter/openai/gpt-5.5";
+const TASK_MODEL: &str = "deepseek/deepseek-flash";
+
+/// The model an alternative names is that route's own, never the task's (spec 01 §run ·
+/// Declared alternatives: an omitted `model:` is the task's). The walk starts on `openrouter`,
+/// whose attempt rides its own model and whose session refuses before the prompt: that model
+/// decides nothing for `deepseek`, which stays undecided, so no cap prices it and nothing hands
+/// over to it. Once the task's own model is known, `deepseek` asks that one, the cap prices it
+/// and the record names it (spec 17 §Routes tried, `model`: the model asked of the route).
+#[test]
+fn an_alternatives_own_model_never_decides_the_tasks() {
+    let plan = own_model_plan();
+    assert!(plan.is_admitted(), "{:?}", plan.refusal());
+    let refused = Some((RouteLeft::NotOffered, RouteLeftAt::Session));
+    let mut walk = RouteWalk::of(Some(&plan), "t", None);
+    assert_eq!(walk.route(), 1, "the unknown selection is passed at launch");
+    walk.rendered(Some(OWN_MODEL));
+    walk.attempt_failed(refused);
+    assert!(!walk.decided, "the alternative's model is not the task's");
+    assert_eq!(walk.effective[2], None, "deepseek stays undecided");
+    assert_eq!(
+        walk.next_model(),
+        None,
+        "no cap prices deepseek at openrouter's model"
+    );
+    assert!(!walk.hand_over(), "undecided: nothing hands over");
+    walk.failed();
+    let failed = record(&walk);
+    let routes: Vec<_> = (failed.as_array().expect("an array").iter())
+        .map(|entry| (entry["index"].clone(), entry["model"].clone()))
+        .collect();
+    assert_eq!(
+        routes,
+        [(json!(0), Value::Null), (json!(1), json!(OWN_MODEL))],
+        "deepseek is never reached, and no entry but openrouter's names its model: {failed}"
+    );
+
+    let mut known = RouteWalk::of(Some(&plan), "t", Some(TASK_MODEL));
+    assert_eq!(known.route(), 1);
+    known.rendered(Some(OWN_MODEL));
+    known.attempt_failed(refused);
+    assert_eq!(
+        known.next_model(),
+        Some(Some(TASK_MODEL)),
+        "the cap prices the task's model"
+    );
+    assert!(known.hand_over());
+    assert_eq!(known.route(), 2);
+    known.served_on(None);
+    let served = record(&known);
+    assert_eq!(
+        (&served[1]["model"], &served[1]["left"], &served[1]["at"]),
+        (&json!(OWN_MODEL), &json!("not_offered"), &json!("session"))
+    );
+    assert_eq!(
+        (&served[2]["via"], &served[2]["model"], &served[2]["left"]),
+        (&json!("deepseek"), &json!(TASK_MODEL), &Value::Null),
+        "{served}"
+    );
+}

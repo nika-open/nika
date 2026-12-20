@@ -2955,6 +2955,7 @@ pub fn nika_providers::spend::price_failed_spend(spend: core::option::Option<&ni
 pub fn nika_providers::spend::spend_for_calls(calls: &[nika_types::cost::inference::InferenceCall]) -> (core::option::Option<f64>, core::option::Option<nika_types::cost::UnpricedReason>)
 pub fn nika_providers::spend::spend_for_model(model: &str, usage: &nika_types::token_usage::TokenUsage) -> (core::option::Option<f64>, core::option::Option<nika_types::cost::UnpricedReason>)
 pub mod nika_providers::stamp
+pub fn nika_providers::stamp::iteration_receipts<'a>(rows: impl core::iter::traits::collect::IntoIterator<Item = (usize, &'a str)>) -> core::option::Option<alloc::string::String>
 pub fn nika_providers::stamp::push_access_fields(fields: &mut alloc::vec::Vec<(&'static str, nika_types::resource::Value)>, model: core::option::Option<&str>, access: core::option::Option<&nika_types::access::AccessPlan>, cost_unpriced: core::option::Option<nika_types::cost::UnpricedReason>)
 pub fn nika_providers::stamp::push_access_refused_field(fields: &mut alloc::vec::Vec<(&'static str, nika_types::resource::Value)>, refused: core::option::Option<&nika_types::access::AccessRefused>)
 pub fn nika_providers::stamp::route_receipt(index: usize, access: core::option::Option<&nika_types::access::AccessPlan>, refused: core::option::Option<&nika_types::access::AccessRefused>) -> serde_json::value::Value

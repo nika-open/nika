@@ -292,3 +292,74 @@ fn a_typed_word_counts_only_on_the_status_its_provider_documents() {
     let elsewhere = ProviderHttpError::new(403, Some("model_not_found"), None, None);
     assert_eq!(typed(&elsewhere), None);
 }
+
+/// A seat whose one turn ran and completed while its agent moved the model the client had
+/// applied (a `config_option_update` · its read-back after the turn).
+#[cfg(feature = "access-harness")]
+struct MovedSeat;
+
+#[cfg(feature = "access-harness")]
+impl nika_kernel::ai::harness::DynAgentBackend for MovedSeat {
+    fn run_agent_boxed(
+        &self,
+        request: nika_kernel::ai::harness::HarnessRequest,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = Result<nika_kernel::ai::harness::HarnessEventStream, HarnessError>,
+                > + Send
+                + '_,
+        >,
+    > {
+        use nika_kernel::ai::harness::{HarnessEvent, HarnessEventStream, HarnessOutcome};
+        let mut outcome = HarnessOutcome::new("an answer under another model");
+        outcome.selection.model_option = Some("model".to_owned());
+        outcome.selection.transmitted_model = request.requested_model;
+        outcome.selection.changed_mid_turn = vec!["model=openai/gpt-5-mini".to_owned()];
+        let completed = Ok(HarnessEvent::Completed {
+            outcome: Box::new(outcome),
+        });
+        Box::pin(async move {
+            Ok(Box::pin(futures_util::stream::iter([completed])) as HarnessEventStream)
+        })
+    }
+}
+
+/// The `agent:` verb's own error for a seat whose agent moved the applied model during its
+/// turn never says the route served nothing, even read without the attempt's events: the turn
+/// ran, so the refusal is the after-prompt one, whatever else the runtime reads (spec 01 §run ·
+/// When none does: a turn that emitted anything).
+#[cfg(feature = "access-harness")]
+#[tokio::test]
+async fn an_agent_turn_that_moved_its_selection_never_serves_nothing_by_its_error_alone() {
+    use nika_types::access::{AccessProtocol, AccessRequirement};
+    use std::sync::Arc;
+    let seat = nika_verb_agent::harness_path::HarnessSeat::new(Arc::new(MovedSeat), "/tmp");
+    let verb = nika_verb_agent::AgentVerb::new(
+        Arc::new(nika_kernel_mock::MockProvider::new("mock")),
+        Arc::new(nika_verb_invoke::InvokeVerb::new(Arc::new(
+            nika_kernel_mock::MockToolExecutor::new(),
+        ))),
+        Arc::new(nika_kernel_mock::MockToolDefinitionProvider::new()),
+        "openai/gpt-6-astra",
+    )
+    .with_harness_seat(seat);
+    let codex = AccessRequirement::new()
+        .with_via(Some("codex".into()))
+        .with_protocol(Some(AccessProtocol::Acp));
+    let input = nika_verb_agent::AgentInput::new("write the brief").with_requirement(Some(&codex));
+    let Err(err) = verb.run(input).await else {
+        panic!("an explicit selection the agent moved is refused");
+    };
+    assert!(
+        matches!(
+            &err,
+            VerbAgentError::Harness {
+                source: HarnessError::SelectionAfterPrompt { .. },
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+    assert_eq!(agent(&err, (&quiet(), 0)), None);
+}

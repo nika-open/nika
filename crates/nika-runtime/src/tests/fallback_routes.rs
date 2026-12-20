@@ -950,26 +950,7 @@ const APIS: &str = "nika: listed-api\nmodel: openai/gpt-6-astra\npermits: {}\nta
 async fn run_apis(tag: &str, first: ProviderError) -> (bool, Vec<Event>, Vec<String>) {
     let project = Project::new(tag);
     let wf = parse(APIS);
-    let probes = [
-        api("openai", "OPENAI_API_KEY"),
-        api("openrouter", "OPENROUTER_API_KEY"),
-    ];
-    let task = &wf.tasks[0].value;
-    let selection = nika_schema::selection::Selection::of_task(&wf, task).expect("a model task");
-    let alternatives = (selection.alternatives().into_iter())
-        .map(|(route, model)| (route, model.map(str::to_owned)))
-        .collect();
-    let asked = selection
-        .requirement(&std::collections::BTreeMap::new())
-        .expect("literal");
-    let ask = RouteAsk::new(
-        vec![ModelNeed::new(MODEL, false, true)],
-        VerbNeeds::new(false, true),
-    )
-    .asking(asked)
-    .with_alternatives(alternatives);
-    let plan = ExecutionAccessPlan::resolve(None, &[("write".to_owned(), ask)], &probes, None);
-    assert!(plan.is_admitted(), "{:?}", plan.refusal());
+    let plan = api_plan(&wf);
     let provider = MockProvider::new("mock")
         .enqueue_error(first)
         .enqueue_text("done");
@@ -984,6 +965,32 @@ async fn run_apis(tag: &str, first: ProviderError) -> (bool, Vec<Event>, Vec<Str
         .map(|request| request.model)
         .collect();
     (outcome.ok, sink.into_events(), models)
+}
+
+/// The plan of `wf`'s one task `write` on its own API route, `openai`, with its `openrouter`
+/// alternative, both keys set.
+fn api_plan(wf: &RawWorkflow) -> ExecutionAccessPlan {
+    let probes = [
+        api("openai", "OPENAI_API_KEY"),
+        api("openrouter", "OPENROUTER_API_KEY"),
+    ];
+    let task = &wf.tasks[0].value;
+    let selection = nika_schema::selection::Selection::of_task(wf, task).expect("a model task");
+    let alternatives = (selection.alternatives().into_iter())
+        .map(|(route, model)| (route, model.map(str::to_owned)))
+        .collect();
+    let asked = selection
+        .requirement(&std::collections::BTreeMap::new())
+        .expect("literal");
+    let ask = RouteAsk::new(
+        vec![ModelNeed::new(MODEL, false, true)],
+        VerbNeeds::new(false, true),
+    )
+    .asking(asked)
+    .with_alternatives(alternatives);
+    let plan = ExecutionAccessPlan::resolve(None, &[("write".to_owned(), ask)], &probes, None);
+    assert!(plan.is_admitted(), "{:?}", plan.refusal());
+    plan
 }
 
 fn refused(status: u16, code: Option<&str>) -> ProviderError {
@@ -1019,6 +1026,80 @@ async fn a_first_request_refused_as_a_spent_quota_hands_over_to_the_next_api() {
         (&left["index"], &left["access_id"], &left["access"]),
         (&json!(0), &json!("openai"), &json!("api")),
         "{left}"
+    );
+}
+
+/// Each `for_each` iteration walks the list from its first route and its row carries its own
+/// `routes_tried`; the receipts of the routes any iteration left ride the task's own frame, each
+/// naming its iteration, and never a row (spec 17 §Per-item evidence lists `routes_tried` alone
+/// for a row; §Routes tried: the terminal carries no `routes_tried` inside a `for_each`).
+#[tokio::test]
+async fn each_for_each_row_names_its_routes_and_the_frame_keeps_the_receipts() {
+    let project = Project::new("fan");
+    let wf = parse(
+        &APIS
+            .replace(
+                "  write:\n",
+                "  write:\n    for_each: { items: [\"a\", \"b\"], max_parallel: 1 }\n",
+            )
+            .replace("write the brief", "write ${{ item }}"),
+    );
+    let provider = MockProvider::new("mock")
+        .enqueue_error(refused(429, Some("insufficient_quota")))
+        .enqueue_text("first")
+        .enqueue_text("second");
+    let runtime = runtime(&project.0, provider.clone()).with_access_plan(api_plan(&wf));
+    let mut sink = VecSink::new();
+    let report = nika_check::check(&wf);
+    let outcome = runtime
+        .run(&wf, &report, &mut DeterministicStamper::new(), &mut sink)
+        .await
+        .expect("the run settles");
+    let events = sink.into_events();
+    assert!(outcome.ok, "{events:?}");
+    assert_eq!(
+        provider.captured_requests().len(),
+        3,
+        "a: two routes, b: one"
+    );
+    let frame = terminal(&events);
+    let rows: Value = serde_json::from_str(text(frame, "items").expect("the rows")).expect("JSON");
+    let api = |index: usize, via: &str, model: &str, left: Option<(&str, &str)>| {
+        json!({
+            "index": index, "via": via, "protocol": "api", "model": model,
+            "left": left.map(|(class, _)| class), "at": left.map(|(_, at)| at),
+        })
+    };
+    assert_eq!(
+        rows[0]["routes_tried"],
+        json!([
+            api(0, "openai", MODEL, Some(("quota", "first_request"))),
+            api(1, "openrouter", "openrouter/openai/gpt-6-astra", None),
+        ]),
+        "{rows}"
+    );
+    assert_eq!(
+        rows[1]["routes_tried"],
+        json!([api(0, "openai", MODEL, None)]),
+        "the next item starts on the first route again: {rows}"
+    );
+    for row in rows.as_array().expect("rows") {
+        assert!(row.get("route_receipts").is_none(), "never on a row: {row}");
+    }
+    assert_eq!(text(frame, "routes_tried"), None, "the frame carries none");
+    let left: Value =
+        serde_json::from_str(text(frame, "route_receipts").expect("on the frame")).expect("JSON");
+    let [receipt] = left.as_array().expect("an array").as_slice() else {
+        panic!("one route left, by item a: {left}");
+    };
+    assert_eq!(
+        (
+            &receipt["iteration"],
+            &receipt["index"],
+            &receipt["access_id"]
+        ),
+        (&json!(0), &json!(0), &json!("openai")),
+        "{receipt}"
     );
 }
 
@@ -1275,8 +1356,14 @@ async fn a_handover_the_cap_cannot_pay_is_refused_before_the_next_route_is_asked
     let failed = terminal(&events);
     let detail = text(failed, "detail").unwrap_or_default();
     assert!(
-        !detail.starts_with("NIKA-1704") && detail.ends_with("so it was not tried"),
+        detail.starts_with("NIKA-INFER-001 · ") && detail.ends_with("so it was not tried"),
         "{detail}"
+    );
+    let record: Value =
+        serde_json::from_str(text(failed, "outcome").expect("the outcome")).expect("JSON");
+    assert_eq!(
+        record["payload"]["error"]["code"], "NIKA-INFER-001",
+        "the code of the route in force, a refused first request: {record}"
     );
     let record = routes_tried(&events).expect("a list records");
     assert_eq!(record.as_array().map(Vec::len), Some(1));

@@ -306,6 +306,7 @@ impl UsageSplit {
             || self.response_id.is_some()
             || self.model_reported.is_some()
             || self.routes_tried.is_some()
+            || self.route_receipts.is_some()
             || self.seat.is_some()
             || self.mcp_price.is_some();
         (self.has_signal() || named || self.attempts.is_some() || !self.inference_calls.is_empty())

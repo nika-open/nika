@@ -143,5 +143,27 @@ pub fn route_receipt(
     serde_json::Value::Object(receipt)
 }
 
+/// The receipts of the routes each `for_each` iteration left once dispatched on them (each
+/// iteration's own [`route_receipt`] array, by its index), for the task's own frame: a row of an
+/// iteration carries `routes_tried` alone (spec 17 §Per-item evidence), and every receipt here
+/// names the `iteration` it belongs to, in input order. One compact JSON array as text, `None`
+/// when no iteration left a route.
+#[must_use]
+pub fn iteration_receipts<'a>(rows: impl IntoIterator<Item = (usize, &'a str)>) -> Option<String> {
+    let mut all = Vec::new();
+    for (iteration, text) in rows {
+        let Ok(serde_json::Value::Array(receipts)) = serde_json::from_str(text) else {
+            continue;
+        };
+        for mut receipt in receipts {
+            if let Some(object) = receipt.as_object_mut() {
+                object.insert("iteration".to_owned(), serde_json::json!(iteration));
+            }
+            all.push(receipt);
+        }
+    }
+    (!all.is_empty()).then(|| serde_json::Value::from(all).to_string())
+}
+
 #[cfg(test)]
 mod tests;

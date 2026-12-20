@@ -208,7 +208,7 @@ fn consume_iteration(acc: &mut FanOutAccum, index: usize, iter_ran: RanTask) {
     let identity = identity_from_note(&iter_ran.note);
     let child = child_trace(&iter_ran.result);
     let usage = iter_ran.usage.as_deref();
-    let routes = usage.map(|usage| (usage.routes_tried.clone(), usage.route_receipts.clone()));
+    let routes = usage.and_then(|usage| usage.routes_tried.clone());
     let row = match iter_ran.result {
         RunResult::Success {
             value,
@@ -279,19 +279,17 @@ fn consume_iteration(acc: &mut FanOutAccum, index: usize, iter_ran: RanTask) {
         }
     };
     let row = with_attempts(with_child(row, child), attempts);
-    acc.items.push(with_routes(row, routes.unwrap_or_default()));
+    acc.items.push(with_routes(row, routes));
 }
 
 /// The row, carrying the routes of the task's `fallback:` list its iteration reached (spec 17
-/// §Per-item evidence · `routes_tried`, the array the task-level field holds as text) and the
-/// receipts of those it left (`route_receipts`): each iteration starts at the first route not
-/// known refused, so each row names its own.
-fn with_routes(mut row: Value, (routes, receipts): (Option<String>, Option<String>)) -> Value {
-    for (key, text) in [("routes_tried", routes), ("route_receipts", receipts)] {
-        let value = text.and_then(|text| serde_json::from_str::<Value>(&text).ok());
-        if let (Some(value), Some(object)) = (value, row.as_object_mut()) {
-            object.insert(key.to_owned(), value);
-        }
+/// §Per-item evidence · `routes_tried`, the array the task-level field holds as text): each
+/// iteration starts at the first route not known refused, so each row names its own. The
+/// receipts of the routes it left ride the task's frame ([`fan_usage`]).
+fn with_routes(mut row: Value, routes: Option<String>) -> Value {
+    let value = routes.and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    if let (Some(value), Some(object)) = (value, row.as_object_mut()) {
+        object.insert("routes_tried".to_owned(), value);
     }
     row
 }
@@ -753,22 +751,27 @@ fn identity_from_note(note: &str) -> String {
 }
 
 /// The fan-out's receipt on its terminal frame: every yielded iteration's
-/// provider calls, in index order, and the markers of the price an `mcp:`
+/// provider calls, in index order, the markers of the price an `mcp:`
 /// call's figure was read from, the first iteration's that carries them
-/// (every item calls the task's one tool).
+/// (every item calls the task's one tool), and the receipts of the routes
+/// each iteration left, each naming its iteration.
 pub(super) fn fan_usage(
     usages: BTreeMap<usize, Option<Box<UsageSplit>>>,
 ) -> Option<Box<UsageSplit>> {
+    let left =
+        (usages.iter()).filter_map(|(at, u)| Some((*at, u.as_ref()?.route_receipts.as_deref()?)));
+    let route_receipts = nika_providers::stamp::iteration_receipts(left);
     let usages: Vec<Box<UsageSplit>> = usages.into_values().flatten().collect();
     let calls: Vec<_> = usages
         .iter()
         .flat_map(|usage| usage.inference_calls.iter().cloned())
         .collect();
     let priced_by = usages.iter().find_map(|usage| usage.mcp_price.clone());
-    UsageSplit::default()
-        .with_calls(&calls)
-        .with_mcp_price(priced_by)
-        .carried()
+    let split = UsageSplit {
+        route_receipts,
+        ..UsageSplit::default()
+    };
+    split.with_calls(&calls).with_mcp_price(priced_by).carried()
 }
 
 pub(super) fn budget_stop_record(denied: usize) -> TaskErrorRecord {

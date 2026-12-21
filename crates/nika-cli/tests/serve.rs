@@ -54,6 +54,18 @@ const DAILY_3AM: &str = concat!(
     "    manqué: sauter\n",
 );
 
+/// [`DAILY_3AM`] moved twelve hours from the current UTC hour: the registry of a resident
+/// `serve` that must not fire while its test runs. The real clock drives the resident loop, so
+/// the fixed 03:00 UTC beat fired under a run that started at 03:03 UTC.
+fn quiet_daily() -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("the clock is after 1970")
+        .as_secs();
+    let hour = (now / 3600 + 12) % 24;
+    DAILY_3AM.replace("TZ=UTC 0 3 * * *", &format!("TZ=UTC 0 {hour} * * *"))
+}
+
 /// Every minute — the loop + signal tests' cadence.
 const EVERY_MINUTE: &str = concat!(
     "nika: proj\n",
@@ -770,7 +782,7 @@ fn native_candidate() -> String {
 #[test]
 fn serve_sessions_advertises_the_session_host_only_when_named() {
     for (flags, advertised) in [(&["--sessions"][..], true), (&[][..], false)] {
-        let dir = project("sessions-flag", DAILY_3AM, &[("doctor.nika", TRUE)]);
+        let dir = project("sessions-flag", &quiet_daily(), &[("doctor.nika", TRUE)]);
         secure_token(&dir);
         let address = free_address();
         let mut child = native_serve(&dir, &address, flags, &[]);
@@ -814,7 +826,7 @@ fn serve_help_names_the_native_authoring_seat_and_it_needs_the_listener() {
 #[test]
 fn an_invalid_native_seat_refuses_before_binding() {
     use std::os::unix::fs::PermissionsExt as _;
-    let dir = project("native-refused", DAILY_3AM, &[("doctor.nika", TRUE)]);
+    let dir = project("native-refused", &quiet_daily(), &[("doctor.nika", TRUE)]);
     let token = dir.join("token");
     std::fs::write(&token, "test-only-credential-material-0123456789").expect("token");
     std::fs::set_permissions(&token, std::fs::Permissions::from_mode(0o600)).expect("mode");
@@ -947,7 +959,7 @@ fn assert_held(replayed: &serde_json::Value, answer: &str) {
 fn serve_authors_natively_over_http_only_for_an_explicit_caller() {
     let seat = seat_with(native_answer(None), false);
     let bodies = std::sync::Arc::clone(&seat.bodies);
-    let dir = project("native-http", DAILY_3AM, &[("doctor.nika", TRUE)]);
+    let dir = project("native-http", &quiet_daily(), &[("doctor.nika", TRUE)]);
     secure_token(&dir);
     let token_value = TOKEN_VALUE;
     let address = free_address();
@@ -1046,7 +1058,11 @@ fn the_key_the_environment_resolves_for_the_seat_is_withheld() {
     const PREFERRED: &str = "synthetic-S19-preferred-key-424242";
     const CONVENTIONAL: &str = "synthetic-S19-conventional-key-777777";
     let seat = seat_with(native_answer(Some(PREFERRED)), false);
-    let dir = project("native-precedence", DAILY_3AM, &[("doctor.nika", TRUE)]);
+    let dir = project(
+        "native-precedence",
+        &quiet_daily(),
+        &[("doctor.nika", TRUE)],
+    );
     secure_token(&dir);
     let address = free_address();
     let base = format!("http://127.0.0.1:{}/v1/chat/completions", seat.port);
@@ -1097,7 +1113,7 @@ fn serve_stops_a_pending_native_round_on_sigterm_without_a_repair() {
     })
     .to_string();
     let seat = seat(broken, true);
-    let dir = project("native-sigterm", DAILY_3AM, &[("doctor.nika", TRUE)]);
+    let dir = project("native-sigterm", &quiet_daily(), &[("doctor.nika", TRUE)]);
     secure_token(&dir);
     let address = free_address();
     let base = format!("127.0.0.1:{}", seat.port);
@@ -1343,7 +1359,7 @@ fn serve_judges_a_pinned_mcp_step_and_holds_an_unapproved_one() {
         }
     }
     let seat = seat_with(mcp_answer(), false);
-    let dir = project("native-mcp-pins", DAILY_3AM, &[("doctor.nika", TRUE)]);
+    let dir = project("native-mcp-pins", &quiet_daily(), &[("doctor.nika", TRUE)]);
     secure_token(&dir);
     mcp_registered(&dir);
     let address = free_address();

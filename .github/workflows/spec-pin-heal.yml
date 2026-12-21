@@ -47,10 +47,10 @@ jobs:
           df -h / | tail -1
       - name: Line tables only for the battery's debug build
         run: echo "CARGO_PROFILE_DEV_DEBUG=line-tables-only" >> "$GITHUB_ENV"
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         with:
           shared-key: diamond
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2
+      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2
         with:
           tool: cargo-nextest
       # This job runs the SAME suite diamond-ci's tests leg runs, so it needs

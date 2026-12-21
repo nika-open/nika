@@ -16,6 +16,569 @@ section below at tag time (`bash scripts/release/changelog-assemble.sh --fold
 pull requests collided on 2026-08-24 with no source overlap between them, and
 `--check` refuses a hand-written bullet in this section.
 
+## [0.129.0](https://github.com/nika-open/nika/compare/v0.128.1..v0.129.0) - 2026-12-21
+
+Nika 0.129.0 opens the 0.129 line. Both agent seats move to their current adapters: the Codex seat
+runs codex-acp 2.x (measured on 2.16.1, with GPT-6.3 Astra) and the Claude Code seat
+claude-agent-acp 0.118.1 (with Fable 5.2), and `nika doctor` names an older adapter with the command
+that updates it. A route can name the alternatives that take its place when it serves nothing
+(`fallback:`), and a model task can select its own route. `nika:fetch` names a bot challenge, a cut
+error page and the reason a request failed, and the last line of `nika run --json` says why a task
+failed. Before upgrading: two OpenRouter routes are admitted at the prices listed on 2026-12-19, so
+a ceiling under about $0.21 on GLM 5.3 Flash or $0.35 on MiMo V2.6 Flash now refuses before the
+call. OpenAI shut GPT-5 mini down on 11 December 2026, and its admission row still admits a call
+OpenAI no longer answers. A Session conversation on the Codex seat stays on codex-acp 1.13.1 until a
+newer release is measured for it.
+
+### Added
+
+- **The last line of `nika run --json` says why a task failed.**
+  `run_settled.error` carries the failed task's `details` (a fetch's
+  `failure` class, its status and its redirect hops, a stopped call), so a
+  caller no longer opens the trace to learn them. They are the details the
+  trace holds, with the same secrets masked, at most 64 KiB of compact JSON:
+  past it the largest members are left out whole and named in
+  `details_left_out`. The run's terminal frame carries them too, as
+  `error_details`, so `nika trace outputs --json` gives the same answer
+  later. `nika serve` keeps them in the job's journal and not in its
+  responses.
+- **A model task selects its own route, and an input can pick one.** `infer:`
+  and `agent:` take `access:` and `reasoning:` beside `model:`, in the shapes
+  of `run.access` and `run.reasoning`; a message names the block that wrote
+  the key (`agent.access.via`, `infer.reasoning.effort`). A task's `access:`
+  replaces the run's whole, and a task with its own `access:` and no
+  `reasoning:` asks for no effort; `reasoning:` alone keeps the run's route
+  and asks it for the task's own effort. At task level, or under `exec:` and
+  `invoke:`, the two keys are unknown in both parse modes and the message
+  says where they go. `via:` takes one route id, or exactly one
+  `${{ inputs.<name> }}` whose input declares a closed choice of route ids and
+  always has a value, with a `protocol:` or a `profile:` beside it; any other
+  expression is refused when the file is read, and an input the file does not
+  declare keeps `NIKA-VAR-001`. Two tasks on one model can now run on two
+  agent applications, each with its own seat, lane, receipt and resume
+  identity. At launch every selection that serves a task is judged; a
+  `run.access` no task uses refuses nothing, and an `--access` that
+  contradicts a selection serving a task refuses the run. The input is read
+  once before the first task, and the route it picks is the one the record
+  names and a resume compares. `nika check` judges `vision:` and
+  `images.draw` on each task's own route and on every route a choice offers,
+  prints one ACCESS line per route, lists each route as a destination, judges
+  every model of a closed `model:` choice on each route and shows the dearest
+  one as the cost ceiling, and no longer calls an input unused when a `via:`
+  reads it. A child workflow reads its own file's selections when it starts,
+  and the route its input picks may come from its parent's `args:`; the seat
+  check of a parent judges each child task on its own route, and a seat a
+  child task names that is signed out blocks the parent with its sign-in.
+- **A route can name the ones that take its place when it serves nothing.**
+  `fallback:` in `run.access` or a task's own `access:` takes `none` or a
+  list of 1 to 4 alternatives, each a closed `{ via, protocol, service_tier,
+  profile, model, reasoning }` whose every value is a literal: `via:` is
+  required and never reads an input, `protocol:` is required unless a
+  `profile:` fixes `acp`, and an omitted `model:` is the task's while an
+  omitted `reasoning:` asks no effort. A list needs a `via:` and its
+  protocol beside it, every alternative states that protocol, and no two
+  routes of a list are equal; each violation is `NIKA-PARSE`. `nika check`
+  judges every alternative as if it were the selection (`vision:`,
+  `images.draw`, a decision model, and its own `model:` through the provider
+  prefix, the output cap, the sampling and thinking laws and the shape a
+  declared-free route admits), lists each as a destination, names on its
+  access line a route a launch would pass by its place in the list, and
+  prices the ceiling at the dearest route. At launch a route of a list that
+  cannot be admitted (no adapter or sign-in here, a route id no one knows,
+  or a protocol, profile, model, tier or effort it does not offer, the
+  effort of a task that rides it included) no longer refuses the run while
+  another route of its list can, and is recorded as left at launch; a list
+  none of whose routes can be admitted refuses the run as its selection
+  alone would, with the same code. An `--access` is judged against the
+  selection's own `via:`. A run takes the next route only when the route in
+  force served nothing on every attempt: refused at launch, a session that
+  refused the selection before its prompt, or an API's first request refused
+  before any content by a typed answer (a billing refusal, a spent quota, a
+  rate limit, a refused key, a permission the key lacks, a model the route
+  does not serve) on the status its provider documents for it. A timeout, a
+  lost session, any output, a seat's failure once its prompt went out (a
+  selection its agent moved during the turn, or one a re-ask's session
+  refused, included), a status alone, an answer that fails a schema and a
+  refusal about the request's content hand nothing over, and no route
+  changes once the run is stopped or its cost cap is crossed: a handover the
+  cap cannot pay leaves the task failed on the route in force, with that
+  route's code. `retry:` stays on the route in force, the task's `timeout:`
+  bounds all its routes, and an alternative equal to the selection an input
+  rendered is skipped. The task's terminal frame carries `routes_tried`,
+  each route it reached with why it left it and the model asked of it, and
+  `route_receipts`, the stamps of each route it left once it dispatched on
+  it (what its session was sent and confirmed included), apart from the
+  route in force. A seat task whose session refuses its selection before its
+  prompt now also carries `access_selection` on its failed frame, an added
+  field. Each `for_each` row carries its own `routes_tried`, and the task's
+  frame keeps every row's receipts, each naming its iteration. The whole
+  list enters the task's resume identity.
+- **`nika explain nika:<builtin>` teaches one builtin on one page.** What it
+  does, each way to call it with the value it returns (every `mode:` of
+  `nika:fetch` included), its arguments, a small workflow that checks clean
+  and the codes it fails with. `--json` gives the same page as data, the one
+  the MCP `nika_tools` tool answers for a `name`. An unknown name is a
+  finding (exit 2) that suggests the nearest one.
+- **`nika try <example> --source` prints an example and runs nothing.** The
+  child workflows it calls follow, each under its file name, and the data
+  files it reads are named. The end card of a rehearsal names the command,
+  and `nika try --all` says for each example how many tasks and waves it has
+  and which builtins it calls.
+- **A run that refuses its input on purpose still delivers what explains the refusal.** A `nika:write` marked `keep_on_failure: true` (a literal boolean) writes part of the run's report: when the run fails, its file stays in place while the run's other created files move to `.nika/quarantine/<run>/` as before, and the seal's quarantine fold names it among `kept` with the reason `keep_on_failure`. A run whose only failures are `nika:assert` refusals ends with `failed as designed: <message> · kept: <files> · quarantined: <files> in <dir>`, the files of its failure path counted as kept; one that kept nothing says how to mark the file that explains it. A kept file holds the very bytes its marked write left: the write records their sha256, and a file another task rewrote afterwards, or that changed since, moves with the rest (`reason: not_the_report`), the end of the run saying so. The mark belongs to the workflow file alone: the builtin refuses it on any call but a workflow's own `invoke:` task, so a model's or a seat's tool call cannot exempt a file. It is refused on a file in a state folder, which the next run would read as state. `nika check` refuses any other spelling of the mark than a literal boolean, a marked static path in a state folder, and a marked static path (a literal or a whole `const` reference, once lexically normalized) that another task's static path also names; the `assert-quarantine` hint spares a marked writer.
+- **`nika check` hints at a page parsed by hand.** `fetch-mode` names a
+  fetch taken as raw text whose one reader parses what `mode: jq`, `feed`,
+  `sitemap`, `links` or `metadata` returns. It is advisory and never fails a
+  file.
+- **GPT-6.3 Astra is a model the binary knows, and the one an OpenAI key
+  runs on.** `openai/gpt-6.3-astra` is a listed model, read on its model
+  page on 2026-12-19: 1,050,000 tokens of context and 128,000 of output,
+  a reasoning model that takes images and text and answers a schema. Its
+  admission tariff carries the page's rates, $8 input, $40 output, $0.40
+  cached input and $10 cache write per million tokens, up to the
+  272,000-token tier those rates cover. OpenAI's models page names it its
+  flagship model, so the catalog claims it as the provider's strongest
+  one and the plugin's model pick takes it for a key route.
+- **`nika check` prints the longest chain of the graph.** From three waves
+  on, the plan names the tasks that set how long a run takes, what each link
+  carries, and each link that carries nothing: an `after:` with no value
+  behind it, to drop unless that order has a reason. `nika check --json`
+  gives the same chain as `longest_chain`, and the MCP `nika_check` tool
+  prints it.
+- **Codex and Antigravity get the whole kit: the commands as skills, the roles, the hooks and the
+  oracle.** Neither host loads commands from a plugin, so `scripts/render-hosts.py` renders each
+  command as a skill of its name, and each role as a Codex TOML role (`.codex-plugin/agents/`,
+  installed into the Codex home: a Codex plugin carries no roles); a test fails on a rendered
+  file that no longer matches its source. Claude Code keeps running the command when a skill
+  shares its name. Antigravity gets a manifest of its own (`.antigravity-plugin/plugin.json`),
+  its MCP file and its hook file, whose payloads `scripts/host-hook.py` rewrites for the kit's
+  scripts: every shell command reaches the guard, which refuses a red `nika run` there too, judged
+  in the folder the command runs in with the workspace root as the project. A working folder that
+  does not resolve, names different folders from the host's bases or lies outside the workspace is
+  refused, as is any command with no workspace at all; the adapter never answers allow. Each hook
+  command starts from the plugin root Antigravity names.
+  `scripts/host-proof.sh` installs the kit into a home that exists for the run and asks each
+  installed host what it loaded, with no model call. `nika init` also writes `GEMINI.md`, which
+  imports `AGENTS.md`: Gemini CLI does not read `AGENTS.md` by default.
+- **The plugin's evals measure the workflow an agent writes.** Six cases ask for a real job (an image series on a seat with a fallback seat, a cited brief, a batch extraction to a schema, the best of three models, a monitor that reports only what is new, a deterministic document pipeline), and one asks for no output path, which is a default to pick and say, not a question. `evals/measure.py` reads the runs the eval kept: the check verdict of the final file, its waves against the waves its data requires, the builtins used and the path to the first clean check. Running the first thirteen cases for the first time also fixed three of them.
+- **The plugin starts an agent from a checked Praxis recipe, not from a blank file.** Eleven
+  recipes under `.agents/plugins/nika/recipes/` (a typed call, a fan-out, an ensemble with a
+  judge, a cited research brief, a fallback across model routes, a map-reduce over files, a
+  refine loop with a stop rule, a monitor that keeps its memory in `.nika/state/<name>/` with no
+  gate, an image series on agent seats, a pull request review with evidence, and one article
+  turned into posts per channel) each hold a workflow that passes
+  `nika check --json --native-strict`, a README and a `recipe.yaml` (intent, skeleton, waves,
+  builtins, evidence). A 3 KB index, meant for session start, opens with the state folder and
+  the fewest-waves rule and maps an intent to its recipe; the Praxis pattern map
+  (`references/patterns.md` in the authoring skill, now written by `nika init`) gives each
+  family's shape, parallelism knobs, failure design and prompt craft, and what wins, measured.
+  The job anatomy drops the depth bar for one rule, add a step only when the request or a real
+  risk needs it, and teaches that a closed fetching job keeps its state in its own state folder
+  without a gate. `/nika:make` copies the nearest recipe, takes local defaults (`out/<name>/`,
+  the model the picker prints) instead of asking, asks for the plan only when the job sends,
+  writes outside the project or spends past the ceiling, and restarts from the recipe after two
+  repair rounds. The five roles may call the oracle and the language server.
+  `scripts/tests/recipes.test.sh` checks every recipe with the binary, compares each
+  `recipe.yaml` with what check prints, and fails when a builtin has no line in the index and
+  the references.
+
+### Changed
+
+- **The Codex seat runs codex-acp 2.x, measured on 2.16.1.** The seat's pin
+  now admits codex-acp 0.16 through 2.x and refuses 3.x, and its install line
+  names `@agentclientprotocol/codex-acp@2.16.1`, whose bundled codex 0.178.0
+  lists the account's current models (`gpt-6.3-astra` included) where 1.13.1
+  lists older ones. 1.13.1 stays measured and admitted. On 2.16.1 the mode
+  Nika holds, `read-only`, is a read-only sandbox: an edit asks with its
+  paths and is judged against `permits.fs.write`, and a command that writes
+  asks to leave the sandbox, which pauses. Its permission asks carry no
+  `kind` and put their title and reason under the AIR extension's key: on
+  2.16.1 an ask takes the kind of the call it updates, and both places are
+  read; an ask with no kind from any other release or adapter still pauses.
+  On 2.x an image arrives as the call's one image block, with no
+  `rawOutput`, and the image request's revised prompt is read from the
+  call's text. The effort is
+  its own `reasoning_effort` option (`ultra` and `persistent` included where
+  the model lists them), and `service_tier` binds to its `fast-mode` option
+  under the category `speed` (`fast` · `off`). A spent quota, ACP's `-32003`
+  from a 2.x release, is recorded as `limit: quota` with `resets_at` in UTC,
+  dated by Codex's own sentence when the answer names no instant. ACP `infer:` turns and
+  authoring run on 2.16.1 too: on its codex 0.178.0 the completion profile
+  also hands the binary's own model catalog back with every tool setting
+  neutral and reads it back in effect, since the features alone left the
+  model a code-mode `exec`, `apply_patch` and MCP resource tools. A Session
+  conversation on the Codex seat still needs 1.13.1. A release is held to
+  the measured row of its own major only: on a codex-acp 0.x release, or
+  one that reports no release Nika can read, the session still selects and
+  reads back `read-only` (or refuses before the prompt), and states what the
+  harness does without asking as unmeasured instead of borrowing another
+  major's row.
+- **A bare call to `nika_tools`, `nika_schema`, `nika_canon` or
+  `nika_catalog` now answers a short list.** Each of these MCP tools
+  answered its whole document, tens of kilobytes, whatever the question.
+  Without arguments they now list their entries in plain text, one line
+  each, a fifth of the whole at most, and the first line says how to get
+  one entry. `nika_tools` takes `name` (a
+  builtin or a glob) and `need` (a job in plain words), `nika_schema` a
+  `path` (`tasks.*.for_each`), `nika_canon` a `section` or a family of
+  error codes (`NIKA-VAR`), `nika_catalog` a `query`, with `mcp: true` too.
+  A client that parsed a bare answer as JSON or YAML must now pass
+  `full: true`, which returns the whole document as a bare call did: the
+  list is plain text so that such a client stops instead of reading a
+  shorter catalog as a whole one. `nika_template` takes
+  `counterexample: true`, the same job written wrong with the code it
+  draws. The instructions sent to every client say the order of the calls:
+  facts, graph, check, explain.
+- **A fetch with no `response:` no longer delivers a bot challenge as its page.** An answer the default 2xx accepts whose headers name a bot challenge used to succeed with its body (often empty); it now fails as `challenge`. A workflow that reads such an answer itself declares `response:` (for example `response: { accept: [202], headers: true }`): a declared `response:` reads a challenge as data, like any accepted status.
+- **A paid API key runs on its provider's strongest model, and the catalog
+  says which one that is.** `nika catalog --json` gains `strongest_model`
+  and `strongest_model_as_of` on each provider: the model the provider's own
+  documentation names as its most capable and the day that page was read, or
+  `null` when no sourced claim is vendored (Anthropic, OpenAI, Google Gemini
+  and xAI carry one). The plugin kit's model pick takes it for a key route, where it
+  took the cheaper tier; it falls back to the provider's default model,
+  names the cheaper model beside the route, and no longer carries a model
+  name of its own. A signed-in agent subscription and a local model still
+  come first, and a paid route still asks once when no ceiling is set.
+- **A seat agent's ask is allowed inside the permits, refused outside
+  them, and only an MCP tool approval pauses the run.** A command a seat
+  asks to run in its own shell is never admitted by `permits.exec`,
+  `exec: true` included: that shell runs outside Nika's sandbox, and a
+  program list cannot bound its arguments, so the command is answered
+  no, whatever else it asks (network access, a wider sandbox, leaving
+  the harness's own). The harness goes on, and `permit_checked` says to
+  run the command as a workflow task (`nika:exec`), under the permits,
+  and names what the permits allow instead. A file the permits leave
+  out, an ask under no `permits:` block, a move that does not name both
+  its ends apart, a relative path or a search that names no folder (give
+  an absolute path inside the project), a fetch whose host cannot be
+  read, any other network access, a wider harness sandbox and an ask
+  Nika cannot read whole are refused the same way. The one ask put to a
+  person is an approval of one of the harness's own MCP tool calls,
+  which no grant settles: its question names the tool, the kind and the
+  MCP server and tool, both read whole, nothing the agent wrote; an
+  approval that does not name both is refused. Before its first prompt,
+  an `agent:` task on a seat is told that its own shell runs no command,
+  and what the workflow's `permits:` let it write, read and search in
+  the project, read outside it and reach on the web, by the rules the
+  judge applies; `nika inspect` prints that text and the session's first
+  `permit_checked` record carries it word for word, each permit entry
+  quoted, escaped and bounded.
+- **A seat's web search and page fetch are settled by `permits.net.http`.**
+  A fetch of an http or https URL a harness asks for is allowed once when an
+  entry of `permits.net.http` names its host exactly and the SSRF floor
+  admits it; a host only `*` covers, a literal address included, is refused,
+  since the harness resolves it itself (name the host, or use `nika:fetch`).
+  A web search Claude Code runs through its provider is allowed only under
+  `net: { http: ["*"] }`. Neither pauses the run: a refused one is answered
+  no, the harness goes on, and `permit_checked` records why.
+- **The capability map covers `classify:`, headers, connections and dated
+  runs.** A worked example where a rule decides over the model's choice,
+  response headers and links, the reason of a failed fetch, project
+  connections, remote MCP servers and dated runs. Each fetch mode points to
+  the skill's need table, and the map opens on the smallest graph that does
+  the job.
+- **The authoring skill draws fewer waves.** Two tasks share a wave unless
+  one reads the other's value, phases are a way to think and not a chain of
+  tasks, a value is checked on the task that makes it, and a link of the
+  longest chain that carries nothing is cut.
+- **The intent hint leaves the file name and the folder to the agent.** It
+  still offers a workflow once and writes no file before the person says
+  yes. Once they do, the name, the output folder and the formats are the
+  agent's to choose, and the hint names the same short list of what needs
+  the person as the session map.
+- **The authoring skill opens on the language itself.** One parallel example
+  that keeps its state without a gate, how an edge is made, then one table
+  from a need to the builtin, the option that does it and the value it
+  returns, held to the binary's own table by a test. It asks for a graph
+  before any YAML, and leaves names, folders and formats to the agent, which
+  shows them; the person is asked only before an effect a default cannot
+  settle.
+- **The authoring skill chooses the model and says which.** A model the
+  person named wins. Otherwise a signed-in application's seat whose own
+  tools stay inside the file's permits, else a local model, else a paid key
+  under a ceiling; `nika doctor` shows which is ready.
+- **The kit asks for the same short list everywhere.** The authoring skill,
+  its effects page, the session map and the intent hint ask the person only
+  for an effect outside the machine or one they did not ask for, a write
+  outside the project, spending past their ceiling or a paid model when
+  none is set, what cannot be undone, and publishing, besides the answer to
+  a gate. A test holds the four pages to that list.
+- **The session-start map is a quarter shorter.** A folder with a
+  `nika.yaml` gets it, a folder without Nika gets one line. The map leaves
+  file names, folders and formats to the agent and asks the person only for
+  the answer to a gate, an effect outside the machine or one they did not
+  ask for, a write outside the project, spending past their ceiling or a
+  paid model when none is set, what cannot be undone, and publishing.
+- **The authoring skill and the capability map ask for the smallest graph
+  that does the job.** A task the request does not need stays out, a step
+  is added only when the request or a real risk needs it, and a workflow
+  keeps state only when the job must remember what it saw. The map no
+  longer asks for the richest version of a job, nor adds validation, a
+  report or a chart by default.
+- **The kit loads less before the agent starts.** The session-start map no
+  longer lists the skills, subagents, commands and MCP tools the client
+  already lists, the facts the authoring skill loads print the MCP shelf in
+  one line, and the `nika_check` tool describes its switches in fewer words.
+- **The capability map no longer says that state brings a human gate.** A
+  closed workflow keeps its state in its own state folder,
+  `./.nika/state/<its nika: name>/`, and reading it there asks for no gate;
+  any other new read in a job that fetches still completes the lethal
+  trifecta.
+- **`NIKA-SEC-009` proposes the state folder before a human gate.** When a
+  workflow could be closed (no `inputs:`, no program, no agent, no prompt,
+  only the builtins a closed workflow may call) and every file it may read
+  is one file it also writes, the finding first says to keep that state in
+  its own state folder, `./.nika/state/<its name>/`, which a closed workflow
+  reads without a gate, then the gate for what else needs one. A folder or
+  a glob, such as `./notes/**`, holds a person's files and is never
+  proposed. The rule itself is unchanged. The authoring skill says which
+  memory asks for no gate.
+
+### Removed
+
+- **Six crates that nothing used leave the workspace.** `nika-screen`, `nika-ocr`, `nika-a11y`,
+  `nika-input`, `nika-browser` and `nika-pck-manifest` had no dependent, no feature and no command
+  that reached them, and no `nika` binary linked them. They go, with the five computer-use kernel
+  traits only they implemented and the 130 third-party packages only they pulled. The frame and
+  text-region types the vision seam reads stay. The codes NIKA-1000..1499 stay reserved, and
+  `nika explain` says no engine emits them (ADR-161). Nothing a workflow or a command does
+  changes; the `nika` binary no longer compiles six dependency features that only those crates
+  asked for.
+
+### Fixed
+
+- **The stop gate and the compaction note count what the session changed, not
+  what git wrote.** Both read « changed in the session » as « newer than the
+  session's marker », so a branch checked out, older commits merged or pulled,
+  or a worktree added below the session's folder turned every workflow git
+  wrote into the session's work: the gate sent the agent back to files nobody
+  had touched and the note listed them after a compaction. Inside a git work
+  tree, a tracked workflow that is identical to the last commit and that no
+  commit made since the session started has touched is now left out. A
+  workflow the session edited, staged, committed, or left untracked or
+  ignored is checked as before, and whatever git cannot answer counts as
+  changed. The compaction note also leaves out another checkout below the
+  session's folder, as the gate already did (#2359).
+- **`nika doctor` no longer promises a newer plugin kit.** When a kit lags
+  the binary, the row says whether the client's marketplace copy on this
+  disk already holds a newer one, says that a refresh finds one only once
+  it is published, and names what the binary answers for itself meanwhile
+  (`nika spec --schema`, `nika explain`, `nika mcp`). The session-start
+  hook says the same of the marketplace copy.
+- **A `for_each` record carries `tokens_in` and `tokens_out`.** They are
+  the sums of what its items reported, with the cached and reasoning subsets
+  when an item reported them, on a fan that fails as on one that completes.
+  A reader no longer has only `tokens` to go by.
+- **The `max_items` refusal names the item without an ordinal.** « the run
+  refuses item 3 », never « the 3th item ».
+- **`nika check` no longer advises removing a host that only a redirect
+  reaches.** The run judges every hop by `permits.net.http`, and where a
+  redirect leads is known only then. While a `nika:fetch` declares
+  `redirects:` and follows them, `NIKA-DRIFT-001` names no net entry; while
+  a call follows redirects by default, an entry no URL names is said unused
+  unless a redirect leads there. The order to remove it stays for a body
+  that follows none (`follow: false`, `max: 0`).
+- **The check says when a task that binds an output beside its task's
+  error cannot run.** The output admits a success or a skip, the error a
+  failure or a skip, and the edges from one task compose by intersection
+  (spec 03). When the upstream cannot skip, no state admits both: the task
+  is refused as `NIKA-DAG-006`, like any other pair no one state admits
+  (`after: { x: failure }` beside `tasks.x.output`). When it can (`on_error:
+  { skip: true }`), the new `output-and-error` hint says that the task is
+  cancelled when the upstream succeeds and that its value is null whenever
+  it runs. Both name the shape that reads whichever there is: a `group:`
+  fold, one record with the `status`, the `output` and the `error`.
+- **A workflow named by an absolute path keeps its trace in its own
+  project.** `nika run` with an absolute path, started from another folder,
+  wrote its trace into that folder, where nothing of the project reads it.
+  The trace, its child workflows' traces and the next legs of a paused run
+  now go to the folder of the nearest `nika.yaml` above the workflow, else
+  to the workflow's own folder when it is outside the folder the run was
+  started from. The close, the `trace_path` and the resume line name that
+  folder, `run_settled.trace_gc.dir` says it, and a crashed run's files are
+  still settled where the run left them. A relative path, a run
+  started in the project from the workflow's folder or one above it, and a
+  folder that is not yours to write keep `.nika/traces` where the run was
+  started.
+  Paths, permits and the rest of `.nika/` resolve as before, and `nika
+  consent grant` offers no record from a run whose trace is elsewhere.
+- **A cut or oversized error page no longer hides its status.**
+  `nika:fetch` judges an unaccepted status when the answer's head arrives,
+  as the stdlib says: the failure reads `status` with its `status_code`, at
+  once, whether the page that follows is cut, endless or past the size cap.
+  Its body is no longer read, so nothing of it is scanned or counted either.
+  The pages of a `traverse:` are judged the same way. An accepted status
+  keeps its body as before. `HttpRequest::accepted` names the statuses whose
+  body a transport reads.
+- **`mode: metadata` reads a `Link` header with the parser of
+  `response.headers`.** A comma inside a quoted title no longer cuts a link
+  in two, so its `hreflang` reaches `alternates`. The two outputs of one
+  header now agree: RFC 8288 Appendix B.2, a relative target resolved
+  against the answer's address, a malformed link skipped.
+- **`nika check` no longer calls an input unused when only an agent's
+  `vision:` path reads it.** The declared-but-unused hint (`NIKA-DRIFT-001`)
+  now reads every `vision:` entry of an `agent:` task, as the run renders it,
+  so its advice no longer removes the input a picture's path is built from.
+- **A child workflow that cannot start stops the run before its first task.** `nika run`, its `--dry-run` and an armed beat judge every child a parent calls under the inputs they were given. A blocked child of the main path stops them before the first task, with exit 3 and the child's own access code (`NIKA-1800`, `NIKA-1803`), the sign-in, and `actions` beside the code on the machine lanes: nothing is sent or spent. A fallback, written as an edge or as a `when:` on another task's status, warns and the run goes on.
+- **`nika run` exits 0 only for a run that settled.** A run that never started, whatever stopped it, exits non-zero and says so, on the terminal and on both machine faces (`--json`, `--output json`); `--dry-run` keeps the exit of a preview. A seat model named under its own prefix in a file that declares its route (`run.access: { via: opencode }`) runs on that seat (#2450).
+- **An `infer:` on the Codex seat takes a schema with optional properties.** The seat accepts only a strict response format, so it is sent each optional property required and allowed to be null, and each object that lists its properties closed; a null it writes for an optional property is removed before the answer is judged against the authored schema, so the property is absent again (#2451).
+- **The seat advised after a refusal is one that can run the workflow.** After a seat is refused, or after its turn failed, the next line names the first ready seat that the same plan resolution admits under `--access`, never the seat just refused and never one whose `infer:` answers text alone for a structured answer; with none, it says so and names what remains, a model whose API key is set or an `agent:` task. A seat that runs `agent:` tasks only is refused for `infer:` in one plain sentence that says to pin it for `agent:`, followed by the conjuncts of the infer grade it leaves unproven (#2453).
+- **A Kimi Code model can be named.** The seat lists its models with their own prefix (`kimi-code/k3.1-pro`); a model is now matched as written first, then with the provider prefix alone removed, so `model: moonshot/kimi-code/k3.1-pro` selects the id `nika doctor --seats` lists, and the last segment alone is tried only after both fail (#2454).
+- **`nika serve --once` exits with the code of a beat that failed.** It fires every due beat, then exits 0 only when each ended clean; otherwise it exits with the code of the first beat that failed (`4` when the only ones left unclean paused) and names each such beat on standard error, so a cron line or a supervisor learns of it (#2455).
+- **A rate limit on the Codex seat is named, and its retry waits.** A turn
+  the Codex seat failed on an HTTP 429 its own retries did not outlast was
+  recorded as a limit « that does not say which », and a `retry:` fired again
+  about one second later. It is now `limit: rate` in `details.access`, with
+  a message that names the rate limit and, when known, `resets_at`: from the
+  seat's report, or from its own account snapshot (codex-acp 2.16.1) for the
+  allowance of the session's own model, never another model's. A retry
+  after `limit: rate` or `limit: quota` waits at least `backoff_ms`, and until
+  the limit lifts when its reset is known; a limit that lifts later than
+  `backoff_max_ms` is not retried, and the message says so.
+- **`nika:fetch` names a bot challenge instead of returning an empty page.** A page behind a bot wall answers an automated client with an accepted status and no page (AWS WAF: `202`, an empty body, `x-amzn-waf-action: challenge`), and the fetch returned `""` as a success in every mode. Without `response:`, an answer the default 2xx accepts whose headers name a bot challenge (`x-amzn-waf-action: challenge` or `captcha`, `cf-mitigated: challenge`; a member of a comma-separated value, compared without case) now fails `NIKA-BUILTIN-FETCH-001` with `details.failure: "challenge"`, `details.status_code` and `details.challenge: {header, value}` (the member that matched, in lowercase). It is judged at the answer's head, so it is never `extract`, and it is not transient. A refused status whose answer names one (a `403`, `405` or `503`) stays `status`, carries `details.challenge`, and is not transient whatever its status: the same request meets the same challenge. With `redirects:`, these failures and an `extract` failure keep the answers received as `details.redirects: {hops}`, the one that failed last. The status alone never names a challenge: a `202` with an empty body and no such header is still the page.
+- **A seat `infer:` task records its token counts.** An `infer:` task on a
+  seat over ACP (the Codex seat, the Claude Code seat) recorded no tokens, so
+  a seated workflow's spend read 0. Its `task_completed` frame now carries
+  `tokens`, `tokens_in`, `tokens_out`, `tokens_cache_read` and
+  `tokens_reasoning` as the adapter's answer to the prompt reported them,
+  summed over a schema repair's turns, with `usage_source:
+  adapter_prompt_result`, and the end card counts them. A seat that reports
+  none says `usage_source: unreported` and records no `tokens`, never 0, and
+  so does a task one of whose turns reported none. A task whose `schema:`
+  never validated keeps the counts its turns reported on its failure. The
+  subscription stays unpriced.
+- **The Claude Code seat runs claude-agent-acp 0.118.1 and reaches Fable
+  5.2.** 0.118.1 is measured (it bundles Claude Code 2.1.347) beside
+  0.81.1, for agent sessions, ACP `infer:`, authoring and Session
+  conversations. It lists the newest model of a family only by its alias
+  (`fable`, shown `Fable 5.2`), so a workflow that names
+  `anthropic/claude-fable-5-2` is now selected through the row the
+  adapter's own `_providers/models` names that model by, read back before
+  the prompt, and the receipt records the value sent. Its permission asks
+  carry only what changed of the call, so an ask is judged on every fact
+  its call announced together with its own: each path, command, URL, query
+  and sandbox widening. A call's announcements only add up, and an ask
+  never changes them. A raw input is held to the keys its tool is measured
+  to send, at every depth. A fact outside the ask's own kind, two kinds,
+  tools, commands or URLs for one call, a read or write that names no
+  file, a path from a home folder, or anything else the client cannot read
+  whole makes the ask wait for the operator, and the question shows the
+  facts it was judged on (its program, the hosts its URLs reach, its
+  paths), never the agent's own words. An ask about one of Nika's MCP
+  tools, which names the server and no tool, is for the call its id
+  announced. An older adapter is named by `nika doctor`, `nika doctor
+  --seats` and a refused model, with
+  `npm i -g @agentclientprotocol/claude-agent-acp@0.118.1`.
+- **An older seat adapter says it hides newer models, and how to update it.**
+  The models a seat lists are its adapter's own, so an adapter older than the
+  newest release Nika measured for that seat can hide models the application
+  behind it serves. `nika doctor` and `nika doctor --seats` now mark such a
+  seat as a warning and name the release to install with its exact command
+  (for the Codex seat on codex-acp 1.13.1:
+  `npm i -g @agentclientprotocol/codex-acp@2.16.1`, adding that 2.16.1 serves
+  `agent:` and `infer:` while a Session conversation stays on 1.13.1 until a
+  newer release is measured for it), and a model the session
+  does not list is refused with the same sentence after the models it offers.
+- **A pinned Claude Code model runs whichever context-size spelling the
+  seat offers.** The Claude Code seat flips between listing
+  `claude-fable-5-1` and `claude-fable-5-1[1m]` within a day, so a run that
+  pinned one spelling lost every seated call after a flip. A pinned id, its
+  `[1m]` variant or another context size of it now selects the one spelling
+  of that id the session offers when it does not offer the one pinned, and
+  the receipt records the spelling sent; a bracket that is no context size
+  (`gpt-6-astra[high]`) is never dropped or added.
+- **`tokens` on an `agent:` task's `task_completed` frame is the completion count.** It
+  meant the output on an `infer:` frame but the fresh prompt plus the output on an `agent:`
+  frame, so a Codex turn that produced 5 tokens read `tokens: 134`. It now equals
+  `tokens_out` on both, and the live meter, `nika trace` and the OTel `nika.tokens`
+  attribute read one quantity. The other usage fields are unchanged, and `max_tokens_total`
+  is still judged on the loop's fresh prompt plus output.
+- **The intent hint reads the person's sentence, and a cadence word in
+  passing is not a request.** The hook matched its words against the whole
+  payload the host sends, so a folder named `weekly-reports` fired the hint
+  on any prompt, and a folder whose name holds `nika` silenced it for the
+  whole project. It now reads the prompt alone, and leaves a message the host
+  wrote (a task notification, a reminder) without spending the session's one
+  hint. `daily`, `weekly`, `monthly` and `cron` no longer fire alone ("the
+  weekly sync is cancelled", "why does this cron expression fail"): they fire
+  when the sentence asks for something on that cadence ("send me a weekly
+  digest of the open issues", "set up a cron job that runs the export")
+  (#2506).
+- **A resume never writes over a person's file without a copy of it.** When a file stands where a failed run's quarantined file had to go back, `--resume` used to say both files were kept, then the task that wrote the path ran again and, on a run that succeeded, wrote over the person's file with no copy left. The resume now copies that file into the failed run's quarantine (`standing/<name>`, never over an earlier copy) before any task runs, and names both: `a file stands at <path>, so the run's file stays at <quarantine>/<name>; the file at the path is copied to <quarantine>/standing/<name> before any task writes there`. What stands there and cannot be copied (a directory, a link) stops the resume with why, so the person moves it first.
+- **Two OpenRouter routes are admitted at the prices listed on
+  2026-12-19.** The admission tariffs of `z-ai/glm-5.3-flash` and
+  `xiaomi/mimo-v2.6-flash` dated from 2026-10-12 and no longer matched
+  the public endpoint listing. GLM 5.3 Flash is now admitted at $0.40
+  input, $1.30 output and $0.08 cached input per million tokens (it was
+  $0.225, $1.60 and $0.099), with 524,288 tokens of context and 131,072
+  of output. MiMo V2.6 Flash is admitted at $0.35 input, $0.80 output and
+  $0.06 cached input (it was $0.19, $0.35 and $0.05), and at most 32,768
+  output tokens, the smallest limit among its endpoints today. A call
+  under a ceiling reserves the whole context at the input rate: about
+  $0.21 on GLM 5.3 Flash (it was about $0.06) and $0.35 on MiMo V2.6
+  Flash (it was $0.19), so a ceiling below that amount now refuses
+  before the call, and a MiMo task that asks for more than 32,768 output
+  tokens is no longer admitted. The two models' rows in the catalog
+  carry the same limits, so `nika check` reports such a `max_tokens`
+  before the run and `nika catalog --json` prints what admission
+  applies. `openai/gpt-6-luna` keeps its rates.
+  Three routes the listing no longer names keep their older rows:
+  `stepfun/step-5-preview`, `tencent/hy4-preview` and
+  `nvidia/nemotron-3-super-120b-a12b:free`.
+- **The `assert-quarantine` hint leaves out a new file written under its
+  assert's own `when:`.** A `nika:write` that only creates its file (only a
+  literal `overwrite: false`), beside its check under the same expression over
+  the same values, is the form with no extra wave: a failing check fails the
+  run and the new file is moved to quarantine. The hint no longer asks for an
+  `after:` that adds a wave there. It still names a write under any other
+  condition, a `nika:edit`, and a write that may replace a file (one with no
+  `overwrite:`, whose default is `true`), which a failed run leaves in place
+  with its new bytes.
+- **`nika check` shows special characters from a file escaped.** The PLAN, COMPOSITION and ORDER rows write a control or a text-direction character of a target as its code point (`\u{1b}`), as the pictures of a run already do, and every other character as the file has it.
+- **The check card shows special characters from permits escaped.** A permit entry quoted in a drift hint, a hint, a PERMITS row, the verdict line or the boundary line of `nika inspect` and `nika run --dry-run` writes a control or a text-direction character as its code point (`\u{1b}`), as the PLAN, COMPOSITION and ORDER rows already do, and every other character as the file has it.
+- **The guard reads wrapped commands as the shell does.** Each wrapper it reads has its own
+  grammar: the options that take a value and those that take none, those that start the command
+  in another directory or under another root, the words `env` and `sudo` take as a variable, the
+  string `env -S` splits and the long names getopt accepts cut short. The guard reads the same way
+  `caffeinate`, `doas`, `arch`, `op run`, `dotenv` (python-dotenv's `dotenv run` and npm's
+  dotenv-cli, each read its own way) and `mise exec` (with the line its `-c` hands a shell). An option the guard does not know leaves the directory unknown, and the words
+  after it are read as the command they may be. A line that ends on a wrapper's option gets an
+  answer, a word the shell computes where nika's verb stands is never guessed, and a line written
+  to multiply its readings gets a reason. `nika run` reads its own options as the run does:
+  `--access`, `--inputs-json`, the global `--color` and `--hyperlink`, and a lone `--`.
+- **The plugin's hooks run on Codex again, and the edit check sees `apply_patch`.** Codex 0.178
+  reads a plugin through its root Agent Plugins manifest when it declares that schema, and takes
+  that manifest's hooks only from its `com.openai` extension, so the kit's Codex manifest and its
+  hooks were never read: a plugin added to Codex loaded the five skills and the MCP oracle, and
+  no hook. The root manifest now names `.codex-plugin/hooks.json` there, with the same interface.
+  Codex gets seven hook commands: session context and status, the intent reading, the guard
+  before a `nika run`, the stop gate, the compaction notes and the check after a workflow edit.
+  Codex edits files with `apply_patch`, whose payload carries the patch and no file path, so
+  `scripts/host-hook.py` checks each workflow or `nika.yaml` the patch adds, updates or moves to.
+- **A seat task stopped by its `timeout:` names the route it ran on.** When
+  the seat hands back the turn the timeout stopped, the task's failure now
+  carries that route's stamps (`model`, `provider`, `access`, `access_id`,
+  `billing`) beside the turn's spend, as any other failure does.
+- **The plugin's model pick reads an xAI key.** With only `XAI_API_KEY`
+  set, no signed-in seat and no local model, the pick said that no model
+  was ready, although the binary runs xAI. It now offers the key route
+  on the model the catalog names for the provider, after the key routes
+  it already knew, so no earlier pick changes.
+
+### Security
+
+- **Every form of a secret is masked in what a fetch records.** The
+  addresses and answers a fetch shows (its output's `url`, each hop's URL,
+  `Location`, type and header values on the output and in an error's
+  details, the message of its failure, and the links its headers announce
+  and `mode: metadata` and `mode: links` resolve, masked again once
+  resolved) show a secret of the run as `***`. A secret of eight bytes or
+  more, as resolved, is found as written or JSON-escaped, percent-encoded
+  once or twice (`+` for a space) and in any letter case; a shorter one
+  exactly as written or JSON-escaped. A connection's echo scan reads the
+  answers as received first. A `Location` that names userinfo is shown
+  resolved against its hop's URL without it, or with the userinfo of its
+  authority cut as text when the URL parser refuses it.
 ## [0.128.1](https://github.com/nika-open/nika/compare/v0.128.0..v0.128.1) - 2026-12-17
 
 Nika 0.128.1 is a corrective release on the 0.128 line. A run says why it stopped or recovered:

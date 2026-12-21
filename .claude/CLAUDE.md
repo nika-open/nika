@@ -25,8 +25,8 @@ claim that the current candidate passed tests.
 
 | field            | value                                          |
 |------------------|------------------------------------------------|
-| HEAD             | `83beb69dd` (`83beb69dd3913b715a13db8fcc1070ce57060de1`)             |
-| workspace        | v0.128.1                                  |
+| HEAD             | `4a36bb390` (`4a36bb3905976e4c4fac0ee1b08dc33ef6a716e9`)             |
+| workspace        | v0.129.0                                  |
 | crates (workspace)| 85                                              |
 | crates (admitted)| 70                                             |
 | crates (WIP)     | 15 — nika-chart nika-fx nika-proof nika-store nika-harness nika-execution nika-service-execution nika-serve nika-session nika-session-change nika-session-agent nika-session-host nika-session-intelligence nika-tui nika-tui-view                                  |
@@ -37,5 +37,5 @@ claim that the current candidate passed tests.
 | L2               | 5                                              |
 | L3               | 5                                              |
 | L4               | 31                                              |
-| lib tests        | 17699 passed, 0 failed                              |
+| lib tests        | 18045 passed, 0 failed                              |
 | clippy           | 0 warnings                              |

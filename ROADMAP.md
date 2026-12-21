@@ -158,8 +158,8 @@ See `docs/architecture/ai-velocity.md` for the full argument.
 
 | field            | value                                          |
 |------------------|------------------------------------------------|
-| HEAD             | `83beb69dd` (`83beb69dd3913b715a13db8fcc1070ce57060de1`)             |
-| workspace        | v0.128.1                                  |
+| HEAD             | `4a36bb390` (`4a36bb3905976e4c4fac0ee1b08dc33ef6a716e9`)             |
+| workspace        | v0.129.0                                  |
 | crates (workspace)| 85                                              |
 | crates (admitted)| 70                                             |
 | crates (WIP)     | 15 — nika-chart nika-fx nika-proof nika-store nika-harness nika-execution nika-service-execution nika-serve nika-session nika-session-change nika-session-agent nika-session-host nika-session-intelligence nika-tui nika-tui-view                                  |
@@ -170,7 +170,7 @@ See `docs/architecture/ai-velocity.md` for the full argument.
 | L2               | 5                                              |
 | L3               | 5                                              |
 | L4               | 31                                              |
-| lib tests        | 17699 passed, 0 failed                              |
+| lib tests        | 18045 passed, 0 failed                              |
 | clippy           | 0 warnings                              |
 
 > **Where it stood · 2026-09-30 (before 0.123).** Engine **v0.121.0** was
@@ -298,8 +298,8 @@ tracks implementation work; it does not change the default presentation.
 ## Tag scheme (real semver · amended D-2026-06-20-N1)
 
 The plan's scheme until 0.123: real semver toward a 1.0 launch, then
-`MAJOR.MINOR.PATCH`. After 0.123, releases stay on real semver: 0.127 is the
-current line and native video is planned for a later release; the 1.0 rows below are
+`MAJOR.MINOR.PATCH`. After 0.123, releases stay on real semver: 0.129 is the
+current line, kept to maintenance and security; the 1.0 rows below are
 not planned.
 
 - **MINOR** within a major = additive (new crates · builtins · providers · polish).
@@ -978,9 +978,8 @@ Trusted reviewers may be delegated as the community grows. No DAO, no voting.
 
 ## Release cadence
 
-0.127 is the current release line: a release is cut when its fixes or the
-media capabilities workflows need are ready, and native video is planned for
-a later release. The cadence the plan described until 0.123 follows.
+0.129 is the current release line: a release is cut when its security or bug
+fixes are ready. The cadence the plan described until 0.123 follows.
 
 Per ADR-037 the cadence is **admission-driven**, not calendar-driven — and
 per D-2026-06-20-N1 the tag scheme is **real semver** (`MAJOR.MINOR.PATCH` ·

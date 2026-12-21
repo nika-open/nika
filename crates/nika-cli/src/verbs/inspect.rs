@@ -661,7 +661,7 @@ mod tests {
     /// The boundary line quotes each permit entry, the file's own words: its control characters,
     /// a newline among them, and its bidi overrides are shown as code points, as on the card.
     #[test]
-    fn the_boundary_line_shows_a_permit_entrys_special_characters_escaped() {
+    fn the_boundary_line_shows_special_characters_of_a_permit_entry_escaped() {
         let src = "nika: w\npermits:\n  fs: { read: [\"./x\\x1b]0;t\\x07\\u202e\\n ok/**\"] }\n  \
                    tools: [\"nika:read\"]\ntasks:\n  a:\n    invoke: { tool: \"nika:read\", args: \
                    { path: \"./x/a.txt\" } }\n";

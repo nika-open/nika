@@ -249,6 +249,10 @@ session-start map is a quarter shorter and says whether a newer kit is on
 this disk; a folder without Nika gets one line. The intent hint still offers
 once and writes no file before a yes.
 
+## 0.129.0 — 2026-12-21
+
+Lockstep on the engine wave.
+
 ## 0.128.1 — 2026-12-17
 
 Lockstep on the engine wave.

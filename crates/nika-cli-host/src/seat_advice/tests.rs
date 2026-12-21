@@ -108,6 +108,31 @@ fn with_no_other_seat_the_line_says_so_and_names_the_ways_out() {
     assert_eq!(advice_over(&ask, &["kimi-code"], None, &probes), None);
 }
 
+/// A Claude model is advised to the signed-in application that serves Claude (`claude-code`)
+/// before a seat that merely admits every model (`codex`), even when `codex` is read first.
+#[test]
+fn advice_names_the_seat_that_serves_the_model_first() {
+    let probes = vec![
+        harness_access_probe("codex", vec!["openai".to_owned()], true, true, true),
+        harness_access_probe(
+            "claude-code",
+            vec!["anthropic".to_owned()],
+            true,
+            true,
+            true,
+        ),
+    ];
+    let (wf, report) = workflow("anthropic/claude-sonnet-5-5", "infer");
+    let ask = SeatAsk::new(&wf, &report, None);
+    let line = advice_over(&ask, &["codex", "claude-code"], None, &probes).expect("a line is said");
+    assert_eq!(
+        line,
+        "or use a seat present on this machine: `--access claude-code` (its login is judged at run)"
+    );
+    let line = advice_over(&ask, &["claude-code", "codex"], None, &probes).expect("a line is said");
+    assert!(line.contains("`--access claude-code`"), "{line}");
+}
+
 /// A structured `infer:` is never advised to a seat whose one-shot answers text alone.
 #[test]
 fn a_structured_answer_is_never_advised_to_a_text_only_seat() {

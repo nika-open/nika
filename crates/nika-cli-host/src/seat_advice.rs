@@ -4,12 +4,15 @@
 //! The seat a refusal advises (#2453).
 //!
 //! After a seat is refused, or after a seat's turn failed for a reason another seat could
-//! avoid, the run names one seat to pin next. That seat is the first one ready on this machine,
-//! in the order every default reads ([`AccessCensus::harness_ready`]), that the same plan
-//! resolution admits for this workflow under `--access <seat>`: the resolver that refused the
-//! first one ([`nika_service_execution::access::resolve_plan_over`]). The seat that was just
-//! refused, or that just served the failed turn, is never named. When no other seat qualifies,
-//! the line says so and names what remains: a model whose API key is set, or an `agent:` task.
+//! avoid, the run names one seat to pin next. The candidates are the seats ready on this machine
+//! ([`AccessCensus::harness_ready`]). A seat whose probe names the model's provider (its
+//! `serves` list, e.g. `claude-code` for `anthropic/...`) is tried first, so a pinned seat that
+//! admits every model (ADR-122) is not named ahead of the application that serves this model.
+//! Within each group the order every default reads is kept. The first candidate that the same
+//! plan resolution admits for this workflow under `--access <seat>` is named
+//! ([`nika_service_execution::access::resolve_plan_over`]). The seat that was just refused, or
+//! that just served the failed turn, is never named. When no other seat qualifies, the line says
+//! so and names what remains: a model whose API key is set, or an `agent:` task.
 
 use nika_check::CheckReport;
 use nika_providers::census::AccessCensus;
@@ -65,9 +68,17 @@ pub fn advice_over(
     refused: Option<&str>,
     probes: &[ProviderProbe],
 ) -> Option<String> {
-    let next = (ready.iter().copied())
-        .filter(|seat| Some(*seat) != refused)
-        .find(|seat| admits(ask, seat, probes));
+    let provider = model_provider(ask);
+    let serves_model = |seat: &str| {
+        provider.is_some_and(|provider| {
+            probes
+                .iter()
+                .any(|probe| probe.id == seat && probe.serves.iter().any(|s| s == provider))
+        })
+    };
+    let candidates = (ready.iter().copied()).filter(|seat| Some(*seat) != refused);
+    let (serving, others): (Vec<&str>, Vec<&str>) = candidates.partition(|seat| serves_model(seat));
+    let next = (serving.into_iter().chain(others)).find(|seat| admits(ask, seat, probes));
     if let Some(seat) = next {
         return Some(format!(
             "or use a seat present on this machine: `--access {seat}` (its login is judged at run)"
@@ -97,6 +108,18 @@ pub fn admits(ask: &SeatAsk<'_>, seat: &str, probes: &[ProviderProbe]) -> bool {
         probes,
     );
     plan.is_admitted() && structured_fits(ask.workflow, seat)
+}
+
+/// The provider the model is served by (`anthropic` for `anthropic/claude-sonnet-5-5`): the
+/// operator's `--model` when given, else the workflow's `model:`. `None` when neither names one.
+fn model_provider<'a>(ask: &SeatAsk<'a>) -> Option<&'a str> {
+    let model = ask.model_override.or_else(|| {
+        ask.workflow
+            .model
+            .as_ref()
+            .map(|model| model.value.as_str())
+    })?;
+    model.split_once('/').map(|(provider, _)| provider)
 }
 
 fn has_infer(wf: &RawWorkflow) -> bool {

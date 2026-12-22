@@ -184,7 +184,7 @@ impl RedactingSink<'_> {
     fn cut_secret_head(&self, body: &str) -> Option<Range<usize>> {
         let views = [Unbroken::of(body, false), Unbroken::of(body, true)];
         let mut start: Option<usize> = None;
-        for needle in &self.needles {
+        for needle in &self.needles.list {
             let forms = [&needle.raw, &needle.escaped]
                 .into_iter()
                 .zip(&needle.unbroken);

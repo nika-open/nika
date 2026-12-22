@@ -19,6 +19,7 @@
 
 mod defaults;
 mod desk;
+mod held;
 mod led;
 mod notes;
 mod proof;
@@ -27,7 +28,7 @@ mod store;
 mod system;
 mod tools;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io;
 use std::path::Path;
@@ -98,6 +99,9 @@ pub(super) struct Driver {
     /// What the conversation's verifications kept, shared with every turn's desk: the verdicts
     /// that declined bytes and the last that made a document ready.
     verified: Arc<Mutex<Verified>>,
+    /// The pages the conversation opened and was not given the text of, until a reply of a turn
+    /// that opened none has said so too.
+    opened: BTreeSet<String>,
 }
 
 /// What starts a turn of the conversation: the person's line, or Nika's own note to the author
@@ -163,6 +167,7 @@ impl Driver {
             run_note: None,
             carried: Vec::new(),
             verified: Arc::default(),
+            opened: BTreeSet::new(),
         }
     }
 
@@ -456,6 +461,15 @@ fn voiced(outcome: TurnOutcome) -> TurnOutcome {
             TurnOutcome::Reply(SAID_NOTHING.to_owned())
         }
         other => other,
+    }
+}
+
+/// The words `said`, then `fact` when there is one.
+fn followed_by(said: String, fact: Option<String>) -> String {
+    match fact {
+        Some(fact) if said.trim().is_empty() => fact,
+        Some(fact) => format!("{said}\n\n{fact}"),
+        None => said,
     }
 }
 
@@ -1261,8 +1275,12 @@ impl SessionRuntime {
         &mut self,
         driver: &mut Driver,
         (outcome, reach): (Outcome, Option<StopReach>),
-        decided: Decided,
+        mut decided: Decided,
     ) -> TurnOutcome {
+        let opened = std::mem::take(&mut decided.observed);
+        let again = opened.is_empty();
+        driver.opened.extend(opened);
+        let pages = self.unread_pages(&driver.opened);
         // The words beside the call that ended the turn, never the model's reasoning (`notes`).
         let said = (driver.tree.as_ref())
             .map(|tree| notes::beside_a_call(&said_beside_the_call(tree), self.language))
@@ -1273,13 +1291,14 @@ impl SessionRuntime {
                 // message that called `propose` (else its summary); the next line answers it.
                 let current = driver.toolbox.with(|c| c.candidate().cloned());
                 let Some(candidate) = current.filter(|c| decided.proposed == Some(c.number)) else {
-                    return TurnOutcome::Reply(self.refused_said(&decided, said));
+                    return TurnOutcome::Reply(self.turn_said(&decided, said, pages));
                 };
                 let text = if said.is_empty() {
                     candidate.summary
                 } else {
                     said
                 };
+                let text = followed_by(text, pages);
                 let authorized = decided.acts.zip(decided.cited);
                 match self.agent_propose(
                     driver,
@@ -1294,7 +1313,7 @@ impl SessionRuntime {
                     other => other,
                 }
             }
-            Outcome::Parked { queued, .. } => self.parked_question(driver, said, &queued),
+            Outcome::Parked { queued, .. } => self.parked_question(driver, (said, pages), &queued),
             Outcome::Answered { text } => {
                 let current = driver.toolbox.with(|c| c.candidate().map(|c| c.number));
                 match decided.proposed {
@@ -1302,11 +1321,16 @@ impl SessionRuntime {
                         let authorized = decided.acts.zip(decided.cited);
                         self.agent_propose(
                             driver,
-                            &text,
+                            &followed_by(text, pages),
                             (authorized, decided.trigger, decided.reused),
                         )
                     }
-                    _ => TurnOutcome::Reply(self.refused_said(&decided, text)),
+                    _ => {
+                        if again {
+                            driver.opened.clear();
+                        }
+                        TurnOutcome::Reply(self.turn_said(&decided, text, pages))
+                    }
                 }
             }
             Outcome::Stopped { .. } => {
@@ -1342,7 +1366,7 @@ impl SessionRuntime {
     fn parked_question(
         &mut self,
         driver: &Driver,
-        said: String,
+        (said, pages): (String, Option<String>),
         queued: &[(QueueMode, String)],
     ) -> TurnOutcome {
         self.pending = None;
@@ -1358,6 +1382,7 @@ impl SessionRuntime {
                     .to_owned(),
             );
         }
+        text.extend(pages);
         text.extend(unsent(queued));
         TurnOutcome::Question {
             key,
@@ -1494,32 +1519,50 @@ impl SessionRuntime {
         Some(TurnOutcome::Facts(format!("{said}\n\n{unchanged}")))
     }
 
-    /// The words of a turn that shows no proposal: the author's own, then, when a proposal it
-    /// asked for was refused, what the turn did, whatever those words claim (live gauntlet wave 9
-    /// r07, 2026-10-20: « C'est enregistré et lancé » while nothing was proposed, saved or run).
-    /// Beside a proposal shown before and still waiting, the turn changed nothing and that
-    /// proposal still waits: never « nothing was proposed » beside a proposal the person can
-    /// still save (live gauntlet wave 10 r08, 2026-10-20).
-    fn refused_said(&self, decided: &Decided, said: String) -> String {
-        if !decided.refused {
-            return said;
-        }
-        let fact = if self.pending.is_some() {
-            self.language.pick(
-                "This turn changed nothing: Nika's check refused the revision, and the proposal shown before still waits for your answer.",
-                "Ce tour n'a rien changé : la vérification de Nika a refusé la révision, et la proposition affichée avant attend toujours votre réponse.",
-            )
-        } else {
-            self.language.pick(
-                "Nothing was proposed, saved or run in this turn: Nika's check refused the draft.",
-                "Rien n'a été proposé, enregistré ni lancé pendant ce tour : la vérification de Nika a refusé le brouillon.",
-            )
+    /// The words of a turn that shows no proposal: the author's own, then what the turn did,
+    /// whatever those words claim. The pages it opened were not read (live test, 2026-12-21: a
+    /// table of prices « found on the pages » of which it had seen the titles and the sizes), as
+    /// `pages` says, and a proposal it asked for was refused (live gauntlet wave 9 r07,
+    /// 2026-10-20: « C'est enregistré et lancé » while nothing was proposed, saved or run).
+    fn turn_said(&self, decided: &Decided, said: String, pages: Option<String>) -> String {
+        followed_by(followed_by(said, pages), self.refused(decided))
+    }
+
+    /// What the AI was given of the `pages` it opened, when it opened any. It is said of the AI
+    /// that answers, not of Nika: a trial may have run the draft on the whole page.
+    fn unread_pages(&self, pages: &BTreeSet<String>) -> Option<String> {
+        let fr = self.language == crate::Lang::Fr;
+        Some(match pages.len() {
+            0 => return None,
+            1 if fr => "L'IA a ouvert une page web et n'en a reçu que l'état, le titre et la taille, pas le texte.".to_owned(),
+            1 => "The AI opened one web page and was shown only its status, title and size, not its text.".to_owned(),
+            n if fr => format!("L'IA a ouvert {n} pages web et n'en a reçu que l'état, le titre et la taille, pas le texte."),
+            n => format!("The AI opened {n} web pages and was shown only their status, title and size, not their text."),
+        })
+    }
+
+    /// What a turn whose proposal was refused did, and what refused it. Beside a proposal shown
+    /// before and still waiting, the turn changed nothing and that proposal still waits: never
+    /// « nothing was proposed » beside a proposal the person can still save (live gauntlet wave 10
+    /// r08, 2026-10-20).
+    fn refused(&self, decided: &Decided) -> Option<String> {
+        let (waits, fr) = (self.pending.is_some(), self.language == crate::Lang::Fr);
+        let (why, kept) = decided.held.as_ref()?.said(waits, fr);
+        let turn = match (waits, fr) {
+            (true, true) => format!(
+                "Ce tour n'a rien changé : {why}, et la proposition affichée avant attend toujours votre réponse."
+            ),
+            (true, false) => format!(
+                "This turn changed nothing: {why}, and the proposal shown before still waits for your answer."
+            ),
+            (false, true) => {
+                format!("Rien n'a été proposé, enregistré ni lancé pendant ce tour : {why}.")
+            }
+            (false, false) => {
+                format!("Nothing was proposed, saved or run in this turn: {why}.")
+            }
         };
-        if said.trim().is_empty() {
-            fact.to_owned()
-        } else {
-            format!("{said}\n\n{fact}")
-        }
+        Some(kept.map_or(turn.clone(), |kept| format!("{turn} {kept}")))
     }
 
     /// What this revision changes in the bytes the person saw, said in words, and the very same

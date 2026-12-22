@@ -106,7 +106,7 @@ const RUN_REFUSALS: &[(&str, &str, &str)] = &[
     (
         "answer_settled_gate",
         "an `--answer` names a gate the journal already settled",
-        "a recorded decision is not re-asked: run the workflow afresh to decide again",
+        "leave that `--answer` out: the decision stands, what is done stays done, and the run goes on with what is left",
     ),
     (
         "approval_store_unavailable",
@@ -177,6 +177,16 @@ const RUN_REFUSALS: &[(&str, &str, &str)] = &[
         "resume_record_unreadable",
         "the journal's recorded facts or inputs do not read",
         "run the workflow afresh; `nika trace verify <journal>` says what the journal holds",
+    ),
+    (
+        "resume_value_too_large",
+        "a value a finished task returned is larger than a resume holds and a task left to run reads it, so the finished one would run a second time; nothing ran",
+        "pass the `--from <task>` the message names to run it again with every task after it, or run afresh without `--resume`; a task that returns a path in place of a very large value resumes",
+    ),
+    (
+        "resume_effect_not_served",
+        "a finished task acts on the world, a task left to run reads its result and the journal holds none to serve (a secret is masked in it, a value kept beside the journal is missing or altered, or it returned bytes); or, once the resume goes, what the finished task receives holds a secret the run knows only now, or has changed since a task before it ran again (a `nika:write` that replaces its file runs again then), so a resume would repeat what it did; the resume stops before that task",
+        "check what the named task did, then pass the `--from <task>` the message names to run it again with every task after it, or run afresh without `--resume`; the message names the finished tasks each of them repeats",
     ),
     (
         "resume_access_moved",

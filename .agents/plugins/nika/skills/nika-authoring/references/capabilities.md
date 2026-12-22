@@ -36,7 +36,7 @@ in one line.
 | Field or builtin | Reach for it when | Shown in |
 |---|---|---|
 | `nika:jq` | reshape, filter, join, group, sort, zip: the one data language | `25-aggregate-by-key` |
-| `extract:` | name jq bindings on a verb's raw response (`tasks.<id>.<name>`) | `05-fetch-chain` |
+| `extract:` | name jq bindings on a verb's raw response (`tasks.<id>.<name>`); one may run 5 minutes, longer work is a `nika:jq` task with its own `timeout:`, an `exec:` task, or a filter first | `05-fetch-chain` |
 | `nika:convert` | CSV, YAML or TOML must become JSON, or the reverse | `csv-chart-report` |
 | `nika:validate` | an external or model value must fit a JSON Schema before it is used | `19-validate-records` |
 | `nika:assert` | the run must stop when a CEL condition is false: a bound, an invariant, a budget | `18-bounded-batch` |
@@ -157,7 +157,6 @@ means).
 |---|---|---|
 | `invoke: { workflow: "./child.nika" }` | a job is too big for one file, or a step is reused | `10-compose-pipeline` |
 | a child's `outputs:` | the parent reads what the child returns | `10-compose-child` |
-| `invoke: { workflow: "registry:<owner>/<name>@<version>" }` | a pinned published workflow | [composition](composition.md) |
 | `nika:compose` (agent loops only) | an agent drafts a workflow and checks it before finishing | `15-compose-self-check` |
 
 ## Time

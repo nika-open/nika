@@ -752,14 +752,9 @@ mod e2e {
     /// #2361 · a port nothing listens on stays a connection failure, never TLS.
     #[tokio::test]
     async fn a_refused_tls_connection_is_not_a_tls_failure() {
-        let closed = {
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-                .await
-                .expect("bind loopback");
-            listener.local_addr().expect("addr")
-        };
+        // The system never gives port 1 to another test.
         let err = client(1 << 20)
-            .get(HttpRequest::get(format!("https://{closed}/")))
+            .get(HttpRequest::get("https://127.0.0.1:1/"))
             .await
             .expect_err("nothing listens");
         assert!(matches!(err, HttpError::Connection { .. }), "{err:?}");

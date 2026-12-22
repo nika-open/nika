@@ -66,14 +66,14 @@ impl std::error::Error for TooNested {}
 
 /// jaq's natives as every jq evaluation of the engine installs them: those the capability policy
 /// admits ([`nika_cap::install_jq_native`]), with `fromjson`, when it admits it, held to 127
-/// levels.
+/// levels, and the engine's own ([`nika_cap::JQ_ENGINE_NATIVES`]).
 pub fn natives() -> impl Iterator<Item = Fun<Guarded>> {
     natives_under(nika_cap::install_jq_native)
 }
 
 /// jaq's natives as `admits` installs them, with `fromjson`, when `admits` admits it, held to
 /// [`MAX_JSON_DEPTH`], and the three regex natives on the `regex` crate with Unicode on (#2338)
-/// in place of jaq-std's ASCII ones.
+/// in place of jaq-std's ASCII ones, then the native `delpaths` and `del` call (#2434).
 fn natives_under(admits: fn(&str) -> bool) -> impl Iterator<Item = Fun<Guarded>> {
     let replaced = super::unicode_regex::NAMES;
     jaq_core::funs()
@@ -84,6 +84,7 @@ fn natives_under(admits: fn(&str) -> bool) -> impl Iterator<Item = Fun<Guarded>>
         .chain(
             super::unicode_regex::natives()
                 .into_iter()
+                .chain(super::deletion::natives())
                 .filter(move |f| admits(f.0)),
         )
 }

@@ -12,6 +12,8 @@
 
 use serde_json::Value;
 
+use super::outside;
+
 /// What a question over a revision adds to its instructions: the whole revised request is asked,
 /// the earlier request is history.
 pub const REVISED: &str = "This candidate REVISES an earlier workflow. `request` is the whole revised request it must carry: the earlier request with each clause the change replaces replaced in place, then the change's additions; every other earlier clause is still asked. `revision.change` is the change as the human stated it; `revision.base_request` is the earlier request, history only: a clause the change replaced is no longer asked. A clause asking to create or modify the workflow file itself is carried by this candidate being that workflow; every clause about the workflow's execution is judged on what its bytes do.";
@@ -44,7 +46,8 @@ const PREPARATION: &str = "Distinguish what Nika must do while preparing this ca
 /// A judging question's instructions: the verdict's `reference` first, so every question of a
 /// verdict opens with the same bytes, then `text`, then what the request the `state` shows asks
 /// of these bytes: a revision's which request is asked and which is history, any other's what a
-/// request to author this very workflow asks.
+/// request to author this very workflow asks. A state that keeps words of the request outside the
+/// bytes says so last (#2419).
 #[must_use]
 pub fn told(state: &Value, reference: &str, text: &str) -> String {
     let framing = match state.get("revision") {
@@ -59,7 +62,12 @@ pub fn told(state: &Value, reference: &str, text: &str) -> String {
         Some(_) => REVISED,
         None => CREATED,
     };
-    format!("{reference}\n\n{text} {framing} {PREPARATION}")
+    let told = format!("{reference}\n\n{text} {framing} {PREPARATION}");
+    if outside::shown(state) {
+        format!("{told} {}", outside::OUTSIDE)
+    } else {
+        told
+    }
 }
 
 #[cfg(test)]

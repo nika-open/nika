@@ -66,6 +66,7 @@ fn started_fields_full(
         project_root_fingerprint,
         origins,
         resume_compat,
+        (None, false),
         None,
         resume_unverified,
         max_cost_usd,
@@ -361,7 +362,9 @@ fn prologue_attests_the_unchained_resume_compat() {
 /// rejoué en 2031 se lit contre la table 2026 pinnée ».
 #[test]
 fn prologue_pins_the_pricing_table_identity() {
-    let yaml = "nika: pay\ntasks:\n  t:\n    exec: { command: [\"echo\", \"x\"] }\n";
+    // A model an input gives: the frame keeps every dated row (`tariffs`).
+    let yaml = "nika: pay\ninputs:\n  m: { type: string }\ntasks:\n  t:\n    infer: { prompt: hi, \
+                model: \"${{ inputs.m }}\", max_tokens: 8 }\n";
     let fields = started_fields(yaml, None);
     let pin: serde_json::Value = serde_json::from_str(
         get(&fields, "pricing").expect("the pricing pin rides the boot frame"),
@@ -522,7 +525,8 @@ fn prologue_names_the_trace_a_leg_resumed() {
         None,
         &BTreeMap::new(),
         None,
-        Some("c0ffee"),
+        (Some("c0ffee"), true),
+        None,
         None,
         None,
         None,
@@ -545,9 +549,14 @@ fn prologue_names_the_trace_a_leg_resumed() {
         Some(nika_types::resource::Value::String("c0ffee".to_owned())),
         "the continuation link rides the opening frame"
     );
-    assert_eq!(
-        get(&started_fields(yaml, None), "resumed_from"),
-        None,
-        "a fresh run: no claim"
+    assert!(
+        (started.fields.iter())
+            .any(|f| f.key == "workflow_changed"
+                && f.value == nika_types::resource::Value::Bool(true)),
+        "the opening frame says the file is not the one the run paused on"
     );
+    let fresh = started_fields(yaml, None);
+    for key in ["resumed_from", "workflow_changed"] {
+        assert_eq!(get(&fresh, key), None, "a fresh run: no claim");
+    }
 }

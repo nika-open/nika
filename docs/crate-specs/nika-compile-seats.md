@@ -287,6 +287,10 @@ as an external consumer.
     it shows (29,749 bytes compact, 9,705 without them). Property names stay, an output's own
     `description` field included.
   A default build sends the whole prompt, as before. Both builds are witnessed.
+  `contracts(references, plan, lines, base)` is what the doors read: `callables(builtins_for(…))`
+  whole and, beside a pack that states the builtins' lines, whole too each one the file being
+  edited names, every other builtin of the release as its line (`NOT_IN_USE` is the reason its
+  receipt gives). No word of the request cuts a contract.
 - `foundry` — recalled Foundry knowledge qualified by a decision seat before an author reads it
   (R3 · A1): `question` (one closed choice per reference, `applies` · `unrelated` · NONE),
   `verdict`, `qualify` (all references asked together; the unrelated leave the pack, the
@@ -308,6 +312,15 @@ as an external consumer.
   the whole reach of a lent catalogue to a seat (`foundry::reach`: every other admitted entry
   and embedded template asked by its descriptor); without a seat nobody asks a descriptor, so
   nothing is widened, the author reads the recalled pack and the coverage says why.
+  `foundry::brief` is what an author reads of a pack its door shortened: `shown` gives the rows
+  the selection does not name whole and each named one as its `line` (id, title, purpose; a
+  pattern's whole rule and what it uses), a reference of kind `line` whose `receipt` says the
+  entry it stands for and why (`one_line_of`). The builtins are apart (`BUILTINS`,
+  `with_contracts`): the pack states a line for each, `contracts` decides which go whole, and a
+  whole contract's receipt names the recalled entry it stands for (`contract_of`). `offered` keeps
+  a far component's version, title, effects and hole names; `judged` drops the lines once a
+  decision seat judged the pack, which is then read whole; a pack that states no line is
+  unchanged.
 
 `authority` is the authority over a seat's requests, descended from the seats' doors at their
 size cap (2026-10-09, ADR-152) and kept at `nika_compile_cognition::authority`: `Authority`
@@ -318,6 +331,13 @@ size cap (2026-10-09, ADR-152) and kept at `nika_compile_cognition::authority`: 
 `least_requests`, `recovery_requests`, `usage_complete`, `DEFAULT_MAX_CALLS`, `SAMPLES`,
 `REPAIRS`, and the deprecated historical `worst_case`. The counters bound requests, never
 dollars; nothing here grants a request a door did not state.
+
+`judge::judged_state` shows the words of the request that only start a run as `kept_outside`
+(`{words, why}`, since 2026-12-22, #2419): `nika_compile::starting_words` of the outcome, when the
+judged request says them. `told` then ends every question with what they are: recorded beside the
+candidate, neither missing nor different there, and nothing else set aside. `kept_outside(state,
+part)` says whether a part of the request is made of those words alone. A conversation's audited
+reading gets none: its proposal says itself what rides beside it (`presentation.schedule`).
 
 `remote` is what a door that holds no project admits from its caller's
 engine: `admit_observation` (the host observer's document only, rows about

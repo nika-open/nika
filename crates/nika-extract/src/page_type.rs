@@ -185,7 +185,7 @@ static SCHEMA_ARTICLE: LazyLock<Option<Selector>> = LazyLock::new(|| {
 /// markers. Used when the URL is inconclusive (the common case for a clean
 /// `/path` permalink).
 fn classify_dom(body: &str) -> PageType {
-    let doc = Html::parse_document(body);
+    let doc = crate::html::document(body);
 
     // og:type is the publisher's own declaration — trust it first.
     if let Some(sel) = OG_TYPE.as_ref()

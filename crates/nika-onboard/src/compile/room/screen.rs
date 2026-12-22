@@ -5,12 +5,17 @@
 //! could run: a verb other than `invoke:`, a nested workflow, a tool a template names, a tool
 //! outside the surface a rehearsal runs, any `extract:` (no data bound is established for it), a
 //! jq step unless the host evaluates jq in a bounded process of its own, and a `secrets:` block
-//! are refused, each in its own words. A convert step runs over the room's copy, within its copy
+//! are refused, each in its own words. A step refused for what it reaches for (a model, the
+//! network, a process, an MCP server, a person, a nested workflow) leaves the steps that do not
+//! depend on it to rehearse: the part of the candidate ([`Part`]); any other refusal is the whole
+//! candidate's. A convert step runs over the room's copy, within its copy
 //! bound (live gauntlet wave 6 r01, 2026-10-18: every CSV workflow went unrehearsed). Every
 //! path a literal or a constant names must stay in the room, and a read must name an observed
 //! input or one of the candidate's own outputs. A path known only at run time passes: the room
 //! itself confines it. The values a run builds are bounded where they are built, in the room
 //! (a value over what the room holds fails its task), never guessed from their templates here.
+
+use std::collections::VecDeque;
 
 use nika_compile_cognition::rehearse::Refusal;
 use nika_schema::raw::{RawAction, RawInvokeTarget, RawTask, RawWorkflow};
@@ -18,6 +23,8 @@ use nika_schema::{FileId, ParseMode, VarDecl};
 use nika_service_execution::ADMITTED_TOOLS;
 use nika_service_execution::replay::{self, Captures, ReplayScreen};
 use serde_json::Value;
+
+use super::part::Part;
 
 #[cfg(test)]
 mod tests;
@@ -64,16 +71,24 @@ pub(super) struct Screened {
 /// Screen `candidate` over the observed `inputs`, for a host that evaluates no `nika:jq`.
 #[cfg(test)]
 fn screen(candidate: &str, inputs: &[String]) -> Result<Screened, Refused> {
-    screen_with(candidate, inputs, (false, None))
+    match screen_with(candidate, inputs, (false, None))? {
+        (_, Some(part)) => Err(part.into_refused()),
+        (screened, None) => Ok(screened),
+    }
 }
 
 /// Screen `candidate` over the observed `inputs`; `jq` when the host evaluates `nika:jq`, and
-/// `captures` when it lends a replay trial, whose own screen answers for a task it screens.
+/// `captures` when it lends a replay trial, whose own screen answers for a task it screens. When
+/// some of its tasks need a denied effect and nothing else is refused, what is screened is the
+/// part that does not depend on them; a replay trial takes a candidate whole or not at all.
+///
+/// # Errors
+/// The first refusal of the candidate, in its order, when no part of it is considered.
 pub(super) fn screen_with(
     candidate: &str,
     inputs: &[String],
     (jq, captures): (bool, Option<&Captures>),
-) -> Result<Screened, Refused> {
+) -> Result<(Screened, Option<Part>), Refused> {
     let workflow =
         nika_schema::parse(candidate, FileId::new(0), ParseMode::Strict).map_err(|error| {
             Refused::new(
@@ -98,13 +113,18 @@ pub(super) fn screen_with(
         tasks: Vec::new(),
     };
     let mut reads = Vec::new();
+    let mut denied: VecDeque<(usize, Refused)> = VecDeque::new();
     let replay = captures.map(|captures| replay::screen(&workflow, captures));
-    for task in &workflow.tasks {
+    for (task, raw) in workflow.tasks.iter().enumerate() {
         let lent = (jq, replay.as_ref());
-        if let Some(read) = screen_task(&workflow, &task.value, &mut screened.outputs, lent)? {
-            reads.push(read);
+        match screen_task(&workflow, &raw.value, &mut screened.outputs, lent) {
+            Ok(read) => reads.extend(read),
+            Err(refused) if replay.is_none() && refused.refusal == Refusal::Effect => {
+                denied.push_back((task, refused));
+            }
+            Err(refused) => return Err(denied.pop_front().map_or(refused, |(_, first)| first)),
         }
-        screened.tasks.push(task.value.id.value.clone());
+        screened.tasks.push(raw.value.id.value.clone());
     }
     // A stated path the candidate only writes is its destination (a reader may have taken
     // « save ./out/x as … » for a source): absent, it is no input to copy.
@@ -116,13 +136,14 @@ pub(super) fn screen_with(
     for (path, at) in reads {
         let observed = (screened.inputs.iter()).any(|(_, input)| holds(input, &at));
         if !observed && !screened.outputs.iter().any(|output| output.at == at) {
-            return Err(Refused::new(
-                Refusal::Confinement,
-                format!("{path} is read but not observed: the room holds the observed inputs only"),
-            ));
+            let why =
+                format!("{path} is read but not observed: the room holds the observed inputs only");
+            let refused = Refused::new(Refusal::Confinement, why);
+            return Err(denied.pop_front().map_or(refused, |(_, first)| first));
         }
     }
-    Ok(screened)
+    let part = Part::of((&workflow, candidate), &mut screened, denied)?;
+    Ok((screened, part))
 }
 
 /// Screen one task. A write at a known path joins `outputs`; a read at a known path is returned.
@@ -247,7 +268,7 @@ fn admitted(id: &str, tool: &str, jq: bool) -> Result<(), Refused> {
 
 /// The path a `path:` argument names before the run: a literal, or a `${{ const.NAME }}` whose
 /// value is a string. Any other template is known only at run time.
-fn known(workflow: &RawWorkflow, path: &Value) -> Option<String> {
+pub(super) fn known(workflow: &RawWorkflow, path: &Value) -> Option<String> {
     let text = path.as_str()?;
     if !text.contains("${{") {
         return Some(text.to_owned());

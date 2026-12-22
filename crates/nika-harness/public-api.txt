@@ -445,6 +445,9 @@ pub nika_harness::infer::InferGradeError::Refused::witness: alloc::string::Strin
 pub nika_harness::infer::InferGradeError::Unanswered
 pub nika_harness::infer::InferGradeError::Unanswered::detail: alloc::string::String
 pub nika_harness::infer::InferGradeError::Unanswered::seat: &'static str
+pub nika_harness::infer::InferGradeError::Unfinished
+pub nika_harness::infer::InferGradeError::Unfinished::detail: alloc::string::String
+pub nika_harness::infer::InferGradeError::Unfinished::seat: &'static str
 impl nika_harness::infer::InferGradeError
 pub fn nika_harness::infer::InferGradeError::witness(&self) -> &str
 impl core::error::Error for nika_harness::infer::InferGradeError
@@ -657,7 +660,9 @@ pub type nika_harness::infer::InferGradeAttestation::Output = T
 pub struct nika_harness::infer::InferGradeSeat
 impl nika_harness::infer::InferGradeSeat
 pub const fn nika_harness::infer::InferGradeSeat::attestation(&self) -> nika_harness::infer::InferGradeAttestation
+pub fn nika_harness::infer::InferGradeSeat::model_sent<'m>(&self, requested: &'m str) -> core::option::Option<&'m str>
 pub async fn nika_harness::infer::InferGradeSeat::run(&self, request: nika_harness::infer::HarnessInferRequest) -> core::result::Result<nika_harness::infer::HarnessInferOutcome, nika_harness::infer::InferGradeError>
+pub async fn nika_harness::infer::InferGradeSeat::way_out(&self, within: core::time::Duration) -> core::option::Option<alloc::string::String>
 impl core::clone::Clone for nika_harness::infer::InferGradeSeat
 pub fn nika_harness::infer::InferGradeSeat::clone(&self) -> nika_harness::infer::InferGradeSeat
 impl core::fmt::Debug for nika_harness::infer::InferGradeSeat
@@ -927,6 +932,7 @@ pub const nika_harness::offer::MAX_REASON_BYTES: usize
 pub fn nika_harness::offer::bounded(listed: alloc::vec::Vec<alloc::string::String>) -> (alloc::vec::Vec<alloc::string::String>, usize)
 pub fn nika_harness::offer::cut_on_char_boundary(text: &mut alloc::string::String, max: usize)
 pub fn nika_harness::offer::public_reason(raw: &str) -> alloc::string::String
+pub fn nika_harness::offer::reading_deadline() -> core::time::Duration
 pub async fn nika_harness::offer::session_offer(seat: &str, profile: nika_harness::offer::OfferProfile, model: core::option::Option<&str>, timeout: core::time::Duration) -> core::result::Result<nika_harness::offer::SessionOffer, nika_kernel_ai::harness::HarnessError>
 pub fn nika_harness::offer::token(value: &str) -> core::option::Option<alloc::string::String>
 pub fn nika_harness::offer::tokens(values: &[alloc::string::String], already: usize) -> (alloc::vec::Vec<alloc::string::String>, usize)
@@ -989,6 +995,8 @@ pub nika_harness::probe::AdapterProbeRow::version: core::option::Option<(u32, u3
 impl nika_harness::probe::AdapterProbeRow
 pub fn nika_harness::probe::AdapterProbeRow::outside_pin(&self) -> bool
 pub fn nika_harness::probe::AdapterProbeRow::usable(&self) -> bool
+impl nika_harness::probe::AdapterProbeRow
+pub fn nika_harness::probe::AdapterProbeRow::way_out(&self) -> core::option::Option<alloc::string::String>
 impl core::clone::Clone for nika_harness::probe::AdapterProbeRow
 pub fn nika_harness::probe::AdapterProbeRow::clone(&self) -> nika_harness::probe::AdapterProbeRow
 impl core::cmp::Eq for nika_harness::probe::AdapterProbeRow
@@ -1110,6 +1118,7 @@ pub type nika_harness::probe::VersionPin::Output = T
 pub fn nika_harness::probe::judge_version(adapter_id: &str, output: &str, pin: &nika_harness::probe::VersionPin) -> core::result::Result<(u32, u32), nika_kernel_ai::harness::HarnessError>
 pub fn nika_harness::probe::parse_version(line: &str) -> core::option::Option<(u32, u32)>
 pub fn nika_harness::probe::presence_facts(rows: alloc::vec::Vec<nika_harness::registry::AdapterRow>) -> alloc::vec::Vec<nika_harness::probe::PresenceFact>
+pub fn nika_harness::probe::presence_facts_within(rows: alloc::vec::Vec<nika_harness::registry::AdapterRow>, within: core::time::Duration) -> alloc::vec::Vec<nika_harness::probe::PresenceFact>
 pub async fn nika_harness::probe::probe_adapters(rows: alloc::vec::Vec<nika_harness::registry::AdapterRow>) -> alloc::vec::Vec<nika_harness::probe::AdapterProbeRow>
 pub fn nika_harness::probe::probe_adapters_sync(rows: alloc::vec::Vec<nika_harness::registry::AdapterRow>) -> alloc::vec::Vec<nika_harness::probe::AdapterProbeRow>
 pub mod nika_harness::registry
@@ -1981,6 +1990,9 @@ pub nika_harness::InferGradeError::Refused::witness: alloc::string::String
 pub nika_harness::InferGradeError::Unanswered
 pub nika_harness::InferGradeError::Unanswered::detail: alloc::string::String
 pub nika_harness::InferGradeError::Unanswered::seat: &'static str
+pub nika_harness::InferGradeError::Unfinished
+pub nika_harness::InferGradeError::Unfinished::detail: alloc::string::String
+pub nika_harness::InferGradeError::Unfinished::seat: &'static str
 impl nika_harness::infer::InferGradeError
 pub fn nika_harness::infer::InferGradeError::witness(&self) -> &str
 impl core::error::Error for nika_harness::infer::InferGradeError
@@ -2480,6 +2492,8 @@ pub nika_harness::AdapterProbeRow::version: core::option::Option<(u32, u32)>
 impl nika_harness::probe::AdapterProbeRow
 pub fn nika_harness::probe::AdapterProbeRow::outside_pin(&self) -> bool
 pub fn nika_harness::probe::AdapterProbeRow::usable(&self) -> bool
+impl nika_harness::probe::AdapterProbeRow
+pub fn nika_harness::probe::AdapterProbeRow::way_out(&self) -> core::option::Option<alloc::string::String>
 impl core::clone::Clone for nika_harness::probe::AdapterProbeRow
 pub fn nika_harness::probe::AdapterProbeRow::clone(&self) -> nika_harness::probe::AdapterProbeRow
 impl core::cmp::Eq for nika_harness::probe::AdapterProbeRow
@@ -2850,7 +2864,9 @@ pub type nika_harness::infer::InferGradeAttestation::Output = T
 pub struct nika_harness::InferGradeSeat
 impl nika_harness::infer::InferGradeSeat
 pub const fn nika_harness::infer::InferGradeSeat::attestation(&self) -> nika_harness::infer::InferGradeAttestation
+pub fn nika_harness::infer::InferGradeSeat::model_sent<'m>(&self, requested: &'m str) -> core::option::Option<&'m str>
 pub async fn nika_harness::infer::InferGradeSeat::run(&self, request: nika_harness::infer::HarnessInferRequest) -> core::result::Result<nika_harness::infer::HarnessInferOutcome, nika_harness::infer::InferGradeError>
+pub async fn nika_harness::infer::InferGradeSeat::way_out(&self, within: core::time::Duration) -> core::option::Option<alloc::string::String>
 impl core::clone::Clone for nika_harness::infer::InferGradeSeat
 pub fn nika_harness::infer::InferGradeSeat::clone(&self) -> nika_harness::infer::InferGradeSeat
 impl core::fmt::Debug for nika_harness::infer::InferGradeSeat
@@ -3153,6 +3169,7 @@ pub fn nika_harness::meet_acp_one_shot(seat: &str) -> core::result::Result<nika_
 pub fn nika_harness::meet_infer_grade(seat: &str, need: nika_harness::infer::StructuredOutputGrade) -> core::result::Result<nika_harness::infer::InferGradeSeat, nika_harness::infer::InferGradeError>
 pub fn nika_harness::parse_version(line: &str) -> core::option::Option<(u32, u32)>
 pub fn nika_harness::presence_facts(rows: alloc::vec::Vec<nika_harness::registry::AdapterRow>) -> alloc::vec::Vec<nika_harness::probe::PresenceFact>
+pub fn nika_harness::presence_facts_within(rows: alloc::vec::Vec<nika_harness::registry::AdapterRow>, within: core::time::Duration) -> alloc::vec::Vec<nika_harness::probe::PresenceFact>
 pub async fn nika_harness::probe_adapters(rows: alloc::vec::Vec<nika_harness::registry::AdapterRow>) -> alloc::vec::Vec<nika_harness::probe::AdapterProbeRow>
 pub fn nika_harness::probe_adapters_sync(rows: alloc::vec::Vec<nika_harness::registry::AdapterRow>) -> alloc::vec::Vec<nika_harness::probe::AdapterProbeRow>
 pub fn nika_harness::registry() -> core::result::Result<alloc::vec::Vec<nika_harness::registry::AdapterRow>, nika_kernel_ai::harness::HarnessError>

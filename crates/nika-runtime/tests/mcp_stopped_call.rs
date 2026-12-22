@@ -17,7 +17,10 @@ use nika_kernel::CancelCtx;
 use nika_kernel::tool_executor::{ToolCall, ToolResult};
 use nika_kernel_mock::{MockProvider, MockShell, MockToolDefinitionProvider, MockToolExecutor};
 use nika_providers::{ProviderRegistry, ProvidersConfig};
-use nika_runtime::{DeterministicStamper, Runtime, RuntimeConfig, TaskStatus, VecSink};
+use nika_runtime::{
+    DeterministicStamper, RunOutcome, Runtime, RuntimeConfig, SecretResolveError, TaskStatus,
+    VecSink, WorkflowSecretResolver,
+};
 use nika_verb_agent::AgentVerb;
 use nika_verb_exec::ExecVerb;
 use nika_verb_infer::InferVerb;
@@ -46,6 +49,88 @@ fn slow_mcp_plane(begins: bool) -> McpPlane {
         }),
         Arc::new(Vec::new),
     )
+}
+
+/// The run of `source` over that server, holding `secret` where the file declares one.
+async fn run_of(source: &str, begins: bool, secret: Secret) -> (RunOutcome, VecSink) {
+    let wf = nika_schema::parse(
+        source,
+        nika_schema::FileId::new(0),
+        nika_schema::ParseMode::Strict,
+    )
+    .expect("fixture parses");
+    let report = nika_check::check(&wf);
+    assert!(report.is_clean(), "{:?}", report.findings);
+    let registry = Arc::new(ProviderRegistry::without_http(ProvidersConfig::default()));
+    let invoke = Arc::new(InvokeVerb::new(Arc::new(MockToolExecutor::new())));
+    invoke.install_mcp_plane(slow_mcp_plane(begins));
+    let runtime = Runtime::new(
+        ExecVerb::new(Arc::new(MockShell::new())),
+        Arc::clone(&invoke),
+        InferVerb::new(registry, "mock/echo"),
+        AgentVerb::new(
+            Arc::new(MockProvider::new("mock")),
+            invoke,
+            Arc::new(MockToolDefinitionProvider::new()),
+            "mock/echo",
+        ),
+        SystemClock,
+        RuntimeConfig::default(),
+    )
+    .with_secret_resolver(Arc::new(secret));
+    let mut stamper = DeterministicStamper::new();
+    let mut sink = VecSink::new();
+    let run = runtime
+        .run(&wf, &report, &mut stamper, &mut sink)
+        .await
+        .expect("the run settles");
+    (run, sink)
+}
+
+/// The value of every secret a file declares.
+struct Secret(&'static str);
+
+impl WorkflowSecretResolver for Secret {
+    fn resolve(
+        &self,
+        _: &str,
+        _: &nika_schema::types::SecretRef,
+    ) -> Result<String, SecretResolveError> {
+        Ok(self.0.to_owned())
+    }
+}
+
+/// The names in a stopped call are the engine's: a secret that is a word of them leaves the run
+/// one row for the call, the frame and the error alike.
+#[tokio::test]
+async fn a_stopped_call_is_named_once_beside_any_secret() {
+    for secret in ["slow", "unknown", "stopped"] {
+        let declared = "permits:\n";
+        let source = slow_mcp("").replace(
+            declared,
+            &format!("secrets:\n  token: {{ source: env, key: TOKEN }}\n{declared}"),
+        );
+        let (run, sink) = run_of(&source, true, Secret(secret)).await;
+        let error = run.records["a"].error.as_ref().expect("the timeout");
+        let named = &error.details.as_ref().expect("the stopped call")["stopped_call"];
+        assert_eq!(named["tool"], "mcp:s/slow", "{secret}");
+        assert_eq!(named["outcome"], "unknown", "{secret}");
+        let call_id = named["call_id"].as_str().expect("the call id").to_owned();
+        assert_eq!(
+            run.settlement.stopped_calls,
+            vec![StoppedCall::new(
+                "a",
+                "mcp:s/slow",
+                call_id,
+                StopOutcome::Unknown
+            )],
+            "{secret}"
+        );
+        let frame = (sink.events().iter())
+            .find(|event| event.kind == EventKind::TaskFailed)
+            .and_then(|event| event.str_field("stopped_call"));
+        assert!(frame.is_some(), "{secret}");
+    }
 }
 
 #[tokio::test]
@@ -82,36 +167,7 @@ async fn a_timeout_names_the_mcp_call_it_stopped() {
             EventKind::TaskCompleted,
         ),
     ] {
-        let wf = nika_schema::parse(
-            &slow_mcp(on_error),
-            nika_schema::FileId::new(0),
-            nika_schema::ParseMode::Strict,
-        )
-        .expect("fixture parses");
-        let report = nika_check::check(&wf);
-        assert!(report.is_clean(), "{:?}", report.findings);
-        let registry = Arc::new(ProviderRegistry::without_http(ProvidersConfig::default()));
-        let invoke = Arc::new(InvokeVerb::new(Arc::new(MockToolExecutor::new())));
-        invoke.install_mcp_plane(slow_mcp_plane(begins));
-        let runtime = Runtime::new(
-            ExecVerb::new(Arc::new(MockShell::new())),
-            Arc::clone(&invoke),
-            InferVerb::new(registry, "mock/echo"),
-            AgentVerb::new(
-                Arc::new(MockProvider::new("mock")),
-                invoke,
-                Arc::new(MockToolDefinitionProvider::new()),
-                "mock/echo",
-            ),
-            SystemClock,
-            RuntimeConfig::default(),
-        );
-        let mut stamper = DeterministicStamper::new();
-        let mut sink = VecSink::new();
-        let run = runtime
-            .run(&wf, &report, &mut stamper, &mut sink)
-            .await
-            .expect("the run settles");
+        let (run, sink) = run_of(&slow_mcp(on_error), begins, Secret("held")).await;
 
         let record = &run.records["a"];
         assert_eq!(record.status, status, "{on_error}");

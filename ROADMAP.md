@@ -1,32 +1,23 @@
 # Nika Roadmap
 
-> **Status at 0.127.** 0.127 is the current release line of Nika: the Rust engine, the CLI and
-> TUI, `nika serve` for applications, and a minimal TypeScript SDK that runs `.nika` workflows.
-> Work stays focused on maintenance, security and the media capabilities workflows need; native
-> video is planned for a later release. The 0.126.x line is the previous one, and there is no
-> hosted service or SaaS. The plan
+> **Status.** Nika is the Rust engine, the CLI and TUI, `nika serve` for applications, and a
+> minimal TypeScript SDK that runs `.nika` workflows. Work stays focused on maintenance and
+> security, and there is no hosted service or SaaS. [SECURITY.md](SECURITY.md) names the current
+> release line and the [changelog](CHANGELOG.md) says what each release changed. The plan
 > below is the earlier long-range roadmap, kept as the record of how the engine was built; its
 > forward items are not commitments.
 
-## The 0.127 line
+## The current line
 
 - **Maintained and focused.** Fixes land on `main`, the only maintenance
-  branch, and ship in the next release: security fixes, bug fixes,
-  compatibility and the media capabilities workflows need
-  ([SECURITY.md](SECURITY.md) lists the supported versions).
-- **Shipped in 0.127:** remote MCP servers, project connections that keep an
-  API credential in the transport, an Antigravity seat, reference images sent
-  to an agent application, and a yes a person can keep for later runs.
-- **Shipped in 0.126:** maintenance and security fixes found in real use;
-  the [changelog](CHANGELOG.md) lists each one.
-- **Shipped in 0.125:** `nika serve` behind an application. Jobs carry the
-  owner and labels their caller states and can be listed, the queue is shared
-  fairly between owners, and the model calls in flight are capped per
-  provider ([ADR-155](docs/adr/adr-155-serve-job-attribution-listing-and-fair-admission.md)).
-  A job a restart interrupted can run again as a new attempt of the same
-  job, when the operator's policy or a request asks for it
-  ([ADR-156](docs/adr/adr-156-serve-attempts-for-interrupted-jobs.md)).
-- **Planned next:** native video, in a later release. No version is set.
+  branch, and ship in the next release: security fixes, bug fixes and
+  compatibility ([SECURITY.md](SECURITY.md) lists the supported versions).
+- **Shipped:** the [changelog](CHANGELOG.md) lists what each release brought.
+  `nika serve` behind an application is described in
+  [ADR-155](docs/adr/adr-155-serve-job-attribution-listing-and-fair-admission.md)
+  (owners, labels, fair admission) and
+  [ADR-156](docs/adr/adr-156-serve-attempts-for-interrupted-jobs.md)
+  (attempts for interrupted jobs).
 - **Not planned:** a hosted service or SaaS, a 1.0 launch, and new features
   outside that focus. The forward items in the historical plan below are
   not commitments.
@@ -101,8 +92,8 @@ itself implement, qualify or release it.
 "real semver toward 1.0", amended D-2026-06-20-N1 · was "forever v0.x"). The
 plan was for Nika to ship a **1.0** at a first public launch and to add quality
 across later minors, each diamond-grade for its declared scope; after 0.123
-the launch is not planned, and 0.127 is the current release line, focused on
-maintenance, security and the media capabilities workflows need. Unshipped
+the launch is not planned, and work stays focused on maintenance and
+security. Unshipped
 features named below were the plan's, not commitments: **nothing ships as a
 surprise, nothing ships half-baked**. The SQLite precedent below was the model:
 a complete, diamond-grade product at each release.
@@ -158,10 +149,10 @@ See `docs/architecture/ai-velocity.md` for the full argument.
 
 | field            | value                                          |
 |------------------|------------------------------------------------|
-| HEAD             | `4a36bb390` (`4a36bb3905976e4c4fac0ee1b08dc33ef6a716e9`)             |
+| HEAD             | `4b086627b` (`4b086627b2eaa2948c642e9c206209359a5a4d80`)             |
 | workspace        | v0.129.0                                  |
-| crates (workspace)| 85                                              |
-| crates (admitted)| 70                                             |
+| crates (workspace)| 86                                              |
+| crates (admitted)| 71                                             |
 | crates (WIP)     | 15 — nika-chart nika-fx nika-proof nika-store nika-harness nika-execution nika-service-execution nika-serve nika-session nika-session-change nika-session-agent nika-session-host nika-session-intelligence nika-tui nika-tui-view                                  |
 | L0               | 21                                              |
 | L0.5             | 6                                              |
@@ -169,9 +160,9 @@ See `docs/architecture/ai-velocity.md` for the full argument.
 | L1.5             | 5                                              |
 | L2               | 5                                              |
 | L3               | 5                                              |
-| L4               | 31                                              |
-| lib tests        | 18045 passed, 0 failed                              |
-| clippy           | 0 warnings                              |
+| L4               | 32                                              |
+| lib tests        | (skipped — pass --no-quick to compute)                              |
+| clippy           | (skipped)                              |
 
 > **Where it stood · 2026-09-30 (before 0.123).** Engine **v0.121.0** was
 > published (2026-09-25, `d71559be5`): bare `nika` opened the terminal
@@ -298,9 +289,8 @@ tracks implementation work; it does not change the default presentation.
 ## Tag scheme (real semver · amended D-2026-06-20-N1)
 
 The plan's scheme until 0.123: real semver toward a 1.0 launch, then
-`MAJOR.MINOR.PATCH`. After 0.123, releases stay on real semver: 0.129 is the
-current line, kept to maintenance and security; the 1.0 rows below are
-not planned.
+`MAJOR.MINOR.PATCH`. After 0.123, releases stay on real semver, kept to
+maintenance and security; the 1.0 rows below are not planned.
 
 - **MINOR** within a major = additive (new crates · builtins · providers · polish).
 - **PATCH** = bug fixes, zero contract change.
@@ -978,8 +968,8 @@ Trusted reviewers may be delegated as the community grows. No DAO, no voting.
 
 ## Release cadence
 
-0.129 is the current release line: a release is cut when its security or bug
-fixes are ready. The cadence the plan described until 0.123 follows.
+A release is cut when its security or bug fixes are ready. The cadence the
+plan described until 0.123 follows.
 
 Per ADR-037 the cadence is **admission-driven**, not calendar-driven — and
 per D-2026-06-20-N1 the tag scheme is **real semver** (`MAJOR.MINOR.PATCH` ·

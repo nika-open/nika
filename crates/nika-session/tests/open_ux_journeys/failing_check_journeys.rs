@@ -64,6 +64,52 @@ fn a_claim_after_a_refused_proposal_is_followed_by_what_the_turn_did() {
     );
 }
 
+/// A proposal refused before any check of its draft says what refused it, never that the check
+/// did: the choices or the schedule it came with, or that there was none.
+#[test]
+fn a_proposal_refused_before_its_check_says_what_refused_it() {
+    for (scenario, why) in [
+        (
+            "refused_choices",
+            "Nika a refusé les choix joints au brouillon, avant de le vérifier.",
+        ),
+        (
+            "refused_schedule",
+            "Nika a refusé l'horaire joint au brouillon, avant de le vérifier.",
+        ),
+        (
+            "refused_without_a_draft",
+            "aucun brouillon n'est arrivé jusqu'à la vérification de Nika.",
+        ),
+    ] {
+        let journey = run(scenario);
+        let claimed = journey.step(0);
+        assert_eq!(outcome_kind(claimed), "reply", "{claimed:#}");
+        let text = claimed["outcome"]["text"].as_str().unwrap_or_default();
+        assert!(
+            !text.contains("la vérification de Nika a refusé"),
+            "{scenario}: no check ran: {text}"
+        );
+        assert!(
+            text.ends_with(&format!(
+                "Rien n'a été proposé, enregistré ni lancé pendant ce tour : {why}"
+            )),
+            "{scenario}: {text}"
+        );
+    }
+}
+
+/// A draft its judge doubts, then one Nika's check refuses: the sentence speaks of the last.
+#[test]
+fn a_draft_refused_after_one_that_was_held_is_said_refused() {
+    let journey = run("held_then_failing");
+    let text = journey.step(0)["outcome"]["text"].as_str().unwrap();
+    assert!(
+        text.ends_with("pendant ce tour : la vérification de Nika a refusé le brouillon."),
+        "{text}"
+    );
+}
+
 /// A refused revision beside a proposal that still waits says that this turn changed nothing and
 /// that the proposal shown before still waits, never that nothing was proposed: the person can still
 /// save it (live gauntlet wave 10 r08, 2026-10-20).

@@ -4,7 +4,7 @@
 |---|---|
 | Status | **ADMITTED 2026-07-09** — Gate 1 authored at the split (a descent, not a greenfield: every line arrived tested from `nika-cli`). |
 | Layer | L4 — interface crate (stdio protocol server + the forensic read seams) |
-| Design | The trace-forensics plane: the DAP replay debugger (`nika dap`) plus the seams every forensic reader shares — the tolerant NDJSON reader (`recover`), the tamper-evidence chain walk (`chain`), the forensic statistics (`stats` — the Prior honesty ladder + Hyndman-Fan-7 quantiles every learned-truth reader speaks · descended from nika-cli at the 15060-LOC wall, the same session as the crate itself), and since the W0 descent (§5) the forensic half of the trace family — the OTLP projection (`otel`), the reproduce comparison (`reproduce`), the store scan (`store`) and the retention policy (`retention`). One home so the sink that WRITES the chain and every walker that CHECKS it share one genesis tag and one hash primitive (the hash itself re-homed to `nika-event::source_id` 2026-07-22 — the run-composer descent needed it at L≤3). |
+| Design | The trace-forensics plane: the DAP replay debugger (`nika dap`) plus the seams every forensic reader shares — the tolerant NDJSON reader (`recover`), the tamper-evidence chain walk (`chain`), and since the W0 descent (§5) the forensic half of the trace family — the OTLP projection (`otel`), the store scan (`store`) and the retention policy (`retention`). One home so the sink that WRITES the chain and every walker that CHECKS it share one genesis tag and one hash primitive (the hash itself re-homed to `nika-event::source_id` 2026-07-22 — the run-composer descent needed it at L≤3). |
 | LOC budget | the 25k-prod workspace ratchet governs (≤2,500/file · ≤100/fn as everywhere; ADR-154) — admitted at ~1,450 src incl. in-file tests; the 2026-07-09 W0 trace descent (§5) added the four forensic trace modules (~1.1k prod) with headroom for live DAP sessions intact |
 | File cap | ≤2,500 LOC each (max at admission: `replay.rs` ~490) |
 | Function cap | ≤100 lines each |
@@ -59,13 +59,13 @@ same wall (2026-07-07).
 pub fn run_stdio() -> u8
 pub mod recover    { RecoveredTrace · RecoverError · recover_events }
 pub mod chain      { CHAIN_GENESIS · Verdict · walk }
-pub mod stats      { Prior (#[non_exhaustive]) · BANDS_MIN_N · quantile_h7 · ConformalUpper · conformal_upper }
 pub mod otel       { project (journal + chain Verdict → one OTLP/JSON line) }
-pub mod reproduce  { Verdict · Row · Report · compare · workflow_of }
 pub mod store      { TRACE_DIR · TraceState · TraceMeta (· with_identity) · scan · survey · Survey · Skipped · SkipWhy · Doubt · DoubtWhy · fold_facts · locate_trace }
 pub mod retention  { RetentionConfig · Reason · GcReport · plan · newest_per_workflow · collect }
 pub mod journal    { TraceFileSink (· settle_sealed · interrupt) · JsonSink · Tee · seal_journal }   // the WRITE half (descended 2026-07-22)
 pub mod resume     { ResumeRequest · PlanFold (· withheld) · fold_plan · apply_from · parse_answers · summary_line }   // ADR-099 (descended 2026-07-22)
+pub mod spill      { SPILLED_FIELDS · Rehydrated (· why) · rehydrate · rehydrate_where }   // values kept beside a journal, read back within a bound
+pub mod continuation { … · RefusedWhy (· ValueTooLarge · EffectNotServed) · ResumeRefusal::Unserved }   // no finished effect is repeated (ADR-099 §7)
 pub mod cost_journal { JOURNAL · Writer · Lease · Taken · take · Exposure · Blocker · Exposures · fold · refusal · append_row · clear · Cleared · Blocked · JournalWitness · RunAccount · RunJournal }   // billing evidence (descended 2026-09-28 · Run custody C6)
 ```
 

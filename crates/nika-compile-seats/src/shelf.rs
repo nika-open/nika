@@ -3,8 +3,9 @@
 
 //! The references an authoring seat reads beside its card: what the embedded recall returns for
 //! a request (a canonical skeleton's lean source, a pattern family's row), the stdlib contracts
-//! of the callables they name, each rendered once and receipted by digest, never the whole
-//! shelf. Owned with the seats since 2026-10-07 (the ADR-146 descent); the seats' doors keep
+//! of the callables they name, each rendered once and receipted by digest. Beside a knowledge pack,
+//! its rows close to the request are read whole and every other one as one line
+//! ([`crate::foundry::brief`]). Owned with the seats since 2026-10-07 (the ADR-146 descent); the seats' doors keep
 //! these names at their historical paths.
 
 use nika_compile::{HitKind, surface::sha256};
@@ -18,7 +19,8 @@ pub(crate) mod trims;
 pub struct Reference {
     /// The reference id (`skeleton:<name>`, `family:<id>`, `nika:<builtin>`, a pack row id).
     pub id: String,
-    /// What it is: `skeleton`, `family`, `callable`, `pattern`, `block`, `example`, `skill`.
+    /// What it is: `skeleton`, `family`, `callable`, `pattern`, `block`, `example`, `skill`, or
+    /// `line` for an entry shown as one line.
     pub kind: &'static str,
     /// The text the seat reads.
     pub text: String,
@@ -190,20 +192,56 @@ pub fn builtins_for(references: &[Reference], plan: &Plan) -> Vec<String> {
     }
 }
 
+/// Why a builtin is sent as its line: [`contracts`] sends every other one whole.
+pub const NOT_IN_USE: &str =
+    "not given whole to every request, nor used by a row read whole or by the file being edited";
+
+/// The callable contracts an author reads beside `references`: [`builtins_for`] whole, then, when
+/// the pack states the builtins' lines (`lines`, by row id), whole too each one the file being
+/// edited (`base`) names, and every other builtin as its line. Without lines, [`builtins_for`]
+/// alone.
+#[must_use]
+pub fn contracts(
+    references: &[Reference],
+    plan: &Plan,
+    lines: &std::collections::BTreeMap<String, String>,
+    base: Option<&str>,
+) -> Vec<Reference> {
+    let mut names = builtins_for(references, plan);
+    if !lines.is_empty() {
+        names = named_in(names, base);
+    }
+    let mut contracts = callables(&names);
+    for (id, line) in lines {
+        let id = id.strip_prefix("callable:").unwrap_or(id);
+        if !contracts.iter().any(|whole| whole.id == id) {
+            contracts.push(Reference::new(
+                id,
+                crate::foundry::brief::LINE,
+                line.clone(),
+            ));
+        }
+    }
+    contracts
+}
+
 /// `everyday`, then every builtin the references name that it lacks.
 fn named_after(everyday: &[&str], references: &[Reference]) -> Vec<String> {
-    let mut names: Vec<String> = everyday.iter().map(|s| (*s).to_owned()).collect();
+    let names = everyday.iter().map(|s| (*s).to_owned()).collect();
     let sources = references
         .iter()
         .filter(|r| matches!(r.kind, "skeleton" | "block" | "example"));
-    for reference in sources {
-        for token in reference
-            .text
-            .split(|c: char| c == '"' || c.is_whitespace())
-        {
+    named_in(names, sources.map(|reference| reference.text.as_str()))
+}
+
+/// `names`, then every builtin `texts` name that they lack, whatever stands around the name: a
+/// workflow may write it in double quotes, in single quotes or in none (`{ tool: nika:chart, … }`).
+fn named_in<'a>(mut names: Vec<String>, texts: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    for text in texts {
+        for token in text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == ':')) {
             if let Some(name) = token.strip_prefix("nika:")
                 && !name.is_empty()
-                && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && !name.contains(':')
                 && !names.iter().any(|n| n == name)
             {
                 names.push(name.to_owned());
@@ -218,12 +256,25 @@ fn named_after(everyday: &[&str], references: &[Reference]) -> Vec<String> {
 #[must_use]
 pub fn rendered(references: &[Reference], callables: &[Reference]) -> String {
     let mut text = String::from("\n\n# Callable contracts (the stdlib page, cut)\n");
-    for callable in callables {
+    let line = |reference: &&Reference| reference.kind == crate::foundry::brief::LINE;
+    let listed = |text: &mut String, heading: &str, references: &[Reference]| {
+        if references.iter().any(|reference| line(&reference)) {
+            text.push_str(heading);
+            for reference in references.iter().filter(line) {
+                text.push_str("- ");
+                text.push_str(&reference.text);
+                text.push('\n');
+            }
+            text.push('\n');
+        }
+    };
+    for callable in callables.iter().filter(|c| !line(c)) {
         text.push_str(&callable.text);
         text.push_str("\n\n");
     }
+    listed(&mut text, "Other callables, one line each:\n", callables);
     text.push_str("\n# References recalled for this request (priors, never prisons)\n");
-    for reference in references {
+    for reference in references.iter().filter(|r| !line(r)) {
         text.push_str("## ");
         text.push_str(&reference.id);
         text.push('\n');
@@ -236,6 +287,11 @@ pub fn rendered(references: &[Reference], callables: &[Reference]) -> String {
             text.push_str("\n\n");
         }
     }
+    listed(
+        &mut text,
+        "## Also recalled, one line each (less close to this request)\n",
+        references,
+    );
     text
 }
 

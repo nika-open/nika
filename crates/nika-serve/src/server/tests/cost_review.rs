@@ -954,7 +954,8 @@ async fn a_zero_ceiling_is_a_binding_veto() {
         .unwrap_or_default()
         .to_owned();
     assert!(
-        message.contains("cost floor") && message.contains("0.000000"),
+        message.contains("at its declared limits")
+            && message.contains("over --max-cost-usd $0.00 "),
         "{failed}"
     );
     let traces = world.workflows.join(".nika").join("traces");

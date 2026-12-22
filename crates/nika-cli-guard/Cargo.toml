@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
+#
+# nika-cli-guard · L4 · `nika guard`, the hook's judge. Size-cap member of the nika-cli unit
+# (D-2026-07-09-N1 · ADR-162): nika-cli → nika-cli-guard → nika-cli-host, never back.
+[package]
+name          = "nika-cli-guard"
+description   = "The guard member of the nika-cli unit (L4 · size-cap split per D-2026-07-09-N1 · ADR-162). Carries `nika guard`, the hook's judge: the shell line read as the shell reads it, the run it starts judged as `nika check` judges its file, the answer in the host's dialect. nika-cli re-exports it as verbs::guard: one unit, no public promise."
+version.workspace      = true
+edition.workspace      = true
+license.workspace      = true
+authors.workspace      = true
+rust-version.workspace = true
+repository.workspace   = true
+homepage.workspace     = true
+publish                = false  # Internal member of the nika-cli unit (the binary ships, the lib doesn't).
+
+[dependencies]
+nika-catalog  = { path = "../nika-catalog", version = "0.129.0", features = ["providers", "pricing"] }  # the rate that says a model is paid
+nika-check    = { path = "../nika-check", version = "0.129.0" }     # the ADR-092 check ladder, the one oracle
+nika-cli-host = { path = "../nika-cli-host", version = "0.129.0" }  # VerbOutput · exit codes · the project file reader · the workflow walk (lateral L4, never back)
+nika-display  = { path = "../nika-display", version = "0.129.0" }   # theme (Role · Theme) for the human reading
+nika-runtime  = { path = "../nika-runtime", version = "0.129.0" }   # the project's connections · the depth a run may go
+nika-schema   = { path = "../nika-schema", version = "0.129.0" }    # parse · RawWorkflow · skills
+nika-types    = { path = "../nika-types", version = "0.129.0" }     # the access requirement a file or `--access` states
+nix           = { workspace = true, features = ["fs"] }             # a workflow opened without waiting on a FIFO
+serde_json    = { workspace = true }                                # the hook payload and its answer
+
+[dev-dependencies]
+tempfile = { workspace = true }  # each fixture project owns a fresh folder
+
+[lints]
+workspace = true

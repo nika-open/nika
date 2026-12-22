@@ -1,0 +1,19 @@
+nika: recorded-gate-then-fail
+permits:
+  exec: ["test"]
+  fs: { read: ["./ready"], write: ["./out/**"] }
+  tools: ["nika:prompt", "nika:write"]
+tasks:
+  approve:
+    invoke:
+      tool: "nika:prompt"
+      args: { mode: "confirm", message: "Write the note, then check it?" }
+  write_a:
+    with: { go: "${{ tasks.approve.output }}" }
+    when: "${{ with.go == true }}"
+    invoke:
+      tool: "nika:write"
+      args: { path: "./out/a.txt", content: "the note" }
+  check:
+    after: { write_a: success }
+    exec: { command: ["test", "-f", "./ready"] }

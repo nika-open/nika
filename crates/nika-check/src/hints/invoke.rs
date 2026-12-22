@@ -7,9 +7,8 @@
 
 use nika_schema::raw::{RawAction, RawInvokeAction, RawTask, RawWorkflow};
 
-use super::jq_as_map::push_jq_as_map_hint;
 use super::{
-    Hint, push_documentation_host_hint, push_fail_open_consent_hint, push_glob_readme_hint,
+    Hint, hint, push_documentation_host_hint, push_fail_open_consent_hint, push_glob_readme_hint,
     push_headless_prompt_hint,
 };
 use crate::permits_fit::ConstStrings;
@@ -53,5 +52,7 @@ pub(super) fn push_invoke_hints(
     push_headless_prompt_hint(hints, id, action, facts.gates_an_effect);
     push_fail_open_consent_hint(hints, id, action, facts.gates_an_effect);
     push_glob_readme_hint(hints, id, action, facts.calls_a_model);
-    push_jq_as_map_hint(hints, id, action);
+    if let Some(advice) = nika_check_analyzer::jq_as_map_advice(id, action) {
+        hints.push(hint("jq-as-map", id, advice));
+    }
 }

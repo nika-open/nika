@@ -244,6 +244,21 @@ impl FsWriteDyn for AnchoredFs {
         }
     }
 
+    /// [`TokioFs`]'s, the folder anchored as every path is.
+    async fn write_in_folder_unsynced(
+        &self,
+        folder: &Path,
+        name: &str,
+        contents: &[u8],
+    ) -> Result<(), FsError> {
+        let host = self.host(folder);
+        let at = host.as_deref().unwrap_or(folder);
+        TokioFs
+            .write_in_folder_unsynced(at, name, contents)
+            .await
+            .map_err(|e| self.spelled_error(e, at, folder))
+    }
+
     /// [`TokioFs`]'s atomic temp-and-rename write, its parent created beside
     /// the anchored destination.
     async fn write(&self, path: &Path, contents: &[u8]) -> Result<(), FsError> {

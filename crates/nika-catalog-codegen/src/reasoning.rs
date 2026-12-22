@@ -38,6 +38,7 @@ enum RefusedControlToml {
 #[serde(rename_all = "kebab-case")]
 enum ThinkingOffToml {
     ByDefault,
+    Disabled,
     BudgetZero,
     NotReached,
     Never,
@@ -104,6 +105,7 @@ mod tests {
         );
         for (word, variant) in [
             ("by-default", "ByDefault"),
+            ("disabled", "Disabled"),
             ("not-reached", "NotReached"),
             ("never", "Never"),
         ] {

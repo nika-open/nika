@@ -58,7 +58,7 @@ impl Layout {
 /// Quarantine `paths` with the origins recorded in `ledger`.
 fn run(layout: &Layout, ledger: &BTreeMap<String, WriteOrigin>) -> serde_json::Value {
     let paths: Vec<String> = ledger.keys().cloned().collect();
-    quarantine(&layout.root, &paths, &[], STAMP, &|path: &str| {
+    quarantine_paths(&layout.root, &paths, &[], STAMP, &|path: &str| {
         ledger.get(path).cloned()
     })
 }

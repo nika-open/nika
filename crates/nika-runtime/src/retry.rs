@@ -6,7 +6,10 @@
 //! failed attempt) and the jitter stream each retry draws from. The backoff
 //! arithmetic itself (the strategy ramps, full jitter and its derived
 //! randomness) is pure and lives in [`nika_runtime_laws::retry`]: this
-//! module decides, sleeps on the clock elsewhere, and asks it how long.
+//! module decides, asks it how long, and waits on the clock until then or the
+//! operator's Stop.
+
+use std::time::Duration;
 
 use nika_runtime_laws::retry::{delay_ms, rand_unit};
 use nika_schema::raw::{RawAction, RawInvokeTarget, RawTask};
@@ -15,6 +18,9 @@ use nika_schema::types::OnError;
 use crate::expr::Scope;
 use crate::record::TaskErrorRecord;
 use crate::task::FailedOutcome;
+
+/// How often a backoff looks at the operator's Stop: a token holds no wake-up of its own.
+const STOP_POLL: Duration = Duration::from_millis(50);
 
 /// The jitter stream selector — fan-out iterations get DISTINCT
 /// streams (anti-thundering-herd applies WITHIN a fan-out too ·
@@ -276,6 +282,23 @@ where
             delay_ms: delay,
             child,
         })
+    }
+
+    /// The wait before a retry (spec 05): the whole delay, or until the operator's Stop reaches
+    /// the run, whichever comes first (#2529). The attempt loop then reads the stop and withholds
+    /// the attempt. The delay is polled first, so one that elapsed is never read as a stop, and a
+    /// run nobody can stop waits it alone.
+    pub(crate) async fn backoff(&self, delay: Duration) {
+        if self.cancel.is_none() {
+            return self.clock.sleep(delay).await;
+        }
+        let stopped = std::pin::pin!(async {
+            while !self.stop_asked() {
+                self.clock.sleep(STOP_POLL).await;
+            }
+        });
+        let elapsed = std::pin::pin!(self.clock.sleep(delay));
+        futures_util::future::select(elapsed, stopped).await;
     }
 
     /// The retry decision — `Ok(Some(delay_ms))` when attempts remain AND

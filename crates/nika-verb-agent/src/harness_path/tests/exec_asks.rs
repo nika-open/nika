@@ -62,7 +62,7 @@ async fn a_command_outside_the_grants_is_refused_with_its_alternatives_and_the_r
     ];
     let mut input = AgentInput::new("brief");
     input.permits = Some(research_permits());
-    input.gate_answer = Some(serde_json::Value::Bool(true));
+    input.gate_answer = Some(crate::GateAnswer::to_any_ask(true));
     let observer = VecObserver::default();
     run_on_harness(&seat_with(tape), input, &observer)
         .await
@@ -260,7 +260,8 @@ async fn an_mcp_approval_pauses_and_too_many_targets_are_refused() {
     };
     assert_eq!(
         question,
-        "no tool named · execute: the harness's own MCP call server `web`, tool `fetch`"
+        "no tool named · execute: the harness's own MCP call server `web`, tool `fetch` · one call, \
+             its arguments not known to Nika"
     );
     let other = Arc::new(Mutex::new(Vec::new()));
     let reply_other = Arc::clone(&other);

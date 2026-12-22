@@ -269,8 +269,14 @@ sent to a helper as one framed request.
   just before its reap; its stdin and stdout carry the frames, its stderr is
   discarded and its environment is empty. A helper another reaper took is
   released with nothing sent, since its number may name another process.
+- A request that nothing can cancel carries the time it may run
+  (`JqCancel::within`: five minutes for an `extract:` binding, ten seconds for
+  the compiler's verifier). Past it the helper's group is closed, by the same
+  deadline that bounds a ready line, and the request fails with
+  `JqNoAnswer::TimedOut`.
 - A request that gets no answer fails with a `nika_cap::JqNoAnswer`, whose
-  every variant reads "jq helper: no answer came back"; its helper is closed
+  every variant reads "jq helper: no answer came back" (`TimedOut` adds the
+  time it was given); its helper is closed
   and reaped, and the next request gets a new one. A waiting helper found
   exited before it read a request is replaced once, since it never ran the
   request.
@@ -287,8 +293,9 @@ sent to a helper as one framed request.
   timeout, a run's or a job's cancellation dropping the future that waits)
   closes that helper's group while it is still owned, and the helper is
   reaped. A helper the cancellation reached is never reused.
-- The pool adds no heap, CPU or time bound of its own: a helper evaluates what
-  the in-process evaluator would. The isolated one-shot helper of a rehearsal
+- The pool adds no heap or CPU bound of its own, and no time bound to a request
+  its caller may cancel: a helper evaluates what the in-process evaluator
+  would. The isolated one-shot helper of a rehearsal
   (`nika __nika-jq-eval`) keeps its own caps.
 
 ## 4. The 12 gates

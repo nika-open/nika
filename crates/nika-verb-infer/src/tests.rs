@@ -352,6 +352,14 @@ fn thinking_budget_reaches_the_infer_request() {
         SchemaWire::None,
     );
     assert_eq!(req.thinking_budget, Some(2048));
+    assert_eq!(req.thinking, None, "a switch is never read from a budget");
+    // #2587: the block's `enabled:` rides beside it, both ways.
+    for enabled in [false, true] {
+        input.thinking = Some(enabled);
+        let messages = base_messages(&input, SchemaWire::None);
+        let req = build_request(&input, "m", messages, SchemaWire::None);
+        assert_eq!(req.thinking, Some(enabled));
+    }
 }
 
 // ── F2 · the adapter-path proof (the http seam mocked) ───────────
@@ -467,12 +475,8 @@ fn spawn_stub_server(speak: bool) -> u16 {
 /// « still running » until kill).
 #[tokio::test]
 async fn a_silent_local_endpoint_refuses_before_any_wire_call() {
-    let dead = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-        let port = listener.local_addr().expect("addr").port();
-        drop(listener);
-        port
-    };
+    // Nobody listens on port 1, and the system never gives it to another test.
+    let dead = 1;
     let seam = SeamHttp::with_json(&[]);
     let verb = ollama_verb(&seam, format!("http://127.0.0.1:{dead}"));
     let started = std::time::Instant::now();

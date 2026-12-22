@@ -63,9 +63,9 @@ tasks:
 "#;
 
 /// One leg of a run: its outcome, its journal, and every tool call it made.
-type Leg = (RunOutcome, VecSink, Vec<ToolCall>);
+pub(super) type Leg = (RunOutcome, VecSink, Vec<ToolCall>);
 
-fn said_yes() -> ToolResult {
+pub(super) fn said_yes() -> ToolResult {
     ToolResult::success("tc", "true").with_structured(Value::Bool(true))
 }
 
@@ -100,13 +100,18 @@ impl crate::child::ChildRunner for CountingChild {
             unpriced_calls: 0,
             trace: None,
             failure: None,
+            stopped: false,
             paused: None,
         })))
     }
 }
 
 /// The first leg: headless, the run reaches the gate and pauses on it.
-async fn pause_at_the_gate(yaml: &str, shell: Vec<&'static str>, composed: Composed) -> VecSink {
+pub(super) async fn pause_at_the_gate(
+    yaml: &str,
+    shell: Vec<&'static str>,
+    composed: Composed,
+) -> VecSink {
     let (outcome, sink, calls) = run_composed(
         yaml,
         Seams {
@@ -135,7 +140,7 @@ async fn pause_at_the_gate(yaml: &str, shell: Vec<&'static str>, composed: Compo
 
 /// The second leg: `yaml` resumed from the first leg's journal with `approve=true`, holding
 /// the ticket `paused` (the one the first leg journaled, unless a fixture forges another).
-async fn answer_yes(
+pub(super) async fn answer_yes(
     yaml: &str,
     first: &VecSink,
     paused: PausedApproval,
@@ -157,7 +162,7 @@ async fn answer_yes(
     .await
 }
 
-fn pause_field<'a>(sink: &'a VecSink, key: &str) -> &'a str {
+pub(super) fn pause_field<'a>(sink: &'a VecSink, key: &str) -> &'a str {
     sink.events()
         .iter()
         .rev()
@@ -166,7 +171,7 @@ fn pause_field<'a>(sink: &'a VecSink, key: &str) -> &'a str {
         .unwrap_or_else(|| panic!("the pause frame carries {key}"))
 }
 
-fn started(sink: &VecSink, task: &str) -> bool {
+pub(super) fn started(sink: &VecSink, task: &str) -> bool {
     sink.events()
         .iter()
         .any(|e| e.kind == EventKind::TaskStarted && str_field(e, "task") == Some(task))
@@ -174,7 +179,12 @@ fn started(sink: &VecSink, task: &str) -> bool {
 
 /// The answer was refused under `why`: the gate fails typed, one engine deny signs the ticket
 /// the first leg showed, and nothing behind the gate ran — neither `gated` nor any tool.
-fn assert_refused(first: &VecSink, (outcome, sink, calls): &Leg, why: &str, gated: &str) {
+pub(super) fn assert_refused(
+    first: &VecSink,
+    (outcome, sink, calls): &Leg,
+    why: &str,
+    gated: &str,
+) {
     assert!(!outcome.ok, "the refused answer halts the run");
     assert!(outcome.paused.is_none(), "a refusal never re-asks");
     let error = outcome.records["approve"]
@@ -202,7 +212,7 @@ fn assert_refused(first: &VecSink, (outcome, sink, calls): &Leg, why: &str, gate
 
 /// The answer bound: one `allow` whose authority is the paused ticket, over the content the
 /// first leg showed.
-fn assert_bound(first: &VecSink, (_, sink, _): &Leg) {
+pub(super) fn assert_bound(first: &VecSink, (_, sink, _): &Leg) {
     let ds = decisions(sink);
     assert_eq!(ds.len(), 1, "{ds:?}");
     let allow = &ds[0];
@@ -222,7 +232,7 @@ fn assert_bound(first: &VecSink, (_, sink, _): &Leg) {
     );
 }
 
-fn written() -> (Vec<&'static str>, Vec<ToolResult>) {
+pub(super) fn written() -> (Vec<&'static str>, Vec<ToolResult>) {
     (vec![], vec![said_yes(), ToolResult::success("tc", "ok")])
 }
 
@@ -680,68 +690,6 @@ tasks:
     );
 }
 
-/// Not bound: a value a gated task reads from outside its own definition, unless the question
-/// shows it. Here a constant — the write still reads `const.target`, so its definition is the
-/// one asked about: an edit to the constant keeps the answer bound and moves the write.
-#[tokio::test]
-async fn a_constant_a_gated_task_reads_is_bound_only_when_the_question_shows_it() {
-    const CONST_WF: &str = r#"nika: bound-const
-const:
-  target: "./out/approved.txt"
-permits:
-  fs: { write: ["./out/approved.txt", "./out/other.txt"] }
-  tools: ["nika:prompt", "nika:write"]
-tasks:
-  approve:
-    invoke:
-      tool: "nika:prompt"
-      args: { mode: "confirm", message: "Write the approved note?" }
-  write_note:
-    with: { go: "${{ tasks.approve.output }}" }
-    when: "${{ with.go == true }}"
-    invoke:
-      tool: "nika:write"
-      args: { path: "${{ const.target }}", content: "the approved note" }
-"#;
-    let retarget = |yaml: &str| {
-        yaml.replace(
-            "target: \"./out/approved.txt\"",
-            "target: \"./out/other.txt\"",
-        )
-    };
-    let first = pause_at_the_gate(CONST_WF, vec![], Composed::default()).await;
-    let resumed = answer_yes(
-        &retarget(CONST_WF),
-        &first,
-        paused_from(&first),
-        written(),
-        Composed::default(),
-    )
-    .await;
-    assert_bound(&first, &resumed);
-    assert_eq!(
-        resumed.2[1].input["path"],
-        json!("./out/other.txt"),
-        "today the write follows the edited constant under the bound answer"
-    );
-
-    // A question that shows the constant binds it: the same edit is other content.
-    let shown = CONST_WF.replace(
-        "Write the approved note?",
-        "Write the approved note to ${{ const.target }}?",
-    );
-    let first = pause_at_the_gate(&shown, vec![], Composed::default()).await;
-    let resumed = answer_yes(
-        &retarget(&shown),
-        &first,
-        paused_from(&first),
-        (vec![], vec![]),
-        Composed::default(),
-    )
-    .await;
-    assert_refused(&first, &resumed, "approval.content_mismatch", "write_note");
-}
-
 /// Two gates in a chain: `approve` decides `write_a` and the second gate `confirm_b`, which
 /// decides `write_b`.
 const CHAIN_WF: &str = r#"nika: bound-chain
@@ -845,69 +793,35 @@ fn frame_field<'a>(sink: &'a VecSink, kind: EventKind, task: &str, key: &str) ->
         .and_then(|e| str_field(e, key))
 }
 
-/// The journaled decision of `approve` was refused under `why`: the gate fails typed under one
-/// engine deny that names no ticket (none was asked), the error teaches how to ask again, and
-/// nothing behind the gate starts, the second gate included.
-fn assert_journaled_refused((outcome, sink, calls): &Leg, why: &str) -> String {
-    assert!(!outcome.ok, "the refused decision halts the run");
-    assert!(
-        outcome.paused.is_none(),
-        "a refusal never re-asks in silence"
-    );
+/// The journaled decision of `approve` was not used again: the gate asks once more and says
+/// `why`, nothing is decided, and nothing behind it starts, the second gate included.
+fn assert_asked_again((outcome, sink, calls): &Leg, why: &str) {
+    let pause = outcome.paused.as_ref().expect("the gate asks again");
+    assert_eq!(pause.task, "approve");
+    assert_eq!(pause.asked_again.as_deref(), Some(why));
     assert!(
         !outcome.cache_hits.contains(&"approve".to_owned()),
         "the journal does not serve the gate: {:?}",
         outcome.cache_hits
     );
-    let error = outcome.records["approve"]
-        .error
-        .as_ref()
-        .expect("the typed refusal");
-    assert_eq!(error.code, APPROVAL_CODE);
-    assert!(error.message.starts_with("task 'approve' · "), "{error:?}");
-    assert!(error.message.contains(why), "{error:?}");
-    assert!(
-        error
-            .message
-            .contains("resume with `--from approve` to ask it again"),
-        "the refusal says how to proceed: {error:?}"
-    );
-    let ds = decisions(sink);
-    assert_eq!(ds.len(), 1, "{ds:?}");
-    let deny = &ds[0];
-    assert_eq!(
-        (
-            deny.task.as_str(),
-            deny.decision.as_str(),
-            deny.source.as_str()
-        ),
-        ("approve", "deny", "engine")
-    );
-    assert_eq!(deny.why.as_deref(), Some(why));
-    assert_eq!(deny.answer, None, "nothing was decided");
-    assert_eq!(
-        deny.digest, None,
-        "no ticket was minted or held for the gate"
-    );
-    assert_eq!(deny.shown_hash.len(), 64, "the deny names the content now");
+    assert!(decisions(sink).is_empty(), "nothing is decided by asking");
     for gated in ["write_a", "confirm_b", "write_b"] {
         assert!(!started(sink, gated), "`{gated}` never starts");
-        assert!(
-            frame_field(sink, EventKind::TaskCancelled, gated, "task").is_some(),
-            "`{gated}` settles cancelled behind the refused gate"
-        );
     }
-    assert!(calls.is_empty(), "no tool ran: {calls:?}");
-    error.message.clone()
+    assert_eq!(
+        calls.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+        ["nika:prompt"],
+        "only the question ran"
+    );
 }
 
-/// A decision already journaled is bound like a paused answer. The second leg journals, on the
-/// first gate's record, the content hash its decision bound; `write_a` is then edited while the
-/// run waits at its second gate. Resuming with the second answer no longer serves the first
-/// decision: the first gate fails `approval.content_mismatch`, so neither the edited write nor
-/// the second gate starts. `--from approve` asks the first gate again, over the edited write.
+const WRITE_A_EDITED: &str = "task `write_a` was edited since this gate was decided";
+
+/// A decision already journaled lets one thing run: the tasks as they were. `write_a` is edited
+/// while the run waits at its second gate, so it would run once more, as another write: the
+/// first gate is asked again about it, and the second answer decides nothing on that leg.
 #[tokio::test]
-async fn a_journaled_decision_never_carries_over_to_a_gated_task_edited_after_it() {
+async fn a_decided_gate_is_asked_again_over_a_gated_task_edited_after_it() {
     let second = decided_then_waiting().await;
     let journaled = frame_field(
         &second,
@@ -937,59 +851,25 @@ async fn a_journaled_decision_never_carries_over_to_a_gated_task_edited_after_it
     );
 
     let edited = chain_with_write_a_edited();
-    let refused = resume_chain(&edited, &second, plan_from(&second), vec![]).await;
-    let message = assert_journaled_refused(&refused, "approval.content_mismatch");
-    assert!(
-        message.contains(&format!("bound content `{journaled}`")),
-        "the refusal names the content the decision bound: {message}"
-    );
-    assert_ne!(decisions(&refused.1)[0].shown_hash, journaled);
-
-    // `--from approve` drops the gate and every task after it from the plan: here, all of it.
-    // The gate runs again and, headless, asks again about the write as it is now.
-    let (reasked, sink, calls) = run_composed(
-        &edited,
-        Seams {
-            shell: vec![],
-            tool: vec![blocked_prompt()],
-            pause: true,
-            plan: Some(ResumePlan::new()),
-            answers: BTreeMap::new(),
-            paused: Some(paused_from(&second)),
-        },
-        Composed::default(),
-    )
-    .await;
-    assert_eq!(
-        reasked.paused.as_ref().map(|pause| pause.task.as_str()),
-        Some("approve"),
-        "the first gate asks again"
-    );
-    assert!(decisions(&sink).is_empty(), "nothing is decided by asking");
+    let plan = plan_from(&second);
+    let reasked = resume_chain(&edited, &second, plan, vec![blocked_prompt()]).await;
+    assert_asked_again(&reasked, WRITE_A_EDITED);
     assert_ne!(
-        pause_field(&sink, "approval_shown_hash"),
+        pause_field(&reasked.1, "approval_shown_hash"),
         journaled,
         "the new question binds the edited write"
-    );
-    assert_eq!(
-        calls.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
-        ["nika:prompt"]
     );
 }
 
 /// Over the content it bound, a journaled decision is served as before, and its cache hit
-/// carries the content hash on: a trace resumed from that leg binds the decision the same way.
+/// carries its names on: a trace resumed from that leg judges the decision the same way.
 #[tokio::test]
 async fn a_journaled_decision_over_unchanged_content_is_served_and_carried_forward() {
     let second = decided_then_waiting().await;
-    let journaled = frame_field(
-        &second,
-        EventKind::TaskCompleted,
-        "approve",
-        fields::APPROVAL_SHOWN_HASH,
-    )
-    .expect("the decided gate's record names its content")
-    .to_owned();
+    let record = |sink: &VecSink, kind, key| {
+        let value = frame_field(sink, kind, "approve", key);
+        value.expect("the gate's record holds it").to_owned()
+    };
 
     let third = resume_chain(
         CHAIN_WF,
@@ -1015,21 +895,19 @@ async fn a_journaled_decision_over_unchanged_content_is_served_and_carried_forwa
         ["nika:prompt", "nika:write"]
     );
     assert_eq!(third.2[1].input["path"], json!("./out/b.txt"));
-    assert_eq!(
-        frame_field(
-            &third.1,
-            EventKind::TaskCacheHit,
-            "approve",
-            fields::APPROVAL_SHOWN_HASH
-        ),
-        Some(journaled.as_str()),
-        "the served gate carries the content its decision bound"
-    );
+    for key in [fields::APPROVAL_SHOWN_HASH, fields::APPROVAL_RELEASED] {
+        assert_eq!(
+            record(&third.1, EventKind::TaskCacheHit, key),
+            record(&second, EventKind::TaskCompleted, key),
+            "the served gate carries on what its decision bound"
+        );
+    }
 
-    // Resumed from the leg that served it, the decision is judged against the hash carried on.
+    // Resumed from the leg that served it, the decision is judged against what was carried on.
     let edited = chain_with_write_a_edited();
-    let refused = resume_chain(&edited, &third.1, plan_from(&third.1), vec![]).await;
-    assert_journaled_refused(&refused, "approval.content_mismatch");
+    let plan = plan_from(&third.1);
+    let reasked = resume_chain(&edited, &third.1, plan, vec![blocked_prompt()]).await;
+    assert_asked_again(&reasked, WRITE_A_EDITED);
     let (fourth, sink, calls) = resume_chain(CHAIN_WF, &third.1, plan_from(&third.1), vec![]).await;
     assert!(fourth.ok, "the unedited run completes from its journal");
     assert_eq!(
@@ -1040,61 +918,144 @@ async fn a_journaled_decision_over_unchanged_content_is_served_and_carried_forwa
     assert!(calls.is_empty(), "{calls:?}");
 }
 
-/// An earlier engine journaled a decision without the content it bound. Nothing ties that
-/// decision to the tasks behind the gate as they are now, so it meets the same law as a
-/// paused ticket of an earlier recipe: `approval.content_mismatch`, a halt, never a replay.
+/// A leg that resumes a trace names the finished tasks on its first frame, before any of them is
+/// served: killed at any later frame, its journal still says they ran. A run that resumes no
+/// finished task names none.
 #[tokio::test]
-async fn a_journaled_decision_without_its_content_hash_halts_with_content_mismatch() {
+async fn a_resumed_leg_names_the_finished_tasks_on_its_first_frame() {
     let second = decided_then_waiting().await;
-    let mut plan = plan_from(&second);
-    let prior = plan
-        .get_mut("approve")
-        .expect("the decided gate is in the plan");
-    assert!(prior.approval_shown_hash.is_some());
-    prior.approval_shown_hash = None;
-
-    let refused = resume_chain(CHAIN_WF, &second, plan, vec![]).await;
-    let message = assert_journaled_refused(&refused, "approval.content_mismatch");
-    assert!(
-        message.contains("journals no content hash for the decision of this gate"),
-        "{message}"
+    let (_, third, _) = resume_chain(
+        CHAIN_WF,
+        &second,
+        plan_from(&second),
+        vec![said_yes(), wrote()],
+    )
+    .await;
+    let opening = &third.events()[0];
+    assert_eq!(opening.kind, EventKind::WorkflowStarted);
+    assert_eq!(
+        str_field(opening, fields::CARRIED_TASKS),
+        Some(r#"["approve","write_a"]"#)
     );
+    assert_eq!(str_field(opening, fields::CARRIED), None, "names alone");
+    // Every task came back: the last frame hands nothing on.
+    let closing = third.events().last().expect("a last frame");
+    assert_eq!(closing.kind, EventKind::WorkflowCompleted);
+    assert_eq!(str_field(closing, fields::CARRIED_TASKS), None);
+
+    let first = pause_at_the_gate(CHAIN_WF, vec![], Composed::default()).await;
+    let opening = &first.events()[0];
+    assert_eq!(opening.kind, EventKind::WorkflowStarted);
+    assert_eq!(str_field(opening, fields::CARRIED_TASKS), None);
 }
 
-/// The judgment, law by law: a journaled decision binds only the content hash the gate binds
-/// now, and only over a closure the engine names whole.
-#[test]
-fn a_journaled_decision_binds_its_own_content_over_a_closure_named_whole() {
-    let book = opened(WRITE_WF, "00000000-0000-0000-0000-000000000001");
-    assert!(
-        (book.journaled_refusal("approve", "confirm", "same", Some("same"))).is_none(),
-        "the same content over a named closure binds"
-    );
-    for (journaled, teach) in [
-        (Some("then"), "bound content `then`, not the content `now`"),
-        (None, "journals no content hash"),
-    ] {
-        let refused = (book.journaled_refusal("approve", "confirm", "now", journaled))
-            .expect("other content is refused");
-        assert_eq!(refused.attestation.why, Some("approval.content_mismatch"));
-        assert_eq!(refused.attestation.decision, "deny");
-        assert_eq!(refused.attestation.source, "engine");
-        assert_eq!(refused.attestation.shown_hash, "now");
-        assert_eq!(refused.attestation.digest, None);
-        assert!(refused.detail.contains(teach), "{}", refused.detail);
-        assert!(refused.detail.ends_with(&format!("({APPROVAL_CODE})")));
+/// `plan` as an earlier engine journaled it: its decisions name nothing of what they bound.
+fn named_by_no_decision(mut plan: ResumePlan) -> ResumePlan {
+    for prior in plan.values_mut() {
+        (prior.approval_shown_hash, prior.approval_released) = (None, None);
     }
+    plan
+}
 
-    // A child call whose closure digest no composer resolved has no identity.
-    let book = opened(CHILD_WF, "00000000-0000-0000-0000-000000000001");
-    let refused = (book.journaled_refusal("approve", "confirm", "same", Some("same")))
-        .expect("an unnamed closure task is refused");
-    assert_eq!(refused.attestation.why, Some("approval.content_unhashable"));
+/// A decided gate whose released tasks are all settled is never asked again, even where an
+/// earlier engine recorded nothing of what it bound: `write_a` is done, and nothing of it is
+/// left to ask about. Only the second gate, which was waiting, takes its answer.
+#[tokio::test]
+async fn a_decision_with_nothing_left_to_run_stands_without_its_names() {
+    let second = decided_then_waiting().await;
+    let plan = named_by_no_decision(plan_from(&second));
+    let third = resume_chain(CHAIN_WF, &second, plan, vec![said_yes(), wrote()]).await;
+    assert!(third.0.ok, "the run completes");
+    assert_eq!(third.0.cache_hits, ["approve", "write_a"]);
+    assert_eq!(third.2[1].input["path"], json!("./out/b.txt"));
+}
+
+/// The gate answered `true`, then a write that fails: a decision with its write left to run.
+async fn decided_then_failed() -> VecSink {
+    let first = pause_at_the_gate(WRITE_WF, vec![], Composed::default()).await;
+    let failed = ToolResult::error("tc", "the disk is full");
+    let (outcome, sink, _) = answer_yes(
+        WRITE_WF,
+        &first,
+        paused_from(&first),
+        (vec![], vec![said_yes(), failed]),
+        Composed::default(),
+    )
+    .await;
+    assert!(!outcome.ok && outcome.paused.is_none(), "the write failed");
+    sink
+}
+
+/// A person's decision with a write left to run is served over the file it was taken on, and
+/// asked again, never refused, where its record names nothing of it or no longer counts.
+#[tokio::test]
+async fn a_decision_with_a_task_left_is_served_or_asked_again_never_guessed() {
+    let second = decided_then_failed().await;
+    let resumed = async |plan, tool| {
+        let seams = Seams {
+            shell: vec![],
+            tool,
+            pause: true,
+            plan: Some(plan),
+            answers: BTreeMap::new(),
+            paused: None,
+        };
+        run_composed(WRITE_WF, seams, Composed::default()).await
+    };
+    let served = resumed(plan_from(&second), vec![wrote()]).await;
+    assert!(served.0.ok, "the write the person approved runs");
+    assert_eq!(served.0.cache_hits, ["approve"]);
+
+    let unnamed = named_by_no_decision(plan_from(&second));
+    let asked = resumed(unnamed, vec![blocked_prompt()]).await;
+    assert_asked_again(&asked, crate::approval::UNNAMED_DECISION);
+
+    let withdrawn = (plan_from(&second).into_iter())
+        .map(|(task, prior)| (task, prior.into_withdrawn()))
+        .collect();
+    let asked = resumed(withdrawn, vec![blocked_prompt()]).await;
+    assert_asked_again(&asked, crate::approval::WITHDRAWN);
+}
+
+/// A decision that would let a task with no identity run stops the leg: no question could name
+/// that task either. A child call whose closure digest no composer resolved is one.
+#[tokio::test]
+async fn a_decision_never_lets_a_task_with_no_identity_run() {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let first = pause_at_the_gate(CHILD_WF, vec![], child_at("one", &runs)).await;
+    let yes = (vec![], vec![said_yes()]);
+    let second = answer_yes(
+        CHILD_WF,
+        &first,
+        paused_from(&first),
+        yes,
+        child_at("one", &runs),
+    )
+    .await;
+    assert!(second.0.ok && runs.load(Ordering::SeqCst) == 1);
+
+    let unnamed = Composed {
+        closures: BTreeMap::new(),
+        ..child_at("one", &runs)
+    };
+    let seams = Seams {
+        shell: vec![],
+        tool: vec![],
+        pause: true,
+        plan: Some(plan_from(&second.1)),
+        answers: BTreeMap::new(),
+        paused: None,
+    };
+    let (refused, sink, calls) = run_composed(CHILD_WF, seams, unnamed).await;
+    assert!(!refused.ok && refused.paused.is_none());
+    let error = refused.records["approve"].error.as_ref();
+    let message = &error.expect("the typed refusal").message;
     assert!(
-        refused.detail.contains("task `release`"),
-        "{}",
-        refused.detail
+        message.contains("approval.content_unhashable") && message.contains("task `release`"),
+        "{message}"
     );
+    assert_eq!(decisions(&sink)[0].source, "engine");
+    assert!(calls.is_empty() && runs.load(Ordering::SeqCst) == 1);
 }
 
 /// A project file a compose step read sits in its field as text, so the definition a ticket

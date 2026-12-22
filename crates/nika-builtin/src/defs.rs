@@ -199,7 +199,7 @@ fn file_defs() -> Vec<ToolDef> {
         remove_file_def(),
         def(
             "glob",
-            "Glob match · returns paths sorted lexicographically.",
+            "Glob match · returns paths sorted lexicographically · hidden folders are not entered (the result warns, a pattern that starts in one reads it).",
             serde_json::json!({
                 "pattern": s("e.g. ./src/**/*.rs"),
                 "exclude": {
@@ -214,7 +214,7 @@ fn file_defs() -> Vec<ToolDef> {
         ),
         def(
             "grep",
-            "Recursive regex search · returns {path,line,match} sorted by (path,line).",
+            "Recursive regex search · returns {path,line,match} sorted by (path,line) · hidden folders and files that are not UTF-8 text are skipped (the result warns).",
             serde_json::json!({
                 "pattern": s("RE2-class regex"),
                 "path": s("root to search (default .)"),
@@ -459,7 +459,7 @@ fn media_defs() -> Vec<ToolDef> {
                         { "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] }
                     ]
                 },
-                "semantics": { "type": "object", "description": "field → usd | duration_ms | tokens | count | delta | percent | timestamp | category (drives formatting + palettes · delta ⇒ diverging anchored 0)" },
+                "semantics": { "type": "object", "description": "field → usd | duration_ms | tokens | count | delta | percent | timestamp (Unix epoch milliseconds, a number) | category (drives formatting + palettes · delta ⇒ diverging anchored 0)" },
                 "chart": { "type": "object", "description": "{ type, x, y, y_lo?, y_hi? (area_band bounds), y2? (actual overlay), color? (series split · heatmap value), title?, width?, height? } — x/y/… are field names" },
                 "out": s("artifact path ending .svg (fs-permit gated · parents created · idempotent)"),
                 "compile_to": s("vega_lite — also writes the .vl.json sibling next to the svg (fs-permit gated as out is)"),

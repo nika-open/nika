@@ -428,6 +428,7 @@ pub(crate) fn check_with(
         ));
     }
     report.composition = resolved.findings;
+    report.hints.extend(resolved.hints);
     // The composition COST half (spec 14 · the 2026-07-29 finding): every
     // resolvable child's ceiling folds into the parent's envelope — a
     // parent whose child alone explains `≤$X` stops printing `$0 model

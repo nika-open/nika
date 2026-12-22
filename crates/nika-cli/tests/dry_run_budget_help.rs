@@ -57,6 +57,7 @@ impl Room {
                 "ANTHROPIC_API_KEY",
                 "sk-ant-api03-budget-fixture-not-a-real-key",
             )
+            .env("OPENAI_API_KEY", "sk-budget-fixture-not-a-real-key")
             .env("NO_COLOR", "1")
             .current_dir(self.dir.path());
         if canary_route {
@@ -94,6 +95,12 @@ fn dry_run_help_names_the_budget_verdict_that_the_real_run_gives() {
     );
     let plan: serde_json::Value = serde_json::from_slice(&preview.stdout).expect("plan JSON");
     assert_eq!(plan["plan_version"], 1);
+    // The canary route has no price either: the preview names the refusal the run makes below.
+    assert_eq!(plan["budget"]["admitted"], false, "{plan}");
+    assert!(
+        (plan["budget"]["message"].as_str()).is_some_and(|why| why.contains("unknown-cost")),
+        "{plan}"
+    );
     room.assert_no_connection("preview made no connection");
     let unpriced = room.call(&["run", "budget.nika", "--max-cost-usd", "0.000001"], true);
     assert!(!unpriced.status.success(), "{unpriced:?}");
@@ -160,7 +167,10 @@ fn the_dry_run_names_the_budget_verdict_of_the_real_run() {
     let admitted = budget_line(&["run", "budget.nika", "--dry-run", "--max-cost-usd", "100"]);
     assert_eq!(
         admitted.as_deref(),
-        Some("budget: admitted — the unavoidable cost floor is within the cap $100.00")
+        Some(
+            "budget: admitted — at its declared limits the cheapest path of this workflow is \
+             within the cap $100.00"
+        )
     );
     assert_eq!(budget_line(&["run", "budget.nika", "--dry-run"]), None);
 
@@ -186,4 +196,105 @@ fn the_dry_run_names_the_budget_verdict_of_the_real_run() {
     );
     assert!(plan(None).get("budget").is_none(), "no cap, no verdict");
     room.assert_no_connection("no preview reached a provider");
+}
+
+/// #2549 · a model with a list price and no admission tariff: the real run asks once for the
+/// unknown price on a terminal and is refused without one, whatever the cap. The preview said
+/// `admitted`, from the list price. It now names the unknown price, on both faces.
+#[test]
+fn the_dry_run_never_admits_a_price_the_run_does_not_know() {
+    const MODEL: &str = "openai/gpt-6.2-astra-healthcare";
+    let room = Room::new();
+    std::fs::write(
+        room.dir.path().join("tariff.nika"),
+        format!(
+            "nika: tariff-probe\nmodel: {MODEL}\ntasks:\n  say:\n    timeout: 2s\n    infer: {{ prompt: hi, max_tokens: 4000 }}\n"
+        ),
+    )
+    .expect("fixture");
+    let real = room.call(
+        &["run", "tariff.nika", "--json", "--max-cost-usd", "0.50"],
+        false,
+    );
+    assert_eq!(real.status.code(), Some(3), "{real:?}");
+    let refusal: serde_json::Value = serde_json::from_slice(&real.stdout).expect("one envelope");
+    let refused = refusal["error"]["message"].as_str().expect("message");
+    assert!(
+        refused.starts_with("price unknown:") && refused.contains(MODEL),
+        "{refused}"
+    );
+
+    let human = room.call(
+        &["run", "tariff.nika", "--dry-run", "--max-cost-usd", "0.50"],
+        false,
+    );
+    assert_eq!(human.status.code(), Some(0), "{human:?}");
+    let stdout = String::from_utf8(human.stdout).expect("utf8");
+    let line = stdout
+        .lines()
+        .find(|line| line.starts_with("budget:"))
+        .expect("a budget line under a cap");
+    assert_eq!(
+        line,
+        format!(
+            "budget: not admitted by the cap — price unknown: this version of nika has no exact \
+             price for `{MODEL}`; a real run asks you once, in a terminal, and is refused where \
+             nobody can answer"
+        )
+    );
+    let budget = |cap: &str| {
+        let args = [
+            "run",
+            "tariff.nika",
+            "--dry-run",
+            "--json",
+            "--max-cost-usd",
+            cap,
+        ];
+        let out = room.call(&args, false);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let plan: serde_json::Value = serde_json::from_slice(&out.stdout).expect("plan JSON");
+        plan["budget"].clone()
+    };
+    let asked = budget("0.50");
+    assert_eq!(asked["cap_usd"], 0.5, "{asked}");
+    assert_eq!(asked["admitted"], false, "{asked}");
+    assert_eq!(asked["code"], serde_json::Value::Null, "{asked}");
+    assert_eq!(
+        asked["message"].as_str(),
+        line.strip_prefix("budget: not admitted by the cap — ")
+    );
+    // A cap of zero is refused even where someone could answer.
+    let zero = budget("0");
+    assert_eq!(zero["admitted"], false, "{zero}");
+    assert!(
+        zero["message"]
+            .as_str()
+            .is_some_and(|why| why.ends_with("a cap of $0 refuses an unknown price")),
+        "{zero}"
+    );
+    room.assert_no_connection("no preview reached a provider");
+}
+
+/// #2549 · a list with nothing in it asks the model nothing, so an unknown price is no question:
+/// the preview admits the run, and the run ends without a call.
+#[test]
+fn an_unknown_price_is_no_question_when_nothing_is_asked() {
+    let room = Room::new();
+    std::fs::write(
+        room.dir.path().join("empty.nika"),
+        "nika: empty-list\nmodel: openai/gpt-6.2-astra-healthcare\ninputs:\n  words: { type: { array: string }, default: [] }\npermits: {}\ntasks:\n  say:\n    timeout: 2s\n    for_each: { items: \"${{ inputs.words }}\" }\n    infer: { prompt: \"${{ item }}\", max_tokens: 4000 }\n",
+    )
+    .expect("fixture");
+    let capped = ["run", "empty.nika", "--max-cost-usd", "0.50"];
+    let preview = room.call(&[&capped[..], &["--dry-run", "--json"]].concat(), false);
+    assert_eq!(preview.status.code(), Some(0), "{preview:?}");
+    let plan: serde_json::Value = serde_json::from_slice(&preview.stdout).expect("plan JSON");
+    assert_eq!(
+        plan["budget"],
+        serde_json::json!({ "cap_usd": 0.5, "admitted": true })
+    );
+    let run = room.call(&capped, false);
+    assert_eq!(run.status.code(), Some(0), "{run:?}");
+    room.assert_no_connection("nothing was asked");
 }

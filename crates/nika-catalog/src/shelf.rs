@@ -227,6 +227,43 @@ mod tests {
         assert_eq!(unmeasured.effect(Role::Deletes), None);
     }
 
+    /// Each column is read into its own field and each effect sign at its own role. The shipped
+    /// table is regenerated outside this repository, so the line is written here.
+    #[test]
+    fn a_line_is_read_column_by_column_and_role_by_role() {
+        let card = ShelfCard::parse(
+            "api.example\tapi\tproven\texample.org\tfile.get,file.put\td+p-r?s+w-\tpriced\tMIT\tAn example",
+        )
+        .expect("a nine-column line parses");
+        assert_eq!(card.id(), "api.example");
+        assert_eq!(card.kind(), "api");
+        assert_eq!(card.tier(), "proven");
+        assert_eq!(card.provider(), "example.org");
+        assert_eq!(card.capabilities(), "file.get,file.put");
+        assert_eq!(card.effects(), "d+p-r?s+w-");
+        assert_eq!(card.pricing(), "priced");
+        assert_eq!(card.licence(), "MIT");
+        assert_eq!(card.title(), "An example");
+        assert_eq!(card.effect(Role::Deletes), Some(true));
+        assert_eq!(card.effect(Role::Pays), Some(false));
+        assert_eq!(card.effect(Role::Reads), None);
+        assert_eq!(card.effect(Role::Sends), Some(true));
+        assert_eq!(card.effect(Role::Writes), Some(false));
+    }
+
+    /// A line with no id, a column short or a column over is no card.
+    #[test]
+    fn a_line_with_no_id_or_another_number_of_columns_is_refused() {
+        assert!(ShelfCard::parse("id\tk\tt\tp\tc\te\tf\tl\ttitle").is_some());
+        for line in [
+            "\tk\tt\tp\tc\te\tf\tl\ttitle",
+            "id\tk\tt\tp\tc\te\tf\tl",
+            "id\tk\tt\tp\tc\te\tf\tl\ttitle\textra",
+        ] {
+            assert_eq!(ShelfCard::parse(line), None, "{line:?}");
+        }
+    }
+
     #[test]
     fn cards_are_found_by_provider_and_by_capability() {
         let provider = all_shelf_cards()[0].provider();
@@ -241,6 +278,16 @@ mod tests {
             .split(',')
             .next()
             .unwrap();
+        let holds = |card: &ShelfCard| {
+            card.capabilities()
+                .split(',')
+                .any(|held| held == capability)
+        };
         assert!(!shelf_cards_with(capability).is_empty());
+        assert!(shelf_cards_with(capability).iter().all(holds));
+        assert_eq!(
+            shelf_cards_with(capability).len(),
+            all_shelf_cards().iter().filter(|card| holds(card)).count()
+        );
     }
 }

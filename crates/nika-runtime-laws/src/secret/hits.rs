@@ -19,8 +19,13 @@
 //! So a secret a seat said across two messages of a turn, which Nika sets on lines of their
 //! own, is masked whole in the turn's whole text. The rule does not see a secret split between
 //! two texts: the value of a task without `schema:` is the turn's last message, and the tail of
-//! a secret begun in an earlier message stands there alone. Nor a secret rewritten in any other
-//! way (another writer's escapes, any other character between its bytes).
+//! a secret begun in an earlier message stands there alone (what a frame records of that value is
+//! judged with the turn's whole text, `tails`).
+//!
+//! A secret of at least eight bytes is also found percent-encoded, in another letter case and in
+//! base64, line feeds between those characters included (`encoded`), but in a field that
+//! identifies ([`mask_written`]). The rule sees no other rewriting (another encoding, another
+//! writer's escapes, any other character between its bytes).
 //!
 //! The search across line feeds keeps the bound of the field: a secret whose own text without
 //! line feeds is shorter than the shortest secret the field may hold is sought only as written,
@@ -39,9 +44,13 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use super::REDACTED;
+use super::encoded::Encoded;
 
 /// The line feed in a text.
-const LINE_FEED: u8 = b'\n';
+pub(super) const LINE_FEED: u8 = b'\n';
+
+/// Hits in one text, as ranges of its bytes.
+type Hits = Vec<Range<usize>>;
 
 /// Every occurrence of `form` in `text`, overlapping ones included (each search starts one
 /// character after the last occurrence found), as ranges: an occurrence that starts at or before
@@ -91,6 +100,9 @@ pub(super) struct Needle {
     pub(super) raw: String,
     /// The secret JSON-escaped (`serde_json`'s escaping).
     pub(super) escaped: String,
+    /// `escaped` JSON-escaped again, when that is another text: the secret in a JSON text that
+    /// another JSON text quotes.
+    pub(super) twice: Option<String>,
     /// `raw` without the byte `\n`, and `escaped` without it nor the escape `\n`.
     pub(super) unbroken: [String; 2],
 }
@@ -102,23 +114,48 @@ impl Needle {
             Unbroken::of(&raw, false).text.into_owned(),
             Unbroken::of(&escaped, true).text.into_owned(),
         ];
+        let twice = Some(super::json_escaped(&escaped)).filter(|twice| *twice != escaped);
         Self {
             raw,
             escaped,
+            twice,
             unbroken,
         }
     }
 }
 
+/// The run's secrets as the rule seeks them, made once with the scrub set.
+#[derive(Default)]
+pub(super) struct Needles {
+    /// Each secret once, the longest first.
+    pub(super) list: Vec<Needle>,
+    /// The same secrets written in another form, off the run's future: its tables are wide.
+    pub(super) encoded: Box<Encoded>,
+}
+
+impl Needles {
+    /// The secrets of `list`.
+    pub(super) fn new(list: Vec<Needle>) -> Self {
+        let encoded = Box::new(Encoded::of(&list));
+        Self { list, encoded }
+    }
+}
+
 /// `text` with every hit of every needle masked (the module's rule); borrowed when there is
-/// none. `shortest` is the shortest secret the field may hold: a secret whose own text without
-/// line feeds is shorter is sought only as written, in both its forms.
-pub(super) fn mask<'t, 'n>(
-    text: &'t str,
-    needles: impl IntoIterator<Item = &'n Needle>,
-    shortest: usize,
-) -> Cow<'t, str> {
-    let hits = find(text, needles, shortest);
+/// none. `shortest` is the shortest secret the field may hold: a shorter one is not sought, and
+/// one whose own text without line feeds is shorter is sought only as written, in both its forms.
+pub(super) fn mask<'t>(text: &'t str, needles: &Needles, shortest: usize) -> Cow<'t, str> {
+    union_masked(text, find(text, needles, shortest))
+}
+
+/// [`mask`] for a field that identifies (a workflow, a task, a run, a hash): only the secrets as
+/// written, never another form of one, which such a field spells by chance.
+pub(super) fn mask_written<'t>(text: &'t str, needles: &Needles, shortest: usize) -> Cow<'t, str> {
+    union_masked(text, sorted(text, needles, shortest).0)
+}
+
+/// `text` with `hits` masked, borrowed when there is none.
+fn union_masked(text: &str, hits: Hits) -> Cow<'_, str> {
     if hits.is_empty() {
         Cow::Borrowed(text)
     } else {
@@ -129,20 +166,27 @@ pub(super) fn mask<'t, 'n>(
 /// Every hit of every needle in `text` (the module's rule), as ranges of its bytes, before any
 /// is masked: what [`mask`] masks, for a text whose rule adds hits of its own before the union
 /// is masked once (a seat's image request, `image_requests`).
-pub(super) fn find<'n>(
-    text: &str,
-    needles: impl IntoIterator<Item = &'n Needle>,
-    shortest: usize,
-) -> Vec<Range<usize>> {
+pub(super) fn find(text: &str, needles: &Needles, shortest: usize) -> Vec<Range<usize>> {
+    let (mut hits, encoded) = sorted(text, needles, shortest);
+    hits.extend(encoded);
+    hits
+}
+
+/// The hits of [`find`] in two parts: the secrets as written, and those in another form.
+fn sorted(text: &str, needles: &Needles, shortest: usize) -> (Hits, Hits) {
     let holds_feed = text.as_bytes().contains(&LINE_FEED);
     let holds_escape = text.contains("\\n");
     let mut views: [Option<Unbroken<'_>>; 2] = [None, None];
     let mut hits = Vec::new();
-    for needle in needles {
+    let sought = (needles.list.iter()).filter(|needle| needle.raw.len() >= shortest);
+    for needle in sought {
         let (raw, escaped) = (&needle.raw, &needle.escaped);
         hits.extend(occurrences(text, escaped));
         if raw != escaped {
             hits.extend(occurrences(text, raw));
+        }
+        if let Some(twice) = &needle.twice {
+            hits.extend(occurrences(text, twice));
         }
         // The bound is the secret's own: its text without line feeds, as written.
         let [plain, _] = &needle.unbroken;
@@ -170,15 +214,36 @@ pub(super) fn find<'n>(
             hits.extend(found.iter().map(|hit| view.original(hit)));
         }
     }
-    hits
+    if needles.encoded.is_empty() {
+        return (hits, Vec::new());
+    }
+    // The other forms are sought once, in the text without any of its line feeds.
+    let side = usize::from(holds_escape);
+    let encoded = match views.get_mut(side).filter(|_| holds_feed || holds_escape) {
+        None => needles.encoded.find(text),
+        Some(slot) => {
+            let view = slot.get_or_insert_with(|| Unbroken::of(text, side == 1));
+            let found = needles.encoded.find(&view.text);
+            found.iter().map(|hit| view.original(hit)).collect()
+        }
+    };
+    (hits, encoded)
+}
+
+/// Where the byte at `offset` of a text some bytes were taken out of stood before. `cuts` holds,
+/// for each place bytes were taken out, in order: where the text without them goes on after it,
+/// and how many bytes were taken out up to it, it included.
+pub(super) fn origin(cuts: &[(usize, usize)], offset: usize) -> usize {
+    let before = cuts.partition_point(|&(after, _)| after <= offset);
+    let taken = (before.checked_sub(1)).and_then(|cut| cuts.get(cut));
+    offset + taken.map_or(0, |&(_, taken)| taken)
 }
 
 /// A text without its line feeds, and where they stood.
 pub(super) struct Unbroken<'t> {
     /// The text, each line feed taken out.
     pub(super) text: Cow<'t, str>,
-    /// For each line feed taken out, in order: where the text without them goes on after it,
-    /// and how many bytes were taken out up to it, it included.
+    /// Where the line feeds stood, as [`origin`] reads them.
     cuts: Vec<(usize, usize)>,
 }
 
@@ -226,11 +291,6 @@ impl<'t> Unbroken<'t> {
     /// The original bytes of `hit`, a range of the text without line feeds: from its first
     /// byte to its last, the line feeds between them included.
     pub(super) fn original(&self, hit: &Range<usize>) -> Range<usize> {
-        let at = |offset: usize| {
-            let cuts = self.cuts.partition_point(|&(after, _)| after <= offset);
-            let taken = (cuts.checked_sub(1)).and_then(|cut| self.cuts.get(cut));
-            offset + taken.map_or(0, |&(_, taken)| taken)
-        };
-        at(hit.start)..at(hit.end.saturating_sub(1)) + 1
+        origin(&self.cuts, hit.start)..origin(&self.cuts, hit.end.saturating_sub(1)) + 1
     }
 }

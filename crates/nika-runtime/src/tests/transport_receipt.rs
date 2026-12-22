@@ -31,6 +31,9 @@ const OPENAI_OK: &str = r#"{"id":"cc","model":"gpt-4o-mini-2024-07-18",
     "choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],
     "usage":{"prompt_tokens":7,"completion_tokens":3}}"#;
 
+/// The key every call of these tests sends.
+const KEY: &str = "test-Zq7Rt9LmXw2Vb4Nc6Kd8Pf1Gh3Js5";
+
 /// One infer on a keyed cloud seat under the virtual clock.
 const VIRTUAL_CLOCK_INFER: &str = "nika: transport-receipt\n\
      model: openai/gpt-4o-mini\n\
@@ -55,7 +58,7 @@ async fn run_over(http: MockHttp) -> (RunOutcome, Vec<Event>) {
     assert!(seams.clock.as_virtual().is_some(), "the fixture's clock");
     let registry = Arc::new(ProviderRegistry::new(
         Arc::new(http),
-        ProvidersConfig::new().with_key("openai", Secret::new("sk-test")),
+        ProvidersConfig::new().with_key("openai", Secret::new(KEY)),
     ));
     let invoke = Arc::new(InvokeVerb::new(Arc::new(MockToolExecutor::new())));
     let runtime = Runtime::new(
@@ -147,4 +150,30 @@ async fn a_first_time_answer_reads_one_attempt_and_no_wait() {
     assert_eq!(int(frame, "attempts"), Some(1), "{:?}", frame.fields);
     assert_eq!(int(frame, "waited_ms"), None, "{:?}", frame.fields);
     assert_eq!(text(frame, "retried_on"), None, "{:?}", frame.fields);
+}
+
+/// The words of a provider's refusal never hold the key: a chat step.
+#[tokio::test]
+async fn the_words_of_a_refusal_never_hold_the_key() {
+    for said in [
+        format!("{KEY} is refused"),
+        format!("the key {KEY} is refused"),
+        format!("refused, holds {}", &KEY[12..24]),
+        format!("refused, ends with {}", &KEY[KEY.len() - 9..]),
+        format!("{}{KEY} refused", "-".repeat(385)),
+    ] {
+        for status in [400, 401, 403, 404, 429, 500] {
+            let body = serde_json::json!({ "error": { "message": said } }).to_string();
+            let http = MockHttp::new().enqueue_ok(status, body);
+            let sent = http.clone();
+            let (outcome, events) = run_over(http).await;
+            assert_eq!(sent.sent_requests().len(), 1, "{status}");
+            let error = outcome.records["ask"].error.as_ref().expect("failed");
+            for text in [format!("{error:?}"), format!("{events:?}")] {
+                assert!(text.contains("[withheld]"), "{status}: {text}");
+                let held = (0..=KEY.len() - 6).find(|&at| text.contains(&KEY[at..at + 6]));
+                assert_eq!(held, None, "{status}: {text}");
+            }
+        }
+    }
 }

@@ -29,7 +29,12 @@
 //!   answer (a `schema:` task fails NIKA-INFER-002, a plain one is cut or
 //!   blank). The fix is `max_tokens: 4096` (what `nika compile` emits)
 //!   or a no-think variant. Silent under a declared budget or an
-//!   explicit `enabled: false`, and under the floor the refusal owns.
+//!   explicit `enabled: false` the route is sent, and under the floor the
+//!   refusal owns.
+//! - **thinking the route is not sent** (`thinking-not-sent`) — the
+//!   analyzer's `thinking` module too (#2587): the part of a task's
+//!   `thinking:` its provider takes no field for, or an agent application
+//!   is never sent. The file runs; the block changes nothing there.
 //! - **unconsumed output** (`dead-spend`) — a pure `infer:` task whose
 //!   output no one reads (no task references it · not in `outputs:`):
 //!   every token it spends is dead spend.
@@ -135,14 +140,15 @@
 //!   declare `run: { clock: … }` to pin the choice (F-P3).
 //! - **markdown glob eats README** (`glob-readme`) — `nika:glob` of
 //!   `*.md` without excluding README: the next infer classifies the
-//!   table of contents as a record.
+//!   table of contents as a record. A check door that can read the folder
+//!   drops the row when no README is there (this crate reads none).
 //! - **bare `map(` after `. as $`** (`jq-as-map`) — `nika:jq` binds
 //!   `. as $c` then `map(`s the *current* value (often a pair). Write
 //!   `($c | map(...))`.
 //! - **a record's status against a display word** (`jq-status-word`) — a
 //!   jq program over `nika:inspect` `view: records` compares `.status` with
 //!   `"failed"`; the record says `failure`. Silent unless the input is
-//!   proven to be the records (see the `jq_status_word` module).
+//!   proven to be the records (see `nika_check_analyzer::jq_status_word_advice`).
 //! - **write the assert does not gate** (`assert-quarantine`) — a
 //!   `nika:write`/`nika:edit` that can still finish when a `nika:assert`
 //!   fails: a failed run moves each file such a writer created into
@@ -154,7 +160,11 @@
 //!   is the law. A "never assign a belt" extract stays silent.
 //! - **the law is unproven** (`unproven-law`) — `nika:jq` / `nika:decide`
 //!   scores an infer extract and no const-fixture `nika:assert` proves
-//!   the law on known answers. `is_clean` does not compile the law.
+//!   the law on known answers. `is_clean` does not compile the law. Judged
+//!   law by law: a proof counts for the law it applies (#2270).
+//! - **a binding nothing reads** (`unread-binding`) — a value bound under
+//!   `with:` that its task never reads (#2558); the scan, and what it keeps
+//!   silent about, live in `nika_check_analyzer::unread_binding`.
 //! - **a page parsed by hand** (`fetch-mode`) — a `nika:fetch` with
 //!   `mode: raw` whose one reader is a `nika:jq` that decodes the JSON or
 //!   picks out what `mode: jq`, `feed`, `sitemap`, `links` or `metadata`
@@ -172,7 +182,8 @@ use nika_schema::types::CaptureMode;
 #[non_exhaustive]
 pub struct Hint {
     /// The hint class — the closed set today: `cost` · `zero-cap` ·
-    /// `envelope-model` · `thinking-budget` · `reasoning-cap` · `dead-spend` ·
+    /// `envelope-model` · `thinking-budget` · `reasoning-cap` ·
+    /// `thinking-not-sent` · `dead-spend` ·
     /// `typing` · `permits` · `strictness` · `schema-portability` ·
     /// `redundant-gate` · `retry-effects` ·
     /// `secrets-store` · `native-first` ·
@@ -187,6 +198,7 @@ pub struct Hint {
     /// · `folder-grant` · `output-and-error`
     /// · `branch-steering`
     /// · `fs-literal-chars` · `fetch-mode`
+    /// · `unread-binding`
     /// · `harness` (composed by the check doors from the access plan —
     /// [`Hint::harness`] — since this crate has no notion of a seat)
     /// · `agent-profile` (composed by the CLI check door from the project's agent
@@ -257,6 +269,14 @@ impl Hint {
     #[must_use]
     pub fn mcp_pins(task: &str, advice: String) -> Self {
         hint("mcp-pins", task, advice)
+    }
+
+    /// The `permits` hint on what a run would refuse or leave out for its grants, where the check
+    /// does not refuse: what the disk holds when a door reads it, or a variable a caller does not
+    /// pass on.
+    #[must_use]
+    pub fn permits(task: &str, advice: String) -> Self {
+        hint("permits", task, advice)
     }
 
     /// Whether this hint is in the paid-run family.
@@ -391,9 +411,14 @@ pub(super) fn scan_hints(wf: &RawWorkflow) -> Vec<Hint> {
             other => unreachable!("unknown action: {other:?}"),
         }
         push_retry_effects_hint(&mut hints, t);
-        push_jq_status_word_hints(&mut hints, wf, t);
+        for advice in nika_check_analyzer::jq_status_word_advice(wf, t) {
+            hints.push(hint("jq-status-word", &t.id.value, advice));
+        }
     }
     push_silent_literal_hints(&mut hints, wf);
+    for (task, advice) in nika_check_analyzer::unread_binding::scan(wf) {
+        hints.push(hint("unread-binding", &task, advice));
+    }
     for (task, advice) in nika_check_analyzer::model_scope::scan(wf) {
         hints.push(hint("envelope-model", &task, advice));
     }
@@ -420,12 +445,18 @@ pub(super) fn scan_hints(wf: &RawWorkflow) -> Vec<Hint> {
 /// A tight cap on a catalog-known reasoning seat (the envelope's, the
 /// task's, a templated seat's declared default, or a `--model` override
 /// already swapped into the envelope) — the analyzer's advisory sibling
-/// of its NIKA-INFER-004 floor, in this lane's hint shape.
+/// of its NIKA-INFER-004 floor, in this lane's hint shape. Then its
+/// `thinking:` lines: what of the block a route is not sent.
 fn push_reasoning_cap_hints(hints: &mut Vec<Hint>, wf: &RawWorkflow) {
     hints.extend(
         crate::analyzer::reasoning_cap_hints(wf)
             .into_iter()
             .map(|f| hint("reasoning-cap", &f.task, f.why)),
+    );
+    hints.extend(
+        crate::analyzer::thinking_not_sent(wf)
+            .into_iter()
+            .map(|f| hint("thinking-not-sent", &f.task, f.why)),
     );
 }
 
@@ -473,8 +504,16 @@ fn push_infer_hints(
         && crate::analyzer::catalog_knows(provider, name, &m.value)
         && nika_catalog::model_capabilities(provider, name).reasoning
     {
+        // A remedy the route is sent: a `thinking:` block changes nothing elsewhere (#2587).
+        let budget = nika_catalog::carries_thinking_budget(provider)
+            && !nika_catalog::refuses_thinking_budget(provider, name);
+        let remedy = if budget || nika_catalog::carries_thinking_switch(provider, name, false) {
+            "declare `thinking:` (or a no-think variant)"
+        } else {
+            "raise `max_tokens` (this route is sent no `thinking:`) or seat a no-think variant"
+        };
         hints.push(hint("thinking-budget", id, format!(
-            "`{id}` seats a reasoning-capable model with `max_tokens` but no `thinking:` — the reasoning share lives INSIDE that budget; declare `thinking:` (or a no-think variant) before a heavy think ends NIKA-INFER-004 (a paid blank answer)"
+            "`{id}` seats a reasoning-capable model with `max_tokens` but no `thinking:` — the reasoning share lives INSIDE that budget; {remedy} before a heavy think ends NIKA-INFER-004 (a paid blank answer)"
         )));
     }
     if !consumed.contains(id) && !envelope_ids.contains(id) {
@@ -1221,8 +1260,8 @@ fn push_glob_readme_hint(
         "glob-readme",
         id,
         format!(
-            "`nika:glob` on `{id}` matches `{pattern}` — that set includes a README \
-             sitting in the same directory. Pin the notes (`exclude: \"**/README.md\"` \
+            "`nika:glob` on `{id}` matches `{pattern}` — a README in that folder is in \
+             the set too. Pin the notes (`exclude: \"**/README.md\"` \
              or glob a folder that has no README) before a paid infer classifies the \
              table of contents as a record"
         ),
@@ -1304,6 +1343,12 @@ fn asks_model_to_name_the_law(text: &str) -> bool {
 
 /// `infer` → `nika:jq`/`nika:decide` with no const-fixture assert.
 /// `is_clean` does not prove the law (tests-first compile · 2026-08-19).
+///
+/// Judged law by law (#2270): an asserted proof that applies one law of the
+/// file proves that law, and the others stay named. A proof that restates no
+/// law of the file word for word (it checks one definition of the program, or
+/// an invariant of its input) may stand for any of them, so with one of those
+/// the file stays silent.
 fn push_unproven_law_hints(hints: &mut Vec<Hint>, wf: &RawWorkflow) {
     let infer_ids: BTreeSet<&str> = wf
         .tasks
@@ -1316,28 +1361,39 @@ fn push_unproven_law_hints(hints: &mut Vec<Hint>, wf: &RawWorkflow) {
     if infer_ids.is_empty() {
         return;
     }
-    let mut law = Vec::new();
-    let mut prove = Vec::new();
+    let mut law: Vec<&RawTask> = Vec::new();
+    let mut prove: Vec<&RawTask> = Vec::new();
     for task in &wf.tasks {
         let t = &task.value;
         if !is_jq_or_decide(t) {
             continue;
         }
         if task_mentions_infer(t, &infer_ids) {
-            law.push(t.id.value.as_str());
+            law.push(t);
         } else {
-            prove.push(t.id.value.as_str());
+            prove.push(t);
         }
     }
     if law.is_empty() {
         return;
     }
     let asserted = asserted_jq_decide_ids(wf);
-    if prove.iter().any(|id| asserted.contains(id)) {
-        return;
+    let mut proven: BTreeSet<&str> = BTreeSet::new();
+    for proof in prove {
+        if !asserted.contains(proof.id.value.as_str()) {
+            continue;
+        }
+        let applied: Vec<&str> = (law.iter())
+            .filter(|law| applies_the_law_of(wf, proof, law))
+            .map(|law| law.id.value.as_str())
+            .collect();
+        if applied.is_empty() {
+            return;
+        }
+        proven.extend(applied);
     }
-    for id in law {
-        if asserted.contains(id) {
+    for id in law.iter().map(|law| law.id.value.as_str()) {
+        if asserted.contains(id) || proven.contains(id) {
             continue;
         }
         hints.push(hint(
@@ -1352,6 +1408,31 @@ fn push_unproven_law_hints(hints: &mut Vec<Hint>, wf: &RawWorkflow) {
             ),
         ));
     }
+}
+
+/// Whether `proof` applies the law of `law`: the same bundle, or a jq program
+/// that is the law's or holds it whole (`(<the law> | map(.level)) == […]`).
+fn applies_the_law_of(wf: &RawWorkflow, proof: &RawTask, law: &RawTask) -> bool {
+    let (Some(proof), Some(law)) = (law_text(wf, proof), law_text(wf, law)) else {
+        return false;
+    };
+    let word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '.');
+    !law.is_empty()
+        && proof.match_indices(&law).any(|(at, _)| {
+            !proof[..at].ends_with(word) && !proof[at + law.len()..].starts_with(word)
+        })
+}
+
+/// What a `nika:jq` or `nika:decide` task applies to the facts it reads: the
+/// jq program or the bundle, a `const:` resolved, its spacing aside.
+fn law_text(wf: &RawWorkflow, t: &RawTask) -> Option<String> {
+    let args = invoke_args(t)?;
+    let law = args.get("expression").or_else(|| args.get("bundle"))?;
+    let law = (law.as_str())
+        .and_then(|text| crate::static_literal_of(wf, text))
+        .unwrap_or(law);
+    let text = (law.as_str()).map_or_else(|| law.to_string(), str::to_owned);
+    Some(text.split_whitespace().collect())
 }
 
 fn is_jq_or_decide(t: &RawTask) -> bool {
@@ -1563,16 +1644,12 @@ pub(crate) fn legal_zero_hint(
 mod catalog;
 mod fs_literal_chars;
 mod invoke;
-mod jq_as_map;
-mod jq_read;
-mod jq_status_word;
 mod prompt_answer;
 #[cfg(test)]
 mod reasoning_cap;
 pub use catalog::hint_help;
 use fs_literal_chars::push_fs_literal_chars_hints;
 use invoke::push_invoke_hints;
-use jq_status_word::push_jq_status_word_hints;
 
 #[cfg(test)]
 mod tests;

@@ -2297,13 +2297,14 @@ pub fn nika_dap::consent::bound_world(key: &[u8; 32], static_digest: &str, keyed
 pub fn nika_dap::consent::effect_level(permits: core::option::Option<&nika_cap::permits::Permits>, agent_on_a_seat: bool) -> core::option::Option<nika_dap::consent::EffectLevel>
 pub fn nika_dap::consent::env_digest(key: &[u8; 32], values: &[(alloc::string::String, core::option::Option<alloc::vec::Vec<u8>>)]) -> alloc::string::String
 pub fn nika_dap::consent::fresh_key() -> core::io::error::Result<[u8; 32]>
-pub fn nika_dap::consent::hit(id: &str, record: &nika_dap::consent::StandingRecord, now_ms: u64) -> nika_runtime::approval::standing::StandingHit
+pub fn nika_dap::consent::hit(id: &str, record: &nika_dap::consent::StandingRecord, now_ms: u64) -> nika_runtime_laws::approval::standing::StandingHit
 pub fn nika_dap::consent::keyed(key: &[u8; 32], bytes: &[u8]) -> alloc::string::String
 pub fn nika_dap::consent::keyed_checksum(key: &[u8; 32], checksum: &[u8; 32]) -> [u8; 32]
 pub fn nika_dap::consent::workflow_path(root: &std::path::Path, file: &std::path::Path) -> core::result::Result<alloc::string::String, &'static str>
 pub fn nika_dap::consent::world_hash(key: &[u8; 32], static_digest: &str, inventory_digest: &str) -> alloc::string::String
 pub mod nika_dap::continuation
 #[non_exhaustive] pub enum nika_dap::continuation::RefusedWhy
+pub nika_dap::continuation::RefusedWhy::EffectNotServed
 pub nika_dap::continuation::RefusedWhy::EngineChanged
 pub nika_dap::continuation::RefusedWhy::ForeignProject
 pub nika_dap::continuation::RefusedWhy::ForeignWorkflow
@@ -2314,9 +2315,10 @@ pub nika_dap::continuation::RefusedWhy::RecordUnreadable
 pub nika_dap::continuation::RefusedWhy::RefusedRun
 pub nika_dap::continuation::RefusedWhy::Unchained
 pub nika_dap::continuation::RefusedWhy::Unreadable
+pub nika_dap::continuation::RefusedWhy::ValueTooLarge
 pub nika_dap::continuation::RefusedWhy::WorldChanged
 impl nika_dap::continuation::RefusedWhy
-pub const nika_dap::continuation::RefusedWhy::ALL: [Self; 11]
+pub const nika_dap::continuation::RefusedWhy::ALL: [Self; 13]
 pub const fn nika_dap::continuation::RefusedWhy::code(self) -> &'static str
 impl core::clone::Clone for nika_dap::continuation::RefusedWhy
 pub fn nika_dap::continuation::RefusedWhy::clone(&self) -> nika_dap::continuation::RefusedWhy
@@ -2378,6 +2380,11 @@ pub nika_dap::continuation::ResumeNotice::BytesWithheld
 pub nika_dap::continuation::ResumeNotice::BytesWithheld::count: usize
 pub nika_dap::continuation::ResumeNotice::CrossVersion
 pub nika_dap::continuation::ResumeNotice::CrossVersion::recorded: alloc::string::String
+pub nika_dap::continuation::ResumeNotice::DoneWithoutItsValue
+pub nika_dap::continuation::ResumeNotice::DoneWithoutItsValue::note: alloc::string::String
+pub nika_dap::continuation::ResumeNotice::FinishedRunAgain
+pub nika_dap::continuation::ResumeNotice::FinishedRunAgain::from: alloc::string::String
+pub nika_dap::continuation::ResumeNotice::FinishedRunAgain::tasks: alloc::vec::Vec<alloc::string::String>
 pub nika_dap::continuation::ResumeNotice::GatesAskAgain
 pub nika_dap::continuation::ResumeNotice::GatesAskAgain::tasks: alloc::vec::Vec<alloc::string::String>
 pub nika_dap::continuation::ResumeNotice::Keyless
@@ -2386,6 +2393,8 @@ pub nika_dap::continuation::ResumeNotice::NoKeys
 pub nika_dap::continuation::ResumeNotice::SeatChanged
 pub nika_dap::continuation::ResumeNotice::SeatChanged::declared: alloc::string::String
 pub nika_dap::continuation::ResumeNotice::SeatChanged::recorded: alloc::string::String
+pub nika_dap::continuation::ResumeNotice::SecretRunsAgain
+pub nika_dap::continuation::ResumeNotice::SecretRunsAgain::note: alloc::string::String
 pub nika_dap::continuation::ResumeNotice::Skipped
 pub nika_dap::continuation::ResumeNotice::Skipped::note: alloc::string::String
 pub nika_dap::continuation::ResumeNotice::SourceChanged
@@ -2451,6 +2460,13 @@ pub nika_dap::continuation::ResumeRefusal::InputsMissing
 pub nika_dap::continuation::ResumeRefusal::InputsMissing::message: alloc::string::String
 pub nika_dap::continuation::ResumeRefusal::InputsMissing::names: alloc::vec::Vec<alloc::string::String>
 pub nika_dap::continuation::ResumeRefusal::Refused(nika_dap::continuation::RefusedWhy, alloc::string::String)
+pub nika_dap::continuation::ResumeRefusal::Unserved
+pub nika_dap::continuation::ResumeRefusal::Unserved::from: core::option::Option<alloc::string::String>
+pub nika_dap::continuation::ResumeRefusal::Unserved::from_repeats: alloc::string::String
+pub nika_dap::continuation::ResumeRefusal::Unserved::message: alloc::string::String
+pub nika_dap::continuation::ResumeRefusal::Unserved::others: alloc::string::String
+pub nika_dap::continuation::ResumeRefusal::Unserved::repeats: alloc::string::String
+pub nika_dap::continuation::ResumeRefusal::Unserved::why: nika_dap::continuation::RefusedWhy
 impl core::clone::Clone for nika_dap::continuation::ResumeRefusal
 pub fn nika_dap::continuation::ResumeRefusal::clone(&self) -> nika_dap::continuation::ResumeRefusal
 impl core::cmp::Eq for nika_dap::continuation::ResumeRefusal
@@ -2498,11 +2514,12 @@ impl<T> tracing::instrument::WithSubscriber for nika_dap::continuation::ResumeRe
 impl<T> typenum::type_operators::Same for nika_dap::continuation::ResumeRefusal
 pub type nika_dap::continuation::ResumeRefusal::Output = T
 #[non_exhaustive] pub struct nika_dap::continuation::Continuation
+pub nika_dap::continuation::Continuation::again: alloc::vec::Vec<alloc::string::String>
 pub nika_dap::continuation::Continuation::compat: core::option::Option<alloc::string::String>
-pub nika_dap::continuation::Continuation::paused: core::option::Option<nika_runtime::approval::PausedApproval>
-pub nika_dap::continuation::Continuation::plan: nika_runtime::resume::ResumePlan
+pub nika_dap::continuation::Continuation::paused: core::option::Option<nika_runtime_laws::approval::PausedApproval>
+pub nika_dap::continuation::Continuation::plan: nika_runtime_laws::prior::ResumePlan
 pub nika_dap::continuation::Continuation::resumed_from: core::option::Option<alloc::string::String>
-pub nika_dap::continuation::Continuation::run_facts: core::option::Option<nika_runtime::run_facts::RunFacts>
+pub nika_dap::continuation::Continuation::run_facts: core::option::Option<nika_runtime_laws::run_facts::RunFacts>
 pub nika_dap::continuation::Continuation::unverified: core::option::Option<nika_runtime::resume::ResumeUnverified>
 impl core::fmt::Debug for nika_dap::continuation::Continuation
 pub fn nika_dap::continuation::Continuation::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -2587,7 +2604,7 @@ pub type nika_dap::continuation::ResumeAsk<'a>::Output = T
 pub fn nika_dap::continuation::continue_from(ask: &nika_dap::continuation::ResumeAsk<'_>, raw: &str, notice: &mut dyn core::ops::function::FnMut(nika_dap::continuation::ResumeNotice)) -> core::result::Result<nika_dap::continuation::Continuation, nika_dap::continuation::ResumeRefusal>
 pub fn nika_dap::continuation::live_lanes(plan: &nika_providers::plan::ExecutionAccessPlan) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_dap::resume::LaneCarry>
 pub fn nika_dap::continuation::read_journal(path: &std::path::Path, label: &str) -> core::result::Result<alloc::string::String, nika_dap::continuation::ResumeRefusal>
-pub fn nika_dap::continuation::recorded_facts(events: &[nika_event::event::Event]) -> core::result::Result<core::option::Option<nika_runtime::run_facts::RunFacts>, alloc::string::String>
+pub fn nika_dap::continuation::recorded_facts(events: &[nika_event::event::Event]) -> core::result::Result<core::option::Option<nika_runtime_laws::run_facts::RunFacts>, alloc::string::String>
 pub fn nika_dap::continuation::refused_for_a_changed_guarded_file(events: &[nika_event::event::Event]) -> bool
 pub fn nika_dap::continuation::stopped_for_a_changed_world(events: &[nika_event::event::Event]) -> bool
 pub mod nika_dap::cost_journal
@@ -4212,6 +4229,7 @@ pub mod nika_dap::drift
 pub const nika_dap::drift::DRIFT_CODE: &str
 pub fn nika_dap::drift::declares_harness_access(wf: &nika_schema::raw::workflow::RawWorkflow) -> bool
 pub fn nika_dap::drift::scan(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<alloc::string::String>
+pub fn nika_dap::drift::scan_beside_disk(wf: &nika_schema::raw::workflow::RawWorkflow, bridged: bool, calls: &[nika_check::composed_call::ComposedCall], reaches: core::option::Option<&[nika_check::connections::mcp::McpReach]>, in_use: &nika_cap::permits::FsPermits) -> alloc::vec::Vec<alloc::string::String>
 pub fn nika_dap::drift::scan_bridged(wf: &nika_schema::raw::workflow::RawWorkflow, bridged: bool) -> alloc::vec::Vec<alloc::string::String>
 pub fn nika_dap::drift::scan_composed(wf: &nika_schema::raw::workflow::RawWorkflow, bridged: bool, calls: &[nika_check::composed_call::ComposedCall]) -> alloc::vec::Vec<alloc::string::String>
 pub fn nika_dap::drift::scan_reaching(wf: &nika_schema::raw::workflow::RawWorkflow, bridged: bool, calls: &[nika_check::composed_call::ComposedCall], reaches: core::option::Option<&[nika_check::connections::mcp::McpReach]>) -> alloc::vec::Vec<alloc::string::String>
@@ -4985,13 +5003,16 @@ pub fn nika_dap::otel::default_out_path(trace: &str) -> alloc::string::String
 pub fn nika_dap::otel::export_journal(trace: &str, out: core::option::Option<&str>, include_content: bool, engine: &str) -> core::result::Result<nika_dap::otel::ExportOutcome, alloc::string::String>
 pub fn nika_dap::otel::project(events: &[nika_event::event::Event], include_content: bool, chain: core::option::Option<&nika_dap::chain::Verdict>, exporter_version: &str) -> core::result::Result<alloc::string::String, alloc::string::String>
 pub mod nika_dap::quarantine
+pub const nika_dap::quarantine::CHANGED_SINCE_READ: &str
+pub const nika_dap::quarantine::CHILD_FILE: &str
 pub const nika_dap::quarantine::KEPT_REPORT: &str
 pub const nika_dap::quarantine::MANIFEST: &str
 pub const nika_dap::quarantine::NOT_THE_REPORT: &str
-pub fn nika_dap::quarantine::attend(wf: &nika_schema::raw::workflow::RawWorkflow, outcome: &nika_runtime::RunOutcome, journal: core::option::Option<&std::path::Path>, origin_of: &dyn core::ops::function::Fn(&str) -> core::option::Option<nika_builtin::write_origins::WriteOrigin>) -> core::option::Option<serde_json::value::Value>
-pub fn nika_dap::quarantine::attend_at(root: &std::path::Path, wf: &nika_schema::raw::workflow::RawWorkflow, outcome: &nika_runtime::RunOutcome, journal: core::option::Option<&std::path::Path>, origin_of: &dyn core::ops::function::Fn(&str) -> core::option::Option<nika_builtin::write_origins::WriteOrigin>) -> core::option::Option<serde_json::value::Value>
+pub const nika_dap::quarantine::WRITTEN_SHA256: &str
+pub fn nika_dap::quarantine::attend(wf: &nika_schema::raw::workflow::RawWorkflow, outcome: &nika_runtime::RunOutcome, journal: core::option::Option<&std::path::Path>, origins: &nika_builtin::write_origins::WriteOrigins) -> core::option::Option<serde_json::value::Value>
+pub fn nika_dap::quarantine::attend_at(root: &std::path::Path, wf: &nika_schema::raw::workflow::RawWorkflow, outcome: &nika_runtime::RunOutcome, journal: core::option::Option<&std::path::Path>, origins: &nika_builtin::write_origins::WriteOrigins) -> core::option::Option<serde_json::value::Value>
+pub fn nika_dap::quarantine::attend_interrupted(root: &std::path::Path, journal: core::option::Option<&std::path::Path>, origins: &nika_builtin::write_origins::WriteOrigins) -> core::option::Option<serde_json::value::Value>
 pub fn nika_dap::quarantine::designed_refusal(wf: &nika_schema::raw::workflow::RawWorkflow, outcome: &nika_runtime::RunOutcome) -> core::option::Option<alloc::string::String>
-pub fn nika_dap::quarantine::discard_staging(staging: &std::path::Path)
 pub fn nika_dap::quarantine::failure_path_outputs(wf: &nika_schema::raw::workflow::RawWorkflow, outcome: &nika_runtime::RunOutcome) -> alloc::vec::Vec<alloc::string::String>
 pub fn nika_dap::quarantine::journal_recorded(trace: &mut nika_dap::journal::TraceFileSink, fold: core::option::Option<&serde_json::value::Value>)
 pub fn nika_dap::quarantine::left_quarantined(restored: &serde_json::value::Value) -> alloc::collections::btree::set::BTreeSet<alloc::string::String>
@@ -4999,7 +5020,7 @@ pub fn nika_dap::quarantine::left_uncopied(restored: &serde_json::value::Value) 
 pub fn nika_dap::quarantine::recorded_event(fold: &serde_json::value::Value) -> nika_event::event::Event
 pub fn nika_dap::quarantine::restore(prior_journal: &std::path::Path) -> core::option::Option<serde_json::value::Value>
 pub fn nika_dap::quarantine::settle_crashed(root: &std::path::Path) -> alloc::vec::Vec<serde_json::value::Value>
-pub fn nika_dap::quarantine::tasks_naming(plan: &nika_runtime::resume::ResumePlan, wf: &nika_schema::raw::workflow::RawWorkflow, paths: &alloc::collections::btree::set::BTreeSet<alloc::string::String>) -> alloc::vec::Vec<alloc::string::String>
+pub fn nika_dap::quarantine::tasks_naming(plan: &nika_runtime_laws::prior::ResumePlan, wf: &nika_schema::raw::workflow::RawWorkflow, paths: &alloc::collections::btree::set::BTreeSet<alloc::string::String>) -> alloc::vec::Vec<alloc::string::String>
 pub mod nika_dap::recover
 #[non_exhaustive] pub enum nika_dap::recover::RecoverError
 pub nika_dap::recover::RecoverError::BadFirstLine
@@ -5084,219 +5105,8 @@ pub const nika_dap::recover::MAX_SKIPPED_KINDS: usize
 pub const nika_dap::recover::OTHER_KINDS: &str
 pub fn nika_dap::recover::first_wire_code(detail: &str) -> core::option::Option<&str>
 pub fn nika_dap::recover::load_events(trace: &str) -> core::result::Result<alloc::vec::Vec<nika_event::event::Event>, alloc::string::String>
+pub fn nika_dap::recover::load_with_kept(trace: &str) -> core::result::Result<(alloc::vec::Vec<nika_event::event::Event>, nika_dap::spill::Rehydrated), alloc::string::String>
 pub fn nika_dap::recover::recover_events(raw: &str, label: &str) -> core::result::Result<nika_dap::recover::RecoveredTrace, nika_dap::recover::RecoverError>
-pub mod nika_dap::reproduce
-#[non_exhaustive] pub enum nika_dap::reproduce::CompareRefusal
-pub nika_dap::reproduce::CompareRefusal::DifferentWorkflows
-pub nika_dap::reproduce::CompareRefusal::DifferentWorkflows::fresh: alloc::string::String
-pub nika_dap::reproduce::CompareRefusal::DifferentWorkflows::recorded: alloc::string::String
-pub nika_dap::reproduce::CompareRefusal::Unreadable(alloc::string::String)
-impl core::clone::Clone for nika_dap::reproduce::CompareRefusal
-pub fn nika_dap::reproduce::CompareRefusal::clone(&self) -> nika_dap::reproduce::CompareRefusal
-impl core::cmp::Eq for nika_dap::reproduce::CompareRefusal
-impl core::cmp::PartialEq for nika_dap::reproduce::CompareRefusal
-pub fn nika_dap::reproduce::CompareRefusal::eq(&self, other: &nika_dap::reproduce::CompareRefusal) -> bool
-impl core::fmt::Debug for nika_dap::reproduce::CompareRefusal
-pub fn nika_dap::reproduce::CompareRefusal::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for nika_dap::reproduce::CompareRefusal
-impl<D> owo_colors::OwoColorize for nika_dap::reproduce::CompareRefusal
-impl<Q, K> equivalent::Equivalent<K> for nika_dap::reproduce::CompareRefusal where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_dap::reproduce::CompareRefusal::equivalent(&self, key: &K) -> bool
-impl<Q, K> hashbrown::Equivalent<K> for nika_dap::reproduce::CompareRefusal where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_dap::reproduce::CompareRefusal::equivalent(&self, key: &K) -> bool
-impl<T, U> core::convert::Into<U> for nika_dap::reproduce::CompareRefusal where U: core::convert::From<T>
-pub fn nika_dap::reproduce::CompareRefusal::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_dap::reproduce::CompareRefusal where U: core::convert::Into<T>
-pub type nika_dap::reproduce::CompareRefusal::Error = core::convert::Infallible
-pub fn nika_dap::reproduce::CompareRefusal::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_dap::reproduce::CompareRefusal where U: core::convert::TryFrom<T>
-pub type nika_dap::reproduce::CompareRefusal::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_dap::reproduce::CompareRefusal::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_dap::reproduce::CompareRefusal where T: core::clone::Clone
-pub type nika_dap::reproduce::CompareRefusal::Owned = T
-pub fn nika_dap::reproduce::CompareRefusal::clone_into(&self, target: &mut T)
-pub fn nika_dap::reproduce::CompareRefusal::to_owned(&self) -> T
-impl<T> core::any::Any for nika_dap::reproduce::CompareRefusal where T: 'static + ?core::marker::Sized
-pub fn nika_dap::reproduce::CompareRefusal::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_dap::reproduce::CompareRefusal where T: ?core::marker::Sized
-pub fn nika_dap::reproduce::CompareRefusal::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_dap::reproduce::CompareRefusal where T: ?core::marker::Sized
-pub fn nika_dap::reproduce::CompareRefusal::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_dap::reproduce::CompareRefusal where T: core::clone::Clone
-pub unsafe fn nika_dap::reproduce::CompareRefusal::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_dap::reproduce::CompareRefusal
-pub fn nika_dap::reproduce::CompareRefusal::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_dap::reproduce::CompareRefusal where T: core::clone::Clone
-pub fn nika_dap::reproduce::CompareRefusal::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_dap::reproduce::CompareRefusal where T: 'static
-pub fn nika_dap::reproduce::CompareRefusal::as_any(&self) -> &(dyn core::any::Any + 'static)
-impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_dap::reproduce::CompareRefusal where T: ?core::marker::Sized
-pub fn nika_dap::reproduce::CompareRefusal::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-pub fn nika_dap::reproduce::CompareRefusal::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-impl<T> tracing::instrument::Instrument for nika_dap::reproduce::CompareRefusal
-impl<T> tracing::instrument::WithSubscriber for nika_dap::reproduce::CompareRefusal
-impl<T> typenum::type_operators::Same for nika_dap::reproduce::CompareRefusal
-pub type nika_dap::reproduce::CompareRefusal::Output = T
-#[non_exhaustive] pub enum nika_dap::reproduce::Verdict
-pub nika_dap::reproduce::Verdict::Added
-pub nika_dap::reproduce::Verdict::Authored
-pub nika_dap::reproduce::Verdict::Environment
-pub nika_dap::reproduce::Verdict::Missing
-pub nika_dap::reproduce::Verdict::Nondeterministic
-pub nika_dap::reproduce::Verdict::Reproduced
-#[non_exhaustive] pub nika_dap::reproduce::Verdict::StatusChanged
-pub nika_dap::reproduce::Verdict::StatusChanged::fresh: alloc::string::String
-pub nika_dap::reproduce::Verdict::StatusChanged::recorded: alloc::string::String
-pub nika_dap::reproduce::Verdict::Unverifiable
-impl core::clone::Clone for nika_dap::reproduce::Verdict
-pub fn nika_dap::reproduce::Verdict::clone(&self) -> nika_dap::reproduce::Verdict
-impl core::cmp::Eq for nika_dap::reproduce::Verdict
-impl core::cmp::PartialEq for nika_dap::reproduce::Verdict
-pub fn nika_dap::reproduce::Verdict::eq(&self, other: &nika_dap::reproduce::Verdict) -> bool
-impl core::fmt::Debug for nika_dap::reproduce::Verdict
-pub fn nika_dap::reproduce::Verdict::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for nika_dap::reproduce::Verdict
-impl<D> owo_colors::OwoColorize for nika_dap::reproduce::Verdict
-impl<Q, K> equivalent::Equivalent<K> for nika_dap::reproduce::Verdict where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_dap::reproduce::Verdict::equivalent(&self, key: &K) -> bool
-impl<Q, K> hashbrown::Equivalent<K> for nika_dap::reproduce::Verdict where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_dap::reproduce::Verdict::equivalent(&self, key: &K) -> bool
-impl<T, U> core::convert::Into<U> for nika_dap::reproduce::Verdict where U: core::convert::From<T>
-pub fn nika_dap::reproduce::Verdict::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_dap::reproduce::Verdict where U: core::convert::Into<T>
-pub type nika_dap::reproduce::Verdict::Error = core::convert::Infallible
-pub fn nika_dap::reproduce::Verdict::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_dap::reproduce::Verdict where U: core::convert::TryFrom<T>
-pub type nika_dap::reproduce::Verdict::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_dap::reproduce::Verdict::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_dap::reproduce::Verdict where T: core::clone::Clone
-pub type nika_dap::reproduce::Verdict::Owned = T
-pub fn nika_dap::reproduce::Verdict::clone_into(&self, target: &mut T)
-pub fn nika_dap::reproduce::Verdict::to_owned(&self) -> T
-impl<T> core::any::Any for nika_dap::reproduce::Verdict where T: 'static + ?core::marker::Sized
-pub fn nika_dap::reproduce::Verdict::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_dap::reproduce::Verdict where T: ?core::marker::Sized
-pub fn nika_dap::reproduce::Verdict::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_dap::reproduce::Verdict where T: ?core::marker::Sized
-pub fn nika_dap::reproduce::Verdict::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_dap::reproduce::Verdict where T: core::clone::Clone
-pub unsafe fn nika_dap::reproduce::Verdict::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_dap::reproduce::Verdict
-pub fn nika_dap::reproduce::Verdict::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_dap::reproduce::Verdict where T: core::clone::Clone
-pub fn nika_dap::reproduce::Verdict::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_dap::reproduce::Verdict where T: 'static
-pub fn nika_dap::reproduce::Verdict::as_any(&self) -> &(dyn core::any::Any + 'static)
-impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_dap::reproduce::Verdict where T: ?core::marker::Sized
-pub fn nika_dap::reproduce::Verdict::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-pub fn nika_dap::reproduce::Verdict::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-impl<T> tracing::instrument::Instrument for nika_dap::reproduce::Verdict
-impl<T> tracing::instrument::WithSubscriber for nika_dap::reproduce::Verdict
-impl<T> typenum::type_operators::Same for nika_dap::reproduce::Verdict
-pub type nika_dap::reproduce::Verdict::Output = T
-pub struct nika_dap::reproduce::JournalComparison
-pub nika_dap::reproduce::JournalComparison::report: nika_dap::reproduce::Report
-pub nika_dap::reproduce::JournalComparison::warnings: alloc::vec::Vec<alloc::string::String>
-impl core::fmt::Debug for nika_dap::reproduce::JournalComparison
-pub fn nika_dap::reproduce::JournalComparison::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<D> owo_colors::OwoColorize for nika_dap::reproduce::JournalComparison
-impl<T, U> core::convert::Into<U> for nika_dap::reproduce::JournalComparison where U: core::convert::From<T>
-pub fn nika_dap::reproduce::JournalComparison::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_dap::reproduce::JournalComparison where U: core::convert::Into<T>
-pub type nika_dap::reproduce::JournalComparison::Error = core::convert::Infallible
-pub fn nika_dap::reproduce::JournalComparison::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_dap::reproduce::JournalComparison where U: core::convert::TryFrom<T>
-pub type nika_dap::reproduce::JournalComparison::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_dap::reproduce::JournalComparison::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> core::any::Any for nika_dap::reproduce::JournalComparison where T: 'static + ?core::marker::Sized
-pub fn nika_dap::reproduce::JournalComparison::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_dap::reproduce::JournalComparison where T: ?core::marker::Sized
-pub fn nika_dap::reproduce::JournalComparison::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_dap::reproduce::JournalComparison where T: ?core::marker::Sized
-pub fn nika_dap::reproduce::JournalComparison::borrow_mut(&mut self) -> &mut T
-impl<T> core::convert::From<T> for nika_dap::reproduce::JournalComparison
-pub fn nika_dap::reproduce::JournalComparison::from(t: T) -> T
-impl<T> nika_error::traits::AsAny for nika_dap::reproduce::JournalComparison where T: 'static
-pub fn nika_dap::reproduce::JournalComparison::as_any(&self) -> &(dyn core::any::Any + 'static)
-impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_dap::reproduce::JournalComparison where T: ?core::marker::Sized
-pub fn nika_dap::reproduce::JournalComparison::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-pub fn nika_dap::reproduce::JournalComparison::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-impl<T> tracing::instrument::Instrument for nika_dap::reproduce::JournalComparison
-impl<T> tracing::instrument::WithSubscriber for nika_dap::reproduce::JournalComparison
-impl<T> typenum::type_operators::Same for nika_dap::reproduce::JournalComparison
-pub type nika_dap::reproduce::JournalComparison::Output = T
-#[non_exhaustive] pub struct nika_dap::reproduce::Report
-pub nika_dap::reproduce::Report::fresh_env: core::option::Option<alloc::string::String>
-pub nika_dap::reproduce::Report::recorded_env: core::option::Option<alloc::string::String>
-pub nika_dap::reproduce::Report::rows: alloc::vec::Vec<nika_dap::reproduce::Row>
-impl nika_dap::reproduce::Report
-pub fn nika_dap::reproduce::Report::diverged(&self) -> bool
-pub fn nika_dap::reproduce::Report::new(rows: alloc::vec::Vec<nika_dap::reproduce::Row>, recorded_env: core::option::Option<alloc::string::String>, fresh_env: core::option::Option<alloc::string::String>) -> Self
-pub fn nika_dap::reproduce::Report::nothing_verified(&self) -> bool
-impl core::fmt::Debug for nika_dap::reproduce::Report
-pub fn nika_dap::reproduce::Report::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<D> owo_colors::OwoColorize for nika_dap::reproduce::Report
-impl<T, U> core::convert::Into<U> for nika_dap::reproduce::Report where U: core::convert::From<T>
-pub fn nika_dap::reproduce::Report::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_dap::reproduce::Report where U: core::convert::Into<T>
-pub type nika_dap::reproduce::Report::Error = core::convert::Infallible
-pub fn nika_dap::reproduce::Report::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_dap::reproduce::Report where U: core::convert::TryFrom<T>
-pub type nika_dap::reproduce::Report::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_dap::reproduce::Report::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> core::any::Any for nika_dap::reproduce::Report where T: 'static + ?core::marker::Sized
-pub fn nika_dap::reproduce::Report::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_dap::reproduce::Report where T: ?core::marker::Sized
-pub fn nika_dap::reproduce::Report::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_dap::reproduce::Report where T: ?core::marker::Sized
-pub fn nika_dap::reproduce::Report::borrow_mut(&mut self) -> &mut T
-impl<T> core::convert::From<T> for nika_dap::reproduce::Report
-pub fn nika_dap::reproduce::Report::from(t: T) -> T
-impl<T> nika_error::traits::AsAny for nika_dap::reproduce::Report where T: 'static
-pub fn nika_dap::reproduce::Report::as_any(&self) -> &(dyn core::any::Any + 'static)
-impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_dap::reproduce::Report where T: ?core::marker::Sized
-pub fn nika_dap::reproduce::Report::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-pub fn nika_dap::reproduce::Report::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-impl<T> tracing::instrument::Instrument for nika_dap::reproduce::Report
-impl<T> tracing::instrument::WithSubscriber for nika_dap::reproduce::Report
-impl<T> typenum::type_operators::Same for nika_dap::reproduce::Report
-pub type nika_dap::reproduce::Report::Output = T
-#[non_exhaustive] pub struct nika_dap::reproduce::Row
-pub nika_dap::reproduce::Row::task: alloc::string::String
-pub nika_dap::reproduce::Row::verdict: nika_dap::reproduce::Verdict
-impl nika_dap::reproduce::Row
-pub fn nika_dap::reproduce::Row::new(task: alloc::string::String, verdict: nika_dap::reproduce::Verdict) -> Self
-impl core::fmt::Debug for nika_dap::reproduce::Row
-pub fn nika_dap::reproduce::Row::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<D> owo_colors::OwoColorize for nika_dap::reproduce::Row
-impl<T, U> core::convert::Into<U> for nika_dap::reproduce::Row where U: core::convert::From<T>
-pub fn nika_dap::reproduce::Row::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_dap::reproduce::Row where U: core::convert::Into<T>
-pub type nika_dap::reproduce::Row::Error = core::convert::Infallible
-pub fn nika_dap::reproduce::Row::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_dap::reproduce::Row where U: core::convert::TryFrom<T>
-pub type nika_dap::reproduce::Row::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_dap::reproduce::Row::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> core::any::Any for nika_dap::reproduce::Row where T: 'static + ?core::marker::Sized
-pub fn nika_dap::reproduce::Row::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_dap::reproduce::Row where T: ?core::marker::Sized
-pub fn nika_dap::reproduce::Row::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_dap::reproduce::Row where T: ?core::marker::Sized
-pub fn nika_dap::reproduce::Row::borrow_mut(&mut self) -> &mut T
-impl<T> core::convert::From<T> for nika_dap::reproduce::Row
-pub fn nika_dap::reproduce::Row::from(t: T) -> T
-impl<T> nika_error::traits::AsAny for nika_dap::reproduce::Row where T: 'static
-pub fn nika_dap::reproduce::Row::as_any(&self) -> &(dyn core::any::Any + 'static)
-impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_dap::reproduce::Row where T: ?core::marker::Sized
-pub fn nika_dap::reproduce::Row::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-pub fn nika_dap::reproduce::Row::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-impl<T> tracing::instrument::Instrument for nika_dap::reproduce::Row
-impl<T> tracing::instrument::WithSubscriber for nika_dap::reproduce::Row
-impl<T> typenum::type_operators::Same for nika_dap::reproduce::Row
-pub type nika_dap::reproduce::Row::Output = T
-pub fn nika_dap::reproduce::compare(recorded: &[nika_event::event::Event], fresh: &[nika_event::event::Event]) -> nika_dap::reproduce::Report
-pub fn nika_dap::reproduce::compare_journals(recorded: &str, fresh: &str) -> core::result::Result<nika_dap::reproduce::JournalComparison, nika_dap::reproduce::CompareRefusal>
-pub fn nika_dap::reproduce::workflow_of(events: &[nika_event::event::Event]) -> core::option::Option<&str>
 pub mod nika_dap::resume
 #[non_exhaustive] pub enum nika_dap::resume::AccessVerdict
 pub nika_dap::resume::AccessVerdict::Proceed
@@ -5706,8 +5516,8 @@ impl<T> typenum::type_operators::Same for nika_dap::resume::TrustVerdict
 pub type nika_dap::resume::TrustVerdict::Output = T
 #[non_exhaustive] pub struct nika_dap::resume::PlanFold
 pub nika_dap::resume::PlanFold::keyless: usize
-pub nika_dap::resume::PlanFold::paused: core::option::Option<nika_runtime::approval::PausedApproval>
-pub nika_dap::resume::PlanFold::plan: nika_runtime::resume::ResumePlan
+pub nika_dap::resume::PlanFold::paused: core::option::Option<nika_runtime_laws::approval::PausedApproval>
+pub nika_dap::resume::PlanFold::plan: nika_runtime_laws::prior::ResumePlan
 pub nika_dap::resume::PlanFold::standing_asked: alloc::vec::Vec<alloc::string::String>
 pub nika_dap::resume::PlanFold::unreadable: usize
 pub nika_dap::resume::PlanFold::withheld: usize
@@ -5782,8 +5592,9 @@ impl<T> tracing::instrument::WithSubscriber for nika_dap::resume::ResumeRequest
 impl<T> typenum::type_operators::Same for nika_dap::resume::ResumeRequest
 pub type nika_dap::resume::ResumeRequest::Output = T
 pub const nika_dap::resume::UNRECORDED_VERSION: &str
-pub fn nika_dap::resume::apply_from(plan: &mut nika_runtime::resume::ResumePlan, wf: &nika_schema::raw::workflow::RawWorkflow, from: &str) -> core::result::Result<(), alloc::string::String>
+pub fn nika_dap::resume::apply_from(plan: &mut nika_runtime_laws::prior::ResumePlan, wf: &nika_schema::raw::workflow::RawWorkflow, from: &str) -> core::result::Result<(), alloc::string::String>
 pub fn nika_dap::resume::compat_discharges(judgment: &nika_dap::resume::ResumeVersion, compat: core::option::Option<&str>) -> bool
+pub fn nika_dap::resume::completed_outside(events: &[nika_event::event::Event], plan: &nika_runtime_laws::prior::ResumePlan) -> alloc::vec::Vec<alloc::string::String>
 pub fn nika_dap::resume::fold_plan(events: &[nika_event::event::Event]) -> nika_dap::resume::PlanFold
 pub fn nika_dap::resume::judge_access(recorded: core::option::Option<&alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_dap::resume::LaneCarry>>, live: &alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_dap::resume::LaneCarry>, declared_pin: core::option::Option<&str>) -> nika_dap::resume::AccessVerdict
 pub fn nika_dap::resume::judge_inputs(recorded: core::option::Option<&alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>>, workflow: &nika_schema::raw::workflow::RawWorkflow, given: &alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_types::origins::InputOrigin>, paused: bool) -> nika_dap::resume::InputsVerdict
@@ -5795,9 +5606,10 @@ pub fn nika_dap::resume::judge_trust(raw: &str) -> nika_dap::resume::TrustVerdic
 pub fn nika_dap::resume::judge_version(events: &[nika_event::event::Event], current: &str) -> nika_dap::resume::ResumeVersion
 pub fn nika_dap::resume::parse_answers(pairs: &[alloc::string::String], wf: &nika_schema::raw::workflow::RawWorkflow) -> core::result::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>, alloc::string::String>
 pub fn nika_dap::resume::pin_flag(access: &str, chosen: core::option::Option<&str>) -> alloc::string::String
-pub fn nika_dap::resume::refuse_reopened_settled_gates(plan: &nika_runtime::resume::ResumePlan, answers: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::result::Result<(), alloc::string::String>
+pub fn nika_dap::resume::refuse_reopened_settled_gates(plan: &nika_runtime_laws::prior::ResumePlan, answers: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, alloc::string::String>
+pub fn nika_dap::resume::run_again_from(plan: &mut nika_runtime_laws::prior::ResumePlan, wf: &nika_schema::raw::workflow::RawWorkflow, from: &str) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, alloc::string::String>
 pub fn nika_dap::resume::source_drifted(yaml: &str, events: &[nika_event::event::Event]) -> core::option::Option<bool>
-pub fn nika_dap::resume::strip_gate_records(plan: &mut nika_runtime::resume::ResumePlan, wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<alloc::string::String>
+pub fn nika_dap::resume::strip_gate_records(plan: &mut nika_runtime_laws::prior::ResumePlan, wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<alloc::string::String>
 pub fn nika_dap::resume::summary_line(cache_hits: usize, ran_live: usize) -> alloc::string::String
 pub fn nika_dap::resume::trace_access_lanes(events: &[nika_event::event::Event]) -> core::option::Option<alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_dap::resume::LaneCarry>>
 pub fn nika_dap::resume::trace_engine_version(events: &[nika_event::event::Event]) -> core::option::Option<alloc::string::String>
@@ -6424,6 +6236,8 @@ pub mod nika_dap::spill
 #[non_exhaustive] pub struct nika_dap::spill::Rehydrated
 pub nika_dap::spill::Rehydrated::restored: usize
 pub nika_dap::spill::Rehydrated::unresolved: alloc::vec::Vec<alloc::string::String>
+impl nika_dap::spill::Rehydrated
+pub fn nika_dap::spill::Rehydrated::why(&self, text: &str) -> core::option::Option<&'static str>
 impl core::clone::Clone for nika_dap::spill::Rehydrated
 pub fn nika_dap::spill::Rehydrated::clone(&self) -> nika_dap::spill::Rehydrated
 impl core::cmp::Eq for nika_dap::spill::Rehydrated
@@ -6472,127 +6286,9 @@ impl<T> typenum::type_operators::Same for nika_dap::spill::Rehydrated
 pub type nika_dap::spill::Rehydrated::Output = T
 pub const nika_dap::spill::SPILLED_FIELDS: &str
 pub fn nika_dap::spill::rehydrate(events: &mut [nika_event::event::Event], journal: &std::path::Path) -> nika_dap::spill::Rehydrated
+pub fn nika_dap::spill::rehydrate_where(events: &mut [nika_event::event::Event], journal: &std::path::Path, reads: impl core::ops::function::Fn(&nika_event::event::Event, &str) -> bool) -> nika_dap::spill::Rehydrated
 pub fn nika_dap::spill::unresolved_values(raw: &str, journal: &std::path::Path) -> alloc::vec::Vec<alloc::string::String>
 pub fn nika_dap::spill::values_dir(journal: &std::path::Path) -> std::path::PathBuf
-pub mod nika_dap::stats
-#[non_exhaustive] pub enum nika_dap::stats::Prior
-pub nika_dap::stats::Prior::Bands
-pub nika_dap::stats::Prior::Bands::max: f64
-pub nika_dap::stats::Prior::Bands::min: f64
-pub nika_dap::stats::Prior::Bands::n: usize
-pub nika_dap::stats::Prior::Bands::p50: f64
-pub nika_dap::stats::Prior::Bands::p90: f64
-pub nika_dap::stats::Prior::LastRun
-pub nika_dap::stats::Prior::LastRun::value: f64
-pub nika_dap::stats::Prior::NeverRan
-pub nika_dap::stats::Prior::Range
-pub nika_dap::stats::Prior::Range::max: f64
-pub nika_dap::stats::Prior::Range::min: f64
-pub nika_dap::stats::Prior::Range::n: usize
-impl nika_dap::stats::Prior
-pub fn nika_dap::stats::Prior::from_finite(values: &[f64]) -> Self
-pub const fn nika_dap::stats::Prior::n(&self) -> usize
-impl core::clone::Clone for nika_dap::stats::Prior
-pub fn nika_dap::stats::Prior::clone(&self) -> nika_dap::stats::Prior
-impl core::cmp::PartialEq for nika_dap::stats::Prior
-pub fn nika_dap::stats::Prior::eq(&self, other: &nika_dap::stats::Prior) -> bool
-impl core::fmt::Debug for nika_dap::stats::Prior
-pub fn nika_dap::stats::Prior::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for nika_dap::stats::Prior
-impl core::marker::StructuralPartialEq for nika_dap::stats::Prior
-impl serde_core::ser::Serialize for nika_dap::stats::Prior
-pub fn nika_dap::stats::Prior::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<D> owo_colors::OwoColorize for nika_dap::stats::Prior
-impl<T, U> core::convert::Into<U> for nika_dap::stats::Prior where U: core::convert::From<T>
-pub fn nika_dap::stats::Prior::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_dap::stats::Prior where U: core::convert::Into<T>
-pub type nika_dap::stats::Prior::Error = core::convert::Infallible
-pub fn nika_dap::stats::Prior::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_dap::stats::Prior where U: core::convert::TryFrom<T>
-pub type nika_dap::stats::Prior::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_dap::stats::Prior::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_dap::stats::Prior where T: core::clone::Clone
-pub type nika_dap::stats::Prior::Owned = T
-pub fn nika_dap::stats::Prior::clone_into(&self, target: &mut T)
-pub fn nika_dap::stats::Prior::to_owned(&self) -> T
-impl<T> core::any::Any for nika_dap::stats::Prior where T: 'static + ?core::marker::Sized
-pub fn nika_dap::stats::Prior::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_dap::stats::Prior where T: ?core::marker::Sized
-pub fn nika_dap::stats::Prior::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_dap::stats::Prior where T: ?core::marker::Sized
-pub fn nika_dap::stats::Prior::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_dap::stats::Prior where T: core::clone::Clone
-pub unsafe fn nika_dap::stats::Prior::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_dap::stats::Prior
-pub fn nika_dap::stats::Prior::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_dap::stats::Prior where T: core::clone::Clone
-pub fn nika_dap::stats::Prior::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_dap::stats::Prior where T: 'static
-pub fn nika_dap::stats::Prior::as_any(&self) -> &(dyn core::any::Any + 'static)
-impl<T> outref::AsOut<T> for nika_dap::stats::Prior where T: core::marker::Copy
-pub fn nika_dap::stats::Prior::as_out(&mut self) -> outref::Out<'_, T>
-impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_dap::stats::Prior where T: ?core::marker::Sized
-pub fn nika_dap::stats::Prior::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-pub fn nika_dap::stats::Prior::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-impl<T> tracing::instrument::Instrument for nika_dap::stats::Prior
-impl<T> tracing::instrument::WithSubscriber for nika_dap::stats::Prior
-impl<T> typenum::type_operators::Same for nika_dap::stats::Prior
-pub type nika_dap::stats::Prior::Output = T
-#[non_exhaustive] pub struct nika_dap::stats::ConformalUpper
-pub nika_dap::stats::ConformalUpper::bound: f64
-pub nika_dap::stats::ConformalUpper::k: usize
-pub nika_dap::stats::ConformalUpper::n: usize
-impl nika_dap::stats::ConformalUpper
-pub fn nika_dap::stats::ConformalUpper::new(bound: f64, k: usize, n: usize) -> Self
-impl core::clone::Clone for nika_dap::stats::ConformalUpper
-pub fn nika_dap::stats::ConformalUpper::clone(&self) -> nika_dap::stats::ConformalUpper
-impl core::cmp::PartialEq for nika_dap::stats::ConformalUpper
-pub fn nika_dap::stats::ConformalUpper::eq(&self, other: &nika_dap::stats::ConformalUpper) -> bool
-impl core::fmt::Debug for nika_dap::stats::ConformalUpper
-pub fn nika_dap::stats::ConformalUpper::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for nika_dap::stats::ConformalUpper
-impl core::marker::StructuralPartialEq for nika_dap::stats::ConformalUpper
-impl serde_core::ser::Serialize for nika_dap::stats::ConformalUpper
-pub fn nika_dap::stats::ConformalUpper::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<D> owo_colors::OwoColorize for nika_dap::stats::ConformalUpper
-impl<T, U> core::convert::Into<U> for nika_dap::stats::ConformalUpper where U: core::convert::From<T>
-pub fn nika_dap::stats::ConformalUpper::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_dap::stats::ConformalUpper where U: core::convert::Into<T>
-pub type nika_dap::stats::ConformalUpper::Error = core::convert::Infallible
-pub fn nika_dap::stats::ConformalUpper::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_dap::stats::ConformalUpper where U: core::convert::TryFrom<T>
-pub type nika_dap::stats::ConformalUpper::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_dap::stats::ConformalUpper::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_dap::stats::ConformalUpper where T: core::clone::Clone
-pub type nika_dap::stats::ConformalUpper::Owned = T
-pub fn nika_dap::stats::ConformalUpper::clone_into(&self, target: &mut T)
-pub fn nika_dap::stats::ConformalUpper::to_owned(&self) -> T
-impl<T> core::any::Any for nika_dap::stats::ConformalUpper where T: 'static + ?core::marker::Sized
-pub fn nika_dap::stats::ConformalUpper::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_dap::stats::ConformalUpper where T: ?core::marker::Sized
-pub fn nika_dap::stats::ConformalUpper::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_dap::stats::ConformalUpper where T: ?core::marker::Sized
-pub fn nika_dap::stats::ConformalUpper::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_dap::stats::ConformalUpper where T: core::clone::Clone
-pub unsafe fn nika_dap::stats::ConformalUpper::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_dap::stats::ConformalUpper
-pub fn nika_dap::stats::ConformalUpper::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_dap::stats::ConformalUpper where T: core::clone::Clone
-pub fn nika_dap::stats::ConformalUpper::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_dap::stats::ConformalUpper where T: 'static
-pub fn nika_dap::stats::ConformalUpper::as_any(&self) -> &(dyn core::any::Any + 'static)
-impl<T> outref::AsOut<T> for nika_dap::stats::ConformalUpper where T: core::marker::Copy
-pub fn nika_dap::stats::ConformalUpper::as_out(&mut self) -> outref::Out<'_, T>
-impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_dap::stats::ConformalUpper where T: ?core::marker::Sized
-pub fn nika_dap::stats::ConformalUpper::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-pub fn nika_dap::stats::ConformalUpper::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-impl<T> tracing::instrument::Instrument for nika_dap::stats::ConformalUpper
-impl<T> tracing::instrument::WithSubscriber for nika_dap::stats::ConformalUpper
-impl<T> typenum::type_operators::Same for nika_dap::stats::ConformalUpper
-pub type nika_dap::stats::ConformalUpper::Output = T
-pub const nika_dap::stats::BANDS_MIN_N: usize
-pub fn nika_dap::stats::conformal_upper(sorted: &[f64], num: u32, den: u32) -> core::option::Option<nika_dap::stats::ConformalUpper>
-pub fn nika_dap::stats::quantile_h7(sorted: &[f64], q: f64) -> core::option::Option<f64>
 pub mod nika_dap::store
 #[non_exhaustive] pub enum nika_dap::store::DoubtWhy
 pub nika_dap::store::DoubtWhy::ConflictingIdentity

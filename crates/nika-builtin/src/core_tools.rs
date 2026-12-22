@@ -6,6 +6,7 @@
 
 use std::time::Duration;
 
+use nika_cap::{is_event_type, parse_go_duration};
 use nika_kernel::io::clock::ClockDyn;
 
 use crate::{Args, BuiltinFailure, BuiltinOutcome, Emitter, Prompter, opt_str, req_str};
@@ -50,17 +51,6 @@ pub(crate) fn emit<E: Emitter>(emitter: &E, args: &Args) -> BuiltinOutcome {
     Ok(serde_json::Value::Null)
 }
 
-/// The `event_type:` grammar `^[a-z][a-z0-9_.-]*$` (no regex dep — the
-/// shape is tiny and this stays a pure char check).
-fn is_event_type(s: &str) -> bool {
-    let mut chars = s.chars();
-    match chars.next() {
-        Some(c) if c.is_ascii_lowercase() => {}
-        _ => return false,
-    }
-    chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '.' | '-'))
-}
-
 /// `nika:assert` — fail-fast guard. `condition:` arrives CEL-resolved as a
 /// boolean; false → `NIKA-BUILTIN-ASSERT-001` (stdlib §assert).
 pub(crate) fn assert(args: &Args) -> BuiltinOutcome {
@@ -68,7 +58,11 @@ pub(crate) fn assert(args: &Args) -> BuiltinOutcome {
     let condition = args
         .get("condition")
         .and_then(serde_json::Value::as_bool)
-        .ok_or_else(|| BuiltinFailure::new(C, "`condition:` must resolve to a boolean"))?;
+        .ok_or_else(|| {
+            let why =
+                "`condition:` must resolve to a boolean: write the expression inside `${{ }}`";
+            BuiltinFailure::new(C, why)
+        })?;
     if condition {
         Ok(serde_json::Value::Bool(true))
     } else {
@@ -322,54 +316,6 @@ pub(crate) async fn wait<C: ClockDyn>(clock: &C, args: &Args) -> BuiltinOutcome 
              (absolute · ISO 8601) — not zero, not both",
         )),
     }
-}
-
-/// Per-segment magnitude ceiling: 2^63 ns ≈ 292 years — anything past it
-/// is a typo, not a wait. The half-open range check also rejects NaN/inf
-/// and negatives, and it makes the `as u64` cast exact-safe (no silent
-/// saturation on a "999…9h" digit wall).
-const MAX_SEGMENT_NANOS: f64 = 9_223_372_036_854_775_808.0;
-
-/// Parse a Go-duration string (`"500ms"`/`"30s"`/`"5m"`/`"1h30m"`). Returns
-/// `None` on any malformed input (the caller maps it to the spec code).
-fn parse_go_duration(input: &str) -> Option<Duration> {
-    if input.is_empty() {
-        return None;
-    }
-    let mut total = Duration::ZERO;
-    let bytes = input.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let start = i;
-        while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
-            i += 1;
-        }
-        if i == start {
-            return None; // a unit with no number
-        }
-        let value: f64 = input[start..i].parse().ok()?;
-        let unit_start = i;
-        while i < bytes.len() && !bytes[i].is_ascii_digit() && bytes[i] != b'.' {
-            i += 1;
-        }
-        let nanos = match &input[unit_start..i] {
-            "ns" => value,
-            "us" | "µs" => value * 1_000.0,
-            "ms" => value * 1_000_000.0,
-            "s" => value * 1_000_000_000.0,
-            "m" => value * 60.0 * 1_000_000_000.0,
-            "h" => value * 3_600.0 * 1_000_000_000.0,
-            _ => return None,
-        };
-        if !(0.0..MAX_SEGMENT_NANOS).contains(&nanos) {
-            return None;
-        }
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        // guarded 0 ≤ nanos < 2^63 above
-        let nanos_u64 = nanos as u64;
-        total = total.checked_add(Duration::from_nanos(nanos_u64))?;
-    }
-    Some(total)
 }
 
 #[cfg(test)]

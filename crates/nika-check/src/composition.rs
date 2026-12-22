@@ -34,14 +34,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use nika_cap::{ExecPermit, Permits};
-use nika_types::types::{Field, NikaType, assignable, fits, parse_type};
+use nika_cap::{ExecPermit, FileGrants, Permits, ToolGrant};
+use nika_types::types::{Field, NikaType, assignable, parse_type};
 
-use super::ByteSpan;
+use super::{ByteSpan, Hint};
 use crate::project_files::ChildFiles;
 use nika_schema::raw::{RawAction, RawInvokeTarget, RawWorkflow};
 use nika_schema::source::Span;
-use nika_schema::types::{OutputDecl, VarDecl, type_expr_display};
+use nika_schema::types::{OutputDecl, VarDecl, fits, type_expr_display};
 
 /// The static call-graph walk refuses to draw past this many distinct
 /// files — acyclicity that cannot be verified is acyclicity refused
@@ -206,6 +206,8 @@ pub(super) struct Resolved {
     /// connection, with each `(server, connection)` it reaches: a child binds no connection, so
     /// the check refuses it (ADR-158).
     pub(super) bound_mcp_children: Vec<(String, Vec<(String, String)>)>,
+    /// What the walk advises on the calls, beside its findings.
+    pub(super) hints: Vec<Hint>,
 }
 
 /// The RESOLVED half — walks the call graph through the injected reader.
@@ -227,12 +229,17 @@ pub(super) fn scan_resolved_with(
     let statically_bad: Vec<String> = out.iter().map(|f| f.target.clone()).collect();
     let parent_env = BTreeMap::new();
     let parent_permits = wf.permits.as_ref().map(|s| &s.value);
+    let above = [FileGrants::new(
+        root,
+        parent_permits.cloned().unwrap_or_default(),
+    )];
     let mut walker = GraphWalker {
         read,
         parsed: BTreeMap::new(),
         file_cap_hit: false,
         judged: BTreeMap::new(),
         judged_cap_hit: false,
+        hints: Vec::new(),
     };
     for task in &wf.tasks {
         let id = task.value.id.value.as_str();
@@ -253,6 +260,7 @@ pub(super) fn scan_resolved_with(
                 returns: task.value.returns.as_ref(),
                 parent_env: &parent_env,
                 parent_permits,
+                above: &above,
                 root,
                 path: root,
                 inner: None,
@@ -289,6 +297,8 @@ pub(super) fn scan_resolved_with(
         .collect();
     let calls = super::composed_call::resolve(wf, root, &mut walker);
     let bound_mcp_children = bound_mcp_children(&mut walker);
+    let mut hints = walker.hints;
+    hints.dedup();
     Resolved {
         findings: out,
         calls,
@@ -297,6 +307,7 @@ pub(super) fn scan_resolved_with(
         child_env,
         child_permits,
         bound_mcp_children,
+        hints,
     }
 }
 
@@ -337,6 +348,9 @@ struct JudgeCtx<'a> {
     returns: Option<&'a nika_schema::source::Spanned<serde_json::Value>>,
     parent_env: &'a BTreeMap<String, NikaType>,
     parent_permits: Option<&'a Permits>,
+    /// The block of every file down to the current one: a file path is judged by each of them, as
+    /// the run judges it.
+    above: &'a [FileGrants],
     /// The current file the call is written in (the base of a relative target).
     root: &'a str,
     /// The files composed down to that one (`root -> child`), for a message that says where.
@@ -355,6 +369,8 @@ pub(super) struct GraphWalker<'a> {
     /// the root also judges the calls the depth limit left out.
     judged: BTreeMap<(String, String), usize>,
     judged_cap_hit: bool,
+    /// What the walk advises, no refusal ([`env_hint`]).
+    hints: Vec<Hint>,
 }
 
 impl GraphWalker<'_> {
@@ -641,16 +657,41 @@ fn judge_call(cx: &JudgeCtx<'_>, walker: &mut GraphWalker<'_>, out: &mut Vec<Com
     // flow down implicitly. The judged formula (the Python oracle's twin):
     // child NEEDS − (parent ∩ child-declared) — the inference only ever
     // computes NEEDS, never the judged boundary itself.
-    let child_needs = super::permits_infer::infer(&child).permits;
-    for detail in boundary_violations(
-        &child_needs,
-        cx.parent_permits,
-        child.permits.as_ref().map(|s| &s.value),
-        (cx.path, &child_id),
-    ) {
+    for detail in boundary_violations(&child, (cx.parent_permits, cx.above), (cx.path, &child_id)) {
         push("NIKA-COMP-002", detail);
     }
+    walker.hints.extend(env_hint(cx, &child, &child_id));
     judge_children(&child, &child_id, cx, walker, out);
+}
+
+/// The advice on a call whose child passes its programs a variable (`permits.env`) one of the files
+/// above it does not: the run leaves the variable out, and the program that reads it starts without
+/// it. Advice alone, for no check knows which variables a program reads.
+fn env_hint(cx: &JudgeCtx<'_>, child: &RawWorkflow, child_id: &str) -> Option<Hint> {
+    if !crate::connections::runs_exec(child) {
+        return None;
+    }
+    let passed = child.permits.as_ref()?.value.env_passthrough();
+    let (names, files): (BTreeSet<&str>, BTreeSet<&str>) = (cx.above.iter())
+        .flat_map(|file| passed.iter().map(move |name| (name.as_str(), file)))
+        .filter(|(name, file)| !file.permits.allows_env_key(name))
+        .map(|(name, file)| (name, file.file.as_str()))
+        .unzip();
+    if names.is_empty() {
+        return None;
+    }
+    let list = |words: &BTreeSet<&str>| {
+        let quoted: Vec<String> = words.iter().map(|word| format!("`{word}`")).collect();
+        quoted.join(", ")
+    };
+    let (names, files) = (list(&names), list(&files));
+    Some(Hint::permits(
+        cx.at.0,
+        format!(
+            "`{child_id}` passes {names} to its programs (`permits.env`), and a file above it \
+             does not: they start without it · to pass it, add {names} to `permits.env` in {files}"
+        ),
+    ))
 }
 
 /// The refusal of a call whose child names its own state folder, or holds a grant its own
@@ -689,10 +730,13 @@ fn judge_children(
         return;
     }
     let zero = Permits::new();
-    let composed = cx
-        .parent_permits
-        .unwrap_or(&zero)
-        .intersect(child.permits.as_ref().map_or(&zero, |s| &s.value));
+    let own = child.permits.as_ref().map_or(&zero, |s| &s.value);
+    let composed = cx.parent_permits.unwrap_or(&zero).intersect(own);
+    let mut above = cx.above.to_vec();
+    above.push(FileGrants::new(child_id, own.clone()));
+    let blocks: BTreeSet<String> = (above.iter())
+        .map(|file| format!("{:?}", file.permits))
+        .collect();
     let path = format!("{} -> {child_id}", cx.path);
     let inner_env = BTreeMap::new();
     for task in &child.tasks {
@@ -703,7 +747,7 @@ fn judge_children(
             continue;
         };
         let site = format!("{child_id}#{}", task.value.id.value);
-        let judgment = (site, format!("{composed:?}"));
+        let judgment = (site, format!("{composed:?} {blocks:?}"));
         let before = walker.judged.get(&judgment).copied();
         if before.is_some_and(|before| before <= depth) {
             continue;
@@ -721,6 +765,7 @@ fn judge_children(
                 returns: task.value.returns.as_ref(),
                 parent_env: &inner_env,
                 parent_permits: Some(&composed),
+                above: &above,
                 root: child_id,
                 path: &path,
                 inner: Some((task.value.id.value.as_str(), depth)),
@@ -884,12 +929,18 @@ fn is_literal(v: &serde_json::Value) -> bool {
 /// probes each side with the SAME predicate; two incomparable globs may both
 /// admit an effect yet leave no entry in the meet. Probes explain a refusal,
 /// never grant authority. Needs are inferred effects, not declared permits.
+///
+/// A file path is judged by each file on its own ([`file_refusals`]).
+///
+/// A tool is judged as the run asks for it ([`crate::tool_asks`]): a pure builtin needs no grant,
+/// and a file that denies a tool with a `!` line is named with that line.
 fn boundary_violations(
-    needs: &Permits,
-    parent: Option<&Permits>,
-    child: Option<&Permits>,
+    body: &RawWorkflow,
+    (parent, above): (Option<&Permits>, &[FileGrants]),
     paths: (&str, &str),
 ) -> Vec<String> {
+    let needs = super::permits_infer::reached(body);
+    let child = body.permits.as_ref().map(|s| &s.value);
     // Below the first call the parent is what every file on the path leaves together.
     let composed = paths.0.contains(" -> ");
     let parent_name = if composed {
@@ -910,37 +961,36 @@ fn boundary_violations(
     let (parent, child) = (parent.unwrap_or(&zero), child.unwrap_or(&zero));
     let meet = parent.intersect(child);
     let mut out = Vec::new();
-    let refusal = |effect: String, admits: &dyn Fn(&Permits) -> bool| {
-        if admits(&meet) {
-            return None;
+    let repair = |by_parent: bool, by_child: bool| match (by_parent, by_child) {
+        (false, true) => {
+            format!("{parent_name} does not admit it; add the intended grant in {there}")
         }
-        let repair = match (admits(parent), admits(child)) {
-            (false, true) => {
-                format!("{parent_name} does not admit it; add the intended grant in {there}")
-            }
-            (true, false) => format!(
-                "{child_name} does not admit it; grants never descend; add the intended grant in that file"
-            ),
-            (false, false) => format!(
-                "{parent_name} and {child_name} do not admit it; add the intended grant in {both}"
-            ),
-            (true, true) => format!(
-                "{parent_name} and {child_name} each admit it, but their conservative intersection does not; \
+        (true, false) => format!(
+            "{child_name} does not admit it; grants never descend; add the intended grant in that file"
+        ),
+        (false, false) => format!(
+            "{parent_name} and {child_name} do not admit it; add the intended grant in {both}"
+        ),
+        (true, true) => format!(
+            "{parent_name} and {child_name} each admit it, but their conservative intersection does not; \
                  align a common narrow grant"
-            ),
-        };
-        Some(format!(
-            "child body needs {effect}; {repair} (spec 14 laws 3/4)"
-        ))
+        ),
+    };
+    let said = |effect: String, by_parent: bool, by_child: bool| {
+        let repair = repair(by_parent, by_child);
+        format!("child body needs {effect}; {repair} (spec 14 laws 3/4)")
+    };
+    let refusal = |effect: String, admits: &dyn Fn(&Permits) -> bool| {
+        (!admits(&meet)).then(|| said(effect, admits(parent), admits(child)))
     };
     if let Some(fs) = &needs.fs {
-        for (paths, write, kind) in [(&fs.read, false, "read"), (&fs.write, true, "write")] {
-            for p in paths {
-                out.extend(refusal(format!("fs {kind} `{p}`"), &|b| {
-                    b.allows_path(p, write)
-                }));
-            }
-        }
+        let met_only = super::permits_infer::reads_by_met_names(body);
+        out.extend(file_refusals(
+            (fs, &met_only),
+            (&meet, above, child),
+            &child_name,
+            &said,
+        ));
     }
     if let Some(net) = &needs.net {
         for h in &net.http {
@@ -968,14 +1018,111 @@ fn boundary_violations(
              — containment unprovable, refused (spec 14 law 3 · fail-closed)"
         )),
     }
-    if let Some(tools) = &needs.tools {
-        for tool in tools {
-            out.extend(refusal(format!("tool `{tool}`"), &|b| {
-                b.covers_tool_pattern(tool)
-            }));
+    out.extend(tool_refusals(
+        body,
+        (&meet, parent, child),
+        (above, paths.1),
+        &said,
+    ));
+    out
+}
+
+/// The files a called body opens that the run would refuse, judged by names.
+///
+/// A file path has no meet: the run judges the place it leads to by each file's own grants, so
+/// each file above judges it here and refuses it only where the names alone settle that it does
+/// not hold it ([`Permits::names_hold`]). The child judges its own body as its own check does
+/// ([`Permits::allows_path`]): a run starts no child its own check refuses.
+///
+/// A read of `met_only` is opened by the names of the common boundary (a script its interpreter
+/// opens in the jail, an image a seat is shown): two patterns that each hold it, neither inside
+/// the other, leave nothing that opens it.
+fn file_refusals(
+    (needs, met_only): (&nika_cap::FsPermits, &BTreeSet<String>),
+    (meet, above, child): (&Permits, &[FileGrants], &Permits),
+    child_name: &str,
+    said: &dyn Fn(String, bool, bool) -> String,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for (paths, write, kind) in [(&needs.read, false, "read"), (&needs.write, true, "write")] {
+        for p in paths {
+            let effect = format!("fs {kind} `{p}`");
+            let above: Vec<_> = (above.iter())
+                .map(|file| file.permits.names_hold(p, write))
+                .collect();
+            let by_parent = !above.contains(&Some(false));
+            let by_child = child.allows_path(p, write);
+            if by_parent && !by_child && child.names_hold(p, write).is_none() {
+                out.push(format!(
+                    "child body needs {effect}; {child_name} does not admit it by that name; \
+                     write the grant in that file as the task writes the path (spec 14 laws 3/4)"
+                ));
+                continue;
+            }
+            let opened = write
+                || !met_only.contains(p)
+                || above.contains(&None)
+                || meet.allows_path(p, write);
+            if !(by_parent && by_child && opened) {
+                out.push(said(effect, by_parent, by_child));
+            }
         }
     }
     out
+}
+
+/// The tools `body` asks for that the met boundary refuses, one refusal for each name, in the
+/// order of the names. What the meet refuses because a file denies it is never repaired by a
+/// grant: the refusal gives that file and its `!` line, the caller's before the child's.
+fn tool_refusals(
+    body: &RawWorkflow,
+    (meet, parent, child): (&Permits, &Permits, &Permits),
+    (above, child_id): (&[FileGrants], &str),
+    said: &dyn Fn(String, bool, bool) -> String,
+) -> Vec<String> {
+    let mut refused = BTreeMap::new();
+    let files: Vec<(&str, &Permits)> = (above.iter())
+        .map(|file| (file.file.as_str(), &file.permits))
+        .chain([(child_id, child)])
+        .collect();
+    for ask in crate::tool_asks::of(body) {
+        let says = |block: &Permits, tool: &str| {
+            !(ask.refused_by(block).iter()).any(|(refused, _)| *refused == tool)
+        };
+        for (tool, _) in ask.refused_by(meet) {
+            let denial = files.iter().find_map(|(file, block)| {
+                (ask.refused_by(block).into_iter()).find_map(|(refused, held)| match held {
+                    ToolGrant::Denied(line) if refused == tool => Some((*file, line.to_owned())),
+                    _ => None,
+                })
+            });
+            let detail = match denial {
+                Some((file, line)) => denied_by_a_file(tool, file, &line),
+                None => said(
+                    format!("tool `{tool}`"),
+                    says(parent, tool),
+                    says(child, tool),
+                ),
+            };
+            refused.entry(tool).or_insert(detail);
+        }
+    }
+    refused.into_values().collect()
+}
+
+/// The refusal of `tool`, which `file` denies with `line`.
+fn denied_by_a_file(tool: &str, file: &str, line: &str) -> String {
+    let repair = if tool.contains('*') {
+        format!("add \"{line}\" to the agent's `tools:`, after \"{tool}\"")
+    } else {
+        "a called workflow runs inside the grants of each file that calls it: use a tool they \
+         all grant"
+            .to_owned()
+    };
+    format!(
+        "child body needs tool `{tool}`; `{file}` denies it with `{line}` in permits.tools; \
+         {repair} (spec 14 laws 3/4)"
+    )
 }
 
 /// Name the repair file without claiming an absent block was written as `{}`.
@@ -1383,6 +1530,46 @@ tasks:
         let wf = parse(parent);
         let f = scan_resolved(&wf, "parent.nika", &mut |_| Ok(child.to_owned()));
         assert!(f.is_empty(), "{f:?}");
+    }
+
+    /// A child whose `channel:` is computed may post to the webhook, so its network face is
+    /// partial. That is no concrete need: a parent that passes `desktop` and grants no network is
+    /// not refused, and the run keeps the child inside `parent ∩ child`, which holds no host.
+    #[test]
+    fn a_child_with_a_computed_channel_asks_no_network_of_its_parent() {
+        let child = "\
+nika: child
+inputs:
+  ch: { type: string, required: true }
+permits:
+  tools: [\"nika:notify\"]
+  net: { http: [\"hooks.example.com\"] }
+tasks:
+  ping:
+    invoke:
+      tool: \"nika:notify\"
+      args: { channel: \"${{ inputs.ch }}\", target: \"https://hooks.example.com/x\", message: hi }
+";
+        let parent = "\
+nika: parent
+permits:
+  tools: [\"nika:notify\"]
+tasks:
+  tell:
+    invoke: { workflow: \"./child.nika\", args: { ch: desktop } }
+";
+        let found = scan_resolved(&parse(parent), "parent.nika", &mut |_| Ok(child.to_owned()));
+        assert!(found.is_empty(), "{found:?}");
+        // The literal webhook is a concrete need: the parent must hold its host.
+        let posting = child.replace("${{ inputs.ch }}", "webhook");
+        let found = scan_resolved(&parse(parent), "parent.nika", &mut |_| Ok(posting.clone()));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].code, "NIKA-COMP-002");
+        assert!(
+            found[0].detail.contains("hooks.example.com"),
+            "{}",
+            found[0].detail
+        );
     }
 
     /// Spec 02 §Vision inputs · a child's `vision:` file is a read its needs carry, so it is

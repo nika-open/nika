@@ -1,6 +1,6 @@
 name: spec-pin-heal
 
-# The pin advances itself: daily, if nika-spec main moved past SPEC_PIN,
+# The pin advances itself: when run, if nika-spec main moved past SPEC_PIN,
 # bump the pin and open ONE idempotent PR that ALSO re-vendors the pack
 # from the same commit and moves the `spec_pin` line of the compile
 # contract fixtures — one spec identity per binary. The job judges the
@@ -9,9 +9,12 @@ name: spec-pin-heal
 # GITHUB_TOKEN can push them.
 # SECURITY: no github.event data is interpolated.
 
+# On demand only since 2026-12-21: nika-spec main describes additions no
+# release ships yet, so every daily run failed its conformance suite. To
+# follow the spec daily again, restore:
+#   schedule:
+#     - cron: '51 6 * * *'
 on:
-  schedule:
-    - cron: '51 6 * * *'
   workflow_dispatch:
 
 permissions:

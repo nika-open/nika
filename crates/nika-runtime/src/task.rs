@@ -38,12 +38,13 @@ use crate::expr::{self, Scope};
 use crate::record::{TaskErrorRecord, TaskRecord, TaskStatus};
 use crate::retry::jitter_key;
 pub(crate) use crate::retry::on_error_applies;
+use crate::secret::HeldSecrets;
 use crate::usage::UsageSplit;
 use crate::witness::PermitWitness;
 pub(crate) use with_map::{folded_groups, references_loop_locals};
 use with_map::{render_boundary_with, render_with};
 
-mod fan_out;
+pub(crate) mod fan_out;
 mod with_map;
 
 use nika_providers::{RouteWalk, served_nothing::unless_stopped};
@@ -75,9 +76,13 @@ mod finally;
 mod finish;
 #[cfg(test)]
 mod future_size_tests;
+mod masked;
 mod reevaluate;
+mod replay;
 mod seat_stop;
 mod secret_route;
+mod served;
+mod unkept;
 
 pub(crate) use finally::unwind_tasks_of;
 use finish::assemble_ran_finish;
@@ -86,6 +91,7 @@ pub(crate) use secret_route::SecretRoutes;
 
 pub(crate) use declassify::{DeclassifyEvidence, declassify_evidence};
 pub(crate) use failed::FailedOutcome;
+pub(crate) use masked::mask_error;
 
 pub(crate) struct Finish {
     pub id: String,
@@ -351,6 +357,8 @@ pub(crate) enum RunResult {
 struct IterationLocals<'a> {
     item: &'a Value,
     index: usize,
+    /// The run's secrets, which no name of an item shows.
+    held: &'a HeldSecrets,
 }
 
 impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C>
@@ -385,36 +393,12 @@ where
         run_start: nika_kernel::tool_executor::ToolRunStart,
     ) -> Finish {
         let id = task.id.value.clone();
-        let ValueBags { inputs, consts, .. } = bags;
-        // ── GATE-v2 (spec 03 §gate algebra) — structural per-edge
-        //    admission over the derived edges · cannot error ──────────
-        if let Some(finish) = gate_finish(task, id.clone(), records) {
-            return finish;
-        }
-        // NIKA-SEC-006 · a secret in a route (`model:`, `cwd:`, `images.save:`, a
-        // media builtin's `args.model`) refuses it before any render.
-        if let Some(finish) = secret_route::refused_finish(&id, task, resume_ctx.secret_routes()) {
-            return finish;
-        }
-
-        // ── The boundary (spec 03 §dispatch pipeline) — `with:`
-        //    materializes, then `when:` judges over LOCAL names.
-        //    Boundary errors settle failure OUTSIDE on_error scope
-        //    (the armor covers the verb, not the boundary). ───────────
-        let boundary_with = match render_boundary_with(task, &wf.tasks, records, bags) {
-            Ok(ns) => ns,
-            Err(err) => return with_error_finish(id, task, &err),
-        };
-        if let Some(finish) = when_finish(task, id.clone(), &boundary_with, bags) {
-            return finish;
-        }
-
-        // F-O1 · the coarse integrity label — computed from the task AS
-        // AUTHORED (an `--answer` binding below is the operator's act,
-        // never an ingress) over the wave-frozen records. Carried on the
-        // Finish; the settle spine stamps it.
-        let integrity =
-            crate::integrity::task_integrity(task, records, &folded_groups(task, &wf.tasks));
+        let plan = (&self.resume_plan, jq_clock);
+        let (boundary_with, integrity) =
+            match replay::boundary((task, wf), records, bags, resume_ctx, plan) {
+                Ok(boundary) => boundary,
+                Err(finish) => return *finish,
+            };
 
         // ── ADR-099 resume identity + the skip verdict — extracted
         //    (the 100-line fn ratchet · semantics unchanged) ──
@@ -422,6 +406,7 @@ where
         let (resume, skip) =
             self.resume_skip_finish((task, wf), &id, reads, resume_ctx, &integrity, jq_clock);
         if let Some(finish) = skip {
+            self.say_served((task, wf), reads);
             return finish;
         }
 
@@ -429,7 +414,7 @@ where
         //    ask · dedup + rate-limit · the resumed `--answer` validated
         //    against the shown hash BEFORE it binds. ──
         let (gated, standing) =
-            match self.approval_gated_task((task, wf), records, inputs, consts, resume_ctx) {
+            match self.approval_gated_task((task, wf), records, bags, (resume_ctx, jq_clock)) {
                 Ok(gated) => gated,
                 Err(refusal) => return *refusal,
             };
@@ -463,6 +448,7 @@ where
         let approval = self
             .approvals
             .attest_outcome(&id, &mut settle, self.now_unix_ms());
+        let inputs = bags.inputs;
         assemble_ran_finish(
             task, id, settle, resume, resume_ctx, inputs, records, integrity, approval, jq_clock,
         )
@@ -480,7 +466,10 @@ where
     /// A task the journal records as recovered by its `recover:` is
     /// evaluated again over `records`, the boundary `with:` and the run's
     /// value authorities (`bags`), never run (spec 17), and keeps the same
-    /// label and the same gate judgment.
+    /// label. A gate the journal decided is judged by what it still lets run
+    /// ([`replay`]), and a task finished behind a gate this leg decides again
+    /// is served by the hashes it was journaled with: the new answer re-runs
+    /// none of them.
     fn resume_skip_finish(
         &self,
         (task, wf): (&RawTask, &RawWorkflow),
@@ -498,24 +487,34 @@ where
         let resume = crate::resume::stamp(task, records, inputs, consts, resume_ctx);
         let skip = if self.prompt_answers.contains_key(id) {
             None
+        } else if let Some(prior) = self.decision_of(task) {
+            let reads = (records, bags);
+            self.decided_finish((task, wf), prior, reads, (resume_ctx, jq_clock))
         } else {
             let reads = (records, bags, boundary_with);
             let plan = (&self.resume_plan, self.resume_compat.is_some());
             let ctx = (resume_ctx, jq_clock);
-            reevaluate::recovered_finish((task, wf), plan, resume.as_ref(), reads, ctx)
-                .or_else(|| self.cache_hit_finish(task, id, resume.as_ref(), jq_clock))
+            let done = self.done_stamp(id);
+            let stamp = done.as_ref().or(resume.as_ref());
+            reevaluate::recovered_finish((task, wf), plan, stamp, reads, ctx)
+                .or_else(|| self.cache_hit_finish(task, id, stamp, jq_clock))
+                .map(|hit| {
+                    if crate::approval::is_prompt_task(task) {
+                        approval_refusal_finish(id.clone(), task, self.approvals.recovered(id))
+                    } else {
+                        hit
+                    }
+                })
         }
         .map(|mut hit| {
             hit.integrity = integrity.clone();
-            // NEP-0013 law 1 · a gate's journaled decision is served only
-            // over the content it bound. A recovered record holds no decision:
-            // its value came from the recovery, never from an answer.
-            let journaled = (self.resume_plan.get(id))
-                .filter(|prior| prior.recovery.is_none())
-                .and_then(|prior| prior.approval_shown_hash.as_deref());
-            let verdict =
-                self.journaled_decision(task, journaled, records, inputs, consts, resume_ctx);
-            finish::served_decision(verdict, hit, task)
+            // The next leg reads this one's trace, and this leg's inputs.
+            if let (Some(stamp), Some(now)) = (hit.resume.as_mut(), resume.as_ref())
+                && self.approvals.is_done(id)
+            {
+                stamp.input_hash.clone_from(&now.input_hash);
+            }
+            hit
         });
         (resume, skip)
     }
@@ -526,16 +525,19 @@ where
     /// branch, dispatch-only, never the resume identity), `Err` is the
     /// typed refusal's Finish (boxed — the happy path stays slim).
     /// Semantics unchanged.
-    #[allow(clippy::too_many_arguments)] // the run-scoped reads
     fn approval_gated_task<'a>(
         &self,
         (task, wf): (&'a RawTask, &RawWorkflow),
         records: &BTreeMap<String, TaskRecord>,
-        inputs: &BTreeMap<String, Value>,
-        consts: &BTreeMap<String, Value>,
-        resume_ctx: &crate::resume::ResumeContext,
+        bags: ValueBags<'_>,
+        ctx: (&crate::resume::ResumeContext, nika_cap::JqClock),
     ) -> Result<(std::borrow::Cow<'a, RawTask>, bool), Box<Finish>> {
-        match self.approval_gate((task, wf), records, inputs, consts, resume_ctx) {
+        if !crate::approval::is_prompt_task(task) && !self.approvals.holds_ask(&task.id.value) {
+            return Ok((std::borrow::Cow::Borrowed(task), false));
+        }
+        let replay = self.replay(wf, records, bags, ctx);
+        let leg = replay.leg(wf, records, bags, ctx.0);
+        match self.approval_gate(task, self.decision_of(task), leg) {
             crate::approval::Gate::NotPrompt => Ok((std::borrow::Cow::Borrowed(task), false)),
             crate::approval::Gate::Run(bound) => Ok((std::borrow::Cow::Owned(*bound), false)),
             crate::approval::Gate::Standing => Ok((std::borrow::Cow::Borrowed(task), true)),
@@ -628,7 +630,7 @@ where
             return None;
         }
         let mut settle = SettleAs::CacheHit {
-            output: prior.output.clone(),
+            output: Value::clone(&prior.output),
         };
         let named = bind_outputs(task, &mut settle, jq_clock);
         Some(Finish {
@@ -705,6 +707,7 @@ where
         };
 
         let started = self.clock.now();
+        let held = HeldSecrets::new(&bags.guarded());
         let (cap, fail_fast) = Self::fan_out_limits(task, items.len());
         let total = items.len();
         let began = fan_out::unstarted(total, self.run_depth);
@@ -717,16 +720,18 @@ where
                 .enumerate()
                 .take_while(|_| self.fan_out_may_start(ledger, &queued_stop))
                 .map(|(index, item)| {
-                    let locals = IterationLocals { item, index };
+                    let held = &held;
+                    let locals = IterationLocals { item, index, held };
                     let iteration = self.run_iteration(
                         task, wf, records, bags, locals, permits, types, ledger, run_start,
                     );
                     let item_run =
                         fan_out::started_on_first_poll(index, began.get(index), iteration);
-                    pace.paced(&self.clock, item_run)
+                    self.paced_item(&pace, (ledger, &queued_stop), item_run)
                 }),
         )
         .buffer_unordered(cap)
+        .filter_map(std::future::ready)
         .inspect(|(i, ran)| drop(usages.insert(*i, ran.usage.clone())));
 
         let deadline = task.deadline.as_ref().map(|d| d.value);
@@ -742,7 +747,8 @@ where
         if let (true, Some(limit)) = (timed_out, deadline) {
             acc.first_error = Some(fan_out::deadline_record(limit, acc.outputs.len(), total));
         }
-        let item_terminals = fan_out::items_json(std::mem::take(&mut acc.items), &items, &began);
+        let rows = std::mem::take(&mut acc.items);
+        let item_terminals = fan_out::items_json(rows, &items, &began, &held);
         let withheld = acc.outputs.len() < total;
         if withheld && ledger.tripped() && acc.first_error.is_none() {
             acc.first_error = Some(fan_out::budget_stop_record(total - acc.outputs.len()));
@@ -823,10 +829,23 @@ where
         !stopped
     }
 
-    /// Whether the operator's Stop reached the run: its own token, or the one a record's latch
-    /// cancels.
-    fn stop_asked(&self) -> bool {
-        (self.cancel.as_ref()).is_some_and(nika_error::CancelCtx::is_cancelled)
+    /// One fan-out item once its start comes (`for_each.min_interval`), or `None` when the batch
+    /// stopped meanwhile: an item that waits for its start has not started (spec 03), and the
+    /// run's Stop ends its wait at once.
+    async fn paced_item<F: std::future::Future>(
+        &self,
+        pace: &fan_out::Pace,
+        (ledger, queued_stop): (&crate::ledger::RunLedger, &std::sync::atomic::AtomicBool),
+        item: F,
+    ) -> Option<F::Output> {
+        let wait = pace.reserve(self.clock.now());
+        if !wait.is_zero() {
+            self.backoff(wait).await;
+            if !self.fan_out_may_start(ledger, queued_stop) {
+                return None;
+            }
+        }
+        Some(item.await)
     }
 
     /// The outcome of a fan-out whose root Stop withheld an item before it could start:
@@ -912,7 +931,7 @@ where
                         child: None,
                     },
                 };
-                fan_out::stamp_iteration(&mut ran, locals.index, locals.item);
+                fan_out::stamp_iteration(&mut ran, &locals);
                 return ran;
             }
         };
@@ -931,7 +950,7 @@ where
         for stamped in &mut ran.agent_events {
             stamped.iteration = Some(locals.index as u32);
         }
-        fan_out::stamp_iteration(&mut ran, locals.index, locals.item);
+        fan_out::stamp_iteration(&mut ran, &locals);
         ran
     }
 
@@ -950,7 +969,10 @@ where
         run_start: nika_kernel::tool_executor::ToolRunStart,
     ) -> DispatchCtx<'a> {
         let mut ctx = DispatchCtx::of_task(task, deadline, ledger.remaining_usd(), witness);
-        ctx.gate_answer = self.prompt_answers.get(&task.id.value).cloned();
+        // The harness gate's answer counts for the ask it was given to alone.
+        ctx.gate_answer = (self.prompt_answers.get(&task.id.value))
+            .filter(|_| matches!(task.action, RawAction::Agent(_)))
+            .and_then(|answer| self.approvals.answer_to_ask(&task.id.value, answer));
         ctx.run_start = run_start;
         ctx.attempt = Some((ledger, wf, task));
         ctx
@@ -1004,7 +1026,7 @@ where
                 let mut failed_cost: Option<f64> = None;
                 let mut failed_unpriced: Option<nika_types::cost::UnpricedReason> = None;
                 loop {
-                    let spent = (failed_cost, failed_unpriced); // a changed world: no attempt
+                    let spent = (failed_cost, failed_unpriced); // a stopped run: no attempt
                     if let Some(stopped) = self.stopped_before(attempt, &mut retries, spent) {
                         return Err(retain_failed_calls(stopped, &failed_calls));
                     }
@@ -1040,7 +1062,7 @@ where
                             {
                                 let delay = Duration::from_millis(retry.delay_ms);
                                 retries.push(retry);
-                                self.clock.sleep(delay).await;
+                                self.backoff(delay).await;
                             }
                             attempt += 1;
                         }
@@ -1129,7 +1151,7 @@ where
     fn attempts_settled(
         &self,
         (task, wf, scope): (&RawTask, &RawWorkflow, &Scope<'_>),
-        outcome: Result<DispatchOk, FailedOutcome>,
+        mut outcome: Result<DispatchOk, FailedOutcome>,
         (note, retries, agent_buffer, attempt_marks): (
             String,
             Vec<RetryStamp>,
@@ -1142,6 +1164,7 @@ where
         let duration_ms = self.since_ms(started);
         let note = attempt_note(note, &task.action);
         let agent_events = stamp_attempts(agent_buffer.into_events(), &attempt_marks);
+        seat_stop::name_kept_images(&mut outcome, &task.action, &agent_events);
         let attempts = (note, retries, agent_events, duration_ms);
         settled_task(
             (task, wf, scope, self.world_stopped()),
@@ -1498,12 +1521,32 @@ pub(crate) fn filter_leaky_resume(
     let leaks = success_output(settle)
         .and_then(|v| serde_json::to_string(v).ok())
         .is_some_and(|text| resume_ctx.leaks_secret(&text));
-    if !leaks {
+    if !leaks && !splits_secret(settle, resume_ctx) {
         return resume;
     }
     resume
         .filter(|_| recovered_alone(settle))
         .map(crate::resume::ResumeStamp::without_output)
+}
+
+/// Whether the value of a delegated turn begins with the end of a secret the
+/// turn began in an earlier message: the journal masks it there, so no
+/// resume may serve it.
+fn splits_secret(settle: &SettleAs, resume_ctx: &crate::resume::ResumeContext) -> bool {
+    let SettleAs::Ran(ran) = settle else {
+        return false;
+    };
+    let seat = ran.usage.as_ref().and_then(|usage| usage.seat.as_ref());
+    match (seat.and_then(|seat| seat.transcript.as_ref()), &ran.result) {
+        (
+            Some(whole),
+            RunResult::Success {
+                value: Value::String(said),
+                ..
+            },
+        ) => resume_ctx.splits_secret(whole, said),
+        _ => false,
+    }
 }
 
 /// Whether `settle` is a success whose whole value a recovery gave,

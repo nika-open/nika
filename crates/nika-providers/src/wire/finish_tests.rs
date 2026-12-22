@@ -85,6 +85,13 @@ async fn documented_cut_and_interrupted_finishes_are_never_a_normal_end() {
             anthropic("pause_turn"),
             StopReason::Interrupted,
         ),
+        // An answer Anthropic could not make match the schema (models later than Claude 5.5):
+        // its text may be cut, and Anthropic asks to discard it.
+        (
+            "anthropic",
+            anthropic("schema_enforcement_failed"),
+            StopReason::Interrupted,
+        ),
         ("mistral", compat("model_length"), StopReason::MaxTokens),
         ("mistral", compat("error"), StopReason::Interrupted),
         ("openrouter", compat("error"), StopReason::Interrupted),

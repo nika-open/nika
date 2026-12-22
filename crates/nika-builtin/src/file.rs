@@ -6,9 +6,9 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use nika_cap::split_pattern_root;
 use nika_kernel::io::fs::{BoundedRead, FsError, FsListDyn, FsMetaDyn, FsReadDyn, FsWriteDyn};
 
 use crate::permits::{FsAccess, FsBoundary, in_state_folder};
@@ -22,6 +22,7 @@ mod project_file_tests;
 mod read_tests;
 #[cfg(test)]
 mod remove_tests;
+mod skipped;
 #[cfg(test)]
 mod write_tests;
 
@@ -119,6 +120,19 @@ fn store_refusal(error: &FsError) -> Option<BuiltinFailure> {
             let message = reason.strip_prefix(code)?.strip_prefix(" · ")?;
             Some(BuiltinFailure::new(code, message))
         })
+}
+
+/// The boundary's refusal of a `nika:read`. No open can follow a path nothing decides (links that
+/// turn in a circle), so that one keeps the code of a read that fails there, as the lesson of
+/// `NIKA-BUILTIN-READ-002` says, with the boundary's own code in its message.
+pub(crate) fn read_refused(refused: BuiltinFailure, args: &Args) -> BuiltinFailure {
+    match args.get("path").and_then(serde_json::Value::as_str) {
+        Some(path) if refused.message.starts_with(&nika_cap::undecided_path(path)) => {
+            let reason = format!("{} · {}", refused.code, refused.message);
+            read_failure(FsError::Io { reason }, path)
+        }
+        _ => refused,
+    }
 }
 
 fn read_failure(e: FsError, path: &str) -> BuiltinFailure {
@@ -387,36 +401,29 @@ pub(crate) fn write_content(args: &Args, code: &'static str) -> Result<Vec<u8>, 
     }
 }
 
-/// `nika:edit` — literal find/replace-all (NOT regex · stdlib §edit).
-///
-/// Read-modify-write: the kernel `write` is atomic per-write (temp +
-/// rename), but concurrent edits of the SAME path can lose an update —
-/// the engine's DAG ordering is the serialization layer for that.
-/// It answers with the path and the text it wrote.
-pub(crate) async fn edit_landing<F: FsReadDyn + FsWriteDyn>(
-    fs: &F,
-    args: &Args,
-) -> Result<(serde_json::Value, String), BuiltinFailure> {
+/// The path, `find:` and `replace:` of a `nika:edit`. An empty `find:` matches
+/// between every character: the replacement landed between every byte of the
+/// file, and the task succeeded. It names nothing to edit, the authoring bug
+/// EDIT-001 is for (stdlib §edit).
+fn edit_terms(args: &Args) -> Result<(&str, &str, &str), BuiltinFailure> {
     const C1: &str = "NIKA-BUILTIN-EDIT-001";
-    const C2: &str = "NIKA-BUILTIN-EDIT-002";
     let path = req_str(args, "path", C1)?;
     let find = req_str(args, "find", C1)?;
     let replace = req_str(args, "replace", C1)?;
-    // An empty `find:` matches between every character: the replacement
-    // landed between every byte of the file, and the task succeeded. It
-    // names nothing to edit, the authoring bug EDIT-001 is for (stdlib
-    // §edit), refused before the file is read.
     if find.is_empty() {
         return Err(BuiltinFailure::new(
             C1,
             format!("`find:` is empty, so it names nothing to replace in {path}"),
         ));
     }
+    Ok((path, find, replace))
+}
 
-    let original = fs.read_to_string(Path::new(path)).await.map_err(|e| {
-        store_refusal(&e)
-            .unwrap_or_else(|| BuiltinFailure::new(C2, format!("read for edit failed: {e}")))
-    })?;
+/// The text a `nika:edit` makes of `original` — literal find/replace-all (NOT
+/// regex · stdlib §edit).
+pub(crate) fn edited(original: &str, args: &Args) -> Result<String, BuiltinFailure> {
+    const C1: &str = "NIKA-BUILTIN-EDIT-001";
+    let (path, find, replace) = edit_terms(args)?;
     if !original.contains(find) {
         return Err(BuiltinFailure::new(
             C1,
@@ -427,14 +434,33 @@ pub(crate) async fn edit_landing<F: FsReadDyn + FsWriteDyn>(
     // `count: "3"` string slip) is a LOUD error, never silently the "replace
     // ALL" default (which would over-edit the file · the intent-inversion
     // footgun class, sibling of overwrite/has_header).
-    let edited = match strict_u64(args, "count", C1)? {
+    match strict_u64(args, "count", C1)? {
         Some(cap) => {
             let cap = usize::try_from(cap)
                 .map_err(|_| BuiltinFailure::new(C1, "`count:` is out of range"))?;
-            original.replacen(find, replace, cap)
+            Ok(original.replacen(find, replace, cap))
         }
-        None => original.replace(find, replace),
-    };
+        None => Ok(original.replace(find, replace)),
+    }
+}
+
+/// `nika:edit` — its terms judged before the file is read, then [`edited`].
+///
+/// Read-modify-write: the kernel `write` is atomic per-write (temp +
+/// rename), but concurrent edits of the SAME path can lose an update —
+/// the engine's DAG ordering is the serialization layer for that.
+/// It answers with the path and the text it wrote.
+pub(crate) async fn edit_landing<F: FsReadDyn + FsWriteDyn>(
+    fs: &F,
+    args: &Args,
+) -> Result<(serde_json::Value, String), BuiltinFailure> {
+    const C2: &str = "NIKA-BUILTIN-EDIT-002";
+    let (path, _, _) = edit_terms(args)?;
+    let original = fs.read_to_string(Path::new(path)).await.map_err(|e| {
+        store_refusal(&e)
+            .unwrap_or_else(|| BuiltinFailure::new(C2, format!("read for edit failed: {e}")))
+    })?;
+    let edited = edited(&original, args)?;
     fs.write(Path::new(path), edited.as_bytes())
         .await
         .map_err(|e| {
@@ -461,14 +487,24 @@ pub(crate) async fn edit<F: FsReadDyn + FsWriteDyn>(fs: &F, args: &Args) -> Buil
 /// `NIKA-BUILTIN-REMOVE_FILE-002`. The returned path is not proof of disk
 /// state, and the backend's check-then-unlink is two steps, not one atomic
 /// operation on the same file.
-pub(crate) async fn remove<F: FsReadDyn + FsWriteDyn>(
+///
+/// This is the first half: the path, once its arguments and the boundary admit
+/// its removal. [`remove_admitted`] is the second.
+pub(crate) async fn admit_removal<'a, F: FsReadDyn>(
     fs: &F,
-    judged: &crate::judged_fs::JudgedFs<'_, F>,
     boundary: &FsBoundary,
-    args: &Args,
-) -> BuiltinOutcome {
+    args: &'a Args,
+) -> Result<&'a str, BuiltinFailure> {
     let path = removal_args(args)?;
     boundary.enforce(fs, path, FsAccess::Write).await?;
+    Ok(path)
+}
+
+/// The removal of a `path` that [`admit_removal`] admitted.
+pub(crate) async fn remove_admitted<F: FsReadDyn + FsWriteDyn>(
+    judged: &crate::judged_fs::JudgedFs<'_, F>,
+    path: &str,
+) -> BuiltinOutcome {
     judged.remove_regular(Path::new(path)).await?.map_err(|e| {
         BuiltinFailure::new(
             "NIKA-BUILTIN-REMOVE_FILE-002",
@@ -476,6 +512,17 @@ pub(crate) async fn remove<F: FsReadDyn + FsWriteDyn>(
         )
     })?;
     Ok(serde_json::Value::String(path.to_owned()))
+}
+
+/// Both halves of a removal, one after the other (the tests' form).
+#[cfg(test)]
+pub(crate) async fn remove<F: FsReadDyn + FsWriteDyn>(
+    fs: &F,
+    judged: &crate::judged_fs::JudgedFs<'_, F>,
+    boundary: &FsBoundary,
+    args: &Args,
+) -> BuiltinOutcome {
+    remove_admitted(judged, admit_removal(fs, boundary, args).await?).await
 }
 
 /// The resolved arguments of a removal: exactly `{ path: string }` whose RAW
@@ -522,6 +569,13 @@ fn removal_path_refusal(raw: &str) -> Option<&'static str> {
     None
 }
 
+/// A `nika:grep` result: the matches (the value a consumer receives) beside
+/// the `warning` naming what was not searched, when anything was not.
+pub(crate) struct Grepped {
+    pub(crate) hits: serde_json::Value,
+    pub(crate) warning: Option<String>,
+}
+
 /// A `nika:glob` result: the file list (the value a consumer receives —
 /// unchanged, forever) beside the OBS-E `warning` naming the directory
 /// matches the walk left out, when there were any.
@@ -531,7 +585,7 @@ pub(crate) struct Globbed {
 }
 
 /// `nika:glob` — sorted-lexicographically match (stdlib §glob), with the
-/// report of what the match set does NOT carry ([`dropped_directories`]).
+/// report of what the match set does NOT carry ([`left_out`]).
 pub(crate) async fn glob_reported<F: FsReadDyn + FsListDyn + FsMetaDyn>(
     fs: &F,
     boundary: &FsBoundary,
@@ -549,12 +603,16 @@ pub(crate) async fn glob_reported<F: FsReadDyn + FsListDyn + FsMetaDyn>(
     // a scoped `permits.fs.read` boundary must accept a scoped glob).
     let (walk_root, rel_pattern) = split_pattern_root(pattern);
     let root = Path::new(walk_root.as_ref());
+    let mut braces = None;
     let matches = match fs.glob(root, rel_pattern).await {
         Ok(matches) => matches,
         // A missing walk root means the match set is empty, not an error —
         // the historical cwd-walk contract (`[]` for `gone-dir/*.md`), now
         // uniform across relative AND absolute patterns.
-        Err(nika_kernel::fs::FsError::NotFound { .. }) => Vec::new(),
+        Err(nika_kernel::fs::FsError::NotFound { .. }) => {
+            braces = skipped::braces_warning(&walk_root);
+            Vec::new()
+        }
         Err(e) => return Err(BuiltinFailure::new(C, format!("invalid pattern: {e}"))),
     };
     let excludes = exclude_patterns(args);
@@ -566,30 +624,46 @@ pub(crate) async fn glob_reported<F: FsReadDyn + FsListDyn + FsMetaDyn>(
     // The report reads the walker's RAW set (an excluded file is still a
     // file the walker returned), and an author's `exclude:` silences the
     // directories it names — that drop is the author's own.
-    let dropped: Vec<String> = dropped_directories(fs, root, rel_pattern, &walked)
-        .await
-        .into_iter()
-        .filter(|p| !silenced(p))
+    let LeftOut { dropped, hidden } = left_out(fs, root, rel_pattern, &walked).await;
+    let dropped: Vec<String> = dropped.into_iter().filter(|p| !silenced(p)).collect();
+    // An exclusion names what is inside a folder (`**/.cache/**`) as often as the folder.
+    let hidden: Vec<String> = (hidden.into_iter())
+        .filter(|p| !silenced(p) && !silenced(&format!("{p}/_")))
         .collect();
     // A walk rooted outside every state folder never reaches into one (spec 10 §The state
     // folder): what lies in one leaves the value and the report without a word.
     let dropped = boundary.walk_keeps(fs, &walk_root, dropped).await;
+    let hidden = boundary.walk_keeps(fs, &walk_root, hidden).await;
     let walked = boundary.walk_keeps(fs, &walk_root, walked).await;
     let mut paths: Vec<String> = walked.into_iter().filter(|p| !silenced(p)).collect();
     paths.sort();
     Ok(Globbed {
         paths: serde_json::Value::Array(paths.into_iter().map(serde_json::Value::String).collect()),
-        warning: dropped_warning(pattern, &dropped),
+        warning: skipped::joined([
+            dropped_warning(pattern, &dropped),
+            skipped::hidden_warning("nika:glob", &hidden),
+            braces,
+        ]),
     })
 }
 
-/// The directories under `root` that match `pattern` — the entries the
-/// kernel walk never returns (`FsListDyn::glob` yields non-directory
-/// entries only), named so a `*.md` that also matched a folder called
-/// `item-07.md` cannot settle as a bare success (V9 wave 3 · p10: a
-/// 12-candidate batch fanned over 11 and the trace read `succeeded`).
-/// The grammar is the walker's own (`globset` · `literal_separator`) —
-/// a second spelling would drift.
+/// What a walk left out of its answer.
+#[derive(Default)]
+struct LeftOut {
+    /// The directories that matched the pattern.
+    dropped: Vec<String>,
+    /// The hidden folders it did not enter (#2440).
+    hidden: Vec<String>,
+}
+
+/// The directories under `root` that match `pattern`, and the hidden
+/// folders the walk passed by where the pattern could have matched —
+/// the entries the kernel walk never returns (`FsListDyn::glob` yields
+/// non-directory entries only), named so a `*.md` that also matched a
+/// folder called `item-07.md` cannot settle as a bare success (V9 wave
+/// 3 · p10: a 12-candidate batch fanned over 11 and the trace read
+/// `succeeded`). The grammar is the walker's own (`globset` ·
+/// `literal_separator`) — a second spelling would drift.
 ///
 /// A single-segment pattern (`*.md`) needs neither descent nor stat: the
 /// walker returned EVERY matching non-directory child of the root, so a
@@ -605,22 +679,23 @@ pub(crate) async fn glob_reported<F: FsReadDyn + FsListDyn + FsMetaDyn>(
 /// had long settled. Advisory by design: a listing that fails names
 /// nothing — the value has already settled; this only decides what the
 /// frame SAYS.
-async fn dropped_directories<F: FsReadDyn + FsListDyn + FsMetaDyn>(
+async fn left_out<F: FsReadDyn + FsListDyn + FsMetaDyn>(
     fs: &F,
     root: &Path,
     pattern: &str,
     returned: &[String],
-) -> Vec<String> {
+) -> LeftOut {
     let Ok(matcher) = globset::GlobBuilder::new(pattern)
         .literal_separator(true)
         .build()
         .map(|glob| glob.compile_matcher())
     else {
-        return Vec::new();
+        return LeftOut::default();
     };
     let returned: BTreeSet<&str> = returned.iter().map(String::as_str).collect();
     let descend = pattern.contains('/') || pattern.contains("**");
     let mut dropped = Vec::new();
+    let mut hidden = Vec::new();
     // The root's canonical form, computed once: a child is a real member of
     // the walk only when its own canonical path is this root plus its
     // relative path (`std::fs::canonicalize` resolves every link on the way).
@@ -662,25 +737,29 @@ async fn dropped_directories<F: FsReadDyn + FsListDyn + FsMetaDyn>(
             if canonical != canonical_root.join(rel) {
                 continue;
             }
-            if hit {
-                dropped.push(text);
-            }
-            let hidden = child
+            let is_hidden = child
                 .file_name()
                 .is_some_and(|name| name.as_encoded_bytes().first() == Some(&b'.'));
-            if !hidden {
+            if is_hidden {
+                if skipped::is_worth_naming(rel) && skipped::may_hold_a_match(pattern, rel) {
+                    hidden.push(text.clone());
+                }
+            } else {
                 stack.push(child);
+            }
+            if hit {
+                dropped.push(text);
             }
         }
     }
     dropped.sort();
-    dropped
+    hidden.sort();
+    LeftOut { dropped, hidden }
 }
 
 /// The OBS-E sentence for the directories a glob left out — the first
 /// five named, the rest counted (a warning is a line, not a listing).
 fn dropped_warning(pattern: &str, dropped: &[String]) -> Option<String> {
-    const NAMED: usize = 5;
     let n = dropped.len();
     if n == 0 {
         return None;
@@ -690,15 +769,7 @@ fn dropped_warning(pattern: &str, dropped: &[String]) -> Option<String> {
     } else {
         ("directories", "were")
     };
-    let mut names = dropped
-        .iter()
-        .take(NAMED)
-        .cloned()
-        .collect::<Vec<_>>()
-        .join(", ");
-    if n > NAMED {
-        let _ = write!(names, " (+{} more)", n - NAMED);
-    }
+    let names = skipped::named(dropped);
     Some(format!(
         "nika:glob returns files only · {n} {noun} also matched `{pattern}` and {verb} left out: {names}"
     ))
@@ -710,52 +781,6 @@ fn dropped_warning(pattern: &str, dropped: &[String]) -> Option<String> {
 /// any pattern that has one · `.` otherwise (see [`split_pattern_root`]).
 pub(crate) fn glob_walk_root(pattern: &str) -> Cow<'_, str> {
     split_pattern_root(pattern).0
-}
-
-/// Split a glob `pattern` into the directory to walk FROM and the pattern
-/// to match relative to it.
-///
-/// EVERY pattern is re-rooted at its longest literal directory prefix
-/// (every leading component up to the first one containing a glob meta
-/// char `*`/`?`/`[`) and the remainder becomes the relative pattern:
-/// `/tmp/x/file.txt` → (`/tmp/x`, `file.txt`) · `/data/**/*.rs` →
-/// (`/data`, `**/*.rs`) · `hiring/inbox/*.md` → (`./hiring/inbox`,
-/// `*.md`). Without this the kernel's root-relative matcher could never
-/// see an absolute pattern match (silent `[]`), and a RELATIVE pattern
-/// walked — and permits-gated — the WHOLE cwd instead of the directory
-/// the author named. The relative root keeps its `./` prefix so every
-/// returned path keeps the exact historical byte shape (`./items/a.md` —
-/// run traces and registry oracles hash these strings).
-fn split_pattern_root(pattern: &str) -> (Cow<'_, str>, &str) {
-    if !Path::new(pattern).is_absolute() {
-        // Strip a leading `./` — the walker matches against the root-RELATIVE
-        // path of each entry (`strip_prefix(".")` → no `./` segment), so a
-        // retained `./` in the pattern matches NOTHING (`./**/*.rs` → silent
-        // `[]`). The spec's own example uses the `./`-prefixed form, so
-        // `./**/*.rs` MUST behave exactly like `**/*.rs`.
-        let p = pattern.strip_prefix("./").unwrap_or(pattern);
-        let first_meta = p.find(['*', '?', '[']).unwrap_or(p.len());
-        return match p[..first_meta].rfind('/') {
-            // No literal directory prefix — the cwd IS the root.
-            None => (Cow::Borrowed("."), p),
-            Some(i) => (Cow::Owned(format!("./{}", &p[..i])), &p[i + 1..]),
-        };
-    }
-    // Find the byte offset of the last `/` BEFORE the first glob meta char —
-    // everything up to and including it is the literal directory root.
-    let first_meta = pattern.find(['*', '?', '[']).unwrap_or(pattern.len());
-    let split_at = pattern[..first_meta].rfind('/').unwrap_or(0);
-    if split_at == 0 {
-        // The meta char (or the whole pattern) sits in the root segment —
-        // walk from `/` with the full path-after-root as the pattern.
-        return (
-            Cow::Borrowed("/"),
-            pattern.strip_prefix('/').unwrap_or(pattern),
-        );
-    }
-    let root = &pattern[..split_at];
-    let rel = &pattern[split_at + 1..];
-    (Cow::Borrowed(root), rel)
 }
 
 /// Read `exclude:` as either a single pattern string OR a list of them
@@ -853,11 +878,11 @@ fn simple_glob(pattern: &str, text: &str) -> bool {
 /// inexpressible (a file path died at run as GREP-001 after a green
 /// check · the directory path failed SEC-004 against the tight grant),
 /// and the only check-clean spelling widened the boundary to the tree.
-pub(crate) async fn grep<F: FsReadDyn + FsListDyn + FsMetaDyn>(
+pub(crate) async fn grep_reported<F: FsReadDyn + FsListDyn + FsMetaDyn>(
     fs: &F,
     boundary: &FsBoundary,
     args: &Args,
-) -> BuiltinOutcome {
+) -> Result<Grepped, BuiltinFailure> {
     const C: &str = "NIKA-BUILTIN-GREP-001";
     let pattern = req_str(args, "pattern", C)?;
     let root = args
@@ -883,6 +908,16 @@ pub(crate) async fn grep<F: FsReadDyn + FsListDyn + FsMetaDyn>(
     // A walk rooted outside every state folder never reaches into one (spec 10 §The state
     // folder): a file in one, as named or as resolved, is left out without a word.
     let skips = !one_file && boundary.walk_skips_state_folders(fs, root).await;
+    let hidden = if one_file {
+        Vec::new()
+    } else {
+        let walked: Vec<String> = (files.iter())
+            .map(|file| file.to_string_lossy().into_owned())
+            .collect();
+        let hidden = left_out(fs, Path::new(root), "**", &walked).await.hidden;
+        boundary.walk_keeps(fs, root, hidden).await
+    };
+    let mut unread = skipped::Unread::default();
     let mut hits = Vec::new();
     for file in files {
         if skips && in_state_folder(fs, &file.to_string_lossy()).await {
@@ -896,16 +931,25 @@ pub(crate) async fn grep<F: FsReadDyn + FsListDyn + FsMetaDyn>(
         // boundary short-circuits to Ok (the engine floor · MockFs tests are
         // unaffected). Refuse an out-of-boundary leaf before reading it:
         // skipping it would report an incomplete search as a successful one.
-        boundary
-            .enforce(fs, &file.to_string_lossy(), FsAccess::Read)
-            .await?;
-        // The walk yields directories (EISDIR), binary files (InvalidData),
-        // raced deletions (NotFound) and unreadable entries alike — grep
-        // semantics skip them all (`grep -rs`): the spec allocates only
-        // GREP-001 (invalid pattern) and no partial-result warning channel
-        // exists at v0.1, so the skip is deliberate and total.
-        let Ok(text) = fs.read_to_string(&file).await else {
-            continue;
+        // Nothing stands at a link that leads nowhere, or back to itself: no grant is asked for it.
+        // The read below, judged again as it opens, passes over it.
+        let folder = (!one_file).then_some(root);
+        if fs.metadata(&file).await.is_ok() {
+            boundary
+                .enforce_within(fs, &file.to_string_lossy(), FsAccess::Read, folder)
+                .await?;
+        }
+        // The walk yields binary files and files in another encoding
+        // (InvalidData), raced deletions (NotFound) and unreadable entries
+        // alike — grep semantics skip them all (`grep -rs`): the spec
+        // allocates only GREP-001 (invalid pattern). The skip is total, and
+        // said: the warning beside the value names what was not searched.
+        let text = match fs.read_to_string(&file).await {
+            Ok(text) => text,
+            Err(error) => {
+                unread.note(fs, &file, &error).await;
+                continue;
+            }
         };
         let path = file.to_string_lossy().into_owned();
         for (n, line) in text.lines().enumerate() {
@@ -926,7 +970,23 @@ pub(crate) async fn grep<F: FsReadDyn + FsListDyn + FsMetaDyn>(
         };
         key(a).cmp(&key(b))
     });
-    Ok(serde_json::Value::Array(hits))
+    Ok(Grepped {
+        hits: serde_json::Value::Array(hits),
+        warning: skipped::joined([
+            unread.warning(),
+            skipped::hidden_warning("nika:grep", &hidden),
+        ]),
+    })
+}
+
+/// [`grep_reported`]'s value alone.
+#[cfg(test)]
+pub(crate) async fn grep<F: FsReadDyn + FsListDyn + FsMetaDyn>(
+    fs: &F,
+    boundary: &FsBoundary,
+    args: &Args,
+) -> BuiltinOutcome {
+    (grep_reported(fs, boundary, args).await).map(|found| found.hits)
 }
 
 fn build_regex(pattern: &str, case_insensitive: bool) -> Result<regex::Regex, regex::Error> {

@@ -46,15 +46,18 @@ impl CharToByte {
         // this u32::MAX limit is a SPAN-CORRECTNESS bound, distinct from the
         // DoS bounds below. The untrusted-input guard SET is now complete —
         // all checked BEFORE marked-yaml allocates/recurses:
-        //   • source byte cap        `MAX_SOURCE_BYTES` (4 MiB · memory)
-        //   • indentation depth cap  `MAX_INDENT_BYTES` (block stack-safety)
+        //   • the source bounds of `nika_vocab::source_bounds`, shared by
+        //     every YAML reader: the byte cap (4 MiB · memory), each line's
+        //     indentation and compact block run, and the whole document's
+        //     nesting (stack-safety · read from the reader's event stream)
         //   • YAML value nesting cap  `value::MAX_VALUE_DEPTH` (walker + Drop)
         //   • task-count cap         `tasks::MAX_TASKS` (analyzer DAG passes)
         // (empirical anchor: unbounded block nesting overflowed the stack at
         // ~3000 levels.) marked-yaml 0.8 does not expand anchors/aliases, so
-        // the billion-laughs vector is closed and its flow parser self-limits
-        // recursion (~150). What REMAINS pre-`nika serve` is policy, not
-        // safety: per-tenant quotas + a wall-clock parse timeout.
+        // the billion-laughs vector is closed; its reader caps flow nesting
+        // at 255 levels and the document bound holds every level, block or
+        // flow. What REMAINS pre-`nika serve` is policy, not safety:
+        // per-tenant quotas + a wall-clock parse timeout.
         if source.len() > u32::MAX as usize {
             return Err(SchemaError::YamlSyntax {
                 message: format!(
@@ -149,24 +152,10 @@ fn line_table(source: &str) -> Vec<(u32, u32)> {
     lines
 }
 
-/// The source's lines, each with the byte offset where it starts and
-/// without its break, split where yaml-rust2 breaks a line (as
-/// [`line_table`] does): `\r\n` once, a lone `\r`, a `\n`. The pre-parse
-/// bounds judge these lines, so they judge the lines the reader scans.
-pub(super) fn yaml_lines(source: &str) -> impl Iterator<Item = (usize, &str)> {
-    let mut rest = Some((0_usize, source));
-    std::iter::from_fn(move || {
-        let (start, text) = rest?;
-        if let Some(at) = text.find(['\r', '\n']) {
-            let skip = if text[at..].starts_with("\r\n") { 2 } else { 1 };
-            rest = Some((start + at + skip, &text[at + skip..]));
-            Some((start, &text[..at]))
-        } else {
-            rest = None;
-            Some((start, text))
-        }
-    })
-}
+// The source's lines, split where yaml-rust2 breaks a line (as
+// [`line_table`] does): the pre-parse bounds judge these lines, so they
+// judge the lines the reader scans.
+pub(super) use nika_vocab::source_bounds::lines as yaml_lines;
 
 /// Convert a `marked_yaml::Span` into our span (attached to `file_id`).
 ///

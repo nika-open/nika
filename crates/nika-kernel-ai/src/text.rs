@@ -5,6 +5,61 @@
 //! report or notice. One fold for every crate that shows such words, so no two of them disagree
 //! on what a terminal may be sent.
 
+use std::collections::BTreeSet;
+
+/// What a key, or any value shaped like one, reads as.
+pub(crate) const WITHHELD: &str = "[withheld]";
+
+/// The shortest piece of a key that [`without_key`] withholds.
+const KEY_PIECE: usize = 6;
+
+/// The shortest key that [`without_key`] withholds: a shorter one stands in plain words.
+const KEY_SHORTEST: usize = 3;
+
+/// The words of a provider's refusal never hold the key: `text`, where `key` and every piece of
+/// it of 6 characters or more read `[withheld]`. The rest is kept as written, or on [`one_line`]
+/// when the key only shows there. A key of 1 or 2 characters is left alone.
+#[must_use]
+pub fn without_key(text: &str, key: &str) -> String {
+    let folded = one_line(key);
+    if folded.chars().count() < KEY_SHORTEST {
+        return text.to_owned();
+    }
+    // Each reads the words as they came, so neither reads a mark of the other.
+    let kept = without_pieces(text, key);
+    let shown = without_pieces(&one_line(text), &folded);
+    if one_line(&kept) == shown {
+        kept
+    } else {
+        shown
+    }
+}
+
+fn without_pieces(text: &str, key: &str) -> String {
+    let hidden: BTreeSet<&str> = pieces(key).map(|(_, piece)| piece).collect();
+    if hidden.is_empty() {
+        return text.replace(key, WITHHELD);
+    }
+    let mut kept = String::with_capacity(text.len());
+    let mut hidden_to = None;
+    for (at, piece) in pieces(text).filter(|(_, piece)| hidden.contains(piece)) {
+        if hidden_to.is_none_or(|end| at > end) {
+            kept.push_str(&text[hidden_to.unwrap_or(0)..at]);
+            kept.push_str(WITHHELD);
+        }
+        hidden_to = Some(at + piece.len());
+    }
+    kept.push_str(&text[hidden_to.unwrap_or(0)..]);
+    kept
+}
+
+/// Every run of [`KEY_PIECE`] characters of `text`, with the byte it starts at.
+fn pieces(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let starts = text.char_indices().map(|(at, _)| at);
+    let ends = starts.clone().chain([text.len()]).skip(KEY_PIECE);
+    starts.zip(ends).map(|(from, to)| (from, &text[from..to]))
+}
+
 /// Whether `word` is shaped like a key: a known key prefix (`sk-`, `ghp_`…), a run of 32 or more
 /// letters and digits, a run of 16 or more mixing both, or a UUID. The shape the provider errors
 /// withhold by; a program or a host shaped so is never shown, its ask refused.
@@ -140,6 +195,50 @@ pub fn blank(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The words of a provider's refusal never hold the key, nor 6 characters of it in a row.
+    #[test]
+    fn the_words_of_a_refusal_never_hold_the_key() {
+        const KEY: &str = "sk-fixture-Zq7Rt9LmXw2Vb4Nc6Kd8Pf1Gh3Js5";
+        let split: String = KEY.chars().flat_map(|c| [c, '\u{200B}']).collect();
+        for (said, kept) in [
+            (
+                format!("Bearer {KEY} is refused"),
+                "Bearer [withheld] is refused",
+            ),
+            (format!("{KEY}{KEY}"), "[withheld]"),
+            (format!("ends with {}", &KEY[31..]), "ends with [withheld]"),
+            (
+                format!("starts with {}", &KEY[..6]),
+                "starts with [withheld]",
+            ),
+            (format!("a\n{} b", &KEY[12..24]), "a\n[withheld] b"),
+            (
+                format!("x{}y{}", &KEY[..9], &KEY[20..30]),
+                "x[withheld]y[withheld]",
+            ),
+            (format!("read as {split}."), "read as [withheld]."),
+            (format!("{}***{}", &KEY[..5], &KEY[36..]), "sk-fi***3Js5"),
+            ("no such\n  model".to_owned(), "no such\n  model"),
+        ] {
+            assert_eq!(without_key(&said, KEY), kept);
+        }
+        assert_eq!(
+            without_key("clé-été-hiver refusée", "clé-été-hiver"),
+            "[withheld] refusée"
+        );
+        for (said, key, kept) in [
+            ("this key is withheld", "withheld", "this key is [withheld]"),
+            ("this key is withheld", "held", "this key is with[withheld]"),
+            ("go with [it]", "with", "go [withheld] [it]"),
+            ("key k12 refused", "k12", "key [withheld] refused"),
+            ("this key is refused", "is", "this key is refused"),
+            ("key refused", "", "key refused"),
+            ("key refused", " \n ", "key refused"),
+        ] {
+            assert_eq!(without_key(said, key), kept, "{key}");
+        }
+    }
 
     /// A key's shapes, and words that are none.
     #[test]

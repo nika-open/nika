@@ -33,6 +33,7 @@ mod schedule_manage;
 mod scheduler;
 mod session;
 mod sse;
+mod stall;
 mod store;
 mod trace_verdict;
 
@@ -390,6 +391,14 @@ pub trait ExecutionBackend: Send + Sync + 'static {
         None
     }
 
+    /// Whether this backend runs `mcp:` tools (`true`, the default: only the backend knows what
+    /// it composes). A resident whose backend runs none refuses at admission a workflow whose run
+    /// is certain to end on such a call, its children's included; any other is admitted, and a
+    /// call it reaches fails its task.
+    fn runs_mcp_tools(&self) -> bool {
+        true
+    }
+
     /// Execute a new attempt of a job that resumes its interrupted attempt
     /// (ADR-156 §3): the tasks that attempt's journal completed are served
     /// from it and the others run. `interrupted` names that attempt's
@@ -614,9 +623,10 @@ impl ResidentAuthority {
         let schedule_wake = Arc::new(Notify::new());
         let project_refusals = scheduler::ProjectRefusals::default();
         let cancellations = Arc::new(ActiveCancellations::default());
+        let service = admission_service(config.snapshot_limits(), backend.runs_mcp_tools());
         let state = Arc::new(AuthorityState {
             store: store_actor.handle(),
-            service: ExecutionService::new(config.snapshot_limits()),
+            service,
             backend,
             limits: config.limits(),
             snapshot_limits: config.snapshot_limits(),
@@ -682,6 +692,18 @@ impl ResidentAuthority {
     }
 }
 
+/// The admission every door of the resident shares: jobs, checks, cost reviews and schedules.
+/// A backend that runs no `mcp:` tool has a workflow that is certain to end on one refused there,
+/// with its reason, rather than admitted and failed at that call.
+const fn admission_service(limits: SnapshotLimits, runs_mcp_tools: bool) -> ExecutionService {
+    let service = ExecutionService::new(limits);
+    if runs_mcp_tools {
+        service
+    } else {
+        service.without_mcp_tools("nika serve")
+    }
+}
+
 fn store_control_capacity(limits: ServerLimits) -> usize {
     // HTTP mutations remain bounded and may fail fast when this ingress queue
     // is full. Internal lifecycle controls use reliable backpressure instead.
@@ -700,8 +722,9 @@ impl BoundServer {
     ///
     /// # Errors
     /// Refuses unacknowledged remote binds, unsafe credential sources,
-    /// inaccessible held roots, or bind failure. No listener is created until
-    /// the supplied authority has already recovered.
+    /// inaccessible held roots, a served folder that is not in the authority's
+    /// project, or bind failure. No listener is created until the supplied
+    /// authority has already recovered.
     pub async fn attach(
         config: ServerConfig,
         authority: &ResidentAuthority,
@@ -724,7 +747,7 @@ impl BoundServer {
         let registry_scope = registry::registry_scope(
             authority.state.workflow_root.get().map(PathBuf::as_path),
             config.workflow_root(),
-        );
+        )?;
         // The project root the Session door and the cost review hold: its MCP pins are what a
         // compile that names no observed world judges an `mcp:` step on.
         let project_root = (authority.state.workflow_root.get().cloned())
@@ -1199,8 +1222,12 @@ async fn drain_authority(
     }
 }
 
+/// Serve the one request of a connection. A request whose headers do not come within the request
+/// timeout ends it, and so does a response its caller stopped reading for a longer time
+/// ([`stall::SILENT`]).
 async fn serve_connection(stream: TcpStream, state: Arc<AppState>) {
     let timeout = state.limits.request_timeout();
+    let stream = stall::WriteStall::new(stream, state.limits.silent_caller());
     let max_headers = state.limits.max_headers();
     let service = service_fn(move |request| route::handle(request, Arc::clone(&state)));
     let mut builder = http1::Builder::new();
@@ -1667,6 +1694,8 @@ mod registry_tests;
 mod result_tests;
 #[cfg(test)]
 mod retention_tests;
+#[cfg(test)]
+mod retry_effect_tests;
 #[cfg(test)]
 mod retry_route_tests;
 #[cfg(test)]

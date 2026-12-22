@@ -128,18 +128,34 @@ fn said(failure: &BuiltinFailure) -> (&'static str, Option<RequestFailure>, bool
     (failure.code, failure.failure, failure.transient)
 }
 
+/// A redirect status that names nowhere to go is the answer's own status: `status` with its
+/// `status_code` when the call does not accept it, data when it does (#2431).
+#[tokio::test]
+async fn a_redirect_that_leads_nowhere_keeps_its_status() {
+    let moved = || reply("302 Found", "moved");
+    let addr = serve(Duration::ZERO, vec![moved(), moved()]).await;
+    let http = loopback(|_| {});
+    let refused = fetch_over(&http, &json!({"url": format!("http://{addr}/")}), None)
+        .await
+        .expect_err("a 302 is not a 2xx");
+    assert_eq!(said(&refused), (FETCH, Some(RequestFailure::Status), false));
+    assert_eq!(refused.details, Some(json!({"status_code": 302})));
+    let accepted = json!({"url": format!("http://{addr}/"), "mode": "raw",
+                          "response": {"accept": [302]}});
+    let read = fetch_over(&http, &accepted, None).await.expect("accepted");
+    assert_eq!(
+        read,
+        json!({"status_code": 302, "url": format!("http://{addr}/"), "body": "moved"})
+    );
+}
+
 /// A port nothing listens on: the connection is refused, `connect`, retryable for a GET.
 #[tokio::test]
 async fn a_refused_connection_is_connect() {
-    let closed = {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind loopback");
-        listener.local_addr().expect("addr")
-    };
+    // The system never gives port 1 to another test.
     let failure = fetch_over(
         &loopback(|_| {}),
-        &json!({"url": format!("http://{closed}/"), "mode": "raw"}),
+        &json!({"url": "http://127.0.0.1:1/", "mode": "raw"}),
         None,
     )
     .await
@@ -213,6 +229,42 @@ async fn a_name_that_leads_nowhere_is_dns() {
     .await
     .expect_err("no address");
     assert_eq!(said(&failure), (FETCH, Some(RequestFailure::Dns), true));
+}
+
+/// A redirect to a scheme other than http and https is refused by the floor, on its scheme: the
+/// message names it, and says nothing of where the URL would lead (#2585). An address of the
+/// floor keeps its words.
+#[tokio::test]
+async fn a_redirect_to_another_scheme_is_refused_on_its_scheme() {
+    for (location, says, never) in [
+        (
+            "market://details?id=org.example.app",
+            "its scheme is `market`, not `http` or `https`",
+            "private",
+        ),
+        (
+            "http://192.168.0.1/",
+            "resolves to a loopback/private/metadata target",
+            "scheme",
+        ),
+    ] {
+        let at = serve(Duration::ZERO, vec![redirect(location)]).await;
+        let mut config = nika_http::HttpConfig::new();
+        config.net = nika_http::NetBoundary::Declared(vec!["127.0.0.1".to_owned()]);
+        let http = nika_http::ReqwestHttp::with_config(config).expect("client builds");
+        let call = json!({"url": format!("http://{at}/"), "mode": "raw"});
+        let failure = fetch_over(&http, &call, None)
+            .await
+            .expect_err("a refused hop");
+        assert_eq!(said(&failure), ("NIKA-SEC-005", None, false));
+        assert_eq!(
+            failure.details, None,
+            "the spec keeps details off this code"
+        );
+        assert!(failure.message.contains(says), "{}", failure.message);
+        assert!(failure.message.contains(location), "{}", failure.message);
+        assert!(!failure.message.contains(never), "{}", failure.message);
+    }
 }
 
 /// A server that does not speak TLS, spoken TLS to: the handshake fails, `tls`.

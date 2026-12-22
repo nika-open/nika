@@ -10,7 +10,7 @@ affects_crates: ["nika-runtime", "nika-runtime-guard"]
 affects_layers: ["L3"]
 supersedes: []
 superseded_by: []
-related: ["ADR-127", "ADR-154", "ADR-110"]
+related: ["ADR-127", "ADR-154", "ADR-110", "ADR-162"]
 requires: ["ADR-110"]
 ---
 

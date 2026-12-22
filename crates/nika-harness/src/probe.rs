@@ -35,6 +35,9 @@ pub struct AdapterProbeRow {
     /// The version the probe read, inside the pin (None = binary
     /// absent or outside the pin — `note` names which).
     pub version: Option<(u32, u32)>,
+    /// Whether an `infer:` over ACP is admitted on the exact release that answered
+    /// ([`AdapterProbeRow::way_out`]).
+    pub(crate) infer_over_acp: bool,
     /// The auth surface's verdict: `Some(true)` a configured auth witness
     /// exists, `Some(false)` the surface says none, `None` the surface itself
     /// is unreadable here. Token validity is judged by the harness session.
@@ -99,11 +102,20 @@ pub(crate) fn deadline_from(set: Option<&str>) -> std::time::Duration {
         .map_or(DEFAULT_DEADLINE, std::time::Duration::from_secs)
 }
 
+/// What a failure that names the probe deadline says after it: the variable that sets this
+/// wait, the one remedy of a machine that is only slow (#2507). A test holds it to
+/// [`DEADLINE_ENV`] and [`MAX_DEADLINE_SECS`].
+pub(crate) const DEADLINE_REMEDY: &str =
+    "`NIKA_HARNESS_PROBE_SECS` sets this wait, up to 600 seconds";
+
 /// The failure a probe that did not answer inside [`deadline`] leaves (`what` names the probe
 /// and the adapter): unknown and transient, never « not installed ».
 pub(crate) fn unanswered(what: &str) -> HarnessError {
     HarnessError::Session {
-        reason: format!("{what} did not answer in {}s", deadline().as_secs()),
+        reason: format!(
+            "{what} did not answer in {}s; {DEADLINE_REMEDY}",
+            deadline().as_secs()
+        ),
     }
 }
 
@@ -240,7 +252,20 @@ pub struct PresenceFact {
 /// and admission can never disagree on « signed in ».
 #[must_use]
 pub fn presence_facts(rows: Vec<AdapterRow>) -> Vec<PresenceFact> {
-    presence_facts_with(rows, &login_check_sync)
+    presence_facts_within(rows, LOGIN_CHECK_DEADLINE)
+}
+
+/// [`presence_facts`] for a caller that cannot wait: every login command is asked at once and
+/// stopped after `within`. One that did not answer leaves [`LoginCheck::Unanswered`], which the
+/// caller states as not checked, never as signed out.
+#[must_use]
+pub fn presence_facts_within(
+    rows: Vec<AdapterRow>,
+    within: std::time::Duration,
+) -> Vec<PresenceFact> {
+    presence_facts_with(rows, &|surface, passthrough| {
+        login_check_sync(surface, passthrough, within)
+    })
 }
 
 /// [`presence_facts`] over an INJECTED login probe — the pure half
@@ -346,7 +371,11 @@ fn product_hidden(row: &AdapterRow, hosts: Hosts) -> bool {
 /// one-shot current-thread runtime hosted by a scoped thread, so the
 /// census can run inside an async context (the serve worker) without
 /// a runtime-in-runtime panic. A home-file surface runs no command.
-fn login_check_sync(surface: &AuthProbe, passthrough: &[String]) -> LoginCheck {
+fn login_check_sync(
+    surface: &AuthProbe,
+    passthrough: &[String],
+    within: std::time::Duration,
+) -> LoginCheck {
     let AuthProbe::Command { command, args } = surface else {
         return LoginCheck::Unreadable;
     };
@@ -359,7 +388,7 @@ fn login_check_sync(surface: &AuthProbe, passthrough: &[String]) -> LoginCheck {
                 let Ok(rt) = rt else {
                     return LoginCheck::Unreadable;
                 };
-                rt.block_on(login_of(command, args, passthrough))
+                rt.block_on(login_of(command, args, passthrough, within))
             })
             .join()
             .unwrap_or(LoginCheck::Unreadable)
@@ -408,6 +437,7 @@ pub fn probe_adapters_sync(rows: Vec<AdapterRow>) -> Vec<AdapterProbeRow> {
             .map(|row| AdapterProbeRow {
                 id: row.adapter.id.clone(),
                 version: None,
+                infer_over_acp: false,
                 authenticated: None,
                 package: row.package.to_owned(),
                 note: "could not start the probe runtime".to_owned(),
@@ -422,13 +452,15 @@ pub fn probe_adapters_sync(rows: Vec<AdapterRow>) -> Vec<AdapterProbeRow> {
 
 async fn probe_one(row: AdapterRow) -> AdapterProbeRow {
     let harness = SpawnedHarness::new(row.adapter.clone());
-    let (version, note) = match harness.probe_version().await {
+    let ((version, infer_over_acp), note) = match harness.probe_seen().await {
         Ok(seen) => (seen, String::new()),
-        Err(e) => (None, e.to_string()),
+        Err(e) => ((None, false), e.to_string()),
     };
     let passthrough = &row.adapter.passthrough_env;
     let login = match row.auth {
-        AuthProbe::Command { command, args } => Some(login_of(command, args, passthrough).await),
+        AuthProbe::Command { command, args } => {
+            Some(login_of(command, args, passthrough, LOGIN_CHECK_DEADLINE).await)
+        }
         AuthProbe::HomeFile(_) | AuthProbe::NoAccount => None,
     };
     let authenticated = match login {
@@ -442,6 +474,7 @@ async fn probe_one(row: AdapterRow) -> AdapterProbeRow {
     AdapterProbeRow {
         id: row.adapter.id.clone(),
         version,
+        infer_over_acp,
         authenticated,
         package: row.package.to_owned(),
         note,
@@ -451,7 +484,7 @@ async fn probe_one(row: AdapterRow) -> AdapterProbeRow {
     }
 }
 
-fn binary_on_path(name: &str) -> bool {
+pub(crate) fn binary_on_path(name: &str) -> bool {
     #[allow(clippy::disallowed_methods)] // PATH walk · presence only
     let path = std::env::var_os("PATH");
     binary_in(path.as_deref(), name, Hosts::from_env())
@@ -512,7 +545,9 @@ async fn probe_auth_with(
             Some(std::path::Path::new(home?).join(rel).exists())
         }
         AuthProbe::Command { command, args } => {
-            login_of(command, args, passthrough).await.signed_in()
+            login_of(command, args, passthrough, LOGIN_CHECK_DEADLINE)
+                .await
+                .signed_in()
         }
         // No account is needed, so none is missing.
         AuthProbe::NoAccount => Some(true),
@@ -520,18 +555,15 @@ async fn probe_auth_with(
 }
 
 /// The login command's answer under this process's environment, composed as the ACP spawn's.
-async fn login_of(command: &str, args: &[&str], passthrough: &[String]) -> LoginCheck {
+async fn login_of(
+    command: &str,
+    args: &[&str],
+    passthrough: &[String],
+    within: std::time::Duration,
+) -> LoginCheck {
     let parent = crate::spawn::process_parent();
     let hosts = Hosts::from_env();
-    login_check(
-        command,
-        args,
-        &parent,
-        passthrough,
-        LOGIN_CHECK_DEADLINE,
-        hosts,
-    )
-    .await
+    login_check(command, args, &parent, passthrough, within, hosts).await
 }
 
 /// One login command run within `deadline`, its exit code the whole verdict: a check that
@@ -868,6 +900,26 @@ mod tests {
         }
     }
 
+    /// #2507 · an unanswered probe names its remedy, in the words of the variable and of the
+    /// longest wait it may set, and stays the transient class a task's `retry:` replays.
+    #[test]
+    fn an_unanswered_probe_names_the_variable_that_sets_its_wait() {
+        assert_eq!(
+            DEADLINE_REMEDY,
+            format!("`{DEADLINE_ENV}` sets this wait, up to {MAX_DEADLINE_SECS} seconds")
+        );
+        let HarnessError::Session { reason } = unanswered("adapter `codex`: codex mcp list") else {
+            panic!("an unanswered probe is a transient session failure")
+        };
+        assert_eq!(
+            reason,
+            format!(
+                "adapter `codex`: codex mcp list did not answer in {}s; {DEADLINE_REMEDY}",
+                deadline().as_secs()
+            )
+        );
+    }
+
     /// A Command-auth row is configured ONLY by its login command's
     /// answer (the S18 shape of 0.118.7: an installed codex was a
     /// « ready » seat and outranked a ready key): the probe is consulted
@@ -1031,9 +1083,34 @@ mod tests {
             command: "nika-no-such-binary-anywhere",
             args: &[],
         };
-        assert_eq!(login_check_sync(&yes, &[]), LoginCheck::SignedIn);
-        assert_eq!(login_check_sync(&no, &[]), LoginCheck::SignedOut);
-        assert_eq!(login_check_sync(&absent, &[]), LoginCheck::Unreadable);
+        assert_eq!(
+            login_check_sync(&yes, &[], LOGIN_CHECK_DEADLINE),
+            LoginCheck::SignedIn
+        );
+        assert_eq!(
+            login_check_sync(&no, &[], LOGIN_CHECK_DEADLINE),
+            LoginCheck::SignedOut
+        );
+        assert_eq!(
+            login_check_sync(&absent, &[], LOGIN_CHECK_DEADLINE),
+            LoginCheck::Unreadable
+        );
+    }
+
+    /// A caller that cannot wait gives its own bound: a command that has not answered by then is
+    /// stopped and unknown, never signed out.
+    #[test]
+    fn a_login_command_is_stopped_at_the_bound_its_caller_gives() {
+        let mute = AuthProbe::Command {
+            command: "sleep",
+            args: &["30"],
+        };
+        let within = std::time::Duration::from_millis(100);
+        let started = std::time::Instant::now();
+        let said = login_check_sync(&mute, &[], within);
+        assert_eq!(said, LoginCheck::Unanswered { within });
+        assert_eq!(said.signed_in(), None);
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
     }
 
     /// A login command's exit code is its whole verdict inside its deadline, at real time on
@@ -1176,6 +1253,7 @@ mod tests {
         let row = |version: Option<(u32, u32)>| AdapterProbeRow {
             id: "x".to_owned(),
             version,
+            infer_over_acp: false,
             authenticated: None,
             package: "p".to_owned(),
             note: String::new(),
@@ -1210,6 +1288,7 @@ mod tests {
         let row = |version: Option<(u32, u32)>, note: &str| AdapterProbeRow {
             id: "x".to_owned(),
             version,
+            infer_over_acp: false,
             authenticated: None,
             package: "p".to_owned(),
             note: note.to_owned(),
@@ -1341,6 +1420,10 @@ mod tests {
                 (
                     "claude-code",
                     "@agentclientprotocol/claude-agent-acp 0.118.1".to_owned()
+                ),
+                (
+                    "claude-code",
+                    "@agentclientprotocol/claude-agent-acp 0.119.0".to_owned()
                 ),
                 (
                     "claude-code",

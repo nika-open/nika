@@ -143,20 +143,145 @@ fn two_individually_admitting_patterns_compose_through_the_meet() {
 }
 
 /// `./data/*.txt` and `./data/item*` both admit `./data/item.txt` and
-/// neither contains the other: the meet stays empty and the refusal keeps
-/// its conservative wording, naming both files.
+/// neither contains the other: the run judges the file by each block on its
+/// own and reads it, so the check refuses nothing. A file one of them does
+/// not admit is refused, and that one is named.
 #[test]
-fn two_incomparable_patterns_still_fail_the_conservative_meet() {
+fn a_file_two_incomparable_patterns_admit_is_admitted_by_both() {
+    let (parent, child) = (read_grant("./data/*.txt"), read_grant("./data/item*"));
+    let read = |path: &str| composed(Some(&parent), Some(&child), &read_of(path));
+    let both = read("./data/item.txt");
+    assert!(both.composition.is_empty(), "{:?}", both.composition);
+    assert_eq!(
+        refusal(&read("./data/item.csv")),
+        parent_refusal("./data/item.csv")
+    );
+    let report = read("./data/other.txt");
+    let detail = refusal(&report);
+    assert!(
+        detail.contains(CHILD) && !detail.contains(PARENT),
+        "{detail}"
+    );
+}
+
+/// The jail of a program lists the grants both files hold together, so a file only a program opens
+/// needs one grant inside the other: two patterns that both admit it, neither inside the other,
+/// leave nothing the program can open. The same holds for an image a seat is shown, whose path
+/// the run judges by the names of that common boundary.
+#[test]
+fn two_incomparable_patterns_still_fail_the_conservative_meet_for_a_program() {
+    let block = |glob: &str| {
+        format!("{{ exec: [python3], tools: ['nika:read'], fs: {{ read: ['{glob}'] }} }}")
+    };
+    let judged = |parent: &str, child: &str, action: &str| {
+        composed(Some(&block(parent)), Some(&block(child)), action)
+    };
+    let script = "exec: { command: [python3, ./data/item.py] }";
+    let seat =
+        "agent: { prompt: look, vision: [{ source: file, path: ./data/item.png }], max_turns: 1 }";
+    for (parent, action) in [("./data/*.py", script), ("./data/*.png", seat)] {
+        let report = judged(parent, "./data/item*", action);
+        let detail = refusal(&report);
+        assert!(detail.contains("conservative"), "{detail}");
+        assert!(
+            detail.contains(PARENT) && detail.contains(CHILD),
+            "{detail}"
+        );
+        // One pattern inside the other leaves the narrower.
+        for (parent, child) in [("./data/**", "./data/item*"), ("./data/item*", "./data/**")] {
+            let report = judged(parent, child, action);
+            assert!(report.composition.is_empty(), "{:?}", report.composition);
+        }
+    }
+}
+
+/// A run starts a child only when the child's own check admits it, and that check compares words:
+/// the caller's check says so before the run, and names the file to change.
+#[test]
+fn a_child_that_spells_its_own_path_another_way_is_refused_by_its_callers_check() {
     let report = composed(
-        Some(&read_grant("./data/*.txt")),
-        Some(&read_grant("./data/item*")),
-        &read_of("./data/item.txt"),
+        Some(&read_grant("./**")),
+        Some(&read_grant("/srv/app/**")),
+        &read_of("./data/v.json"),
     );
     let detail = refusal(&report);
-    assert!(detail.contains("conservative"), "{detail}");
     assert!(
-        detail.contains(PARENT) && detail.contains(CHILD),
+        detail.contains(CHILD) && !detail.contains(PARENT),
         "{detail}"
+    );
+    assert!(
+        detail.contains("`./data/v.json`") && detail.contains("as the task writes the path"),
+        "{detail}"
+    );
+}
+
+/// The run judges a path by the place it leads to, whichever way each file spells it. The check
+/// refuses what the names alone settle, an absolute path under neither grant, and leaves the rest
+/// to the run: a grant of another kind may name the same folder, which only the disk says.
+#[test]
+fn a_path_outside_the_project_is_judged_by_its_name_or_left_to_the_run() {
+    let judged = |parent: &str, child: &str, path: &str| {
+        composed(
+            Some(&read_grant(parent)),
+            Some(&read_grant(child)),
+            &read_of(path),
+        )
+    };
+    for (parent, child, path) in [
+        ("/srv/data/**", "/srv/data/x.txt", "/srv/data/x.txt"),
+        ("/srv/data/**", "/srv/data/x*", "/srv/data/x.txt"),
+        ("/tmp/w/**", "/private/tmp/w/x", "/private/tmp/w/x"),
+        ("/private/tmp/**", "/tmp/w/x", "/tmp/w/x"),
+        ("../shared/**", "../shared/x.txt", "../shared/x.txt"),
+        // The project may stand under the folder the parent names.
+        ("/srv/app/**", "./data/x.txt", "./data/x.txt"),
+        ("./data/**", "/srv/app/data/x.txt", "/srv/app/data/x.txt"),
+        ("~/work/**", "/srv/x.txt", "/srv/x.txt"),
+    ] {
+        let report = judged(parent, child, path);
+        assert!(
+            report.composition.is_empty(),
+            "{parent} and {child}: {:?}",
+            report.composition
+        );
+    }
+    for (parent, path) in [
+        ("/srv/data/**", "/srv/other/x.txt"),
+        ("/private/tmp/w/**", "/tmp/other/x"),
+        ("../shared/**", "../other/x.txt"),
+    ] {
+        assert_eq!(refusal(&judged(parent, path, path)), parent_refusal(path));
+    }
+}
+
+/// A variable the caller does not pass on is left out of a child's programs with no failure of
+/// its own: the check says it, names the file to change, and refuses nothing.
+#[test]
+fn a_variable_the_parent_does_not_pass_is_said_and_never_refused() {
+    let child = "{ exec: [echo], env: [DEMO_NAME, CI_JOB_ID] }";
+    let hints = |parent: &str| {
+        let report = composed(Some(parent), Some(child), ECHO);
+        assert!(report.composition.is_empty(), "{:?}", report.composition);
+        (report.hints.into_iter())
+            .filter(|hint| hint.advice.contains("permits.env"))
+            .map(|hint| (hint.kind.to_owned(), hint.task, hint.advice))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        hints("{ exec: [echo], env: [CI_JOB_ID] }"),
+        vec![(
+            "permits".to_owned(),
+            "work".to_owned(),
+            format!(
+                "`{CHILD}` passes `DEMO_NAME` to its programs (`permits.env`), and a file above \
+                 it does not: they start without it · to pass it, add `DEMO_NAME` to \
+                 `permits.env` in `{PARENT}`"
+            )
+        )]
+    );
+    assert_eq!(
+        hints("{ exec: [echo], env: [CI_JOB_ID, DEMO_NAME] }"),
+        vec![]
     );
 }
 
@@ -232,10 +357,8 @@ fn a_narrower_glob_composes_and_a_wider_child_glob_stays_capped() {
 }
 
 /// Containment reads paths as the matcher does: the `./` spelling folds,
-/// case does not, and a grant naming `..` keeps the spelling-only meet with
-/// today's conservative refusal. Reads that leave the workspace (`..`
-/// escapes · absolute paths) infer no need here at all; their refusal stays
-/// the meet's and the run's (`nika-cap` · `NIKA-SEC-004`).
+/// case does not, and a `..` that stays in the project folds too, as the run
+/// that opens the file reads it.
 #[test]
 fn dot_spelling_case_and_climbs_follow_the_matcher() {
     let spelled = composed(
@@ -253,11 +376,10 @@ fn dot_spelling_case_and_climbs_follow_the_matcher() {
         Some(&read_grant("./references/../references/x.html")),
         &read_of("./references/x.html"),
     );
-    let detail = refusal(&climbing);
-    assert!(detail.contains("conservative"), "{detail}");
     assert!(
-        detail.contains(PARENT) && detail.contains(CHILD),
-        "{detail}"
+        climbing.composition.is_empty(),
+        "{:?}",
+        climbing.composition
     );
 }
 

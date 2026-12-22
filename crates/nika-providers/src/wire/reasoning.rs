@@ -54,6 +54,43 @@ pub(crate) fn apply(
     Ok(())
 }
 
+/// The output tokens `DeepSeek` allows by default while it reasons (« 64K in thinking mode »).
+const DEEPSEEK_THINKING_OUTPUT: u32 = 65_536;
+
+/// Write a task's `thinking: { enabled }` into `body` as the one field its provider documents for
+/// every model it serves ([`nika_catalog::carries_thinking_switch`]): `DeepSeek`'s
+/// `thinking.type` both ways, llama.cpp's `reasoning_effort: none` for off. Any other provider's
+/// body is left as it is, and the check says the switch is not sent there. An explicit effort
+/// outranks the switch, and so does a raw key of the caller's.
+///
+/// `DeepSeek` cuts an answer whose request names no `max_tokens` at 8K tokens with the reasoning
+/// off, where it gives 64K with it on (its create-chat-completion page, read 2026-12-22). That
+/// default rides with the off switch ([`DEEPSEEK_THINKING_OUTPUT`]), so the same file has the room
+/// and the worst cost it had when the switch was dropped.
+pub(crate) fn switch(body: &mut Value, req: &InferRequest, provider: &str) {
+    let (Some(enabled), None, Some(object)) =
+        (req.thinking, req.reasoning_effort, body.as_object_mut())
+    else {
+        return;
+    };
+    let (key, value) = match (provider, enabled) {
+        ("deepseek", true) => ("thinking", json!({"type": "enabled"})),
+        ("deepseek", false) => ("thinking", json!({"type": "disabled"})),
+        ("llamacpp", false) => ("reasoning_effort", json!("none")),
+        _ => return,
+    };
+    if object.contains_key(key) {
+        return;
+    }
+    object.insert(key.to_owned(), value);
+    let uncapped = ["max_tokens", "max_completion_tokens"]
+        .iter()
+        .all(|cap| !object.contains_key(*cap));
+    if provider == "deepseek" && !enabled && uncapped {
+        object.insert("max_tokens".to_owned(), json!(DEEPSEEK_THINKING_OUTPUT));
+    }
+}
+
 /// A door that carries no reasoning effort (the Gemini and Ollama wires, the mock) refuses any
 /// explicit level before it produces anything. The Anthropic wire carries its own
 /// (`output_config.effort`) on the models that document it.

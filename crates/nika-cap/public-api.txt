@@ -462,6 +462,8 @@ pub fn nika_cap::JqDisposition::from(t: T) -> T
 #[non_exhaustive] pub enum nika_cap::JqEvalBound
 pub nika_cap::JqEvalBound::TooDeep
 pub nika_cap::JqEvalBound::TooDeep::stack_bytes: usize
+pub nika_cap::JqEvalBound::TooLong
+pub nika_cap::JqEvalBound::TooLong::steps: u64
 pub nika_cap::JqEvalBound::Unmeasured
 impl core::clone::Clone for nika_cap::JqEvalBound
 pub fn nika_cap::JqEvalBound::clone(&self) -> nika_cap::JqEvalBound
@@ -504,6 +506,8 @@ pub nika_cap::JqNoAnswer::Cancelled
 pub nika_cap::JqNoAnswer::CancelledWaiting
 pub nika_cap::JqNoAnswer::Closed
 pub nika_cap::JqNoAnswer::NotStarted
+pub nika_cap::JqNoAnswer::TimedOut
+pub nika_cap::JqNoAnswer::TimedOut::seconds: u64
 pub nika_cap::JqNoAnswer::Unreadable
 impl core::clone::Clone for nika_cap::JqNoAnswer
 pub fn nika_cap::JqNoAnswer::clone(&self) -> nika_cap::JqNoAnswer
@@ -579,6 +583,43 @@ impl<T> core::clone::CloneToUninit for nika_cap::JqSymbolKind where T: core::clo
 pub unsafe fn nika_cap::JqSymbolKind::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_cap::JqSymbolKind
 pub fn nika_cap::JqSymbolKind::from(t: T) -> T
+#[non_exhaustive] pub enum nika_cap::Remedy<'a>
+pub nika_cap::Remedy::Add
+pub nika_cap::Remedy::Closed(&'a str)
+pub nika_cap::Remedy::Replace
+pub nika_cap::Remedy::Replace::by_its_place: bool
+pub nika_cap::Remedy::Replace::files: &'a [(core::option::Option<&'a str>, &'a str)]
+impl<'a> core::clone::Clone for nika_cap::Remedy<'a>
+pub fn nika_cap::Remedy<'a>::clone(&self) -> nika_cap::Remedy<'a>
+impl<'a> core::cmp::Eq for nika_cap::Remedy<'a>
+impl<'a> core::cmp::PartialEq for nika_cap::Remedy<'a>
+pub fn nika_cap::Remedy<'a>::eq(&self, other: &nika_cap::Remedy<'a>) -> bool
+impl<'a> core::fmt::Debug for nika_cap::Remedy<'a>
+pub fn nika_cap::Remedy<'a>::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for nika_cap::Remedy<'a>
+impl<'a> core::marker::StructuralPartialEq for nika_cap::Remedy<'a>
+impl<T, U> core::convert::Into<U> for nika_cap::Remedy<'a> where U: core::convert::From<T>
+pub fn nika_cap::Remedy<'a>::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_cap::Remedy<'a> where U: core::convert::Into<T>
+pub type nika_cap::Remedy<'a>::Error = core::convert::Infallible
+pub fn nika_cap::Remedy<'a>::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_cap::Remedy<'a> where U: core::convert::TryFrom<T>
+pub type nika_cap::Remedy<'a>::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_cap::Remedy<'a>::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_cap::Remedy<'a> where T: core::clone::Clone
+pub type nika_cap::Remedy<'a>::Owned = T
+pub fn nika_cap::Remedy<'a>::clone_into(&self, target: &mut T)
+pub fn nika_cap::Remedy<'a>::to_owned(&self) -> T
+impl<T> core::any::Any for nika_cap::Remedy<'a> where T: 'static + ?core::marker::Sized
+pub fn nika_cap::Remedy<'a>::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_cap::Remedy<'a> where T: ?core::marker::Sized
+pub fn nika_cap::Remedy<'a>::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_cap::Remedy<'a> where T: ?core::marker::Sized
+pub fn nika_cap::Remedy<'a>::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_cap::Remedy<'a> where T: core::clone::Clone
+pub unsafe fn nika_cap::Remedy<'a>::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_cap::Remedy<'a>
+pub fn nika_cap::Remedy<'a>::from(t: T) -> T
 #[non_exhaustive] pub enum nika_cap::SlotPath
 pub nika_cap::SlotPath::Literal
 pub nika_cap::SlotPath::Literal::descends: bool
@@ -614,6 +655,76 @@ impl<T> core::clone::CloneToUninit for nika_cap::SlotPath where T: core::clone::
 pub unsafe fn nika_cap::SlotPath::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_cap::SlotPath
 pub fn nika_cap::SlotPath::from(t: T) -> T
+#[non_exhaustive] pub enum nika_cap::Standing
+pub nika_cap::Standing::Closed
+pub nika_cap::Standing::Link(std::path::PathBuf)
+pub nika_cap::Standing::Nothing
+pub nika_cap::Standing::Real(std::path::PathBuf)
+impl core::clone::Clone for nika_cap::Standing
+pub fn nika_cap::Standing::clone(&self) -> nika_cap::Standing
+impl core::cmp::Eq for nika_cap::Standing
+impl core::cmp::PartialEq for nika_cap::Standing
+pub fn nika_cap::Standing::eq(&self, other: &nika_cap::Standing) -> bool
+impl core::fmt::Debug for nika_cap::Standing
+pub fn nika_cap::Standing::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_cap::Standing
+impl<T, U> core::convert::Into<U> for nika_cap::Standing where U: core::convert::From<T>
+pub fn nika_cap::Standing::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_cap::Standing where U: core::convert::Into<T>
+pub type nika_cap::Standing::Error = core::convert::Infallible
+pub fn nika_cap::Standing::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_cap::Standing where U: core::convert::TryFrom<T>
+pub type nika_cap::Standing::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_cap::Standing::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_cap::Standing where T: core::clone::Clone
+pub type nika_cap::Standing::Owned = T
+pub fn nika_cap::Standing::clone_into(&self, target: &mut T)
+pub fn nika_cap::Standing::to_owned(&self) -> T
+impl<T> core::any::Any for nika_cap::Standing where T: 'static + ?core::marker::Sized
+pub fn nika_cap::Standing::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_cap::Standing where T: ?core::marker::Sized
+pub fn nika_cap::Standing::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_cap::Standing where T: ?core::marker::Sized
+pub fn nika_cap::Standing::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_cap::Standing where T: core::clone::Clone
+pub unsafe fn nika_cap::Standing::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_cap::Standing
+pub fn nika_cap::Standing::from(t: T) -> T
+#[non_exhaustive] pub enum nika_cap::ToolGrant<'a>
+pub nika_cap::ToolGrant::Denied(&'a str)
+pub nika_cap::ToolGrant::Granted
+pub nika_cap::ToolGrant::Outside
+impl<'a> core::clone::Clone for nika_cap::ToolGrant<'a>
+pub fn nika_cap::ToolGrant<'a>::clone(&self) -> nika_cap::ToolGrant<'a>
+impl<'a> core::cmp::Eq for nika_cap::ToolGrant<'a>
+impl<'a> core::cmp::PartialEq for nika_cap::ToolGrant<'a>
+pub fn nika_cap::ToolGrant<'a>::eq(&self, other: &nika_cap::ToolGrant<'a>) -> bool
+impl<'a> core::fmt::Debug for nika_cap::ToolGrant<'a>
+pub fn nika_cap::ToolGrant<'a>::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for nika_cap::ToolGrant<'a>
+impl<'a> core::marker::StructuralPartialEq for nika_cap::ToolGrant<'a>
+impl<T, U> core::convert::Into<U> for nika_cap::ToolGrant<'a> where U: core::convert::From<T>
+pub fn nika_cap::ToolGrant<'a>::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_cap::ToolGrant<'a> where U: core::convert::Into<T>
+pub type nika_cap::ToolGrant<'a>::Error = core::convert::Infallible
+pub fn nika_cap::ToolGrant<'a>::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_cap::ToolGrant<'a> where U: core::convert::TryFrom<T>
+pub type nika_cap::ToolGrant<'a>::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_cap::ToolGrant<'a>::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_cap::ToolGrant<'a> where T: core::clone::Clone
+pub type nika_cap::ToolGrant<'a>::Owned = T
+pub fn nika_cap::ToolGrant<'a>::clone_into(&self, target: &mut T)
+pub fn nika_cap::ToolGrant<'a>::to_owned(&self) -> T
+impl<T> core::any::Any for nika_cap::ToolGrant<'a> where T: 'static + ?core::marker::Sized
+pub fn nika_cap::ToolGrant<'a>::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_cap::ToolGrant<'a> where T: ?core::marker::Sized
+pub fn nika_cap::ToolGrant<'a>::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_cap::ToolGrant<'a> where T: ?core::marker::Sized
+pub fn nika_cap::ToolGrant<'a>::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_cap::ToolGrant<'a> where T: core::clone::Clone
+pub unsafe fn nika_cap::ToolGrant<'a>::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_cap::ToolGrant<'a>
+pub fn nika_cap::ToolGrant<'a>::from(t: T) -> T
 #[non_exhaustive] pub struct nika_cap::CertEffects
 pub nika_cap::CertEffects::boundary_declared: bool
 pub nika_cap::CertEffects::escapes: usize
@@ -690,6 +801,40 @@ impl<T> core::clone::CloneToUninit for nika_cap::FetchRedirects where T: core::c
 pub unsafe fn nika_cap::FetchRedirects::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_cap::FetchRedirects
 pub fn nika_cap::FetchRedirects::from(t: T) -> T
+#[non_exhaustive] pub struct nika_cap::FileGrants
+pub nika_cap::FileGrants::file: alloc::string::String
+pub nika_cap::FileGrants::permits: nika_cap::Permits
+impl nika_cap::FileGrants
+pub fn nika_cap::FileGrants::new(file: impl core::convert::Into<alloc::string::String>, permits: nika_cap::Permits) -> Self
+impl core::clone::Clone for nika_cap::FileGrants
+pub fn nika_cap::FileGrants::clone(&self) -> nika_cap::FileGrants
+impl core::cmp::PartialEq for nika_cap::FileGrants
+pub fn nika_cap::FileGrants::eq(&self, other: &nika_cap::FileGrants) -> bool
+impl core::fmt::Debug for nika_cap::FileGrants
+pub fn nika_cap::FileGrants::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_cap::FileGrants
+impl<T, U> core::convert::Into<U> for nika_cap::FileGrants where U: core::convert::From<T>
+pub fn nika_cap::FileGrants::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_cap::FileGrants where U: core::convert::Into<T>
+pub type nika_cap::FileGrants::Error = core::convert::Infallible
+pub fn nika_cap::FileGrants::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_cap::FileGrants where U: core::convert::TryFrom<T>
+pub type nika_cap::FileGrants::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_cap::FileGrants::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_cap::FileGrants where T: core::clone::Clone
+pub type nika_cap::FileGrants::Owned = T
+pub fn nika_cap::FileGrants::clone_into(&self, target: &mut T)
+pub fn nika_cap::FileGrants::to_owned(&self) -> T
+impl<T> core::any::Any for nika_cap::FileGrants where T: 'static + ?core::marker::Sized
+pub fn nika_cap::FileGrants::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_cap::FileGrants where T: ?core::marker::Sized
+pub fn nika_cap::FileGrants::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_cap::FileGrants where T: ?core::marker::Sized
+pub fn nika_cap::FileGrants::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_cap::FileGrants where T: core::clone::Clone
+pub unsafe fn nika_cap::FileGrants::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_cap::FileGrants
+pub fn nika_cap::FileGrants::from(t: T) -> T
 #[non_exhaustive] pub struct nika_cap::FsPermits
 pub nika_cap::FsPermits::read: alloc::vec::Vec<alloc::string::String>
 pub nika_cap::FsPermits::write: alloc::vec::Vec<alloc::string::String>
@@ -876,6 +1021,108 @@ impl<T> core::clone::CloneToUninit for nika_cap::JqClock where T: core::clone::C
 pub unsafe fn nika_cap::JqClock::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_cap::JqClock
 pub fn nika_cap::JqClock::from(t: T) -> T
+#[non_exhaustive] pub struct nika_cap::Landing
+pub nika_cap::Landing::left: alloc::vec::Vec<std::path::PathBuf>
+pub nika_cap::Landing::place: std::path::PathBuf
+impl nika_cap::Landing
+pub fn nika_cap::Landing::at(place: std::path::PathBuf) -> Self
+impl core::clone::Clone for nika_cap::Landing
+pub fn nika_cap::Landing::clone(&self) -> nika_cap::Landing
+impl core::cmp::Eq for nika_cap::Landing
+impl core::cmp::PartialEq for nika_cap::Landing
+pub fn nika_cap::Landing::eq(&self, other: &nika_cap::Landing) -> bool
+impl core::fmt::Debug for nika_cap::Landing
+pub fn nika_cap::Landing::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_cap::Landing
+impl<T, U> core::convert::Into<U> for nika_cap::Landing where U: core::convert::From<T>
+pub fn nika_cap::Landing::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_cap::Landing where U: core::convert::Into<T>
+pub type nika_cap::Landing::Error = core::convert::Infallible
+pub fn nika_cap::Landing::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_cap::Landing where U: core::convert::TryFrom<T>
+pub type nika_cap::Landing::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_cap::Landing::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_cap::Landing where T: core::clone::Clone
+pub type nika_cap::Landing::Owned = T
+pub fn nika_cap::Landing::clone_into(&self, target: &mut T)
+pub fn nika_cap::Landing::to_owned(&self) -> T
+impl<T> core::any::Any for nika_cap::Landing where T: 'static + ?core::marker::Sized
+pub fn nika_cap::Landing::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_cap::Landing where T: ?core::marker::Sized
+pub fn nika_cap::Landing::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_cap::Landing where T: ?core::marker::Sized
+pub fn nika_cap::Landing::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_cap::Landing where T: core::clone::Clone
+pub unsafe fn nika_cap::Landing::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_cap::Landing
+pub fn nika_cap::Landing::from(t: T) -> T
+#[non_exhaustive] pub struct nika_cap::Lineage
+pub nika_cap::Lineage::callers: alloc::vec::Vec<nika_cap::FileGrants>
+pub nika_cap::Lineage::own: nika_cap::FileGrants
+impl nika_cap::Lineage
+pub fn nika_cap::Lineage::new(own: nika_cap::FileGrants, callers: alloc::vec::Vec<nika_cap::FileGrants>) -> Self
+impl core::clone::Clone for nika_cap::Lineage
+pub fn nika_cap::Lineage::clone(&self) -> nika_cap::Lineage
+impl core::cmp::PartialEq for nika_cap::Lineage
+pub fn nika_cap::Lineage::eq(&self, other: &nika_cap::Lineage) -> bool
+impl core::fmt::Debug for nika_cap::Lineage
+pub fn nika_cap::Lineage::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_cap::Lineage
+impl<T, U> core::convert::Into<U> for nika_cap::Lineage where U: core::convert::From<T>
+pub fn nika_cap::Lineage::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_cap::Lineage where U: core::convert::Into<T>
+pub type nika_cap::Lineage::Error = core::convert::Infallible
+pub fn nika_cap::Lineage::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_cap::Lineage where U: core::convert::TryFrom<T>
+pub type nika_cap::Lineage::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_cap::Lineage::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_cap::Lineage where T: core::clone::Clone
+pub type nika_cap::Lineage::Owned = T
+pub fn nika_cap::Lineage::clone_into(&self, target: &mut T)
+pub fn nika_cap::Lineage::to_owned(&self) -> T
+impl<T> core::any::Any for nika_cap::Lineage where T: 'static + ?core::marker::Sized
+pub fn nika_cap::Lineage::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_cap::Lineage where T: ?core::marker::Sized
+pub fn nika_cap::Lineage::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_cap::Lineage where T: ?core::marker::Sized
+pub fn nika_cap::Lineage::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_cap::Lineage where T: core::clone::Clone
+pub unsafe fn nika_cap::Lineage::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_cap::Lineage
+pub fn nika_cap::Lineage::from(t: T) -> T
+#[non_exhaustive] pub struct nika_cap::NamedPlace
+pub nika_cap::NamedPlace::link: core::option::Option<nika_cap::PathLink>
+pub nika_cap::NamedPlace::place: std::path::PathBuf
+impl core::clone::Clone for nika_cap::NamedPlace
+pub fn nika_cap::NamedPlace::clone(&self) -> nika_cap::NamedPlace
+impl core::cmp::Eq for nika_cap::NamedPlace
+impl core::cmp::PartialEq for nika_cap::NamedPlace
+pub fn nika_cap::NamedPlace::eq(&self, other: &nika_cap::NamedPlace) -> bool
+impl core::fmt::Debug for nika_cap::NamedPlace
+pub fn nika_cap::NamedPlace::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_cap::NamedPlace
+impl<T, U> core::convert::Into<U> for nika_cap::NamedPlace where U: core::convert::From<T>
+pub fn nika_cap::NamedPlace::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_cap::NamedPlace where U: core::convert::Into<T>
+pub type nika_cap::NamedPlace::Error = core::convert::Infallible
+pub fn nika_cap::NamedPlace::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_cap::NamedPlace where U: core::convert::TryFrom<T>
+pub type nika_cap::NamedPlace::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_cap::NamedPlace::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_cap::NamedPlace where T: core::clone::Clone
+pub type nika_cap::NamedPlace::Owned = T
+pub fn nika_cap::NamedPlace::clone_into(&self, target: &mut T)
+pub fn nika_cap::NamedPlace::to_owned(&self) -> T
+impl<T> core::any::Any for nika_cap::NamedPlace where T: 'static + ?core::marker::Sized
+pub fn nika_cap::NamedPlace::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_cap::NamedPlace where T: ?core::marker::Sized
+pub fn nika_cap::NamedPlace::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_cap::NamedPlace where T: ?core::marker::Sized
+pub fn nika_cap::NamedPlace::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_cap::NamedPlace where T: core::clone::Clone
+pub unsafe fn nika_cap::NamedPlace::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_cap::NamedPlace
+pub fn nika_cap::NamedPlace::from(t: T) -> T
 #[non_exhaustive] pub struct nika_cap::NetPermits
 pub nika_cap::NetPermits::http: alloc::vec::Vec<alloc::string::String>
 impl nika_cap::NetPermits
@@ -917,6 +1164,80 @@ pub unsafe fn nika_cap::NetPermits::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_cap::NetPermits
 pub fn nika_cap::NetPermits::from(t: T) -> T
 impl<T> serde_core::de::DeserializeOwned for nika_cap::NetPermits where T: for<'de> serde_core::de::Deserialize<'de>
+#[non_exhaustive] pub struct nika_cap::PathLink
+pub nika_cap::PathLink::at: std::path::PathBuf
+pub nika_cap::PathLink::leads: std::path::PathBuf
+impl core::clone::Clone for nika_cap::PathLink
+pub fn nika_cap::PathLink::clone(&self) -> nika_cap::PathLink
+impl core::cmp::Eq for nika_cap::PathLink
+impl core::cmp::PartialEq for nika_cap::PathLink
+pub fn nika_cap::PathLink::eq(&self, other: &nika_cap::PathLink) -> bool
+impl core::fmt::Debug for nika_cap::PathLink
+pub fn nika_cap::PathLink::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_cap::PathLink
+impl<T, U> core::convert::Into<U> for nika_cap::PathLink where U: core::convert::From<T>
+pub fn nika_cap::PathLink::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_cap::PathLink where U: core::convert::Into<T>
+pub type nika_cap::PathLink::Error = core::convert::Infallible
+pub fn nika_cap::PathLink::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_cap::PathLink where U: core::convert::TryFrom<T>
+pub type nika_cap::PathLink::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_cap::PathLink::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_cap::PathLink where T: core::clone::Clone
+pub type nika_cap::PathLink::Owned = T
+pub fn nika_cap::PathLink::clone_into(&self, target: &mut T)
+pub fn nika_cap::PathLink::to_owned(&self) -> T
+impl<T> core::any::Any for nika_cap::PathLink where T: 'static + ?core::marker::Sized
+pub fn nika_cap::PathLink::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_cap::PathLink where T: ?core::marker::Sized
+pub fn nika_cap::PathLink::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_cap::PathLink where T: ?core::marker::Sized
+pub fn nika_cap::PathLink::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_cap::PathLink where T: core::clone::Clone
+pub unsafe fn nika_cap::PathLink::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_cap::PathLink
+pub fn nika_cap::PathLink::from(t: T) -> T
+pub struct nika_cap::PathRefusal<'a>
+pub nika_cap::PathRefusal::asked: &'a str
+pub nika_cap::PathRefusal::home: core::option::Option<&'a std::path::Path>
+pub nika_cap::PathRefusal::lacking: &'a [core::option::Option<&'a str>]
+pub nika_cap::PathRefusal::links: &'a [nika_cap::PathLink]
+pub nika_cap::PathRefusal::list: &'a str
+pub nika_cap::PathRefusal::makes: bool
+pub nika_cap::PathRefusal::place: &'a std::path::Path
+pub nika_cap::PathRefusal::remedy: nika_cap::Remedy<'a>
+pub nika_cap::PathRefusal::replaces: core::option::Option<&'a std::path::Path>
+pub nika_cap::PathRefusal::root: &'a std::path::Path
+pub nika_cap::PathRefusal::tail: &'a str
+impl nika_cap::PathRefusal<'_>
+pub fn nika_cap::PathRefusal<'_>::said(&self) -> alloc::string::String
+impl<'a> core::clone::Clone for nika_cap::PathRefusal<'a>
+pub fn nika_cap::PathRefusal<'a>::clone(&self) -> nika_cap::PathRefusal<'a>
+impl<'a> core::fmt::Debug for nika_cap::PathRefusal<'a>
+pub fn nika_cap::PathRefusal<'a>::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for nika_cap::PathRefusal<'a>
+impl<T, U> core::convert::Into<U> for nika_cap::PathRefusal<'a> where U: core::convert::From<T>
+pub fn nika_cap::PathRefusal<'a>::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_cap::PathRefusal<'a> where U: core::convert::Into<T>
+pub type nika_cap::PathRefusal<'a>::Error = core::convert::Infallible
+pub fn nika_cap::PathRefusal<'a>::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_cap::PathRefusal<'a> where U: core::convert::TryFrom<T>
+pub type nika_cap::PathRefusal<'a>::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_cap::PathRefusal<'a>::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_cap::PathRefusal<'a> where T: core::clone::Clone
+pub type nika_cap::PathRefusal<'a>::Owned = T
+pub fn nika_cap::PathRefusal<'a>::clone_into(&self, target: &mut T)
+pub fn nika_cap::PathRefusal<'a>::to_owned(&self) -> T
+impl<T> core::any::Any for nika_cap::PathRefusal<'a> where T: 'static + ?core::marker::Sized
+pub fn nika_cap::PathRefusal<'a>::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_cap::PathRefusal<'a> where T: ?core::marker::Sized
+pub fn nika_cap::PathRefusal<'a>::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_cap::PathRefusal<'a> where T: ?core::marker::Sized
+pub fn nika_cap::PathRefusal<'a>::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_cap::PathRefusal<'a> where T: core::clone::Clone
+pub unsafe fn nika_cap::PathRefusal<'a>::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_cap::PathRefusal<'a>
+pub fn nika_cap::PathRefusal<'a>::from(t: T) -> T
 #[non_exhaustive] pub struct nika_cap::PermitDecision
 pub nika_cap::PermitDecision::decision: &'static str
 pub nika_cap::PermitDecision::gate: alloc::string::String
@@ -991,6 +1312,7 @@ pub fn nika_cap::Permits::allows_tool(&self, tool: &str) -> bool
 pub fn nika_cap::Permits::covers_tool_pattern(&self, pattern: &str) -> bool
 pub fn nika_cap::Permits::env_passthrough(&self) -> &[alloc::string::String]
 pub fn nika_cap::Permits::new() -> Self
+pub fn nika_cap::Permits::tool_grants<S: core::convert::AsRef<str>>(&self, asked: &[S]) -> alloc::vec::Vec<nika_cap::ToolGrant<'_>>
 impl nika_cap::Permits
 pub fn nika_cap::Permits::allows_host(&self, host: &str) -> bool
 pub fn nika_cap::Permits::allows_path(&self, path: &str, write: bool) -> bool
@@ -1001,6 +1323,8 @@ pub fn nika_cap::Permits::jail_admits_write(&self, path: &str) -> bool
 impl nika_cap::Permits
 pub fn nika_cap::Permits::intersect(&self, other: &Self) -> Self
 pub fn nika_cap::Permits::union(&self, other: &Self) -> Self
+impl nika_cap::Permits
+pub fn nika_cap::Permits::names_hold(&self, path: &str, write: bool) -> core::option::Option<bool>
 impl core::clone::Clone for nika_cap::Permits
 pub fn nika_cap::Permits::clone(&self) -> nika_cap::Permits
 impl core::cmp::Eq for nika_cap::Permits
@@ -1081,6 +1405,7 @@ pub fn nika_cap::ToolWhitelist::author_rank(&self, tool: &str) -> usize
 pub fn nika_cap::ToolWhitelist::is_empty(&self) -> bool
 pub fn nika_cap::ToolWhitelist::may_admit_prefixed(&self, prefix: &str) -> bool
 pub fn nika_cap::ToolWhitelist::new<S: core::convert::AsRef<str>>(patterns: impl core::iter::traits::collect::IntoIterator<Item = S>) -> Self
+pub fn nika_cap::ToolWhitelist::of_grants<S: core::convert::AsRef<str>>(patterns: impl core::iter::traits::collect::IntoIterator<Item = S>) -> Self
 impl core::clone::Clone for nika_cap::ToolWhitelist
 pub fn nika_cap::ToolWhitelist::clone(&self) -> nika_cap::ToolWhitelist
 impl core::fmt::Debug for nika_cap::ToolWhitelist
@@ -1305,6 +1630,7 @@ impl<T> core::clone::CloneToUninit for nika_cap::WithheldNative where T: core::c
 pub unsafe fn nika_cap::WithheldNative::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_cap::WithheldNative
 pub fn nika_cap::WithheldNative::from(t: T) -> T
+pub const nika_cap::CHART_KEYS: [&str; 10]
 pub const nika_cap::DANGEROUS_ENV_VARS: &[&str]
 pub const nika_cap::FETCH_REDIRECTS_FIELDS: &[&str]
 pub const nika_cap::FETCH_RESPONSE_FIELDS: &[&str]
@@ -1313,6 +1639,7 @@ pub const nika_cap::HTTP_CLIENT_PROGRAMS: &[&str]
 pub const nika_cap::HUMAN_GATE_TOOL: &str
 pub const nika_cap::JQ_CAPABILITY_POLICY: &[nika_cap::JqCapabilityRule]
 pub const nika_cap::JQ_CLOCK_DEFS: &str
+pub const nika_cap::JQ_ENGINE_NATIVES: &[(&str, usize)]
 pub const nika_cap::JQ_RUN_START_VAR: &str
 pub const nika_cap::JQ_STD_SHADOWS: &str
 pub const nika_cap::JQ_STD_SHADOW_PROBES: &str
@@ -1347,10 +1674,12 @@ pub fn nika_cap::file_plumbing_resolved_escape_shell(line: &str, cwd: core::opti
 pub fn nika_cap::glob_admits(glob: &str, path: &str) -> bool
 pub fn nika_cap::glob_matches(glob: &str, value: &str) -> bool
 pub fn nika_cap::glob_walk_root(pattern: &str) -> alloc::string::String
+pub fn nika_cap::grant_spelling(root: &std::path::Path, place: &std::path::Path) -> alloc::string::String
 pub fn nika_cap::install_jq_definition(name: &str) -> bool
 pub fn nika_cap::install_jq_native(name: &str) -> bool
 pub fn nika_cap::invoke_tool_is_ingress(tool_id: &str, mcp_content_trusted: bool) -> bool
 pub fn nika_cap::is_dangerous_env_name(name: &str) -> bool
+pub fn nika_cap::is_event_type(name: &str) -> bool
 pub fn nika_cap::is_pure_internal(tool: &str) -> bool
 pub fn nika_cap::is_pure_internal_call(tool: &str, args: core::option::Option<&serde_json::value::Value>) -> bool
 pub fn nika_cap::is_pure_internal_call_proven(tool: &str, args: core::option::Option<&serde_json::value::Value>) -> bool
@@ -1360,25 +1689,33 @@ pub fn nika_cap::jq_capability_rule(name: &str, kind: nika_cap::JqSymbolKind) ->
 pub fn nika_cap::jq_error_within_bound(message: &str) -> alloc::borrow::Cow<'_, str>
 pub fn nika_cap::jq_program_bound(program: &str) -> core::result::Result<(), nika_cap::JqBound>
 pub fn nika_cap::judge_harness_ask(facts: &nika_cap::HarnessAskFacts, permits: core::option::Option<&nika_cap::Permits>) -> nika_cap::HarnessGate
+pub fn nika_cap::landing(from: &std::path::Path, path: &std::path::Path, look: &dyn core::ops::function::Fn(&std::path::Path) -> nika_cap::Standing) -> core::option::Option<nika_cap::Landing>
 pub fn nika_cap::lexically_normalize(path: &str) -> alloc::string::String
+pub fn nika_cap::links_on(from: &std::path::Path, path: &std::path::Path, look: &dyn core::ops::function::Fn(&std::path::Path) -> nika_cap::Standing) -> alloc::vec::Vec<nika_cap::PathLink>
+pub fn nika_cap::named_place(root: &std::path::Path, relative: &std::path::Path, look: &dyn core::ops::function::Fn(&std::path::Path) -> nika_cap::Standing) -> nika_cap::NamedPlace
 pub fn nika_cap::names_state_folder(entry: &str) -> bool
 pub fn nika_cap::own_state_entry(entry: &str, name: &str) -> bool
+pub fn nika_cap::parse_go_duration(input: &str) -> core::option::Option<core::time::Duration>
 pub fn nika_cap::path_arguments<'a>(tool: &str, args: core::option::Option<&'a serde_json::value::Value>) -> alloc::vec::Vec<(alloc::string::String, &'a serde_json::value::Value)>
 pub fn nika_cap::path_leaves_workspace(path: &str) -> bool
 pub fn nika_cap::pure_internal_for_all_calls(tool: &str) -> bool
 pub fn nika_cap::read_slot_paths(tool: &str, args: core::option::Option<&serde_json::value::Value>) -> alloc::vec::Vec<nika_cap::SlotPath>
 pub fn nika_cap::required_fs_directions(tool: &str) -> core::option::Option<(bool, bool)>
+pub fn nika_cap::resolved_glob_contains(wide: &str, narrow: &str) -> bool
 pub fn nika_cap::seat_alternatives(permits: core::option::Option<&nika_cap::Permits>) -> alloc::string::String
 pub fn nika_cap::seat_preamble(permits: &nika_cap::Permits) -> alloc::string::String
 pub fn nika_cap::secondary_read_slots<'a>(tool: &str, args: core::option::Option<&'a serde_json::value::Value>) -> alloc::vec::Vec<(alloc::string::String, &'a serde_json::value::Value)>
 pub const fn nika_cap::shell_expands(c: char) -> bool
+pub fn nika_cap::split_pattern_root(pattern: &str) -> (alloc::borrow::Cow<'_, str>, &str)
 pub fn nika_cap::starts_system_voice(tool: &str, args: core::option::Option<&serde_json::value::Value>) -> bool
 pub fn nika_cap::state_folder_admits(glob: &str, path: &str) -> bool
+pub fn nika_cap::system_alias_expanded(path: &std::path::Path) -> std::path::PathBuf
 pub const fn nika_cap::system_voice_program() -> core::option::Option<&'static str>
 pub fn nika_cap::tool_grant_admits_ingress(grant: &str) -> bool
 pub fn nika_cap::tool_grant_may_reach_mcp(entry: &str) -> bool
 pub fn nika_cap::trifecta_verdict(permits: &nika_cap::Permits, subjects: &[nika_cap::TrifectaSubject], witnesses: &[nika_cap::TaintWitness], topo_order: &[usize]) -> nika_cap::TrifectaVerdict
 pub fn nika_cap::unbound_fs_args(tool: &str, args: core::option::Option<&serde_json::value::Value>, reads: &[alloc::string::String], writes: &[alloc::string::String]) -> alloc::vec::Vec<alloc::string::String>
+pub fn nika_cap::undecided_path(asked: &str) -> alloc::string::String
 pub fn nika_cap::whitelist_admits_ingress(tools: &nika_cap::ToolWhitelist) -> bool
 pub fn nika_cap::withheld_jq_native(name: &str) -> core::option::Option<&'static nika_cap::WithheldNative>
 pub fn nika_cap::withheld_jq_policy_reason(name: &str) -> core::option::Option<alloc::string::String>

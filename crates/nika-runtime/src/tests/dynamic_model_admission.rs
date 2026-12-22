@@ -179,7 +179,8 @@ fn runtime_on(
     let mut config = ProvidersConfig::new()
         .with_key("openrouter", Secret::new("fixture"))
         .with_key("deepseek", Secret::new("fixture"))
-        .with_key("mistral", Secret::new("fixture"));
+        .with_key("mistral", Secret::new("fixture"))
+        .with_key("gemini", Secret::new("fixture"));
     if let Some(local) = &wires.local {
         config = config.with_base_url("ollama", local.clone());
     }
@@ -789,6 +790,10 @@ async fn a_task_output_seat_the_models_rung_refuses_never_reaches_the_wire() {
 /// block on a seat the catalog knows cannot reason is the thinking law's
 /// refusal at dispatch (NIKA-INFER-001), judged on the rendered seat; the
 /// same block on a reasoning seat at an ample cap is sent.
+///
+/// The refused seat was `deepseek/deepseek-chat` until #2587: every `DeepSeek`
+/// model is now sent the switch, so « dead at the wire » is false there and
+/// the task runs. A model whose route is sent nothing holds the law.
 #[tokio::test]
 async fn the_guard_judges_the_thinking_the_task_declares() {
     let thinking = picked(512, "").replace(
@@ -796,19 +801,42 @@ async fn the_guard_judges_the_thinking_the_task_declares() {
         "max_tokens: 512, thinking: { enabled: true } }",
     );
     let wires = Wires::new(5);
-    let seat = "deepseek/deepseek-chat";
+    let seat = "openai/gpt-4o-mini";
     let (outcome, _) = launch_picked(&thinking, seat, None, &wires, None).await;
     assert_eq!(outcome.records["pick"].status, TaskStatus::Success);
     let why = refused(&outcome, "ask", "NIKA-INFER-001");
     assert!(why.contains("cannot reason") && why.contains(seat), "{why}");
     assert!(wires.normal.posts().is_empty());
-    let wires = Wires::new(5);
-    let (outcome, _) = launch_picked(&thinking, PAID_ROUTE, None, &wires, None).await;
-    assert!(
-        outcome.ok,
-        "a reasoning seat keeps its thinking: {outcome:?}"
+    for seat in [PAID_ROUTE, "deepseek/deepseek-chat"] {
+        let wires = Wires::new(5);
+        let (outcome, _) = launch_picked(&thinking, seat, None, &wires, None).await;
+        assert!(outcome.ok, "{seat} keeps its thinking: {outcome:?}");
+        assert_eq!(wires.normal.posts(), [DEEPSEEK], "{seat}");
+    }
+}
+
+/// The launch and the dispatch read the law `nika check` reads (issue 2602): a Gemini 3 seat a
+/// run input names is not refused for a small cap, with or without the block.
+#[tokio::test]
+async fn a_small_cap_on_a_gemini_3_seat_is_not_refused_at_dispatch() {
+    let plain = picked(50, "");
+    let asked = plain.replace(
+        "max_tokens: 50 }",
+        "max_tokens: 50, thinking: { enabled: true } }",
     );
-    assert_eq!(wires.normal.posts(), [DEEPSEEK]);
+    assert_ne!(plain, asked);
+    for source in [plain, asked] {
+        let wires = Wires::new(5);
+        let seat = "gemini/gemini-3.8-flash";
+        let (outcome, _) = launch_picked(&source, seat, None, &wires, None).await;
+        let record = &outcome.records["ask"];
+        let said = format!("{record:?}");
+        assert!(
+            !said.contains("cannot reason") && !said.contains("too small for reasoning"),
+            "{said}"
+        );
+        assert!(!wires.normal.posts().is_empty(), "the call is sent: {said}");
+    }
 }
 
 /// Mock and local routes only the run decides run under a zero cap: the
@@ -1161,6 +1189,7 @@ impl crate::child::ChildRunner for ChildOnWires {
                 unpriced_calls: outcome.unpriced_calls,
                 trace: None,
                 failure,
+                stopped: false,
                 paused: None,
             })
         })
@@ -1228,6 +1257,7 @@ impl crate::child::ChildRunner for FailingChildWithTrace {
                     ),
                 )),
                 failure: Some(("NIKA-EXEC-001".to_owned(), "child boom".to_owned())),
+                stopped: false,
                 paused: None,
             })
         })

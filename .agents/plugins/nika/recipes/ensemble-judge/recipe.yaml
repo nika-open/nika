@@ -13,7 +13,7 @@ children: []
 knobs: [const.directions, const.criteria, inputs.count, infer.temperature (0.9 drafts, 0 judge), infer.model on the judge]
 pack_examples: [23-parallel-review, model-bench]
 template: parallel-review
-checked: nika 0.128.0, nika check --json --native-strict, clean
+checked: nika 0.129.0, nika check --json --native-strict, clean
 rehearsal: mock run: admit_verdict refuses the stub scoring and save is skipped, by design
 measured: no live run yet: only the rehearsal above
 provenance: written for the plugin on 2026-12-16

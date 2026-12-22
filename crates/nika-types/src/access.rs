@@ -531,8 +531,8 @@ impl HarnessRuntime {
     }
 
     /// What `npm i -g` is given to install the ACP speaker: its maintained package and, on a
-    /// seat of [`INSTALL_NAMES_RELEASE`], `@` the newest release the seat's boundary was
-    /// measured on.
+    /// seat of [`INSTALL_NAMES_RELEASE`], `@` the release recommended for it
+    /// ([`HarnessBoundary::for_seat`]).
     fn acp_install(&self) -> alloc::string::String {
         let package = alloc::format!("@agentclientprotocol/{}", self.acp_bin);
         let measured = if INSTALL_NAMES_RELEASE.contains(&self.id) {
@@ -1342,6 +1342,30 @@ mod tests {
                 seat.not_installed
             );
         }
+    }
+
+    /// A one-shot's level is one its CLI documents, on a version measured to take the flag; a
+    /// refusal lists the levels in the CLI's order.
+    #[test]
+    fn a_one_shot_level_is_one_the_cli_documents_on_a_measured_version() {
+        for level in ["none", "minimal", "max"] {
+            assert!(CODEX_ONE_SHOT_EFFORT.takes(level), "{level}");
+        }
+        assert!(!CODEX_ONE_SHOT_EFFORT.takes("ultra"));
+        assert!(CLAUDE_ONE_SHOT_EFFORT.takes("low"));
+        for level in ["none", "minimal", "ultra", ""] {
+            assert!(!CLAUDE_ONE_SHOT_EFFORT.takes(level), "{level}");
+        }
+
+        assert!(!CODEX_ONE_SHOT_EFFORT.carried_on((0, 173, 9)));
+        assert!(CODEX_ONE_SHOT_EFFORT.carried_on((0, 174, 0)));
+        assert!(CODEX_ONE_SHOT_EFFORT.carried_on((0, 174, 1)));
+        assert!(CODEX_ONE_SHOT_EFFORT.carried_on((1, 0, 0)));
+
+        assert_eq!(
+            CLAUDE_ONE_SHOT_EFFORT.levels_line(),
+            "low · medium · high · xhigh · max"
+        );
     }
 
     #[test]

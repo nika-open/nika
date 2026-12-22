@@ -89,13 +89,15 @@ pub(crate) fn reached_with(
     known: &KnownValues,
     served: &BTreeSet<String>,
 ) -> Vec<ReachedChild> {
+    // The root as its children are named, so a child that calls it back is the cycle it is.
+    let (above, name) = plain(root);
     let mut walk = Walk {
         read,
         parsed: BTreeMap::new(),
         found: BTreeMap::new(),
         visits: BTreeSet::new(),
         kept: 0,
-        stack: vec![root.to_owned()],
+        stack: vec![format!("{above}{name}")],
     };
     let from = Hop {
         file: root,
@@ -210,12 +212,30 @@ fn child_path(file: &str, target: &str) -> Option<String> {
     if target.contains("${{") || target.starts_with("registry:") {
         return None;
     }
-    let resolved = super::resolve_logical(file, target).ok()?;
-    Some(if file.starts_with('/') {
-        format!("/{resolved}")
-    } else {
-        resolved
-    })
+    let (above, file) = plain(file);
+    let resolved = super::resolve_logical(&file, target).ok()?;
+    Some(format!("{above}{resolved}"))
+}
+
+/// `path` with its `.` and `..` read out, as the composition lane names a file, and what stays
+/// in front of it: `/` of an absolute path, one `../` per folder above the reader's own.
+/// `resolve_logical` drops a `..` of the parent, so `../flows/parent.nika` would lose its
+/// children.
+fn plain(path: &str) -> (String, String) {
+    let mut above = String::from(if path.starts_with('/') { "/" } else { "" });
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if parts.pop().is_none() && above != "/" {
+                    above.push_str("../");
+                }
+            }
+            part => parts.push(part),
+        }
+    }
+    (above, parts.join("/"))
 }
 
 /// One `invoke: { workflow: … }` call that can run, and how the run reaches it.
@@ -409,6 +429,30 @@ tasks:
         assert_eq!(asked, ["/p/w/lib/first.nika"]);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].path, "/p/w/lib/first.nika");
+    }
+
+    /// A parent called from another folder keeps its children, each named from the caller's
+    /// folder, and one that calls the parent back is still a cycle.
+    #[test]
+    fn a_parent_named_through_a_folder_above_keeps_its_children() {
+        let root = "nika: parent\ntasks:\n  fan:\n    invoke: { workflow: \"./lib/first.nika\" }\n";
+        let back = "nika: first\ntasks:\n  again:\n    invoke: { workflow: \"../parent.nika\" }\n";
+        for (parent, child) in [
+            ("../flows/parent.nika", "../flows/lib/first.nika"),
+            ("../../parent.nika", "../../lib/first.nika"),
+            ("/a/b/../flows/parent.nika", "/a/flows/lib/first.nika"),
+            ("./b/../flows/parent.nika", "flows/lib/first.nika"),
+        ] {
+            let mut asked = Vec::new();
+            let mut read = |path: &str| {
+                asked.push(path.to_owned());
+                Ok(back.to_owned())
+            };
+            let got = reached_children(&parse(root), parent, &mut read);
+            let paths: Vec<&str> = got.iter().map(|found| found.path.as_str()).collect();
+            assert_eq!(paths, [child], "{parent}");
+            assert_eq!(asked, [child], "{parent}");
+        }
     }
 
     /// A child only one input picks: a check cannot rule it out, a run whose inputs do, through

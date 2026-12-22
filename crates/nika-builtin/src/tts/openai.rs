@@ -25,7 +25,7 @@ pub(crate) async fn generate<H: HttpPostDyn>(
     let response = (http.post(request).await)
         .map_err(|error| crate::media::cost::transport_failure(error, map_transport))?;
     if !(200..300).contains(&response.status) {
-        return Err(map_error_status(response.status, &response.body));
+        return Err(map_error_status(response.status, &response.body, key));
     }
     Ok(ProviderAudio {
         bytes: response.body.to_vec(),
@@ -98,17 +98,15 @@ fn map_transport(error: HttpError) -> BuiltinFailure {
     }
 }
 
-fn map_error_status(status: u16, body: &[u8]) -> BuiltinFailure {
-    let envelope: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
-    let message: String = envelope
+fn map_error_status(status: u16, body: &[u8], key: &Secret) -> BuiltinFailure {
+    let envelope = wire::refusal(body, Some(key));
+    let said = envelope
         .get("error")
         .and_then(|e| e.get("message"))
         .and_then(serde_json::Value::as_str)
-        .unwrap_or("no error message")
-        .chars()
-        .take(300)
-        .collect();
-    let code = if status == 400 && message.to_ascii_lowercase().contains("policy") {
+        .unwrap_or("no error message");
+    let message = nika_cap::jq_error_within_bound(said);
+    let code = if status == 400 && said.to_ascii_lowercase().contains("policy") {
         C_POLICY
     } else {
         C_REQUEST
@@ -155,10 +153,10 @@ mod tests {
             serde_json::from_slice(quiet.body.as_ref().expect("body")).expect("json");
         assert!(qbody.get("speed").is_none());
 
-        let err = map_error_status(401, br#"{"error":{"message":"bad key"}}"#);
+        let err = map_error_status(401, br#"{"error":{"message":"bad key"}}"#, &key);
         assert!(!err.message.contains("SPEECH"), "{}", err.message);
         assert!(!err.transient);
-        assert!(map_error_status(429, b"{}").transient);
+        assert!(map_error_status(429, b"{}", &key).transient);
     }
 
     #[tokio::test]

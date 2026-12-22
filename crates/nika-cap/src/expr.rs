@@ -181,6 +181,11 @@ def strflocaltime($format): strftime($format);
 /// the value. `fromjson` and program-computed values stay unguarded, a named limit.
 pub const JQ_STD_SHADOWS: &str = include_str!("jq_std_shadows.jq");
 
+/// The natives [`JQ_STD_SHADOWS`] calls that no jaq crate defines, as `(name, arity)`: every
+/// evaluator installs them (`nika-dataflow`), and the static checker, which runs no program,
+/// compiles against their names.
+pub const JQ_ENGINE_NATIVES: &[(&str, usize)] = &[("_del", 1), ("_delpaths", 1)];
+
 /// The conformance probe set every jq consumer runs against [`JQ_STD_SHADOWS`]: data, not
 /// behaviour. One JSON object: `shadows` names each definition the shadows define
 /// (`name/arity`), and each of `probes` holds a `name`, a `program`, the `input` it runs over

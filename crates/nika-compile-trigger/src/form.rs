@@ -4,6 +4,7 @@
 //! The form of a trigger clause (season 2): one unit of work per item, an order between the
 //! program's own steps, a cadence, or an outside event.
 
+use crate::duration::without_compared;
 use crate::words::{ARRIVAL_WORDS, COMPLETION_WORDS, EVENT_HEADS, SEQUENCE_HEADS, TIME_WORDS};
 use nika_compile_reader::{hot, shape, words::recurrence};
 
@@ -80,7 +81,9 @@ pub fn arriving(phrase: &str) -> bool {
 #[must_use]
 pub fn classify(phrase: &str) -> TriggerForm {
     let padded = padded(phrase);
-    let mentions_time = words(&padded).any(|w| TIME_WORDS.contains(&w) || clock_time(w));
+    let spoken: Vec<&str> = words(&padded).collect();
+    let mentions_time =
+        (without_compared(&spoken).into_iter()).any(|w| TIME_WORDS.contains(&w) || clock_time(w));
     let completes = words(&padded).any(|w| COMPLETION_WORDS.contains(&w));
     if SEQUENCE_HEADS
         .iter()

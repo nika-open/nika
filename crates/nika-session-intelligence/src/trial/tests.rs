@@ -4,6 +4,8 @@
 //! A trial captures each public GET source once for its conversation and says, in words a
 //! person reads, what it ran on and what it did not run.
 
+use std::io::{Read as _, Write as _};
+use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 
 use nika_service_execution::replay::Capture;
@@ -191,6 +193,39 @@ fn a_source_that_cannot_be_observed_is_said_and_never_replayed() {
     assert!(held.is_empty());
 }
 
+/// The line that names a source the trial could not observe repeats no key: the address it
+/// refused for one, a parameter whose name says nothing of it, and the address a transport's
+/// error repeats are all named without their values.
+#[test]
+fn an_address_not_observed_is_named_without_its_key() {
+    let candidate = "nika: keyed\npermits: { tools: [\"nika:fetch\", \"nika:log\"], net: { http: [\"*.example\"] } }\ntasks:\n  hook:\n    invoke: { tool: \"nika:fetch\", args: { url: \"https://hooks.example/services/aB3dE5fG7hJ9kL2mN4pQ6rS8\", mode: text } }\n  sky:\n    invoke: { tool: \"nika:fetch\", args: { url: \"https://sky.example/v1?q=Lyon&appid=0123456789abcdef\", mode: text } }\n  say:\n    with: { hook: \"${{ tasks.hook.output }}\", sky: \"${{ tasks.sky.output }}\" }\n    invoke: { tool: \"nika:log\", args: { message: \"${{ with.hook }} ${{ with.sky }}\" } }\n";
+    let observe: Observer = Arc::new(|url: &str| {
+        if url.contains("hooks") {
+            return crate::observe::capture(url);
+        }
+        Err(format!("connection failed: error for url ({url})"))
+    });
+    let trial = prepare(
+        candidate,
+        "x",
+        (std::env::temp_dir(), None),
+        &mut Observed::new(),
+        &observe,
+    );
+    let named = (trial.words.lines())
+        .find_map(|line| line.strip_prefix("not observed: "))
+        .unwrap_or_default();
+    for key in ["aB3dE5fG7hJ9kL2mN4pQ6rS8", "0123456789abcdef"] {
+        assert!(!trial.words.contains(key), "{}", trial.words);
+    }
+    for words in [
+        "https://hooks.example/… (this address carries what looks like a key",
+        "https://sky.example/v1?q=…&appid=… (connection failed",
+    ] {
+        assert!(named.contains(words), "{words}: {named}");
+    }
+}
+
 #[test]
 fn a_conversation_holds_its_pages_within_a_bound() {
     let asked = Arc::new(Mutex::new(Vec::new()));
@@ -213,4 +248,58 @@ fn a_conversation_holds_its_pages_within_a_bound() {
         trial.words
     );
     assert_eq!(held.len(), 64);
+}
+
+/// What a loopback listener received: the request line of each connection.
+fn received(listener: &TcpListener) -> Vec<String> {
+    listener.set_nonblocking(true).unwrap();
+    let mut lines = Vec::new();
+    while let Ok((mut from, _)) = listener.accept() {
+        let mut asked = String::new();
+        from.set_nonblocking(false).unwrap();
+        from.read_to_string(&mut asked).unwrap();
+        lines.push(asked.lines().next().unwrap_or_default().to_owned());
+    }
+    lines
+}
+
+/// A trial runs before the person agreed to anything. On a real socket: of a page to read, a
+/// page behind the person's answer and a hook nothing reads, the listener receives the first
+/// alone, and the words name the two that were not run.
+#[test]
+fn a_trial_sends_nothing_that_stands_after_a_persons_answer_and_no_final_action() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = listener.local_addr().unwrap();
+    let observe: Observer = Arc::new(move |url: &str| {
+        let path = url.trim_start_matches(&format!("http://{at}")).to_owned();
+        let mut to = TcpStream::connect(at).map_err(|e| e.to_string())?;
+        write!(to, "GET {path} HTTP/1.1\r\n\r\n").map_err(|e| e.to_string())?;
+        Ok(Capture::new(url, 200, None, b"hello".to_vec(), 0))
+    });
+    let fetch = |path: &str| {
+        format!(
+            "    invoke: {{ tool: \"nika:fetch\", args: {{ url: \"http://{at}{path}\", mode: text }} }}\n"
+        )
+    };
+    let candidate = format!(
+        "nika: release\npermits: {{ tools: [\"nika:fetch\", \"nika:prompt\", \"nika:log\"], net: {{ http: [\"127.0.0.1\"] }} }}\ntasks:\n  notes:\n{}  approve:\n    with: {{ notes: \"${{{{ tasks.notes.output }}}}\" }}\n    invoke: {{ tool: \"nika:prompt\", args: {{ message: \"${{{{ with.notes }}}}\" }} }}\n  promote:\n    after: {{ approve: success }}\n{}  say:\n    with: {{ answer: \"${{{{ tasks.promote.output }}}}\" }}\n    invoke: {{ tool: \"nika:log\", args: {{ message: \"${{{{ with.answer }}}}\" }} }}\n  ping:\n{}",
+        fetch("/notes"),
+        fetch("/promote"),
+        fetch("/ping")
+    );
+    let trial = prepare(
+        &candidate,
+        "x",
+        (std::env::temp_dir(), None),
+        &mut Observed::new(),
+        &observe,
+    );
+    assert_eq!(received(&listener), ["GET /notes HTTP/1.1"]);
+    let lines: Vec<&str> = trial.words.lines().collect();
+    assert_eq!(
+        lines[1],
+        "not run: a person (approve) · a web read after a person's answer (promote) · a web read nothing uses (ping) · any effect outside the room"
+    );
+    assert_eq!(lines[2], "nor what reads them: say");
+    assert_eq!(lines.len(), 3, "{lines:?}");
 }

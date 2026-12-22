@@ -8,6 +8,7 @@
 
 use super::Dispatched;
 use crate::witness::PermitWitness;
+use nika_cap::ToolGrant;
 use nika_schema::types::Permits;
 
 /// The tools capability boundary (spec 01 §permits · NIKA-SEC-004): once a
@@ -17,7 +18,8 @@ use nika_schema::types::Permits;
 /// ONE predicate the
 /// static `permits_fit` scan and the e-diff parity battery already pin —
 /// so an omitted `tools:` under a declared block is DEFAULT-DENY and
-/// check≡run cannot drift. F-O8 « absent = zero authority »: `None`
+/// check≡run cannot drift. A `!` line of the list denies its tools, a pure
+/// builtin included. F-O8 « absent = zero authority »: `None`
 /// permits = every tool refused (the check-time twin is NIKA-AUTH-006).
 /// A `workflow:` call never reaches
 /// here — spec 14's containment law (NIKA-COMP-002) owns it.
@@ -28,6 +30,33 @@ pub(super) fn check_tool_permits(
     args: Option<&serde_json::Value>,
     witness: &PermitWitness,
 ) -> Option<Dispatched> {
+    let held = permits.and_then(|granted| granted.tool_grants(&[tool]).pop());
+    check_tool_grant(held, note, tool, args, witness)
+}
+
+/// [`check_tool_permits`] for `tool`, a tool id or an entry of an agent's
+/// `tools:`, of which the declared block says `held` (`None`: no block).
+fn check_tool_grant(
+    held: Option<ToolGrant<'_>>,
+    note: &str,
+    tool: &str,
+    args: Option<&serde_json::Value>,
+    witness: &PermitWitness,
+) -> Option<Dispatched> {
+    // Before the exemption below: a pure builtin needs no grant, and the
+    // author may deny it all the same (spec 01 §permits).
+    if let Some(ToolGrant::Denied(line)) = held {
+        witness.record(
+            "tool",
+            tool,
+            "deny",
+            format!("denied by the permits.tools line `{line}`"),
+        );
+        return Some(Dispatched::security_err(
+            note,
+            format!("tool {tool:?} is denied by the `permits.tools` line `{line}`"),
+        ));
+    }
     // NEP-0003 law 1 as corrected 2026-08-11 (spec 01 §permits: « under
     // ANY form of the block »), bounded by KR-01: the exemption holds
     // only for a call proven pure at the resolved level. A templated
@@ -45,7 +74,7 @@ pub(super) fn check_tool_permits(
         );
         return None;
     }
-    let Some(permits) = permits else {
+    let Some(held) = held else {
         // F-O8 · absent = zero authority: every tool effect refused —
         // EXCEPT a pure-internal CALL (NEP-0003 law 1 · mirrors the
         // check-time exemption · check≡run: pure compute RUNS under the
@@ -86,7 +115,7 @@ pub(super) fn check_tool_permits(
     };
     // An agent's whitelist entry may be a glob: it fits only inside one
     // grant. A tool id reads as it does with `allows_tool`.
-    if permits.covers_tool_pattern(tool) {
+    if held == ToolGrant::Granted {
         witness.record("tool", tool, "allow", "permits.tools covers the id");
         return None;
     }
@@ -152,24 +181,26 @@ pub(super) fn check_fetch_sink(
 }
 
 /// The agent half of the tools boundary: every positive entry of the declared
-/// `tools:` universe must fit `permits.tools` — exclusions demand no authority.
+/// `tools:` universe must fit `permits.tools` — exclusions demand no authority,
+/// and a tool one of them denies is not asked for.
 /// One refusal ends the task (the runtime half of the static `permits_fit` scan).
 pub(super) fn check_agent_tools_permits(
     permits: Option<&nika_schema::types::Permits>,
     tools: &[nika_schema::Spanned<String>],
     witness: &PermitWitness,
 ) -> Option<Dispatched> {
-    for tool in tools.iter().filter(|tool| !tool.value.starts_with('!')) {
-        // No args at GRANT time — an agent's universe entry is a name.
-        // `None` args means a tool whose effect is arg-conditional (decide)
-        // stays exempt here; its actual CALLS route through
-        // `dispatch_invoke`, which passes the real args to this same gate.
-        if let Some(denial) = check_tool_permits(permits, "agent · ?", &tool.value, None, witness)
-        {
-            return Some(denial);
-        }
-    }
-    None
+    let asked: Vec<&str> = tools.iter().map(|tool| tool.value.as_str()).collect();
+    // No args at GRANT time — an agent's universe entry is a name.
+    // `None` args means a tool whose effect is arg-conditional (decide)
+    // stays exempt here; its actual CALLS route through
+    // `dispatch_invoke`, which passes the real args to this same gate.
+    let held = permits.map(|granted| granted.tool_grants(&asked));
+    (asked.iter().enumerate())
+        .filter(|(_, tool)| !tool.starts_with('!'))
+        .find_map(|(at, tool)| {
+            let held = held.as_ref().and_then(|held| held.get(at).copied());
+            check_tool_grant(held, "agent · ?", tool, None, witness)
+        })
 }
 
 /// The exec capability boundary (spec 01 §permits · NIKA-SEC-004): once a
@@ -416,6 +447,88 @@ mod tests {
                 allowed,
                 "{name}"
             );
+        }
+    }
+
+    fn granting(lines: &[&str]) -> Permits {
+        let mut permits = Permits::default();
+        permits.tools = Some(lines.iter().map(|line| (*line).to_owned()).collect());
+        permits
+    }
+
+    /// The run half of the ordered reading of `permits.tools`: a `!` line denies, the last line
+    /// that matches decides, and the refusal and its witness name the line.
+    #[test]
+    fn a_denied_tool_is_refused_at_run() {
+        for (lines, tool, denied) in [
+            (
+                &["nika:*", "!nika:write"][..],
+                "nika:write",
+                Some("!nika:write"),
+            ),
+            (
+                &["mcp:files/*", "!mcp:files/delete"],
+                "mcp:files/delete",
+                Some("!mcp:files/delete"),
+            ),
+            (&["*", "!*"], "nika:write", Some("!*")),
+            (&["nika:*", "!nika:hash"], "nika:hash", Some("!nika:hash")),
+            (&["!nika:*"], "nika:hash", Some("!nika:*")),
+            (&["!nika:write", "nika:*"], "nika:write", None),
+            (&["nika:*", "!nika:*", "nika:write"], "nika:write", None),
+            (
+                &["mcp:files/*", "!mcp:files/delete"],
+                "mcp:files/read",
+                None,
+            ),
+            (&["!nika:read"], "nika:hash", None),
+        ] {
+            let witness = PermitWitness::new();
+            let refused = check_tool_permits(Some(&granting(lines)), "n", tool, None, &witness);
+            let decided = witness.take();
+            assert_eq!(decided.len(), 1, "{lines:?} · {tool}: {decided:?}");
+            let Some(line) = denied else {
+                assert!(refused.is_none(), "{lines:?} admits {tool}");
+                assert_eq!(decided[0].decision, "allow");
+                continue;
+            };
+            let refused = refused.expect("a denied tool");
+            let Err(error) = &refused.result else {
+                panic!("{lines:?} denies {tool}");
+            };
+            let said = &error.record.message;
+            assert_eq!(error.record.code, "NIKA-SEC-004");
+            assert!(said.contains(&format!("`{line}`")), "{said}");
+            assert_eq!(decided[0].decision, "deny");
+            assert!(decided[0].why.contains(line), "{decided:?}");
+        }
+    }
+
+    /// The run half of an agent's list against the denials: every tool its list admits is asked.
+    #[test]
+    fn an_agent_list_meets_the_denials_at_run() {
+        for (lines, names, allowed) in [
+            (&["nika:*", "!nika:write"][..], &["nika:*"][..], false),
+            (&["nika:*", "!nika:write"], &["nika:*", "!nika:write"], true),
+            (
+                &["nika:*", "!nika:write"],
+                &["!nika:write", "nika:*"],
+                false,
+            ),
+            (&["nika:*", "!nika:write"], &["nika:read"], true),
+            (&["nika:*", "!nika:hash"], &["nika:hash"], false),
+            (&["!nika:write"], &["nika:hash"], true),
+            (&["mcp:*/*", "!mcp:files/*"], &["mcp:files/read"], false),
+        ] {
+            let tools: Vec<_> = names
+                .iter()
+                .map(|name| {
+                    nika_schema::Spanned::new((*name).to_owned(), nika_schema::Span::default())
+                })
+                .collect();
+            let refused =
+                check_agent_tools_permits(Some(&granting(lines)), &tools, &PermitWitness::new());
+            assert_eq!(refused.is_none(), allowed, "{lines:?} · {names:?}");
         }
     }
 

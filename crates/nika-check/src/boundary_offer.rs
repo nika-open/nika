@@ -104,6 +104,18 @@ pub(super) fn lane(
     effective
 }
 
+/// How an offer to narrow one face of `permits.fs` opens.
+fn opening(face: &str) -> String {
+    format!("`permits.fs.{face}` is wider than the body needs")
+}
+
+/// Take back the offer to narrow `face`: on this disk the body needs an entry nothing in the file
+/// spells, so the paths the file spells are not the tightest boundary it runs under.
+pub(crate) fn withdraw(hints: &mut Vec<Hint>, face: &str) {
+    let opening = opening(face);
+    hints.retain(|hint| hint.kind != "permits" || !hint.advice.starts_with(&opening));
+}
+
 fn offer_tightest(permits: &EffectivePermits, hints: &mut Vec<Hint>) {
     if permits.partial.any() {
         return;
@@ -183,10 +195,11 @@ fn offer_tightest(permits: &EffectivePermits, hints: &mut Vec<Hint>) {
             code: None,
             task: "-".to_owned(),
             advice: format!(
-                "`permits.fs.{face}` is wider than the body needs — the tightest \
+                "{} — the tightest \
                  boundary this file can run under is `{face}: [{tightest}]`, derived \
                  from every literal path it reaches. `nika check --infer-permits` \
-                 writes the whole block; the run enforces whatever you keep"
+                 writes the whole block; the run enforces whatever you keep",
+                opening(face)
             ),
         });
     }

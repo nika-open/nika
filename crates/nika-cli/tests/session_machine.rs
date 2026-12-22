@@ -184,8 +184,9 @@ fn submit_line(command: &str, snapshot: &Value, line: &str) -> Value {
 }
 
 /// `nika session --json` in `project`, keyless, its HOME keeping the loopback `model` as the
-/// intelligence and its environment naming the release root `release` as the knowledge override.
-fn overridden_door(project: &Path, home: &Path, release: &Path, model: &Model) -> Child {
+/// intelligence and its environment naming the release root `release`, when there is one, as the
+/// knowledge override.
+fn machine_door(project: &Path, home: &Path, release: Option<&Path>, model: &Model) -> Child {
     Model::chosen_in(home);
     Command::new(env!("CARGO_BIN_EXE_nika"))
         .args(["session", "--json"])
@@ -194,7 +195,7 @@ fn overridden_door(project: &Path, home: &Path, release: &Path, model: &Model) -
         .env("HOME", home)
         .env("PATH", "/usr/bin:/bin")
         .env("NIKA_KEYCHAIN", "off")
-        .env("NIKA_KNOWLEDGE", release)
+        .envs(release.map(|release| ("NIKA_KNOWLEDGE", release)))
         .env("NIKA_VLLM_BASE_URL", model.base())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -213,7 +214,7 @@ fn the_machine_door_holds_a_line_under_a_refused_override_and_resumes_it_once() 
     let home = tempfile::tempdir().expect("home");
     let release = tempfile::tempdir().expect("an old release root");
     let model = Model::start();
-    let mut child = overridden_door(project.path(), home.path(), release.path(), &model);
+    let mut child = machine_door(project.path(), home.path(), Some(release.path()), &model);
     let mut stdin = child.stdin.take().expect("stdin");
     let mut lines = BufReader::new(child.stdout.take().expect("stdout")).lines();
     let mut next = |kind: &str| -> Value {
@@ -291,6 +292,50 @@ fn the_machine_door_holds_a_line_under_a_refused_override_and_resumes_it_once() 
     );
 }
 
+/// A run refused before it started: the reason the person reads in its result is in the request
+/// the author receives with their next line, so that it never guesses another.
+#[test]
+fn the_author_is_told_why_a_run_was_refused_before_it_started() {
+    let project = tempfile::tempdir().expect("project");
+    let home = tempfile::tempdir().expect("home");
+    let model = Model::start();
+    let costly = "nika: costly\nmodel: deepseek/deepseek-v4-pro\ntasks:\n  draft:\n    infer: { prompt: \"Write one line.\", max_tokens: 100000 }\n";
+    std::fs::write(project.path().join("costly.nika"), costly).expect("costly");
+    let set = "nika: demo\nceiling: 0.05\n";
+    std::fs::write(project.path().join("nika.yaml"), set).expect("the project's ceiling");
+    let mut child = machine_door(project.path(), home.path(), None, &model);
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut lines = BufReader::new(child.stdout.take().expect("stdout")).lines();
+    let mut next = |kind: &str| -> Value {
+        loop {
+            let line = lines.next().expect("a frame").expect("utf-8");
+            let frame: Value = serde_json::from_str(&line).expect("one JSON object per line");
+            if frame["frame"] == kind {
+                return frame;
+            }
+        }
+    };
+    let opened = next("opened");
+    let run = submit_line("c-1", &opened["snapshot"]["snapshot"], "run costly.nika");
+    writeln!(stdin, "{run}").expect("run");
+    let refused = next("result");
+    let said = (refused["outcomes"][1]["text"].as_str()).expect("the observation");
+    let reason = (said.lines().nth(1))
+        .unwrap_or_else(|| panic!("the result says why: {refused}"))
+        .trim();
+    assert!(model.bodies().is_empty(), "no model was asked yet");
+    let why = submit_line("c-2", &refused["snapshot"]["snapshot"], CHAT);
+    writeln!(stdin, "{why}").expect("why");
+    next("result");
+    let told = json!(reason).to_string();
+    let told = |body: &Value| body.to_string().contains(told.trim_matches('"'));
+    let bodies = model.bodies();
+    assert!(bodies.iter().any(told), "{reason}: {bodies:#?}");
+    drop(stdin);
+    next("closed");
+    assert!(child.wait().expect("exit").success());
+}
+
 /// `nika` with `args` in an isolated HOME and an empty environment, stdin closed.
 fn nika_in(args: &[&str], project: &Path, home: &Path) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_nika"))
@@ -306,6 +351,47 @@ fn nika_in(args: &[&str], project: &Path, home: &Path) -> std::process::Output {
 
 /// The door's one-line description, as `nika --help` and `nika session --help` both print it.
 const SESSION_ABOUT: &str = "Open the Session as NDJSON on stdio, for an app that drives it";
+
+/// `nika session --help` teaches the lines the door reads: its example is a command the contract's
+/// own reader accepts, each op is named with the fields it takes, and the handle a line carries
+/// is said to come from the frames the door writes.
+#[test]
+fn the_session_help_teaches_the_commands_the_door_reads() {
+    use nika_session_host::Command as Line;
+    let project = tempfile::tempdir().expect("project");
+    let home = tempfile::tempdir().expect("home");
+    let out = nika_in(&["session", "--help"], project.path(), home.path());
+    let help = String::from_utf8(out.stdout).expect("utf-8");
+    let example = (help.lines().map(str::trim))
+        .find(|line| line.starts_with("{\"contract\""))
+        .unwrap_or_else(|| panic!("the help shows one command: {help}"));
+    let read = Line::parse(example.as_bytes()).expect("the door reads the help's own example");
+    assert!(matches!(read, Line::Submit { .. }), "{read:?}");
+    // Each op as the help lists it, with the fields the reader requires of it.
+    for (op, fields) in [
+        ("submit", "command, snapshot, line"),
+        ("answer", "command, snapshot, question, line"),
+        ("delegate", "command, snapshot, question"),
+        ("stop", "command"),
+        ("steer", "command, line"),
+        ("follow_up", "command, line"),
+        ("close", ""),
+        ("snapshot", ""),
+        ("details", ""),
+    ] {
+        let row = (help.lines().map(str::trim))
+            .find(|line| line.split_whitespace().next() == Some(op))
+            .unwrap_or_else(|| panic!("`{op}` is not taught: {help}"));
+        assert!(row.contains(fields), "{op}: {row}");
+        let mut line = serde_json::json!({"contract": "nika/session-host@1", "op": op});
+        for field in fields.split(", ").filter(|field| !field.is_empty()) {
+            line[field] = serde_json::json!("x1");
+        }
+        let line = line.to_string();
+        assert!(Line::parse(line.as_bytes()).is_ok(), "{line}");
+    }
+    assert!(help.contains("snapshot.snapshot"), "{help}");
+}
 
 /// #2121 · `nika session --help` and `-h` print the door's usage, flags and exits and exit 0:
 /// help opens no Session, so no frame reaches stdout. `nika --help` names the door on its own
@@ -332,7 +418,7 @@ fn the_session_help_names_the_door_and_opens_nothing() {
             "{help}"
         );
         assert!(
-            !help.contains("nika/session-host@1"),
+            !help.contains(r#""frame":"opened""#),
             "help opens no Session: {help}"
         );
     }

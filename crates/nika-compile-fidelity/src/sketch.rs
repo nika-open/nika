@@ -444,11 +444,12 @@ pub fn structural_laws_observed(
         ] {
             for literal in literals {
                 let bare = literal.strip_prefix("./").unwrap_or(literal);
-                let realized = stated(literal) || (observable && placed.iter().any(|p| p == bare));
+                // Its own state folder is the workflow's memory (spec 10), opened by its name.
+                let realized = stated(literal)
+                    || (observable && placed.iter().any(|p| p == bare))
+                    || (what == "path" && nika_cap::own_state_entry(literal, &sketch.name));
                 if !realized {
-                    out.push(format!(
-                        "`{id}` reaches the {what} `{literal}`, which the request never states: only a stated literal or an answered value enters a sketch"
-                    ));
+                    out.push(unstated(id, what, literal));
                 }
             }
         }
@@ -456,6 +457,13 @@ pub fn structural_laws_observed(
     }
     output_laws(sketch, &mut out);
     out
+}
+
+/// The refusal of a path or host no word of the request states.
+fn unstated(id: &str, what: &str, literal: &str) -> String {
+    format!(
+        "`{id}` reaches the {what} `{literal}`, which the request never states: only a stated literal or an answered value enters a sketch"
+    )
 }
 
 /// The laws over one task's data-edge names: each a `snake_case` identifier the task reads as

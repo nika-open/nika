@@ -534,7 +534,8 @@ async fn an_mcp_tool_approval_pauses_under_exec_true() {
     assert_eq!(
         error,
         "harness gate: no tool named · execute: the harness's own MCP call server `web`, tool \
-         `fetch`"
+         `fetch` · one call, \
+             its arguments not known to Nika"
     );
     assert_eq!(
         seen,

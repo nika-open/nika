@@ -24,6 +24,7 @@ use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 
+use nika_cap::{FileGrants, Lineage};
 use nika_event::Event;
 use nika_event::settlement::{RunSettlement, RunState};
 use nika_event::source_id::{lf_normal_form, sha256_hex};
@@ -31,7 +32,7 @@ use nika_execution::{ExecutionContext, ExecutionSnapshot};
 use nika_schema::raw::{RawAction, RawWorkflow};
 use nika_schema::types::Permits;
 use nika_schema::{FileId, ParseMode, ResolvedSkills};
-use nika_types::id::{CorrelationId, EventId, ExecutionId, RunId};
+use nika_types::id::{CorrelationId, EventId, ExecutionId, RunId, TraceId};
 use nika_types::timestamp::Timestamp;
 use serde_json::Value;
 
@@ -41,7 +42,7 @@ use nika_runtime::compose::{
     net_boundary_of_permits, production_runtime_with_emitter,
 };
 use nika_runtime::{
-    EventSink, InputOrigin, RunOutcome, RunSeams, RuntimeConfig, RuntimeError, Stamper,
+    EventSink, InputOrigin, RunOutcome, RunSeams, RuntimeConfig, RuntimeError, Stamper, TaskStatus,
 };
 
 pub mod access;
@@ -49,6 +50,8 @@ mod caller;
 mod closure;
 pub mod inputs;
 pub mod offer;
+mod places;
+mod public_message;
 mod reached;
 mod rehearsal;
 pub mod run_cost;
@@ -56,6 +59,8 @@ pub mod run_cost;
 use closure::admitted_closure_digests;
 
 pub use nika_providers::ExecutionAccessPlan;
+pub use places::{Places, places_of};
+pub use public_message::{bounded_message, shortened_message};
 pub use reached::{ChildReach, ReachedChild, reached_children};
 pub use rehearsal::replay;
 pub use rehearsal::{ADMITTED_TOOLS, DeniedEffects, DeniedTally, RehearsalPlanRefusal};
@@ -175,6 +180,8 @@ pub struct ServiceExecutionDriver {
     child_account: Option<nika_providers::InferenceAdmission>,
     /// The host's provider gate: a child's calls count against the same cap.
     child_gate: Option<Arc<dyn nika_providers::ProviderCallGate>>,
+    /// The Run's write-origins ledger: a child tells it which files it wrote.
+    child_origins: Option<Arc<nika_runtime::WriteOrigins>>,
     /// The project's connections the admission checked under (ADR-157): the run binds them,
     /// and a task-scoped cone is checked under them too.
     connections: nika_check::ConnectionMap,
@@ -192,6 +199,9 @@ pub struct ServiceExecutionDriver {
     /// The roots the root run's jails leave the state folder of, and why its listing was
     /// refused if it was: a child carries both, over the listing it reads again.
     parent_state_roots: (Vec<PathBuf>, Option<String>),
+    /// What each file that called this driver's workflow grants, the root's first: a child is
+    /// judged against every one of them, on the place a path leads to. Empty for the root.
+    callers: Vec<FileGrants>,
 }
 
 /// The operator's home a driver reads when it is built: `HOME`.
@@ -252,11 +262,13 @@ impl Clone for ServiceExecutionDriver {
             probe_source: self.probe_source,
             child_account: self.child_account.clone(),
             child_gate: self.child_gate.clone(),
+            child_origins: self.child_origins.clone(),
             connections: self.connections.clone(),
             withheld: self.withheld.clone(),
             guard_roots: self.guard_roots.clone(),
             guard_home: self.guard_home.clone(),
             parent_state_roots: self.parent_state_roots.clone(),
+            callers: self.callers.clone(),
         }
     }
 }
@@ -320,11 +332,13 @@ impl ServiceExecutionDriver {
             probe_source: access::access_probes_env,
             child_account: None,
             child_gate: None,
+            child_origins: None,
             withheld,
             connections: context.connections().clone(),
             guard_roots,
             guard_home: operator_home(),
             parent_state_roots: (Vec::new(), None),
+            callers: Vec::new(),
         })
     }
 
@@ -377,6 +391,26 @@ impl ServiceExecutionDriver {
             return Ok(self);
         };
         self.workflow = nika_runtime::scope_to_task(self.workflow, target)?;
+        self.recheck();
+        Ok(self)
+    }
+
+    /// Restrict the admitted program to the tasks `kept` names, in its own order, for a rehearsal
+    /// of the part of a candidate that needs no denied effect. The part and its fresh report are
+    /// derived here as [`Self::with_task_scope`] derives a cone: this narrows what the admission
+    /// gave and can add nothing. Workflow `outputs:` drop, as they may read a task left out. The
+    /// caller keeps no task that depends on one it leaves out: nothing here says so, and only the
+    /// check at launch then refuses the part.
+    #[must_use]
+    pub fn with_part(mut self, kept: &[String]) -> Self {
+        (self.workflow.tasks).retain(|task| kept.contains(&task.value.id.value));
+        self.workflow.outputs.clear();
+        self.recheck();
+        self
+    }
+
+    /// The report of the narrowed program, checked composed over the admission's own units.
+    fn recheck(&mut self) {
         let snapshot = &self.snapshot;
         let mut reader = |path: &str| {
             snapshot
@@ -391,7 +425,6 @@ impl ServiceExecutionDriver {
             &self.connections,
         );
         stamp_workflow_semantic(&self.workflow, &mut self.report);
-        Ok(self)
     }
 
     /// Parsed workflow derived from the owned readmitted root bytes.
@@ -513,6 +546,7 @@ impl ServiceExecutionDriver {
         let mut runner = self.clone();
         runner.child_account = config.as_ref().and_then(|c| c.inference_admission.clone());
         runner.child_gate = config.as_ref().and_then(|c| c.provider_gate.clone());
+        runner.child_origins = config.as_ref().and_then(|c| c.write_origins.clone());
         let config = self.with_state_record(config);
         if let Some(config) = &config {
             let refused = config.state_roots_refused.clone();
@@ -552,8 +586,10 @@ impl ServiceExecutionDriver {
     /// What a child of this Run composes with: the parent Run's account,
     /// never a fresh one, so its uncertainty stays; its host's provider
     /// gate, so a child's calls count against the same cap as its parent's;
-    /// and the reads of a parent held to a standing consent record, which
-    /// the child's reads are judged against too; and, under an operator home,
+    /// a ledger that names its writes to the Run's own, so that the end of a
+    /// failed Run says which of its children's files stay; the reads of a
+    /// parent held to a standing consent record, which the child's reads are
+    /// judged against too; and, under an operator home,
     /// every root the engine keeps a state record for, listed again for the
     /// child and joined with its parent's, so its jails leave each state folder
     /// out as its parent's do, and start no program when either listing could
@@ -565,12 +601,15 @@ impl ServiceExecutionDriver {
     ) -> Option<RuntimeConfig> {
         let held = self.child_account.is_some()
             || self.child_gate.is_some()
+            || self.child_origins.is_some()
             || world.is_some()
             || self.guard_home.is_some();
         held.then(|| {
             let mut config = RuntimeConfig::new(None, RunSeams::of(run).jitter_seed);
             config.inference_admission.clone_from(&self.child_account);
             config.provider_gate.clone_from(&self.child_gate);
+            config.write_origins = (self.child_origins.as_ref())
+                .map(|run| Arc::new(nika_runtime::WriteOrigins::of_child(run)));
             config.standing_world = world.cloned();
             let mut config = self.with_state_roots(config);
             let (roots, refused) = &self.parent_state_roots;
@@ -762,19 +801,23 @@ impl ServiceExecutionDriver {
         };
         let mut stamper = RunSeams::of(self.workflow.run.as_ref().map(|run| &run.value)).stamper();
         let mut sink = ServiceEventSink::new(Some(self.execution_id));
+        // The mirror is the run's journal, under the trace this execution names: only then does
+        // a cut diagnosis have a whole text to point to.
+        let trace = (options.mirror.is_some()).then(|| TraceId::from(self.execution_id));
         let outcome = match options.mirror {
             Some(factory) => {
                 let mut tee = MirroredSink {
                     primary: &mut sink,
                     mirror: factory(),
                 };
-                runtime.run(stamper.as_mut(), &mut tee).await
+                Box::pin(runtime.run(stamper.as_mut(), &mut tee)).await
             }
-            None => runtime.run(stamper.as_mut(), &mut sink).await,
+            None => Box::pin(runtime.run(stamper.as_mut(), &mut sink)).await,
         };
         Ok(ServiceExecutionResult::from_runtime(
             outcome,
             sink.into_events(),
+            trace,
         ))
     }
 
@@ -1150,6 +1193,13 @@ impl AuthorizedRuntime {
         self.runtime.resumed_from()
     }
 
+    /// Whether the workflow file changed since the run this leg resumes
+    /// paused — the settlement frame says it beside the trace.
+    #[must_use]
+    pub fn workflow_changed(&self) -> bool {
+        self.runtime.workflow_changed()
+    }
+
     /// Attach the verified resume plan.
     #[must_use]
     pub fn with_resume_plan(mut self, plan: nika_runtime::resume::ResumePlan) -> Self {
@@ -1483,7 +1533,13 @@ impl ServiceExecutionResult {
         self.run_outcome.as_ref()
     }
 
-    fn from_runtime(outcome: Result<RunOutcome, RuntimeError>, events: Vec<ServiceEvent>) -> Self {
+    /// `trace` is the journal that holds the run's own words, when one was written: a
+    /// diagnosis cut at the public bound points to it.
+    fn from_runtime(
+        outcome: Result<RunOutcome, RuntimeError>,
+        events: Vec<ServiceEvent>,
+        trace: Option<TraceId>,
+    ) -> Self {
         let (status, error) = match &outcome {
             Err(error) => (
                 ServiceExecutionStatus::Refused,
@@ -1502,6 +1558,8 @@ impl ServiceExecutionResult {
                 }
             },
         };
+        let held_in = outcome.as_ref().ok().and_then(|run| rest_of(run, trace?));
+        let public = |raw: &str| bounded_message(redact_service_message(raw), held_in.as_deref());
         let mut result = Self::new(status, events);
         if let Ok(outcome) = &outcome {
             result.outputs.clone_from(&outcome.outputs);
@@ -1512,7 +1570,7 @@ impl ServiceExecutionResult {
             // are task payload: they stay in the job's journal.
             let mut settlement = outcome.settlement.clone();
             if let Some(error) = &mut settlement.error {
-                error.message = redact_service_message(&error.message);
+                error.message = public(&error.message);
                 error.details = None;
                 error.details_left_out.clear();
             }
@@ -1520,7 +1578,7 @@ impl ServiceExecutionResult {
         }
         if let Some((code, message)) = error {
             result.error_code = Some(code);
-            result.error_message = Some(redact_service_message(&message));
+            result.error_message = Some(public(&message));
         }
         result.run_outcome = outcome.ok();
         result
@@ -1572,13 +1630,15 @@ impl ChildRunner for ServiceExecutionDriver {
     ) -> Pin<Box<dyn Future<Output = Result<ChildOutcome, ChildRunRefusal>> + 'a>> {
         Box::pin(async move {
             let (logical, source, workflow, report) = self.admitted_child(&call)?;
-            let plan = self.child_access_plan(&workflow, &report, &call.args);
+            let args = bound_arguments(&workflow, &call.args)?;
+            let plan = self.child_access_plan(&workflow, &report, &args);
             if let Some(error) = nika_runtime::plan_refusal(&plan)
                 .or_else(|| nika_runtime::modelless_refusal(&workflow, &plan))
             {
                 return Err(refusal(&error.spec_code(), error.wire_message()));
             }
-            let caps = child_caps(&workflow, &call);
+            let lineage = self.lineage_of(&logical, &workflow, &call);
+            let caps = child_caps(&workflow, &call, &lineage);
             let model = workflow
                 .model
                 .as_ref()
@@ -1596,8 +1656,9 @@ impl ChildRunner for ServiceExecutionDriver {
                 // none, so check and run judge it alike.
                 .with_connections(nika_check::ConnectionMap::for_child())
                 .with_parent_permits(Some(call.parent_permits.clone().unwrap_or_default()))
+                .with_lineage(lineage.clone())
                 .with_withheld(self.withheld.clone())
-                .with_var_overrides(call.args.clone())
+                .with_var_overrides(args)
                 .with_max_cost_usd(call.remaining_budget_usd)
                 .with_source_sha256(sha256_hex(source.as_bytes()))
                 .with_run_depth(call.depth)
@@ -1607,20 +1668,9 @@ impl ChildRunner for ServiceExecutionDriver {
                 Some(run) => runtime.with_cancel(run),
                 None => runtime,
             };
-            let mut reader = |authored: &str| {
-                let skill = resolve_logical(&logical, authored)?;
-                self.snapshot
-                    .text(&skill)
-                    .map(str::to_owned)
-                    .ok_or_else(|| format!("captured world has no unit `{skill}`"))
-            };
-            let mut child_driver = self.clone();
-            child_driver.connections = nika_check::ConnectionMap::for_child();
-            child_driver.root_logical.clone_from(&logical);
-            child_driver.root_source.clone_from(&source);
-            child_driver.workflow.clone_from(&workflow);
+            let mut child_driver =
+                self.driver_of_child(&logical, &source, &workflow, lineage.callers);
             child_driver.report.clone_from(&report);
-            child_driver.skills = nika_schema::resolve_skills(&workflow, &mut reader);
             let runtime = runtime
                 .with_skills(child_driver.skills.texts.clone())
                 .with_child_runner(Arc::new(child_driver.clone()))
@@ -1633,7 +1683,6 @@ impl ChildRunner for ServiceExecutionDriver {
                 .with_access_plan(plan)
                 .map_err(|error| refusal("NIKA-COMP-001", format!("child access: {error}")))?;
             let mut trace = self.child_traces.create();
-            let def_hash = sha256_hex(source.as_bytes());
             let mut stamper = RunSeams::of(workflow.run.as_ref().map(|run| &run.value)).stamper();
             let mut lane = Announcing::new(&mut *trace, call.depth);
             let run = runtime.run(stamper.as_mut(), &mut lane).await;
@@ -1645,7 +1694,7 @@ impl ChildRunner for ServiceExecutionDriver {
                 (
                     metadata.trace_id().map(str::to_owned),
                     metadata.chain_head().map(str::to_owned),
-                    Some(def_hash),
+                    Some(sha256_hex(source.as_bytes())),
                 ),
             ));
             Ok(ChildOutcome {
@@ -1655,6 +1704,7 @@ impl ChildRunner for ServiceExecutionDriver {
                 unpriced_calls,
                 trace,
                 failure,
+                stopped: stopped_by_the_operator(&run),
                 // SKELETON (child-depth prompt pause), wired in the window: arm the child
                 // runtime's prompt pause (inherit the parent's `with_prompt_pause`
                 // at `base_runtime`), and when `run` returns `RunState::Paused`,
@@ -1667,20 +1717,77 @@ impl ChildRunner for ServiceExecutionDriver {
     }
 }
 
-/// A child's capabilities: its own boundary met with its caller's (spec 14 laws 3/4).
-fn child_caps(workflow: &RawWorkflow, call: &ChildCall) -> RuntimeCapabilities {
+/// A child's capabilities: its own boundary met with its caller's (spec 14 laws 3/4). A file is
+/// judged by the child's own grants and by those of each file above it, on the place its path
+/// leads to: a link inside the child's grants reaches nothing the parent does not grant.
+fn child_caps(workflow: &RawWorkflow, call: &ChildCall, lineage: &Lineage) -> RuntimeCapabilities {
     let child_permits = effective_permits(
         workflow.permits.as_ref().map(|permits| &permits.value),
         call.parent_permits.as_ref(),
     );
     RuntimeCapabilities {
-        fs: fs_boundary_of_permits(Some(&child_permits)),
+        fs: fs_boundary_of_permits(Some(&lineage.own.permits)).under(lineage),
         net: net_boundary_of_permits(Some(&child_permits)),
         exec_tasks: workflow
             .tasks
             .iter()
             .any(|task| matches!(task.value.action, RawAction::Exec(_))),
         permits_declared: workflow.permits.is_some() || call.parent_permits.is_some(),
+    }
+}
+
+/// A workflow's own `permits:` block; the empty boundary when it declares none (F-O8).
+fn own_block(workflow: &RawWorkflow) -> Permits {
+    (workflow.permits.as_ref()).map_or_else(Permits::new, |permits| permits.value.clone())
+}
+
+impl ServiceExecutionDriver {
+    /// This driver for the admitted child `workflow`, called by the files `callers`: it runs the
+    /// child's own calls.
+    fn driver_of_child(
+        &self,
+        logical: &str,
+        source: &str,
+        workflow: &RawWorkflow,
+        callers: Vec<FileGrants>,
+    ) -> Self {
+        let mut reader = |authored: &str| {
+            let skill = resolve_logical(logical, authored)?;
+            self.snapshot
+                .text(&skill)
+                .map(str::to_owned)
+                .ok_or_else(|| format!("captured world has no unit `{skill}`"))
+        };
+        let mut child_driver = self.clone();
+        child_driver.connections = nika_check::ConnectionMap::for_child();
+        logical.clone_into(&mut child_driver.root_logical);
+        source.clone_into(&mut child_driver.root_source);
+        child_driver.workflow.clone_from(workflow);
+        child_driver.callers = callers;
+        child_driver.skills = nika_schema::resolve_skills(workflow, &mut reader);
+        child_driver
+    }
+
+    /// Which file grants what for the child `workflow` this driver's own calls: the child's own
+    /// block, and the block of every file above it.
+    ///
+    /// The caller hands the boundary its run holds. When that is what this driver's file and the
+    /// files above it leave together, each is named with its own block, so a refusal names the one
+    /// that lacks a grant; a boundary handed any other way stands as handed.
+    fn lineage_of(&self, logical: &str, workflow: &RawWorkflow, call: &ChildCall) -> Lineage {
+        let own = own_block(&self.workflow);
+        let handed = call.parent_permits.clone().unwrap_or_default();
+        let home = (self.guard_home.as_ref()).map(|home| home.path().display().to_string());
+        let held = nika_exec_runner::sandbox_spec::boundary_under(
+            &own,
+            &self.callers,
+            &self.sandbox_root(),
+            home.as_deref(),
+        );
+        let mut callers = self.callers.clone();
+        let grants = if handed == held { own } else { handed };
+        callers.push(FileGrants::new(&self.root_logical, grants));
+        Lineage::new(FileGrants::new(logical, own_block(workflow)), callers)
     }
 }
 
@@ -1726,6 +1833,12 @@ type ChildRunParts = (
     (Option<f64>, u32),
     Option<(String, String)>,
 );
+
+/// Whether the operator's Stop is what ended the child. A child whose own task had failed when
+/// the Stop reached it keeps that failure.
+fn stopped_by_the_operator(run: &Result<RunOutcome, RuntimeError>) -> bool {
+    (run.as_ref()).is_ok_and(|outcome| outcome.cancelled && failed_task(outcome).is_none())
+}
 
 fn child_run_parts(run: &Result<RunOutcome, RuntimeError>) -> ChildRunParts {
     match run {
@@ -1832,6 +1945,26 @@ fn state_folder_child_refusal(workflow: &RawWorkflow, logical: &str) -> Option<C
     })
 }
 
+/// The values a child runs with: what its parent gives, judged by the child's `inputs:` before
+/// any task of it runs (spec 14 law 2).
+fn bound_arguments(
+    child: &RawWorkflow,
+    args: &BTreeMap<String, Value>,
+) -> Result<BTreeMap<String, Value>, ChildRunRefusal> {
+    (args.iter())
+        .map(|(name, value)| {
+            inputs::bind_argument(child, name, value)
+                .map(|bound| (name.clone(), bound))
+                .map_err(|why| {
+                    refusal(
+                        "NIKA-COMP-004",
+                        format!("the call does not fit the child's `inputs:` · {why}"),
+                    )
+                })
+        })
+        .collect()
+}
+
 fn refusal(code: &str, message: String) -> ChildRunRefusal {
     ChildRunRefusal {
         code: code.to_owned(),
@@ -1839,6 +1972,7 @@ fn refusal(code: &str, message: String) -> ChildRunRefusal {
     }
 }
 
+/// `raw` without its path-like words: the bound is [`bounded_message`]'s.
 fn redact_service_message(raw: &str) -> String {
     let mut out = String::new();
     for token in raw.split_whitespace() {
@@ -1849,21 +1983,24 @@ fn redact_service_message(raw: &str) -> String {
             out.push(' ');
         }
         out.push_str(token);
-        if out.len() >= 240 {
-            let mut end = 240;
-            while !out.is_char_boundary(end) {
-                end -= 1;
-            }
-            out.truncate(end);
-            break;
-        }
     }
     out
 }
 
+/// Where a settled run keeps what the public text of its failure leaves out: its trace, and the
+/// task that failed when the run settled on one.
+fn rest_of(outcome: &RunOutcome, trace: TraceId) -> Option<String> {
+    let error = outcome.settlement.error.as_ref()?;
+    Some(match &error.task {
+        Some(task) => format!("trace `{trace}`, task `{task}`"),
+        None => format!("trace `{trace}`"),
+    })
+}
+
 /// The failure the run settled with (ADR-128 · named once by the runtime:
 /// the first failed task, or a run-level cause such as the inherited
-/// budget — spec 14 law 6 · min(parent remaining, child declared)).
+/// budget — spec 14 law 6 · min(parent remaining, child declared)). A run the
+/// operator stopped settles with no error: a task that had failed by itself names it.
 fn first_failure(outcome: &RunOutcome) -> (String, String) {
     if let Some(error) = &outcome.settlement.error {
         let message = match &error.task {
@@ -1872,10 +2009,23 @@ fn first_failure(outcome: &RunOutcome) -> (String, String) {
         };
         return (error.code.clone(), message);
     }
-    (
-        "NIKA-COMP-001".to_owned(),
-        "child run failed without a task error".to_owned(),
-    )
+    failed_task(outcome).unwrap_or_else(|| {
+        (
+            "NIKA-COMP-001".to_owned(),
+            "child run failed without a task error".to_owned(),
+        )
+    })
+}
+
+/// The code and the message of the first task that failed, in the runtime's record order.
+fn failed_task(outcome: &RunOutcome) -> Option<(String, String)> {
+    outcome.records.iter().find_map(|(id, record)| {
+        let error = (record.error.as_ref()).filter(|_| record.status == TaskStatus::Failure)?;
+        Some((
+            error.code.clone(),
+            format!("task `{id}`: {}", error.message),
+        ))
+    })
 }
 
 /// The roots a door's run reads against (ADR-157): the display root (a server's held project, the
@@ -1906,3 +2056,12 @@ mod engine_places_tests;
 
 #[cfg(test)]
 mod child_state_roots_tests;
+
+#[cfg(test)]
+mod child_arguments_tests;
+
+#[cfg(test)]
+mod child_links_tests;
+
+#[cfg(test)]
+mod child_tools_tests;

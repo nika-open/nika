@@ -1222,10 +1222,10 @@ mod tests {
         );
         assert_eq!(stronger_model("xai/grok-4.3"), Some("xai/grok-4.7"));
         assert_eq!(
-            stronger_model_under("gemini/gemini-2.5-flash", false),
-            Some("gemini/gemini-2.5-pro")
+            stronger_model_under("gemini/gemini-3.5-flash-lite", false),
+            Some("gemini/gemini-4-carbon")
         );
-        assert_eq!(stronger_model_under("gemini/gemini-2.5-pro", false), None);
+        assert_eq!(stronger_model_under("gemini/gemini-4-carbon", false), None);
         assert_eq!(host_of("https://api.scaleway.ai/v1"), "api.scaleway.ai");
         assert_eq!(host_of("http://127.0.0.1:11434/v1/chat"), "127.0.0.1:11434");
         // Through an OpenAI-compatible gateway the provider's flagship is not served: no escalation.

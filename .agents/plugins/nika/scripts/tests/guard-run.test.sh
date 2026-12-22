@@ -3,7 +3,7 @@
 #
 # The shim is the only part of the guard that runs when the judge does
 # NOT. It cannot prove that an encoded or quoted command is unrelated,
-# so it never reads the payload: it decides from where the hook runs.
+# so it does not read the payload then: it decides from where the hook runs.
 #   - Inside a Nika project (nika.yaml or .nika/ in the host project
 #     directory, the hook's working directory, or an ancestor): exit 2,
 #     the hosts' shared blocking protocol, for every command.

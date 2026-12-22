@@ -142,7 +142,7 @@ pub(crate) async fn write<F: FsReadDyn + FsWriteDyn>(
     );
     let path = Path::new(&args.output_dir).join(filename);
     let path_str = path.to_string_lossy().into_owned();
-    boundary.enforce_output(fs, &path_str).await?;
+    (boundary.enforce_output_in(fs, &args.output_dir, &path_str)).await?;
     let pretty = serde_json::to_vec_pretty(manifest)
         .map_err(|e| BuiltinFailure::new(C_SAVE, format!("manifest serialization failed: {e}")))?;
     fs.write(&path, &pretty).await.map_err(|e| {

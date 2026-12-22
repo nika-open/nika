@@ -1,0 +1,118 @@
+# Recipe · a CSV table with bad rows: the good rows go on, every refused row is written with its
+# line and its reason. No model.
+#
+#   text → records → rows → sorted ─┬─ save_rows
+#          (cut)    (convert)       └─ save_refused
+#
+# `nika:convert` refuses the whole table at its first row with a field too many or too few. So
+# `records` cuts the text into rows first (a newline inside a quoted value stays in its row),
+# counts the fields of each one, and hands `rows` only those that match the header. `sorted`
+# gives each row its line back, then refuses the rows whose value breaks a rule.
+#
+# A quote in the middle of a value (`5" pipe`) refuses its own row and no other. A quote that
+# opens a value and is never closed hides where the next rows end: the run stops, names the line
+# and writes nothing.
+#
+# Adapt: `table`; the rules in `sorted`. The first row is the header; the separator is the comma,
+# semicolon or tab it uses most, as `nika:convert` reads it.
+# Rehearse: nika run workflow.nika --max-cost-usd 0.10
+nika: csv-rejects
+
+const:
+  table: "./in/orders.csv"
+  out: "./out/csv-rejects"
+
+permits:
+  tools: ["nika:convert", "nika:jq", "nika:read", "nika:write"]
+  fs:
+    read: ["./in/orders.csv"]
+    write: ["./out/csv-rejects/rows.json", "./out/csv-rejects/refused.json"]
+
+tasks:
+  text:
+    invoke:
+      tool: "nika:read"
+      args: { path: "${{ const.table }}" }
+
+  records:
+    with:
+      text: ${{ tasks.text.output }}
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: "${{ with.text }}"
+        expression: |
+          ltrimstr("\ufeff") | split("\r\n") | join("\n") | if endswith("\n") then . else . + "\n" end
+          | (split("\n")[0] | gsub("\"[^\"]*\""; "")) as $names
+          | ([",", ";", "\t"] | max_by(. as $s | $names | split($s) | length)) as $s
+          # A value: quoted (and what wrongly follows its last quote), or plain, or empty.
+          | "(?:\"(?:[^\"]|\"\")*\"(?:[^\"\($s)\n][^\($s)\n]*)?|[^\"\($s)\n][^\($s)\n]*|)" as $value
+          # One piece per value, with the separator or the newline that ends it. A quote that is
+          # never closed starts no value: the rest of the text is then one piece.
+          | [foreach scan("\($value)(?:\($s)|\n)|[\\s\\S]+") as $piece ({next: 1, end: true};
+              (if .end then {line: .next, next, row: "", n: 0, stray: false, hides: false} else . end)
+              | ($piece | rtrimstr("\n") | rtrimstr($s)) as $v
+              | ($v | if startswith("\"") then length < 2 or (endswith("\"") | not) or (.[1:-1] | split("\"\"") | any(contains("\"")))
+                      else contains("\"") end) as $stray
+              | .row += $piece | .n += 1 | .stray = (.stray or $stray)
+              | .hides = (.hides or ($stray and ($v | contains("\n") and test("\n\\s*\\S"))))
+              | .next += ($piece | split("\n") | length) - 1 | .end = ($piece | endswith($s) | not);
+              select(.end) | .row |= rtrimstr("\n"))]
+          | map(select(.row != "")) | (map(select(.hides)) | first) as $lost
+          | if $lost then error("line \($lost.line): a quote opens a value and is not closed, so the rows after it cannot be told apart. Correct that line and run again") else . end
+          | (.[0] // {n: 0}) as $head
+          | if $head.n < 2 or $head.stray then error("the first row is not a header with two columns or more, separated by a comma, a semicolon or a tab") else . end
+          | map({line, row, reason: (
+              if .stray then "a quote is not closed, or stands in the middle of a value"
+              elif .n != $head.n then "\(.n) fields, the header has \($head.n)"
+              else null end)})
+          | {csv: (map(select(.reason == null) | .row) | join("\n")), columns: $head.n,
+             good: [.[1:][] | select(.reason == null) | {line, row}],
+             refused: [.[] | select(.reason != null)]}
+
+  rows:
+    with:
+      r: ${{ tasks.records.output }}
+    invoke:
+      tool: "nika:convert"
+      args: { input: "${{ with.r.csv }}", from: csv, to: json }
+
+  sorted:
+    with:
+      r: ${{ tasks.records.output }}
+      rows: ${{ tasks.rows.output }}
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: { rows: "${{ with.rows }}", good: "${{ with.r.good }}", refused: "${{ with.r.refused }}", columns: "${{ with.r.columns }}" }
+        expression: |
+          if (.rows | length) != (.good | length) or ((.rows[0] // null) != null and (.rows[0] | length) != .columns)
+          then error("the table reads as \(.rows | length) rows where \(.good | length) of \(.columns) columns were cut: does the header name a column twice?") else . end
+          | .refused as $refused
+          | [[.good, .rows] | transpose[] | {line: .[0].line, row: .[0].row, values: .[1]}
+             # The rules, one per line: the first that breaks is the reason.
+             | . + {reason: (
+                 if (.values.amount | test("^-?[0-9]+([.,][0-9]{1,2})?$") | not) then "amount is not a number"
+                 elif .values.customer == "" then "customer is empty"
+                 else null end)}]
+          | {rows: map(select(.reason == null) | .values),
+             refused: ($refused + map(select(.reason != null) | {line, row, reason}) | sort_by(.line))}
+
+  save_rows:
+    with:
+      s: ${{ tasks.sorted.output }}
+    invoke:
+      tool: "nika:write"
+      args: { path: "${{ const.out }}/rows.json", content: "${{ with.s.rows }}", create_dirs: true, overwrite: true }
+
+  # Written even when it is empty, so the last run's list never passes for this one's.
+  save_refused:
+    with:
+      s: ${{ tasks.sorted.output }}
+    invoke:
+      tool: "nika:write"
+      args: { path: "${{ const.out }}/refused.json", content: "${{ with.s.refused }}", create_dirs: true, overwrite: true }
+
+outputs:
+  rows: ${{ tasks.sorted.output.rows }}
+  refused: ${{ tasks.sorted.output.refused }}

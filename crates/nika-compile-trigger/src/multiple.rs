@@ -47,7 +47,7 @@ fn long_unit(word: &str) -> bool {
 }
 
 /// A count of two or more: digits, an ordinal (« 2nd », « 3e »), or a number word.
-fn count(word: &str) -> Option<u32> {
+pub(crate) fn count(word: &str) -> Option<u32> {
     let digits = ["st", "nd", "rd", "th", "eme", "e"]
         .iter()
         .find_map(|suffix| word.strip_suffix(suffix))

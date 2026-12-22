@@ -1574,8 +1574,9 @@ fn the_decision_provider_names_its_key_and_its_models() {
         assert_eq!(
             row.detail,
             format!(
-                "typesafe · decision models for `nika compile --decision-model` and the Session \
-                 (`NIKA_SESSION_DECISION_MODEL`), never a task's `model:` · {key} · \
+                "typesafe · decision models for `nika compile --decision-model`, the Session \
+                 (`NIKA_SESSION_DECISION_MODEL`) and the `model:` of an `infer:` with `classify:` \
+                 · {key} · \
                  typesafe/jev-1.14.0 (current) · typesafe/jev-1.13.0"
             )
         );

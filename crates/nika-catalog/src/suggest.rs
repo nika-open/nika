@@ -542,13 +542,13 @@ mod tests {
     fn pasteable_for_reads_the_nickname_and_the_wire_id() {
         assert_eq!(
             pasteable_for("sonnet").as_deref(),
-            Some("anthropic/claude-sonnet-5-5"),
+            Some("anthropic/claude-sonnet-5-6"),
             "the nickname alone resolves",
         );
         assert_eq!(
             pasteable_for("claude-sonnet-5-5").as_deref(),
             Some("anthropic/claude-sonnet-5-5"),
-            "the wire id alone resolves to the same row",
+            "the wire id alone resolves to its own row, whatever the nickname names",
         );
         assert_eq!(
             pasteable_for("claude-sonnet-4-6").as_deref(),

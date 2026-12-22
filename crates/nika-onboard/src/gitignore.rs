@@ -2,11 +2,14 @@
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
 //! The `.gitignore` guarantee — a founded repo cannot commit its own
-//! run traces, nor the `nika serve` token and job state.
+//! run traces, the files its runs keep aside, nor the `nika serve` token
+//! and job state.
 //!
 //! `.nika/traces/*.ndjson` journals carry model outputs, the file
 //! contents tasks read, and tool arguments — the exact payload class a
-//! user means to keep local. `nika serve` reads its Bearer token from
+//! user means to keep local. `.nika/quarantine/` and `.nika/originals/`
+//! hold what a failed run wrote and copies of files as they stood before a
+//! run changed them, one the repo ignores included. `nika serve` reads its Bearer token from
 //! `.nika/serve.token` (the mint every serve surface teaches) and keeps
 //! job events and results under `.nika/serve/` (its default state
 //! root): a credential and the same payload class as the traces.
@@ -20,11 +23,14 @@
 
 use std::path::Path;
 
-/// The one section, marked — the whole contract in five lines. A fresh
+/// The one section, marked — the whole contract in a few lines. A fresh
 /// file starts on it directly; an existing one gets it behind ONE
 /// blank line, the human's bytes leading verbatim.
 pub(crate) const SECTION: &str = "# nika — run traces carry model outputs, file contents and tool arguments\n\
      .nika/traces/\n\
+     # nika — what a failed run wrote, and copies of the files a run changed\n\
+     .nika/quarantine/\n\
+     .nika/originals/\n\
      # nika serve — the HTTP token is a credential; job state carries run events and results\n\
      .nika/serve.token\n\
      .nika/serve/\n";
@@ -137,7 +143,7 @@ pub(crate) fn report(path: &str, outcome: &Outcome) -> (char, String) {
         Outcome::Appended => (
             '✔',
             format!(
-                "updated {path} (.nika/traces/ and the nika serve token and state now ignored)"
+                "updated {path} (.nika/traces/, the files a run keeps aside and the nika serve token and state now ignored)"
             ),
         ),
         Outcome::Covered => (
@@ -147,14 +153,14 @@ pub(crate) fn report(path: &str, outcome: &Outcome) -> (char, String) {
         Outcome::KeptLink => (
             '·',
             format!(
-                "skipped {path} ({}, and git does not read a .gitignore that is a link) · replace it with a regular file holding .nika/traces/, .nika/serve.token and .nika/serve/",
+                "skipped {path} ({}, and git does not read a .gitignore that is a link) · replace it with a regular file holding .nika/traces/, .nika/quarantine/, .nika/originals/, .nika/serve.token and .nika/serve/",
                 crate::founding::KEPT_LINK
             ),
         ),
         Outcome::KeptAside(note) => (
             '·',
             format!(
-                "skipped {path} ({note}) · init did not read it: make sure your ignore rules hold .nika/traces/, .nika/serve.token and .nika/serve/"
+                "skipped {path} ({note}) · init did not read it: make sure your ignore rules hold .nika/traces/, .nika/quarantine/, .nika/originals/, .nika/serve.token and .nika/serve/"
             ),
         ),
         Outcome::Failed(e) => ('✖', format!("{path}: {e}")),
@@ -182,12 +188,18 @@ mod tests {
         assert!(path.ends_with(".gitignore"), "{path}");
         let body = std::fs::read_to_string(dir.join(".gitignore")).expect("written");
         assert_eq!(body, SECTION, "a fresh file IS the section, no seam");
-        // The traces, the `nika serve` Bearer token (the path every serve
-        // surface teaches to mint) and its default job-state root.
+        // The traces, what runs keep aside, the `nika serve` Bearer token (the
+        // path every serve surface teaches to mint) and its default job-state root.
         let entries: Vec<&str> = body.lines().filter(|l| !l.starts_with('#')).collect();
         assert_eq!(
             entries,
-            [".nika/traces/", ".nika/serve.token", ".nika/serve/"],
+            [
+                ".nika/traces/",
+                ".nika/quarantine/",
+                ".nika/originals/",
+                ".nika/serve.token",
+                ".nika/serve/"
+            ],
             "{body}"
         );
         std::fs::remove_dir_all(&dir).ok();
@@ -325,7 +337,7 @@ mod tests {
         assert_eq!(
             msg,
             format!(
-                "skipped {path} (a link · init never writes through a link, and git does not read a .gitignore that is a link) · replace it with a regular file holding .nika/traces/, .nika/serve.token and .nika/serve/"
+                "skipped {path} (a link · init never writes through a link, and git does not read a .gitignore that is a link) · replace it with a regular file holding .nika/traces/, .nika/quarantine/, .nika/originals/, .nika/serve.token and .nika/serve/"
             )
         );
         std::fs::write(dir.join("rules"), "target/\n.nika/traces/\n").expect("cover");

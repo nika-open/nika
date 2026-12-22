@@ -726,7 +726,9 @@ fn validate_item(key: &str, e: &Map<String, Value>, decl: &Map<String, Value>) -
     )
     .map_err(|err| snapshot_law(err.detail))?;
     let value = e.get("value").unwrap_or(&Value::Null);
-    if !nika_types::types::fits(value, &ty, &BTreeMap::new()) {
+    // The reference leaves a refined string's pattern to the declaration and judges its kind and
+    // its length (`type_core.fits`); a receipt is its twin, so the pattern is not judged here.
+    if !nika_types::types::fits(value, &ty, &BTreeMap::new(), &|_, _| true) {
         return Err(snapshot_law(format!(
             "evidence.{key} · value does not fit the declared type (spec 09 \
              fit · NIKA-DECIDE-002)"

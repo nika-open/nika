@@ -19,11 +19,13 @@
 //! or line breaks (claude-agent-acp puts a text's first line in the title and the rest in the
 //! description, each trimmed); and the head, from [`HEAD_MIN`] bytes, of a secret the byte bound
 //! cut. A text the byte bound cut is a folded text that ends with the marker `…`, so a text the
-//! seat ended with its own `…` counts as cut. It does not see a shorter head at that cut, a secret
-//! an adapter rewrote (encoded, its markdown markers removed as claude-agent-acp's plain-text pass
-//! does, wrapped inside a word), a secret another writer escaped (`\u00e9` for `é`, an escaped `<`,
-//! `>`, `&` or `/`), a secret escaped twice, a secret whose own lines each start with such a label
-//! (from any seat), or a secret spread over two notices.
+//! seat ended with its own `…` counts as cut. A secret of at least eight bytes is also masked where
+//! it stands whole in one text percent-encoded, in another letter case or in base64 (`encoded`). The
+//! sink does not see a shorter head at that cut nor the head of an encoded secret there, a secret an
+//! adapter rewrote (its markdown markers removed as claude-agent-acp's plain-text pass does, wrapped
+//! inside a word), a secret another writer escaped (`\u00e9` for `é`, an escaped `<`, `>`, `&` or
+//! `/`), a secret escaped twice, a secret whose own lines each start with such a label (from any
+//! seat), or a secret spread over two notices.
 //!
 //! One rule makes a row's lines: fold, find every hit, mask their union once, cut.
 //!
@@ -32,7 +34,8 @@
 //!    secret folded, as written and JSON-escaped (the shape a JSON text inside a notice holds it
 //!    in). A secret that occurs in the received text occurs folded in the folded text, so a form
 //!    as written before the fold is not needed. The hits are:
-//!    - every occurrence of every form, overlapping ones included;
+//!    - every occurrence of every form, overlapping ones included, and of every secret written in
+//!      another form;
 //!    - before the marker of a text the byte bound cut, the longest tail that is a head of a
 //!      form, from [`HEAD_MIN`] bytes;
 //!    - in a row with both texts, a form split at one of its blanks (a line break of the secret
@@ -160,10 +163,12 @@ impl RedactingSink<'_> {
         changed
     }
 
-    /// Every occurrence of every form in a folded text.
+    /// Every occurrence of every form in a folded text, and of every secret written in another
+    /// form (`encoded`).
     pub(super) fn whole_hits(&self, text: &str) -> Vec<Range<usize>> {
         (self.forms.iter())
             .flat_map(|form| occurrences(text, form))
+            .chain(self.needles.encoded.find(text))
             .collect()
     }
 

@@ -703,7 +703,8 @@ async fn serve_recording(responses: Vec<String>) -> (SocketAddr, Arc<Mutex<Vec<S
 }
 
 /// Like `serve_recording` but also captures each connection's FULL
-/// request head (for header assertions across redirect hops).
+/// request head (for header assertions across redirect hops). A response
+/// names this server's own address as `{self}`.
 #[allow(clippy::type_complexity)]
 async fn serve_recording_full(
     responses: Vec<String>,
@@ -720,7 +721,7 @@ async fn serve_recording_full(
             let Ok((mut sock, _)) = listener.accept().await else {
                 break;
             };
-            let resp = responses[i.min(responses.len() - 1)].clone();
+            let resp = responses[i.min(responses.len() - 1)].replace("{self}", &addr.to_string());
             i += 1;
             let m_sink = Arc::clone(&m_sink);
             let h_sink = Arc::clone(&h_sink);
@@ -854,6 +855,45 @@ async fn multiple_choices_300_returned_verbatim() {
         .await
         .expect("300 returned as-is (no Location follow)");
     assert_eq!(resp.status, 300);
+}
+
+/// A redirect status that names no `Location` leads nowhere: for a request that judges its
+/// statuses it is the answer, its status, headers and body kept, never an error that hides them
+/// (#2431).
+#[tokio::test]
+async fn a_redirect_that_names_no_location_is_the_answer() {
+    let _net = net_guard();
+    let addr = serve(vec![
+        "HTTP/1.1 302 Found\r\nX-Why: gone\r\nContent-Length: 5\r\nConnection: close\r\n\r\nmoved"
+            .to_string(),
+    ])
+    .await;
+    let mut request = HttpRequest::get(format!("http://{addr}/start"));
+    request.accepted = Some(nika_kernel::http::AcceptedStatuses::Listed(vec![302]));
+    let resp = mechanics_client()
+        .get(request)
+        .await
+        .expect("nothing to follow");
+    assert_eq!((resp.status, &resp.body[..]), (302, &b"moved"[..]));
+    assert_eq!(resp.headers.get("x-why").map(String::as_str), Some("gone"));
+    assert_eq!(resp.final_url, format!("http://{addr}/start"));
+    assert_eq!(resp.hops.len(), 1);
+    assert_eq!(resp.hops[0].location, None);
+}
+
+/// A `Location` written in raw UTF-8 is followed, as a browser follows it, and the hop keeps it as
+/// the server wrote it (#2431).
+#[tokio::test]
+async fn a_location_in_raw_utf8_is_followed() {
+    let _net = net_guard();
+    let addr = serve(vec![redirect_response("/caf\u{e9}"), ok_response("ok", "")]).await;
+    let resp = mechanics_client()
+        .get(HttpRequest::get(format!("http://{addr}/start")))
+        .await
+        .expect("followed");
+    assert_eq!(&resp.body[..], b"ok");
+    assert_eq!(resp.final_url, format!("http://{addr}/caf%C3%A9"));
+    assert_eq!(resp.hops[0].location.as_deref(), Some("/caf\u{e9}"));
 }
 
 #[tokio::test]
@@ -1038,6 +1078,39 @@ async fn redirect_location_never_introduces_cross_origin_basic_credentials() {
     }
 }
 
+/// On the origin that answered too, a `Location` gives the next request no credential: neither
+/// `Authorization` nor the URL the response reports carries one, whatever the request had.
+#[tokio::test]
+async fn redirect_location_never_introduces_same_origin_basic_credentials() {
+    let _net = net_guard();
+    for streaming in [false, true] {
+        for written in ["redirect-user:redirect-password@", "redirect-user@"] {
+            for requested in ["", "user:pass@"] {
+                let (addr, heads, _) = serve_recording_full(vec![
+                    redirect_response(&format!("http://{written}{{self}}/final")),
+                    ok_response("landed", ""),
+                ])
+                .await;
+                let req = HttpRequest::get(format!("http://{requested}{addr}/start"));
+                let client = mechanics_client();
+                let landed = if streaming {
+                    client.send_streaming(req).await.unwrap().final_url
+                } else {
+                    client.get(req).await.unwrap().final_url
+                };
+                assert_eq!(landed, format!("http://{addr}/final"), "{written}");
+                let captured = heads.lock().unwrap();
+                assert_eq!(captured.len(), 2);
+                assert_eq!(has_auth_header(&captured[0]), !requested.is_empty());
+                assert!(
+                    !has_auth_header(&captured[1]),
+                    "a Location cannot introduce credentials: {written} over {requested:?}"
+                );
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn redirect_location_parse_errors_never_echo_response_secrets() {
     let _net = net_guard();
@@ -1146,14 +1219,10 @@ async fn timeout_maps_to_timeout_error() {
 #[tokio::test]
 async fn connection_refused_maps_to_connection_error() {
     let _net = net_guard();
-    // Reserve a port then free it: connect must be refused.
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    drop(listener);
-
+    // Nobody listens on port 1, and the system never gives it to another test: refused.
     let client = mechanics_client();
     let err = client
-        .get(HttpRequest::get(format!("http://{addr}/x")))
+        .get(HttpRequest::get("http://127.0.0.1:1/x"))
         .await
         .unwrap_err();
     assert!(matches!(err, HttpError::Connection { .. }), "got {err:?}");

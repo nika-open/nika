@@ -356,6 +356,17 @@ fn allows(rule: &EgressRule, name: &str, action: &RawAction) -> bool {
     }
 }
 
+/// Whether the rules of the secret `name` pin the hosts `sends` reach. Only a rule that allows one
+/// of them counts: a `host:` no send uses pins nothing, and a host-less rule a send uses admits
+/// every host, whatever stands beside it.
+pub(crate) fn pinned(rules: &[EgressRule], name: &str, sends: &[&RawAction]) -> bool {
+    let used: Vec<&EgressRule> = (rules.iter())
+        .filter(|rule| sends.iter().any(|send| allows(rule, name, send)))
+        .collect();
+    used.iter().any(|rule| rule.host.is_some())
+        && (used.iter()).all(|rule| rule.host.is_some() || rule.host_from_self)
+}
+
 /// The shape of a repair that names a host grant, as each site words it when the destination
 /// is decided.
 #[derive(Debug, Clone, Copy)]

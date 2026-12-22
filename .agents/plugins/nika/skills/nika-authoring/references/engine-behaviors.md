@@ -3,9 +3,8 @@
 Read this reference for the matching task; return to [the skill](../SKILL.md) for scope and completion.
 
 Each was measured with `nika check`, and with runs where a run is named:
-on 0.128.0, except « A workflow made of many `nika:jq` tasks », measured
-on 0.127.0, and "An assert beside a write", measured on this release's
-binary. Design around them; none is a defect of your file.
+on 0.128.0, except « A workflow made of many `nika:jq` tasks », on 0.127.0,
+and where a line names another release. None is a defect of your file.
 
 ## A secret's taint reaches every value of the call
 
@@ -88,6 +87,7 @@ string (`timeout: "90s"`, `nika:date` `duration: "P1D"`), never a product.
 | jq `label` is a keyword: `def label: …` is refused `NIKA-VAR-005` | name the function otherwise; `.label` and `{label: .}` work |
 | `nika:date` refuses a bare date (`base: "2026-11-24"`), `NIKA-BUILTIN-DATE-001`: at check on 0.128.0, at run on 0.125.0 | a full RFC 3339 timestamp (`2026-11-24T00:00:00Z`), or `op: parse` with `format: "%Y-%m-%d"` first |
 | `nika:chart` `semantics:` knows one money grain, `usd`; `eur` is refused | convert with `nika:jq` and label the axis, or use `count` |
+| `~` in `permits.fs` or a path is not the home folder: check is clean, `nika:glob` finds nothing (0.129.0) | write the whole path |
 | a `nika:decide` receipt is one object | route a lane on `with.receipt.outcome` in `when:`; derive anything finer (a dimension, a list) with `nika:jq` first |
 
 ## A workflow made of many `nika:jq` tasks
@@ -110,15 +110,20 @@ Measured on 0.127.0, each with the shape that avoids it:
   program short: a table in `const:` passed in `input:`
   (`{ key: …, table: "${{ const.table }}" }`) and read by
   `.table[.key | tostring] // "none"` passes with 300 rows.
-- **A skipped task reads `null`, and so does every task after it.** A task
-  behind `after: { x: success }` is skipped when `x` is (« skipped · x was
-  skipped » on stderr), and an output that reads it prints `null`, exit 0.
-  `nika run --output json` does not say which `null` is a skip: read the
-  statuses in `--json`, or gate the reader on the value.
+- **A skipped task reads `null`, and so does every task after it.** An output
+  that reads one prints `null`, exit 0, and `--output json` does not say which
+  `null` is a skip: read the statuses in `--json`, or gate the reader.
+- **A task behind `after: { x: success }` is recorded `cancelled` when `x` is
+  skipped**, though the terminal prints « skipped · x was skipped » (0.129.0).
+  A failed `x` gives the same word, so on a quiet day a run report reads like
+  a stopped run. Where the status is reported, bind the value instead
+  (`with: { done: "${{ tasks.x.output }}" }`) and gate on it
+  (`when: ${{ with.done != null }}`): the task then reads `skipped`.
 - **A fan over an empty list skips its task** (« for_each · empty
   collection »), and its output reads `null`. A task that reads it binds it
-  with `with:` and runs `when: ${{ with.<list> != null }}`; the check's
-  `skipped-read` hint names the reads that need it.
+  with `with:` and runs `when: ${{ with.<list> != null }}`, or reads it
+  null-safe (`// []`). The check's `skipped-read` hint names a fan over it,
+  not a `nika:jq` that maps it, which fails the run.
 - **An output beside its task's error is not « whichever there is ».** A
   task that binds both `tasks.x.output` and `tasks.x.error` runs only when
   `x` was skipped: it is cancelled when `x` succeeds, and refused

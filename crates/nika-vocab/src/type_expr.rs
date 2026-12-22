@@ -9,8 +9,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use nika_types::types::{NikaType, Primitive, fits, parse_type};
+use nika_types::types::{NikaType, Primitive, parse_type};
 use serde_json::Value;
+
+use crate::pattern::fits;
 
 /// The compact one-line rendering of a raw `TypeExpr` — a scalar name
 /// rides bare (`integer`), every other form is its compact JSON
@@ -43,10 +45,12 @@ pub fn default_not_conforming_teaching(where_: &str, value: &Value, type_expr: &
 /// « supplying values at launch ») — the declared `TypeExpr` DRIVES the
 /// parse: a string-shaped type (the `string` primitive · the string
 /// newtypes) takes the raw text verbatim (`--var name=5` is the string
-/// `"5"`, never the number), every other type takes the JSON-or-string
-/// guess (`--var limit=5` the number · `--var deep=true` the boolean ·
-/// else a string). The ONE fit then judges the value — a misfit refuses
-/// with the declared form and the offending text.
+/// `"5"`, never the number), a refined string takes it too when its JSON
+/// form is no string (`--var code=1234` is four digits), every other type
+/// takes the JSON-or-string guess (`--var limit=5` the number ·
+/// `--var deep=true` the boolean · else a string). The ONE fit then judges
+/// the value, its declared pattern included — a misfit refuses with the
+/// declared form and the offending text.
 ///
 /// An expression that does not parse yields the untyped guess: the
 /// grammar refusal is the checker's (`NIKA-TYPE-001` · audit-before-run
@@ -72,6 +76,9 @@ pub fn coerce_declared(
         NikaType::Prim(p) if *p == Primitive::String || p.narrows_string() => {
             Value::String(raw.to_owned())
         }
+        NikaType::RefinedStr(_) => Some(guess())
+            .filter(Value::is_string)
+            .unwrap_or_else(|| Value::String(raw.to_owned())),
         _ => guess(),
     };
     if fits(&value, &ty, named) {
@@ -130,6 +137,44 @@ mod tests {
         assert!(msg.contains("`integer`"), "the declared type: {msg}");
         assert!(msg.contains("P0 soundness hole"), "the why: {msg}");
         assert!(msg.contains("LAW-TYPE-0211"), "the law: {msg}");
+    }
+
+    /// Spec 09 §The regex dialect: a pattern is searched for in the text unless it is anchored,
+    /// `$` ends the text and not a line, and the bounds hold beside it. The text a person types
+    /// is the text judged: `1234` is four digits, not a number.
+    #[test]
+    fn a_declared_pattern_is_judged_on_the_raw_text() {
+        let (n, e) = (names(&[]), env(&[]));
+        let judge =
+            |refined: Value, raw: &str| coerce_declared(&json!({ "string": refined }), &n, &e, raw);
+        let word = json!({ "pattern": "^a$", "min_len": 1, "max_len": 1 });
+        assert_eq!(judge(word.clone(), "a").unwrap(), json!("a"));
+        let refused = judge(word.clone(), "b").unwrap_err();
+        assert!(
+            refused.contains("^a$") && refused.contains("`b`"),
+            "{refused}"
+        );
+        assert!(judge(word, "aa").is_err(), "the length still holds");
+        assert!(judge(json!({ "pattern": "^a$" }), "a\n").is_err());
+        assert_eq!(
+            judge(json!({ "pattern": "[0-9]" }), "x1y").unwrap(),
+            json!("x1y")
+        );
+        assert_eq!(
+            judge(json!({ "pattern": "^[0-9]{4}$" }), "1234").unwrap(),
+            json!("1234")
+        );
+        assert_eq!(
+            judge(json!({ "pattern": "^[0-9]{4}$" }), "\"1234\"").unwrap(),
+            json!("1234"),
+            "the JSON spelling of the same text"
+        );
+        assert!(judge(json!({ "pattern": "^[0-9]{4}$" }), "123").is_err());
+        // Inside a composite, at any depth.
+        let nested =
+            json!({ "object": { "tags": { "array": { "string": { "pattern": "^[a-z]+$" } } } } });
+        assert!(coerce_declared(&nested, &n, &e, r#"{"tags":["ok","fine"]}"#).is_ok());
+        assert!(coerce_declared(&nested, &n, &e, r#"{"tags":["ok","No"]}"#).is_err());
     }
 
     #[test]

@@ -115,9 +115,10 @@ fn validate_tools() -> Value {
                     "verbose": {
                         "type": "boolean",
                         "default": false,
-                        "description": "Return the verdict object even when clean, with \
-                                        the keys a dirty answer carries (`verdicts`, \
-                                        `judged`, `access_plan`, `hints`, `next_actions`…)."
+                        "description": "Return the full report as JSON, clean or not \
+                                        (`verdicts`, `judged`, `access_plan`, `hints`, \
+                                        `next_actions`…). Without it, a refused file gets \
+                                        each finding: its code, line, task, message and fix."
                     },
                     "workflow": {
                         "type": "string",
@@ -200,7 +201,7 @@ fn learn_tools() -> Value {
                 "properties": {
                     "slug": {
                         "type": "string",
-                        "description": "An example slug from the list (e.g. `pr-risk-review`)."
+                        "description": "An example slug from the list (e.g. `pr-review-fanout`)."
                     },
                     "builtin": {
                         "type": "string",
@@ -257,7 +258,7 @@ fn template_tool() -> Value {
                 },
                 "filled": {
                     "type": "boolean",
-                    "description": "Return the paired filled lesson instead of the skeleton. Requires an exact name; missing pairs fail explicitly."
+                    "description": "Return the paired filled lesson instead of the skeleton. Requires the exact name of a template that has one (e.g. `bounded-batch`, `snapshot-diff`)."
                 },
                 "counterexample": {
                     "type": "boolean",
@@ -296,9 +297,10 @@ fn builtin_tool() -> Value {
     })
 }
 
-/// The switch of the large answers: the whole document instead of the list.
+/// The switch of the large answers: the whole document instead of the list. It states no size:
+/// a figure typed here drifts from the answer (#2523).
 fn full_switch(what: &str) -> Value {
-    json!({ "type": "boolean", "description": format!("{what} (50 to 60 KB)") })
+    json!({ "type": "boolean", "description": format!("{what}: large, prefer one entry") })
 }
 
 /// The `nika_catalog` tool: the provider/model catalog, or the MCP server
@@ -677,14 +679,14 @@ fn check(args: &Value) -> Result<String, String> {
         .get("native_strict")
         .and_then(Value::as_bool)
         .unwrap_or(true);
-    if args.get("fix").and_then(Value::as_bool).unwrap_or(false) {
-        return crate::repair::check_fix(yaml, native_strict);
-    }
     let verbose = args
         .get("verbose")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    audit_with(yaml, native_strict, verbose).map(|clean| clean.text)
+    if args.get("fix").and_then(Value::as_bool).unwrap_or(false) {
+        return crate::repair::check_fix(yaml, native_strict, verbose);
+    }
+    audit_with(yaml, native_strict, verbose, verbose).map(|clean| clean.text)
 }
 
 /// The plain audit — the ONE facade (`nika_cli_host::oracle` · ADR-124):
@@ -692,14 +694,20 @@ fn check(args: &Value) -> Result<String, String> {
 /// whether the text came from the caller or from the repair ladder
 /// (`fix: true` is check plus a pen, never a different audit). Source
 /// only: composition and skills are unjudged here, and the verdict
-/// object says so (`judged`).
-pub(crate) fn audit(yaml: &str, native_strict: bool) -> Result<CleanAudit, String> {
-    audit_with(yaml, native_strict, false)
+/// object says so (`judged`). A refused file is answered with its findings,
+/// or with the full report when `verbose` asks for it.
+pub(crate) fn audit(yaml: &str, native_strict: bool, verbose: bool) -> Result<CleanAudit, String> {
+    audit_with(yaml, native_strict, false, verbose)
 }
 
-/// [`audit`] with `verbose`: a clean answer carries the verdict object too
-/// (W3-F8 · the same keys a dirty answer carries).
-fn audit_with(yaml: &str, native_strict: bool, verbose: bool) -> Result<CleanAudit, String> {
+/// [`audit`], saying for a clean and for a dirty answer whether it carries the
+/// verdict object (W3-F8 · the same keys on both).
+fn audit_with(
+    yaml: &str,
+    native_strict: bool,
+    clean_report: bool,
+    dirty_report: bool,
+) -> Result<CleanAudit, String> {
     let audit = nika_cli_host::oracle::audit_source(
         yaml,
         "-",
@@ -751,7 +759,7 @@ fn audit_with(yaml: &str, native_strict: bool, verbose: bool) -> Result<CleanAud
                 audit.verdict.children.join(" · ")
             );
         }
-        if verbose {
+        if clean_report {
             let obj = nika_cli_host::oracle::audit_json(
                 &audit.wf,
                 &audit.report,
@@ -768,16 +776,21 @@ fn audit_with(yaml: &str, native_strict: bool, verbose: bool) -> Result<CleanAud
             run_ready: runs(&audit.verdict.layers),
         });
     }
-    Err(dirty_payload(&audit, lanes))
+    Err(dirty_payload(&audit, lanes, yaml, dirty_report))
 }
 
-/// The DIRTY render, out of `check` under the 100-line fn cap: the FULL
-/// structured report (the prior code dropped 9 finding classes) as an
-/// `Err` text, so the dispatcher flags `isError: true` and the harness
-/// repairs — the CLI's exit-2-on-dirty, mirrored (the `is_clean` law).
+/// The DIRTY render, out of `check` under the 100-line fn cap, as an `Err`
+/// text, so the dispatcher flags `isError: true` and the harness repairs —
+/// the CLI's exit-2-on-dirty, mirrored (the `is_clean` law). `full` returns
+/// the whole structured report (the prior code dropped 9 finding classes);
+/// without it, the rows of its `findings[]`, which name every reason the
+/// verdict is not clean, and nothing else: an agent that repairs a file asks
+/// several times, and the report is ten times the size of its findings (#2560).
 fn dirty_payload(
     audit: &nika_cli_host::oracle::Audit,
     lanes: nika_cli_host::oracle::Lanes,
+    yaml: &str,
+    full: bool,
 ) -> String {
     let mut payload = match nika_cli_host::oracle::audit_json(
         &audit.wf,
@@ -789,6 +802,9 @@ fn dirty_payload(
         Ok(obj) => obj,
         Err(e) => return format!("check report serialization failed: {e}"),
     };
+    if !full && let Some(findings) = finding_rows(&payload, &audit.wf, yaml) {
+        return findings;
+    }
     let next_actions = finding_next_actions(&payload);
     payload.insert("next_actions".to_owned(), next_actions);
     match serde_json::to_string_pretty(&payload) {
@@ -797,6 +813,52 @@ fn dirty_payload(
         }
         Err(e) => format!("check report serialization failed: {e}"),
     }
+}
+
+/// The findings of a refused file, one paragraph each: the code, the line, the
+/// task, then the message, which ends on the fix. The line is where the finding
+/// points, else where its task opens; a finding that names no task takes the
+/// one it points into. `None` when the report holds no row, so a refusal is
+/// never answered without its reason.
+fn finding_rows(
+    payload: &serde_json::Map<String, Value>,
+    wf: &nika_schema::raw::RawWorkflow,
+    yaml: &str,
+) -> Option<String> {
+    let findings = payload.get("findings")?.as_array()?;
+    if findings.is_empty() {
+        return None;
+    }
+    let mut out = format!(
+        "✖ findings — the workflow is not clean · {} to repair",
+        findings.len()
+    );
+    for finding in findings {
+        let text = |key: &str| finding.get(key).and_then(Value::as_str);
+        // A row with no code carries its class.
+        let _ = write!(out, "\n\n{}", text("code").or_else(|| text("kind"))?);
+        let at = (finding.pointer("/span/start").and_then(Value::as_u64))
+            .and_then(|start| u32::try_from(start).ok())
+            .map(nika_schema::ByteOffset::new);
+        let task = wf.tasks.iter().find(|task| match text("task") {
+            Some(id) => task.value.id.value == id,
+            None => at.is_some_and(|at| task.span.contains(at)),
+        });
+        let at = at.or_else(|| task.map(|task| task.span.start));
+        if let Some(before) = at.and_then(|at| yaml.get(..at.as_usize())) {
+            let line = 1 + before.matches('\n').count();
+            let _ = write!(out, " · line {line}");
+        }
+        if let Some(id) = text("task").or_else(|| task.map(|task| task.value.id.value.as_str())) {
+            let _ = write!(out, " · task `{id}`");
+        }
+        let _ = write!(out, "\n{}", text("message")?);
+    }
+    out.push_str(
+        "\n\nnika_explain teaches a code. The full report (permits, access plan, cost, hints): \
+         verbose: true",
+    );
+    Some(out)
 }
 
 /// `nika_inspect` — the canonical graph projection (`graph_format: 3`),

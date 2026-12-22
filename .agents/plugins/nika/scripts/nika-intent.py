@@ -341,7 +341,7 @@ def plain(reading, helper_path, compact=False):
         out.append("Verdict: the engine cannot read this sentence on its own. %s" % (reading["why_not_read"] or ""))
         if reading["pieces"]:
             out.append(
-                "Next: write the workflow by hand (skill nika-authoring) and cover every piece listed above. "
+                "Next: write the workflow by hand from the nearest recipe (recipes/INDEX.md, skill nika-authoring) and cover every piece listed above; a piece no builtin can do, name it to the user. "
                 "Then tell the user which step covers which piece, and say that this mapping is yours: the engine did not check it."
             )
         else:

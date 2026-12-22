@@ -42,18 +42,15 @@
 //!   carries every per-item value, and the stand-in is shaped from that
 //!   collection so field navigation renders to a marker (never a miss).
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use nika_schema::Spanned;
-use nika_schema::raw::{
-    ForEachValue, RawAction, RawAgentAction, RawCommand, RawExecAction, RawInferAction,
-    RawInvokeAction, RawTask, RawWorkflow, VisionInput,
-};
-use nika_schema::types::{OnErrorAction, WhenGate};
+use nika_schema::raw::{ForEachValue, RawTask, RawWorkflow};
 use serde_json::{Value, json};
 
 use crate::expr::{self, Scope};
-use crate::record::{TaskErrorRecord, TaskRecord};
+use crate::record::TaskRecord;
+use crate::secret::HeldSecrets;
 
 /// The key-recipe version — bumped when the payload shape changes, so a
 /// trace stamped by an older recipe simply never matches (re-runs ·
@@ -61,10 +58,24 @@ use crate::record::{TaskErrorRecord, TaskRecord};
 pub const KEY_VERSION: u32 = 1;
 
 pub use crate::emit_task::journaled;
+pub(crate) use nika_runtime_laws::canonical::{MARK, fold_numbers, jcs_blake3};
+pub use nika_runtime_laws::definition::referenced_upstreams;
+pub(crate) use nika_runtime_laws::definition::{
+    action_beside, action_value, authored_beside, definition_value, folds_a_group, item_stand_in,
+    reads_default_model, skill_paths, task_model, touches_intelligence, without_clocks,
+    workflow_targets,
+};
+pub use nika_runtime_laws::prior::{
+    PriorRecovery, PriorSuccess, ResumePlan, withheld_len, withholds_bytes,
+};
+pub(crate) use nika_runtime_laws::prior::{carried, carried_tasks, ran_once, servable};
+pub use nika_runtime_laws::prior::{read_carried, read_carried_tasks, withdraw};
 pub use nika_runtime_laws::resume_fields::fields;
 
 mod recovery;
-pub(crate) use recovery::{fan_out_identity, recover_identity, unchanged as recovery_unchanged};
+pub(crate) use recovery::{
+    fan_out_identity, recover_identity, same_definition, unchanged as recovery_unchanged,
+};
 
 /// The resume's chain-trust posture when the run proceeded WITHOUT a
 /// verified chain (ADR-099 trust amendment · 2026-08-08) — attested on
@@ -103,86 +114,11 @@ impl ResumeUnverified {
     }
 }
 
-/// Private-use sentinel bracketing the marker vocabulary below — a real
-/// workflow string colliding with a marker requires deliberately crafted
-/// `U+F8FF` data (documented, adversarial-self-harm class).
-const MARK: char = '\u{f8ff}';
-
 /// The `secrets.<name>` stand-in bound during key rendering — the secret
 /// participates by declared reference identity (name · source · key),
 /// never by value (ADR-099 §1).
 fn secret_marker(name: &str, source: &str, key: &str) -> Value {
     Value::String(format!("{MARK}nika:secret:{name}:{source}:{key}{MARK}"))
-}
-
-/// The `item` stand-in bound during a fan-out key render — the real
-/// per-item data participates through the resolved collection itself.
-fn item_marker() -> Value {
-    Value::String(format!("{MARK}nika:item{MARK}"))
-}
-
-/// A walkable stand-in for `item` during a *task-level* fan-out stamp.
-///
-/// The collection itself is the input identity. This object only has to
-/// satisfy `item.field` / nested navigation so a prompt like
-/// `${{ item.stem }}` does not fail eligibility (the string marker
-/// cannot — CEL's `.field` on a string is `NIKA-VAR-001`). Leaves are
-/// the same marker; keys are the union of every element's shape.
-fn item_stand_in(items: &Value) -> Value {
-    match items {
-        Value::Array(arr) => {
-            let mut shape = Value::Null;
-            for el in arr {
-                shape = merge_item_shape(&shape, el);
-            }
-            mask_item_leaves(&shape)
-        }
-        other => mask_item_leaves(other),
-    }
-}
-
-/// Union of two JSON shapes (objects merge keys · arrays pad to max
-/// length · a container wins over a scalar · first non-null scalar
-/// keeps). Used only to make the stand-in navigable.
-fn merge_item_shape(acc: &Value, next: &Value) -> Value {
-    match (acc, next) {
-        (Value::Null, v) => v.clone(),
-        (Value::Object(a), Value::Object(b)) => {
-            let mut out = a.clone();
-            for (k, bv) in b {
-                let existing = out.get(k).cloned().unwrap_or(Value::Null);
-                out.insert(k.clone(), merge_item_shape(&existing, bv));
-            }
-            Value::Object(out)
-        }
-        (Value::Array(a), Value::Array(b)) => {
-            let n = a.len().max(b.len());
-            let mut out = Vec::with_capacity(n);
-            for i in 0..n {
-                let av = a.get(i).unwrap_or(&Value::Null);
-                let bv = b.get(i).unwrap_or(&Value::Null);
-                out.push(merge_item_shape(av, bv));
-            }
-            Value::Array(out)
-        }
-        (Value::Object(_) | Value::Array(_), _) => acc.clone(),
-        (_, Value::Object(_) | Value::Array(_)) => next.clone(),
-        _ => acc.clone(),
-    }
-}
-
-/// Replace every leaf with [`item_marker`] so rendered action text never
-/// carries a real item value (those already ride in `items`).
-fn mask_item_leaves(v: &Value) -> Value {
-    match v {
-        Value::Object(m) if !m.is_empty() => Value::Object(
-            m.iter()
-                .map(|(k, child)| (k.clone(), mask_item_leaves(child)))
-                .collect(),
-        ),
-        Value::Array(items) => Value::Array(items.iter().map(mask_item_leaves).collect()),
-        _ => item_marker(),
-    }
 }
 
 /// One task's resume identity — the typed key payload (ADR-099 · brief
@@ -247,13 +183,6 @@ impl ResumeKey {
     }
 }
 
-/// JCS-canonicalize (numbers pre-folded to tagged literals) then blake3.
-fn jcs_blake3(payload: &Value) -> Option<String> {
-    let folded = fold_numbers(payload);
-    let bytes = serde_json_canonicalizer::to_vec(&folded).ok()?;
-    Some(blake3::hash(&bytes).to_hex().to_string())
-}
-
 /// The canonical bytes [`jcs_blake3`] hashes, as text: what a secret scan
 /// reads before a digest is journaled.
 fn jcs_text(payload: &Value) -> Option<String> {
@@ -263,40 +192,11 @@ fn jcs_text(payload: &Value) -> Option<String> {
         .and_then(|bytes| String::from_utf8(bytes).ok())
 }
 
-/// The texts no journaled digest may be taken over: every non-empty string
-/// among `values` (the run's resolved secrets).
-fn secret_texts<'v>(values: impl IntoIterator<Item = &'v Value>) -> Vec<String> {
-    (values.into_iter())
-        .filter_map(|v| match v {
-            Value::String(s) if !s.is_empty() => Some(s.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
 /// The shared digest door (F-O1 PR-3 · the `declassify` receipt's value
 /// digest reads the SAME canonical fold as the resume identity hashes —
 /// one digest law per receipt).
 pub(crate) fn jcs_blake3_hex(payload: &Value) -> Option<String> {
     jcs_blake3(payload)
-}
-
-/// Replace every JSON number with a tagged string of its `serde_json`
-/// literal — full int64/float fidelity under JCS (RFC 8785 alone
-/// serializes numbers as ES6 doubles: two int64s beyond 2^53 would
-/// canonicalize identically and could WRONG-SKIP · the one unforgivable
-/// failure mode).
-fn fold_numbers(value: &Value) -> Value {
-    match value {
-        Value::Number(n) => Value::String(format!("{MARK}num:{n}{MARK}")),
-        Value::Array(items) => Value::Array(items.iter().map(fold_numbers).collect()),
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .map(|(k, v)| (k.clone(), fold_numbers(v)))
-                .collect(),
-        ),
-        scalar => scalar.clone(),
-    }
 }
 
 /// The two hex hashes a settled success stamps onto its trace record, and
@@ -305,13 +205,23 @@ fn fold_numbers(value: &Value) -> Value {
 pub(crate) struct ResumeStamp {
     pub def_hash: String,
     pub input_hash: String,
-    /// A gate's approval content hash (`approval_shown_hash` on the record).
-    pub approval: Option<String>,
+    /// What a gate's decision bound, boxed like `recovery`: only a decided
+    /// gate's record carries it.
+    pub approval: Option<Box<BoundDecision>>,
     /// What only a recovery's frame journals, boxed so that the stamp every
     /// settled task carries through its future keeps its three hashes'
     /// width. `None` stands for no core hash, no identity and a journaled
     /// value.
     recovery: Option<Box<RecoveryStamp>>,
+}
+
+/// What the decision of a gate bound, as its record journals it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BoundDecision {
+    /// The hash of the content shown ([`fields::APPROVAL_SHOWN_HASH`]).
+    pub shown_hash: String,
+    /// What the decision released ([`fields::APPROVAL_RELEASED`]).
+    pub released: Option<crate::approval::Released>,
 }
 
 /// The part of a [`ResumeStamp`] only a recovery's frame journals.
@@ -411,256 +321,15 @@ impl ResumeStamp {
     }
 }
 
-/// One journaled success read back from a trace — the skip candidate
-/// `--resume` folds per task id (ADR-099 §1: a task skips iff BOTH
-/// hashes match what THIS run recomputes).
-#[derive(Debug, Clone)]
-#[non_exhaustive]
-pub struct PriorSuccess {
-    /// The journaled task-definition hash.
-    pub def_hash: String,
-    /// The journaled resolved-input hash.
-    pub input_hash: String,
-    /// The journaled output (rehydrated on a hit — downstream observes
-    /// `status: success` and this value exactly as if it ran live).
-    pub output: Value,
-    /// For a `nika:prompt` gate: the hash of the content its journaled
-    /// decision bound (`approval_shown_hash`). `None` when the record
-    /// carries none (an earlier engine): the decision is then never served.
-    pub approval_shown_hash: Option<String>,
-    /// The recovered mark, when the record settled `success`/`recovered`
-    /// (spec 17 §a recovered task on resume). `None` for any other success.
-    pub recovery: Option<PriorRecovery>,
-}
-
-impl PriorSuccess {
-    /// Construct (INV-019 · `new()` on every `#[non_exhaustive]` struct).
-    #[must_use]
-    pub fn new(def_hash: String, input_hash: String, output: Value) -> Self {
-        Self {
-            def_hash,
-            input_hash,
-            output,
-            approval_shown_hash: None,
-            recovery: None,
-        }
-    }
-
-    /// The content hash a journaled gate decision bound (the fold reads it
-    /// from the record's `approval_shown_hash`).
-    #[must_use]
-    pub fn with_approval_shown_hash(mut self, hash: Option<String>) -> Self {
-        self.approval_shown_hash = hash;
-        self
-    }
-
-    /// The recovered mark the fold read from the record.
-    #[must_use]
-    pub fn with_recovery(mut self, recovery: Option<PriorRecovery>) -> Self {
-        self.recovery = recovery;
-        self
-    }
-}
-
-/// What a journaled `success`/`recovered` record says of its recovery
-/// (spec 17 §a recovered task on resume): the error it repaired, the
-/// attempts it counted, the two digests that judge it again and, for a
-/// `for_each` task, its recovered rows.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct PriorRecovery {
-    /// The error the recovery repaired, as the record's outcome journaled
-    /// it (`recovered_from`). A record with no outcome (an earlier engine)
-    /// gives its code alone, from the `task_recovered` frame before it.
-    pub recovered_from: TaskErrorRecord,
-    /// The attempts the record counted, the settling one included (`1`
-    /// where the record states none).
-    pub attempts: u32,
-    /// The journaled definition hash without the value of `recover:`
-    /// ([`fields::DEF_HASH_CORE`]); `None` where the record carries none.
-    pub def_hash_core: Option<String>,
-    /// The journaled identity of the recovery's value
-    /// ([`fields::RECOVER_IDENTITY`]); `None` where the record carries none.
-    pub recover_identity: Option<String>,
-    /// The indices of the rows a `for_each` task's record names
-    /// `recovered`, in order. Empty off a fan-out.
-    pub rows: Vec<usize>,
-    /// The `items` rows a `for_each` task's record journaled, as one compact
-    /// JSON array text. `None` off a fan-out, and where the rows do not read
-    /// back whole.
-    pub items: Option<String>,
-    /// Whether the record holds the recovered value itself. `false` when
-    /// its output keeps only the length and digest of bytes
-    /// ([`withholds_bytes`]): such a value is never served.
-    pub output_held: bool,
-    /// The key recipe ([`KEY_VERSION`]) the hashes of the record were taken
-    /// with: the one its leg declares, `1` where it declares none. Under a
-    /// declared compatibility, a record of another recipe is judged without
-    /// its hashes (spec 17 §a recovered task on resume, rule 6).
-    pub recipe: u32,
-    /// Whether the record is the `task_failed` of a recovery a resume
-    /// settled `failure` without running its action (its evaluation failed,
-    /// or rule 6 refused it). Such a mark holds no value, and is judged by
-    /// spec 17 §a recovered task on resume whatever the task's `on_error`.
-    pub failed: bool,
-}
-
-impl PriorRecovery {
-    /// Construct (INV-019): a mark with no digest and no row, whose record
-    /// holds its value.
-    #[must_use]
-    pub fn new(recovered_from: TaskErrorRecord, attempts: u32) -> Self {
-        Self {
-            recovered_from,
-            attempts,
-            def_hash_core: None,
-            recover_identity: None,
-            rows: Vec::new(),
-            items: None,
-            output_held: true,
-            recipe: 1,
-            failed: false,
-        }
-    }
-
-    /// The definition hash without the value of `recover:` the record carries.
-    #[must_use]
-    pub fn with_def_hash_core(mut self, hash: Option<String>) -> Self {
-        self.def_hash_core = hash;
-        self
-    }
-
-    /// The identity of the recovery's value the record carries.
-    #[must_use]
-    pub fn with_recover_identity(mut self, identity: Option<String>) -> Self {
-        self.recover_identity = identity;
-        self
-    }
-
-    /// A `for_each` task's recovered row indices and its recorded `items` text.
-    #[must_use]
-    pub fn with_rows(mut self, rows: Vec<usize>, items: Option<String>) -> Self {
-        self.rows = rows;
-        self.items = items;
-        self
-    }
-
-    /// Whether the record holds the recovered value itself.
-    #[must_use]
-    pub fn with_output_held(mut self, held: bool) -> Self {
-        self.output_held = held;
-        self
-    }
-
-    /// The key recipe the record's hashes were taken with.
-    #[must_use]
-    pub fn with_recipe(mut self, recipe: u32) -> Self {
-        self.recipe = recipe;
-        self
-    }
-
-    /// The mark of a recovery a resume settled `failure`, read back from its
-    /// `task_failed`: it holds no value.
-    #[must_use]
-    pub fn into_failed(mut self) -> Self {
-        self.failed = true;
-        self.output_held = false;
-        self
-    }
-}
-
-/// The fold of a prior trace — task id → its journaled success identity.
-/// Built by the composer (the CLI reads the NDJSON trace); consumed via
-/// [`crate::Runtime::with_resume_plan`].
-pub type ResumePlan = BTreeMap<String, PriorSuccess>;
-
-/// Whether a journaled `output` withholds opaque bytes: an object carrying
-/// [`fields::BYTES_WITHHELD`], at any depth. The journal kept the length and
-/// digest of those bytes, never the bytes, so the record cannot stand for
-/// the task's value: a resume runs that task again. A journal that holds the
-/// bytes inline (an earlier engine) carries no such object and is served as
-/// it always was.
-#[must_use]
-pub fn withholds_bytes(output: &Value) -> bool {
-    match output {
-        Value::Array(items) => items.iter().any(withholds_bytes),
-        Value::Object(map) => {
-            map.contains_key(fields::BYTES_WITHHELD) || map.values().any(withholds_bytes)
-        }
-        _ => false,
-    }
-}
-
-/// The bytes a journaled `output` withholds, counted: the sum of the `len`
-/// every [`fields::BYTES_WITHHELD`] states, at any depth. One that states no
-/// length (the text was not one a write decodes) counts for nothing.
-#[must_use]
-pub fn withheld_len(output: &Value) -> u64 {
-    match output {
-        Value::Array(items) => (items.iter().map(withheld_len)).fold(0, u64::saturating_add),
-        Value::Object(map) => {
-            let own = (map.get(fields::BYTES_WITHHELD))
-                .and_then(|kept| kept.get("len"))
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            (map.values().map(withheld_len)).fold(own, u64::saturating_add)
-        }
-        _ => 0,
-    }
-}
-
-/// `plan` without the records that withhold bytes ([`withholds_bytes`]):
-/// what the run may serve, whoever folded the plan. A recovered record stays
-/// whatever it holds: its `recover:` is evaluated again, and a value the
-/// record does not hold is never served.
-pub(crate) fn servable(mut plan: ResumePlan) -> ResumePlan {
-    plan.retain(|_, prior| prior.recovery.is_some() || !withholds_bytes(&prior.output));
-    plan
-}
-
-/// The task ids a task's definition can observe — its incoming edges
-/// (`with:` refs + `after:` targets · the boundary) plus every
-/// `tasks.<id>` token in its raw template text. The `--from <task_id>`
-/// override walks this REVERSED to force the transitive downstream to
-/// re-run even on a hash match (ADR-099 §3). Over-collection is the safe
-/// direction (more re-runs, never a wrong skip).
-#[must_use]
-pub fn referenced_upstreams(task: &RawTask) -> std::collections::BTreeSet<String> {
-    let mut out: std::collections::BTreeSet<String> =
-        nika_check::analyzer::edges::producer_ids(task)
-            .into_iter()
-            .collect();
-    if let Some(def) = definition_value(task) {
-        scan_task_refs(&def.to_string(), &mut out);
-    }
-    out
-}
-
-/// Collect every `tasks.<snake_case_id>` token in `text` (task ids are
-/// checker-enforced `snake_case`, so the boundary scan is exact enough —
-/// and a false positive only ever forces an extra re-run).
-fn scan_task_refs(text: &str, out: &mut std::collections::BTreeSet<String>) {
-    let mut rest = text;
-    while let Some(at) = rest.find("tasks.") {
-        let after = &rest[at + "tasks.".len()..];
-        let end = after
-            .find(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'))
-            .unwrap_or(after.len());
-        if end > 0 {
-            out.insert(after[..end].to_owned());
-        }
-        rest = &after[end..];
-    }
-}
-
 /// Per-run resume context — derived ONCE at run start from the envelope.
 pub(crate) struct ResumeContext {
     /// `secrets.<name>` → its by-reference marker (every DECLARED secret,
     /// resolved or not — the key render must never see a value).
     markers: BTreeMap<String, Value>,
     /// The RESOLVED secret values — the leak-guard scan set (a value that
-    /// reached a rendered input or an output disqualifies the stamp).
-    secret_values: Vec<String>,
+    /// reached a rendered input or an output disqualifies the stamp), sought
+    /// as written and in the other forms the sink masks.
+    secret_values: HeldSecrets,
     /// The EFFECTIVE default model this run resolves model-less
     /// infer/agent tasks against (`--model` override, else the envelope
     /// `model:` line). Part of those tasks' definition identity (#409 ·
@@ -748,7 +417,7 @@ impl ResumeContext {
                 )
             })
             .collect();
-        let secret_values = secret_texts(resolved.values());
+        let secret_values = HeldSecrets::new(resolved);
         let default_model = model_override
             .filter(|m| !m.is_empty())
             .map(ToOwned::to_owned)
@@ -830,7 +499,27 @@ impl ResumeContext {
     /// Does `text` carry any resolved secret value? (The trace MUST NOT
     /// carry secret-derived material — ADR-099 §1.)
     pub(crate) fn leaks_secret(&self, text: &str) -> bool {
-        self.secret_values.iter().any(|v| text.contains(v.as_str()))
+        self.secret_values.found_in(text)
+    }
+
+    /// Whether `said`, the last message of the turn whose text is `whole`,
+    /// begins with the end of a secret the turn began in an earlier one.
+    pub(crate) fn splits_secret(&self, whole: &str, said: &str) -> bool {
+        self.secret_values.split_before(whole, said)
+    }
+
+    /// Does `value` carry any resolved secret value, in a text, a key or a
+    /// scalar at any depth? No digest is taken over such a value: over a
+    /// guessable secret it would be an oracle.
+    pub(crate) fn carries_secret(&self, value: &Value) -> bool {
+        match value {
+            Value::String(text) => self.leaks_secret(text),
+            Value::Array(items) => items.iter().any(|item| self.carries_secret(item)),
+            Value::Object(map) => {
+                (map.iter()).any(|(key, item)| self.leaks_secret(key) || self.carries_secret(item))
+            }
+            scalar => self.leaks_secret(&scalar.to_string()),
+        }
     }
 
     /// The by-reference secret markers — the pause rider renders its
@@ -929,7 +618,7 @@ pub(crate) fn settled(
             let Some(prior) = plan.get(&task.id.value) else {
                 return false;
             };
-            recovery::same_definition(task, prior, ctx)
+            same_definition(task, prior, ctx)
         })
         .map(|task| task.id.value.clone())
         .collect()
@@ -943,6 +632,30 @@ pub(crate) fn definition_digest(task: &RawTask, ctx: &ResumeContext) -> Option<S
     let definition = definition_identity(task, ctx)?;
     let (id, verb) = (task.id.value.clone(), task.action.verb().to_owned());
     ResumeKey::new(id, verb, definition, Value::Null).definition_hash()
+}
+
+/// [`definition_identity`] for a ticket to name part by part: the task as
+/// written, then what its text does not hold, in words an author knows.
+pub(crate) fn definition_parts(
+    task: &RawTask,
+    ctx: &ResumeContext,
+) -> Option<(Value, Vec<(&'static str, Value)>)> {
+    let mut written = definition_identity(task, ctx)?;
+    let fields = written.as_object_mut()?;
+    let parts = [
+        ("model", ["default_model", ""]),
+        ("access", ["access_pin", "access"]),
+        ("skills", ["skills_content", ""]),
+        ("workflow", ["child_closure", ""]),
+    ];
+    let parts = (parts.into_iter())
+        .filter_map(|(part, keys)| {
+            let held: Vec<Value> = keys.iter().filter_map(|key| fields.remove(*key)).collect();
+            (!held.is_empty()).then_some((part, Value::Array(held)))
+        })
+        .collect();
+    let beside = [authored_beside(task)?, action_beside(&task.action)?];
+    Some((json!({ "definition": written, "beside": beside }), parts))
 }
 
 /// A task's definition identity this run: its behavior-bearing fields as
@@ -1021,178 +734,16 @@ fn definition_identity(task: &RawTask, ctx: &ResumeContext) -> Option<Value> {
     Some(definition)
 }
 
-/// Does this task's behavior depend on the run's DEFAULT model? True
-/// when its action is
-/// an infer/agent WITHOUT its own `model:` — those resolve against the
-/// envelope/`--model` default at dispatch, so that default is part of
-/// their behavior (#409).
-fn reads_default_model(task: &RawTask) -> bool {
-    let action_reads = |action: &RawAction| match action {
-        RawAction::Infer(a) => a.model.is_none(),
-        RawAction::Agent(a) => a.model.is_none(),
-        _ => false,
-    };
-    action_reads(&task.action)
-}
-
-/// The task's own literal `model:` (an infer/agent that pins one) — a
-/// templated model is not a static fact (`None` · the lane map never
-/// carries it either).
-fn task_model(task: &RawTask) -> Option<&str> {
-    let model = match &task.action {
-        RawAction::Infer(a) => a.model.as_ref(),
-        RawAction::Agent(a) => a.model.as_ref(),
-        _ => None,
-    }?;
-    (!model.value.contains("${{")).then_some(model.value.as_str())
-}
-
-/// The R-1 detector (P3): does this task run an infer/agent action
-/// (main verb or any `on_finally` mini)? Those tasks' identities carry
-/// the access pin; every other action kind never reads it.
-fn touches_intelligence(task: &RawTask) -> bool {
-    let is_ai = |a: &RawAction| matches!(a, RawAction::Infer(_) | RawAction::Agent(_));
-    is_ai(&task.action)
-}
-
-/// Every STATIC child-workflow target this task carries (the main verb
-/// plus every `on_finally` mini) — the `skill_paths` twin for spec 14.
-/// A `tool:` invoke never lands here: its identity is the tool ref plus
-/// its args alone, unchanged.
-fn workflow_targets(task: &RawTask) -> Vec<&str> {
-    fn of(action: &RawAction) -> Option<&str> {
-        match action {
-            RawAction::Invoke(a) => match &a.target {
-                nika_schema::raw::RawInvokeTarget::Workflow(w) => Some(w.value.as_str()),
-                nika_schema::raw::RawInvokeTarget::Tool(_) => None,
-            },
-            _ => None,
-        }
-    }
-    of(&task.action).into_iter().collect()
-}
-
-/// Every `skills:` path this task carries — declaration order ·
-/// duplicates deduped by the map they land in. The per-task twin of
-/// `nika_schema::skill_refs`.
-fn skill_paths(task: &RawTask) -> Vec<&str> {
-    fn of(action: &RawAction) -> Vec<&str> {
-        match action {
-            RawAction::Agent(a) => a.skills.iter().map(|s| s.value.as_str()).collect(),
-            _ => Vec::new(),
-        }
-    }
-    of(&task.action)
-}
-
 // ─── the definition payload (raw · behavior-bearing fields as written) ──
 
-/// The behavior-bearing fields as WRITTEN (ADR-099 §1: the verb body ·
-/// `with:` · `output:` · `retry:`/`on_error:`/`on_finally:` · `when:` ·
-/// `for_each:` — plus the scheduling knobs that change behavior). `None`
-/// on any `#[non_exhaustive]` form this recipe does not know. (W2
-/// re-keyed the definition — `after:` replaced `depends_on` · prior
-/// resume caches re-run one-shot, the assumed pre-1.0 cost.)
-///
-/// `pub(crate)` because the W6 semantic hash ([`crate::proof::ir`]) reuses
-/// THIS span-free desugared projection as a task's semantic subtree — one
-/// canonicalization discipline for both the resume identity and the
-/// semantic hash it generalizes (spec 15 · "seed: the `ResumeKey`'s
-/// JCS+blake3 definition hash, generalized").
-pub(crate) fn definition_value(task: &RawTask) -> Option<Value> {
-    let mut definition = json!({
-        "after": task.after.iter()
-            .map(|(target, pred)| json!([target.value, pred.value.as_str()]))
-            .collect::<Vec<_>>(),
-        "when": when_value(task.when.as_ref()),
-        "for_each": for_each_raw(task.for_each.as_ref())?,
-        "max_parallel": task.max_parallel.as_ref().map(|m| m.value),
-        "fail_fast": task.fail_fast.as_ref().map(|f| f.value),
-        "retry": retry_value(task),
-        "on_error": on_error_value(task)?,
-        "timeout_ms": task.timeout.as_ref().map(duration_ms),
-        "with": raw_with_object(&task.with),
-        "output": task.extract.iter()
-            .map(|(name, program)| (name.value.clone(), Value::String(program.value.clone())))
-            .collect::<serde_json::Map<_, _>>(),
-        "action": action_value(&task.action, None)?,
-    });
-    // `max_items` (#1510) changes what the fan REFUSES, so it is identity
-    // — keyed only when declared, so every pre-existing definition hash
-    // (and the journals that carry them) stays byte-identical.
-    if let Some(cap) = &task.max_items {
-        definition["max_items"] = json!(cap.value);
-    }
-    // The fan's pace and its deadline (#2273 · #2275) change when items
-    // start and what the fan gives up: identity, keyed only when declared.
-    if let Some(pace) = &task.min_interval {
-        definition["min_interval_ms"] = json!(duration_ms(pace));
-    }
-    if let Some(deadline) = &task.deadline {
-        definition["deadline_ms"] = json!(duration_ms(deadline));
-    }
-    Some(definition)
-}
-
-fn when_value(when: Option<&Spanned<WhenGate>>) -> Value {
-    match when.map(|w| &w.value) {
-        None => Value::Null,
-        // CLOSED vocabulary (nika-vocab) — both gate forms named.
-        Some(WhenGate::Literal(b)) => json!({ "literal": b }),
-        Some(WhenGate::Expr(e)) => json!({ "expr": e }),
-    }
-}
-
-fn for_each_raw(for_each: Option<&Spanned<ForEachValue>>) -> Option<Value> {
-    Some(match for_each.map(|f| &f.value) {
-        None => Value::Null,
-        Some(ForEachValue::Expression(e)) => json!({ "expr": e }),
-        Some(ForEachValue::List(v)) => json!({ "list": v }),
-        Some(_) => return None,
-    })
-}
-
-fn retry_value(task: &RawTask) -> Value {
-    match task.retry.as_ref().map(|r| &r.value) {
-        None => Value::Null,
-        Some(retry) => json!({
-            "max_attempts": retry.max_attempts,
-            "backoff_ms": retry.backoff_ms,
-            "backoff_strategy": retry.backoff_strategy.to_string(),
-            "backoff_max_ms": retry.backoff_max_ms,
-            "jitter": retry.jitter,
-            "on_codes": retry.on_codes,
-        }),
-    }
-}
-
-fn on_error_value(task: &RawTask) -> Option<Value> {
-    let Some(on_error) = task.on_error.as_ref().map(|o| &o.value) else {
-        return Some(Value::Null);
-    };
-    let action = match &on_error.action {
-        OnErrorAction::Recover(v) => json!({ "recover": v.value }),
-        OnErrorAction::Skip => json!("skip"),
-        _ => return None,
-    };
-    Some(json!({
-        "action": action,
-        "on_codes": on_error.on_codes.iter().map(|c| c.value.clone()).collect::<Vec<_>>(),
-    }))
-}
-
-fn duration_ms(d: &Spanned<std::time::Duration>) -> u64 {
-    u64::try_from(d.value.as_millis()).unwrap_or(u64::MAX)
-}
-
-/// The raw `with:` pairs as an object — JCS sorts the keys, so authored
-/// order never leaks into the hash (trap 3/5 · never completion order).
-fn raw_with_object(with: &[(Spanned<String>, Spanned<Value>)]) -> Value {
-    Value::Object(
-        with.iter()
-            .map(|(k, v)| (k.value.clone(), v.value.clone()))
-            .collect(),
-    )
+/// Every text of `task` the run renders: its definition as written, the
+/// fields of its verb that definition leaves out, and the default model a
+/// model task that names none runs on. `None` = the engine holds no
+/// definition for the task.
+pub(crate) fn rendered_texts(task: &RawTask, ctx: &ResumeContext) -> Option<Value> {
+    let model = (ctx.default_model.as_deref()).filter(|_| reads_default_model(task));
+    let written = [definition_value(task)?, action_beside(&task.action)?];
+    Some(json!({ "definition": written, "default_model": model }))
 }
 
 // ─── the input payload (rendered · what the references resolved to) ─────
@@ -1212,48 +763,9 @@ fn input_value(
     consts: &BTreeMap<String, Value>,
     ctx: &ResumeContext,
 ) -> Option<Value> {
-    // A fold's member records carry their `duration_ms` (spec 03 §the member
-    // record), a clock reading and so OUT of the key (ADR-099): the members
-    // measured one when they ran, and none when the journal serves them back,
-    // so a fold keyed on it would never be reused on a resume.
-    let clock_free;
-    let records = if folds_a_group(task) {
-        clock_free = without_clocks(records);
-        &clock_free
-    } else {
-        records
-    };
-    let workflow_scope =
-        Scope::workflow_with_value_authorities(records, inputs, consts, &ctx.markers)
-            .with_run(ctx.run_value())
-            .with_groups(&ctx.groups);
-    // The collection is the ONE once-evaluated body expression (spec 03)
-    // — it carries every per-item value into the hash. It resolves over the
-    // task's item-free `with:` bindings, as the runtime resolves it
-    // (`for_each: "${{ with.ids }}"`): rendered without them, such a fan-out
-    // would never be stamped and a resume would run it live again.
-    let boundary: BTreeMap<String, Value> = match task.for_each {
-        None => BTreeMap::new(),
-        Some(_) => task
-            .with
-            .iter()
-            .filter(|(_key, value)| !crate::task::references_loop_locals(&value.value))
-            .map(|(key, value)| {
-                let rendered = expr::render_json(&value.value, &workflow_scope).ok()?;
-                Some((key.value.clone(), rendered))
-            })
-            .collect::<Option<_>>()?,
-    };
-    let collection_scope = workflow_scope.with_task_context(Some(&boundary), None, None, None);
-    let items = match task.for_each.as_ref().map(|f| &f.value) {
-        None => Value::Null,
-        Some(ForEachValue::List(v)) => expr::render_json(v, &collection_scope).ok()?,
-        // Trimmed as the fan-out renders it (`task::fan_out::resolve_collection`).
-        Some(ForEachValue::Expression(e)) => {
-            expr::render_json(&Value::String(e.trim().to_owned()), &collection_scope).ok()?
-        }
-        Some(_) => return None,
-    };
+    let records = &*keyed_records(task, records);
+    let workflow_scope = marked_scope(records, inputs, consts, ctx);
+    let items = rendered_items(task, &workflow_scope)?;
     // Fan-out renders bind `item`/`index` to a *shaped* stand-in: real
     // values already ride in `items`; field navigation resolves to the
     // marker so `${{ item.stem }}` stays stamp-eligible.
@@ -1279,234 +791,73 @@ fn input_value(
     }))
 }
 
-/// Whether the task's `with:` folds a group (`${{ group.<name> }}`).
-fn folds_a_group(task: &RawTask) -> bool {
-    let mut names = Vec::new();
-    for (_key, value) in &task.with {
-        nika_check::analyzer::edges::group_refs_in_value(&value.value, &mut names);
+/// `records` as the identity of `task` reads them. A fold's member records
+/// carry their `duration_ms` (spec 03 §the member record), a clock reading and
+/// so OUT of the key (ADR-099): the members measured one when they ran, and
+/// none when the journal serves them back, so a fold keyed on it would never
+/// be reused on a resume.
+fn keyed_records<'r>(
+    task: &RawTask,
+    records: &'r BTreeMap<String, TaskRecord>,
+) -> Cow<'r, BTreeMap<String, TaskRecord>> {
+    if folds_a_group(task) {
+        Cow::Owned(without_clocks(records))
+    } else {
+        Cow::Borrowed(records)
     }
-    !names.is_empty()
 }
 
-/// The records with their clock readings cleared — the start, the end and
-/// the duration never enter a key (ADR-099).
-fn without_clocks(records: &BTreeMap<String, TaskRecord>) -> BTreeMap<String, TaskRecord> {
-    records
-        .iter()
-        .map(|(id, record)| {
-            let mut record = record.clone();
-            record.started_at = None;
-            record.ended_at = None;
-            record.duration_ms = None;
-            (id.clone(), record)
+/// The scope a task's references resolve over for its identity, secrets as markers.
+fn marked_scope<'s>(
+    records: &'s BTreeMap<String, TaskRecord>,
+    inputs: &'s BTreeMap<String, Value>,
+    consts: &'s BTreeMap<String, Value>,
+    ctx: &'s ResumeContext,
+) -> Scope<'s> {
+    Scope::workflow_with_value_authorities(records, inputs, consts, &ctx.markers)
+        .with_run(ctx.run_value())
+        .with_groups(&ctx.groups)
+}
+
+/// The items the fan-out `task` runs over, as its identity holds them. `None` = the list does
+/// not render here.
+pub(crate) fn items_of(
+    task: &RawTask,
+    records: &BTreeMap<String, TaskRecord>,
+    inputs: &BTreeMap<String, Value>,
+    consts: &BTreeMap<String, Value>,
+    ctx: &ResumeContext,
+) -> Option<Value> {
+    let records = &*keyed_records(task, records);
+    rendered_items(task, &marked_scope(records, inputs, consts, ctx))
+}
+
+/// The collection of `task` over `scope`, `null` off a fan-out: the ONE
+/// once-evaluated body expression (spec 03), which carries every per-item
+/// value into the hash. It resolves over the task's item-free `with:`
+/// bindings, as the runtime resolves it (`for_each: "${{ with.ids }}"`):
+/// rendered without them, such a fan-out would never be stamped and a resume
+/// would run it live again.
+fn rendered_items(task: &RawTask, scope: &Scope<'_>) -> Option<Value> {
+    let Some(list) = &task.for_each else {
+        return Some(Value::Null);
+    };
+    let boundary: BTreeMap<String, Value> = (task.with.iter())
+        .filter(|(_key, value)| !crate::task::references_loop_locals(&value.value))
+        .map(|(key, value)| {
+            let rendered = expr::render_json(&value.value, scope).ok()?;
+            Some((key.value.clone(), rendered))
         })
-        .collect()
-}
-
-// ─── the action payload (shared walk · raw when scope is None) ──────────
-
-/// One verb body as a canonical payload. `scope: None` = the RAW template
-/// strings (definition side) · `Some` = every templated field rendered to
-/// the value it resolves to (input side). ONE walk for both sides, so a
-/// field can never be covered by one hash and missed by the other.
-fn action_value(action: &RawAction, scope: Option<&Scope<'_>>) -> Option<Value> {
-    Some(match action {
-        RawAction::Infer(a) => json!({ "infer": infer_value(a, scope)? }),
-        RawAction::Exec(a) => json!({ "exec": exec_value(a, scope)? }),
-        RawAction::Invoke(a) => json!({ "invoke": invoke_value(a, scope)? }),
-        RawAction::Agent(a) => json!({ "agent": agent_value(a, scope)? }),
-        // A future verb is out of this recipe — not eligible.
-        _ => return None,
-    })
-}
-
-/// A templated string field — raw, or rendered to its resolved value.
-fn text(s: &Spanned<String>, scope: Option<&Scope<'_>>) -> Option<Value> {
-    match scope {
-        None => Some(Value::String(s.value.clone())),
-        Some(sc) => expr::render_json(&Value::String(s.value.clone()), sc).ok(),
-    }
-}
-
-/// An optional templated string field (`Null` when absent).
-fn opt_text(s: Option<&Spanned<String>>, scope: Option<&Scope<'_>>) -> Option<Value> {
-    match s {
-        None => Some(Value::Null),
-        Some(s) => text(s, scope),
-    }
-}
-
-/// A templated JSON field (`args:` · `schema:`) — raw, or deep-rendered.
-fn json_field(v: Option<&Spanned<Value>>, scope: Option<&Scope<'_>>) -> Option<Value> {
-    match (v, scope) {
-        (None, _) => Some(Value::Null),
-        (Some(v), None) => Some(v.value.clone()),
-        (Some(v), Some(sc)) => expr::render_json(&v.value, sc).ok(),
-    }
-}
-
-fn infer_value(a: &RawInferAction, scope: Option<&Scope<'_>>) -> Option<Value> {
-    let vision = a
-        .vision
-        .iter()
-        .map(|v| match &v.value {
-            VisionInput::File { path } => text(path, scope).map(|p| json!({ "file": p })),
-            VisionInput::Url { url } => text(url, scope).map(|u| json!({ "url": u })),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let mut value = json!({
-        "prompt": text(&a.prompt, scope)?,
-        "system": opt_text(a.system.as_ref(), scope)?,
-        "model": opt_text(a.model.as_ref(), scope)?,
-        // No float fields in the key: the sampling temperature rides as
-        // its display string (deterministic shortest round-trip repr).
-        "temperature": a.temperature.as_ref().map(|t| t.value.to_string()),
-        "max_tokens": a.max_tokens.as_ref().map(|m| m.value),
-        "schema": json_field(a.schema.as_ref(), scope)?,
-        "thinking": a.thinking.as_ref().map(|t| json!({
-            "enabled": t.value.enabled,
-            "budget_tokens": t.value.budget_tokens,
-        })),
-        "vision": vision,
-    });
-    // A classification is part of the question (spec 02 §Classification): its rendered options
-    // and its floor key the step. Present only on a `classify:` task, so every other key holds.
-    if let Some(classify) = &a.classify {
-        value["classify"] = classify_value(&classify.value, scope)?;
-    }
-    selection_value(&mut value, (a.access.as_ref(), a.reasoning.as_ref()), scope)?;
-    Some(value)
-}
-
-/// A task's own `access:` and `reasoning:` as written, the input its `via:` reads rendered on the
-/// input side: two files that differ only there are two definitions. Present only when the task
-/// writes one, so every other key holds. What the run's selection asks of a task rides its route
-/// ([`ResumeContext::with_plan`]).
-fn selection_value(
-    value: &mut Value,
-    (access, reasoning): (
-        Option<&Spanned<nika_schema::types::RunAccess>>,
-        Option<&nika_schema::types::RunReasoning>,
-    ),
-    scope: Option<&Scope<'_>>,
-) -> Option<()> {
-    if let Some(access) = access {
-        let via = match &access.value.via {
-            Some(via) => text(&Spanned::new(via.to_string(), access.span), scope)?,
-            None => Value::Null,
-        };
-        let written = access.value.requirement(None).to_json();
-        value["access"] = json!({ "via": via, "keys": written });
-    }
-    if let Some(reasoning) = reasoning {
-        value["reasoning"] = json!({ "effort": reasoning.effort });
-    }
-    Some(())
-}
-
-/// The key of a `classify:`: each criterion as rendered (or the options expression), `none`, and
-/// the floor as its display string (no float in a key).
-fn classify_value(c: &nika_schema::raw::Classify, scope: Option<&Scope<'_>>) -> Option<Value> {
-    let options = match &c.options {
-        nika_schema::raw::ClassifyOptions::Literal(entries) => {
-            let mut map = serde_json::Map::new();
-            for (key, criterion) in entries {
-                map.insert(key.value.clone(), text(criterion, scope)?);
-            }
-            Value::Object(map)
+        .collect::<Option<_>>()?;
+    let scope = scope.with_task_context(Some(&boundary), None, None, None);
+    match &list.value {
+        ForEachValue::List(items) => expr::render_json(items, &scope).ok(),
+        // Trimmed as the fan-out renders it (`task::fan_out::resolve_collection`).
+        ForEachValue::Expression(text) => {
+            expr::render_json(&Value::String(text.trim().to_owned()), &scope).ok()
         }
-        nika_schema::raw::ClassifyOptions::Expression(expression) => text(expression, scope)?,
-        _ => return None,
-    };
-    Some(json!({
-        "options": options,
-        "none": c.none,
-        "min_confidence": c.min_confidence.as_ref().map(|f| f.value.to_string()),
-    }))
-}
-
-fn exec_value(a: &RawExecAction, scope: Option<&Scope<'_>>) -> Option<Value> {
-    let command = match &a.command {
-        RawCommand::Shell(s) => json!({ "shell": text(s, scope)? }),
-        RawCommand::Argv(parts) => json!({
-            "argv": parts.iter().map(|p| text(p, scope)).collect::<Option<Vec<_>>>()?
-        }),
-        _ => return None,
-    };
-    let mut env = serde_json::Map::new();
-    for (key, value) in &a.env {
-        env.insert(key.value.clone(), text(value, scope)?);
+        _ => None,
     }
-    let capture = match a.capture.as_ref().map(|c| c.value) {
-        None => Value::Null,
-        Some(mode) => {
-            // The closed spec enum (a future mode → not eligible).
-            let word = match mode {
-                nika_schema::types::CaptureMode::Stdout => "stdout",
-                nika_schema::types::CaptureMode::Stderr => "stderr",
-                nika_schema::types::CaptureMode::Combined => "combined",
-                nika_schema::types::CaptureMode::Structured => "structured",
-                _ => return None,
-            };
-            Value::String(word.to_owned())
-        }
-    };
-    let mut value = json!({
-        "command": command,
-        "cwd": opt_text(a.cwd.as_ref(), scope)?,
-        "env": env,
-        "stdin": opt_text(a.stdin.as_ref(), scope)?,
-        "capture": capture,
-    });
-    // `ok_exit` (#2307) changes which exits succeed: identity, keyed only
-    // when declared, so every existing definition hash is unchanged.
-    if let Some(codes) = &a.ok_exit {
-        value["ok_exit"] = json!(codes.value);
-    }
-    Some(value)
-}
-
-fn invoke_value(a: &RawInvokeAction, scope: Option<&Scope<'_>>) -> Option<Value> {
-    Some(match &a.target {
-        nika_schema::raw::RawInvokeTarget::Tool(t) => json!({
-            "tool": text(t, scope)?,
-            "args": json_field(a.args.as_ref(), scope)?,
-        }),
-        // The child call's identity is its STATIC target + rendered args
-        // (the child's own semantic identity lives on the child's chain —
-        // the trace forest, spec 14 law 8).
-        nika_schema::raw::RawInvokeTarget::Workflow(w) => json!({
-            "workflow": text(w, scope)?,
-            "args": json_field(a.args.as_ref(), scope)?,
-        }),
-    })
-}
-
-fn agent_value(a: &RawAgentAction, scope: Option<&Scope<'_>>) -> Option<Value> {
-    let mut value = json!({
-        "prompt": text(&a.prompt, scope)?,
-        "system": opt_text(a.system.as_ref(), scope)?,
-        "model": opt_text(a.model.as_ref(), scope)?,
-        "tools": a.tools.iter().map(|t| t.value.clone()).collect::<Vec<_>>(),
-        // Static paths (never templated · parser-enforced) — the TEXTS
-        // ride the definition separately (`skills_content` · stamp()).
-        "skills": a.skills.iter().map(|s| s.value.clone()).collect::<Vec<_>>(),
-        "max_turns": a.max_turns.as_ref().map(|m| m.value),
-        "max_tokens_total": a.max_tokens_total.as_ref().map(|m| m.value),
-        "temperature": a.temperature.as_ref().map(|t| t.value.to_string()),
-        "schema": json_field(a.schema.as_ref(), scope)?,
-    });
-    // `images:` changes the output's shape and writes files: it joins the identity, and only
-    // when declared, so every task without it keeps the identity it had.
-    if let (Some(images), Some(fields)) = (&a.images, value.as_object_mut()) {
-        fields.insert(
-            "images".to_owned(),
-            json!({"save": opt_text(images.value.save.as_ref(), scope)?}),
-        );
-    }
-    selection_value(&mut value, (a.access.as_ref(), a.reasoning.as_ref()), scope)?;
-    Some(value)
 }
 
 #[cfg(test)]

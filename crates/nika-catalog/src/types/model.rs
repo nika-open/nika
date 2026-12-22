@@ -60,7 +60,8 @@ impl ReasoningLevel {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub struct ReasoningFacts {
-    /// The model reasons when the request names no reasoning control.
+    /// The model reasons when the request names no reasoning control. `Some(false)` on a model
+    /// with no [`ModelCapabilities::reasoning`] records that it cannot reason at all.
     pub reasons_by_default: Option<bool>,
     /// Its reasoning is spent inside the request's output cap: a cap too small leaves no answer.
     pub counts_in_output_cap: Option<bool>,
@@ -121,7 +122,10 @@ pub enum RefusedControl {
 pub enum ThinkingOff {
     /// Nothing to do: the model reasons only when a task's `thinking: { budget_tokens }` asks.
     ByDefault,
-    /// A task's `thinking: { budget_tokens: 0 }`.
+    /// A task's `thinking: { enabled: false }`, sent as the switch the provider documents.
+    Disabled,
+    /// A task's `thinking: { enabled: false }`, sent as the zero budget that
+    /// `thinking: { budget_tokens: 0 }` sends.
     BudgetZero,
     /// The provider documents a switch this engine does not send: no `.nika` control reaches it.
     NotReached,

@@ -106,9 +106,9 @@ use nika_schema::expression::{
     NamespaceRef, expr_refs, parse_expression, scan_templates, single_brace_reference_heads,
 };
 use nika_schema::raw::{
-    ForEachValue, RawAction, RawAgentAction, RawCommand, RawInferAction, RawInvokeAction,
-    RawWorkflow, VisionInput,
+    ForEachValue, RawAction, RawAgentAction, RawCommand, RawInvokeAction, RawWorkflow, VisionInput,
 };
+use nika_schema::source::Spanned;
 use nika_schema::types::{ExecPermit, FsPermits, OnErrorAction, Permits, WhenGate};
 
 /// The family's wire code — registered in the canon (`nika explain` teaches it).
@@ -159,9 +159,28 @@ pub fn scan_reaching(
     calls: &[nika_check::ComposedCall],
     reaches: Option<&[nika_check::McpReach]>,
 ) -> Vec<String> {
+    let in_use = FsPermits::new(Vec::new(), Vec::new());
+    scan_beside_disk(wf, bridged, calls, reaches, &in_use)
+}
+
+/// [`scan_reaching`] on a disk a check has read: `in_use` holds the file grants a path of the
+/// body or a called workflow needs there although nothing spells them
+/// (`CheckReport::file_grants_in_use`), so they are never drift. A check asks for such an entry
+/// where a link leads out of the grants.
+#[must_use]
+pub fn scan_beside_disk(
+    wf: &RawWorkflow,
+    bridged: bool,
+    calls: &[nika_check::ComposedCall],
+    reaches: Option<&[nika_check::McpReach]>,
+    in_use: &FsPermits,
+) -> Vec<String> {
+    let mut on_disk = Permits::new();
+    on_disk.fs = Some(in_use.clone());
+    let held = held_by_calls(wf, calls).union(&on_disk);
     let mut out = Vec::new();
     push_unused_declarations(wf, &UsedNames::collect(wf), &mut out);
-    push_unused_permits(wf, bridged, &held_by_calls(wf, calls), reaches, &mut out);
+    push_unused_permits(wf, bridged, &held, reaches, &mut out);
     out.sort();
     out
 }
@@ -585,8 +604,9 @@ impl BodyUsage {
                         .insert(nika_schema::raw::RawAgentDraw::TOOL.to_owned());
                 }
                 self.eat_image_writes(a);
+                self.eat_vision_reads(&a.vision);
             }
-            RawAction::Infer(a) => self.eat_vision_reads(a),
+            RawAction::Infer(a) => self.eat_vision_reads(&a.vision),
             // A future verb joins deliberately (the forward-compat
             // wildcard, same law as the name walker).
             _ => {}
@@ -634,13 +654,13 @@ impl BodyUsage {
         }
     }
 
-    /// `infer.vision:` files (spec 02 §Vision inputs): each literal path is a
-    /// read the run needs, so the grant covering it is a USE — never
+    /// `vision:` files of an `infer:` or an `agent:` (spec 02 §Vision inputs ·
+    /// §Reference images): each literal path is a read the run needs, so the grant covering it is a USE — never
     /// `declared-but-unused` advice that would order the removal of a read the
     /// run requires. A templated path poisons the set (no claim); a URL is not
     /// an fs effect (the provider fetches it).
-    fn eat_vision_reads(&mut self, a: &RawInferAction) {
-        for item in &a.vision {
+    fn eat_vision_reads(&mut self, vision: &[Spanned<VisionInput>]) {
+        for item in vision {
             if let VisionInput::File { path } = &item.value {
                 let literal = (!path.value.contains("${{")).then(|| path.value.clone());
                 offer(&mut self.reads, literal);
@@ -748,7 +768,9 @@ fn push_exec_drift(permits: &Permits, usage: &BodyUsage, held: &Permits, out: &m
 }
 
 /// `tools:` — per entry, through the ONE glob matcher (`nika_cap`).
-/// Silent when an agent whitelist dispatches dynamically.
+/// Silent when an agent whitelist dispatches dynamically. A `!` line denies:
+/// it admits no tool and is there for that, so it is named only where it
+/// denies nothing ([`dead_denial`]).
 fn push_tools_drift(permits: &Permits, usage: &BodyUsage, held: &Permits, out: &mut Vec<String>) {
     let Some(globs) = permits.tools.as_ref() else {
         return;
@@ -757,7 +779,11 @@ fn push_tools_drift(permits: &Permits, usage: &BodyUsage, held: &Permits, out: &
         return;
     }
     let held_tools = held.tools.as_deref().unwrap_or_default();
-    for glob in globs {
+    for (at, glob) in globs.iter().enumerate() {
+        if let Some(denied) = glob.strip_prefix('!') {
+            out.extend(dead_denial(denied, &globs[at + 1..]));
+            continue;
+        }
         if !usage.tools.iter().any(|t| nika_cap::glob_matches(glob, t))
             && !held_tools.contains(glob)
         {
@@ -767,6 +793,33 @@ fn push_tools_drift(permits: &Permits, usage: &BodyUsage, held: &Permits, out: &
             ));
         }
     }
+}
+
+/// What to do with the `!` line of `permits.tools` that names `denied`, when
+/// it denies nothing: the lines `after` it grant the same tools again, or no
+/// builtin has that name.
+fn dead_denial(denied: &str, after: &[String]) -> Option<String> {
+    let again = (after.iter().rev()).find(|line| {
+        let mut one = Permits::new();
+        one.tools = Some(vec![(*line).clone()]);
+        one.covers_tool_pattern(denied)
+    });
+    if let Some(again) = again {
+        return Some(format!(
+            "`permits.tools` line `!{denied}` denies nothing: `{again}` comes after it and grants \
+             the same tools again, and the last line that matches decides — move the `!` line \
+             after it, or remove the line"
+        ));
+    }
+    let unknown = denied.starts_with("nika:")
+        && !denied.contains('*')
+        && !(nika_builtin::tool_defs().iter()).any(|builtin| builtin.name == denied);
+    unknown.then(|| {
+        format!(
+            "`permits.tools` line `!{denied}` denies nothing: no builtin has that name — correct \
+             the name, or remove the line"
+        )
+    })
 }
 
 /// `net.http:` — per entry through the ONE host matcher (the boundary's
@@ -936,6 +989,59 @@ mod tests {
         }
     }
 
+    /// A `!` line that denies something is never advised away. One that denies nothing is: a
+    /// later line grants the same tools again, or no builtin has the name it denies.
+    #[test]
+    fn a_line_that_denies_is_never_advised_away() {
+        let rows = |lines: &str, tool: &str| {
+            drifted(&format!(
+                "nika: deny\npermits:\n  tools: {lines}\ntasks:\n  t:\n    invoke: {{ tool: \
+                 \"{tool}\" }}\n"
+            ))
+        };
+        for lines in [
+            "[\"nika:*\", \"!nika:write\"]",
+            "[\"nika:*\", \"!nika:w*\", \"nika:write\"]",
+            "[\"nika:log\", \"!mcp:**\"]",
+        ] {
+            let rows = rows(lines, "nika:log");
+            assert!(
+                rows.iter().all(|row| !row.contains("`!")),
+                "{lines}: {rows:?}"
+            );
+        }
+        assert_eq!(
+            rows("[\"!nika:write\", \"nika:*\"]", "nika:log"),
+            [
+                "`permits.tools` line `!nika:write` denies nothing: `nika:*` comes after it and \
+              grants the same tools again, and the last line that matches decides — move the `!` \
+              line after it, or remove the line"
+            ]
+        );
+        assert_eq!(
+            rows("[\"nika:*\", \"!nika:wirte\"]", "nika:log"),
+            [
+                "`permits.tools` line `!nika:wirte` denies nothing: no builtin has that name — \
+              correct the name, or remove the line"
+            ]
+        );
+    }
+
+    /// A line whose only tools a later `!` line denies grants none of them.
+    #[test]
+    fn a_grant_a_later_line_denies_is_said() {
+        let rows = drifted(
+            "nika: deny\npermits:\n  tools: [\"nika:write\", \"nika:log\", \"!nika:write\"]\ntasks:\n  \
+             t:\n    invoke: { tool: \"nika:log\" }\n",
+        );
+        assert_eq!(
+            rows,
+            [
+                "`permits.tools` entry `nika:write` admits no tool the body invokes — remove the entry"
+            ]
+        );
+    }
+
     /// The `permits.net.http` entry a remote MCP server needs is a use: the
     /// host of the server a task reaches counts, and an entry for another
     /// host is still drift.
@@ -1082,6 +1188,34 @@ mod tests {
             advice.iter().any(|row| row.contains("`inputs.spare`")),
             "the scan still names an input nothing reads: {advice:?}"
         );
+    }
+
+    /// The pictures an agent's `vision:` sends are read under `permits.fs.read`, as an
+    /// `infer:`'s are: advice to remove their grant would order the removal of a read the run
+    /// requires. A templated path hides which file is read, so nothing is claimed. The file
+    /// declares no harness route: under one, a bridge judges the grants and none is claimed dead.
+    #[test]
+    fn a_read_grant_an_agents_vision_needs_is_used() {
+        let look = |path: &str| {
+            drifted(&format!(
+                "nika: look\nmodel: openai/gpt-6-sol\n\
+                 inputs:\n  name: {{ type: string, required: true }}\npermits:\n  fs:\n    read: \
+                 [\"pictures/cover.png\", \"notes/**\"]\ntasks:\n  look:\n    agent:\n      \
+                 vision:\n        - {{ source: file, path: \"{path}\" }}\n      prompt: say what it \
+                 shows ${{{{ inputs.name }}}}\n"
+            ))
+        };
+        let read = |advice: &[String]| {
+            (advice.iter())
+                .filter(|row| row.contains("`permits.fs.read` entry"))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let literal = read(&look("pictures/cover.png"));
+        assert_eq!(literal.len(), 1, "{literal:?}");
+        assert!(literal[0].contains("`notes/**`"), "{literal:?}");
+        let templated = read(&look("pictures/${{ inputs.name }}.png"));
+        assert!(templated.is_empty(), "{templated:?}");
     }
 
     #[test]

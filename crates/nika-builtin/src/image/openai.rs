@@ -42,7 +42,7 @@ pub(crate) async fn generate<H: HttpPostDyn>(
     // A request that left may have rendered and billed (C-D3).
     let response = (http.post(request).await)
         .map_err(|error| crate::media::cost::transport_failure(error, map_transport))?;
-    let mut batch = parse_response(response.status, &response.body, args)
+    let mut batch = parse_response(response.status, &response.body, key, args)
         .map_err(|failure| crate::media::cost::unusable_answer(response.status, failure))?;
     batch.warnings.splice(0..0, warnings);
     Ok(batch)
@@ -66,7 +66,7 @@ pub(crate) async fn edit<H: HttpPostDyn>(
     // A request that left may have rendered and billed (C-D3).
     let response = (http.post(request).await)
         .map_err(|error| crate::media::cost::transport_failure(error, map_transport))?;
-    let mut batch = parse_response(response.status, &response.body, args)
+    let mut batch = parse_response(response.status, &response.body, key, args)
         .map_err(|failure| crate::media::cost::unusable_answer(response.status, failure))?;
     batch.warnings.splice(0..0, warnings);
     Ok(batch)
@@ -341,10 +341,11 @@ fn map_transport(error: HttpError) -> BuiltinFailure {
 fn parse_response(
     status: u16,
     body: &[u8],
+    key: &Secret,
     args: &ImageArgs,
 ) -> Result<ProviderBatch, BuiltinFailure> {
     if !(200..300).contains(&status) {
-        return Err(map_error_status(status, body));
+        return Err(map_error_status(status, body, key));
     }
     let parsed: serde_json::Value = serde_json::from_slice(body).map_err(|e| {
         BuiltinFailure::new(
@@ -402,24 +403,6 @@ fn parse_response(
         });
     }
 
-    let read = |path: &[&str]| {
-        path.iter()
-            .try_fold(parsed.get("usage")?, |value, key| value.get(key))
-            .and_then(serde_json::Value::as_u64)
-    };
-    // The details split the input by modality (and, when present, the
-    // output): the dated media table prices each at its own rate (C-D3).
-    let usage = Usage {
-        input_tokens: read(&["input_tokens"]),
-        output_tokens: read(&["output_tokens"]),
-        total_tokens: read(&["total_tokens"]),
-        thoughts_tokens: None,
-        input_text_tokens: read(&["input_tokens_details", "text_tokens"]),
-        input_image_tokens: read(&["input_tokens_details", "image_tokens"]),
-        output_image_tokens: read(&["output_tokens_details", "image_tokens"]),
-        output_text_tokens: read(&["output_tokens_details", "text_tokens"]),
-    };
-
     let raw_debug = args.debug.then(|| {
         let mut raw = parsed.clone();
         sanitize_raw(&mut raw);
@@ -427,7 +410,7 @@ fn parse_response(
     });
     Ok(ProviderBatch {
         images,
-        usage,
+        usage: reported_usage(&parsed),
         unreported_images: 0, // one response: no usage bills every image per image
         endpoint_host: Some("api.openai.com".to_owned()),
         // Token-billed with no USD in the response: the dated media table
@@ -439,9 +422,30 @@ fn parse_response(
     })
 }
 
+/// The usage the response reports.
+fn reported_usage(parsed: &serde_json::Value) -> Usage {
+    let read = |path: &[&str]| {
+        path.iter()
+            .try_fold(parsed.get("usage")?, |value, key| value.get(key))
+            .and_then(serde_json::Value::as_u64)
+    };
+    // The details split the input by modality (and, when present, the
+    // output): the dated media table prices each at its own rate (C-D3).
+    Usage {
+        input_tokens: read(&["input_tokens"]),
+        output_tokens: read(&["output_tokens"]),
+        total_tokens: read(&["total_tokens"]),
+        thoughts_tokens: None,
+        input_text_tokens: read(&["input_tokens_details", "text_tokens"]),
+        input_image_tokens: read(&["input_tokens_details", "image_tokens"]),
+        output_image_tokens: read(&["output_tokens_details", "image_tokens"]),
+        output_text_tokens: read(&["output_tokens_details", "text_tokens"]),
+    }
+}
+
 /// Map a non-2xx provider response to the spec error planes.
-fn map_error_status(status: u16, body: &[u8]) -> BuiltinFailure {
-    let envelope: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+fn map_error_status(status: u16, body: &[u8], key: &Secret) -> BuiltinFailure {
+    let envelope = wire::refusal(body, Some(key));
     let error = envelope.get("error").cloned().unwrap_or_default();
     let field = |key: &str| {
         error
@@ -452,7 +456,7 @@ fn map_error_status(status: u16, body: &[u8]) -> BuiltinFailure {
     let code = field("code");
     let kind = field("type");
     let message = field("message").unwrap_or_else(|| "no error message".to_owned());
-    let message: String = message.chars().take(300).collect();
+    let message = nika_cap::jq_error_within_bound(&message);
 
     // The user-error plane is NEVER retried (documented contract):
     // moderation blocks + every other image_generation_user_error.

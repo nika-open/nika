@@ -31,7 +31,7 @@ pub fn run(fire: &FireArgs) -> VerbOutput {
         Err(error) => return VerbOutput::file(format!("PROJECT ✗  {error}")),
     };
     let Some((path, _project)) = found else {
-        return VerbOutput::file(super::NO_PROJECT_FILE.to_owned());
+        return VerbOutput::file(super::no_project_file(super::NO_PROJECT_FILE));
     };
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,

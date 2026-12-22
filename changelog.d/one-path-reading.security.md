@@ -1,0 +1,1 @@
+- **A path is resolved the same way for every tool.**

@@ -27,7 +27,8 @@ left during lunch. Find them and let the user answer in one step.
    had (`--access`, the ceiling). A resume that leaves out an input the
    first run was given, or drops its model route, is refused before
    anything runs (exit 3), and says which one to repeat.
-5. If the answer window has closed (15 minutes after the pause), say it
+5. If the time the card gives has passed (15 minutes after the pause for a
+   `nika:prompt` question; a call an agent asks about has no limit), say it
    plainly: resuming will ask again, and the user answers right away.
 6. Report the result of the resumed run, then one line on cost and where
    the record is.

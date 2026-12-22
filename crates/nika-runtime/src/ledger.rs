@@ -104,6 +104,9 @@ pub(crate) struct LedgerSnapshot {
     /// whether every judged read agreed with its admission, and each write that landed with the
     /// keyed checksum of its bytes (`None`: not judged). `None` = the run holds no standing world.
     pub standing: Option<StandingEnd>,
+    /// What a resumed run hands on, field by field ([`crate::resume::fields::CARRIED`]): the
+    /// settled tasks of the trace it resumed that it neither served nor ran again.
+    pub carried: Vec<(&'static str, String)>,
 }
 
 /// A standing world's end of run, for the terminal frame.
@@ -115,10 +118,13 @@ pub(crate) struct StandingEnd {
 
 impl LedgerSnapshot {
     /// The terminal frame's `reads_matched` and `written_paths` (a JSON object, path → keyed
-    /// checksum or `unjudged`), when the run holds a standing world.
-    pub(crate) fn standing_fields(&self) -> Vec<(&'static str, crate::FieldValue)> {
+    /// checksum or `unjudged`), when the run holds a standing world, and the records it hands on.
+    pub(crate) fn closing_fields(&self) -> Vec<(&'static str, crate::FieldValue)> {
+        let mut fields: Vec<_> = (self.carried.iter())
+            .map(|(key, text)| (*key, crate::s(text)))
+            .collect();
         let Some(end) = &self.standing else {
-            return Vec::new();
+            return fields;
         };
         let written: serde_json::Map<String, serde_json::Value> = (end.written.iter())
             .map(|(path, sum)| {
@@ -126,13 +132,14 @@ impl LedgerSnapshot {
                 (path.clone(), serde_json::Value::String(sum.to_owned()))
             })
             .collect();
-        vec![
+        fields.extend([
             ("reads_matched", crate::FieldValue::Bool(end.reads_matched)),
             (
                 "written_paths",
                 crate::FieldValue::String(serde_json::Value::Object(written).to_string()),
             ),
-        ]
+        ]);
+        fields
     }
 }
 
@@ -350,6 +357,7 @@ impl RunLedger {
             by_source: inner.by_source.clone(),
             elapsed: None,
             standing: None,
+            carried: Vec::new(),
         }
     }
 

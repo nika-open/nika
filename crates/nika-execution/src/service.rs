@@ -7,9 +7,10 @@ use std::path::Path;
 use nika_check::CheckReport;
 use nika_fs::OwnedDir;
 use nika_schema::raw::RawWorkflow;
+use nika_schema::types::fits;
 use nika_schema::{ResolvedSkills, VarDecl};
 use nika_types::id::{ExecutionId, TraceId};
-use nika_types::types::{fits, parse_type};
+use nika_types::types::parse_type;
 use serde_json::Value;
 
 use crate::{ExecutionError, ExecutionSnapshot, SnapshotLimits, SnapshotUnitKind};
@@ -19,13 +20,28 @@ use crate::{ExecutionError, ExecutionSnapshot, SnapshotLimits, SnapshotUnitKind}
 #[non_exhaustive]
 pub struct ExecutionService {
     limits: SnapshotLimits,
+    /// The host that runs no `mcp:` tool, as its refusal names it.
+    without_mcp: Option<&'static str>,
 }
 
 impl ExecutionService {
     /// Build a service with explicit immutable-world ceilings.
     #[must_use]
     pub const fn new(limits: SnapshotLimits) -> Self {
-        Self { limits }
+        Self {
+            limits,
+            without_mcp: None,
+        }
+    }
+
+    /// The same boundary for `host`, a host that runs no `mcp:` tool: a world whose run is
+    /// certain to call one, in its root or in a child, and to fail there is refused at admission,
+    /// by name, before any task of it starts. One that may never reach the call, or that handles
+    /// its failure, is admitted.
+    #[must_use]
+    pub const fn without_mcp_tools(mut self, host: &'static str) -> Self {
+        self.without_mcp = Some(host);
+        self
     }
 
     /// Capture and statically admit one descriptor-rooted workflow world.
@@ -296,6 +312,9 @@ impl ExecutionService {
         validate_models(&root, &workflow, model_override, probes)?;
         let skills = validate_skills(&snapshot, &root, &workflow)?;
         validate_child_worlds(&snapshot, &root, Some(probes))?;
+        if let Some(host) = self.without_mcp {
+            crate::mcp_admission::refuse_mcp_tools(&snapshot, (&root, &workflow), host)?;
+        }
         let execution_id = ExecutionId::generate();
         Ok(AdmittedExecution {
             execution_id,
@@ -590,7 +609,7 @@ impl<T> ExecutionVerdict<T> {
     }
 }
 
-fn parse(logical_path: &str, text: &str) -> Result<RawWorkflow, ExecutionError> {
+pub(crate) fn parse(logical_path: &str, text: &str) -> Result<RawWorkflow, ExecutionError> {
     nika_schema::parse(
         text,
         nika_schema::FileId::new(0),
@@ -874,7 +893,7 @@ mod input_tests {
 
     use super::{ExecutionService, InputRefusal};
 
-    const ROOT: &str = "nika: bound\ninputs:\n  count: {type: integer, required: true}\n  tags: {type: {array: string}, required: true}\n  region: {type: string, default: eu}\npermits: {tools: ['nika:jq']}\ntasks:\n  echo:\n    invoke:\n      tool: nika:jq\n      args: {input: '${{ inputs.count }}', expression: '.'}\n";
+    const ROOT: &str = "nika: bound\ninputs:\n  count: {type: integer, required: true}\n  tags: {type: {array: string}, required: true}\n  region: {type: string, default: eu}\n  word: {type: {string: {pattern: '^a$'}}, default: a}\npermits: {tools: ['nika:jq']}\ntasks:\n  echo:\n    invoke:\n      tool: nika:jq\n      args: {input: '${{ inputs.count }}', expression: '.'}\n";
 
     /// C6 · the literal input law a job door maps: declared keys whose values
     /// fit their declared types pass, an undeclared key or a misfit refuses
@@ -903,5 +922,7 @@ mod input_tests {
         assert_eq!(check(json!({"count": "3"})), Err(InputRefusal::Mismatch));
         assert_eq!(check(json!({"tags": [1]})), Err(InputRefusal::Mismatch));
         assert_eq!(check(json!({"region": null})), Err(InputRefusal::Mismatch));
+        assert_eq!(check(json!({"word": "a"})), Ok(()));
+        assert_eq!(check(json!({"word": "b"})), Err(InputRefusal::Mismatch));
     }
 }

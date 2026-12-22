@@ -102,7 +102,7 @@ impl Rig {
             json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
             json!({
                 "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                "params": { "name": "nika_check", "arguments": { "workflow": source, "native_strict": native_strict } }
+                "params": { "name": "nika_check", "arguments": { "workflow": source, "native_strict": native_strict, "verbose": true } }
             }),
         ];
         {

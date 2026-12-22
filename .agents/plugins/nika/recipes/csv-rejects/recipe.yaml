@@ -1,0 +1,19 @@
+# Metadata of this recipe: what it is for, its shape and its evidence. The plugin's test
+# (scripts/tests/recipes.test.sh) checks waves, builtins and children against the binary.
+recipe: csv-rejects
+family: quarantine
+intent: Keep the good rows of a CSV table and write the refused ones with their line and the reason.
+signals: [csv, spreadsheet export, bad rows, invalid lines, reject list, keep the good ones, lignes en erreur, lignes refusées]
+skeleton: text → records (jq) → rows (convert) → sorted (jq) → save_rows + save_refused
+tasks: 6
+waves: 5
+slow_waves: 0
+builtins: [nika:convert, nika:jq, nika:read, nika:write]
+children: []
+knobs: [const.table, const.out, permits.fs, the rules in sorted]
+pack_examples: [19-validate-records, etl-quarantine]
+template: validate-records
+checked: nika 0.129.0, nika check --json --native-strict, clean
+rehearsal: no model in it; the sample keeps 4 rows and refuses 3, and 920 generated tables, 560 of them with stray or open quotes, gave the expected rows, refusals and lines, or stopped and named the line
+measured: 20,000 rows in 70 s, on a loaded laptop
+provenance: written for the plugin on 2026-12-21

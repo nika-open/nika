@@ -57,6 +57,26 @@ fn a_reasoning_model_without_a_thinking_budget_gets_the_teaching() {
         "a reasoning model without a thinking budget gets the teaching"
     );
 
+    // The remedy is one the route is sent (#2587): `o3`'s is sent no block, Gemini's is.
+    assert!(hit.advice.contains("raise `max_tokens`"), "{}", hit.advice);
+    let sent = hints_of(
+        "nika: w\ntasks:\n  t:\n    infer:\n      model: \"gemini/gemini-2.5-flash\"\n      max_tokens: 500\n      prompt: hi\n",
+    );
+    assert!(
+        (sent.iter())
+            .any(|h| h.kind == "thinking-budget" && h.advice.contains("declare `thinking:`")),
+        "{sent:?}"
+    );
+    // Claude 5 is sent no switch and refuses a budget: no `thinking:` line is a remedy there.
+    let claude = hints_of(
+        "nika: w\ntasks:\n  t:\n    infer:\n      model: \"anthropic/claude-sonnet-5-5\"\n      max_tokens: 500\n      prompt: hi\n",
+    );
+    let advice = (claude.iter().find(|h| h.kind == "thinking-budget")).map(|h| h.advice.as_str());
+    assert!(
+        advice.is_some_and(|a| a.contains("raise `max_tokens`") && !a.contains("declare `thinking:`")),
+        "{claude:?}"
+    );
+
     // Declared thinking · a no-think model · a templated seat · no cap ·
     // the mock under any letter case (its fixture row claims every
     // capability, and a blank mock answer costs nothing): nothing to teach.
@@ -1194,6 +1214,22 @@ fn jq_as_map_ignores_a_binding_inside_the_map_body() {
     }
 }
 
+/// The judgment lives in the analyzer; the row is printed here, on the task that holds the program.
+#[test]
+fn a_records_status_compared_with_a_display_word_is_a_row() {
+    let h = hints_of(
+        "nika: w\npermits: { tools: [\"nika:jq\", \"nika:inspect\"] }\ntasks:\n  records:\n    invoke: { tool: \"nika:inspect\", args: { view: records } }\n  failed:\n    with: { r: \"${{ tasks.records.output }}\" }\n    invoke: { tool: \"nika:jq\", args: { input: \"${{ with.r }}\", expression: '.tasks[] | select(.status == \"failed\")' } }\n",
+    );
+    let rows: Vec<_> = h.iter().filter(|x| x.kind == "jq-status-word").collect();
+    assert_eq!(rows.len(), 1, "{h:?}");
+    assert_eq!(rows[0].task, "failed");
+    assert!(
+        rows[0].advice.contains("Write \"failure\""),
+        "{}",
+        rows[0].advice
+    );
+}
+
 #[test]
 fn assert_after_a_write_names_the_quarantine() {
     let h = hints_of(
@@ -1273,6 +1309,103 @@ fn a_const_fixture_assert_compiles_the_law() {
         !h.iter().any(|x| x.kind == "unproven-law"),
         "const-fixture assert compiles the law"
     );
+}
+
+/// Two laws over two model answers, `slices` and `deck`, and one proof each when `proofs` says
+/// so: a task that applies a program to a `const:`, then an assert that reads it.
+fn two_laws(proofs: &[(&str, &str)]) -> String {
+    use std::fmt::Write as _;
+    let mut yaml = "nika: w\nmodel: mock/echo\npermits: { tools: [\"nika:jq\", \"nika:assert\"] \
+                    }\nconst:\n  cases: [1]\n  deck_law: \"map(select(. > 2)) | \
+                    length\"\ntasks:\n  facts:\n    infer: { prompt: extract, max_tokens: 8 }\n"
+        .to_owned();
+    for (law, program) in [
+        ("slices", "map(. + 1) | add"),
+        ("deck", "${{ const.deck_law }}"),
+    ] {
+        let _ = write!(
+            yaml,
+            "  {law}:\n    with: {{ facts: \"${{{{ tasks.facts.output }}}}\" }}\n    invoke: {{ tool: \
+             nika:jq, args: {{ input: \"${{{{ with.facts }}}}\", expression: \"{program}\" }} }}\n"
+        );
+    }
+    for (name, program) in proofs {
+        let _ = write!(
+            yaml,
+            "  {name}:\n    invoke: {{ tool: nika:jq, args: {{ input: \"${{{{ const.cases }}}}\", \
+             expression: \"{program}\" }} }}\n  assert_{name}:\n    with: {{ ok: \"${{{{ \
+             tasks.{name}.output }}}}\" }}\n    invoke: {{ tool: nika:assert, args: {{ condition: \
+             \"${{{{ with.ok == true }}}}\", message: drifted }} }}\n"
+        );
+    }
+    yaml
+}
+
+/// #2270 · one asserted proof silenced the hint on every law of the file. Each law is judged by
+/// the proof that applies its own program; the one left unproven stays named, and with it
+/// `compiled` stays false.
+#[test]
+fn an_asserted_proof_silences_the_hint_on_its_own_law_only() {
+    let unproven = |proofs: &[(&str, &str)]| {
+        let hints = hints_of(&two_laws(proofs));
+        let laws: Vec<String> = (hints.iter())
+            .filter(|hint| hint.kind == "unproven-law")
+            .map(|hint| hint.task.clone())
+            .collect();
+        assert_eq!(compiled(&hints), laws.is_empty(), "{laws:?}");
+        laws
+    };
+    assert_eq!(unproven(&[]), ["slices", "deck"]);
+    assert_eq!(unproven(&[("prove", "map(. + 1) | add")]), ["deck"]);
+    assert_eq!(
+        unproven(&[("prove", "( map(.+1)|add ) == 2")]),
+        ["deck"],
+        "wrapped, respaced"
+    );
+    assert_eq!(
+        unproven(&[("prove", "map(select(. > 2)) | length")]),
+        ["slices"],
+        "through a const"
+    );
+    assert_eq!(
+        unproven(&[
+            ("prove", "map(. + 1) | add"),
+            ("prove_deck", "${{ const.deck_law }}")
+        ]),
+        Vec::<String>::new()
+    );
+    // A proof that restates no law of the file word for word may stand for either.
+    assert_eq!(
+        unproven(&[("prove", "map(. + 1) == [2]")]),
+        Vec::<String>::new()
+    );
+}
+
+/// #2558 · a binding the task never reads is advice: the verdict, its codes and the native-first
+/// lane are the ones of the same file with the binding read.
+#[test]
+fn an_unread_binding_is_a_hint_and_moves_no_verdict() {
+    let file = |prompt: &str| {
+        format!(
+            "nika: w\nmodel: mock/echo\npermits: {{}}\ntasks:\n  facts:\n    infer: {{ prompt: extract, max_tokens: 8 }}\n  sum:\n    with: {{ notes: \"${{{{ tasks.facts.output }}}}\" }}\n    infer: {{ prompt: \"{prompt}\", max_tokens: 8 }}\noutputs:\n  r: ${{{{ tasks.sum.output }}}}\n"
+        )
+    };
+    let report =
+        |yaml: &str| crate::check(&parse(yaml, FileId::new(0), ParseMode::Strict).expect("parses"));
+    let (unread, read) = (
+        report(&file("Sum up.")),
+        report(&file("Sum up ${{ with.notes }}")),
+    );
+    let kinds = |report: &crate::CheckReport| {
+        (report.hints.iter())
+            .map(|hint| (hint.kind, hint.task.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(kinds(&read), []);
+    assert_eq!(kinds(&unread), [("unread-binding", "sum".to_owned())]);
+    assert!(read.is_clean() && unread.is_clean());
+    assert!(unread.findings.is_empty(), "{:?}", unread.findings);
+    assert!(paid_ready(&unread.hints), "never a paid-run blocker");
 }
 
 fn stamped(yaml: &str) -> serde_json::Map<String, serde_json::Value> {
@@ -1602,4 +1735,3 @@ fn check_of(yaml: &str) -> crate::CheckReport {
 
 mod advice_clears;
 mod credit_gates;
-mod jq_as_map_pipes;

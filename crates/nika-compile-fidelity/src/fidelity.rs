@@ -21,26 +21,32 @@ mod answered;
 mod asked;
 /// The reasoning budget a document leaves the models that reason before they answer.
 pub mod budget;
+mod consent;
 mod final_gate;
 mod instants;
 /// The canonical key of a finding, what a host compares across revisions.
 pub mod keys;
 mod named;
+mod per_item;
 mod record_scope;
 mod records;
+mod removal;
 /// The selections an author states rather than copies, and the law that admits them.
 pub mod resolution;
 mod role;
 mod scope;
 pub use answered::{approved_by_reply, laws_answered};
 pub use asked::{OpenName, asked_names, asked_readings, quoted_open_name};
+pub use consent::{ungated_removals, ungated_sends, unheeded};
 pub use final_gate::unbound_final_gate;
 pub use named::{requested_workflow, requested_workflow_answered};
 /// The date-time shape classifier Law 25 reads, owned by `nika-compile-behavior` since
 /// 2026-10-09 (ADR-149), whose judge reads it too; this path names the very same function.
 #[doc(inline)]
 pub use nika_compile_behavior::instant_shape;
+pub use per_item::files_per_item;
 pub use records::raw_text_as_records;
+pub use removal::local_deletes;
 pub use role::stated_routes;
 pub use scope::unsettled_performed;
 
@@ -63,8 +69,11 @@ pub fn strings(value: &Value, out: &mut Vec<String>) {
     }
 }
 
+/// The builtin that removes a file of this machine.
+const REMOVE_FILE: &str = "nika:remove_file";
+
 /// The task ids that reach the world (a POST/PUT/PATCH/DELETE fetch, a notify, a write, an
-/// emit, an edit) and the task ids that ask a human (`nika:prompt`).
+/// emit, an edit, a removal) and the task ids that ask a human (`nika:prompt`).
 #[must_use]
 pub fn effect_and_gate_tasks(doc: &Value) -> (Vec<String>, Vec<String>) {
     let mut effects = Vec::new();
@@ -90,7 +99,9 @@ pub fn effect_and_gate_tasks(doc: &Value) -> (Vec<String>, Vec<String>) {
             .to_ascii_uppercase();
         match tool {
             "nika:prompt" => gates.push(id.clone()),
-            "nika:write" | "nika:notify" | "nika:emit" | "nika:edit" => effects.push(id.clone()),
+            "nika:write" | "nika:notify" | "nika:emit" | "nika:edit" | REMOVE_FILE => {
+                effects.push(id.clone());
+            }
             "nika:fetch" if method != "GET" => effects.push(id.clone()),
             _ => {}
         }
@@ -112,32 +123,7 @@ pub fn depends_on(doc: &Value, task: &str, roots: &[String]) -> bool {
         let Some(node) = tasks.and_then(|t| t.get(&id)) else {
             continue;
         };
-        let mut refs: Vec<String> = Vec::new();
-        let mut texts = Vec::new();
-        strings(node.get("with").unwrap_or(&Value::Null), &mut texts);
-        strings(node.get("when").unwrap_or(&Value::Null), &mut texts);
-        for text in texts {
-            let mut rest = text.as_str();
-            while let Some(at) = rest.find("tasks.") {
-                let name: String = rest[at + 6..]
-                    .chars()
-                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-                    .collect();
-                if !name.is_empty() {
-                    refs.push(name);
-                }
-                rest = &rest[at + 6..];
-            }
-        }
-        for key in node
-            .get("after")
-            .and_then(Value::as_object)
-            .into_iter()
-            .flat_map(|m| m.keys())
-        {
-            refs.push(key.clone());
-        }
-        for r in refs {
+        for r in references(node) {
             if roots.contains(&r) {
                 return true;
             }
@@ -145,6 +131,30 @@ pub fn depends_on(doc: &Value, task: &str, roots: &[String]) -> bool {
         }
     }
     false
+}
+
+/// The tasks a task names in its `with:`, its `when:` and its `after:`.
+fn references(node: &Value) -> Vec<String> {
+    let mut refs: Vec<String> = Vec::new();
+    let mut texts = Vec::new();
+    strings(node.get("with").unwrap_or(&Value::Null), &mut texts);
+    strings(node.get("when").unwrap_or(&Value::Null), &mut texts);
+    for text in texts {
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find("tasks.") {
+            let name: String = rest[at + 6..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if !name.is_empty() {
+                refs.push(name);
+            }
+            rest = &rest[at + 6..];
+        }
+    }
+    let waited = node.get("after").and_then(Value::as_object);
+    refs.extend(waited.into_iter().flat_map(|m| m.keys()).cloned());
+    refs
 }
 
 /// The fidelity laws over a projected candidate: the stated paths realized, the stated
@@ -525,9 +535,10 @@ fn opens(doc: &Value, file: &str) -> bool {
 }
 
 /// Law 3: a stated approval gates the effect family it names (a send · a notify · a publish;
-/// a write when the write is the approved effect): each such effect task runs only on a
-/// human's typed yes (the guard of `final_gate`), as does a task whose effect the law cannot
-/// read. A final approval the reader bound to no effect holds the final effects (Law 3b).
+/// a write when the write is the approved effect, a removal when the delete is): each such
+/// effect task runs only on a human's typed yes (the guard of `final_gate`), as does a task
+/// whose effect the law cannot read. A final approval the reader bound to no effect holds the
+/// final effects (Law 3b).
 pub fn approvals(plan: &Plan, doc: &Value, out: &mut Vec<Diagnostic>) {
     let approved: Vec<EffectVerb> = plan
         .effects
@@ -548,12 +559,12 @@ pub fn approvals(plan: &Plan, doc: &Value, out: &mut Vec<Diagnostic>) {
     }
     let writes_gated = approved.iter().any(|v| matches!(v, EffectVerb::Write));
     let sends_gated = approved.iter().any(|v| !matches!(v, EffectVerb::Write));
+    let removals_gated = approved.contains(&EffectVerb::Delete);
     for task in &effects {
-        let tool = tool_of(doc, task);
-        let concerned = if tool == "nika:write" || tool == "nika:edit" {
-            writes_gated
-        } else {
-            sends_gated
+        let concerned = match tool_of(doc, task) {
+            "nika:write" | "nika:edit" => writes_gated,
+            REMOVE_FILE => removals_gated,
+            _ => sends_gated,
         };
         if concerned && !final_gate::affirmed(doc, task) {
             out.push(final_gate::order(task));
@@ -562,12 +573,12 @@ pub fn approvals(plan: &Plan, doc: &Value, out: &mut Vec<Diagnostic>) {
     final_gate::unproven(doc, out);
 }
 
-/// Law 21: an approval the request never states is not a gate. A `nika:prompt` that guards an
-/// effect when no effect of the plan is human-first makes an unattended run answer the gate
-/// with its default and skip the effect — a run that exits 0 and does nothing (measured
-/// 2026-09-23: the weekly recap's send never reached the webhook). The effect runs as stated,
-/// or the seat asks whether it should. An unbound final approval (Law 3b) licenses the gate
-/// over the final effects and what runs after them, never over an earlier effect.
+/// Law 21: an approval the request never states is not a gate. A `nika:prompt` that guards a write
+/// when no effect of the plan is human-first makes an unattended run wait or answer the gate with
+/// its default, and the file is never written. The effect runs as stated, or the seat asks whether
+/// it should. An unbound final approval (Law 3b) licenses the gate over the final effects and what
+/// runs after them, never over an earlier effect. A gate before a send or a removal is kept, with
+/// what runs after it: the compiler itself asks about the ones no gate holds ([`ungated_sends`]).
 pub fn invented_gates(plan: &Plan, doc: &Value, out: &mut Vec<Diagnostic>) {
     if plan
         .effects
@@ -580,11 +591,14 @@ pub fn invented_gates(plan: &Plan, doc: &Value, out: &mut Vec<Diagnostic>) {
     if gates.is_empty() {
         return;
     }
-    let finals = if unbound_final_gate(plan) {
-        final_gate::final_effects(doc, &effects)
-    } else {
-        Vec::new()
-    };
+    let mut finals = consent::removing(doc);
+    finals.extend(consent::sending(doc));
+    let emits = |task: &&String| tool_of(doc, task) == "nika:emit";
+    finals.extend(effects.iter().filter(emits).cloned());
+    finals.retain(|task| depends_on(doc, task, &gates));
+    if unbound_final_gate(plan) {
+        finals.extend(final_gate::final_effects(doc, &effects));
+    }
     for task in &effects {
         // A gate the seat puts over an effect the words leave unsettled is its reading, not an
         // invented approval.
@@ -608,10 +622,12 @@ pub fn invented_gates(plan: &Plan, doc: &Value, out: &mut Vec<Diagnostic>) {
 /// Law 22: an effect the request states is a task. A write is judged by its stated path; every
 /// other effect (a send, a creation, an update, a payment…) the plan carries and the request
 /// does not forbid must be carried by an effect task — a `nika:fetch` that is not a GET, a
-/// `nika:notify`, a `nika:emit`, or an `mcp:` tool. A candidate that reads, drafts and asks but
+/// `nika:notify`, a `nika:emit`, or an `mcp:` tool. A `nika:remove_file` carries a `delete` of
+/// files of this machine (`removal::of_local_files`) and nothing else: never a delete the
+/// request places elsewhere, never another effect. A candidate that reads, drafts and asks but
 /// never sends (measured 2026-09-23, « ask me before anything is sent ») is refused by name:
 /// nothing silently disappears.
-pub fn dropped_effects(plan: &Plan, doc: &Value, out: &mut Vec<Diagnostic>) {
+pub fn dropped_effects(intent: &str, plan: &Plan, doc: &Value, out: &mut Vec<Diagnostic>) {
     let stated: Vec<&crate::plan::Effect> = plan
         .effects
         .iter()
@@ -628,7 +644,10 @@ pub fn dropped_effects(plan: &Plan, doc: &Value, out: &mut Vec<Diagnostic>) {
         return;
     }
     let (effects, _) = effect_and_gate_tasks(doc);
-    let carried = !effects.is_empty()
+    let (removals, others): (Vec<&str>, Vec<&str>) = (effects.iter())
+        .map(|task| tool_of(doc, task))
+        .partition(|tool| *tool == REMOVE_FILE);
+    let carried = !others.is_empty()
         || doc
             .get("tasks")
             .and_then(Value::as_object)
@@ -639,10 +658,19 @@ pub fn dropped_effects(plan: &Plan, doc: &Value, out: &mut Vec<Diagnostic>) {
         return;
     }
     for effect in stated {
+        let removable = effect.verb == EffectVerb::Delete;
+        if !removals.is_empty() && removal::of_local_files(intent, effect) {
+            continue;
+        }
+        let (local, elsewhere) = match (removable, removals.is_empty()) {
+            (false, _) => ("", ""),
+            (true, true) => (LOCAL_REMOVAL, ""),
+            (true, false) => ("", REMOVED_ELSEWHERE),
+        };
         out.push(Diagnostic {
             kind: "effect",
             message: format!(
-                "DROPPED EFFECT: the request states `{}` (« {} ») and no task carries it — no `nika:fetch` beyond GET, no `nika:notify`, no `nika:emit`, no `mcp:` tool. Realize it (a destination the request leaves open is ONE `const.<name>_endpoint` question), never drop it.",
+                "DROPPED EFFECT: the request states `{}` (« {} ») and no task carries it — {local}no `nika:fetch` beyond GET, no `nika:notify`, no `nika:emit`, no `mcp:` tool. Realize it (a destination the request leaves open is ONE `const.<name>_endpoint` question), never drop it.{elsewhere}",
                 effect.verb.word(),
                 effect.evidence.trim()
             ),
@@ -650,13 +678,20 @@ pub fn dropped_effects(plan: &Plan, doc: &Value, out: &mut Vec<Diagnostic>) {
     }
 }
 
+/// What carries a `delete` of files of this machine, in the dropped effect's words.
+const LOCAL_REMOVAL: &str = "no `nika:remove_file` (it removes one file of this machine at its `path`, each file of a list under `for_each:`), ";
+
+/// Why a removal of this machine's files did not carry the stated `delete`.
+const REMOVED_ELSEWHERE: &str = " The candidate's `nika:remove_file` removes a file of this machine, and the request's own words name no local file for this delete.";
+
 /// Law 22b: a write into a file the request leaves unnamed (« dans un fichier », « into a new
 /// file »: a planned write whose target names no single file) is carried by a `nika:write`
 /// task. No stated path witnesses it (Law 1 sees none) and Law 22 leaves writes to their paths,
 /// so without this law a candidate that drafts and writes nothing passed. The path is ONE asked
-/// placeholder the answer completes, never an invented path and never a dropped write.
+/// placeholder the answer completes, never an invented path and never a dropped write. A write
+/// spread over a stated folder, one file per item, has its own law ([`per_item`]).
 fn unnamed_writes(plan: &Plan, doc: &Value, out: &mut Vec<Diagnostic>) {
-    let (results, copies): (Vec<&Effect>, Vec<&Effect>) = plan
+    let (spread, single): (Vec<&Effect>, Vec<&Effect>) = plan
         .effects
         .iter()
         .filter(|e| {
@@ -664,8 +699,11 @@ fn unnamed_writes(plan: &Plan, doc: &Value, out: &mut Vec<Diagnostic>) {
                 && matches!(e.policy, EffectPolicy::Automatic | EffectPolicy::HumanFirst)
                 && paths::single_file(&e.target).is_none()
         })
-        .partition(|e| asks_produced(plan, e));
-    let (witnesses, produced) = unnamed_witnesses(plan, doc);
+        .partition(|e| per_item::settled(plan, doc, e));
+    per_item::unwritten(plan, doc, &spread, out);
+    let (results, copies): (Vec<&Effect>, Vec<&Effect>) =
+        single.into_iter().partition(|e| asks_produced(plan, e));
+    let (witnesses, produced) = unnamed_witnesses(plan, doc, &spread);
     // A witness that writes a produced result covers a requested result first; the witnesses
     // left cover the writes the request asks for without a transformation (a copy).
     let spare = witnesses.saturating_sub(produced.min(results.len()));
@@ -689,10 +727,11 @@ fn unnamed_writes(plan: &Plan, doc: &Value, out: &mut Vec<Diagnostic>) {
 const RESULT_CONTENT: &str = " The request asks for a produced result there: the write's `content` must read it, `${{ tasks.<producer>.output }}` directly or through a `with:` binding the content uses; `after:` only orders and `when:` only guards, neither carries data.";
 
 /// The `nika:write` tasks that can carry writes into unnamed files, one destination each, and
-/// how many of them write a produced result. A witness writes no file the request names and no
-/// file the candidate reads: a write of another destination or back over the source witnesses
-/// nothing.
-fn unnamed_witnesses(plan: &Plan, doc: &Value) -> (usize, usize) {
+/// how many of them write a produced result. A witness writes no file the request names, no
+/// file the candidate reads and no file of its own memory ([`own_state`]): a write of another
+/// destination, back over the source or for the next run alone witnesses nothing. Nor does the
+/// task that carries a write `spread` over a folder.
+fn unnamed_witnesses(plan: &Plan, doc: &Value, spread: &[&Effect]) -> (usize, usize) {
     let named: Vec<String> = plan
         .effects
         .iter()
@@ -704,8 +743,12 @@ fn unnamed_witnesses(plan: &Plan, doc: &Value) -> (usize, usize) {
         .iter()
         .filter(|task| {
             tool_of(doc, task) == "nika:write"
+                && !(spread.iter().filter_map(|e| per_item::folder(e)))
+                    .any(|folder| per_item::serves(plan, doc, task, &folder))
                 && written_path(doc, task).is_none_or(|path| {
-                    !named.iter().any(|name| covers(name, &path)) && !granted(doc, "read", &path)
+                    !named.iter().any(|name| covers(name, &path))
+                        && !granted(doc, "read", &path)
+                        && !own_state(doc, &path)
                 })
         })
         .collect();
@@ -761,31 +804,43 @@ fn carries_produced(doc: &Value, task: &str) -> bool {
 }
 
 /// The tasks whose output a value of a task reads as data: a `${{ tasks.<id>.output… }}` the
-/// value writes, or a `${{ with.<alias> }}` it uses whose binding on the same task reads one.
-/// What a task waits for (`after:`) or is guarded by (`when:`) is not data, and a binding the
-/// value never uses carries nothing.
+/// value writes, a `${{ with.<alias> }}` it uses whose binding on the same task reads one, or
+/// `${{ item }}`, an element of the collection the task's `for_each:` reads. What a task waits
+/// for (`after:`) or is guarded by (`when:`) is not data, and a binding the value never uses
+/// carries nothing.
 fn data_sources(node: &Value, value: Option<&Value>) -> Vec<String> {
-    let outputs = |text: &str| -> Vec<String> {
-        reads(text, "tasks.")
-            .filter(|(_, rest)| rest.starts_with(".output"))
-            .map(|(id, _)| id.to_owned())
-            .collect()
-    };
+    let mut read = read_texts(node, value);
+    if read.iter().any(|text| reads_item(text)) {
+        read.extend(read_texts(node, node.get("for_each")));
+    }
+    (read.iter())
+        .flat_map(|text| reads(text, "tasks."))
+        .filter(|(_, rest)| rest.starts_with(".output"))
+        .map(|(id, _)| id.to_owned())
+        .collect()
+}
+
+/// The texts of a value of a task, and those of the task's `with:` bindings they use.
+fn read_texts(node: &Value, value: Option<&Value>) -> Vec<String> {
     let mut texts = Vec::new();
     strings(value.unwrap_or(&Value::Null), &mut texts);
-    let mut ids = Vec::new();
-    for text in &texts {
-        ids.extend(outputs(text));
-        for (alias, _) in reads(text, "with.") {
-            let mut bound = Vec::new();
-            let binding = node.pointer(&format!("/with/{alias}"));
-            strings(binding.unwrap_or(&Value::Null), &mut bound);
-            for binding in &bound {
-                ids.extend(outputs(binding));
-            }
-        }
+    let mut bound = Vec::new();
+    for (alias, _) in texts.iter().flat_map(|text| reads(text, "with.")) {
+        let binding = node.pointer(&format!("/with/{alias}"));
+        strings(binding.unwrap_or(&Value::Null), &mut bound);
     }
-    ids
+    texts.extend(bound);
+    texts
+}
+
+/// Whether an expression of a text reads the item of its task's `for_each:`.
+fn reads_item(text: &str) -> bool {
+    (text.split("${{").skip(1))
+        .filter_map(|chunk| chunk.split_once("}}"))
+        .flat_map(|(expression, _)| {
+            expression.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))
+        })
+        .any(|word| word.split('.').next() == Some("item"))
 }
 
 /// The `<scope><name>` reads inside the `${{ … }}` expressions of a text, each with what follows
@@ -857,20 +912,35 @@ pub fn prohibitions(plan: &Plan, doc: &Value, out: &mut Vec<Diagnostic>) {
     }
 }
 
+/// The name a candidate declares under `nika:`, empty when it declares none.
+fn name_of(doc: &Value) -> &str {
+    doc.get("nika").and_then(Value::as_str).unwrap_or_default()
+}
+
+/// Whether `path` lies in the candidate's own state folder (`./.nika/state/<name>/`, spec 10
+/// « The state folder »), its name the document's: where a workflow keeps what it remembers
+/// between runs, and what `nika check` proposes for it (NIKA-SEC-009). The person never spells
+/// that path, and the workflow's own name alone opens it. What the folder admits is the
+/// check's to judge (NIKA-AUTH-013); no law here reads it twice.
+fn own_state(doc: &Value, path: &str) -> bool {
+    nika_cap::own_state_entry(path, name_of(doc))
+}
+
 /// Law 2: no invented path or host — every `./…`, `~/…`, `http(s)://…` literal of the
 /// candidate is in the request (a glob's stem counts), is composed from its words (a path's
 /// directories and stem, [`paths::composed_from`]; an address's origin and path,
 /// [`paths::origin_and_path`]), was answered by the human, or rides a `${{ }}` reference.
 pub fn invented(intent: &str, literals: &[String], allowed: &[String], out: &mut Vec<Diagnostic>) {
-    invented_except(intent, literals, (allowed, &[]), out);
+    invented_except(intent, literals, (allowed, &[], ""), out);
 }
 
 /// [`invented`], where a token an admitted selection covers ([`resolution::same_literal`]) is
-/// stated: its provenance is the selection's, never the person's typing.
+/// stated: its provenance is the selection's, never the person's typing. So is a path in the
+/// state folder of the workflow `name` (`own_state`).
 pub fn invented_except(
     intent: &str,
     literals: &[String],
-    (allowed, covered): (&[String], &[String]),
+    (allowed, covered, name): (&[String], &[String], &str),
     out: &mut Vec<Diagnostic>,
 ) {
     // The request and the human's answers are the words a path may be composed from.
@@ -882,7 +952,7 @@ pub fn invented_except(
     let lower = stated.to_lowercase();
     for literal in literals {
         for token in literal.split_whitespace() {
-            let token = token
+            let token = before_interpolation(token)
                 .trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | ';' | ')' | '(' | '`'))
                 .trim_end_matches(['?', '!', ':', '.', '¿', '¡']);
             let path_like =
@@ -893,6 +963,7 @@ pub fn invented_except(
                 || lower.contains(&token.to_lowercase())
                 || allowed.iter().any(|a| a == token || a.contains(token))
                 || covered.iter().any(|c| resolution::same_literal(c, token))
+                || nika_cap::own_state_entry(token, name)
             {
                 continue;
             }
@@ -906,6 +977,22 @@ pub fn invented_except(
             out.push(Diagnostic { kind: "literal", message: format!("INVENTED LITERAL: `{token}` is not in the request. Use the request's own path or host, or declare a `const:` placeholder and ask for it.") });
         }
     }
+}
+
+/// What a token of a jq string states before its first interpolation: `"./out/day-\(.day).md"` is
+/// judged on `./out/day-`, as `"./out/day-" + .day + ".md"` is (#2595). The token stays whole when
+/// it names nothing there, when an address's host does not end there, or when what follows writes
+/// another path or address.
+fn before_interpolation(token: &str) -> &str {
+    let Some((before, after)) = token.split_once("\\(") else {
+        return token;
+    };
+    let states = match before.split_once("://") {
+        Some((_, rest)) => rest.find(['/', '?', '#']).is_some_and(|host| host > 0),
+        None => before.contains(char::is_alphanumeric),
+    };
+    let another = ["./", "~/", "://"].iter().any(|open| after.contains(open));
+    if states && !another { before } else { token }
 }
 
 #[must_use]
@@ -922,6 +1009,70 @@ pub fn tool_of<'a>(doc: &'a Value, task: &str) -> &'a str {
 mod tests {
     use super::*;
 
+    /// The findings of Law 2 on one literal of a jq program.
+    fn refused(intent: &str, literal: &str) -> usize {
+        let mut out = Vec::new();
+        invented(intent, &[literal.to_owned()], &[], &mut out);
+        out.len()
+    }
+
+    /// A path or an address interpolated in one jq string is judged as the same text joined with
+    /// `+` is, accepted or refused: on what it states before the first `\(`.
+    #[test]
+    fn an_interpolated_path_is_judged_on_what_it_states_first() {
+        let intent = "Write one file per day in ./out/, journal-<date>.md, from \
+                      https://api.example.com/v1/days/";
+        for (one, joined, findings) in [
+            (
+                r#"{path: "./out/journal-\(.day).md"}"#,
+                r#"{path: ("./out/journal-" + .day + ".md")}"#,
+                0,
+            ),
+            (
+                r#""./out/journal-\(.day | tostring).md""#,
+                r#""./out/journal-" + (.day | tostring) + ".md""#,
+                0,
+            ),
+            (
+                r#""https://api.example.com/v1/days/\(.day)""#,
+                r#""https://api.example.com/v1/days/" + .day"#,
+                0,
+            ),
+            (
+                r#""https://api.example.com/v2/days/\(.day)""#,
+                r#""https://api.example.com/v2/days/" + .day"#,
+                1,
+            ),
+        ] {
+            let found = (refused(intent, one), refused(intent, joined));
+            assert_eq!(found, (findings, findings), "{one}");
+        }
+    }
+
+    /// What it states first must be the request's: another folder, no name at all, a host that is
+    /// computed or not whole before the interpolation, or a second path or address in the same
+    /// token is refused.
+    #[test]
+    fn an_interpolated_path_that_states_nothing_of_the_request_is_refused() {
+        let intent = "Write one file per day in ./out/, journal-<date>.md, from \
+                      https://api.example.com/v1/days/";
+        for literal in [
+            r#""./elsewhere/x-\(.day).md""#,
+            r#""./\(.path)""#,
+            r#""../\(.path)""#,
+            r#""~/\(.path)""#,
+            r#""https://\(.host)/x""#,
+            r#""https://api.example.com\(.rest)""#,
+            r#""https://api.example.com@\(.host)/v1/days/""#,
+            r#""https://api.example.com.\(.zone)/v1/days/""#,
+            r#""https://other.example.com/v1/days/\(.day)""#,
+            r#""./out/journal-\(.day).md","https://other.example.com/x""#,
+            r#""./out/journal-\(.day)/../../elsewhere/x""#,
+        ] {
+            assert_eq!(refused(intent, literal), 1, "{literal}");
+        }
+    }
+
     #[test]
     fn a_stated_send_no_task_carries_is_dropped_and_a_carried_one_is_not() {
         let mut plan = Plan::default();
@@ -936,7 +1087,7 @@ mod tests {
             "review": {"with": {"brief": "${{ tasks.draft.output }}"}, "invoke": {"tool": "nika:prompt", "args": {"message": "Send?"}}}
         }});
         let mut out = Vec::new();
-        dropped_effects(&plan, &dropped, &mut out);
+        dropped_effects("", &plan, &dropped, &mut out);
         assert_eq!(out.len(), 1, "{out:?}");
         assert!(
             out[0].message.contains("DROPPED EFFECT") && out[0].message.contains("`send`"),
@@ -948,7 +1099,7 @@ mod tests {
             "send": {"with": {"brief": "${{ tasks.draft.output }}"}, "invoke": {"tool": "nika:fetch", "args": {"url": "${{ const.send_endpoint }}", "method": "POST"}}}
         }});
         let mut out = Vec::new();
-        dropped_effects(&plan, &carried, &mut out);
+        dropped_effects("", &plan, &carried, &mut out);
         assert!(out.is_empty(), "{out:?}");
         let mut forbidden = Plan::default();
         forbidden.effects.push(crate::plan::Effect::new(
@@ -958,7 +1109,7 @@ mod tests {
             EffectPolicy::Forbidden,
         ));
         let mut out = Vec::new();
-        dropped_effects(&forbidden, &dropped, &mut out);
+        dropped_effects("", &forbidden, &dropped, &mut out);
         assert!(
             out.is_empty(),
             "a forbidden effect is rightly absent: {out:?}"
@@ -970,28 +1121,28 @@ mod tests {
         let doc = serde_json::json!({"tasks": {
             "draft": {"infer": {"prompt": "recap"}},
             "review": {"with": {"recap": "${{ tasks.draft.output }}"}, "invoke": {"tool": "nika:prompt", "args": {"message": "send?", "default": false}}},
-            "send": {"with": {"approved": "${{ tasks.review.output }}"}, "when": "${{ with.approved == true }}", "invoke": {"tool": "nika:fetch", "args": {"url": "${{ const.send_endpoint }}", "method": "POST"}}}
+            "save": {"with": {"approved": "${{ tasks.review.output }}"}, "when": "${{ with.approved == true }}", "invoke": {"tool": "nika:write", "args": {"path": "./out/recap.md", "content": "recap"}}}
         }});
         let mut unstated = Plan::default();
         unstated.effects.push(crate::plan::Effect::new(
-            crate::plan::EffectVerb::Send,
-            "le résumé",
-            "envoie le résumé",
+            crate::plan::EffectVerb::Write,
+            "./out/recap.md",
+            "écris le résumé dans ./out/recap.md",
             EffectPolicy::Automatic,
         ));
         let mut out = Vec::new();
         invented_gates(&unstated, &doc, &mut out);
         assert_eq!(out.len(), 1, "{out:?}");
         assert!(
-            out[0].message.contains("INVENTED GATE") && out[0].message.contains("`send`"),
+            out[0].message.contains("INVENTED GATE") && out[0].message.contains("`save`"),
             "{}",
             out[0].message
         );
         let mut stated = Plan::default();
         stated.effects.push(crate::plan::Effect::new(
-            crate::plan::EffectVerb::Send,
-            "le résumé",
-            "demande-moi avant d'envoyer",
+            crate::plan::EffectVerb::Write,
+            "./out/recap.md",
+            "demande-moi avant d'écrire ./out/recap.md",
             EffectPolicy::HumanFirst,
         ));
         let mut out = Vec::new();

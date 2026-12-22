@@ -1170,3 +1170,115 @@ fn an_api_task_without_a_seat_keeps_its_journey() {
     );
     assert!(lines.iter().all(|line| !line.contains("seat")), "{lines:?}");
 }
+
+/// « Stays on this machine » is said only where it is known: a local provider at its own address,
+/// with a model that is not one of its cloud. A server on this machine put in a provider's place
+/// may be a gateway to a cloud, and says that where it sends the data is not known.
+#[test]
+fn task_data_stays_only_with_a_local_provider_at_its_own_address() {
+    let words = |model: &str, moved: Option<&str>| {
+        let endpoint = nika_check::ModelEndpoint::resolved(String::new(), model.to_owned());
+        crate::journey_words(&endpoint, moved)
+    };
+    let own = "ollama/qwen3.5:4b";
+    assert_eq!(
+        words(own, None),
+        "local endpoint ollama · task data stays on this machine"
+    );
+    for cloud in ["ollama/gpt-oss:120b-cloud", "ollama/gemma4:cloud"] {
+        assert_eq!(
+            words(cloud, None),
+            format!(
+                "endpoint ollama · the name of {cloud} marks a model its cloud runs · where task \
+                 data ends is not known here"
+            )
+        );
+    }
+    assert!(
+        words("deepseek/deepseek-flash", None)
+            .starts_with("cloud endpoint deepseek · task data leaves this machine · retention ")
+    );
+    // The person's own endpoint, whichever provider's place it takes.
+    for (model, provider) in [(own, "ollama"), ("deepseek/deepseek-flash", "deepseek")] {
+        for here in ["localhost:4000", "127.0.0.1:4000", "[::1]:4000"] {
+            assert_eq!(
+                words(model, Some(here)),
+                format!(
+                    "your own endpoint for {provider} at {here} on this machine · where that \
+                     server sends task data is not known here"
+                )
+            );
+        }
+        for away in ["gpu.invalid:11434", "192.0.2.7:4000", "gateway.example"] {
+            assert_eq!(
+                words(model, Some(away)),
+                format!(
+                    "your own endpoint for {provider} at {away} · task data leaves this machine"
+                )
+            );
+        }
+        assert_eq!(
+            words(model, Some("")),
+            format!(
+                "your own endpoint for {provider} · whether task data leaves this machine is not \
+                 known here"
+            )
+        );
+    }
+}
+
+/// One `infer:` task on `model`, and nothing else.
+fn infers(model: &str) -> String {
+    format!(
+        "nika: one\nmodel: {model}\npermits: {{}}\ntasks:\n  t:\n    infer: {{ prompt: \"x\", max_tokens: 5 }}\n"
+    )
+}
+
+/// The check says of a cloud model of a local provider what a compile says of it; a model that
+/// runs here has no row.
+#[test]
+fn a_local_providers_cloud_model_has_its_row() {
+    let named = |model: &str| -> Vec<String> {
+        (rung(&console(&infers(model)), "JOURNEY").into_iter())
+            .filter(|line| line.contains("endpoint ollama"))
+            .map(str::to_owned)
+            .collect()
+    };
+    assert_eq!(
+        named("ollama/gpt-oss:120b-cloud"),
+        [
+            " ✔ JOURNEY endpoint ollama · the name of ollama/gpt-oss:120b-cloud marks a model its \
+             cloud runs · where task data ends is not known here"
+        ]
+    );
+    assert_eq!(named("ollama/qwen3.5:4b"), Vec::<String>::new());
+}
+
+/// Each way a file can send data off this machine, alone; and the ones that keep it here.
+#[test]
+fn a_file_leaves_by_its_model_its_seat_a_host_or_an_mcp_tool() {
+    let leaves = |yaml: &str| crate::journey_leaves(&nika_check::check(&parsed(yaml)).data_journey);
+    let fetches = |url: &str| {
+        format!(
+            "nika: page\npermits:\n  net: {{ http: [\"localhost\", \"example.com\"] }}\n  tools: [\"nika:fetch\"]\ntasks:\n  page:\n    invoke: {{ tool: \"nika:fetch\", args: {{ url: \"{url}\" }} }}\n"
+        )
+    };
+    let tool = "nika: remote\npermits:\n  tools: [\"mcp:docs/read\"]\ntasks:\n  read:\n    invoke: { tool: \"mcp:docs/read\" }\n";
+    for here in [
+        infers("mock/echo"),
+        infers("ollama/qwen3.5:4b"),
+        fetches("http://localhost:8080/a"),
+    ] {
+        assert!(!leaves(&here), "{here}");
+    }
+    for away in [
+        infers("deepseek/deepseek-flash"),
+        infers("ollama/gpt-oss:120b-cloud"),
+        fetches("https://example.com/a"),
+        seated("opencode", ""),
+        seated("opencode", "model: ollama/llama3.2\n"),
+        tool.to_owned(),
+    ] {
+        assert!(leaves(&away), "{away}");
+    }
+}

@@ -667,15 +667,15 @@ mod tests {
         assert!(presentation_rank("azure") < presentation_rank("bedrock"));
     }
 
-    /// B18 / issue 1306: the human listing prints wire ids (`grok-3`),
+    /// B18 / issue 1306: the human listing prints wire ids (`grok-4.7`),
     /// not only `N models`.
     #[test]
     fn human_listing_prints_model_ids() {
         let export = resolvable_export();
         let text = human_listing(&export, PLAIN, &loopback_loci(), distinct_truth(&export));
         assert!(
-            text.contains("grok-3"),
-            "xai must name grok-3, not only a count:\n{text}"
+            text.contains("xai/grok-4.7"),
+            "xai must name grok-4.7, not only a count:\n{text}"
         );
         assert!(
             text.contains("gpt-4o-mini"),

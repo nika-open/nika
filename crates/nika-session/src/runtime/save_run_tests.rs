@@ -574,6 +574,137 @@ fn an_unconfirmed_exposure_saves_then_asks_the_runs_ceiling() {
     assert_eq!(s.waiting(), Waiting::Free);
 }
 
+/// A workflow whose one model step may cost more than the Session's default ceiling at the
+/// tokens it declares, although a run of it would cost far less.
+pub(super) const COSTLY: &str = "nika: costly\nmodel: deepseek/deepseek-v4-pro\ntasks:\n  draft:\n    infer: { prompt: \"Write one line about lighthouses.\", max_tokens: 100000 }\n";
+
+/// A run nobody gave a ceiling is asked one before it starts when the Session's own default could
+/// not start it: the question says what the run may cost at its declared limits and what the
+/// default is, a yes states no amount, and the amount typed runs it under exactly that. The
+/// default is never raised for the person, and nothing is requested before their answer.
+#[test]
+fn a_run_the_sessions_default_cannot_start_asks_its_ceiling_and_says_why() {
+    let dir = tree();
+    std::fs::write(dir.path().join("costly.nika"), COSTLY).expect("costly");
+    let mut s = ready_with(dir.path(), vec![]);
+    let asked = s.turn("run costly.nika");
+    let TurnOutcome::Question { key, question } = &asked else {
+        panic!("the Session asks instead of requesting a run its launch refuses: {asked:?}");
+    };
+    assert_eq!(key, "run.ceiling");
+    assert!(
+        question.starts_with("I did not start the run: at its declared limits it may cost $0.")
+            && question.contains(", more than the Session's default ceiling of $0.25.")
+            && question.contains("What ceiling for this run? (e.g. "),
+        "{question}"
+    );
+    assert!(s.work().requested.is_none(), "nothing requested");
+    let waiting = s.waiting();
+    let (_, said, offers, _) = s.waiting_run_ceiling_choices().expect("the options");
+    assert!(said.contains("at its declared limits"), "{said}");
+    assert_eq!(offers.iter().filter(|offer| offer.recommended).count(), 1);
+    // Every amount offered lets the run start: the launch's own law admits it.
+    let refused = |amount: &str| {
+        let amount = amount.parse().expect("an amount");
+        crate::runtime::ceilings::over_at_launch(dir.path(), Path::new("costly.nika"), None, amount)
+    };
+    assert!(refused("0.25").is_some(), "the default cannot start it");
+    for offer in &offers {
+        assert_eq!(refused(&offer.key), None, "offered: {}", offer.label);
+    }
+    let yes = s.submit("yes", &waiting);
+    assert!(
+        matches!(&yes, TurnOutcome::Refusal(r) if r.class == RefusalClass::EmptyAnswer),
+        "a yes states no amount: {yes:?}"
+    );
+    let why = s.submit("why?", &waiting);
+    assert!(
+        matches!(&why, TurnOutcome::Aside(text)
+            if text.contains("was not started: at its declared limits it may cost $0.")),
+        "{why:?}"
+    );
+    let ran = s.submit("1.30", &waiting);
+    assert!(
+        matches!(&ran, TurnOutcome::RunRequested { run, .. }
+            if run.max_cost_usd.to_bits() == 1.30_f64.to_bits()),
+        "{ran:?}"
+    );
+}
+
+/// A run no larger ceiling starts, or given values that may choose its model, is not asked: it
+/// goes to its launch under the default, which says why itself.
+#[test]
+fn a_run_no_ceiling_starts_or_given_values_is_not_asked() {
+    let dir = tree();
+    let unpriced = "  polish:\n    infer: { model: \"mistral/no-such-model\", prompt: \"Polish it.\", max_tokens: 100 }\n";
+    std::fs::write(
+        dir.path().join("unpriced.nika"),
+        format!("{COSTLY}{unpriced}"),
+    )
+    .expect("unpriced");
+    let over = |name: &str| {
+        crate::runtime::ceilings::over_at_launch(dir.path(), Path::new(name), None, 0.25)
+    };
+    assert_eq!(over("unpriced.nika"), None, "an amount would not bound it");
+    let given = COSTLY
+        .replace(
+            "tasks:",
+            "inputs:\n  topic: { type: string, required: true }\ntasks:",
+        )
+        .replace("lighthouses", "${{ inputs.topic }}");
+    std::fs::write(dir.path().join("given.nika"), given).expect("given");
+    assert!(
+        over("given.nika").is_some(),
+        "its launch refuses the default"
+    );
+    let mut s = ready_with(dir.path(), vec![]);
+    let ran = s.turn("run given.nika topic=sea");
+    assert!(
+        matches!(&ran, TurnOutcome::RunRequested { run, .. }
+            if run.max_cost_usd.to_bits() == DEFAULT_CEILING_USD.to_bits()),
+        "{ran:?}"
+    );
+}
+
+/// A ceiling the person set is theirs: stated on the run line or as the project's default, it
+/// goes to the launch as it is, never raised and never asked again, whatever the run may cost.
+/// A run the default can start asks nothing.
+#[test]
+fn a_ceiling_the_person_set_is_never_asked_again_or_raised() {
+    let dir = tree();
+    std::fs::write(dir.path().join("costly.nika"), COSTLY).expect("costly");
+    let requested = |s: &mut SessionRuntime, line: &str| match s.turn(line) {
+        TurnOutcome::RunRequested { run, .. } => run.max_cost_usd,
+        other => panic!("{line}: {other:?}"),
+    };
+    let mut s = ready_with(dir.path(), vec![]);
+    let stated = requested(&mut s, "run costly.nika max $0.05");
+    assert_eq!(stated.to_bits(), 0.05_f64.to_bits());
+    let free = requested(&mut s, "run alpha.nika");
+    assert_eq!(free.to_bits(), DEFAULT_CEILING_USD.to_bits());
+    let mut s = ready_with(dir.path(), vec![]);
+    s.snapshot.ceiling = Some(0.10);
+    let project = requested(&mut s, "run costly.nika");
+    assert_eq!(project.to_bits(), 0.10_f64.to_bits());
+}
+
+/// The same question in the person's French.
+#[test]
+fn a_french_run_line_reads_why_its_ceiling_is_asked_in_french() {
+    let dir = tree();
+    std::fs::write(dir.path().join("costly.nika"), COSTLY).expect("costly");
+    let mut s = ready_with(dir.path(), vec![]);
+    let asked = s.turn("lance costly.nika");
+    let TurnOutcome::Question { question, .. } = &asked else {
+        panic!("asked: {asked:?}");
+    };
+    assert!(
+        question.starts_with("Je n'ai pas lancé : à ses limites déclarées, il peut coûter 0,")
+            && question.contains("plus que le plafond par défaut de la session (0,25 $)."),
+        "{question}"
+    );
+}
+
 /// The founder's trap (NIK-170): a Save that bound no ceiling (a reopened conversation keeps no
 /// draft for its later proposals) lands, then « run it » asks for the run's ceiling instead of
 /// refusing that it cannot be proved. The refusal is still observed as the Run's money; the

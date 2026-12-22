@@ -207,6 +207,11 @@ pub enum JqEvalBound {
     /// The stack an evaluation has left cannot be measured here, so none is started: an
     /// evaluation that cannot be stopped would end the process instead of failing.
     Unmeasured,
+    /// The program entered more terms than its caller gives one evaluation.
+    TooLong {
+        /// The terms one evaluation is given.
+        steps: u64,
+    },
 }
 
 /// What to do with a program that recurses too deep.
@@ -238,6 +243,11 @@ impl std::fmt::Display for JqEvalBound {
             Self::Unmeasured => f.write_str(
                 "the stack a jq evaluation has left cannot be measured on this platform, and an \
                  evaluation that cannot be stopped is not started",
+            ),
+            Self::TooLong { steps } => write!(
+                f,
+                "the program took more than {steps} steps (a loop or a generator without end, or \
+                 work that grows much faster than its input)"
             ),
         }
     }

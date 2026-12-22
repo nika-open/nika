@@ -2,7 +2,7 @@
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 //! Doctor's opt-in capability sweep; no provider key, inference or download.
 use nika_kernel::http::{HttpError, HttpGetDyn, HttpRequest, HttpResponse};
-use nika_providers::probe::{ModelListing, ProviderProbe};
+use nika_providers::probe::{ExecutionLocus, ModelListing, ProviderProbe};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
@@ -73,16 +73,30 @@ fn endpoint(base: &str) -> Option<String> {
     Some(url.to_string())
 }
 
+/// Every local profile, wherever the operator put it.
+pub(super) fn collect(rows: &mut [ProviderProbe]) {
+    collect_where(rows, |_| true);
+}
+
+/// The local profiles at an address of this machine alone: no request leaves it.
+pub(crate) fn collect_here(rows: &mut [ProviderProbe]) {
+    collect_where(rows, |p| {
+        p.readiness.execution_locus == ExecutionLocus::Loopback
+    });
+}
+
 /// One thread owns the diagnostic async runtime, including when the caller is
 /// already on a runtime. All local-profile requests share the same one-second
 /// transport cap and start together; no cloud profile or media URL is queried.
 #[allow(clippy::disallowed_methods)] // opt-in diagnostic composition, not workflow scheduling
-pub(super) fn collect(rows: &mut [ProviderProbe]) {
+fn collect_where(rows: &mut [ProviderProbe], asked: fn(&ProviderProbe) -> bool) {
     let targets: Vec<_> = rows
         .iter()
         .enumerate()
         .filter(|(_, p)| {
-            p.readiness.access == nika_types::access::AccessClass::Local && p.id != "mock"
+            p.readiness.access == nika_types::access::AccessClass::Local
+                && p.id != "mock"
+                && asked(p)
         })
         .map(|(index, p)| (index, endpoint(&p.endpoint)))
         .collect();

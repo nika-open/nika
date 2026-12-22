@@ -386,7 +386,143 @@ fn catalog_lists_what_resolves_and_a_query_keeps_the_rows_it_names() {
         jev["providers"][0]["models"][0]["interface"], "decision",
         "a decision model says how it answers"
     );
-    assert_eq!(ids("no-such-thing-zz"), [""; 0]);
+}
+
+/// #2523 · a query nothing matches is an error that names the query as typed and says how to
+/// list what exists, as the three sibling tools answer a miss. The empty list it was read as
+/// "this binary has no such model".
+#[test]
+fn a_catalog_query_nothing_matches_says_so() {
+    for (mcp, listed) in [
+        (
+            false,
+            "nika_catalog without arguments lists the providers, with mcp: true the MCP servers",
+        ),
+        (true, "nika_catalog with mcp: true and no query lists them"),
+    ] {
+        let why = refused("nika_catalog", json!({ "query": "No-Such-Zz", "mcp": mcp }));
+        assert!(
+            why.contains("matches `No-Such-Zz`") && why.ends_with(listed),
+            "{why}"
+        );
+    }
+    // A near miss names ids this binary can call, those that share the most with it.
+    let near = |query: &str| -> Vec<String> {
+        let why = refused("nika_catalog", json!({ "query": query }));
+        let (_, near) = why.split_once("(near it: ").expect("a near name");
+        let (near, _) = near.split_once(") · ").expect("the list ends");
+        near.split(" · ").map(str::to_owned).collect()
+    };
+    for (query, part) in [
+        ("anthropc/claude-sonet", "anthropic/claude-sonnet-"),
+        ("claude opus 9", "anthropic/claude-opus-"),
+        ("deepsek", "deepseek"),
+        ("llama-4-maverick-pro", "llama"),
+    ] {
+        let names = near(query);
+        assert!(names.iter().all(|name| name.contains(part)), "{names:?}");
+    }
+    // Four letters in common are nothing shared: `deepinfra` is not `deepseek`.
+    let none = near_of(
+        "deepinfrared",
+        &["deepseek", "deepseek/deepseek-v4-pro", "minimax"],
+    );
+    assert_eq!(none, "");
+    assert_eq!(
+        near_of("gpt4o", &["grok-4", "gpt-6-sol"]),
+        " (near it: gpt-6-sol)"
+    );
+    assert_eq!(
+        near_of("foo-mini", &["minimax", "gpt-5-mini"]),
+        " (near it: gpt-5-mini)"
+    );
+}
+
+fn near_of(missed: &str, known: &[&str]) -> String {
+    super::near(missed, known.iter().copied())
+}
+
+/// #2523 · the name of a service is no model: the answer says where the servers are, and lists no
+/// model beside it.
+#[test]
+fn a_service_name_points_to_the_mcp_servers() {
+    for service in ["notion", "Slack", "google-drive"] {
+        assert_eq!(
+            refused("nika_catalog", json!({ "query": service })),
+            format!(
+                "no provider, model or tag matches `{service}` · an MCP server does: the same \
+                 query with mcp: true · nika_catalog without arguments lists the providers"
+            )
+        );
+        let rows = parsed("nika_catalog", json!({ "query": service, "mcp": true }));
+        assert!(!rows["mcp_servers"].as_array().expect("rows").is_empty());
+    }
+}
+
+/// #2523 · the switch of a large answer states no size: a figure typed by hand drifts from what
+/// the call returns.
+#[test]
+fn the_full_switch_states_no_size() {
+    let served = catalog();
+    let switches: Vec<&str> = (served.as_array().expect("tools").iter())
+        .filter_map(|tool| tool["inputSchema"]["properties"]["full"]["description"].as_str())
+        .collect();
+    assert_eq!(switches.len(), 4);
+    for text in switches {
+        assert!(text.ends_with(": large, prefer one entry"), "{text}");
+        assert!(!text.contains("KB"), "{text}");
+    }
+}
+
+/// #2517 · every value a description gives as an example is one its tool accepts: each value in
+/// backticks of a text argument, the templates `filled` names, and the skeletons the
+/// `nika_template` description opens with. An example that was renamed cannot stay behind.
+#[test]
+fn every_example_a_description_names_is_accepted() {
+    // In backticks too, and naming something else than a value of the argument.
+    let not_a_value = ["*", "nika check", "slug", "builtin", "one_line", "sites"];
+    let quoted = |text: &str| -> Vec<String> {
+        (text.split('`').skip(1).step_by(2))
+            .filter(|value| !not_a_value.contains(value))
+            .map(str::to_owned)
+            .collect()
+    };
+    let mut asked = 0;
+    for tool in catalog().as_array().expect("tools") {
+        let name = tool["name"].as_str().expect("a name");
+        let properties = tool["inputSchema"]["properties"]
+            .as_object()
+            .expect("properties");
+        for (argument, schema) in properties {
+            let described = schema["description"].as_str().expect("described");
+            if argument == "workflow" || schema["type"] != "string" {
+                continue;
+            }
+            let examples = quoted(described);
+            assert!(!examples.is_empty(), "{name}.{argument} gives no example");
+            for example in examples {
+                ask(name, json!({ argument.as_str(): example }));
+                asked += 1;
+            }
+        }
+        if let Some(filled) = properties.get("filled") {
+            let lessons = quoted(filled["description"].as_str().expect("described"));
+            assert!(
+                !lessons.is_empty(),
+                "filled names a template that has a lesson"
+            );
+            for lesson in lessons {
+                ask(name, json!({ "name": lesson, "filled": true }));
+            }
+            let text = tool["description"].as_str().expect("described");
+            let (_, opened) = text.split_once('(').expect("the skeletons");
+            let (names, _) = opened.split_once(" · …)").expect("the skeletons");
+            for skeleton in names.split(" · ") {
+                ask(name, json!({ "name": skeleton }));
+            }
+        }
+    }
+    assert!(asked >= 15, "{asked} examples were read");
 }
 
 #[test]

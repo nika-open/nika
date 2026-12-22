@@ -162,8 +162,8 @@ fn a_folder_swapped_for_a_link_between_two_steps_does_not_move_the_walk() -> Fix
 }
 
 /// `build` is a link to a cache folder, a parent the grant rules accept for
-/// `build/out/**`: nothing is made for that grant, the folder is said as not
-/// made, nothing is refused, and the other grant's folder is made.
+/// `build/out/**` written whole: nothing is made for that grant, the folder is
+/// said as not made, nothing is refused, and the other grant's folder is made.
 #[cfg(unix)]
 #[test]
 fn a_link_above_a_folder_makes_nothing_for_it_and_refuses_nothing() -> FixtureResult {
@@ -173,7 +173,9 @@ fn a_link_above_a_folder_makes_nothing_for_it_and_refuses_nothing() -> FixtureRe
         "link build",
         std::os::unix::fs::symlink(&cache, root.join("build")),
     )?;
-    let (made, behind, refused) = outcome(&root, &spec_for(&root, &["build/out/**", "out/"])?);
+    let whole = format!("{}/build/out/**", root.display());
+    let spec = spec_for(&root, &[&whole, "out/"])?;
+    let (made, behind, refused) = outcome(&root, &spec);
     assert!(refused.is_none(), "{refused:?}");
     assert_eq!(made, vec![root.join("out").display().to_string()]);
     assert_eq!(

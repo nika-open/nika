@@ -13,7 +13,7 @@ children: []
 knobs: [returns, infer.max_tokens, infer.temperature, retry.on_codes, infer.system]
 pack_examples: [04-schema-retry, 09-returns-typed-door, 13-extract-then-law]
 template: document-to-fields
-checked: nika 0.128.0, nika check --json --native-strict, clean
+checked: nika 0.129.0, nika check --json --native-strict, clean
 rehearsal: mock run: admit_quotes refuses the stub quote and save is skipped, so nothing is written, by design
 measured: no live run yet: only the rehearsal above
 provenance: written for the plugin on 2026-12-16

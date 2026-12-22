@@ -25,7 +25,7 @@ mod unit {
     fn no_secrets() -> ResumeContext {
         ResumeContext {
             markers: BTreeMap::new(),
-            secret_values: Vec::new(),
+            secret_values: HeldSecrets::default(),
             default_model: None,
             run: None,
             skills: BTreeMap::new(),
@@ -1282,6 +1282,112 @@ mod trace_carry {
     /// `referenced_upstreams` sees BOTH edge kinds — the boundary
     /// (`with:` refs · `after:` targets) and raw `${{ tasks.<id> }}`
     /// template text (the `--from` transitive-downstream walk rides it).
+    /// Three programs, `b` reading `a` and `c` reading `b`.
+    const CHAIN: &str = "nika: chain\npermits: { exec: [\"echo\"] }\ntasks:\n  a:\n    exec: { command: [\"echo\", \"one\"] }\n  b:\n    with: { v: \"${{ tasks.a.output }}\" }\n    exec: { command: [\"echo\", \"${{ with.v }}\"] }\n  c:\n    with: { v: \"${{ tasks.b.output }}\" }\n    exec: { command: [\"echo\", \"${{ with.v }}\"] }\n";
+
+    /// The frames of `kind` that name `task`.
+    fn frames_of<'a>(sink: &'a VecSink, kind: EventKind, task: &str) -> Vec<&'a nika_event::Event> {
+        (sink.events().iter())
+            .filter(|event| event.kind == kind && str_field(event, "task") == Some(task))
+            .collect()
+    }
+
+    /// The plan of a finished [`CHAIN`], the value of `a` not kept, `c` left to run.
+    async fn chain_without_a_value() -> crate::resume::ResumePlan {
+        let shell = (MockShell::new().enqueue_ok("one\n"))
+            .enqueue_ok("two\n")
+            .enqueue_ok("three\n");
+        let (first, sink) = run_yaml(CHAIN, shell, None).await;
+        assert!(first.ok, "a fresh run");
+        let mut plan = plan_of(&sink);
+        let shown = serde_json::json!("in ***");
+        let finished = crate::resume::PriorSuccess::finished(None, shown);
+        plan.insert("a".to_owned(), finished);
+        plan.remove("c").expect("`c` had run");
+        plan
+    }
+
+    /// A finished task whose value the journal did not keep settles on its record, and the one
+    /// that read it is served: neither runs, and the next leg reads the same state back.
+    #[tokio::test]
+    async fn a_finished_task_whose_value_was_not_kept_does_not_run_again() {
+        let plan = chain_without_a_value().await;
+        let shell = MockShell::new().enqueue_ok("three\n");
+        let (second, sink) = run_yaml(CHAIN, shell, Some(plan)).await;
+        assert!(second.ok, "{:?}", second.records);
+        for task in ["a", "b"] {
+            assert!(
+                frames_of(&sink, EventKind::TaskStarted, task).is_empty(),
+                "{task}"
+            );
+            assert_eq!(
+                frames_of(&sink, EventKind::TaskCacheHit, task).len(),
+                1,
+                "{task}"
+            );
+        }
+        assert_eq!(frames_of(&sink, EventKind::TaskStarted, "c").len(), 1);
+        let hit = frames_of(&sink, EventKind::TaskCacheHit, "a")[0];
+        for field in [
+            crate::resume::fields::DEF_HASH,
+            crate::resume::fields::INPUT_HASH,
+            crate::resume::fields::OUTPUT,
+        ] {
+            assert_eq!(
+                str_field(hit, field),
+                None,
+                "`{field}` would promise a value"
+            );
+        }
+        assert!(str_field(hit, "outcome").is_some_and(|text| text.contains("in ***")));
+        let hit = frames_of(&sink, EventKind::TaskCacheHit, "b")[0];
+        assert!(str_field(hit, crate::resume::fields::INPUT_HASH).is_some());
+        assert_eq!(
+            str_field(hit, crate::resume::fields::OUTPUT),
+            Some("\"two\"")
+        );
+    }
+
+    /// A reader edited since runs, and has nothing to read: it fails before it starts and names
+    /// the way to have the value, never over an empty one.
+    #[tokio::test]
+    async fn an_edited_reader_of_a_value_not_kept_never_starts() {
+        let mut plan = chain_without_a_value().await;
+        let edited = CHAIN.replacen("\"${{ with.v }}\"", "\"-n\", \"${{ with.v }}\"", 1);
+        assert_ne!(edited, CHAIN);
+        for planned in [true, false] {
+            if !planned {
+                plan.remove("b").expect("`b` had run");
+            }
+            let (second, sink) = run_yaml(&edited, MockShell::new(), Some(plan.clone())).await;
+            assert!(!second.ok, "planned {planned}");
+            for task in ["a", "b", "c"] {
+                assert!(
+                    frames_of(&sink, EventKind::TaskStarted, task).is_empty(),
+                    "{task}"
+                );
+            }
+            let failed = frames_of(&sink, EventKind::TaskFailed, "b")[0];
+            let error = format!("{:?}", failed.fields);
+            assert!(error.contains("NIKA-VAR-001"), "{error}");
+            assert!(error.contains("resume with `--from a`"), "{error}");
+        }
+    }
+
+    /// A task edited since is another task: it runs, though its record said it was done.
+    #[tokio::test]
+    async fn an_edited_task_is_not_settled_on_its_record() {
+        const ONE: &str = "nika: one\npermits: { exec: [\"echo\"] }\ntasks:\n  a:\n    exec: { command: [\"echo\", \"one\"] }\n";
+        let recorded = Some("d".repeat(64));
+        let finished = crate::resume::PriorSuccess::finished(recorded, serde_json::json!("one"));
+        let plan = [("a".to_owned(), finished)].into_iter().collect();
+        let shell = MockShell::new().enqueue_ok("one\n");
+        let (outcome, sink) = run_yaml(ONE, shell, Some(plan)).await;
+        assert!(outcome.ok);
+        assert_eq!(frames_of(&sink, EventKind::TaskStarted, "a").len(), 1);
+        assert!(frames_of(&sink, EventKind::TaskCacheHit, "a").is_empty());
+    }
+
     #[test]
     fn referenced_upstreams_collects_explicit_and_template_edges() {
         let wf = nika_schema::parse(

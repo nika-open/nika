@@ -83,7 +83,8 @@ async fn a_destination_and_an_hour_the_compiler_binds_do_not_end_in_a_clarificat
         .answer(
             "const.send_endpoint",
             r#""https://hooks.example.invalid/recap""#,
-        );
+        )
+        .answer("effect.send.approval", r#""automatic""#);
     // Judged by the explicit approving double (R4 A11): this test reads the emitted workflow.
     let out = compile_with_provider(&req, &Judged::approving(&provider))
         .await

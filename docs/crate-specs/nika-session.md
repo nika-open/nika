@@ -71,13 +71,13 @@ C9 (2026-09-28) no longer parsed a second time here. A private
 tests; `tests/fixtures/traces/copy.ndjson` stays here too, because the
 runtime's observation test reads it.
 
-## Meaning: owned here, its only reader
+## Meaning: read here, owned by `nika-session-change`
 
 The Meaning view (what survived of a request, clause by clause, from the compiler's own
-obligation ledger) is a pure projection of that ledger. The session is its only reader, so it
-is owned here, `nika_session::meaning`: it sat beside the ledger in
-`nika_onboard::compile::meaning` from 2026-09-28, and moved back on 2026-10-07, once the
-onboarding surface stood at its 15k prod-LOC wall and this crate had room again (ADR-144). It
+obligation ledger) is a pure projection of that ledger. The session is its only reader. It is owned
+by the member below, `nika_session_change::meaning`, beside the review of the same candidate since
+2026-12-22 (ADR-144), and `nika_session::meaning` names the very same items. It sat in
+`nika_onboard::compile::meaning` from 2026-09-28 and in this crate from 2026-10-07. It
 reads the compiler's outcome and the two verdict readings it shares with the onboarding surface
 (`compile::reading::judged_not_accepted`, `compile::round::last_verification`) from there; the
 candidate's bytes are read by the same strict `nika_schema` law as the review's. `/meaning`
@@ -100,8 +100,8 @@ not a list, or an entry of an unknown or missing state, is never guessed and
 never silently dropped: the view says it could not read it and counts none of
 it as done (no « no clause » or « 0 waiting » over unread entries), and a delta
 over unread entries says they were not compared. It sat in
-`nika_onboard::compile::meaning` from 2026-09-28 and moved back here on 2026-10-07.
-Its tests and their three recorded outcomes live beside it (`src/meaning/`), and
+`nika_onboard::compile::meaning`, then in this crate, before the member. Its tests and their three
+recorded outcomes live beside it (`nika-session-change/src/meaning/`), and
 `tests/meaning_owner.rs` reads it as an external consumer.
 
 For a closed semantic record, `render` instead projects the reading ledger at
@@ -438,11 +438,11 @@ and accepts no tool-bearing answer. Native Codex authoring runs `codex exec`
 under a measured pre-execution empty-tools profile: every tool-bearing feature
 is disabled and hosted web search, sub-agents, skills and MCP servers are
 configured off before the turn starts. The profile is admitted only on the
-codex-cli minors where it was measured (0.160, 0.162, 0.174); at spawn the binary must name
+codex-cli minors where it was measured (0.160, 0.162, 0.174, 0.178, 0.179); at spawn the binary must name
 `codex-cli` on such a minor and `codex features list` under the same flags
 must read every disabled feature as off, otherwise the call refuses before
 any prompt, with no provider fallback. From 0.174 a model's catalog entry
-decides part of what it is shown, so on that minor the seat is also handed
+decides part of what it is shown, so from there on the seat is also handed
 the binary's own model catalog with its tool settings neutral, and the
 catalog in effect is read back before any prompt: a catalog that did not
 take, or a requested model it does not list, refuses the call the same way.
@@ -1116,8 +1116,9 @@ A gate restored at open is offered only as its journals stand (C7b §3.4,
 that settled, still runs or cannot be judged is said and nothing waits; one
 that paused again offers its own gate. The same standing is read again before
 any resume, and an answer to a gate a continuation overtook is not sent. Before
-any answer, the gate's question names the completed tasks a resume is sure to
-run again, live (`run_view::live_again`, judged by the resume's own fold);
+any answer, the gate's question names the completed tasks whose value the journal
+did not keep, which run again, live, where a task left to run reads them
+(`run_view::live_again`, judged by the resume's own fold);
 nothing is said when the fold's plan carries every completion, which promises
 nothing more: the run serves a carried completion only while its definition and
 inputs are unchanged (C10 · Q8).
@@ -1268,8 +1269,8 @@ Its fresh `CancelCtx` applies only to preparation; Run keeps its own cancellatio
 The driver drops an API/subscription compile future when Stop is observed, retains the Session
 and cost journals, and accepts no result from that cancelled future. A sent remote request may
 still be billed. A new turn uses a new token without resetting historical exposure.
-`on_activity(ActivityHook)` carries the producer's typed `Activity`; `on_progress` remains a
-compatible text projection. This does not infer a model actually served from a configured name.
+`on_activity(ActivityHook)` carries the producer's typed `Activity`, whose
+`line()` is its text. This does not infer a model actually served from a configured name.
 
 A host calls `withdraw_cancelled_preparation` immediately after a stopped worker returns and
 before displaying or accepting its proposal. It withdraws only a new proposal or changed
@@ -1283,7 +1284,8 @@ the reporting thread settled since the last call ended (`PreparationCosts::activ
 `CallCost::Priced` at the sum of the returned requests' known estimates (nano-USD at list
 price), `CallCost::Unpriced` when one returned with no price, and no cost when nothing settled
 or the call was reported off the driver's thread. The priced calls add up to the scope's known
-subtotal: a host sums them for a live preparation cost and never counts one twice. The Session
+subtotal: a host sums them for a live preparation cost and never counts one twice. The words of a
+priced call say that subtotal too, with the calls that returned no price counted beside it. The Session
 host projects the same cost on its activity frames (`call.cost`).
 
 ### Unjudged candidate continuation

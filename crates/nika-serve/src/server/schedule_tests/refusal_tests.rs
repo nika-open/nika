@@ -210,3 +210,79 @@ async fn removing_then_readding_an_inactive_project_beat_drops_its_old_refusal()
     );
     settles("server stop", server.stop()).await.expect("stop");
 }
+
+/// A host that runs no `mcp:` tool, as `nika serve` is.
+#[derive(Debug, Default)]
+struct NoMcpBackend(CountingBackend);
+
+impl ExecutionBackend for NoMcpBackend {
+    fn runs_mcp_tools(&self) -> bool {
+        false
+    }
+
+    fn execute<'a>(
+        &'a self,
+        context: nika_execution::ExecutionContext<'a>,
+    ) -> Pin<Box<dyn Future<Output = ExecutionOutcome> + Send + 'a>> {
+        self.0.execute(context)
+    }
+}
+
+/// #1612 · a beat and a schedule whose workflow is certain to call an MCP tool say so: the task,
+/// the tool and the command that runs it. The file is there, unchanged, under the served root:
+/// neither place says that it vanished or that it escapes that root.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_schedule_whose_workflow_calls_an_mcp_tool_names_the_task_and_the_way_out() {
+    let world = TestWorld::new();
+    std::fs::write(
+        world.workflows.join("root.nika"),
+        "nika: root\npermits: { tools: ['mcp:stub/ping'] }\ntasks:\n  ping:\n    invoke: { tool: 'mcp:stub/ping' }\n",
+    )
+    .expect("workflow");
+    std::fs::create_dir_all(world.workflows.join(".nika")).expect("project folder");
+    std::fs::write(
+        world.workflows.join(".nika/mcp_servers.json"),
+        r#"{"mcp_servers_format":1,"servers":{"stub":{"command":"true","args":[]}}}"#,
+    )
+    .expect("registry");
+    write_daily_beat(&world);
+    let backend = Arc::new(NoMcpBackend::default());
+    let clock = Arc::new(ManualClock::new("2026-09-01T08:00:30Z[UTC]"));
+    let server = world
+        .start_with_clock(backend.clone(), limits(), clock.clone())
+        .await;
+    let says_why = |words: &serde_json::Value| {
+        let words = words.as_str().expect("a sentence");
+        for part in [
+            "`nika serve` runs no MCP tool",
+            "`root.nika` task `ping` calls `mcp:stub/ping`",
+            "`nika run`",
+        ] {
+            assert!(words.contains(part), "{part}: {words}");
+        }
+        for guess in ["vanished", "escapes the configured root"] {
+            assert!(!words.contains(guess), "{guess}: {words}");
+        }
+    };
+
+    let refused = server
+        .request(&put_request(
+            "api",
+            &body_at("root.nika", 0.25, "2026-09-01T09:00:00Z"),
+            "If-None-Match: *\r\n",
+            true,
+        ))
+        .await;
+    assert_eq!(refused.status, 422, "{}", refused.body);
+    let error = &refused.json()["error"];
+    assert_eq!(error["code"], "schedule.workflow");
+    says_why(&error["message"]);
+
+    tick(&clock, "2026-09-01T08:00:30Z[UTC]").await;
+    tick(&clock, "2026-09-01T08:01:01Z[UTC]").await;
+    let finding = project_finding(&server, "root").await;
+    assert_eq!(finding["code"], "schedule.admission", "{finding}");
+    says_why(&finding["detail"]);
+    assert_eq!(backend.0.calls(), 0, "nothing ran");
+    settles("server stop", server.stop()).await.expect("stop");
+}

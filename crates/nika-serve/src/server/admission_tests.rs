@@ -291,6 +291,134 @@ async fn a_served_workflow_is_admitted_by_name_and_runs() {
     server.stop().await.expect("clean stop");
 }
 
+/// A project that registers the MCP server `stub`, as #1612 did, and the workflows of `files`.
+fn write_mcp_project(world: &TestWorld, files: &[(&str, &str)]) {
+    for (name, tasks) in files {
+        let id = name.trim_end_matches(".nika");
+        let head = "model: mock/echo\npermits: { tools: ['mcp:stub/ping', 'nika:log'], exec: ['true'] }\ninputs:\n  go: { type: bool, default: false }\n  names: { type: { array: string }, default: [] }\n";
+        let source = format!("nika: {id}\n{head}tasks:\n{tasks}");
+        std::fs::write(world.workflows.join(name), source).expect("workflow");
+    }
+    std::fs::create_dir_all(world.workflows.join(".nika")).expect("project folder");
+    std::fs::write(
+        world.workflows.join(".nika/mcp_servers.json"),
+        r#"{"mcp_servers_format":1,"servers":{"stub":{"command":"true","args":[]}}}"#,
+    )
+    .expect("registry");
+}
+
+/// #1612 · `nika serve` starts no MCP server, yet a workflow whose run must call an `mcp:` tool
+/// was admitted (202) and failed at the call, blaming a registry that was right. Every admitting
+/// door now refuses it with the reason, a child's call included; a backend that runs MCP tools
+/// still admits it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_workflow_certain_to_call_an_mcp_tool_is_refused_where_none_runs() {
+    let ping = "  ping:\n    invoke: { tool: 'mcp:stub/ping' }\n";
+    let files = [
+        ("ping.nika", ping),
+        (
+            "parent.nika",
+            "  child:\n    invoke: { workflow: ./ping.nika }\n",
+        ),
+        (
+            "chain.nika",
+            "  first:\n    exec: { command: ['true'] }\n    on_error: { skip: true }\n  ping:\n    after: { first: terminal }\n    invoke: { tool: 'mcp:stub/ping' }\n",
+        ),
+        (
+            "each.nika",
+            "  ping:\n    for_each: { items: ['a', 'b'] }\n    invoke: { tool: 'mcp:stub/ping' }\n",
+        ),
+    ];
+    let world = TestWorld::new();
+    write_mcp_project(&world, &files);
+    let production = super::production::ResidentExecutionBackend::new(&world.workflows);
+    let server = world.start(Arc::new(production), limits()).await;
+    for (name, file) in [
+        ("ping.nika", "ping.nika"),
+        ("parent.nika", "ping.nika"),
+        ("chain.nika", "chain.nika"),
+        ("each.nika", "each.nika"),
+    ] {
+        let call = format!("`{file}` task `ping` calls `mcp:stub/ping`");
+        let body = format!(r#"{{"workflow":"{name}"}}"#);
+        for request in [
+            post_request(&body, &format!("mcp-{name}"), &auth_header()),
+            check_request(&body),
+        ] {
+            let refused = server.request(&request).await;
+            assert_eq!(refused.status, 422, "{name}: {}", refused.body);
+            let error = &refused.json()["error"];
+            assert_eq!(error["code"], "admission_refused", "{name}");
+            let message = error["message"].as_str().expect("message");
+            for words in ["`nika serve` runs no MCP tool", &call, "`nika run`"] {
+                assert!(message.contains(words), "{name}: {words}: {message}");
+            }
+        }
+    }
+    server.stop().await.expect("clean stop");
+
+    let world = TestWorld::new();
+    write_mcp_project(&world, &files);
+    let backend = Arc::new(TestBackend::completes(ExecutionDisposition::Succeeded));
+    let server = world.start(backend, limits()).await;
+    let admitted = server
+        .request(&check_request(r#"{"workflow":"ping.nika"}"#))
+        .await;
+    assert_eq!(admitted.status, 200, "{}", admitted.body);
+    server.stop().await.expect("clean stop");
+}
+
+/// #1612 · a job that can succeed without its MCP call is admitted where no MCP tool runs, as in
+/// every release before: the call's failure is handled, the task or one before it may not run, its
+/// `for_each:` may be empty, it waits for a failure, or an agent only lists the tool.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_workflow_that_may_never_need_its_mcp_tool_is_admitted_where_none_runs() {
+    let files = [
+        (
+            "handled.nika",
+            "  ping:\n    invoke: { tool: 'mcp:stub/ping' }\n    on_error: { skip: true }\n",
+        ),
+        (
+            "recovered.nika",
+            "  ping:\n    invoke: { tool: 'mcp:stub/ping' }\n    on_error: { recover: 'none' }\n",
+        ),
+        (
+            "gated.nika",
+            "  ping:\n    when: ${{ inputs.go == true }}\n    invoke: { tool: 'mcp:stub/ping' }\n",
+        ),
+        (
+            "behind.nika",
+            "  gate:\n    when: ${{ inputs.go == true }}\n    exec: { command: ['true'] }\n  ping:\n    after: { gate: success }\n    invoke: { tool: 'mcp:stub/ping' }\n",
+        ),
+        (
+            "rescue.nika",
+            "  work:\n    exec: { command: ['true'] }\n    on_error: { skip: true }\n  ping:\n    after: { work: failure }\n    invoke: { tool: 'mcp:stub/ping' }\n",
+        ),
+        (
+            "each.nika",
+            "  ping:\n    for_each: { items: '${{ inputs.names }}' }\n    invoke: { tool: 'mcp:stub/ping' }\n",
+        ),
+        (
+            "asks.nika",
+            "  ask:\n    agent: { prompt: hi, tools: ['mcp:stub/ping'], max_turns: 1 }\n",
+        ),
+        (
+            "child.nika",
+            "  child:\n    invoke: { workflow: ./gated.nika }\n",
+        ),
+    ];
+    let world = TestWorld::new();
+    write_mcp_project(&world, &files);
+    let production = super::production::ResidentExecutionBackend::new(&world.workflows);
+    let server = world.start(Arc::new(production), limits()).await;
+    for (name, _) in files {
+        let body = format!(r#"{{"workflow":"{name}"}}"#);
+        let admitted = server.request(&check_request(&body)).await;
+        assert_eq!(admitted.status, 200, "{name}: {}", admitted.body);
+    }
+    server.stop().await.expect("clean stop");
+}
+
 /// Four served files on one ACP route: each tier word, no tier, and a route's native word.
 fn write_tiered_workflows(world: &TestWorld) {
     let route = "via: codex, protocol: acp, fallback: none";

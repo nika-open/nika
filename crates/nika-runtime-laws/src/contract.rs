@@ -10,7 +10,7 @@
 //!   at the JSON boundary). A stream that does not decode settles the
 //!   task `failure` (NIKA-1705 · the `NIKA-EXEC` lane · inside
 //!   `on_error:` scope like every verb-stage failure).
-//! - **the fit** — `fits(decoded, returns, named)` (the ONE judgment
+//! - **the fit** — `first_misfit(decoded, returns, named)` (the ONE judgment
 //!   from `nika-types` · never re-implemented) · a violation is the
 //!   spec-plane `NIKA-TYPE-101` ([`RuntimeError::ContractViolation`]).
 //!
@@ -21,7 +21,8 @@
 use std::collections::BTreeMap;
 
 use nika_schema::raw::RawTask;
-use nika_types::types::{NikaType, fits, lower};
+use nika_schema::types::first_misfit;
+use nika_types::types::{NikaType, lower};
 
 use crate::errors::RuntimeError;
 
@@ -66,7 +67,8 @@ impl<'a> TaskContract<'a> {
     }
 
     /// The run-time fit (`NIKA-TYPE-101` on violation) — `task` names
-    /// the offender in the diagnostic.
+    /// the offender in the diagnostic, beside the first place that does not
+    /// fit and what was declared there, never what it holds.
     ///
     /// # Errors
     /// The typed contract violation (`NIKA-TYPE-101`), naming the task.
@@ -75,14 +77,20 @@ impl<'a> TaskContract<'a> {
         task_note: &str,
         value: &serde_json::Value,
     ) -> Result<(), RuntimeError> {
-        if fits(value, &self.ty, self.named) {
+        let Some(misfit) = first_misfit(value, &self.ty, self.named) else {
             return Ok(());
-        }
+        };
+        let place = if misfit.path.is_empty() {
+            "it".to_owned()
+        } else {
+            format!("`{}`", misfit.path)
+        };
         Err(RuntimeError::ContractViolation {
             message: format!(
-                "{task_note} · the decoded value does not fit `returns:` — got {} \
+                "{task_note} · the decoded value does not fit `returns:` — got {}: {place} {} \
                  (align the contract with what the command emits, or fix the command)",
-                value_class(value)
+                value_class(value),
+                misfit.why
             ),
         })
     }
@@ -175,6 +183,18 @@ fn value_class(value: &serde_json::Value) -> &'static str {
     }
 }
 
+/// `returns:` is the `schema:` lane (spec 09 · NIKA-INFER-002). A case file's sample is judged
+/// against the same schema before any task runs (`samples.rs`).
+#[must_use]
+pub fn task_schema(
+    schema: Option<&nika_schema::Spanned<serde_json::Value>>,
+    contract: Option<&TaskContract<'_>>,
+) -> Option<serde_json::Value> {
+    schema
+        .map(|v| v.value.clone())
+        .or_else(|| contract.map(TaskContract::lowered))
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
@@ -260,5 +280,57 @@ mod tests {
             !msg.contains("s3cret-value"),
             "the VALUE never rides the diagnostic: {msg}"
         );
+    }
+
+    /// The task has run, and may have been paid for: the refusal says which field broke the
+    /// contract and what was declared there, and never what the field holds.
+    #[test]
+    fn a_fit_violation_names_the_field_and_its_pattern_and_never_the_value() {
+        let named = BTreeMap::new();
+        let ty = |expr| {
+            nika_types::types::parse_type(&expr, &std::collections::BTreeSet::new(), "returns")
+                .expect("in grammar")
+        };
+        let refused = |expr, value: serde_json::Value| {
+            let contract = TaskContract {
+                ty: ty(expr),
+                named: &named,
+            };
+            contract
+                .check_fit("invoke · mcp:shop/order", &value)
+                .expect_err("outside its contract")
+                .to_string()
+        };
+        let digits = json!({ "string": { "pattern": "^[0-9]{4}$" } });
+        for (expr, value, says) in [
+            (
+                json!({ "object": { "code": digits, "note": "string" } }),
+                json!({ "code": "s3cret-value", "note": "kept private" }),
+                "`code` is declared string matching `^[0-9]{4}$`",
+            ),
+            (
+                json!({ "array": digits }),
+                json!(["0042", "s3cret-value"]),
+                "`[1]` is declared string matching `^[0-9]{4}$`",
+            ),
+            (
+                digits.clone(),
+                json!("s3cret-value"),
+                "it is declared string matching `^[0-9]{4}$`",
+            ),
+            (
+                json!({ "object": { "code": "string" } }),
+                json!({ "code": "x", "s3cret-value": 1 }),
+                "it has a member it does not declare",
+            ),
+        ] {
+            let said = refused(expr, value);
+            assert!(said.contains("does not fit `returns:`"), "{said}");
+            assert!(said.contains(says), "{said}");
+            assert!(
+                !said.contains("s3cret") && !said.contains("private"),
+                "{said}"
+            );
+        }
     }
 }

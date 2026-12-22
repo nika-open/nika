@@ -13,10 +13,23 @@ use nika_service_execution::offer::{
 use nika_types::access::ServiceTier;
 use serde_json::json;
 
-use super::{FRESH, Kept, Listed, Model, RETRY, Route, public_reason, token, tokens};
+use std::time::Duration;
+
+use super::{
+    FRESH, Kept, Listed, Model, RETRY, Route, public_reason, request_bound, token, tokens,
+};
 
 fn at(text: &str) -> jiff::Timestamp {
     text.parse().expect("a timestamp")
+}
+
+/// #2486 · a request keeps its 90 s while a session has its default wait, and always holds the
+/// longer wait the machine sets.
+#[test]
+fn a_request_outlasts_the_wait_the_machine_gives_one_session() {
+    let bound = |secs| request_bound(Duration::from_secs(secs)).as_secs();
+    assert_eq!((bound(30), bound(5)), (90, 90));
+    assert_eq!((bound(60), bound(600)), (180, 1_800));
 }
 
 #[test]

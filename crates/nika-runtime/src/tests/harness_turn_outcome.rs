@@ -590,21 +590,36 @@ async fn a_secret_said_across_two_messages_is_masked_in_the_whole_text() {
     }
 }
 
-/// A known limit: a task without `schema:` takes the turn's last message as its value, and the
-/// tail of a secret begun in an earlier message stands there alone, which no masking can find
-/// without the earlier text. The value is the last message exactly as the seat sent it; a fix
-/// turns this test red on purpose.
+/// A task without `schema:` takes the turn's last message as its value, where the tail of a
+/// secret begun in an earlier message stands alone. The value a later task reads is that message
+/// exactly as the seat sent it; no frame of the run holds the tail, no frame carries a value a
+/// resume could serve, and the outputs the run returns hold it masked.
 #[tokio::test]
-async fn the_tail_of_a_secret_begun_in_an_earlier_message_stays_in_the_value_is_a_known_limit() {
-    let values = ["pem-line-two loaded.", "battery staple was the phrase."];
-    for (n, ((frames, _), value)) in said_across_two_messages()
+async fn the_tail_of_a_secret_begun_in_an_earlier_message_is_masked_in_every_record_of_the_value() {
+    let values = [
+        ("pem-line-two loaded.", "*** loaded."),
+        ("battery staple was the phrase.", "*** was the phrase."),
+    ];
+    for (n, ((frames, _), (value, kept))) in said_across_two_messages()
         .into_iter()
         .zip(values)
         .enumerate()
     {
-        let (outcome, _) = run_seat("", (frames, json!({"stopReason":"end_turn"}))).await;
+        let extra = "outputs:\n  answer: ${{ tasks.ask.output }}\n";
+        let (outcome, events) = run_seat(extra, (frames, json!({"stopReason":"end_turn"}))).await;
         assert!(outcome.ok, "case {n}: the task completes");
         assert_eq!(outcome.records["ask"].output, json!(value), "case {n}");
+        assert_eq!(outcome.outputs["answer"], json!(kept), "case {n}");
+        let done = terminal(&events, EventKind::TaskCompleted);
+        let settled: Value =
+            serde_json::from_str(done.str_field("outcome").expect("an outcome")).expect("JSON");
+        assert_eq!(settled["payload"]["value"], json!(kept), "case {n}");
+        assert_eq!(done.str_field("output"), None, "case {n}: nothing to serve");
+        let tail = value.split(' ').next().expect("a word");
+        for event in &events {
+            let line = serde_json::to_string(event).expect("event");
+            assert!(!line.contains(tail), "case {n}: {line}");
+        }
     }
 }
 

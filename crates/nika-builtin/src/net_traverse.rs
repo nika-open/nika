@@ -29,8 +29,8 @@
 //!   `nika_types::net`; the same-origin link filter does not prevent
 //!   a root redirect from landing on another origin.
 //! - **`respect_robots` (default `true`)** — one GET of
-//!   `{origin}/robots.txt`; `User-agent: *` `Disallow:` prefixes are
-//!   honored. The probe's outcome follows RFC 9309 §2.3.1: a 4xx
+//!   `{origin}/robots.txt`; the rules of its `User-agent: *` groups are
+//!   honored as RFC 9309 writes them ([`nika_extract::robots`]). The probe's outcome follows RFC 9309 §2.3.1: a 4xx
 //!   (*unavailable*) is allow-all; a 5xx or a transport failure
 //!   (*unreachable*) is a COMPLETE DISALLOW — the crawl refuses loudly
 //!   before a page is spent (it used to read every non-2xx as
@@ -42,13 +42,20 @@
 //! - **Per-page SSRF re-vetting** — every hop goes through the SAME
 //!   injected guarded client as a single fetch (the L1 3-layer
 //!   defense); this module never re-implements the guard.
+//! - **The run's secrets** — every request of the crawl, robots.txt
+//!   included, holds them, so a redirect that would carry one to another
+//!   origin is refused before any contact, and every address the output
+//!   shows has them masked: the two rules of a single fetch.
 //! - **Failures degrade per page** — the root failing is the builtin
 //!   failing (nothing was crawled · loud beats empty, the single-fetch
 //!   contract); a descendant failing becomes an honest
 //!   `{url, status|error}` page entry and the crawl continues. The
 //!   digest passes the same depth admission every HTML mode passes
 //!   (T9-F07): a depth-bomb root refuses loudly, a depth-bomb descendant
-//!   is recorded `{url, status, error}` — never a parser teardown.
+//!   is recorded `{url, status, error}` — never a parser teardown. A file
+//!   that holds no text (a PDF) is refused the same two ways, and so is a
+//!   descendant that led to another origin or to an address robots.txt
+//!   disallows: what was read there is never listed as this site's page.
 //!
 //! Output (the fixed crawl shape · stdlib §fetch):
 //!
@@ -61,9 +68,11 @@
 use std::collections::VecDeque;
 
 use nika_extract::page_digest_discovering;
-use nika_kernel::io::http::{AcceptedStatuses, HttpGetDyn, HttpRequest};
+use nika_extract::robots::Rules;
+use nika_kernel::io::http::{AcceptedStatuses, HttpGetDyn, HttpRequest, RequestSecrets};
 use nika_types::net::{MAX_TRAVERSE_PAGES, TRAVERSE_EXCLUDED_KEYS};
 
+use crate::net::{masked, masked_value};
 use crate::{Args, BuiltinFailure, BuiltinOutcome};
 
 use nika_kernel::runtime::tool_executor::RequestFailure;
@@ -73,37 +82,59 @@ const C: &str = "NIKA-BUILTIN-FETCH-001";
 /// Aggregate-asset caps (across the whole crawl · first-seen order).
 const MAX_ASSET_IMAGES: usize = 40;
 const MAX_ASSET_COLORS: usize = 30;
-/// robots.txt is bounded by the L1 64 MiB response cap — far too much to
-/// PARSE. A real robots.txt is a few KiB; cap the parse input + the
-/// disallow set so a hostile crawl target can't turn a 64 MiB body of
-/// `Disallow:` lines into hundreds of MB of `String` + billions of
-/// prefix compares on the frontier (the rust-pro review's amplification).
-const MAX_ROBOTS_BYTES: usize = 512 * 1024;
-const MAX_ROBOTS_DISALLOWS: usize = 4096;
 /// Frontier multiplier — pending links per page budget.
 const FRONTIER_PER_PAGE: u64 = 8;
 
-/// The parsed `traverse:` spec (closed shape · unknown keys rejected).
-struct TraverseSpec {
+/// The parsed `traverse:` spec (closed shape · unknown keys rejected), and
+/// what the run gives the crawl: its secrets, which every request holds and
+/// every address it shows masks, and the task's `timeout:`, the longest any
+/// of its requests may take, both as a single fetch has them.
+struct TraverseSpec<'a> {
     max_pages: u64,
     respect_robots: bool,
+    secrets: &'a RequestSecrets,
+    timeout: Option<std::time::Duration>,
+}
+
+impl TraverseSpec<'_> {
+    /// A GET of the crawl: the transport refuses a redirect that would carry
+    /// one of the run's secrets to another origin.
+    fn request(&self, url: &str) -> HttpRequest {
+        let mut request = HttpRequest::get(url);
+        request.secrets = self.secrets.clone();
+        if let Some(timeout) = self.timeout {
+            request.timeout = Some(timeout);
+        }
+        request
+    }
+
+    /// An address as the output shows it: no userinfo, the secrets masked.
+    fn shown(&self, url: &str) -> String {
+        masked(self.secrets, crate::wire::redact_url(url))
+    }
+
+    /// The digest as the output shows it: the addresses its links and images
+    /// resolved to, masked (the page's own words stay as the page wrote them).
+    fn shown_digest(&self, mut digest: serde_json::Value) -> serde_json::Value {
+        for facet in ["links", "images"] {
+            if let Some(addresses) = digest.get_mut(facet) {
+                *addresses = masked_value(addresses.take(), self.secrets);
+            }
+        }
+        digest
+    }
 }
 
 /// Run the bounded crawl. Reached from `net::fetch` when `traverse:`
 /// is present — arg exclusivity is vetted HERE (before any request).
-pub(crate) async fn traverse<H: HttpGetDyn>(http: &H, root: &str, args: &Args) -> BuiltinOutcome {
-    let spec = parse_traverse_args(args)?;
-    let root_url = url::Url::parse(root)
-        .map_err(|e| BuiltinFailure::new(C, format!("`url: {root}` does not parse: {e}")))?;
-    if !matches!(root_url.scheme(), "http" | "https") {
-        return Err(BuiltinFailure::new(
-            C,
-            format!(
-                "`traverse:` crawls http(s) only — got `{}`",
-                root_url.scheme()
-            ),
-        ));
-    }
+pub(crate) async fn traverse<H: HttpGetDyn>(
+    http: &H,
+    root: &str,
+    args: &Args,
+    given: (&RequestSecrets, Option<std::time::Duration>),
+) -> BuiltinOutcome {
+    let spec = parse_traverse_args(args, given)?;
+    let root_url = crawl_root(root)?;
     // The filter origin starts at the seed but is RE-PINNED to wherever
     // the root actually LANDS (a cross-origin redirect: apex→www ·
     // http→https · both ubiquitous). Fixed to the pre-redirect seed, it
@@ -113,7 +144,7 @@ pub(crate) async fn traverse<H: HttpGetDyn>(http: &H, root: &str, args: &Args) -
     // vetted by the L1 guard on the redirect hop.
     let mut origin = root_url.origin();
 
-    let mut disallows = robots_for(http, &root_url, &spec, "the root").await?;
+    let mut rules = robots_for(http, &root_url, &spec, "the root").await?;
 
     let mut queue: VecDeque<String> = VecDeque::new();
     let mut visited: Vec<String> = Vec::new();
@@ -132,7 +163,7 @@ pub(crate) async fn traverse<H: HttpGetDyn>(http: &H, root: &str, args: &Args) -
         visited.push(page_url.clone());
         let is_root = pages.is_empty();
 
-        let response = match fetch_page(http, &page_url, is_root).await? {
+        let response = match fetch_page(http, &page_url, is_root, &spec).await? {
             Fetched::Ok(response) => response,
             Fetched::Recorded(entry) => {
                 pages.push(entry);
@@ -140,43 +171,73 @@ pub(crate) async fn traverse<H: HttpGetDyn>(http: &H, root: &str, args: &Args) -
             }
         };
 
-        let text = crate::net::decode_charset(
-            &response.body,
-            response.headers.get("content-type").map(String::as_str),
-        )
-        .into_owned();
         // The link-resolution base: where the page LANDED (post-redirect),
         // userinfo-stripped so a crawled asset never carries the crawl's
         // own basic-auth into the digest.
         let base = resolution_base(&page_url, &response.final_url);
-        if is_root {
-            repin_landed(http, &base, &mut origin, &mut disallows, &spec).await?;
-        }
+        let away = if is_root {
+            repin_landed(http, &base, &mut origin, &mut rules, &spec).await?;
+            None
+        } else {
+            leads_away(&page_url, &base, &origin, &mut rules, &spec)
+        };
         let status = response.status;
-        let Some((digest, discovered)) =
-            digest_page(text, base, is_root, &page_url, status, &mut pages).await?
+        let content_type = response.headers.get("content-type").map(String::as_str);
+        if let Some(why) = away.or_else(|| no_page(&response.body, content_type, &base)) {
+            if is_root {
+                return Err(BuiltinFailure::new(C, why).with_failure(RequestFailure::Extract));
+            }
+            pages.push(unread(&spec.shown(&page_url), status, &why));
+            continue;
+        }
+        let text = crate::net::decode_charset(&response.body, content_type).into_owned();
+        let Some((digest, discovered)) = digest_page(
+            text,
+            base,
+            is_root,
+            (&page_url, status),
+            (&spec, &mut pages),
+        )
+        .await?
         else {
             continue;
         };
+        let digest = spec.shown_digest(digest);
 
         enqueue_links(
             &discovered,
             &origin,
-            &disallows,
+            &mut rules,
             &visited,
             &mut queue,
             &spec,
         );
         collect_assets(&digest, &mut asset_images, &mut asset_colors);
-        pages.push(page_entry(&page_url, status, digest));
+        pages.push(page_entry(&spec.shown(&page_url), status, digest));
     }
 
     Ok(serde_json::json!({
-        "url": crate::wire::redact_url(root),
+        "url": spec.shown(root),
         "page_count": pages.len(),
         "pages": pages,
         "assets": { "images": asset_images, "colors": asset_colors },
     }))
+}
+
+/// The address a crawl starts from: http(s) only.
+fn crawl_root(root: &str) -> Result<url::Url, BuiltinFailure> {
+    let root_url = url::Url::parse(root)
+        .map_err(|e| BuiltinFailure::new(C, format!("`url: {root}` does not parse: {e}")))?;
+    if !matches!(root_url.scheme(), "http" | "https") {
+        return Err(BuiltinFailure::new(
+            C,
+            format!(
+                "`traverse:` crawls http(s) only — got `{}`",
+                root_url.scheme()
+            ),
+        ));
+    }
+    Ok(root_url)
 }
 
 /// Re-pin the same-origin filter to where the ROOT landed, so apex→www /
@@ -190,21 +251,75 @@ async fn repin_landed<H: HttpGetDyn>(
     http: &H,
     base: &str,
     origin: &mut url::Origin,
-    disallows: &mut Vec<String>,
-    spec: &TraverseSpec,
+    rules: &mut Rules,
+    spec: &TraverseSpec<'_>,
 ) -> Result<(), BuiltinFailure> {
     if let Ok(landed) = url::Url::parse(base)
         && landed.origin() != *origin
     {
         *origin = landed.origin();
-        *disallows = robots_for(http, &landed, spec, "the landed root").await?;
+        *rules = robots_for(http, &landed, spec, "the landed root").await?;
     }
     Ok(())
 }
 
+/// Why the page a link of this site led to is not one of the crawl's: it is
+/// another origin's, whose robots nobody read, or one this origin's rules keep
+/// closed. A page that moved within the site is read where it landed.
+fn leads_away(
+    asked: &str,
+    landed: &str,
+    origin: &url::Origin,
+    rules: &mut Rules,
+    spec: &TraverseSpec<'_>,
+) -> Option<String> {
+    if landed == asked {
+        return None;
+    }
+    let at = url::Url::parse(landed).ok()?;
+    if at.origin() != *origin {
+        return Some(format!(
+            "leads to another origin, `{}`: a crawl reads the pages of its own",
+            spec.shown(landed)
+        ));
+    }
+    if rules.allows(&at) {
+        return None;
+    }
+    let why = if rules.spent() {
+        "was not judged: the rules of robots.txt cost more to read than one crawl may spend"
+    } else {
+        "robots.txt disallows"
+    };
+    Some(format!("leads to `{}`, which {why}", spec.shown(landed)))
+}
+
+/// Why the answer that came from `landed` is no page to read: its bytes are no
+/// text, or its address names a program (the data-as-code classes) and it was
+/// not served as a page, which a `.php` address is.
+fn no_page(body: &[u8], content_type: Option<&str>, landed: &str) -> Option<String> {
+    match crate::net::body::reading(body, content_type) {
+        Err(what) => return Some(format!("no page: the answer is {what}")),
+        Ok(_) if crate::net::body::is_page(content_type) => return None,
+        Ok(_) => {}
+    }
+    let at = url::Url::parse(landed).ok()?;
+    let (class, extension) = nika_cap::code_bearing_path_class(at.path())?;
+    Some(format!(
+        "no page: the address names a program ({class} class · `{extension}`) and the answer is \
+         not served as HTML"
+    ))
+}
+
+/// The entry of a page that answered and was not read. `shown` is its address
+/// as [`TraverseSpec::shown`] writes it.
+fn unread(shown: &str, status: u16, why: &str) -> serde_json::Value {
+    serde_json::json!({ "url": shown, "status": status, "error": why })
+}
+
 /// One page's digest, admitted before any parser sees it (the CPU-heavy
-/// DOM parse rides the blocking pool — the single-fetch extraction
-/// precedent, same bounded-orphan cancel contract). `Ok(Some(pair))` on a
+/// DOM parse rides the blocking pool as a single fetch's extraction
+/// does, and ends with the crawl). `Ok(Some(pair))` on a
 /// digest; when the depth admission refuses the body, the ROOT refusing
 /// is the single-fetch contract failing (loud beats empty · `Err`), a
 /// descendant becomes the honest `{url, status, error}` entry on `pages`
@@ -213,16 +328,11 @@ async fn digest_page(
     text: String,
     base: String,
     is_root: bool,
-    page_url: &str,
-    status: u16,
-    pages: &mut Vec<serde_json::Value>,
+    (page_url, status): (&str, u16),
+    (spec, pages): (&TraverseSpec<'_>, &mut Vec<serde_json::Value>),
 ) -> Result<Option<(serde_json::Value, Vec<String>)>, BuiltinFailure> {
-    let digested = tokio::task::spawn_blocking(move || page_digest_discovering(&text, Some(&base)))
-        .await
-        .map_err(|e| {
-            BuiltinFailure::new(C, format!("extraction task failed: {e}"))
-                .with_failure(RequestFailure::Other)
-        })?;
+    let digested =
+        crate::net::while_read(C, move || page_digest_discovering(&text, Some(&base))).await?;
     match digested {
         Ok(pair) => Ok(Some(pair)),
         Err(refusal) if is_root => Err(BuiltinFailure::new(
@@ -231,37 +341,40 @@ async fn digest_page(
         )
         .with_failure(RequestFailure::Extract)),
         Err(refusal) => {
-            pages.push(serde_json::json!({
-                "url": crate::wire::redact_url(page_url),
-                "status": status,
-                "error": format!("page refused before parsing: {refusal}"),
-            }));
+            let why = format!("page refused before parsing: {refusal}");
+            pages.push(unread(&spec.shown(page_url), status, &why));
             Ok(None)
         }
     }
 }
 
-/// The robots gate for one origin: fetch + parse the disallow prefixes
-/// (empty when `respect_robots: false`), refuse an UNREACHABLE robots
+/// The robots gate for one origin: fetch + parse its rules (none when
+/// `respect_robots: false`), refuse an UNREACHABLE robots
 /// (RFC 9309 §2.3.1.4 · complete disallow), and refuse a disallowed
 /// root loudly — nothing was crawled, loud beats empty. `which` names
 /// the root in the message (the seed · the landed root).
 async fn robots_for<H: HttpGetDyn>(
     http: &H,
     root_url: &url::Url,
-    spec: &TraverseSpec,
+    spec: &TraverseSpec<'_>,
     which: &str,
-) -> Result<Vec<String>, BuiltinFailure> {
-    let disallows = if spec.respect_robots {
-        fetch_robots_disallows(http, root_url).await?
+) -> Result<Rules, BuiltinFailure> {
+    let mut rules = if spec.respect_robots {
+        fetch_robots(http, root_url, spec).await?
     } else {
-        Vec::new()
+        Rules::none()
     };
-    if robots_blocks(&disallows, root_url.path()) {
+    if !rules.allows(root_url) {
+        let why = if rules.spent() {
+            "the rules of robots.txt cost more to read than one crawl may spend, so nothing says \
+             it allows"
+        } else {
+            "robots.txt disallows"
+        };
         return Err(BuiltinFailure::new(
             C,
             format!(
-                "robots.txt disallows {which} `{}` — nothing to crawl \
+                "{why} {which} `{}` — nothing to crawl \
                  (set `respect_robots: false` only if you own the site)",
                 crate::wire::redact_url(root_url.as_str())
             ),
@@ -269,7 +382,7 @@ async fn robots_for<H: HttpGetDyn>(
         // A root its robots probe refuses is `other`: `status` is the page's own answer.
         .with_failure(RequestFailure::Other));
     }
-    Ok(disallows)
+    Ok(rules)
 }
 
 /// One page's fetch outcome: a usable 2xx response, or an entry already
@@ -288,10 +401,11 @@ async fn fetch_page<H: HttpGetDyn>(
     http: &H,
     page_url: &str,
     is_root: bool,
+    spec: &TraverseSpec<'_>,
 ) -> Result<Fetched, BuiltinFailure> {
     // A page is a 2xx: the body of any other answer is never read, so a cut or oversized error
     // page cannot hide its status (#2388).
-    let mut request = HttpRequest::get(page_url);
+    let mut request = spec.request(page_url);
     request.accepted = Some(AcceptedStatuses::Success);
     let response = match http.get(request).await {
         Ok(response) => response,
@@ -299,11 +413,12 @@ async fn fetch_page<H: HttpGetDyn>(
             if is_root {
                 return Err(crate::net::net_security_failure(&e).unwrap_or_else(|| {
                     BuiltinFailure::new(C, format!("request failed: {e}"))
+                        .with_transient(crate::net::transport_transient(&e))
                         .with_failure(crate::net::failure_of(&e))
                 }));
             }
             return Ok(Fetched::Recorded(serde_json::json!({
-                "url": crate::wire::redact_url(page_url), "error": e.to_string()
+                "url": spec.shown(page_url), "error": masked(spec.secrets, e.to_string())
             })));
         }
     };
@@ -322,7 +437,7 @@ async fn fetch_page<H: HttpGetDyn>(
             .with_failure(RequestFailure::Status));
         }
         return Ok(Fetched::Recorded(serde_json::json!({
-            "url": crate::wire::redact_url(page_url), "status": response.status
+            "url": spec.shown(page_url), "status": response.status
         })));
     }
     Ok(Fetched::Ok(response))
@@ -343,7 +458,10 @@ fn resolution_base(page_url: &str, final_url: &str) -> String {
 /// Vet the whole-arg surface + parse the spec: `traverse:` excludes the
 /// single-fetch extraction/payload families, forces GET, and its own
 /// shape is closed. All of it fails BEFORE any request is spent.
-fn parse_traverse_args(args: &Args) -> Result<TraverseSpec, BuiltinFailure> {
+fn parse_traverse_args<'a>(
+    args: &Args,
+    (secrets, timeout): (&'a RequestSecrets, Option<std::time::Duration>),
+) -> Result<TraverseSpec<'a>, BuiltinFailure> {
     for key in TRAVERSE_EXCLUDED_KEYS {
         if args.contains_key(key) {
             return Err(BuiltinFailure::new(
@@ -409,6 +527,8 @@ fn parse_traverse_args(args: &Args) -> Result<TraverseSpec, BuiltinFailure> {
     Ok(TraverseSpec {
         max_pages,
         respect_robots,
+        secrets,
+        timeout,
     })
 }
 
@@ -417,10 +537,10 @@ fn parse_traverse_args(args: &Args) -> Result<TraverseSpec, BuiltinFailure> {
 fn enqueue_links(
     discovered: &[String],
     origin: &url::Origin,
-    disallows: &[String],
+    rules: &mut Rules,
     visited: &[String],
     queue: &mut VecDeque<String>,
-    spec: &TraverseSpec,
+    spec: &TraverseSpec<'_>,
 ) {
     // max_pages ≤ 25 and the multiplier is 8 — the product fits every
     // pointer width (belt: saturate, never truncate).
@@ -432,7 +552,7 @@ fn enqueue_links(
         let Ok(parsed) = url::Url::parse(link) else {
             continue;
         };
-        if parsed.origin() != *origin || robots_blocks(disallows, parsed.path()) {
+        if parsed.origin() != *origin || !rules.allows(&parsed) {
             continue;
         }
         let normalized = normalize(parsed);
@@ -461,13 +581,14 @@ fn collect_assets(digest: &serde_json::Value, images: &mut Vec<String>, colors: 
     fold("colors", colors, MAX_ASSET_COLORS);
 }
 
-/// One page entry: `{url, status}` + every digest facet.
-fn page_entry(page_url: &str, status: u16, digest: serde_json::Value) -> serde_json::Value {
+/// One page entry: `{url, status}` + every digest facet. `shown` is the
+/// page's address as [`TraverseSpec::shown`] writes it.
+fn page_entry(shown: &str, status: u16, digest: serde_json::Value) -> serde_json::Value {
     let mut entry = serde_json::Map::new();
     // Userinfo never persists into the crawl output (journal · logs ·
     // agent tool-result) — the single-fetch path already redacts; the
     // crawl output must match (the review's credential-leak finding).
-    entry.insert("url".to_owned(), crate::wire::redact_url(page_url).into());
+    entry.insert("url".to_owned(), shown.into());
     entry.insert("status".to_owned(), status.into());
     if let serde_json::Value::Object(fields) = digest {
         entry.extend(fields);
@@ -492,25 +613,19 @@ fn normalize(mut parsed: url::Url) -> String {
 /// # Errors
 ///
 /// The unreachable refusal (transient when the transport may recover).
-async fn fetch_robots_disallows<H: HttpGetDyn>(
+async fn fetch_robots<H: HttpGetDyn>(
     http: &H,
     root: &url::Url,
-) -> Result<Vec<String>, BuiltinFailure> {
+    spec: &TraverseSpec<'_>,
+) -> Result<Rules, BuiltinFailure> {
     let Ok(robots_url) = root.join("/robots.txt") else {
-        return Ok(Vec::new());
+        return Ok(Rules::none());
     };
     let origin = root.origin().ascii_serialization();
-    match http.get(HttpRequest::get(robots_url.as_str())).await {
-        Ok(response) if (200..300).contains(&response.status) => {
-            // Parse only the first MAX_ROBOTS_BYTES — a real robots.txt is
-            // KiB; anything past that is amplification fuel, not policy.
-            let cap = response.body.len().min(MAX_ROBOTS_BYTES);
-            Ok(robots_disallows(&String::from_utf8_lossy(
-                &response.body[..cap],
-            )))
-        }
+    match http.get(spec.request(robots_url.as_str())).await {
+        Ok(response) if (200..300).contains(&response.status) => Ok(Rules::parse(&response.body)),
         // §2.3.1.3 · unavailable: the crawler MAY access any resource.
-        Ok(response) if (400..500).contains(&response.status) => Ok(Vec::new()),
+        Ok(response) if (400..500).contains(&response.status) => Ok(Rules::none()),
         // §2.3.1.4 · unreachable: the crawler MUST assume complete disallow.
         Ok(response) => Err(robots_unreachable(
             &origin,
@@ -543,56 +658,21 @@ fn robots_unreachable(origin: &str, why: &str, transient: bool) -> BuiltinFailur
     .with_failure(RequestFailure::Other)
 }
 
-/// `User-agent: *` group `Disallow:` path prefixes (the 1994 de-facto
-/// grammar — groups separated by blank lines; a group applies when any
-/// of its `User-agent` lines is `*`). Comments (`#…`) stripped. An
-/// EMPTY `Disallow:` means allow-all (skipped).
-fn robots_disallows(body: &str) -> Vec<String> {
-    let mut disallows = Vec::new();
-    let mut group_is_star = false;
-    let mut in_agent_run = false;
-    for raw in body.lines() {
-        let line = raw.split('#').next().unwrap_or_default().trim();
-        if line.is_empty() {
-            group_is_star = false;
-            in_agent_run = false;
-            continue;
-        }
-        let Some((field, value)) = line.split_once(':') else {
-            continue;
-        };
-        let value = value.trim();
-        if field.eq_ignore_ascii_case("user-agent") {
-            // Consecutive User-agent lines share one group; a User-agent
-            // AFTER rules starts a new group.
-            if !in_agent_run {
-                group_is_star = false;
-                in_agent_run = true;
-            }
-            group_is_star |= value == "*";
-        } else {
-            in_agent_run = false;
-            if field.eq_ignore_ascii_case("disallow")
-                && group_is_star
-                && !value.is_empty()
-                && disallows.len() < MAX_ROBOTS_DISALLOWS
-            {
-                disallows.push(value.to_owned());
-            }
-        }
-    }
-    disallows
-}
+#[cfg(test)]
+mod crawl_tests;
 
-/// Path-prefix match (the de-facto Disallow semantics).
-fn robots_blocks(disallows: &[String], path: &str) -> bool {
-    disallows.iter().any(|prefix| path.starts_with(prefix))
-}
+#[cfg(test)]
+mod secret_tests;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use nika_kernel_mock::MockHttp;
+
+    /// A crawl of a run that resolved no secret.
+    async fn traverse<H: HttpGetDyn>(http: &H, root: &str, args: &Args) -> BuiltinOutcome {
+        super::traverse(http, root, args, (&RequestSecrets::default(), None)).await
+    }
 
     fn args(v: serde_json::Value) -> Args {
         match v {
@@ -680,18 +760,6 @@ mod tests {
         .await
         .expect_err("headers + traverse is refused");
         assert!(err.message.contains("headers"), "{}", err.message);
-    }
-
-    #[test]
-    fn robots_disallows_are_capped() {
-        // A hostile robots.txt of millions of Disallow lines can't turn
-        // into an unbounded Vec (amplification cap).
-        use std::fmt::Write as _;
-        let mut body = String::from("User-agent: *\n");
-        for i in 0..(MAX_ROBOTS_DISALLOWS + 500) {
-            let _ = writeln!(body, "Disallow: /p{i}");
-        }
-        assert_eq!(robots_disallows(&body).len(), MAX_ROBOTS_DISALLOWS);
     }
 
     #[tokio::test]
@@ -1257,18 +1325,5 @@ mod tests {
             "the digest keeps its spec preview cap"
         );
         assert_eq!(http.sent_requests().len(), 3, "robots + root + /z");
-    }
-
-    #[test]
-    fn robots_grammar_parses_star_groups_only() {
-        let body = "User-agent: googlebot\nDisallow: /g\n\n\
-                    User-agent: *\nUser-agent: extra\nDisallow: /private # comment\n\
-                    Disallow:\nAllow: /public\nDisallow: /tmp\n\n\
-                    User-agent: bing\nDisallow: /b\n";
-        let disallows = robots_disallows(body);
-        assert_eq!(disallows, vec!["/private".to_owned(), "/tmp".to_owned()]);
-        assert!(robots_blocks(&disallows, "/private/deep"));
-        assert!(!robots_blocks(&disallows, "/public"));
-        assert!(!robots_blocks(&[], "/anything"), "no robots = allow-all");
     }
 }

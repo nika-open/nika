@@ -320,7 +320,8 @@ async fn recognized_send_is_a_bound_effect_never_a_draft_only_candidate() {
             .answer(
                 "const.send_endpoint",
                 r#""https://mail.example.invalid/send""#,
-            ),
+            )
+            .answer("effect.send.approval", r#""automatic""#),
     )
     .unwrap();
     assert_eq!(ready.status, CompileStatus::Ready, "{ready:#?}");

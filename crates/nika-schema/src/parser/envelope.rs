@@ -787,7 +787,15 @@ pub(super) fn parse_permits(
     }
 
     if mapping.get_node("tools").is_some() {
-        permits.tools = Some(string_list_values(cx, mapping, "tools")?);
+        let lines = super::tasks::parse_string_list(cx, mapping, "tools")?;
+        // A line that starts with `!` takes a tool away, so one that names no tool is refused, as
+        // in an agent's `tools:`: read as a denial of nothing, it would leave the tool granted.
+        for line in &lines {
+            if line.value.trim_start().starts_with('!') {
+                super::verbs::validate_tool_glob(line, "`permits.tools`")?;
+            }
+        }
+        permits.tools = Some(lines.into_iter().map(|line| line.value).collect());
     }
 
     if mapping.get_node("env").is_some() {
@@ -1131,6 +1139,58 @@ permits:
         let err = parse(&yaml, FileId::new(0), ParseMode::Lenient).expect_err("rejected");
         let msg = err.to_string();
         assert!(msg.contains("network"), "names the bad key: {msg}");
+    }
+
+    /// A line of `permits.tools` that starts with `!` is read as a denial, so one that names no
+    /// tool is refused as an agent's `tools:` refuses it, in the same words. The other lines keep
+    /// what they say.
+    #[test]
+    fn a_denial_that_names_no_tool_is_refused_as_in_an_agents_list() {
+        let grants = |line: &str| {
+            let yaml = format!("{BASE}permits: {{ tools: [\"nika:*\", {line:?}] }}\n");
+            parse(&yaml, FileId::new(0), ParseMode::Strict)
+        };
+        let agent = |line: &str| {
+            let yaml = format!(
+                "nika: demo\ntasks:\n  one:\n    agent: {{ prompt: a, max_turns: 1, tools: \
+                 [\"nika:*\", {line:?}] }}\n"
+            );
+            parse(&yaml, FileId::new(0), ParseMode::Strict)
+        };
+        for line in [
+            "! nika:write",
+            "!!nika:write",
+            "!nika :write",
+            "!nika:a:b",
+            " !nika:write",
+        ] {
+            let refused = grants(line).expect_err(line);
+            let words = refused.to_string();
+            assert!(
+                words.contains("permits.tools") && words.contains(line),
+                "{words}"
+            );
+            let teaches = |text: &str| {
+                text.split_once("` \u{2014} ")
+                    .map(|(_, why)| why.to_owned())
+            };
+            let there = agent(line).expect_err(line);
+            assert_eq!(refused.spec_code(), there.spec_code(), "{line}");
+            assert_eq!(teaches(&words), teaches(&there.to_string()), "{line}");
+        }
+        for line in [
+            "!nika:write",
+            "!nika:*",
+            "!mcp:browser/*",
+            "!*",
+            "!**",
+            "nika:anything",
+            "odd :x",
+        ] {
+            let wf = grants(line).expect(line);
+            let tools = wf.permits.expect("declared").value.tools.expect("tools");
+            assert_eq!(tools, ["nika:*", line]);
+        }
     }
 
     #[test]

@@ -465,6 +465,33 @@ mod route_tests {
         assert_eq!(row.price_native(0, 1, 0), Some(40_000));
         assert_eq!(row.price_native(1, 0, 1), Some(200));
         assert_eq!(row.price_native_written(1, 0, 0, 1), Some(10_000));
+        // Claude Opus 5.6 and Sonnet 5.6 read the pricing page and their model pages of
+        // 2026-12-22: the rates of Opus 5.5 and Sonnet 5.5, 1M window, 128K output.
+        for (model, other, [input, output, cached, write]) in [
+            (
+                "claude-opus-5-6",
+                "claude-opus-5-5",
+                [4_000, 20_000, 200, 5_000],
+            ),
+            (
+                "claude-sonnet-5-6",
+                "claude-sonnet-5-5",
+                [2_000, 10_000, 100, 2_500],
+            ),
+        ] {
+            let row = InferenceTariff::new("anthropic", model, API).expect(model);
+            assert_eq!(
+                (row.context_tokens, row.max_output_tokens),
+                (1_048_576, 128_000),
+                "{model}"
+            );
+            assert_eq!(row.as_of, "2026-12-22", "{model}");
+            assert!(row.serves(model) && !row.serves(other), "{model}");
+            assert_eq!(row.price_native(1, 0, 0), Some(input), "{model}");
+            assert_eq!(row.price_native(0, 1, 0), Some(output), "{model}");
+            assert_eq!(row.price_native(1, 0, 1), Some(cached), "{model}");
+            assert_eq!(row.price_native_written(1, 0, 0, 1), Some(write), "{model}");
+        }
         // The legacy models the catalogue still names read the pricing page of 2026-10-16 (live
         // gauntlet r09: the author offered them as « prix non connu ici »).
         for (model, (context, output_cap), [input, output, cached, write]) in [

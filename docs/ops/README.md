@@ -38,9 +38,10 @@ by its path from the project root, here `workflows/hello.nika`; the
 rehearsal model `mock/echo` needs no key and no network. `nika serve` also
 creates `.nika/serve` (mode 0700) when the default state root is missing.
 The mkdir above is the operator-visible first run.
-`nika init` adds only `.nika/traces/` to `.gitignore`: add
-`.nika/serve.token` and `.nika/serve/` yourself, so neither the token nor
-the job state is committed.
+`nika init` adds `.nika/serve.token` and `.nika/serve/` to `.gitignore`
+beside `.nika/traces/`, so neither the token nor the job state is
+committed. It leaves a file that already ignores `.nika/traces/` as it is:
+add the two lines there yourself.
 
 From a second terminal, check that it answers, then start a job by its
 served name (the workflow's path from the project root):
@@ -140,7 +141,12 @@ one completed: they are served from its journal and the others run. The
 journal must hold its chain and match the project, the workflow, the engine
 version, the model and the access it recorded, as for `nika run --resume`.
 When it does not, the job stays `interrupted` (`resume_refused`); use
-`restart` if running it from its first task is what you want. A deploy that
+`restart` if running it from its first task is what you want. The same holds
+when a task left to run reads the result of a finished task that acted on the
+world, and the journal has none to serve (its value is missing or altered, or
+a secret is masked in it): the message names it, and what `restart` does
+again. A finished program (`exec:`) whose output holds a secret runs again
+then, and the resident says so on stderr. A deploy that
 upgrades the engine refuses the resume of the jobs it interrupted: when the
 stopping resident had already queued the new attempt, that attempt fails
 with `resume_refused` instead, without running a task.

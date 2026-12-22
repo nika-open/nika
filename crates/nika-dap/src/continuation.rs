@@ -30,6 +30,9 @@ use crate::resume::{
     AccessVerdict, CompatVerdict, InputsVerdict, LaneCarry, ModelVerdict, ProjectVerdict,
     SourceVerdict, TrustVerdict,
 };
+use crate::spill::held::{HeldValues, MAX_HELD_BYTES};
+
+mod unserved;
 
 /// What a resume of a run refused because a guarded file changed (`NIKA-1713`) is told.
 const REFUSED_RUN: &str =
@@ -181,8 +184,8 @@ pub enum ResumeNotice {
         /// How many frames of which kinds.
         note: String,
     },
-    /// Values kept beside the journal are missing or altered: the tasks
-    /// they belong to run again.
+    /// Values kept beside the journal are missing or altered: no task is
+    /// served from them.
     Unresolved {
         /// One `<kind>.<field> sha256:<16 hex>` per value.
         values: Vec<String>,
@@ -214,28 +217,48 @@ pub enum ResumeNotice {
     },
     /// The journal carries no resume key: everything runs.
     NoKeys,
-    /// Records without a usable resume key: those tasks run.
+    /// Finished tasks without a usable resume key that run again.
     Keyless {
         /// How many.
         count: usize,
     },
-    /// Records whose output holds bytes by their length and digest only:
-    /// the journal cannot hand those bytes back, so those tasks run again.
-    /// Said whatever the plan keeps, also when it keeps nothing.
+    /// Finished tasks that run again because the journal holds the bytes
+    /// they returned by their length and digest only, and cannot hand them
+    /// back. Said whatever the plan keeps, also when it keeps nothing.
     BytesWithheld {
         /// How many.
         count: usize,
     },
-    /// Recorded human decisions ask again: the chain that bound them is
-    /// waived.
+    /// Finished tasks that do not run again though the journal did not keep
+    /// what they returned: nothing left to run reads it.
+    DoneWithoutItsValue {
+        /// The sentence that names them.
+        note: String,
+    },
+    /// Finished `exec:` tasks that run again: something left to run reads
+    /// their output, which holds a secret and is not kept.
+    SecretRunsAgain {
+        /// The sentence that names them.
+        note: String,
+    },
+    /// Recorded human decisions do not count, the chain that bound them being
+    /// waived: each gate asks again for what is left to run.
     GatesAskAgain {
         /// The gate tasks.
         tasks: Vec<String>,
     },
-    /// Gates a standing consent record decided in an earlier leg ask again: a record applies
-    /// only in a fresh run (spec 10 (k)).
+    /// Gates a standing consent record decided in an earlier leg ask again for what is left to
+    /// run: a record applies only in a fresh run (spec 10 (k)).
     StandingGatesAskAgain {
         /// The gate tasks.
+        tasks: Vec<String>,
+    },
+    /// Tasks the journal records as finished run again, since `--from` asked for it: what they
+    /// do happens again.
+    FinishedRunAgain {
+        /// The task `--from` named.
+        from: String,
+        /// The finished tasks, by id.
         tasks: Vec<String>,
     },
 }
@@ -260,6 +283,27 @@ pub enum ResumeRefusal {
         /// The sentence that names each one, how the recorded run was given
         /// it, and the two ways out.
         message: String,
+    },
+    /// A finished task has no result to serve, a task left to run reads it,
+    /// and running the finished one again would repeat what it did: nothing
+    /// ran.
+    Unserved {
+        /// The code a machine reads.
+        why: RefusedWhy,
+        /// The task to name in `--from` to run them all again, when one does.
+        from: Option<String>,
+        /// The sentence that names the task and why, short enough for a door
+        /// to add its way out within the length it keeps of a message.
+        message: String,
+        /// The same said of the other tasks the resume would repeat, to print
+        /// last; empty when there is none.
+        others: String,
+        /// The finished tasks that `--from` would run again and that act
+        /// outside the engine, by name; empty without `from`.
+        from_repeats: String,
+        /// The finished tasks that act outside the engine, by name: a new
+        /// run does what they did again.
+        repeats: String,
     },
     /// Any other judgment: the journal cannot be read, or it belongs to
     /// another project, workflow, engine or model seat, or it has no chain
@@ -297,11 +341,15 @@ pub enum RefusedWhy {
     FromUnknown,
     /// The journal's recorded facts or inputs do not read.
     RecordUnreadable,
+    /// A value a finished task recorded is more than a resume holds.
+    ValueTooLarge,
+    /// A finished effect has no result the journal can serve.
+    EffectNotServed,
 }
 
 impl RefusedWhy {
     /// Every reason, so a door can prove each code is taught.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::Unreadable,
         Self::NotAJournal,
         Self::Unchained,
@@ -313,6 +361,8 @@ impl RefusedWhy {
         Self::WorldChanged,
         Self::FromUnknown,
         Self::RecordUnreadable,
+        Self::ValueTooLarge,
+        Self::EffectNotServed,
     ];
 
     /// The code `nika run --output json` prints, and `nika explain` teaches.
@@ -330,6 +380,8 @@ impl RefusedWhy {
             Self::WorldChanged => "resume_world_changed",
             Self::FromUnknown => "resume_from_unknown",
             Self::RecordUnreadable => "resume_record_unreadable",
+            Self::ValueTooLarge => "resume_value_too_large",
+            Self::EffectNotServed => "resume_effect_not_served",
         }
     }
 }
@@ -337,7 +389,8 @@ impl RefusedWhy {
 /// A resume that may proceed: what the resumed run is composed with.
 #[non_exhaustive]
 pub struct Continuation {
-    /// The tasks served from the journal.
+    /// The tasks served from the journal, and a mark for a finished one that runs again
+    /// ([`nika_runtime::resume::PriorSuccess::reruns`]).
     pub plan: ResumePlan,
     /// The facts the continued run recorded; `None` on an older journal.
     pub run_facts: Option<RunFacts>,
@@ -349,6 +402,11 @@ pub struct Continuation {
     pub unverified: Option<ResumeUnverified>,
     /// The trace the resumed run continues.
     pub resumed_from: Option<String>,
+    /// The tasks of this workflow that already succeeded and that the journal
+    /// cannot serve, in its order: they run again, so what they do happens
+    /// again, and a door says so before the run starts. A gate that asks again
+    /// is named by its own notice.
+    pub again: Vec<String>,
 }
 
 impl std::fmt::Debug for Continuation {
@@ -364,7 +422,9 @@ impl std::fmt::Debug for Continuation {
 
 /// Judge a resume of the journal whose text is `raw`, and fold it. A journal
 /// whose terminal frame settled a run refused because a guarded file changed
-/// (`NIKA-1713`) does not continue.
+/// (`NIKA-1713`) does not continue. Nor does one that would run a finished
+/// effect again for a value a task left to run reads, unless
+/// [`ResumeAsk::from_task`] asks for it.
 ///
 /// # Errors
 /// [`ResumeRefusal`]: the first judgment that refuses. The notices said
@@ -373,6 +433,17 @@ pub fn continue_from(
     ask: &ResumeAsk<'_>,
     raw: &str,
     notice: &mut dyn FnMut(ResumeNotice),
+) -> Result<Continuation, ResumeRefusal> {
+    continue_within(ask, raw, notice, MAX_HELD_BYTES)
+}
+
+/// [`continue_from`], the resume holding at most `most` bytes of the values
+/// kept beside the journal.
+fn continue_within(
+    ask: &ResumeAsk<'_>,
+    raw: &str,
+    notice: &mut dyn FnMut(ResumeNotice),
+    most: u64,
 ) -> Result<Continuation, ResumeRefusal> {
     let unverified = trust(ask, raw, notice)?;
     let mut recovered = crate::recover::recover_events(raw, ask.label)
@@ -383,47 +454,55 @@ pub fn continue_from(
     if let Some(note) = recovered.skipped_note(ask.label) {
         notice(ResumeNotice::Skipped { note });
     }
-    let kept = crate::spill::rehydrate(&mut recovered.events, ask.journal);
-    if !kept.unresolved.is_empty() {
-        notice(ResumeNotice::Unresolved {
-            values: kept.unresolved,
+    // The frames of the run itself read back whole; those of its tasks as the fold holds them.
+    let of_the_run =
+        crate::spill::rehydrate_where(&mut recovered.events, ask.journal, |event, _| {
+            !of_a_task(event.kind)
         });
-    }
     let events = recovered.events;
     let compat = judge_recording(ask, &events, unverified.is_some(), notice)?;
-    // A journal of this workflow and project whose run was refused does not fold.
-    if refused_for_a_changed_guarded_file(&events) {
-        return Err(ResumeRefusal::Refused(
-            RefusedWhy::RefusedRun,
-            REFUSED_RUN.to_owned(),
-        ));
-    }
-    // Nor does a run a changed world stopped: its gates passed on a record that no longer
-    // vouches for the world, and continuing it would act on that world.
-    if stopped_for_a_changed_world(&events) {
-        return Err(ResumeRefusal::Refused(
-            RefusedWhy::WorldChanged,
-            WORLD_CHANGED_RUN.to_owned(),
-        ));
-    }
+    refuse_a_closed_run(&events)?;
     // Facts fold only after the trust, project, source and access judgments.
     let run_facts = recorded_facts(&events)
         .map_err(|message| ResumeRefusal::Refused(RefusedWhy::RecordUnreadable, message))?;
-    let fold = crate::resume::fold_plan(&events);
-    if fold.withheld > 0 {
-        notice(ResumeNotice::BytesWithheld {
-            count: fold.withheld,
-        });
+    let mut kept = HeldValues::beside(ask.journal, most);
+    let fold = crate::resume::fold_kept(&events, &mut kept);
+    let forced = (ask
+        .from
+        .map(|from| crate::resume::forced_by(ask.workflow, from)))
+    .transpose()
+    .map_err(|message| ResumeRefusal::Refused(RefusedWhy::FromUnknown, message))?
+    .unwrap_or_default();
+    // Before any notice: each says what runs again, and where this refuses nothing does.
+    let judged = unserved::judge(ask.workflow, &events, &fold, &forced, &mut kept)?;
+    let unresolved = [of_the_run.unresolved, kept.unresolved].concat();
+    if !unresolved.is_empty() {
+        notice(ResumeNotice::Unresolved { values: unresolved });
     }
-    let keyless = fold.keyless + fold.unreadable;
-    if fold.plan.is_empty() && fold.withheld == 0 {
-        notice(ResumeNotice::NoKeys);
-    } else if keyless > 0 {
-        notice(ResumeNotice::Keyless { count: keyless });
-    }
+    let nothing_kept = fold.plan.is_empty() && judged.done.is_empty();
+    judged.say(nothing_kept, notice);
     let mut plan = fold.plan;
-    // A standing consent record applies only in a fresh run (spec 10 (k)): the fold left out
-    // every gate one decided, and they ask again.
+    plan.extend(judged.done);
+    unserved::mark_effects(ask.workflow, &events, &mut plan);
+    let mut again = crate::resume::completed_outside(&events, &plan);
+    again.extend(fold.lost.iter().cloned());
+    again.retain(|task| {
+        !fold.standing_asked.contains(task)
+            && !forced.contains(task)
+            && !judged.secret.contains(task)
+            && (ask.workflow.tasks.iter()).any(|declared| declared.value.id.value == *task)
+    });
+    // Nothing serves a finished task whose record is lost, and a question that lets it run says
+    // that it ran once. `--from` names every finished task it runs again.
+    let marked = match ask.from {
+        None => fold.lost,
+        Some(_) => fold.finished,
+    };
+    for task in marked {
+        (plan.entry(task)).or_insert_with(nika_runtime::resume::PriorSuccess::run_again);
+    }
+    // A standing consent record applies only in a fresh run (spec 10 (k)): the fold withdrew
+    // every decision one took, and those gates ask again for what is left to run.
     if !fold.standing_asked.is_empty() {
         notice(ResumeNotice::StandingGatesAskAgain {
             tasks: fold.standing_asked,
@@ -437,8 +516,7 @@ pub fn continue_from(
         }
     }
     if let Some(from) = ask.from {
-        crate::resume::apply_from(&mut plan, ask.workflow, from)
-            .map_err(|message| ResumeRefusal::Refused(RefusedWhy::FromUnknown, message))?;
+        run_again_from(&mut plan, ask.workflow, from, notice)?;
     }
     Ok(Continuation {
         plan,
@@ -447,7 +525,51 @@ pub fn continue_from(
         compat,
         unverified,
         resumed_from: crate::resume::trace_run_id(&events),
+        again,
     })
+}
+
+/// Whether a frame of `kind` is one the fold reads for its task.
+fn of_a_task(kind: EventKind) -> bool {
+    matches!(
+        kind,
+        EventKind::TaskCompleted
+            | EventKind::TaskCacheHit
+            | EventKind::TaskFailed
+            | EventKind::TaskItems
+    )
+}
+
+/// A journal of this workflow and project whose run was refused does not
+/// fold. Nor does a run a changed world stopped: its gates passed on a record
+/// that no longer vouches for the world, and continuing it would act on that
+/// world.
+fn refuse_a_closed_run(events: &[Event]) -> Result<(), ResumeRefusal> {
+    let refused = |why, message: &str| Err(ResumeRefusal::Refused(why, message.to_owned()));
+    if refused_for_a_changed_guarded_file(events) {
+        return refused(RefusedWhy::RefusedRun, REFUSED_RUN);
+    }
+    if stopped_for_a_changed_world(events) {
+        return refused(RefusedWhy::WorldChanged, WORLD_CHANGED_RUN);
+    }
+    Ok(())
+}
+
+/// Apply `--from`, and say which finished tasks it runs again: a mail one of them sent is
+/// sent again.
+fn run_again_from(
+    plan: &mut ResumePlan,
+    workflow: &RawWorkflow,
+    from: &str,
+    notice: &mut dyn FnMut(ResumeNotice),
+) -> Result<(), ResumeRefusal> {
+    let tasks = crate::resume::run_again_from(plan, workflow, from)
+        .map_err(|message| ResumeRefusal::Refused(RefusedWhy::FromUnknown, message))?;
+    if !tasks.is_empty() {
+        let from = from.to_owned();
+        notice(ResumeNotice::FinishedRunAgain { from, tasks });
+    }
+    Ok(())
 }
 
 /// Whether the last terminal frame of `events` settled the run `failed` · `refused` with

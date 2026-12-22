@@ -1119,7 +1119,7 @@ pub fn nika_verb_agent::AgentImages::as_any(&self) -> &(dyn core::any::Any + 'st
 #[non_exhaustive] pub struct nika_verb_agent::AgentInput
 pub nika_verb_agent::AgentInput::cancel: core::option::Option<nika_types::cancel::CancelCtx>
 pub nika_verb_agent::AgentInput::cost_remaining_usd: core::option::Option<f64>
-pub nika_verb_agent::AgentInput::gate_answer: core::option::Option<serde_json::value::Value>
+pub nika_verb_agent::AgentInput::gate_answer: core::option::Option<nika_verb_agent::GateAnswer>
 pub nika_verb_agent::AgentInput::images: core::option::Option<nika_verb_agent::AgentImages>
 pub nika_verb_agent::AgentInput::max_tokens_total: core::option::Option<u64>
 pub nika_verb_agent::AgentInput::max_turns: core::option::Option<u32>
@@ -1293,6 +1293,41 @@ impl<T> dyn_clone::DynClone for nika_verb_agent::AgentVisionImage where T: core:
 pub fn nika_verb_agent::AgentVisionImage::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
 impl<T> nika_error::traits::AsAny for nika_verb_agent::AgentVisionImage where T: 'static
 pub fn nika_verb_agent::AgentVisionImage::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_verb_agent::GateAnswer
+pub nika_verb_agent::GateAnswer::value: serde_json::value::Value
+impl nika_verb_agent::GateAnswer
+pub fn nika_verb_agent::GateAnswer::new(value: serde_json::value::Value, ticket: alloc::sync::Arc<dyn nika_verb_agent::AskTicket>) -> Self
+impl core::clone::Clone for nika_verb_agent::GateAnswer
+pub fn nika_verb_agent::GateAnswer::clone(&self) -> nika_verb_agent::GateAnswer
+impl core::fmt::Debug for nika_verb_agent::GateAnswer
+pub fn nika_verb_agent::GateAnswer::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_verb_agent::GateAnswer
+impl<T, U> core::convert::Into<U> for nika_verb_agent::GateAnswer where U: core::convert::From<T>
+pub fn nika_verb_agent::GateAnswer::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_verb_agent::GateAnswer where U: core::convert::Into<T>
+pub type nika_verb_agent::GateAnswer::Error = core::convert::Infallible
+pub fn nika_verb_agent::GateAnswer::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_verb_agent::GateAnswer where U: core::convert::TryFrom<T>
+pub type nika_verb_agent::GateAnswer::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_verb_agent::GateAnswer::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_verb_agent::GateAnswer where T: core::clone::Clone
+pub type nika_verb_agent::GateAnswer::Owned = T
+pub fn nika_verb_agent::GateAnswer::clone_into(&self, target: &mut T)
+pub fn nika_verb_agent::GateAnswer::to_owned(&self) -> T
+impl<T> core::any::Any for nika_verb_agent::GateAnswer where T: 'static + ?core::marker::Sized
+pub fn nika_verb_agent::GateAnswer::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_verb_agent::GateAnswer where T: ?core::marker::Sized
+pub fn nika_verb_agent::GateAnswer::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_verb_agent::GateAnswer where T: ?core::marker::Sized
+pub fn nika_verb_agent::GateAnswer::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_verb_agent::GateAnswer where T: core::clone::Clone
+pub unsafe fn nika_verb_agent::GateAnswer::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_verb_agent::GateAnswer
+pub fn nika_verb_agent::GateAnswer::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_verb_agent::GateAnswer where T: core::clone::Clone
+pub fn nika_verb_agent::GateAnswer::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_verb_agent::GateAnswer where T: 'static
+pub fn nika_verb_agent::GateAnswer::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_verb_agent::GuardConfig
 pub nika_verb_agent::GuardConfig::error_streak_nudge: u32
 pub nika_verb_agent::GuardConfig::max_reflections: u32
@@ -1557,3 +1592,5 @@ pub trait nika_verb_agent::AgentObserver: core::marker::Send + core::marker::Syn
 pub fn nika_verb_agent::AgentObserver::on_event(&self, event: &nika_verb_agent::observe::AgentEvent)
 impl nika_verb_agent::observe::AgentObserver for nika_verb_agent::observe::NoopObserver
 pub fn nika_verb_agent::observe::NoopObserver::on_event(&self, _event: &nika_verb_agent::observe::AgentEvent)
+pub trait nika_verb_agent::AskTicket: core::marker::Send + core::marker::Sync
+pub fn nika_verb_agent::AskTicket::spend(&self, question: &str) -> core::result::Result<(), alloc::string::String>

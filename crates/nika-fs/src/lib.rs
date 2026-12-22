@@ -355,6 +355,24 @@ fn held_folder(folder: &Path) -> std::io::Result<OwnedDir> {
     held.create_below(&missing)
 }
 
+/// `write` the entry `name` in `folder`, held as [`held_folder`] holds it, off the async worker.
+async fn in_held_folder(
+    folder: &Path,
+    name: &str,
+    contents: &[u8],
+    write: fn(&OwnedDir, &str, &[u8]) -> std::io::Result<()>,
+) -> Result<(), FsError> {
+    let (folder, name, contents) = (folder.to_path_buf(), name.to_owned(), contents.to_vec());
+    tokio::task::spawn_blocking(move || {
+        let dir = held_folder(&folder).map_err(|e| FsError::from_io(&e, &folder))?;
+        write(&dir, &name, &contents).map_err(|e| FsError::from_io(&e, &folder.join(&name)))
+    })
+    .await
+    .map_err(|error| FsError::Io {
+        reason: format!("folder write worker failed: {error}"),
+    })?
+}
+
 impl FsWriteDyn for TokioFs {
     /// A write held to its folder: its deepest existing ancestor is walked refusing a link at
     /// every component and each missing folder is made through the held descriptor, owner-only;
@@ -368,20 +386,23 @@ impl FsWriteDyn for TokioFs {
         contents: &[u8],
         exclusive: bool,
     ) -> Result<(), FsError> {
-        let (folder, name, contents) = (folder.to_path_buf(), name.to_owned(), contents.to_vec());
-        tokio::task::spawn_blocking(move || {
-            let dir = held_folder(&folder).map_err(|e| FsError::from_io(&e, &folder))?;
-            let written = if exclusive {
-                dir.write_once_bytes(&name, &contents)
-            } else {
-                dir.write_atomic_bytes(&name, &contents)
-            };
-            written.map_err(|e| FsError::from_io(&e, &folder.join(&name)))
-        })
-        .await
-        .map_err(|error| FsError::Io {
-            reason: format!("folder write worker failed: {error}"),
-        })?
+        let write = if exclusive {
+            OwnedDir::write_once_bytes
+        } else {
+            OwnedDir::write_atomic_bytes
+        };
+        in_held_folder(folder, name, contents, write).await
+    }
+
+    /// [`OwnedDir::write_atomic_bytes_unsynced`] in the same held folder.
+    async fn write_in_folder_unsynced(
+        &self,
+        folder: &Path,
+        name: &str,
+        contents: &[u8],
+    ) -> Result<(), FsError> {
+        let write = OwnedDir::write_atomic_bytes_unsynced;
+        in_held_folder(folder, name, contents, write).await
     }
 
     /// Publish a completed sibling file with an exclusive hard link.

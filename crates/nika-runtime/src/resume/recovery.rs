@@ -43,8 +43,8 @@ pub(crate) fn recover_identity(
         .with_task_context(scope.with_namespace(), scope.item(), scope.index(), None);
     let value = expr::render_json(template, &projected).ok()?;
     let text = super::jcs_text(&value)?;
-    let secrets = super::secret_texts(scope.guarded().values());
-    let carries = |seen: &str| secrets.iter().any(|secret| seen.contains(secret.as_str()));
+    let secrets = super::HeldSecrets::new(&scope.guarded());
+    let carries = |seen: &str| secrets.found_in(seen);
     if carries(text.as_str()) || any_text(&value, &carries) {
         return None;
     }
@@ -154,8 +154,12 @@ pub(crate) fn unchanged(stamp: &ResumeStamp, prior: &PriorSuccess, mark: &PriorR
 /// Whether `task`'s definition this run is the one `prior` journaled,
 /// without its inputs. A recovery whose task still holds `recover:` is
 /// judged by its definition without the value of `recover:` where the
-/// journal carries that hash; every other record by the whole definition.
+/// journal carries that hash; every other record by the whole definition. A
+/// finished task whose record holds no definition hash is taken for the same.
 pub(crate) fn same_definition(task: &RawTask, prior: &PriorSuccess, ctx: &ResumeContext) -> bool {
+    if !prior.value_kept && prior.def_hash.is_empty() {
+        return true;
+    }
     let core = (prior.recovery.as_ref())
         .filter(|_| holds_recover(task))
         .and_then(|mark| mark.def_hash_core.as_deref());

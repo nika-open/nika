@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
-//! `nika_session::meaning` owns the Meaning view again (2026-10-07): the session is its only
-//! reader, and the view moved back from `nika_onboard::compile::meaning`, where it sat beside
-//! the compiler's ledger from 2026-09-28. This file is an external consumer: it compiles
-//! against the session path, reads the view's answers over a ledger and over a compiled
-//! outcome, and proves the session owns the items (their run-time names are the session's).
-//! Derived `Debug` output carries no path and reads as before the moves.
+//! `nika_session::meaning` names the Meaning view the member `nika-session-change` owns since
+//! 2026-12-22 (ADR-144), beside the review of the same candidate. The session is its only reader,
+//! and owned it from 2026-10-07. This file is an external consumer: it compiles against the
+//! session path, reads the view's answers over a ledger and over a compiled outcome, and proves
+//! which crate owns the items (their run-time names are the member's). Derived `Debug` output
+//! carries no path and reads as before the moves.
 #![allow(clippy::expect_used)]
 
 use std::any::type_name;
@@ -20,7 +20,7 @@ const ASSURANCE: fn(&Clause, Option<&str>) -> &'static str = meaning::assurance;
 const CLAUSES: fn(&nika_onboard::compile::CompileOutcome) -> Option<Vec<Clause>> = meaning::clauses;
 
 #[test]
-fn the_session_owns_the_meaning_view_and_reads_a_ledger_through_it() {
+fn the_session_keeps_the_meaning_view_and_reads_a_ledger_through_it() {
     let ledger = json!([
         {"kind": "effect", "state": "realized", "evidence": "écris-le", "realized_by": "t"},
         {"kind": "trigger", "state": "realized", "evidence": "daily", "realized_by": "requested_trigger"},
@@ -49,12 +49,12 @@ fn the_session_owns_the_meaning_view_and_reads_a_ledger_through_it() {
     assert!(meaning::render(&out).is_some_and(|view| view.contains("daily")));
 }
 
-/// The items' run-time names are the session's, no longer the onboarding surface's; derived
+/// The items' run-time names are the member's, no longer the session's; derived
 /// `Debug` output carries no path and reads as before.
 #[test]
-fn the_run_time_type_names_name_the_session() {
+fn the_run_time_type_names_name_the_member() {
     for name in [type_name::<Clause>(), type_name::<Disposition>()] {
-        assert!(name.starts_with("nika_session::meaning::"), "{name}");
+        assert!(name.starts_with("nika_session_change::meaning::"), "{name}");
     }
     assert_eq!(format!("{:?}", Disposition::NeedsAnswer), "NeedsAnswer");
     let clause =

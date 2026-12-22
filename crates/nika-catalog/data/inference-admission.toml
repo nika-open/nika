@@ -480,6 +480,51 @@ output_nano_per_token = 40000
 cached_nano_per_token = 200
 cache_write_nano_per_token = 10000
 
+# Claude Opus 5.6 and Sonnet 5.6 (released 2026-12-21): the pricing page and
+# each model page as fetched on 2026-12-22 (Opus 5.6 $4 input, $20 output,
+# $0.20 cache hit, $5 five-minute write; Sonnet 5.6 $2, $10, $0.10, $2.50; both
+# 1M context, read as 1,048,576, and 128K output), in their markdown form,
+# byte-stable across three fetches that day, whose saved bytes the hashes name.
+[[tariffs]]
+provider = "anthropic"
+billing_provider = "anthropic"
+currency = "USD"
+output_token_param = "max_tokens"
+model = "claude-opus-5-6"
+endpoints = ["https://api.anthropic.com/v1/messages"]
+source = "https://platform.claude.com/docs/en/about-claude/pricing.md"
+limits_source = "https://platform.claude.com/docs/en/models/opus-5-6/overview.md"
+route_source = "https://platform.claude.com/docs/en/api/messages"
+as_of = "2026-12-22"
+source_sha256 = "04f664dbf11c8bcafb8317f951666f3b4d736c542b754cb82b47c92933d7d5c2"
+limits_sha256 = "76acdbbd91bc87ec704cdba392267d2806073eed8c437a8fade1d7b2d773bfec"
+context_tokens = 1048576
+max_output_tokens = 128000
+input_nano_per_token = 4000
+output_nano_per_token = 20000
+cached_nano_per_token = 200
+cache_write_nano_per_token = 5000
+
+[[tariffs]]
+provider = "anthropic"
+billing_provider = "anthropic"
+currency = "USD"
+output_token_param = "max_tokens"
+model = "claude-sonnet-5-6"
+endpoints = ["https://api.anthropic.com/v1/messages"]
+source = "https://platform.claude.com/docs/en/about-claude/pricing.md"
+limits_source = "https://platform.claude.com/docs/en/models/sonnet-5-6/overview.md"
+route_source = "https://platform.claude.com/docs/en/api/messages"
+as_of = "2026-12-22"
+source_sha256 = "04f664dbf11c8bcafb8317f951666f3b4d736c542b754cb82b47c92933d7d5c2"
+limits_sha256 = "5a1f37fe6344862cdd1f6f95e363fe399aa0cacedbfcdcad0fd9164c56841995"
+context_tokens = 1048576
+max_output_tokens = 128000
+input_nano_per_token = 2000
+output_nano_per_token = 10000
+cached_nano_per_token = 100
+cache_write_nano_per_token = 2500
+
 # Claude Mythos 5.2 and 5.1: the pricing page and each model page of
 # 2026-11-24 (Mythos 5.2 $8 input, $40 output, $0.20 cache hit, $10
 # five-minute write; Mythos 5.1 $10, $50, $0.25, $12.50; both 1M context and

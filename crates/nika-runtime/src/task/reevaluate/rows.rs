@@ -75,7 +75,7 @@ pub(super) fn evaluate(
     let identity = fan_out_identity(&pairs);
     let held = mark.output_held && !withholds_bytes(&prior.output);
     let value = if held && identity.is_some() && identity == mark.recover_identity {
-        prior.output.clone()
+        Value::clone(&prior.output)
     } else {
         for (index, value) in values {
             if let Some(slot) = output.get_mut(index) {
@@ -119,7 +119,7 @@ fn row(
 /// to be replaced. `None` where a row an action gave withholds its bytes,
 /// or where the record holds no value while some row was not recovered.
 fn action_rows(prior: &PriorSuccess, mark: &PriorRecovery, total: usize) -> Option<Vec<Value>> {
-    match &prior.output {
+    match &*prior.output {
         Value::Array(rows) if rows.len() == total => {
             let held = (rows.iter().enumerate())
                 .filter(|(index, _)| !mark.rows.contains(index))

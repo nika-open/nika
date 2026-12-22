@@ -42,10 +42,13 @@
 mod connection_map;
 mod connection_rules;
 mod connections;
+mod findings;
 mod parse;
 
 #[cfg(test)]
 mod connection_tests;
+#[cfg(test)]
+mod read_tests;
 #[cfg(test)]
 mod tests;
 
@@ -66,6 +69,7 @@ pub use connection_rules::{
     is_mcp_transport_header, mcp_binding_refusal, mcp_catalog_refusal, mcp_catalog_remote,
     mcp_entry_kind, mcp_entry_url, proc_grant_reaches, project_write_reaches, secret_reaches,
 };
+pub use findings::refusals;
 pub use parse::parse;
 
 /// The one file name, at the discovered root.
@@ -533,11 +537,17 @@ impl ProjectError {
     /// A refusal over the file itself (discovery read failed).
     #[must_use]
     pub(crate) fn io(path: &Path, err: &std::io::Error) -> Self {
+        // Permissions are the fix of one refusal alone: a folder, a pipe, a link that loops, a
+        // file too big or not in UTF-8 is not a project file whatever it allows.
+        let first = if err.kind() == std::io::ErrorKind::PermissionDenied {
+            "fix the permissions, or remove the file"
+        } else {
+            "put a text file there (UTF-8, at most 1 MiB), or remove what is there"
+        };
         Self {
             kind: ProjectErrorKind::Unreadable,
             detail: format!("cannot read the project file: {err}"),
-            remedy: "fix the permissions, or remove the file — an absent file is pure defaults"
-                .to_owned(),
+            remedy: format!("{first} — an absent file is pure defaults"),
             line: None,
             path: Some(path.to_path_buf()),
         }

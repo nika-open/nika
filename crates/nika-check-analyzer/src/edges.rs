@@ -453,29 +453,60 @@ pub fn incoming_of(task: &RawTask) -> Vec<(String, EdgeKind)> {
 }
 
 /// A task's producer ids, by declaration order (`with:` refs then
-/// `after:` targets · deduped) — the certificate rows and the blast
-/// analyses read THIS, never a private AST walk.
+/// `after:` targets · deduped), as its own text names them: a `group.<name>`
+/// fold names no task here, its members being the workflow's to say
+/// ([`producers`]).
 #[must_use]
 pub fn producer_ids(task: &RawTask) -> Vec<String> {
+    producers_in(task, &[], &BTreeMap::new())
+}
+
+/// Every task's producer ids, in document order: [`producer_ids`], and the
+/// members of each group the task folds, where its `with:` folds it. The
+/// certificate rows and the walks that cut the graph or force its downstream
+/// read THIS, never a private AST walk.
+#[must_use]
+pub fn producers(tasks: &[Spanned<RawTask>]) -> Vec<Vec<String>> {
+    let members = group_members(tasks);
+    (tasks.iter())
+        .map(|task| producers_in(&task.value, tasks, &members))
+        .collect()
+}
+
+/// The producer ids of `task`, a group's being its `members` among `tasks`.
+fn producers_in(
+    task: &RawTask,
+    tasks: &[Spanned<RawTask>],
+    members: &BTreeMap<&str, Vec<usize>>,
+) -> Vec<String> {
     // First-seen order preserved (the certificate rows are order-stable);
     // dedup rides a set — a `Vec::contains` scan here was O(N²) on a wide
     // fan-in (10k `after:` entries ≈ 85 ms of `check` · the same class
     // reach.rs documents at Gate-11 F2).
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut out: Vec<String> = Vec::new();
+    let mut take = |id: &str| {
+        if seen.insert(id.to_owned()) {
+            out.push(id.to_owned());
+        }
+    };
     for (_key, value) in &task.with {
-        let mut refs = Vec::new();
+        let (mut refs, mut folds) = (Vec::new(), Vec::new());
         task_refs_in_value(&value.value, &mut refs);
-        for (id, _field) in refs {
-            if seen.insert(id.clone()) {
-                out.push(id);
-            }
+        group_refs_in_value(&value.value, &mut folds);
+        for (id, _field) in &refs {
+            take(id);
+        }
+        for member in (folds.iter())
+            .filter_map(|name| members.get(name.as_str()))
+            .flatten()
+            .filter_map(|&at| tasks.get(at))
+        {
+            take(&member.value.id.value);
         }
     }
     for (target, _pred) in &task.after {
-        if seen.insert(target.value.clone()) {
-            out.push(target.value.clone());
-        }
+        take(&target.value);
     }
     out
 }

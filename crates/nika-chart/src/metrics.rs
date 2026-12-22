@@ -48,6 +48,28 @@ pub fn truncate(text: &str, px: f64, max_px: f64) -> String {
     out
 }
 
+/// [`truncate`] that keeps the end of the text as well as its start: names that differ by their
+/// last word (`collector-eu`, `collector-us`) stay apart.
+pub(crate) fn truncate_middle(text: &str, px: f64, max_px: f64) -> String {
+    if measure(text, px) <= max_px {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let width = |kept: usize| {
+        let (head, tail) = (kept.div_ceil(2), kept / 2);
+        let kept = chars.iter().take(head).chain(chars.iter().rev().take(tail));
+        (kept.copied().map(char_w).sum::<f64>() + 0.9) * px * SLACK
+    };
+    let mut kept = 0;
+    while kept < chars.len() && width(kept + 1) <= max_px {
+        kept += 1;
+    }
+    let mut out: String = chars.iter().take(kept.div_ceil(2)).collect();
+    out.push('\u{2026}');
+    out.extend(chars.iter().skip(chars.len() - kept / 2));
+    out
+}
+
 #[cfg(test)]
 #[allow(
     clippy::expect_used,
@@ -74,5 +96,15 @@ mod tests {
     #[test]
     fn short_text_untouched() {
         assert_eq!(truncate("jq", 11.0, 80.0), "jq");
+    }
+
+    #[test]
+    fn truncate_middle_keeps_both_ends() {
+        let long = "aggregate-metrics-collector-eu";
+        let t = truncate_middle(long, 11.0, 90.0);
+        assert!(t.starts_with("agg") && t.ends_with("-eu"), "{t}");
+        assert!(measure(&t, 11.0) <= 90.0 + 11.0 * SLACK, "{t}");
+        assert_eq!(truncate_middle("jq", 11.0, 80.0), "jq");
+        assert_eq!(truncate_middle(long, 11.0, 1.0), "\u{2026}");
     }
 }

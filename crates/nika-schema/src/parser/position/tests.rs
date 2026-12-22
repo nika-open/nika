@@ -223,24 +223,12 @@ fn a_yaml_refusal_after_a_bom_sits_three_bytes_on() {
     }
 }
 
-/// The lines the pre-parse bounds judge are split where the reader splits one: `\r\n` once,
-/// a lone `\r`, a `\n`, each line with the byte offset where it starts.
-#[test]
-fn the_bounds_split_lines_where_the_reader_does() {
-    let lines: Vec<(usize, &str)> = super::yaml_lines("a\r\nb\rc\nd").collect();
-    assert_eq!(lines, [(0, "a"), (3, "b"), (5, "c"), (7, "d")]);
-    assert_eq!(super::yaml_lines("").collect::<Vec<_>>(), [(0, "")]);
-    assert_eq!(
-        super::yaml_lines("x\n").collect::<Vec<_>>(),
-        [(0, "x"), (2, "")]
-    );
-}
-
-/// Both stack-safety bounds hold whichever break ends the lines: a file whose lines end at a
-/// lone `\r` or at `\r\n` is refused on the same line, with the same bound, as its `\n` twin.
+/// Every stack-safety bound holds whichever break ends the lines: a file whose lines end at
+/// a lone `\r` or at `\r\n` is refused on the same line, with the same bound, as its `\n`
+/// twin.
 #[test]
 fn the_stack_safety_bounds_hold_on_every_line_end() {
-    use crate::parser::{MAX_COMPACT_BLOCK_RUN, MAX_INDENT_BYTES};
+    use nika_vocab::source_bounds::{MAX_COMPACT_BLOCK_RUN, MAX_DOCUMENT_DEPTH, MAX_INDENT_BYTES};
     let refusal = |src: &str| match parse(src, FileId::new(0), ParseMode::Strict) {
         Err(SchemaError::YamlSyntax { message, .. }) => message,
         other => panic!("expected a bound's refusal, got {other:?}"),
@@ -256,6 +244,18 @@ fn the_stack_safety_bounds_hold_on_every_line_end() {
         let message = refusal(&indent);
         assert!(
             message.starts_with("line 2 is indented") && message.contains("stack-safety bound"),
+            "{br:?}: {message}"
+        );
+        let mut nested = String::new();
+        for i in 0..=MAX_DOCUMENT_DEPTH {
+            nested.push_str(&" ".repeat(i));
+            nested.push_str("k:");
+            nested.push_str(br);
+        }
+        let message = refusal(&nested);
+        assert!(
+            message.starts_with(&format!("line {} nests", MAX_DOCUMENT_DEPTH + 1))
+                && message.contains("stack-safety bound"),
             "{br:?}: {message}"
         );
     }

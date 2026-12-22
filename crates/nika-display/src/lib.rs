@@ -23,6 +23,7 @@
 /// Typed preparation activity and its compatible text presentation.
 pub mod activity;
 mod check_journey;
+pub use check_journey::{journey_leaves, journey_words};
 mod check_laws;
 mod check_models;
 pub mod check_render;
@@ -38,6 +39,7 @@ pub mod front_door;
 pub mod fruit;
 mod item_pages;
 pub mod model_scope;
+mod pause_facts;
 pub mod picture;
 pub mod project_render;
 pub mod render;

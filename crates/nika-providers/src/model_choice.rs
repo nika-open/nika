@@ -266,8 +266,8 @@ fn route_models(probe: Option<&ProviderProbe>, provider: &str) -> Vec<String> {
 }
 
 /// The model names a route lists for `provider`: its observed listing; else the catalogue's
-/// (row ids, then priced ids; a model whose price row is deprecated is retired upstream and never
-/// offered) on a vendor endpoint, a seat or the mock; else none.
+/// (row ids, then priced ids; a model its provider retired, or whose price row is deprecated, is
+/// never offered) on a vendor endpoint, a seat or the mock; else none.
 fn listed_models(probe: Option<&ProviderProbe>, provider: &str) -> Vec<String> {
     let listing = probe.and_then(|p| p.readiness.model_listing.as_ref());
     if let Some(listing) = listing.filter(|l| l.protocol_compatible == Some(true)) {
@@ -288,7 +288,7 @@ fn listed_models(probe: Option<&ProviderProbe>, provider: &str) -> Vec<String> {
     };
     let mut seen = BTreeSet::new();
     let kept = row.iter().map(|m| m.model).filter(|n| !retired(n));
-    let names = kept.chain(priced);
+    let names = (kept.chain(priced)).filter(|n| !crate::profile::retired(provider, n));
     let fresh = names.filter(|n| seen.insert(*n));
     fresh.map(str::to_owned).collect()
 }

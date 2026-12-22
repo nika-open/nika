@@ -132,7 +132,8 @@ async fn an_mcp_approval_pauses_even_under_exec_true() {
     };
     assert_eq!(
         question,
-        "no tool named · execute: the harness's own MCP call server `web`, tool `fetch`"
+        "no tool named · execute: the harness's own MCP call server `web`, tool `fetch` · one call, \
+             its arguments not known to Nika"
     );
     assert!(
         verdicts.lock().expect("verdict lock").is_empty(),
@@ -169,7 +170,7 @@ async fn an_escalated_command_is_refused_never_paused() {
         completed("done"),
     ];
     let mut input = AgentInput::new("try");
-    input.gate_answer = Some(serde_json::Value::Bool(true));
+    input.gate_answer = Some(crate::GateAnswer::to_any_ask(true));
     let observer = VecObserver::default();
     run_on_harness(&seat_with(tape), input, &observer)
         .await
@@ -204,7 +205,7 @@ async fn the_operator_answers_an_mcp_approval() {
         completed("done"),
     ];
     let mut input = exec_any();
-    input.gate_answer = Some(serde_json::Value::Bool(true));
+    input.gate_answer = Some(crate::GateAnswer::to_any_ask(true));
     let observer = VecObserver::default();
     run_on_harness(&seat_with(tape), input, &observer)
         .await
@@ -229,6 +230,57 @@ async fn the_operator_answers_an_mcp_approval() {
         .expect("the verdict is witnessed");
     assert_eq!(spent.len(), 1, "{events:?}");
     assert!(spent[0] < judged_at, "{events:?}");
+}
+
+/// The operator's answer decides the ask it was given to and no other: a session that asks
+/// something else first pauses again on that ask, the harness is granted nothing, and the
+/// answer is not spent.
+#[tokio::test]
+async fn an_answer_never_reaches_another_ask() {
+    let verdicts = Arc::new(Mutex::new(Vec::new()));
+    let asked = HarnessEscalation::new().with_mcp("server `prod`, tool `delete`");
+    let tape = vec![
+        escalation(
+            ("no tool named · execute", "execute"),
+            asked,
+            Arc::clone(&verdicts),
+        ),
+        completed("never reached"),
+    ];
+    let mut input = exec_any();
+    input.gate_answer = Some(crate::GateAnswer::given_to(
+        "no tool named · execute: the harness's own MCP call server `docs`, tool `search` · one call, \
+             its arguments not known to Nika",
+        true,
+    ));
+    let observer = VecObserver::default();
+    let err = run_on_harness(&seat_with(tape), input, &observer)
+        .await
+        .expect_err("another ask is put to a person");
+    let VerbAgentError::HarnessGate { question, .. } = &err else {
+        panic!("the ask hits the gate, got {err:?}");
+    };
+    assert_eq!(
+        question,
+        "no tool named · execute: the harness's own MCP call server `prod`, tool `delete` · one call, \
+             its arguments not known to Nika"
+    );
+    assert!(
+        verdicts.lock().expect("verdict lock").is_empty(),
+        "the harness hears no verdict"
+    );
+    let frames = judged(&observer);
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    assert_eq!((frames[0].0, frames[0].2), ("tools", "escalate"));
+    assert!(
+        frames[0].3.contains("given to another ask"),
+        "the witness says why the answer was not read: {frames:?}"
+    );
+    let events = observer.0.lock().expect("observer lock");
+    assert!(
+        !(events.iter()).any(|e| matches!(e, AgentEvent::GateAnswerSpent)),
+        "{events:?}"
+    );
 }
 
 /// B5 · an ask inside the grants spends no answer: only an ask the answer decides does.
@@ -260,7 +312,7 @@ async fn an_ask_inside_the_grants_spends_no_answer() {
         ));
         p
     });
-    input.gate_answer = Some(serde_json::Value::Bool(true));
+    input.gate_answer = Some(crate::GateAnswer::to_any_ask(true));
     let observer = VecObserver::default();
     run_on_harness(&seat_with(tape), input, &observer)
         .await

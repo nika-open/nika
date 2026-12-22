@@ -116,6 +116,10 @@ pub struct SecretUse {
     /// computed at run has none, and no `host:` can pin it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pins: Vec<String>,
+    /// Whether it reaches a host its rules do not pin, judged on the rules a
+    /// send uses (`destination::pinned`): the grade's read, off the wire.
+    #[serde(skip)]
+    pub(crate) unpinned: bool,
 }
 
 /// One sourced retention fact of a cloud endpoint in the journey.
@@ -255,7 +259,11 @@ pub(crate) fn collect(wf: &RawWorkflow, flow: &FlowFacts) -> DataJourney {
         .filter(|d| d.kind == "fs.write")
         .map(|d| d.target.clone())
         .collect();
-    let secrets_used = secret_uses(wf, secret_reach, &task_external);
+    let hosts: BTreeSet<&str> = (endpoints.keys())
+        .filter(|(kind, _)| *kind == "net.http")
+        .map(|(_, host)| host.as_str())
+        .collect();
+    let secrets_used = secret_uses(wf, secret_reach, &task_external, &hosts);
     let consents = consents_of(wf);
     let trace_retention = retention_facts(&model_endpoints);
     let classification = classify(&sources, &writes, &secrets_used);
@@ -598,6 +606,7 @@ fn secret_uses(
     wf: &RawWorkflow,
     secret_reach: BTreeMap<String, Reach>,
     task_external: &BTreeMap<String, BTreeSet<String>>,
+    hosts: &BTreeSet<&str>,
 ) -> Vec<SecretUse> {
     secret_reach
         .into_iter()
@@ -624,12 +633,20 @@ fn secret_uses(
                 .chain(&reach.paths)
                 .cloned()
                 .collect();
-            let consents = wf
-                .secrets
-                .iter()
+            let rules = (wf.secrets.iter())
                 .find(|(n, _)| n.value == name)
-                .map(|(_, decl)| decl.value.egress.iter().map(|r| r.to.clone()).collect())
+                .map(|(_, decl)| decl.value.egress.as_slice())
                 .unwrap_or_default();
+            let consents = rules.iter().map(|r| r.to.clone()).collect();
+            let to_a_host = |id: &String| {
+                let sent_to = task_external.get(id).filter(|_| reach.effects.contains(id));
+                (sent_to.into_iter().flatten()).any(|d| hosts.contains(d.as_str()))
+            };
+            let sends: Vec<&RawAction> = (wf.tasks.iter())
+                .filter(|task| to_a_host(&task.value.id.value))
+                .map(|task| &task.value.action)
+                .collect();
+            let unpinned = !sends.is_empty() && !crate::destination::pinned(rules, &name, &sends);
             // A pin narrows a rule for a send: only the tasks whose effect it reaches have one.
             let pins = host_pins(wf, &name, &reach.effects);
             SecretUse {
@@ -640,6 +657,7 @@ fn secret_uses(
                 routes: reach.routes.into_iter().collect(),
                 consents,
                 pins,
+                unpinned,
             }
         })
         .collect()

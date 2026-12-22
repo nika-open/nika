@@ -50,6 +50,16 @@ pub(crate) fn path_glob_contains(wide: &str, narrow: &str) -> bool {
     )
 }
 
+/// Whether every path the glob `narrow` admits is admitted by `wide`, for two ABSOLUTE globs whose
+/// literal part has its links already followed: with no link left to follow, comparing the names
+/// is comparing the places. `false` for any other spelling (relative, home-anchored, a `..` left
+/// in it), whose place the names alone do not say.
+#[must_use]
+pub fn resolved_glob_contains(wide: &str, narrow: &str) -> bool {
+    let resolved = |glob: &str| glob.starts_with('/') && !glob.split('/').any(|seg| seg == "..");
+    resolved(wide) && resolved(narrow) && segments_contain(&pattern(wide), &pattern(narrow))
+}
+
 /// A normalized glob's segments with `**` runs collapsed — the shape
 /// [`crate::glob_admits`] walks.
 fn pattern(glob: &str) -> Vec<&str> {
@@ -137,7 +147,7 @@ pub(crate) fn tool_glob_contains(wide: &str, narrow: &str) -> bool {
 /// Whether the parts of `wide` take every part of `narrow`, in order: one
 /// forward pass, `reached[j]` holding when the parts of `wide` read so far
 /// take `narrow[..j]`. O(|wide|·|narrow|).
-fn covers(wide: &[Tok], narrow: &[Tok]) -> bool {
+pub(crate) fn covers(wide: &[Tok], narrow: &[Tok]) -> bool {
     let mut reached = vec![false; narrow.len() + 1];
     let mut next = reached.clone();
     reached[0] = true;
@@ -264,6 +274,25 @@ mod tests {
         }
         for same in ["../shared/**", "/srv/app/**", "~/x"] {
             assert!(path_glob_contains(same, same), "{same}");
+        }
+    }
+
+    /// Once its links are followed an absolute glob names places, so the names are compared.
+    #[test]
+    fn two_resolved_globs_are_compared_by_their_names() {
+        assert!(resolved_glob_contains("/srv/app/**", "/srv/app/cache/x"));
+        assert!(resolved_glob_contains("/srv/app/**", "/srv/app"));
+        assert!(resolved_glob_contains("/srv/*.csv", "/srv/a*.csv"));
+        assert!(resolved_glob_contains("/**", "/etc/passwd"));
+        assert!(!resolved_glob_contains("/srv/app/**", "/srv/apps/x"));
+        assert!(!resolved_glob_contains("/srv/app/x", "/srv/app/**"));
+        for (wide, narrow) in [
+            ("/srv/app/**", "/srv/app/../x"),
+            ("/srv/../**", "/srv/x"),
+            ("./srv/**", "./srv/x"),
+            ("~/**", "~/x"),
+        ] {
+            assert!(!resolved_glob_contains(wide, narrow), "{narrow} ⊄ {wide}");
         }
     }
 

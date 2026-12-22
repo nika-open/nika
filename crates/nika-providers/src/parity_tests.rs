@@ -223,6 +223,41 @@ async fn every_wired_profile_streams_deltas_then_exactly_one_done() {
     }
 }
 
+/// What a person reads of a 401 on every wire: the refused key first, with the check that judges
+/// it where one exists, then the pins that keep a rehearsal from it. A keyless local route sent no
+/// key, so it reads as an authentication failure.
+fn a_refusal_names_its_key_first(id: &str, requires_key: bool, shown: &str) {
+    // Which key is the machine's to say: the variable it sets, or « this call sent ».
+    let first = if requires_key {
+        "the provider refused the key "
+    } else {
+        "authentication failed "
+    };
+    assert!(shown.starts_with(first), "[{id}] {shown}");
+    assert!(shown.contains("(HTTP 401)"), "[{id}] {shown}");
+    // The keyed profiles without a free listing check (`key_check_target`) never send a
+    // person to a command that would answer « not checked ».
+    let checked = [
+        "anthropic",
+        "openai",
+        "xai",
+        "deepseek",
+        "mistral",
+        "groq",
+        "openrouter",
+        "gemini",
+    ]
+    .contains(&id);
+    assert_eq!(
+        shown.contains("nika doctor --ping"),
+        checked,
+        "[{id}] {shown}"
+    );
+    for lesson in ["--model mock/echo", "per-task", "--access <seat>"] {
+        assert!(shown.contains(lesson), "[{id}] missing {lesson}: {shown}");
+    }
+}
+
 #[tokio::test]
 async fn every_wired_profile_stream_maps_401_to_auth_failed() {
     for (id, _wire, requires_key) in wired_http_profiles() {
@@ -250,17 +285,7 @@ async fn every_wired_profile_stream_maps_401_to_auth_failed() {
             !err.is_transient(),
             "auth refusal is not a retryable transport error"
         );
-        for lesson in [
-            "does not probe",
-            "--model mock/echo",
-            "per-task",
-            "--access <seat>",
-        ] {
-            assert!(
-                err.to_string().contains(lesson),
-                "[{id}] missing {lesson}: {err}"
-            );
-        }
+        a_refusal_names_its_key_first(id, requires_key, &err.to_string());
     }
 }
 
@@ -290,17 +315,7 @@ async fn every_wired_profile_maps_401_to_auth_failed() {
             !err.is_transient(),
             "auth refusal is not a retryable transport error"
         );
-        for lesson in [
-            "does not probe",
-            "--model mock/echo",
-            "per-task",
-            "--access <seat>",
-        ] {
-            assert!(
-                err.to_string().contains(lesson),
-                "[{id}] missing {lesson}: {err}"
-            );
-        }
+        a_refusal_names_its_key_first(id, requires_key, &err.to_string());
     }
 }
 
@@ -787,4 +802,70 @@ async fn every_wired_profile_preserves_quota_failure_without_usage_or_retry() {
             assert!(key_shown != requires_key, "key visibility per route");
         }
     }
+}
+
+/// The words of a provider's refusal never hold the key: every wire, buffered and streamed, on a
+/// status of its own and inside a stream.
+#[tokio::test]
+async fn the_words_of_a_refusal_never_hold_the_key() {
+    const KEY: &str = "test-Zq7Rt9LmXw2Vb4Nc6Kd8Pf1Gh3Js5";
+    let mut wrong = std::collections::BTreeSet::new();
+    let mut holds_no_key = |place: &str, error: &ProviderError| {
+        let shown = format!("{error} {error:?}");
+        let held = (0..=KEY.len() - 6).any(|at| shown.contains(&KEY[at..at + 6]));
+        if held || !shown.contains("[withheld]") {
+            wrong.insert(place.to_owned());
+        }
+    };
+    let on = |fake: &Arc<FakeHttp>, id: &str| {
+        let config = ProvidersConfig::new().with_key(id, Secret::new(KEY));
+        ProviderRegistry::new(Arc::clone(fake), config)
+            .resolve(&format!("{id}/test-model"))
+            .expect("resolves")
+    };
+    let mut said = vec![
+        format!("{KEY} is refused"),
+        format!("the key {KEY} is refused"),
+        format!("refused, starts with {}", &KEY[..9]),
+        format!("refused, holds {}", &KEY[12..24]),
+        format!("refused, ends with {}", &KEY[KEY.len() - 9..]),
+    ];
+    said.extend([370, 385, 388].map(|before| format!("{}{KEY} refused", "-".repeat(before))));
+    for said in said {
+        let body = serde_json::json!({ "error": { "message": said } }).to_string();
+        for status in [400, 401, 402, 403, 404, 429, 500, 529] {
+            let error =
+                crate::wire::status_error(status, body.as_bytes(), None, Some(&Secret::new(KEY)));
+            holds_no_key(&status.to_string(), &error);
+        }
+        for (id, _, _) in wired_http_profiles() {
+            for status in [400, 401, 403] {
+                let fake = FakeHttp::with_json(status, &body);
+                let error = on(&fake, id).infer(request()).await.expect_err("refused");
+                holds_no_key(&format!("{id} {status}"), &error);
+                let fake = FakeHttp::with_stream(status, &body, 64);
+                let Err(error) = on(&fake, id).infer_stream(request()).await else {
+                    panic!("{id}: the open is refused");
+                };
+                holds_no_key(&format!("{id} {status} streamed"), &error);
+            }
+        }
+        for (id, frame) in [
+            (
+                "anthropic",
+                serde_json::json!({ "type": "error", "error": { "type": "x", "message": said } }),
+            ),
+            (
+                "gemini",
+                serde_json::json!({ "error": { "code": 400, "message": said } }),
+            ),
+        ] {
+            let fake = FakeHttp::with_stream(200, &format!("data: {frame}\n\n"), 64);
+            let stream = (on(&fake, id).infer_stream(request()).await).expect("opens");
+            let events = collect(stream).await;
+            let error = (events.iter()).find_map(|event| event.as_ref().err());
+            holds_no_key(&format!("{id} in its stream"), error.expect("an error"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

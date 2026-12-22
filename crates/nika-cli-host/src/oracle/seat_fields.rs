@@ -15,6 +15,13 @@
 //!   a `vision:` input refuses at run (NIKA-432), so it blocks RUN READY here. Its remedy names
 //!   the ACP one-shot only when that session would carry the whole task. A seat with no direct
 //!   one-shot is again the access line's refusal;
+//! - an `infer:` that can only ride the Codex seat's direct one-shot is refused at run when
+//!   the installed `codex` answers a version the engine refuses (NIKA-INFER-001): `check` reads
+//!   that version as the Session does (one bounded `--version`, no prompt) and blocks RUN READY
+//!   with the way out, the seat's ACP one-shot (`native_refused`);
+//! - an `infer:` on any seat, in a workflow that names its state folder, is refused before the
+//!   seat starts (spec 10 §The state folder · NIKA-AUTH-013), so it blocks RUN READY here by the
+//!   run's own judgement (`infer_seat_refusal`);
 //! - an `agent:` on a seat refuses a `tools:` whitelist (NIKA-465): the harness runs its own;
 //!   so do a `max_turns` on a seat that is sent no turn limit (all but `claude-code`, which
 //!   is sent it) and a `temperature` on any seat, both refused at run before anything is sent;
@@ -34,9 +41,12 @@
 use std::collections::BTreeSet;
 
 use nika_check::CheckReport;
+use nika_check::analyzer::state_folder::infer_seat_refusal;
 use nika_providers::ExecutionAccessPlan;
 use nika_runtime::TaskSeat;
-use nika_schema::raw::{RawAction, RawAgentAction, RawInferAction, RawWorkflow, VisionInput};
+use nika_schema::raw::{
+    RawAction, RawAgentAction, RawInferAction, RawTask, RawWorkflow, VisionInput,
+};
 use nika_types::access::HarnessRuntime;
 
 /// The seat judgement of one verdict.
@@ -72,27 +82,119 @@ pub(super) fn judge(
     let mut out = SeatFields::default();
     for task in &wf.tasks {
         let id = task.value.id.value.as_str();
-        let model = (report.requirements.models.iter())
-            .find(|req| req.tasks.iter().any(|t| t == id))
-            .map_or("", |req| req.model.as_str());
-        // The block a remedy names: the task's own `access:`, else the run's.
-        let block = nika_schema::selection::Selection::of_task(wf, &task.value)
-            .filter(nika_schema::selection::Selection::is_own)
-            .map_or("run.access", |_| match &task.value.action {
-                RawAction::Infer(_) => "infer.access",
-                _ => "agent.access",
-            });
-        for seat in nika_runtime::task_seats(wf, &task.value, model, plan) {
-            judge_task(&mut out, (id, block), &task.value.action, seat.as_ref());
+        let block = block_of(wf, &task.value);
+        for seat in seats_of(wf, report, plan, &task.value) {
+            judge_task(&mut out, wf, (id, block), &task.value.action, seat.as_ref());
         }
     }
     out
+}
+
+/// The seat of each route `plan` gives `task` ([`nika_runtime::task_seats`]), for the model a
+/// check reads for it.
+fn seats_of(
+    wf: &RawWorkflow,
+    report: &CheckReport,
+    plan: &ExecutionAccessPlan,
+    task: &RawTask,
+) -> Vec<Option<TaskSeat>> {
+    let model = (report.requirements.models.iter())
+        .find(|req| req.tasks.contains(&task.id.value))
+        .map_or("", |req| req.model.as_str());
+    nika_runtime::task_seats(wf, task, model, plan)
+}
+
+/// The block a remedy names: the task's own `access:`, else the run's.
+fn block_of(wf: &RawWorkflow, task: &RawTask) -> &'static str {
+    nika_schema::selection::Selection::of_task(wf, task)
+        .filter(nika_schema::selection::Selection::is_own)
+        .map_or("run.access", |_| match &task.action {
+            RawAction::Infer(_) => "infer.access",
+            _ => "agent.access",
+        })
+}
+
+/// The seat whose direct one-shot is admitted by the version of its program.
+const VERSIONED_SEAT: &str = "codex";
+
+/// The blocker of each `infer:` of `wf` that every route of `plan` sends to the Codex seat's
+/// direct one-shot, when the version `codex` answers on this machine is one the engine refuses:
+/// the run would refuse the task before its prompt (#2493). A task another route can serve (a
+/// `fallback:` list, a member of a choice) is not blocked. The version is read once, and only
+/// when a task rides that one-shot; a version not read is unknown, never refused.
+#[must_use]
+pub(super) fn native_refused(
+    wf: &RawWorkflow,
+    report: &CheckReport,
+    plan: &ExecutionAccessPlan,
+) -> Vec<String> {
+    let riding: Vec<(&RawTask, &RawInferAction)> = (wf.tasks.iter())
+        .filter_map(|task| match &task.value.action {
+            RawAction::Infer(infer) if rides_native(&seats_of(wf, report, plan, &task.value)) => {
+                Some((&task.value, &**infer))
+            }
+            _ => None,
+        })
+        .collect();
+    if riding.is_empty() {
+        return Vec::new();
+    }
+    let Some(why) = native_version_refusal() else {
+        return Vec::new();
+    };
+    (riding.into_iter())
+        .map(|(task, infer)| native_blocker(&task.id.value, block_of(wf, task), infer, &why))
+        .collect()
+}
+
+/// Whether every route of a task is the versioned seat's direct one-shot.
+fn rides_native(seats: &[Option<TaskSeat>]) -> bool {
+    let native = |seat: &TaskSeat| seat.seat == VERSIONED_SEAT && !seat.over_acp;
+    !seats.is_empty() && seats.iter().all(|seat| seat.as_ref().is_some_and(native))
+}
+
+/// The line of one task: why the direct one-shot is refused here, then the declaration that
+/// reaches the same seat over ACP, with what that session would refuse in this task named, so
+/// following the remedy meets no second refusal.
+fn native_blocker(id: &str, block: &str, infer: &RawInferAction, why: &str) -> String {
+    let seat = VERSIONED_SEAT;
+    let refused = acp_uncarried(infer, one_shot(seat).unwrap_or(false));
+    let drop = if refused.is_empty() {
+        String::new()
+    } else {
+        format!(
+            ", without {} (that session carries none)",
+            refused.join(" · ")
+        )
+    };
+    format!(
+        "seat · `{id}` is an infer: on `{seat}`'s direct one-shot, which the run refuses before \
+         anything is sent (NIKA-INFER-001): {why} — declare `{block}: {{ via: {seat}, protocol: \
+         acp }}`{drop}, or an API route"
+    )
+}
+
+/// How long a check waits for that version before it reads it unknown.
+#[cfg(feature = "access-harness")]
+const NATIVE_VERSION_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Why the engine refuses the installed `codex`, read as the Session reads it.
+#[cfg(feature = "access-harness")]
+fn native_version_refusal() -> Option<String> {
+    nika_harness::infer::codex_native_refusal(NATIVE_VERSION_LIMIT)
+}
+
+/// Without the adapters there is no seat to ride: the access line refuses it.
+#[cfg(not(feature = "access-harness"))]
+const fn native_version_refusal() -> Option<String> {
+    None
 }
 
 /// One task of `action` on one of its routes: `seat` the seat it rides, if any, and `block` the
 /// selection block a remedy names.
 fn judge_task(
     out: &mut SeatFields,
+    wf: &RawWorkflow,
     (id, block): (&str, &str),
     action: &RawAction,
     seat: Option<&TaskSeat>,
@@ -103,6 +205,15 @@ fn judge_task(
     match (action, seat) {
         (RawAction::Infer(infer), Some(seat)) => {
             out.seated.insert(id.to_owned());
+            if let Some(why) = infer_seat_refusal(wf, seat) {
+                out.blockers.push(format!(
+                    "seat · `{id}` is an infer: on `{seat}`: {why}, so the run refuses it before \
+                     the seat starts (NIKA-AUTH-013) — give the task a model provider's API \
+                     (`infer.access: {{ via: <provider>, protocol: api }}`), or ask in a second \
+                     workflow that names no state folder"
+                ));
+                return;
+            }
             if !acp {
                 out.blockers.extend(direct_vision(id, seat, infer));
                 return;

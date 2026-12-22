@@ -18,8 +18,9 @@ pub struct InferenceRoute {
     /// Full final URL, including path: exact in-memory identity. Durable forms name its origin.
     pub endpoint: String,
     /// Models the route's own tariff names as served for `model` (a dated
-    /// snapshot its replies report), each answering this same route. Empty
-    /// when no tariff names one: only `model` answers.
+    /// snapshot its replies report), each answering this same route, and the
+    /// model that answered a retired `model` when its provider's page says it
+    /// does. Empty when nothing names one: only `model` answers.
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Vec::is_empty")
@@ -38,7 +39,7 @@ impl InferenceRoute {
         }
     }
 
-    /// The models the route's tariff names as served for its model.
+    /// The models served for this route's model ([`Self::served_models`]).
     #[must_use]
     pub fn with_served_models(mut self, served_models: Vec<String>) -> Self {
         self.served_models = served_models;
@@ -46,7 +47,7 @@ impl InferenceRoute {
     }
 
     /// Whether a reply naming `model` answered this route: its exact model or
-    /// one its tariff names as served for it.
+    /// one served for it.
     #[must_use]
     pub fn answered_by(&self, model: &str) -> bool {
         model == self.model || self.served_models.iter().any(|served| served == model)

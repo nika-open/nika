@@ -26,24 +26,6 @@ use nika_schema::raw::{RawAction, RawTask, RawWorkflow};
 
 use crate::McpCost;
 
-/// `Some(refusal)` when the `--max-cost-usd` floor exceeds the budget —
-/// pure, so the operator-facing gate is unit-testable. A floor AT the
-/// budget passes (spending exactly the budget is not over it). The
-/// budget floor is a launch gate of the same family as
-/// required-input admission (refuse BEFORE any spend — descended
-/// from the run verb's budget preflight 2026-07-22).
-#[must_use]
-pub fn floor_refusal(floor: f64, budget: f64) -> Option<String> {
-    (floor > budget).then(|| {
-        format!(
-            "refusing to start: the workflow's unavoidable cost floor \
-             ${floor:.6} exceeds --max-cost-usd ${budget:.6} (cheapest \
-             static path · gates closed · first-try) — raise the budget \
-             or trim the workflow (`nika check` shows the envelope)\n"
-        )
-    })
-}
-
 /// Per-task cost envelope.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[non_exhaustive]
@@ -333,19 +315,22 @@ impl CostCeiling {
         let composed: f64 = (self.composed.iter())
             .map(|call| call.min_path_total_usd)
             .sum();
-        let tasks: f64 = (self.tasks.iter())
-            .map(|task| {
-                let checked = task.min_path_usd.unwrap_or(0.0);
-                let model = start(task).and_then(|at| task.routes.get(at));
-                match model.and_then(|m| route_call_usd(m, task.max_tokens)) {
-                    Some(_) if task.gated => 0.0,
-                    #[allow(clippy::cast_precision_loss)]
-                    Some(per_call) => per_call * task.iterations as f64,
-                    None => checked,
-                }
-            })
-            .sum();
+        let tasks: f64 = (self.tasks.iter()).map(|task| task.start_usd(&start)).sum();
         tasks + composed
+    }
+}
+
+impl TaskCost {
+    /// What this task adds to [`CostCeiling::min_path_from`].
+    pub(crate) fn start_usd(&self, start: impl Fn(&TaskCost) -> Option<usize>) -> f64 {
+        let checked = self.min_path_usd.unwrap_or(0.0);
+        let model = start(self).and_then(|at| self.routes.get(at));
+        match model.and_then(|m| route_call_usd(m, self.max_tokens)) {
+            Some(_) if self.gated => 0.0,
+            #[allow(clippy::cast_precision_loss)]
+            Some(per_call) => per_call * self.iterations as f64,
+            None => checked,
+        }
     }
 }
 

@@ -23,7 +23,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use nika_schema::raw::RawWorkflow;
-use nika_schema::types::VarDecl;
+use nika_schema::types::{VarDecl, first_misfit};
+use nika_types::types::{NikaType, Primitive, parse_type};
 use serde_json::Value;
 
 /// The validated `--var` surface (F-P13): the bound values AND the
@@ -128,6 +129,73 @@ pub fn coerce_literal(decl: &VarDecl, text: &str) -> Result<Value, Misfit> {
             Ok(serde_json::from_str::<Value>(text)
                 .unwrap_or_else(|_| Value::String(text.to_owned())))
         }
+    }
+}
+
+/// An argument a parent gives a child workflow, judged by the child's declaration once its value
+/// is known (spec 14 law 2; `nika check` judges the arguments written in the file). Its name
+/// binds by [`declaration`]. A value that fits stays as it is, and of the others:
+///
+/// - a text is read as `--var` reads it ([`coerce_literal`]): `"5"` is 5 for an `integer`;
+/// - a number or a boolean becomes its text where only a text can stand ([`takes_text`]), and the
+///   constraints are judged on that text;
+/// - a list or an object is never turned into text;
+/// - `null`, what a skipped task gives, goes through an input that may be left out, and no
+///   default takes its place. A required input with no default refuses it unless it declares it.
+///
+/// # Errors
+/// One sentence that names the input, what it declares, the place that does not fit and the kind
+/// of value found there, never the value: an argument can carry a secret.
+pub(crate) fn bind_argument(wf: &RawWorkflow, name: &str, value: &Value) -> Result<Value, String> {
+    let decl = declaration(wf, name).map_err(|undeclared| {
+        format!("input `{name}`: unknown input — {}", undeclared.teaching())
+    })?;
+    let VarDecl::Typed {
+        r#type,
+        required,
+        default,
+        ..
+    } = decl
+    else {
+        return Ok(value.clone());
+    };
+    if value.is_null() && !(*required && default.is_none()) {
+        return Ok(Value::Null);
+    }
+    let Ok(ty) = parse_type(&r#type.value, &BTreeSet::new(), "inputs") else {
+        return Ok(value.clone());
+    };
+    let as_text = takes_text(&ty);
+    let given = match value {
+        Value::Number(_) | Value::Bool(_) if as_text => Value::String(value.to_string()),
+        _ => value.clone(),
+    };
+    let judge = |value: &Value| first_misfit(value, &ty, &BTreeMap::new());
+    let Some(mut misfit) = judge(&given) else {
+        return Ok(given);
+    };
+    if let Value::String(text) = value {
+        if let Ok(read) = coerce_literal(decl, text) {
+            return Ok(read);
+        }
+        // What the text reads as says more than « a string »: `"99"` is a number out of range.
+        if !as_text && let Ok(read) = serde_json::from_str::<Value>(text) {
+            misfit = judge(&read).unwrap_or(misfit);
+        }
+    }
+    let expects = nika_schema::types::type_expr_display(&r#type.value);
+    Err(format!("{} · expects `{expects}`", misfit.for_input(name)))
+}
+
+/// Whether only a text, or `null`, fits `ty`.
+fn takes_text(ty: &NikaType) -> bool {
+    match ty {
+        NikaType::Prim(p) => *p == Primitive::String || p.narrows_string(),
+        NikaType::RefinedStr(_) | NikaType::Enum(_) => true,
+        NikaType::Union(members) => members
+            .iter()
+            .all(|member| *member == NikaType::Prim(Primitive::Null) || takes_text(member)),
+        _ => false,
     }
 }
 

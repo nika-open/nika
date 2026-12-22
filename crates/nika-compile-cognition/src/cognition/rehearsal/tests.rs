@@ -362,6 +362,45 @@ async fn a_safe_not_run_is_explicit_and_does_not_invent_outputs() {
     );
 }
 
+/// What the author reads of a failure of a part, met over the person's data, asks to keep a wrong
+/// line visible. A whole rehearsal's words are the run's alone, and so are the room's own proofs,
+/// whose way out is in them.
+#[test]
+fn only_a_part_that_failed_over_the_data_asks_to_keep_a_wrong_line_visible() {
+    let candidate = source(false);
+    let told = |code: &str, part: bool| -> String {
+        let mut report = report(&candidate, Mode::Engine);
+        report.outcome = Rehearsal::Failed {
+            task: "save".into(),
+            code: code.into(),
+            message: "cannot parse \"N/A\"".into(),
+        };
+        let failure = FailureRecord::new("save", code, RecordedCause::VerbError);
+        report.observation.failure = Some(failure);
+        if part {
+            report = report.with_partial(crate::rehearse::Partial::new(Vec::new(), Vec::new()));
+        }
+        let run = judged_run("observed", &report, &[], &[], &[]);
+        let verdict = classify(&candidate, &report, &run.end);
+        assert!(matches!(verdict, Result::Repair(_)), "{verdict:?}");
+        let Result::Repair(diagnostic) = verdict else {
+            return String::new();
+        };
+        assert_eq!(diagnostic.kind, "rehearsal_failed");
+        let read: Value = serde_json::from_str(&diagnostic.message).unwrap();
+        assert_eq!(read["code"], code);
+        read["message"].as_str().unwrap().to_owned()
+    };
+    let words = "cannot parse \"N/A\"";
+    assert_eq!(told("NIKA-BUILTIN-JQ-001", false), words);
+    assert_eq!(told("NIKA-REHEARSAL-SKIPPED", true), words);
+    let asked = told("NIKA-BUILTIN-JQ-001", true);
+    assert_eq!(asked, format!("{words}{LINE_STAYS_SEEN}"));
+    for part in ["`error(\"…\")`", "list it apart", "never replace it by 0"] {
+        assert!(asked.contains(part), "{part}: {asked}");
+    }
+}
+
 #[tokio::test]
 async fn invalid_harness_or_engine_failure_never_buys_an_author_repair() {
     for mode in [Mode::WrongDigest, Mode::DirtyRoom, Mode::Engine] {

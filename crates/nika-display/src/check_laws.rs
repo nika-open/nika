@@ -37,7 +37,11 @@ pub(crate) fn order_rung(out: &mut String, report: &CheckReport, t: Theme) {
         report,
         t,
         "ORDER",
-        "no exec: sits downstream of a net-effecting task · unauthored content never reaches a shell",
+        // The law reads the graph: which task runs after which. What a value
+        // holds is another question, and the line says it was not asked: a
+        // file, an input or a model's answer in a `shell:` line is the
+        // `one-obvious-way/008` hint's sentence.
+        "no exec: sits downstream of a net-effecting task · what a file, an input or a model puts in a shell line is not judged",
         report
             .order_findings
             .iter()

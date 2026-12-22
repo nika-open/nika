@@ -13,7 +13,7 @@ children: []
 knobs: [const.pattern, permits.fs.read, for_each.max_parallel, for_each.max_items, returns, the reduce in rows]
 pack_examples: [25-aggregate-by-key, 19-validate-records, localization-factory, etl-quarantine]
 template: aggregate-by-key
-checked: nika 0.128.0, nika check --json --native-strict, clean
+checked: nika 0.129.0, nika check --json --native-strict, clean
 rehearsal: passes end to end on the three sample notes in in/ (11 tasks, a chart and a report written)
 measured: no live run yet: only the rehearsal above
 provenance: written for the plugin on 2026-12-16

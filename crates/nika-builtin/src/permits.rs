@@ -28,14 +28,17 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use nika_kernel::io::fs::FsReadDyn;
+use nika_cap::Standing;
+use nika_kernel::io::fs::{FsError, FsMetaDyn, FsReadDyn};
 
 use crate::BuiltinFailure;
 
+mod places;
 mod project_file;
 mod state_folder;
 mod state_record;
 
+use places::grant_identity;
 pub(crate) use project_file::Landing;
 pub(crate) use state_folder::{in_state_folder, refuse_state_output};
 pub use state_record::{StateFiles, StateRecord, StateRecordStore, StateWrites};
@@ -215,6 +218,11 @@ pub struct FsBoundary {
     /// the record holds is a difference from the record's world (a held file replaced by a link
     /// out of the boundary, say), judged before the refusal returns, whichever builtin asked.
     standing: Option<std::sync::Arc<crate::standing_reads::StandingReads>>,
+    /// The run's own file as a refusal names it; `None` when nothing named it.
+    file: Option<std::sync::Arc<str>>,
+    /// What each file above a child run grants: a path is reached only where every one of them
+    /// grants the place too ([`Self::under`]). Empty for a run nothing called.
+    callers: std::sync::Arc<[places::CallerGrants]>,
 }
 
 impl FsBoundary {
@@ -379,13 +387,20 @@ impl FsBoundary {
         if self.engine.is_empty() && self.declared {
             return Ok(());
         }
-        let effective = lexical_only(&resolve_effective(fs, Path::new(path)).await);
+        let landing = landing_of(fs, Path::new(path)).await;
+        let words = || nika_cap::Landing::at(lexical_only(Path::new(path)));
+        let landing = landing.unwrap_or_else(words);
+        let effective = lexical_only(&landing.place);
         // In any letter case, as every place of the engine's folder is compared: on a file
         // system that folds case, `~/.NIKA` is `~/.nika`.
-        let folded = Path::new(&effective.to_string_lossy().to_lowercase()).to_path_buf();
-        let reserved = (self.engine.iter())
-            .any(|place| folded.starts_with(place.to_string_lossy().to_lowercase()));
-        if reserved {
+        let reserved = |place: &Path| {
+            let folded = Path::new(&place.to_string_lossy().to_lowercase()).to_path_buf();
+            (self.engine.iter())
+                .any(|engine| folded.starts_with(engine.to_string_lossy().to_lowercase()))
+        };
+        // A folder the path makes and climbs out of is made there too.
+        let mut touched = std::iter::once(&effective).chain(&landing.left);
+        if let Some(effective) = touched.find(|place| reserved(place)) {
             return Err(BuiltinFailure::new(
                 AUTH_STORE,
                 format!(
@@ -469,11 +484,11 @@ impl FsBoundary {
     /// the caller returns it INSTEAD of touching the filesystem.
     ///
     /// Resolution (the security core): symlinks + `..` are resolved against
-    /// the real filesystem via the kernel `canonicalize` seam — for a not-
-    /// yet-existing write target, the longest existing ancestor is
-    /// canonicalized and the trailing (non-existent · so symlink-free)
-    /// components are folded lexically, so a legitimate NEW file inside the
-    /// boundary is admitted while a `..` that climbs out is refused. The
+    /// the real filesystem ([`landing_of`]) — a not-yet-existing write
+    /// target is judged where it lands once its folders are made, so a
+    /// legitimate NEW file inside the boundary is admitted while a `..` or a
+    /// link that leads out is refused, a link that leads nowhere yet
+    /// included. A path nothing can follow to its end is refused. The
     /// GRANT is judged by its effective path identity (NEP-0009 law 1 —
     /// [`grant_identity`]): the ancestor canonicalized, the FINAL component
     /// held lexical, so a symlink planted AT the grant literal between
@@ -486,7 +501,32 @@ impl FsBoundary {
         path: &str,
         access: FsAccess,
     ) -> Result<(), BuiltinFailure> {
-        self.enforce_judged(fs, path, access, true).await
+        self.enforce_judged(fs, path, access, true, None).await
+    }
+
+    /// [`Self::enforce`] of one path a walk of `folder` found, or of a file named by its own
+    /// bytes in `folder`: its refusal offers the folder with all it holds, never that one name.
+    /// `None` is a path a person named.
+    pub(crate) async fn enforce_within<F: FsReadDyn>(
+        &self,
+        fs: &F,
+        path: &str,
+        access: FsAccess,
+        folder: Option<&str>,
+    ) -> Result<(), BuiltinFailure> {
+        self.enforce_judged(fs, path, access, true, folder).await
+    }
+
+    /// [`Self::enforce`] of the folder `root` a walk reads, or of the one file it names.
+    pub(crate) async fn enforce_walk<F: FsReadDyn + FsMetaDyn>(
+        &self,
+        fs: &F,
+        root: &str,
+    ) -> Result<(), BuiltinFailure> {
+        let one_file = matches!(fs.metadata(Path::new(root)).await, Ok(meta) if !meta.is_dir);
+        let folder = (!one_file).then_some(root);
+        self.enforce_judged(fs, root, FsAccess::Read, true, folder)
+            .await
     }
 
     /// The at-open RE-judgment ([`JudgedFs`](crate::judged_fs::JudgedFs))
@@ -500,7 +540,7 @@ impl FsBoundary {
         path: &str,
         access: FsAccess,
     ) -> Result<(), BuiltinFailure> {
-        self.enforce_judged(fs, path, access, false).await
+        self.enforce_judged(fs, path, access, false, None).await
     }
 
     async fn enforce_judged<F: FsReadDyn>(
@@ -509,8 +549,9 @@ impl FsBoundary {
         path: &str,
         access: FsAccess,
         witness: bool,
+        within: Option<&str>,
     ) -> Result<(), BuiltinFailure> {
-        let judged = self.enforce_access(fs, path, access, witness).await;
+        let judged = self.enforce_access(fs, path, access, witness, within).await;
         // A held path the boundary refuses to read is a file (or folder) the record holds
         // that cannot be read: judged here, where every read guard and every at-open
         // re-judgment passes, so no builtin refuses it without the run being latched.
@@ -526,6 +567,7 @@ impl FsBoundary {
         path: &str,
         access: FsAccess,
         witness: bool,
+        within: Option<&str>,
     ) -> Result<(), BuiltinFailure> {
         // A credential store is withheld whatever the globs say, declared or not (ADR-157).
         self.refuse_withheld(fs, path).await?;
@@ -536,108 +578,47 @@ impl FsBoundary {
         if !self.declared {
             return Ok(()); // no boundary in force · no decision to witness
         }
-        let effective = resolve_effective(fs, Path::new(path)).await;
-        let verdict = self.judge(fs, path, access, &effective).await;
+        let judged = self.judge_places(fs, path, access).await;
         if witness {
-            crate::witness::record_decision(
-                "fs",
-                format!("{} {path}", access.category()),
-                verdict.decision(),
-                verdict.why(&effective, access),
-            );
+            judged.witness(path, access);
         }
-        verdict.into_result(path, &effective, access)
+        judged.settle(fs, path, access, within).await
     }
 
-    /// The glob walk, pure of side effect: the first glob that admits
-    /// wins, else the first state-folder grant that would reach the path
-    /// but may not admit anything, else the first exact grant whose
-    /// identity diverged (NEP-0009 law 2), else outside.
-    async fn judge<F: FsReadDyn>(
+    /// Judge the folder an output with a made-up name goes to, before anything is paid for it:
+    /// `Err` when no grant can hold a file there, whatever its name. A grant that may hold one
+    /// leaves the judgment to the name ([`Self::enforce_output_in`]).
+    pub(crate) async fn enforce_output_folder<F: FsReadDyn>(
+        &self,
+        fs: &F,
+        folder: &str,
+    ) -> Result<(), BuiltinFailure> {
+        if !self.declared {
+            return Ok(());
+        }
+        let judged = self.judge_folder(fs, folder).await;
+        if !matches!(judged.verdict, FsVerdict::Admitted) {
+            judged.witness(folder, FsAccess::Write);
+        }
+        (judged.settle(fs, folder, FsAccess::Write, Some(folder))).await
+    }
+
+    /// Make the folders `path` lacks, then judge the write again as the folders stand: a tool that
+    /// makes a file goes through here between its judgment and its write. The outer error is the
+    /// refusal, the inner one the folder that could not be made.
+    pub(crate) async fn make_way<F: FsReadDyn + nika_kernel::io::fs::FsWriteDyn>(
         &self,
         fs: &F,
         path: &str,
-        access: FsAccess,
-        effective: &Path,
-    ) -> FsVerdict {
-        // The state folder law (spec 10 §The state folder) judges only where a state folder is in
-        // play; it runs boxed, so the judgment of every other path keeps its own small frame.
-        if self.touches_state_folder(access, path, effective) {
-            return Box::pin(self.judge_state_folder(fs, path, access, effective)).await;
+    ) -> Result<Result<(), FsError>, BuiltinFailure> {
+        let folder = (Path::new(path).parent()).filter(|folder| !folder.as_os_str().is_empty());
+        if let Some(folder) = folder
+            && let Err(error) = fs.create_dir_all(folder).await
+        {
+            return Ok(Err(error));
         }
-        let mut mismatch = None; // the first exact grant whose identity diverged
-        for glob in self.globs(access) {
-            match confines(fs, glob, path, effective).await {
-                ConfineVerdict::Admits => return FsVerdict::Admitted,
-                ConfineVerdict::Outside => {}
-                ConfineVerdict::IdentityMismatch(judged) => {
-                    mismatch = mismatch.or(Some(judged));
-                }
-            }
-        }
-        mismatch.map_or(FsVerdict::Outside, |judged| FsVerdict::Mismatch { judged })
-    }
-
-    /// Whether a state folder is in play for this judgment: the path names one as named or as
-    /// resolved, or a grant of this access spells one.
-    fn touches_state_folder(&self, access: FsAccess, path: &str, effective: &Path) -> bool {
-        nika_cap::names_state_folder(path)
-            || nika_cap::names_state_folder(&effective.to_string_lossy())
-            || (self.globs(access).iter()).any(|glob| nika_cap::names_state_folder(glob))
-    }
-
-    /// [`Self::judge`] where a state folder is in play: a grant that spells no state folder never
-    /// reaches a path in one, and a grant that names one admits nothing until the folder it names
-    /// is the project's own.
-    async fn judge_state_folder<F: FsReadDyn>(
-        &self,
-        fs: &F,
-        path: &str,
-        access: FsAccess,
-        effective: &Path,
-    ) -> FsVerdict {
-        // A path is judged whole (spec 10 §The state folder): under a project root that is or lies
-        // in a state folder, every path is in that folder, whatever grant reaches it.
-        if let Some(why) = state_folder::nested_root_reach(fs, effective).await {
-            return FsVerdict::Reserved { why };
-        }
-        let mut mismatch = None; // the first exact grant whose identity diverged
-        let mut reserved = None; // why the first state-folder grant that reaches it may not admit
-        // A path in a state folder is reached only by a grant that spells one (spec 10 §The
-        // state folder): a wide glob never reaches into one. The path is judged as named and as
-        // resolved, so a name that reaches a state folder through a link is that folder.
-        let resolved = effective.to_string_lossy();
-        let path_reserved =
-            nika_cap::names_state_folder(path) || nika_cap::names_state_folder(&resolved);
-        let globs = (self.globs(access).iter()).filter(|glob| {
-            nika_cap::state_folder_admits(glob, path)
-                && nika_cap::state_folder_admits(glob, &resolved)
-        });
-        for glob in globs {
-            let confined = confines(fs, glob, path, effective).await;
-            // A grant that names a state folder admits nothing until the folder it names is the
-            // project's own, judged on the filesystem (spec 10 §The state folder).
-            if nika_cap::names_state_folder(glob)
-                && let Err(why) = state_folder::admits_grant(fs, glob).await
-            {
-                let reaches = !matches!(confined, ConfineVerdict::Outside) || path_reserved;
-                if reaches {
-                    reserved = reserved.or(Some(why));
-                }
-                continue;
-            }
-            match confined {
-                ConfineVerdict::Admits => return FsVerdict::Admitted,
-                ConfineVerdict::Outside => {}
-                ConfineVerdict::IdentityMismatch(judged) => {
-                    mismatch = mismatch.or(Some(judged));
-                }
-            }
-        }
-        if let Some(why) = reserved {
-            return FsVerdict::Reserved { why };
-        }
-        mismatch.map_or(FsVerdict::Outside, |judged| FsVerdict::Mismatch { judged })
+        self.enforce_unwitnessed(fs, path, FsAccess::Write).await?;
+        Ok(Ok(()))
     }
 
     /// #433 option C · create `path`'s parent directory WHEN the boundary
@@ -669,26 +650,130 @@ impl FsBoundary {
     }
 }
 
-/// Resolve a path to its EFFECTIVE absolute location (symlinks + `..`).
+/// The glob walk of one file's `globs`, pure of side effect: the first
+/// glob that admits wins, else the first state-folder grant that would
+/// reach the path but may not admit anything, else the first exact grant
+/// whose identity diverged (NEP-0009 law 2), else outside.
+async fn judge_by<F: FsReadDyn>(
+    fs: &F,
+    globs: &[String],
+    path: &str,
+    effective: &Path,
+) -> FsVerdict {
+    // The state folder law (spec 10 §The state folder) judges only where a state folder is in
+    // play; it runs boxed, so the judgment of every other path keeps its own small frame.
+    if touches_state_folder(globs, path, effective) {
+        return Box::pin(judge_state_folder(fs, globs, path, effective)).await;
+    }
+    let mut mismatch = None; // the first exact grant whose identity diverged
+    for glob in globs {
+        match confines(fs, glob, path, effective).await {
+            ConfineVerdict::Admits => return FsVerdict::Admitted,
+            ConfineVerdict::Outside => {}
+            ConfineVerdict::IdentityMismatch(judged) => {
+                mismatch = mismatch.or(Some(judged));
+            }
+        }
+    }
+    mismatch.map_or(FsVerdict::Outside, |judged| FsVerdict::Mismatch { judged })
+}
+
+/// Whether a state folder is in play for this judgment: the path names one as named or as
+/// resolved, or a grant of this access spells one.
+fn touches_state_folder(globs: &[String], path: &str, effective: &Path) -> bool {
+    nika_cap::names_state_folder(path)
+        || nika_cap::names_state_folder(&effective.to_string_lossy())
+        || (globs.iter()).any(|glob| nika_cap::names_state_folder(glob))
+}
+
+/// [`judge_by`] where a state folder is in play: a grant that spells no state folder never
+/// reaches a path in one, and a grant that names one admits nothing until the folder it names
+/// is the project's own.
+async fn judge_state_folder<F: FsReadDyn>(
+    fs: &F,
+    globs: &[String],
+    path: &str,
+    effective: &Path,
+) -> FsVerdict {
+    // A path is judged whole (spec 10 §The state folder): under a project root that is or lies
+    // in a state folder, every path is in that folder, whatever grant reaches it.
+    if let Some(why) = state_folder::nested_root_reach(fs, effective).await {
+        return FsVerdict::Reserved { why };
+    }
+    let mut mismatch = None; // the first exact grant whose identity diverged
+    let mut reserved = None; // why the first state-folder grant that reaches it may not admit
+    // A path in a state folder is reached only by a grant that spells one (spec 10 §The
+    // state folder): a wide glob never reaches into one. The path is judged as named and as
+    // resolved, so a name that reaches a state folder through a link is that folder.
+    let resolved = effective.to_string_lossy();
+    let path_reserved =
+        nika_cap::names_state_folder(path) || nika_cap::names_state_folder(&resolved);
+    let reaching = (globs.iter()).filter(|glob| {
+        nika_cap::state_folder_admits(glob, path) && nika_cap::state_folder_admits(glob, &resolved)
+    });
+    for glob in reaching {
+        let confined = confines(fs, glob, path, effective).await;
+        // A grant that names a state folder admits nothing until the folder it names is the
+        // project's own, judged on the filesystem (spec 10 §The state folder).
+        if nika_cap::names_state_folder(glob)
+            && let Err(why) = state_folder::admits_grant(fs, glob).await
+        {
+            // Refused by this law too when a link on the grant's way is what leads to the path.
+            let leads = resolve_effective(fs, Path::new(&literal_root(glob).0)).await;
+            let reaches = !matches!(confined, ConfineVerdict::Outside)
+                || path_reserved
+                || effective.starts_with(lexical_only(&leads));
+            if reaches {
+                reserved = reserved.or(Some(why));
+            }
+            continue;
+        }
+        match confined {
+            ConfineVerdict::Admits => return FsVerdict::Admitted,
+            ConfineVerdict::Outside => {}
+            ConfineVerdict::IdentityMismatch(judged) => {
+                mismatch = mismatch.or(Some(judged));
+            }
+        }
+    }
+    if let Some(why) = reserved {
+        return FsVerdict::Reserved { why };
+    }
+    mismatch.map_or(FsVerdict::Outside, |judged| FsVerdict::Mismatch { judged })
+}
+
+/// Where `path` lands, symlinks and `..` followed, once each folder it names and lacks is made:
+/// the one answer every judgment of this crate reads ([`nika_cap::landing`], which the exec jail
+/// asks too). `None` when nothing says where: a declared boundary refuses that path, and a grant
+/// that leads there admits nothing.
 ///
-/// Existing paths canonicalize directly. A path whose tail does not exist
-/// yet (the common `nika:write` of a new file) canonicalizes its longest
-/// existing ancestor — which resolves every symlink up to that point — then
-/// folds the trailing components lexically (they don't exist, so none can
-/// be a symlink, making lexical `..`/`.` resolution sound). A `..` in the
-/// trailing part pops the resolved base (it can climb OUT of the boundary —
-/// exactly what the descendancy test below must catch).
-async fn resolve_effective<F: FsReadDyn>(fs: &F, path: &Path) -> PathBuf {
+/// An existing path canonicalizes directly, through the fs seam. A path whose tail does not exist
+/// yet (the common `nika:write` of a new file) is its longest existing ancestor, canonicalized,
+/// with the names after it: nothing stands there, so none is a link. A path that climbs (`..`) or
+/// meets a link that leads nowhere yet is walked name by name, on the host the seam names: a tool
+/// that makes the missing folders makes those names lead somewhere.
+async fn landing_of<F: FsReadDyn>(fs: &F, path: &Path) -> Option<nika_cap::Landing> {
     if let Ok(canon) = fs.canonicalize(path).await {
-        return canon;
+        return Some(nika_cap::Landing::at(canon));
+    }
+    if path.components().any(|part| part == Component::ParentDir) {
+        let from = if path.is_absolute() {
+            Some(PathBuf::from("/"))
+        } else {
+            fs.canonicalize(Path::new(".")).await.ok()
+        };
+        // A file plane that names no absolute root holds no link of the host.
+        if let Some(from) = from.filter(|from| from.is_absolute()) {
+            return nika_cap::landing(&from, path, &places::look);
+        }
     }
     // Walk up to the longest existing ancestor, collecting the trailing
     // (non-existent) components to fold back lexically.
     let mut trailing: Vec<Component<'_>> = Vec::new();
     let mut cur = path;
-    loop {
+    let base = loop {
         if let Ok(base) = fs.canonicalize(cur).await {
-            return fold_trailing(base, trailing.iter().rev());
+            break base;
         }
         match cur.parent() {
             Some(parent) if parent != cur => {
@@ -707,17 +792,34 @@ async fn resolve_effective<F: FsReadDyn>(fs: &F, path: &Path) -> PathBuf {
             // If the fs seam cannot resolve `.` (e.g. a deliberately minimal
             // mock), keep the old lexical fail-closed fallback.
             _ if path.is_relative() => {
-                if let Ok(cwd) = fs.canonicalize(Path::new(".")).await {
-                    let components: Vec<_> = path.components().collect();
-                    return fold_trailing(cwd, components.iter());
-                }
-                return lexical_only(path);
+                let Ok(cwd) = fs.canonicalize(Path::new(".")).await else {
+                    return Some(nika_cap::Landing::at(lexical_only(path)));
+                };
+                trailing = path.components().rev().collect();
+                break cwd;
             }
             // No existing ancestor on an absolute path (or an fs seam that
             // does not model its root): preserve the lexical identity.
-            _ => return lexical_only(path),
+            _ => return Some(nika_cap::Landing::at(lexical_only(path))),
         }
+    };
+    let first = (trailing.iter().rev()).find(|part| matches!(part, Component::Normal(_)));
+    let is_link = |name: &Component<'_>| {
+        base.is_absolute() && matches!(places::look(&base.join(name)), Standing::Link(_))
+    };
+    if first.is_some_and(is_link) {
+        let rest: PathBuf = trailing.iter().rev().collect();
+        return nika_cap::landing(&base, &rest, &places::look);
     }
+    let place = fold_trailing(base, trailing.iter().rev());
+    Some(nika_cap::Landing::at(place))
+}
+
+/// The place `path` lands on ([`landing_of`]), its words when nothing says where: for a judgment
+/// that only compares places (a file no path opens is no file it protects).
+async fn resolve_effective<F: FsReadDyn>(fs: &F, path: &Path) -> PathBuf {
+    let landing = landing_of(fs, path).await;
+    landing.map_or_else(|| lexical_only(path), |landing| landing.place)
 }
 
 /// Fold trailing path components onto an already-canonical base.
@@ -783,6 +885,8 @@ enum FsVerdict {
     /// A grant that names a state folder would reach the path, and the folder it names is not
     /// the project's own on the filesystem (spec 10 §The state folder · carries why).
     Reserved { why: String },
+    /// Nothing says where the path leads ([`nika_cap::landing`]): refused, never guessed.
+    Undecided,
 }
 
 impl FsVerdict {
@@ -790,7 +894,9 @@ impl FsVerdict {
     fn decision(&self) -> &'static str {
         match self {
             Self::Admitted => "allow",
-            Self::Outside | Self::Mismatch { .. } | Self::Reserved { .. } => "deny",
+            Self::Outside | Self::Mismatch { .. } | Self::Reserved { .. } | Self::Undecided => {
+                "deny"
+            }
         }
     }
 
@@ -808,6 +914,11 @@ impl FsVerdict {
                 effective.display(),
                 judged = judged.display(),
             ),
+            Self::Undecided => format!(
+                "nothing says where `{}` leads: the links on its way turn in a circle, or a \
+                 folder there cannot be looked into",
+                effective.display()
+            ),
             Self::Reserved { why } => format!(
                 "the resolved target `{}` lies under a state-folder grant that admits nothing: \
                  {why}",
@@ -815,83 +926,6 @@ impl FsVerdict {
             ),
         }
     }
-
-    /// The enforcement result: `Ok(())` on an admission, the coded
-    /// `NIKA-SEC-004` refusal otherwise (the exact voice the guard has
-    /// always spoken).
-    fn into_result(
-        self,
-        path: &str,
-        effective: &Path,
-        access: FsAccess,
-    ) -> Result<(), BuiltinFailure> {
-        match self {
-            Self::Admitted => Ok(()),
-            Self::Outside => Err(BuiltinFailure::new(
-                SEC_DENIED,
-                format!(
-                    "`{path}` resolves to `{}` — outside the declared {} boundary",
-                    effective.display(),
-                    access.category()
-                ),
-            )),
-            Self::Mismatch { judged } => Err(BuiltinFailure::new(
-                SEC_DENIED,
-                format!(
-                    "fs.path_mismatch · `{path}` resolves to `{}` · the judged grant is \
-                     `{judged}` · outside the declared {} set (NEP-0009)",
-                    effective.display(),
-                    access.category(),
-                    judged = judged.display(),
-                ),
-            )),
-            Self::Reserved { why } => Err(BuiltinFailure::new(
-                AUTH_STATE,
-                format!(
-                    "`{path}` resolves to `{}` · {why} · a {} grant that names a state folder \
-                     admits nothing until that folder is the project's own \
-                     `.nika/state/<name>/`, real directories with no symbolic link on the way",
-                    effective.display(),
-                    access.category(),
-                ),
-            )),
-        }
-    }
-}
-
-/// A grant's EFFECTIVE PATH IDENTITY (NEP-0009 law 1 — the exec arm's
-/// `judge_identity` comparison, restated on this seam): when the literal
-/// EXISTS, its identity is the parent canonicalized (a legitimately-
-/// symlinked ANCESTOR is absorbed — tolerated: `/tmp`→`/private/tmp`, a
-/// nix-store link) with the FINAL component carried LEXICALLY, so a
-/// symlink planted AT the grant literal (the measured 2026-08-08 pivot)
-/// makes the identity diverge from the fully-resolved form instead of
-/// redirecting it — resolved-vs-resolved followed the plant on both
-/// sides and compared equal. A not-yet-existing literal (law 5 · the
-/// legal new write) cannot contain a redirecting symlink, so the plain
-/// `resolve_effective` fold IS the identity. The result rides the
-/// lexical fold so a no-op `canonicalize` (the mock seam) reduces this
-/// to the literal itself — the identity judgment is a no-op exactly
-/// where nothing can be a symlink.
-async fn grant_identity<F: FsReadDyn>(fs: &F, root_lit: &str) -> PathBuf {
-    let lit = Path::new(root_lit);
-    let resolved = resolve_effective(fs, lit).await;
-    let Some(name) = lit.file_name() else {
-        return resolved; // a bare root · a `..` tail: no final component to redirect
-    };
-    if fs.canonicalize(lit).await.is_err() {
-        // Not-yet-existing (or a mocked no-op that never redirects) —
-        // the folded resolve is already the identity.
-        return resolved;
-    }
-    // The literal exists, so its parent exists: the parent walk always
-    // canonicalizes here (a bare name's empty parent is the cwd, the
-    // same anchor `canonicalize` resolves against).
-    let parent = lit
-        .parent()
-        .filter(|p| *p != lit && !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    lexical_only(&resolve_effective(fs, parent).await.join(name))
 }
 
 /// Whether `effective` (already canonical) is confined to `glob`'s declared
@@ -927,7 +961,9 @@ async fn confines<F: FsReadDyn>(
     // boundary; that is author responsibility, not an escape: the
     // boundary only ever ADMITS on a match · authors should write
     // canonical `permits.fs` paths.)
-    let canon_root = lexical_only(&grant_identity(fs, &root_lit).await);
+    let Some(canon_root) = grant_identity(fs, &root_lit).await else {
+        return ConfineVerdict::Outside; // the grant names no place anyone can say
+    };
     let Some(tail) = tail else {
         // An exact path (no wildcard) — the resolved target must BE the
         // grant's identity. The measured hole: the grant literal swapped
@@ -1390,9 +1426,7 @@ mod fs_security_tests {
         std::fs::create_dir_all(root.join("out/darkroom")).unwrap();
         // Second half: resolving the grant after that creation must still
         // compare equal to the already-resolved target.
-        let verdict = boundary
-            .judge(&fs, &named, FsAccess::Write, &effective)
-            .await;
+        let verdict = super::judge_by(&fs, &boundary.write, &named, &effective).await;
         assert!(
             matches!(verdict, super::FsVerdict::Admitted),
             "parent creation cannot change path identity: effective={}",

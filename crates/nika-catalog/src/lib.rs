@@ -105,8 +105,8 @@ pub use output::output_caps;
 pub use output::{generated_cap, model_output_limit};
 #[cfg(all(feature = "providers", feature = "capabilities"))]
 pub use sampling::{
-    nickname_wire, refuses_forced_tool_choice, refuses_sampling, refuses_thinking_budget,
-    refuses_thinking_type,
+    carries_thinking_budget, carries_thinking_switch, nickname_wire, refuses_forced_tool_choice,
+    refuses_sampling, refuses_thinking_budget, refuses_thinking_type, typed_answer_thinking_budget,
 };
 
 // ── Iteration helpers ───────────────────────────────────────────────────

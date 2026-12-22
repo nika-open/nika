@@ -7,6 +7,7 @@
 | Decision | D-2026-06-10-N6 (first-15-min suite · self-contained binary) · ADR-092 (check ladder) · experience contract below |
 | LOC budget | ≤15k crate · ≤1500/file · ≤100/fn (Diamond caps) |
 | err_prefix | reuses engine registries; CLI-only failures = exit codes, not NIKA codes |
+| Guard | `nika guard` lives in the member `nika-cli-guard` (ADR-162), re-exported as `verbs::guard` |
 
 ## 1. Purpose
 
@@ -93,7 +94,8 @@ and `signature_invalid` under `--require-signature` (exit 2);
 `resume_in_flight`, `resume_chain_broken` (exit 2), `resume_not_a_journal`,
 `resume_unchained`, `resume_foreign_project`, `resume_foreign_workflow`,
 `resume_engine_changed`, `resume_model_changed`, `resume_refused_run`,
-`resume_world_changed`, `resume_from_unknown`, `resume_record_unreadable` and
+`resume_world_changed`, `resume_from_unknown`, `resume_record_unreadable`,
+`resume_value_too_large`, `resume_effect_not_served` and
 `resume_refused` (exit 3 unless named). A moved access lane keeps
 `NIKA-1807`. The reason of a refused resume is typed where it is judged
 (`nika_dap::continuation::RefusedWhy`), never read back from its sentence. A `required` input left out never
@@ -367,7 +369,7 @@ variables.
 | rich TTY | default | frames above · spinner · live meter |
 | plain | `--no-progress` / non-TTY | one line per state TRANSITION (append-only · CI-stable) |
 | json | `--json` | the event stream verbatim (NDJSON · the machine contract) |
-| quiet | `--quiet` | final card only · errors always |
+| quiet | `--quiet` | the verdict line only · the failure, pause and caution always |
 
 ## 4. Exit-code contract (LOCKED by this spec)
 

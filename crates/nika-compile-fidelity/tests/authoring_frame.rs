@@ -7,12 +7,13 @@ use serde_json::json;
 
 #[test]
 fn an_authoring_frame_does_not_require_an_effect_task() {
-    let reading = lexicon::read("Create a new workflow named config-values");
+    let intent = "Create a new workflow named config-values";
+    let reading = lexicon::read(intent);
     let document = json!({"tasks": {
         "report": {"invoke": {"tool": "nika:jq", "args": {"filter": "."}}}
     }});
     let mut findings = Vec::new();
-    dropped_effects(&reading.plan, &document, &mut findings);
+    dropped_effects(intent, &reading.plan, &document, &mut findings);
     assert_eq!(findings.len(), 0, "{findings:?}");
     assert_eq!(
         reading.unresolved,
@@ -34,6 +35,7 @@ fn a_creation_inside_the_authored_program_is_still_owed() {
     ] {
         let mut findings = Vec::new();
         dropped_effects(
+            intent,
             &lexicon::read(intent).plan,
             &json!({"tasks": {}}),
             &mut findings,

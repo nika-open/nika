@@ -393,7 +393,7 @@ fn assembled(
     // the assembler works on the decided plan; the recorded plan stays as it was read.
     let mut recognized: BTreeSet<String> = BTreeSet::new();
     let mut decided = plan.clone();
-    super::approval::decide(&mut decided, request, out, &mut recognized);
+    let undecided = super::approval::decide(&mut decided, request, out, &mut recognized);
     let plan = &decided;
     // The stated ledger rides in the decision record from the first round, a refusal's too
     // (the contradicted or unsupported clauses it refuses); the realized one replaces it when
@@ -413,7 +413,7 @@ fn assembled(
         &recognized.iter().map(String::as_str).collect(),
         out,
     );
-    if repeated_effect_asked(plan, intent, &b, out) || !b.ready(plan) {
+    if repeated_effect_asked(plan, intent, &b, out) || !b.ready(plan) || undecided {
         return Ok(());
     }
     if missing_revision_source(plan, &b, out) {
@@ -452,7 +452,7 @@ fn assembled(
         d.tool("dedup_next", "nika:jq", json!({"input": {"state": "${{ with.state }}", "id": "${{ inputs.event_id }}"}, "expression": ". as $r | (($r.state | fromjson) + [$r.id]) | tojson"}), Some(json!({"state": "${{ tasks.dedup_read.output }}"})), true);
         d.tool("dedup_record", "nika:write", json!({"path": "${{ const.state_file }}", "content": "${{ with.next }}", "overwrite": true, "create_dirs": true}), Some(json!({"next": "${{ tasks.dedup_next.output }}"})), false);
     }
-    if !read::lowered(&d, lowering, out) {
+    if !read::lowered(&d, lowering, out) || super::approval::send_asked(&b, request, out) {
         return Ok(());
     }
     if crate::seat_cap::lowered(d.root["model"].as_str(), intent, plan) {

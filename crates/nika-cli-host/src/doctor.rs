@@ -9,9 +9,12 @@
 //! observed, the value is never bound into a variable, so no secret can reach
 //! stdout / stderr / a trace (alignment Rule 1). No network BY DEFAULT, no
 //! phone-home ever: the base run reports the configured surface and prints
-//! the fix. `--ping` opts in to local port probes and bounded model-list
-//! GET requests at effective local-protocol endpoints. No inference, model
-//! download, auth header, request body or cloud-profile request is sent.
+//! the fix. `--ping` opts in to local port probes, bounded model-list GET
+//! requests at effective local-protocol endpoints, and one free GET per
+//! present cloud key that asks its provider, at the provider's own address,
+//! whether it accepts it (#2568 · `keys`): the key rides that request's own
+//! auth header and is never printed. No inference, model download or request
+//! body is sent.
 //!
 //! Exit · `0` (a diagnosis is informational) · `3` (ENV · spec §4) only when
 //! there is NO inference path at all (zero cloud keys present AND zero local
@@ -36,6 +39,8 @@ use nika_providers::probe::{ExecutionLocus, KeyAuth};
 /// The `infer:` route of the Codex seat, told under its runtime row.
 #[cfg(feature = "access-harness")]
 mod infer_route;
+/// Whether each provider accepts its key, asked by `--ping` (#2568).
+mod keys;
 mod local_models;
 /// How `--seats` refuses, in every build: in words, or as one JSON object.
 mod seat_refusal;
@@ -62,6 +67,15 @@ pub fn diagnose(probe: &Probe) -> Vec<Finding> {
 /// [`diagnose`] judging a given run-key custody: the doctor's tests pass a
 /// fixed one, so no test reads the keys of the machine it runs on.
 pub(crate) fn diagnose_with(probe: &Probe, custody: &nika_dap::seal::Custody) -> Vec<Finding> {
+    diagnose_checked(probe, custody, None)
+}
+
+/// [`diagnose_with`] beside what `--ping` learned of each cloud key; `None` is an offline doctor.
+fn diagnose_checked(
+    probe: &Probe,
+    custody: &nika_dap::seal::Custody,
+    checks: Option<&keys::KeyChecks>,
+) -> Vec<Finding> {
     let mut out = vec![
         Finding {
             level: Level::Ok,
@@ -123,7 +137,7 @@ pub(crate) fn diagnose_with(probe: &Probe, custody: &nika_dap::seal::Custody) ->
     // the ONE registry doctor actually sees, the not-probed NAMED.
     out.push(registry_finding(&probe.clients_registry));
 
-    provider_findings(probe, &mut out);
+    provider_findings(probe, checks, &mut out);
 
     out
 }
@@ -192,7 +206,7 @@ fn sandbox_finding(sandbox: &crate::probe::SandboxProbe) -> Finding {
 /// keyless line leads, then the cloud rows with mistral (EU ·
 /// open-weight) first. The registry's seed order is functional and
 /// stays untouched — this is a render sort only.
-fn provider_findings(probe: &Probe, out: &mut Vec<Finding>) {
+fn provider_findings(probe: &Probe, checks: Option<&keys::KeyChecks>, out: &mut Vec<Finding>) {
     let mut cloud_keys = 0_usize;
     let mut local_ids: Vec<&str> = Vec::new();
     let mut cloud_rows: Vec<&ProviderProbe> = Vec::new();
@@ -225,9 +239,17 @@ fn provider_findings(probe: &Probe, out: &mut Vec<Finding>) {
     );
     out.extend(probe.providers.iter().filter_map(local_models::finding));
 
+    let mut pointer = checks.is_none().then_some(CHECK_KEYS);
     for p in cloud_rows {
         cloud_keys += usize::from(p.key_present);
-        out.push(provider_finding(p));
+        let mut row = provider_finding(p);
+        if let Some(check) = checks.and_then(|checks| checks.of(&p.id)) {
+            row = keys::finding(p, check, row);
+        } else if row.level == Level::Ok {
+            // Once, on the first present key: the one command checks them all.
+            row.fix = pointer.take().map(str::to_owned);
+        }
+        out.push(row);
         out.extend(key_conflict_finding(p));
     }
 
@@ -255,13 +277,22 @@ fn provider_findings(probe: &Probe, out: &mut Vec<Finding>) {
     }
 }
 
+/// The command that checks the present keys, named by an offline doctor (#2568). It does both of
+/// its jobs wherever it is named, so each sentence says both.
+const CHECK_KEYS: &str = "nika doctor --ping   # ask each provider whether it accepts its key \
+                          (one free request each · no model runs) and probe the local servers";
+
+/// The same command from the local row, which leads with the local servers.
+const PROBE_LOCAL: &str = "nika doctor --ping   # probe the local servers and their model lists, \
+                           and ask each provider whether it accepts its key (offline otherwise)";
+
 /// The decision provider's key: its name is shown, its value never read here.
 const DECISION_KEY: &str = "TYPESAFE_API_KEY";
 
 /// The decision provider (#2368): the bounded decision models `nika compile --decision-model` and
-/// the Session seat, never a task's `model:`, with its key by name and presence only and the
-/// models it documents a capacity for, the current published one first. Nothing selects one by
-/// default: a door names its decision model.
+/// the Session seat, and a task's `infer:` with `classify:` names, with its key by name and
+/// presence only and the models it documents a capacity for, the current published one first.
+/// Nothing selects one by default: a door or a task names its decision model.
 fn decision_finding(key_present: bool) -> Finding {
     let models = nika_onboard::compile::decide::system_one::MODELS;
     let listed: Vec<String> = (models.iter().enumerate())
@@ -279,8 +310,9 @@ fn decision_finding(key_present: bool) -> Finding {
         level: Level::Ok,
         label: "decision".to_owned(),
         detail: format!(
-            "typesafe · decision models for `nika compile --decision-model` and the Session \
-             (`NIKA_SESSION_DECISION_MODEL`), never a task's `model:` · {key} · {}",
+            "typesafe · decision models for `nika compile --decision-model`, the Session \
+             (`NIKA_SESSION_DECISION_MODEL`) and the `model:` of an `infer:` with `classify:` \
+             · {key} · {}",
             listed.join(" · ")
         ),
         fix: None,
@@ -374,11 +406,11 @@ fn serve_token_group_readable(_path: &std::path::Path) -> Option<Finding> {
 
 /// The run-key custody in one line: where the key this process
 /// would sign with comes from, its fingerprint, and why the keychain is or
-/// is not part of it. When a signed release and the other builds on this
-/// machine sign with different keys, or may, the line says so and names the
-/// one gesture that makes them one (nika key align). A secret key file other
-/// users can read fails, as ssh refuses one; nothing here ever asks for a
-/// password.
+/// is not part of it. When the keychain and the 0600 files hold different
+/// keys, or may, the line says so, and names the gesture that makes them one
+/// (nika key align) only to a process that opens the keychain. A secret key
+/// file other users can read fails, as ssh refuses one; nothing here ever
+/// asks for a password.
 fn run_key_finding(custody: &nika_dap::seal::Custody) -> Finding {
     use nika_dap::seal::{KeyFile, KeychainUse};
     if let Some(explicit) = &custody.explicit {
@@ -407,8 +439,8 @@ fn run_key_finding(custody: &nika_dap::seal::Custody) -> Finding {
             ),
             None,
         ),
-        // The keychain holds a key this build never reads: the one a signed
-        // release signs with, known here only through a fresh record.
+        // The keychain holds a key this process never reads, known here only
+        // through a fresh record.
         (Some(true), _) => {
             kept_build_key_finding(&place, signer, custody.recorded.as_deref(), keychain)
         }
@@ -420,10 +452,11 @@ fn run_key_finding(custody: &nika_dap::seal::Custody) -> Finding {
     }
 }
 
-/// A build kept from the keychain signs with the 0600 files while the keychain
-/// holds the key a signed release signs with. It compares the two only
-/// through the record a release wrote for the item as it still is; a stale
-/// or absent record leaves it unknown, never one identity.
+/// A process that does not open the keychain signs with the 0600 files while
+/// the keychain holds a run-key too. It compares the two only through the
+/// record a release wrote for the item as it still is; a stale or absent
+/// record leaves it unknown, never one identity. No fix is named: nothing this
+/// copy can run compares or aligns them, and it signs meanwhile.
 fn kept_build_key_finding(
     place: &str,
     signer: &str,
@@ -441,21 +474,16 @@ fn kept_build_key_finding(
         Some(release) => run_key_row(
             Level::Warn,
             format!(
-                "{place} · signs with {signer} · a signed release signs with {release}, the keychain key: two identities · {keychain}"
+                "{place} · signs with {signer} · the keychain holds another run-key, {release}, as a signed release recorded it: two identities · {keychain}"
             ),
-            Some(format!(
-                "nika key align from a signed release (~/.nika/keys takes {release}; {signer} is retired, the journals it sealed stay verifiable)"
-            )),
+            None,
         ),
         None => run_key_row(
             Level::Warn,
             format!(
-                "{place} · signs with {signer} · the keychain also holds a run-key, which a signed release signs with: one key or two is unknown here · {keychain}"
+                "{place} · signs with {signer} · the keychain also holds a run-key, which this process does not open: one key or two is unknown here · {keychain}"
             ),
-            Some(
-                "run nika doctor from a signed release to compare them; nika key align there makes them one"
-                    .to_owned(),
-            ),
+            None,
         ),
     }
 }
@@ -520,19 +548,33 @@ fn explicit_key_finding(
 }
 
 /// No tier this process reads holds a usable pair: runs stay unsigned.
-/// Beside a keychain key, or where that is unknown, a build kept from the
-/// keychain is never told `nika key init`: it would mint a second identity.
+/// Beside a keychain key, or where that is unknown, a process that does not
+/// open the keychain is told the command that mints a key in the files: the
+/// bare `nika key init` refuses there, and it could not align. Without a
+/// terminal it is this process alone that does not open the keychain: a key it
+/// may hold is taken on a terminal, and minting one beside it would make two
+/// identities, so the row says when each command applies.
 fn unsigned_key_finding(custody: &nika_dap::seal::Custody, keychain: &str) -> Finding {
     use nika_dap::seal::KeychainUse;
+    const MINT: &str = "NIKA_KEYCHAIN=off nika key init   # ";
+    const MINTS: &str = "mints a 0600 pair in ~/.nika/keys and leaves the keychain as it is";
+    const NAMED: &str = "or name a pair with NIKA_RUN_KEY_FILE and NIKA_RUN_PUB_FILE";
     match (custody.keychain, custody.keychain_key) {
-        (KeychainUse::AdHoc | KeychainUse::NoTerminal, Some(true) | None) => run_key_row(
-            Level::Warn,
-            format!("none for this build · runs stay unsigned · {keychain}"),
-            Some(
-                "a signed release signs with its keychain key: nika key align from it gives this build the same key; or name a 0600 pair with NIKA_RUN_KEY_FILE and NIKA_RUN_PUB_FILE"
-                    .to_owned(),
-            ),
-        ),
+        (keychain_use @ (KeychainUse::AdHoc | KeychainUse::NoTerminal), Some(true) | None) => {
+            let fix = if keychain_use == KeychainUse::NoTerminal {
+                format!(
+                    "{MINT}when the OS keychain holds no run key: {MINTS} · when it holds one, \
+                     nika key align on a terminal copies it to ~/.nika/keys (one identity) · {NAMED}"
+                )
+            } else {
+                format!("{MINT}{MINTS} · {NAMED}")
+            };
+            run_key_row(
+                Level::Warn,
+                format!("none for this build · runs stay unsigned · {keychain}"),
+                Some(fix),
+            )
+        }
         _ => run_key_row(
             Level::Warn,
             format!("none · runs stay unsigned · {keychain}"),
@@ -582,8 +624,10 @@ fn keychain_words(keychain: nika_dap::seal::KeychainUse) -> &'static str {
         KeychainUse::TestBinary => "the keychain is never opened by a test binary",
         KeychainUse::Resident => "the keychain is never opened by a resident (nika serve)",
         KeychainUse::NoTerminal => "the keychain is not opened without a terminal",
+        // Said of the copy, never of a build it cannot tell: macOS confirms no
+        // lasting signature for a local build, nor today for a signed release.
         KeychainUse::AdHoc => {
-            "the keychain is not opened by this ad-hoc build (each build is a new identity to it, so it would ask for the password on every run)"
+            "the keychain is not opened by this copy of nika (macOS did not confirm a signature that keeps a keychain grant)"
         }
         _ => "the keychain is not opened",
     }
@@ -1167,8 +1211,8 @@ fn link_targets(theme: Theme, text: &str) -> String {
 
 /// One cloud-provider row — readiness is a LADDER (P0-5): the line
 /// separates RECOGNIZED (the name resolves) from CONFIGURED (the key is
-/// present) and never claims reachability — only the opt-in `--ping`
-/// lane may say that, and cloud endpoints are never pinged.
+/// present) and never claims that the provider accepts the key: only the
+/// opt-in `--ping` lane asks ([`keys`]).
 ///
 /// B19: `sk-invalid` is `implausible`, 401/402 are their own rungs —
 /// none of those print as `configured` / `ready`.
@@ -1223,49 +1267,54 @@ fn key_refused(
     }
 }
 
-fn provider_finding_auth(p: &ProviderProbe, auth: KeyAuth) -> Finding {
-    // An override endpoint off the vendor default is the exception that
-    // gets the ink (P0-20): a proxy/LAN front is NAMED with its locus,
-    // never read as « the vendor's cloud ».
-    let locus_note = match p.readiness.execution_locus {
+/// An override endpoint off the vendor default is the exception that
+/// gets the ink (P0-20): a proxy/LAN front is NAMED with its locus,
+/// never read as « the vendor's cloud ».
+fn locus_note(p: &ProviderProbe) -> String {
+    match p.readiness.execution_locus {
         ExecutionLocus::Lan | ExecutionLocus::Remote => format!(
             " · endpoint {} ({} — not the vendor default)",
             redact_userinfo(&p.endpoint),
             p.readiness.execution_locus.label()
         ),
         ExecutionLocus::Loopback | ExecutionLocus::Cloud | ExecutionLocus::Unknown => String::new(),
+    }
+}
+
+/// The row of a configured key, `state` saying what is known of it.
+fn configured_row(p: &ProviderProbe, state: &str) -> Finding {
+    // The variable that supplies the key, by name: the first one set of the ladder.
+    let source = p
+        .key_vars
+        .first()
+        .map_or_else(String::new, |var| format!(" · key from {var}"));
+    // The exception gets the ink, not the norm: every provider is
+    // schema-native except the instruction-fallback clouds (deepseek —
+    // no json_schema in its API), and an operator picking a model for
+    // a structured workflow wants that fact on the health surface.
+    let structured = if p.structured_native {
+        ""
+    } else {
+        " · structured output via instruction + local validation (no native json_schema)"
     };
+    Finding {
+        level: Level::Ok,
+        label: "provider".to_owned(),
+        detail: format!(
+            "{} — {} · recognized · configured ({state}){source}{structured}{}",
+            p.id,
+            p.readiness.access,
+            locus_note(p)
+        ),
+        fix: None,
+    }
+}
+
+fn provider_finding_auth(p: &ProviderProbe, auth: KeyAuth) -> Finding {
+    let locus_note = locus_note(p);
     let access = p.readiness.access;
     match auth {
-        KeyAuth::Ok | KeyAuth::Present => {
-            // The exception gets the ink, not the norm: every provider is
-            // schema-native except the instruction-fallback clouds (deepseek —
-            // no json_schema in its API), and an operator picking a model for
-            // a structured workflow wants that fact on the health surface.
-            // The variable that supplies the key, by name (NIK-153): the ladder's first set one.
-            let source = p
-                .key_vars
-                .first()
-                .map_or_else(String::new, |var| format!(" · key from {var}"));
-            let detail = if p.structured_native {
-                format!(
-                    "{} — {access} · recognized · configured (key present · not validated){source}{locus_note}",
-                    p.id
-                )
-            } else {
-                format!(
-                    "{} — {access} · recognized · configured (key present · not validated){source} · structured output via instruction + local validation \
-                     (no native json_schema){locus_note}",
-                    p.id
-                )
-            };
-            Finding {
-                level: Level::Ok,
-                label: "provider".to_owned(),
-                detail,
-                fix: None,
-            }
-        }
+        KeyAuth::Ok | KeyAuth::Present => configured_row(p, "key present · not validated"),
         KeyAuth::Implausible => Finding {
             level: Level::Warn,
             label: "provider".to_owned(),
@@ -1351,10 +1400,7 @@ fn local_finding(local_ids: &[&str], pinged: bool) -> Finding {
             crate::text::count(local_ids.len(), "provider"),
             local_ids.join(" · ")
         ),
-        fix: (!pinged).then(|| {
-            "nika doctor --ping   # probe local ports and model lists (offline otherwise)"
-                .to_owned()
-        }),
+        fix: (!pinged).then(|| PROBE_LOCAL.to_owned()),
     }
 }
 
@@ -1480,10 +1526,11 @@ pub(crate) fn run_with_custody(
     custody: &nika_dap::seal::Custody,
 ) -> VerbOutput {
     let probe = crate::probe::collect(ping);
+    let checks = ping.then(|| keys::collect(&probe.providers));
     // #1614 · which `nika` this is and which others sit on PATH, right
     // under the `binary` row (the existing rows keep their order).
     let identity = crate::binary_identity::collect();
-    let mut findings = diagnose_with(&probe, custody);
+    let mut findings = diagnose_checked(&probe, custody, checks.as_ref());
     let at = usize::from(!findings.is_empty());
     findings.splice(at..at, crate::binary_identity::doctor_findings(&identity));
     findings.extend(extra);
@@ -1502,16 +1549,15 @@ pub(crate) fn run_with_custody(
     let code = exit_code(&findings);
     VerbOutput {
         text: if json {
+            let report = with_cascade(render_json(
+                &findings,
+                crate::probe::adoption_state(&probe),
+                &crate::probe::capability_receipts(&probe),
+                &probe.census,
+            ));
+            let report = local_models::json(report, &probe.providers);
             crate::binary_identity::with_json(
-                local_models::json(
-                    with_cascade(render_json(
-                        &findings,
-                        crate::probe::adoption_state(&probe),
-                        &crate::probe::capability_receipts(&probe),
-                        &probe.census,
-                    )),
-                    &probe.providers,
-                ),
+                keys::json(report, checks.as_ref(), &probe.providers),
                 &identity,
             )
         } else {
@@ -1715,10 +1761,10 @@ fn harness_finding_from_parts(
     )
 }
 
-/// The fix of a seat whose adapter, at `version`, is older than the newest release its seat
-/// was measured on (#2475): the models a seat lists are its adapter's own, so an older one can
-/// hide newer ones. When a Session conversation was not measured on that newest release, the
-/// fix says what each release serves ([`with_conversation_note`]). `None` on the newest release,
+/// The fix of a seat whose adapter, at `version`, is older than the release recommended for
+/// its seat (#2475): the models a seat lists are its adapter's own, so an older one can
+/// hide newer ones. When a Session conversation was not measured on that release, the
+/// fix says what each release serves ([`with_conversation_note`]). `None` on that release,
 /// a later one, or no version read.
 #[cfg(feature = "access-harness")]
 fn newer_adapter_fix(id: &str, version: Option<(u32, u32)>) -> Option<String> {
@@ -1728,7 +1774,7 @@ fn newer_adapter_fix(id: &str, version: Option<(u32, u32)>) -> Option<String> {
         id,
         format!(
             "its adapter lists only the models its own release knows; update it to {} {}, the \
-             newest release measured for this engine: `{}`",
+             release recommended for this engine: `{}`",
             newer.package,
             newer.release,
             newer.install()

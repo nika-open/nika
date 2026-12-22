@@ -66,7 +66,7 @@ fn the_pricing_words_leave_the_hosts_gestures_to_the_host() {
 /// or a name that is not `provider/model`.
 #[test]
 fn the_stronger_model_table_names_each_providers_strongest_once() {
-    assert_eq!(stronger_model("openai/gpt-5-mini"), Some("openai/gpt-5.2"));
+    assert_eq!(stronger_model("openai/gpt-6-luna"), Some("openai/gpt-5.2"));
     assert_eq!(
         stronger_model("openai/gpt-5.2"),
         None,
@@ -78,8 +78,8 @@ fn the_stronger_model_table_names_each_providers_strongest_once() {
         Some("deepseek/deepseek-v4-pro")
     );
     assert_eq!(
-        stronger_model_under("gemini/gemini-2.5-flash", false),
-        Some("gemini/gemini-2.5-pro")
+        stronger_model_under("gemini/gemini-3.5-flash-lite", false),
+        Some("gemini/gemini-4-carbon")
     );
     assert_eq!(stronger_model_under("openai/gpt-oss-120b", true), None);
     assert_eq!(
@@ -89,5 +89,10 @@ fn the_stronger_model_table_names_each_providers_strongest_once() {
     );
     for none in ["ollama/qwen3.5:4b", "mock/echo", "five lines"] {
         assert_eq!(stronger_model(none), None, "{none}");
+    }
+    // The model a person is offered is one its provider still serves.
+    for provider in ["openai", "xai", "deepseek", "gemini", "mistral"] {
+        let named = stronger_model(&format!("{provider}/another")).expect("a named model");
+        assert_eq!(nika_providers::lifecycle_note(named), None, "{named}");
     }
 }

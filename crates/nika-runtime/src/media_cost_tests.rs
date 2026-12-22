@@ -36,6 +36,8 @@ use nika_event::settlement::CostQualifier;
 use nika_kernel::secret::Secret;
 use nika_kernel_mock::{MockFs, MockHttp, MockProvider, MockShell};
 
+mod refusals;
+
 type MediaDispatcher = nika_builtin::BuiltinDispatcher<
     MockFs,
     MockHttp,
@@ -55,7 +57,7 @@ type MediaRuntime = Runtime<
 >;
 
 fn key() -> Secret {
-    Secret::new("sk-fake-endpoint-only".to_owned())
+    Secret::new("test-Zq7Rt9LmXw2Vb4Nc6Kd8Pf1Gh3Js5".to_owned())
 }
 
 /// The real builtin dispatcher, its image and speech planes wired to the
@@ -80,10 +82,12 @@ fn media_runtime_voiced(
     let images = nika_builtin::ImageKeys::new()
         .with_openai(key())
         .with_gemini(key())
-        .with_xai(key());
+        .with_xai(key())
+        .with_local_api_key(key());
     let speech = nika_builtin::TtsKeys::new()
         .with_openai(key())
-        .with_elevenlabs(key());
+        .with_elevenlabs(key())
+        .with_local_api_key(key());
     let mut dispatcher = nika_builtin::BuiltinDispatcher::new(
         Arc::new(MockFs::new()),
         Arc::new(http.clone()),

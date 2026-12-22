@@ -24,6 +24,7 @@ use crate::origins::InputOrigin;
 use crate::stamp::{EventSink, Stamper};
 use crate::{emit, i, s};
 
+mod tariffs;
 #[cfg(test)]
 mod tests;
 
@@ -40,6 +41,8 @@ mod tests;
 ///   contre la table 2026 pinnée ». Compile-time statics only
 ///   ([`nika_catalog::pricing_snapshot`] + [`nika_catalog::PRICING_SCHEMA`]
 ///   — the `spec_pin` posture: no clock, no I/O, determinism intact);
+/// - `admission_pricing` — `admission`: the dated text prices of the models
+///   this run can call, and what identifies the whole table ([`tariffs::record`]);
 /// - `media_pricing` — the dated media price table (C-D3), ONE compact
 ///   JSON text (`{"schema","as_of","rates":[…]}` · every row with its unit,
 ///   USD rate, source page and date), so the media spend a replay reads is
@@ -52,7 +55,10 @@ mod tests;
 ///   budget cannot reach here (the CLI refuses NaN/inf at the flag);
 ///   the guard stays so the journal can never carry `null` where a
 ///   number was claimed.
-pub(crate) fn cost_pin_fields(max_cost_usd: Option<f64>) -> Vec<(&'static str, FieldValue)> {
+pub(crate) fn cost_pin_fields(
+    max_cost_usd: Option<f64>,
+    admission: &str,
+) -> Vec<(&'static str, FieldValue)> {
     let snapshot = nika_catalog::pricing_snapshot();
     let pin = serde_json::json!({
         "schema": nika_catalog::PRICING_SCHEMA,
@@ -60,28 +66,7 @@ pub(crate) fn cost_pin_fields(max_cost_usd: Option<f64>) -> Vec<(&'static str, F
         "sha256_16": snapshot.source_sha256_16,
     });
     let mut fields = vec![("pricing", s(&pin.to_string()))];
-    // Additive identity: preserve the historical models.dev pin and record
-    // the exact owning observations used by this binary's price projection.
-    let admission = serde_json::json!({
-        "schema": "nika/inference-admission@1.3",
-        "projection": "exact-first-party-usd",
-        "tariffs": nika_catalog::admission::tariffs().map(|t| serde_json::json!({
-            "provider": t.provider, "billing_provider": t.billing_provider,
-            "model": t.model, "endpoints": t.endpoints, "currency": t.currency,
-            "output_token_param": t.output_token_param,
-            "source": t.source, "as_of": t.as_of,
-            "source_sha256": (!t.source_sha256.is_empty()).then_some(t.source_sha256),
-            "limits_source": t.limits_source,
-            "route_source": t.route_source,
-            "limits_sha256": (!t.limits_sha256.is_empty()).then_some(t.limits_sha256),
-            "input_nano_per_token": t.price_native(1, 0, 0),
-            "output_nano_per_token": t.price_native(0, 1, 0),
-            "cached_nano_per_token": t.price_native(1, 0, 1),
-            "cache_write_nano_per_token": t.price_native_written(1, 0, 0, 1),
-            "served_models": t.served_models,
-        })).collect::<Vec<_>>()
-    });
-    fields.push(("admission_pricing", s(&admission.to_string())));
+    fields.push(("admission_pricing", s(admission)));
     // C-D3 · the dated media table every paid media call is floored and
     // billed from (per image · per character · per token, each row with its
     // source and date): the cost-replay leg reads THIS record, never a later
@@ -312,7 +297,8 @@ pub(crate) fn emit_prologue(
     project_root_fingerprint: Option<&str>,
     input_origins: &BTreeMap<String, InputOrigin>,
     resume_compat: Option<&str>,
-    resumed_from: Option<&str>,
+    (resumed_from, workflow_changed): (Option<&str>, bool),
+    finished: Option<(&'static str, String)>,
     resume_unverified: Option<&crate::resume::ResumeUnverified>,
     max_cost_usd: Option<f64>,
     model_override: Option<&str>,
@@ -356,6 +342,14 @@ pub(crate) fn emit_prologue(
     if let Some(trace_id) = resumed_from {
         opening.push(("resumed_from", s(trace_id)));
     }
+    // The workflow file is another one than the run it resumes paused on
+    // (absent when it is the same, or on a fresh run).
+    if workflow_changed {
+        opening.push(("workflow_changed", FieldValue::Bool(true)));
+    }
+    // The tasks finished before this leg, before any of it runs: a leg killed on the way still
+    // says that they ran (absent on a run that resumes none).
+    opening.extend(finished.map(|(key, names)| (key, s(&names))));
     // ADR-099 trust amendment (2026-08-08) · the unverified-trust
     // attestation (own helper).
     opening.extend(trust_amendment_fields(resume_unverified));
@@ -363,7 +357,8 @@ pub(crate) fn emit_prologue(
     opening.extend(header_fields(wf, run_facts));
     // F-P18 · the pricing-table pin + the resolved operator budget
     // (NEP-0017 — the table that gives sense to ρ rides the pin).
-    opening.extend(cost_pin_fields(max_cost_usd));
+    let admission = tariffs::record(wf, model_override, harness_seat.is_some());
+    opening.extend(cost_pin_fields(max_cost_usd, &admission));
     // Issue 772 · the composer's `--model` override rides the boot
     // manifest (additive · spec 17 §manifest law — engines MAY add
     // fields): a resume can only judge what the trace records. Absent
@@ -446,8 +441,10 @@ where
         // THIS run executes — a resumed run recomputes it from its own files,
         // so an answer meets the tasks as they are now (NEP-0013 law 1).
         let nonce = opening_stamp.0.uuid.to_string();
+        let file = [&self.source_sha256, &self.source_sha256_lf];
+        (self.approvals).judge_file(file.map(Option::as_deref));
         self.emit_run_prologue(wf, workflow_name, opening_stamp, run_facts, stamper, sink);
-        self.approvals.begin_run(wf, nonce, &resume_ctx);
+        (self.approvals).begin_run(wf, nonce, &resume_ctx);
         self.seed_inspect(wf, report);
         (resume_ctx, jq_clock, run_start)
     }

@@ -87,17 +87,17 @@ fn the_machine_door_reads_its_one_selection_and_nothing_else() {
 }
 
 /// An API pick that names no model runs the provider's catalog default: Anthropic's is
-/// Claude Sonnet 5.5. The `sonnet`, `haiku` and `opus` nicknames name the latest served model
+/// Claude Sonnet 5.6. The `sonnet`, `haiku` and `opus` nicknames name the latest served model
 /// of their line (decision of 2026-10-15), each with the limits of the row it aliases.
 #[test]
-fn an_anthropic_pick_without_a_model_runs_claude_sonnet_5_5() {
-    assert_eq!(default_model("anthropic"), "anthropic/claude-sonnet-5-5");
+fn an_anthropic_pick_without_a_model_runs_claude_sonnet_5_6() {
+    assert_eq!(default_model("anthropic"), "anthropic/claude-sonnet-5-6");
     let anthropic = nika_catalog::find_provider("anthropic").expect("the anthropic row");
     let row = |id: &str| anthropic.models.iter().find(|m| m.id == id);
     for (nickname, wire) in [
-        ("sonnet", "claude-sonnet-5-5"),
+        ("sonnet", "claude-sonnet-5-6"),
         ("haiku", "claude-haiku-5-5"),
-        ("opus", "claude-opus-5-5"),
+        ("opus", "claude-opus-5-6"),
     ] {
         let alias = row(nickname).expect(nickname);
         let target = row(wire).expect(wire);

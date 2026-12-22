@@ -3,17 +3,20 @@
 
 //! What a trigger phrase states: its words, its coarsest cadence and its time of day.
 
+use crate::duration::without_compared;
 use crate::words::{AT, BETWEEN, NAMED_TIMES, TIME_UNITS};
 use nika_compile_reader::trigger_words::{DAILY, HOURLY, MINUTELY, MONTHLY, WEEKDAYS, WEEKLY};
 use nika_compile_reader::words::day_part_compound;
 
-/// The words of a folded trigger phrase or cadence answer (a clock keeps its `:`).
+/// The words of a folded trigger phrase or cadence answer (a clock keeps its `:`), a duration
+/// that bounds a condition left out (« more than 5 days late »): it states no cadence.
 #[must_use]
 pub fn phrase_words(folded: &str) -> Vec<&str> {
-    folded
+    let words: Vec<&str> = folded
         .split(|c: char| !c.is_alphanumeric() && c != ':')
         .filter(|w| !w.is_empty())
-        .collect()
+        .collect();
+    without_compared(&words)
 }
 
 /// The cadence and the time of day the words state, each when they state one.

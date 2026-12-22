@@ -33,7 +33,7 @@ use nix::fcntl::AtFlags;
 use nix::sys::stat::{SFlag, fstatat};
 
 use crate::OwnedDir;
-use crate::owned_dir::{open_dir, open_regular_file};
+use crate::owned_dir::{cross_dir, open_regular_file};
 
 /// Read at most `limit` bytes of the regular file `path` names, walked from the root `anchor`
 /// (module docs; an empty anchor is the working directory). Blocking: a backend runs it off its
@@ -166,7 +166,7 @@ fn read_below_identified(
         if last {
             return read_file(parent, name, &walked, limit);
         }
-        match open_dir(parent, name) {
+        match cross_dir(parent, name) {
             Ok(dir) => held.push(dir),
             Err(error) => return Err(refusal(parent, name, &walked, &error)),
         }

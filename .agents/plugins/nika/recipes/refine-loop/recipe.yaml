@@ -13,7 +13,7 @@ children: []
 knobs: [inputs.bar, const.criteria, the number of rounds (copy a round), infer.model on the critiques]
 pack_examples: [06-code-review, 15-compose-self-check]
 template: evaluate-and-optimize
-checked: nika 0.128.0, nika check --json --native-strict, clean
+checked: nika 0.129.0, nika check --json --native-strict, clean
 rehearsal: passes: with bar 8 the mock scores 0 and both rounds run (6 calls); with a bar the first draft reaches, revise_1 onward is skipped (2 calls)
 measured: no live run yet: only the rehearsal above
 provenance: written for the plugin on 2026-12-16

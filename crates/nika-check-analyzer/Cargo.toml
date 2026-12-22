@@ -39,6 +39,11 @@ jsonschema = { workspace = true }
 jaq-core = { workspace = true }
 jaq-std  = { workspace = true }
 jaq-json = { workspace = true }
+# The parsers the builtins read their text arguments with (literal_args.rs): a literal they refuse,
+# the run refuses. Pure: text in, verdict out.
+globset  = { workspace = true }
+jiff     = { workspace = true }
+regex    = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }

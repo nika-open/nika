@@ -38,9 +38,9 @@ const TOOL_SETTINGS: [&str; 3] = [
 ];
 
 /// Every key an entry of the catalog codex-cli 0.174.0 ships carries
-/// (2026-12-05). The catalog in effect under the profile prints a subset:
-/// it leaves null fields out. A key outside this set is one the profile
-/// was not measured with.
+/// (2026-12-05), and those of 0.178.0 and 0.179.0 (2026-12-21). The catalog in
+/// effect under the profile prints a subset: it leaves null fields out. A key
+/// outside this set is one the profile was not measured with.
 const MEASURED_KEYS: [&str; 42] = [
     "additional_speed_tiers",
     "apply_patch_tool_type",

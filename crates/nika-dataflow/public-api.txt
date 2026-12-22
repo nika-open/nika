@@ -177,6 +177,7 @@ impl<T> nika_error::traits::AsAny for nika_dataflow::jq::Guarded where T: 'stati
 pub fn nika_dataflow::jq::Guarded::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub struct nika_dataflow::jq::JqCancel
 impl nika_dataflow::jq::JqCancel
+pub fn nika_dataflow::jq::JqCancel::bounded(within: core::time::Duration) -> Self
 pub fn nika_dataflow::jq::JqCancel::cancel(&self)
 pub fn nika_dataflow::jq::JqCancel::current() -> Self
 pub fn nika_dataflow::jq::JqCancel::is_cancellable(&self) -> bool
@@ -186,6 +187,7 @@ pub fn nika_dataflow::jq::JqCancel::on_drop(&self) -> nika_dataflow::jq::JqCance
 pub fn nika_dataflow::jq::JqCancel::release(&self)
 pub fn nika_dataflow::jq::JqCancel::scope<R>(&self, work: impl core::ops::function::FnOnce() -> R) -> R
 pub fn nika_dataflow::jq::JqCancel::watch(&self, stop: alloc::boxed::Box<(dyn core::ops::function::FnOnce() + core::marker::Send)>) -> bool
+pub fn nika_dataflow::jq::JqCancel::within(&self) -> core::option::Option<core::time::Duration>
 impl core::clone::Clone for nika_dataflow::jq::JqCancel
 pub fn nika_dataflow::jq::JqCancel::clone(&self) -> nika_dataflow::jq::JqCancel
 impl core::default::Default for nika_dataflow::jq::JqCancel
@@ -246,6 +248,7 @@ pub fn nika_dataflow::jq::JqCancelOnDrop::as_any(&self) -> &(dyn core::any::Any 
 #[non_exhaustive] pub struct nika_dataflow::jq::Segment(_)
 impl nika_dataflow::jq::Segment
 pub fn nika_dataflow::jq::Segment::ctx<'a>(&'a self, lut: &'a jaq_core::Lut<nika_dataflow::jq::Guarded>, vars: jaq_core::filter::Vars<jaq_json::Val>) -> jaq_core::filter::Ctx<'a, nika_dataflow::jq::Guarded>
+pub fn nika_dataflow::jq::Segment::ctx_within<'a>(&'a self, lut: &'a jaq_core::Lut<nika_dataflow::jq::Guarded>, vars: jaq_core::filter::Vars<jaq_json::Val>, steps: &'a nika_dataflow::jq::Steps) -> jaq_core::filter::Ctx<'a, nika_dataflow::jq::Guarded>
 impl<D> owo_colors::OwoColorize for nika_dataflow::jq::Segment
 impl<T, U> core::convert::Into<U> for nika_dataflow::jq::Segment where U: core::convert::From<T>
 pub fn nika_dataflow::jq::Segment::into(self) -> U
@@ -265,6 +268,30 @@ impl<T> core::convert::From<T> for nika_dataflow::jq::Segment
 pub fn nika_dataflow::jq::Segment::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_dataflow::jq::Segment where T: 'static
 pub fn nika_dataflow::jq::Segment::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub struct nika_dataflow::jq::Steps
+impl nika_dataflow::jq::Steps
+pub const fn nika_dataflow::jq::Steps::new(most: u64) -> Self
+impl core::fmt::Debug for nika_dataflow::jq::Steps
+pub fn nika_dataflow::jq::Steps::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_dataflow::jq::Steps
+impl<T, U> core::convert::Into<U> for nika_dataflow::jq::Steps where U: core::convert::From<T>
+pub fn nika_dataflow::jq::Steps::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_dataflow::jq::Steps where U: core::convert::Into<T>
+pub type nika_dataflow::jq::Steps::Error = core::convert::Infallible
+pub fn nika_dataflow::jq::Steps::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_dataflow::jq::Steps where U: core::convert::TryFrom<T>
+pub type nika_dataflow::jq::Steps::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_dataflow::jq::Steps::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_dataflow::jq::Steps where T: 'static + ?core::marker::Sized
+pub fn nika_dataflow::jq::Steps::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_dataflow::jq::Steps where T: ?core::marker::Sized
+pub fn nika_dataflow::jq::Steps::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_dataflow::jq::Steps where T: ?core::marker::Sized
+pub fn nika_dataflow::jq::Steps::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_dataflow::jq::Steps
+pub fn nika_dataflow::jq::Steps::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_dataflow::jq::Steps where T: 'static
+pub fn nika_dataflow::jq::Steps::as_any(&self) -> &(dyn core::any::Any + 'static)
 pub const nika_dataflow::jq::JQ_HELPER_PROTOCOL: u32
 pub const nika_dataflow::jq::JQ_HELPER_READY: &str
 pub trait nika_dataflow::jq::JqIsolation: core::marker::Send + core::marker::Sync

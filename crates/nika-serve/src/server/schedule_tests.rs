@@ -779,29 +779,31 @@ async fn a_schedule_cannot_reach_outside_the_served_registry() {
 #[tokio::test(flavor = "multi_thread")]
 async fn validation_and_fire_share_the_resident_workflow_root() {
     let world = TestWorld::new();
-    let decoy = world.root.path().join("decoy-workflows");
-    std::fs::create_dir(&decoy).expect("decoy root");
+    let shelf = world.root.path().join("shelf");
+    std::fs::create_dir(&shelf).expect("served folder");
     std::fs::write(
-        decoy.join("decoy.nika"),
-        "nika: decoy\npermits:\n  tools: [\"nika:jq\"]\ntasks:\n  value:\n    invoke:\n      tool: nika:jq\n      args: { input: 1, expression: \".\" }\n",
+        shelf.join("listed.nika"),
+        "nika: listed\npermits:\n  tools: [\"nika:jq\"]\ntasks:\n  value:\n    invoke:\n      tool: nika:jq\n      args: { input: 1, expression: \".\" }\n",
     )
-    .expect("decoy workflow");
+    .expect("served workflow");
     let server = world
-        .start_with_workflow_roots(Arc::new(NoopBackend), limits(), &world.workflows, &decoy)
+        .start_with_workflow_roots(Arc::new(NoopBackend), limits(), world.root.path(), &shelf)
         .await;
-    let decoy_only = server
+    // Named from the served folder: the resident, which fires from its own root, would find no
+    // such file, so the listener refuses it.
+    let from_the_shelf = server
         .request(&put_request(
-            "decoy",
-            &body("decoy.nika", 0.25),
+            "from-the-shelf",
+            &body("listed.nika", 0.25),
             "If-None-Match: *\r\n",
             true,
         ))
         .await;
-    assert_eq!(decoy_only.status, 422, "{}", decoy_only.body);
+    assert_eq!(from_the_shelf.status, 422, "{}", from_the_shelf.body);
     let resident = server
         .request(&put_request(
             "resident-root",
-            &body("root.nika", 0.25),
+            &body("shelf/listed.nika", 0.25),
             "If-None-Match: *\r\n",
             true,
         ))

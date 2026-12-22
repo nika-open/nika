@@ -31,11 +31,11 @@ use crate::decide::DecisionSeat;
 use crate::fidelity::Diagnostic;
 use crate::fidelity::resolution::Resolution;
 use crate::{CompileError, lexicon::Reading};
-use nika_compile_seats::foundry::ComponentCatalog;
 use nika_compile_seats::foundry::document::{
     self,
     create::{Made, language, made, record},
 };
+use nika_compile_seats::foundry::{ComponentCatalog, brief};
 use nika_compile_seats::repairs;
 use nika_kernel::ai::provider::{Message, ProviderInferDyn, Role};
 use serde_json::{Value, json};
@@ -244,7 +244,10 @@ fn opened(
         allowed,
         ..
     } = prelude(intent, reading, request);
-    let components = document::components(catalog);
+    let components = brief::offered(
+        document::components(catalog),
+        request.authoring_knowledge.as_ref(),
+    );
     let language = language();
     let sha = super::knowledge::sha256;
     sent.push(

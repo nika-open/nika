@@ -401,9 +401,128 @@ pub type nika_trace::forecast::gather::TaskSample::Output = T
 pub fn nika_trace::forecast::gather::gather(dir: &std::path::Path, workflow_name: &str) -> nika_trace::forecast::gather::Gathered
 pub mod nika_trace::forecast::render
 pub fn nika_trace::forecast::render::forecast_section(s: &mut alloc::string::String, report: &nika_trace::forecast::ForecastReport)
+pub mod nika_trace::forecast::stats
+#[non_exhaustive] pub enum nika_trace::forecast::stats::Prior
+pub nika_trace::forecast::stats::Prior::Bands
+pub nika_trace::forecast::stats::Prior::Bands::max: f64
+pub nika_trace::forecast::stats::Prior::Bands::min: f64
+pub nika_trace::forecast::stats::Prior::Bands::n: usize
+pub nika_trace::forecast::stats::Prior::Bands::p50: f64
+pub nika_trace::forecast::stats::Prior::Bands::p90: f64
+pub nika_trace::forecast::stats::Prior::LastRun
+pub nika_trace::forecast::stats::Prior::LastRun::value: f64
+pub nika_trace::forecast::stats::Prior::NeverRan
+pub nika_trace::forecast::stats::Prior::Range
+pub nika_trace::forecast::stats::Prior::Range::max: f64
+pub nika_trace::forecast::stats::Prior::Range::min: f64
+pub nika_trace::forecast::stats::Prior::Range::n: usize
+impl nika_trace::forecast::stats::Prior
+pub fn nika_trace::forecast::stats::Prior::from_finite(values: &[f64]) -> Self
+pub const fn nika_trace::forecast::stats::Prior::n(&self) -> usize
+impl core::clone::Clone for nika_trace::forecast::stats::Prior
+pub fn nika_trace::forecast::stats::Prior::clone(&self) -> nika_trace::forecast::stats::Prior
+impl core::cmp::PartialEq for nika_trace::forecast::stats::Prior
+pub fn nika_trace::forecast::stats::Prior::eq(&self, other: &nika_trace::forecast::stats::Prior) -> bool
+impl core::fmt::Debug for nika_trace::forecast::stats::Prior
+pub fn nika_trace::forecast::stats::Prior::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_trace::forecast::stats::Prior
+impl core::marker::StructuralPartialEq for nika_trace::forecast::stats::Prior
+impl serde_core::ser::Serialize for nika_trace::forecast::stats::Prior
+pub fn nika_trace::forecast::stats::Prior::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<D> owo_colors::OwoColorize for nika_trace::forecast::stats::Prior
+impl<T, U> core::convert::Into<U> for nika_trace::forecast::stats::Prior where U: core::convert::From<T>
+pub fn nika_trace::forecast::stats::Prior::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_trace::forecast::stats::Prior where U: core::convert::Into<T>
+pub type nika_trace::forecast::stats::Prior::Error = core::convert::Infallible
+pub fn nika_trace::forecast::stats::Prior::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_trace::forecast::stats::Prior where U: core::convert::TryFrom<T>
+pub type nika_trace::forecast::stats::Prior::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_trace::forecast::stats::Prior::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_trace::forecast::stats::Prior where T: core::clone::Clone
+pub type nika_trace::forecast::stats::Prior::Owned = T
+pub fn nika_trace::forecast::stats::Prior::clone_into(&self, target: &mut T)
+pub fn nika_trace::forecast::stats::Prior::to_owned(&self) -> T
+impl<T> core::any::Any for nika_trace::forecast::stats::Prior where T: 'static + ?core::marker::Sized
+pub fn nika_trace::forecast::stats::Prior::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_trace::forecast::stats::Prior where T: ?core::marker::Sized
+pub fn nika_trace::forecast::stats::Prior::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_trace::forecast::stats::Prior where T: ?core::marker::Sized
+pub fn nika_trace::forecast::stats::Prior::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_trace::forecast::stats::Prior where T: core::clone::Clone
+pub unsafe fn nika_trace::forecast::stats::Prior::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_trace::forecast::stats::Prior
+pub fn nika_trace::forecast::stats::Prior::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_trace::forecast::stats::Prior where T: core::clone::Clone
+pub fn nika_trace::forecast::stats::Prior::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_trace::forecast::stats::Prior where T: 'static
+pub fn nika_trace::forecast::stats::Prior::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> outref::AsOut<T> for nika_trace::forecast::stats::Prior where T: core::marker::Copy
+pub fn nika_trace::forecast::stats::Prior::as_out(&mut self) -> outref::Out<'_, T>
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_trace::forecast::stats::Prior where T: ?core::marker::Sized
+pub fn nika_trace::forecast::stats::Prior::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_trace::forecast::stats::Prior::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_trace::forecast::stats::Prior
+impl<T> tracing::instrument::WithSubscriber for nika_trace::forecast::stats::Prior
+impl<T> typenum::type_operators::Same for nika_trace::forecast::stats::Prior
+pub type nika_trace::forecast::stats::Prior::Output = T
+#[non_exhaustive] pub struct nika_trace::forecast::stats::ConformalUpper
+pub nika_trace::forecast::stats::ConformalUpper::bound: f64
+pub nika_trace::forecast::stats::ConformalUpper::k: usize
+pub nika_trace::forecast::stats::ConformalUpper::n: usize
+impl nika_trace::forecast::stats::ConformalUpper
+pub fn nika_trace::forecast::stats::ConformalUpper::new(bound: f64, k: usize, n: usize) -> Self
+impl core::clone::Clone for nika_trace::forecast::stats::ConformalUpper
+pub fn nika_trace::forecast::stats::ConformalUpper::clone(&self) -> nika_trace::forecast::stats::ConformalUpper
+impl core::cmp::PartialEq for nika_trace::forecast::stats::ConformalUpper
+pub fn nika_trace::forecast::stats::ConformalUpper::eq(&self, other: &nika_trace::forecast::stats::ConformalUpper) -> bool
+impl core::fmt::Debug for nika_trace::forecast::stats::ConformalUpper
+pub fn nika_trace::forecast::stats::ConformalUpper::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_trace::forecast::stats::ConformalUpper
+impl core::marker::StructuralPartialEq for nika_trace::forecast::stats::ConformalUpper
+impl serde_core::ser::Serialize for nika_trace::forecast::stats::ConformalUpper
+pub fn nika_trace::forecast::stats::ConformalUpper::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<D> owo_colors::OwoColorize for nika_trace::forecast::stats::ConformalUpper
+impl<T, U> core::convert::Into<U> for nika_trace::forecast::stats::ConformalUpper where U: core::convert::From<T>
+pub fn nika_trace::forecast::stats::ConformalUpper::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_trace::forecast::stats::ConformalUpper where U: core::convert::Into<T>
+pub type nika_trace::forecast::stats::ConformalUpper::Error = core::convert::Infallible
+pub fn nika_trace::forecast::stats::ConformalUpper::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_trace::forecast::stats::ConformalUpper where U: core::convert::TryFrom<T>
+pub type nika_trace::forecast::stats::ConformalUpper::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_trace::forecast::stats::ConformalUpper::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_trace::forecast::stats::ConformalUpper where T: core::clone::Clone
+pub type nika_trace::forecast::stats::ConformalUpper::Owned = T
+pub fn nika_trace::forecast::stats::ConformalUpper::clone_into(&self, target: &mut T)
+pub fn nika_trace::forecast::stats::ConformalUpper::to_owned(&self) -> T
+impl<T> core::any::Any for nika_trace::forecast::stats::ConformalUpper where T: 'static + ?core::marker::Sized
+pub fn nika_trace::forecast::stats::ConformalUpper::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_trace::forecast::stats::ConformalUpper where T: ?core::marker::Sized
+pub fn nika_trace::forecast::stats::ConformalUpper::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_trace::forecast::stats::ConformalUpper where T: ?core::marker::Sized
+pub fn nika_trace::forecast::stats::ConformalUpper::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_trace::forecast::stats::ConformalUpper where T: core::clone::Clone
+pub unsafe fn nika_trace::forecast::stats::ConformalUpper::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_trace::forecast::stats::ConformalUpper
+pub fn nika_trace::forecast::stats::ConformalUpper::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_trace::forecast::stats::ConformalUpper where T: core::clone::Clone
+pub fn nika_trace::forecast::stats::ConformalUpper::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_trace::forecast::stats::ConformalUpper where T: 'static
+pub fn nika_trace::forecast::stats::ConformalUpper::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> outref::AsOut<T> for nika_trace::forecast::stats::ConformalUpper where T: core::marker::Copy
+pub fn nika_trace::forecast::stats::ConformalUpper::as_out(&mut self) -> outref::Out<'_, T>
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_trace::forecast::stats::ConformalUpper where T: ?core::marker::Sized
+pub fn nika_trace::forecast::stats::ConformalUpper::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_trace::forecast::stats::ConformalUpper::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_trace::forecast::stats::ConformalUpper
+impl<T> tracing::instrument::WithSubscriber for nika_trace::forecast::stats::ConformalUpper
+impl<T> typenum::type_operators::Same for nika_trace::forecast::stats::ConformalUpper
+pub type nika_trace::forecast::stats::ConformalUpper::Output = T
+pub const nika_trace::forecast::stats::BANDS_MIN_N: usize
+pub fn nika_trace::forecast::stats::conformal_upper(sorted: &[f64], num: u32, den: u32) -> core::option::Option<nika_trace::forecast::stats::ConformalUpper>
+pub fn nika_trace::forecast::stats::quantile_h7(sorted: &[f64], q: f64) -> core::option::Option<f64>
 pub struct nika_trace::forecast::ForecastReport
-pub nika_trace::forecast::ForecastReport::run_cost: core::option::Option<nika_dap::stats::Prior>
-pub nika_trace::forecast::ForecastReport::run_duration: nika_dap::stats::Prior
+pub nika_trace::forecast::ForecastReport::run_cost: core::option::Option<nika_trace::forecast::stats::Prior>
+pub nika_trace::forecast::ForecastReport::run_duration: nika_trace::forecast::stats::Prior
 pub nika_trace::forecast::ForecastReport::runs: nika_trace::forecast::RunCensus
 pub nika_trace::forecast::ForecastReport::tasks: alloc::vec::Vec<nika_trace::forecast::TaskPrior>
 pub nika_trace::forecast::ForecastReport::window: nika_trace::forecast::Window
@@ -508,8 +627,8 @@ pub type nika_trace::forecast::RunCensus::NoneType = T
 pub fn nika_trace::forecast::RunCensus::null_value() -> T
 pub struct nika_trace::forecast::TaskPrior
 pub nika_trace::forecast::TaskPrior::cache_hits: usize
-pub nika_trace::forecast::TaskPrior::cost_usd: core::option::Option<nika_dap::stats::Prior>
-pub nika_trace::forecast::TaskPrior::duration_ms: nika_dap::stats::Prior
+pub nika_trace::forecast::TaskPrior::cost_usd: core::option::Option<nika_trace::forecast::stats::Prior>
+pub nika_trace::forecast::TaskPrior::duration_ms: nika_trace::forecast::stats::Prior
 pub nika_trace::forecast::TaskPrior::failed: usize
 pub nika_trace::forecast::TaskPrior::id: alloc::string::String
 pub nika_trace::forecast::TaskPrior::other_model: usize
@@ -1534,6 +1653,218 @@ pub fn nika_trace::trace_anchor::run(trace: &str, rekor_url: &str, tsa_url: &str
 pub mod nika_trace::trace_otel
 pub fn nika_trace::trace_otel::export(trace: &str, out: core::option::Option<&str>, include_content: bool) -> nika_cli_host::output::VerbOutput
 pub mod nika_trace::trace_reproduce
+pub mod nika_trace::trace_reproduce::compare
+#[non_exhaustive] pub enum nika_trace::trace_reproduce::compare::CompareRefusal
+pub nika_trace::trace_reproduce::compare::CompareRefusal::DifferentWorkflows
+pub nika_trace::trace_reproduce::compare::CompareRefusal::DifferentWorkflows::fresh: alloc::string::String
+pub nika_trace::trace_reproduce::compare::CompareRefusal::DifferentWorkflows::recorded: alloc::string::String
+pub nika_trace::trace_reproduce::compare::CompareRefusal::Unreadable(alloc::string::String)
+impl core::clone::Clone for nika_trace::trace_reproduce::compare::CompareRefusal
+pub fn nika_trace::trace_reproduce::compare::CompareRefusal::clone(&self) -> nika_trace::trace_reproduce::compare::CompareRefusal
+impl core::cmp::Eq for nika_trace::trace_reproduce::compare::CompareRefusal
+impl core::cmp::PartialEq for nika_trace::trace_reproduce::compare::CompareRefusal
+pub fn nika_trace::trace_reproduce::compare::CompareRefusal::eq(&self, other: &nika_trace::trace_reproduce::compare::CompareRefusal) -> bool
+impl core::fmt::Debug for nika_trace::trace_reproduce::compare::CompareRefusal
+pub fn nika_trace::trace_reproduce::compare::CompareRefusal::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_trace::trace_reproduce::compare::CompareRefusal
+impl<D> owo_colors::OwoColorize for nika_trace::trace_reproduce::compare::CompareRefusal
+impl<Q, K> equivalent::Equivalent<K> for nika_trace::trace_reproduce::compare::CompareRefusal where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_trace::trace_reproduce::compare::CompareRefusal::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_trace::trace_reproduce::compare::CompareRefusal where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_trace::trace_reproduce::compare::CompareRefusal::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_trace::trace_reproduce::compare::CompareRefusal where U: core::convert::From<T>
+pub fn nika_trace::trace_reproduce::compare::CompareRefusal::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_trace::trace_reproduce::compare::CompareRefusal where U: core::convert::Into<T>
+pub type nika_trace::trace_reproduce::compare::CompareRefusal::Error = core::convert::Infallible
+pub fn nika_trace::trace_reproduce::compare::CompareRefusal::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_trace::trace_reproduce::compare::CompareRefusal where U: core::convert::TryFrom<T>
+pub type nika_trace::trace_reproduce::compare::CompareRefusal::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_trace::trace_reproduce::compare::CompareRefusal::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_trace::trace_reproduce::compare::CompareRefusal where T: core::clone::Clone
+pub type nika_trace::trace_reproduce::compare::CompareRefusal::Owned = T
+pub fn nika_trace::trace_reproduce::compare::CompareRefusal::clone_into(&self, target: &mut T)
+pub fn nika_trace::trace_reproduce::compare::CompareRefusal::to_owned(&self) -> T
+impl<T> core::any::Any for nika_trace::trace_reproduce::compare::CompareRefusal where T: 'static + ?core::marker::Sized
+pub fn nika_trace::trace_reproduce::compare::CompareRefusal::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_trace::trace_reproduce::compare::CompareRefusal where T: ?core::marker::Sized
+pub fn nika_trace::trace_reproduce::compare::CompareRefusal::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_trace::trace_reproduce::compare::CompareRefusal where T: ?core::marker::Sized
+pub fn nika_trace::trace_reproduce::compare::CompareRefusal::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_trace::trace_reproduce::compare::CompareRefusal where T: core::clone::Clone
+pub unsafe fn nika_trace::trace_reproduce::compare::CompareRefusal::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_trace::trace_reproduce::compare::CompareRefusal
+pub fn nika_trace::trace_reproduce::compare::CompareRefusal::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_trace::trace_reproduce::compare::CompareRefusal where T: core::clone::Clone
+pub fn nika_trace::trace_reproduce::compare::CompareRefusal::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_trace::trace_reproduce::compare::CompareRefusal where T: 'static
+pub fn nika_trace::trace_reproduce::compare::CompareRefusal::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_trace::trace_reproduce::compare::CompareRefusal where T: ?core::marker::Sized
+pub fn nika_trace::trace_reproduce::compare::CompareRefusal::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_trace::trace_reproduce::compare::CompareRefusal::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_trace::trace_reproduce::compare::CompareRefusal
+impl<T> tracing::instrument::WithSubscriber for nika_trace::trace_reproduce::compare::CompareRefusal
+impl<T> typenum::type_operators::Same for nika_trace::trace_reproduce::compare::CompareRefusal
+pub type nika_trace::trace_reproduce::compare::CompareRefusal::Output = T
+#[non_exhaustive] pub enum nika_trace::trace_reproduce::compare::Verdict
+pub nika_trace::trace_reproduce::compare::Verdict::Added
+pub nika_trace::trace_reproduce::compare::Verdict::Authored
+pub nika_trace::trace_reproduce::compare::Verdict::Environment
+pub nika_trace::trace_reproduce::compare::Verdict::Missing
+pub nika_trace::trace_reproduce::compare::Verdict::Nondeterministic
+pub nika_trace::trace_reproduce::compare::Verdict::Reproduced
+#[non_exhaustive] pub nika_trace::trace_reproduce::compare::Verdict::StatusChanged
+pub nika_trace::trace_reproduce::compare::Verdict::StatusChanged::fresh: alloc::string::String
+pub nika_trace::trace_reproduce::compare::Verdict::StatusChanged::recorded: alloc::string::String
+pub nika_trace::trace_reproduce::compare::Verdict::Unverifiable
+impl core::clone::Clone for nika_trace::trace_reproduce::compare::Verdict
+pub fn nika_trace::trace_reproduce::compare::Verdict::clone(&self) -> nika_trace::trace_reproduce::compare::Verdict
+impl core::cmp::Eq for nika_trace::trace_reproduce::compare::Verdict
+impl core::cmp::PartialEq for nika_trace::trace_reproduce::compare::Verdict
+pub fn nika_trace::trace_reproduce::compare::Verdict::eq(&self, other: &nika_trace::trace_reproduce::compare::Verdict) -> bool
+impl core::fmt::Debug for nika_trace::trace_reproduce::compare::Verdict
+pub fn nika_trace::trace_reproduce::compare::Verdict::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_trace::trace_reproduce::compare::Verdict
+impl<D> owo_colors::OwoColorize for nika_trace::trace_reproduce::compare::Verdict
+impl<Q, K> equivalent::Equivalent<K> for nika_trace::trace_reproduce::compare::Verdict where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_trace::trace_reproduce::compare::Verdict::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_trace::trace_reproduce::compare::Verdict where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_trace::trace_reproduce::compare::Verdict::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_trace::trace_reproduce::compare::Verdict where U: core::convert::From<T>
+pub fn nika_trace::trace_reproduce::compare::Verdict::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_trace::trace_reproduce::compare::Verdict where U: core::convert::Into<T>
+pub type nika_trace::trace_reproduce::compare::Verdict::Error = core::convert::Infallible
+pub fn nika_trace::trace_reproduce::compare::Verdict::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_trace::trace_reproduce::compare::Verdict where U: core::convert::TryFrom<T>
+pub type nika_trace::trace_reproduce::compare::Verdict::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_trace::trace_reproduce::compare::Verdict::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_trace::trace_reproduce::compare::Verdict where T: core::clone::Clone
+pub type nika_trace::trace_reproduce::compare::Verdict::Owned = T
+pub fn nika_trace::trace_reproduce::compare::Verdict::clone_into(&self, target: &mut T)
+pub fn nika_trace::trace_reproduce::compare::Verdict::to_owned(&self) -> T
+impl<T> core::any::Any for nika_trace::trace_reproduce::compare::Verdict where T: 'static + ?core::marker::Sized
+pub fn nika_trace::trace_reproduce::compare::Verdict::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_trace::trace_reproduce::compare::Verdict where T: ?core::marker::Sized
+pub fn nika_trace::trace_reproduce::compare::Verdict::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_trace::trace_reproduce::compare::Verdict where T: ?core::marker::Sized
+pub fn nika_trace::trace_reproduce::compare::Verdict::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_trace::trace_reproduce::compare::Verdict where T: core::clone::Clone
+pub unsafe fn nika_trace::trace_reproduce::compare::Verdict::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_trace::trace_reproduce::compare::Verdict
+pub fn nika_trace::trace_reproduce::compare::Verdict::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_trace::trace_reproduce::compare::Verdict where T: core::clone::Clone
+pub fn nika_trace::trace_reproduce::compare::Verdict::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_trace::trace_reproduce::compare::Verdict where T: 'static
+pub fn nika_trace::trace_reproduce::compare::Verdict::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_trace::trace_reproduce::compare::Verdict where T: ?core::marker::Sized
+pub fn nika_trace::trace_reproduce::compare::Verdict::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_trace::trace_reproduce::compare::Verdict::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_trace::trace_reproduce::compare::Verdict
+impl<T> tracing::instrument::WithSubscriber for nika_trace::trace_reproduce::compare::Verdict
+impl<T> typenum::type_operators::Same for nika_trace::trace_reproduce::compare::Verdict
+pub type nika_trace::trace_reproduce::compare::Verdict::Output = T
+pub struct nika_trace::trace_reproduce::compare::JournalComparison
+pub nika_trace::trace_reproduce::compare::JournalComparison::report: nika_trace::trace_reproduce::compare::Report
+pub nika_trace::trace_reproduce::compare::JournalComparison::warnings: alloc::vec::Vec<alloc::string::String>
+impl core::fmt::Debug for nika_trace::trace_reproduce::compare::JournalComparison
+pub fn nika_trace::trace_reproduce::compare::JournalComparison::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_trace::trace_reproduce::compare::JournalComparison
+impl<T, U> core::convert::Into<U> for nika_trace::trace_reproduce::compare::JournalComparison where U: core::convert::From<T>
+pub fn nika_trace::trace_reproduce::compare::JournalComparison::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_trace::trace_reproduce::compare::JournalComparison where U: core::convert::Into<T>
+pub type nika_trace::trace_reproduce::compare::JournalComparison::Error = core::convert::Infallible
+pub fn nika_trace::trace_reproduce::compare::JournalComparison::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_trace::trace_reproduce::compare::JournalComparison where U: core::convert::TryFrom<T>
+pub type nika_trace::trace_reproduce::compare::JournalComparison::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_trace::trace_reproduce::compare::JournalComparison::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_trace::trace_reproduce::compare::JournalComparison where T: 'static + ?core::marker::Sized
+pub fn nika_trace::trace_reproduce::compare::JournalComparison::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_trace::trace_reproduce::compare::JournalComparison where T: ?core::marker::Sized
+pub fn nika_trace::trace_reproduce::compare::JournalComparison::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_trace::trace_reproduce::compare::JournalComparison where T: ?core::marker::Sized
+pub fn nika_trace::trace_reproduce::compare::JournalComparison::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_trace::trace_reproduce::compare::JournalComparison
+pub fn nika_trace::trace_reproduce::compare::JournalComparison::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_trace::trace_reproduce::compare::JournalComparison where T: 'static
+pub fn nika_trace::trace_reproduce::compare::JournalComparison::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_trace::trace_reproduce::compare::JournalComparison where T: ?core::marker::Sized
+pub fn nika_trace::trace_reproduce::compare::JournalComparison::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_trace::trace_reproduce::compare::JournalComparison::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_trace::trace_reproduce::compare::JournalComparison
+impl<T> tracing::instrument::WithSubscriber for nika_trace::trace_reproduce::compare::JournalComparison
+impl<T> typenum::type_operators::Same for nika_trace::trace_reproduce::compare::JournalComparison
+pub type nika_trace::trace_reproduce::compare::JournalComparison::Output = T
+#[non_exhaustive] pub struct nika_trace::trace_reproduce::compare::Report
+pub nika_trace::trace_reproduce::compare::Report::fresh_env: core::option::Option<alloc::string::String>
+pub nika_trace::trace_reproduce::compare::Report::recorded_env: core::option::Option<alloc::string::String>
+pub nika_trace::trace_reproduce::compare::Report::rows: alloc::vec::Vec<nika_trace::trace_reproduce::compare::Row>
+impl nika_trace::trace_reproduce::compare::Report
+pub fn nika_trace::trace_reproduce::compare::Report::diverged(&self) -> bool
+pub fn nika_trace::trace_reproduce::compare::Report::new(rows: alloc::vec::Vec<nika_trace::trace_reproduce::compare::Row>, recorded_env: core::option::Option<alloc::string::String>, fresh_env: core::option::Option<alloc::string::String>) -> Self
+pub fn nika_trace::trace_reproduce::compare::Report::nothing_verified(&self) -> bool
+impl core::fmt::Debug for nika_trace::trace_reproduce::compare::Report
+pub fn nika_trace::trace_reproduce::compare::Report::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_trace::trace_reproduce::compare::Report
+impl<T, U> core::convert::Into<U> for nika_trace::trace_reproduce::compare::Report where U: core::convert::From<T>
+pub fn nika_trace::trace_reproduce::compare::Report::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_trace::trace_reproduce::compare::Report where U: core::convert::Into<T>
+pub type nika_trace::trace_reproduce::compare::Report::Error = core::convert::Infallible
+pub fn nika_trace::trace_reproduce::compare::Report::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_trace::trace_reproduce::compare::Report where U: core::convert::TryFrom<T>
+pub type nika_trace::trace_reproduce::compare::Report::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_trace::trace_reproduce::compare::Report::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_trace::trace_reproduce::compare::Report where T: 'static + ?core::marker::Sized
+pub fn nika_trace::trace_reproduce::compare::Report::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_trace::trace_reproduce::compare::Report where T: ?core::marker::Sized
+pub fn nika_trace::trace_reproduce::compare::Report::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_trace::trace_reproduce::compare::Report where T: ?core::marker::Sized
+pub fn nika_trace::trace_reproduce::compare::Report::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_trace::trace_reproduce::compare::Report
+pub fn nika_trace::trace_reproduce::compare::Report::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_trace::trace_reproduce::compare::Report where T: 'static
+pub fn nika_trace::trace_reproduce::compare::Report::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_trace::trace_reproduce::compare::Report where T: ?core::marker::Sized
+pub fn nika_trace::trace_reproduce::compare::Report::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_trace::trace_reproduce::compare::Report::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_trace::trace_reproduce::compare::Report
+impl<T> tracing::instrument::WithSubscriber for nika_trace::trace_reproduce::compare::Report
+impl<T> typenum::type_operators::Same for nika_trace::trace_reproduce::compare::Report
+pub type nika_trace::trace_reproduce::compare::Report::Output = T
+#[non_exhaustive] pub struct nika_trace::trace_reproduce::compare::Row
+pub nika_trace::trace_reproduce::compare::Row::task: alloc::string::String
+pub nika_trace::trace_reproduce::compare::Row::verdict: nika_trace::trace_reproduce::compare::Verdict
+impl nika_trace::trace_reproduce::compare::Row
+pub fn nika_trace::trace_reproduce::compare::Row::new(task: alloc::string::String, verdict: nika_trace::trace_reproduce::compare::Verdict) -> Self
+impl core::fmt::Debug for nika_trace::trace_reproduce::compare::Row
+pub fn nika_trace::trace_reproduce::compare::Row::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<D> owo_colors::OwoColorize for nika_trace::trace_reproduce::compare::Row
+impl<T, U> core::convert::Into<U> for nika_trace::trace_reproduce::compare::Row where U: core::convert::From<T>
+pub fn nika_trace::trace_reproduce::compare::Row::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_trace::trace_reproduce::compare::Row where U: core::convert::Into<T>
+pub type nika_trace::trace_reproduce::compare::Row::Error = core::convert::Infallible
+pub fn nika_trace::trace_reproduce::compare::Row::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_trace::trace_reproduce::compare::Row where U: core::convert::TryFrom<T>
+pub type nika_trace::trace_reproduce::compare::Row::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_trace::trace_reproduce::compare::Row::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_trace::trace_reproduce::compare::Row where T: 'static + ?core::marker::Sized
+pub fn nika_trace::trace_reproduce::compare::Row::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_trace::trace_reproduce::compare::Row where T: ?core::marker::Sized
+pub fn nika_trace::trace_reproduce::compare::Row::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_trace::trace_reproduce::compare::Row where T: ?core::marker::Sized
+pub fn nika_trace::trace_reproduce::compare::Row::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_trace::trace_reproduce::compare::Row
+pub fn nika_trace::trace_reproduce::compare::Row::from(t: T) -> T
+impl<T> nika_error::traits::AsAny for nika_trace::trace_reproduce::compare::Row where T: 'static
+pub fn nika_trace::trace_reproduce::compare::Row::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_trace::trace_reproduce::compare::Row where T: ?core::marker::Sized
+pub fn nika_trace::trace_reproduce::compare::Row::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_trace::trace_reproduce::compare::Row::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_trace::trace_reproduce::compare::Row
+impl<T> tracing::instrument::WithSubscriber for nika_trace::trace_reproduce::compare::Row
+impl<T> typenum::type_operators::Same for nika_trace::trace_reproduce::compare::Row
+pub type nika_trace::trace_reproduce::compare::Row::Output = T
+pub fn nika_trace::trace_reproduce::compare::compare(recorded: &[nika_event::event::Event], fresh: &[nika_event::event::Event]) -> nika_trace::trace_reproduce::compare::Report
+pub fn nika_trace::trace_reproduce::compare::compare_journals(recorded: &str, fresh: &str) -> core::result::Result<nika_trace::trace_reproduce::compare::JournalComparison, nika_trace::trace_reproduce::compare::CompareRefusal>
+pub fn nika_trace::trace_reproduce::compare::workflow_of(events: &[nika_event::event::Event]) -> core::option::Option<&str>
 pub fn nika_trace::trace_reproduce::reproduce(recorded: &str, fresh: &str) -> nika_cli_host::output::VerbOutput
 pub mod nika_trace::trace_verify
 pub struct nika_trace::trace_verify::VerifyOptions

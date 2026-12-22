@@ -42,9 +42,10 @@ pub use continuations::Continuations;
 pub const TRACE_DIR: &str = ".nika/traces";
 
 /// Where a FAILED run's semi-written outputs are quarantined (F-P14 ·
-/// NEP-0014 · la dette du run), relative to the run's CWD — one
-/// `<run-stamp>/` child per failed run, the stamp tying the debt to the
-/// journal that attests it. Beside the journals on purpose: the
+/// NEP-0014 · la dette du run), and where a resumed run, however it ends,
+/// keeps the bytes it replaced or removed without knowing them, relative to
+/// the run's CWD — one `<run-stamp>/` child per such run, the stamp tying
+/// the debt to the journal that attests it. Beside the journals on purpose: the
 /// `run_sealed` line that carries the quarantine fold lives under
 /// `traces/`, and the v2 cross-run finding reads both from here.
 pub const QUARANTINE_DIR: &str = ".nika/quarantine";
@@ -52,7 +53,8 @@ pub const QUARANTINE_DIR: &str = ".nika/quarantine";
 /// Where a run copies the original bytes of a file it is about to change
 /// for the first time, relative to the run's CWD — one `<execution-id>/`
 /// child per run, emptied when the run settles: a failed run's originals
-/// move beside its quarantine, any other run's change was the intent.
+/// move beside its quarantine, as do the bytes a resumed run did not know;
+/// any other change was the intent.
 pub const ORIGINALS_DIR: &str = ".nika/originals";
 
 /// A trace's terminal state — the LAST workflow-level terminal event

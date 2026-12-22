@@ -50,7 +50,7 @@ permits:
     write: ["./out/**"]
 
 tasks:
-  # Wave 1: every page at once. A dead page is null, never invented text.
+  # Wave 1: every page at once. A dead page is null, never invented text, and the brief names it.
   pages:
     for_each:
       items: ${{ inputs.urls }}
@@ -79,7 +79,7 @@ tasks:
         input: ["${{ with.urls }}", "${{ with.pages }}"]
         expression: >-
           transpose | to_entries
-          | [.[] | select(.value[1] != null)
+          | [.[] | select(.value[1] // "" | length >= 500)
              | {n: (.key + 1), url: .value[0], text: (.value[1] | .[0:24000])}]
 
   # Wave 2: every page read at once into notes that carry their own evidence.
@@ -175,11 +175,12 @@ tasks:
     invoke:
       tool: "nika:jq"
       args:
-        input: { brief: "${{ with.b }}", given: "${{ with.g }}" }
+        input: { brief: "${{ with.b }}", given: "${{ with.g }}", urls: "${{ inputs.urls }}" }
         expression: >-
-          ([.given[].n]) as $ok
+          ([.given[].n]) as $ok | (.urls - [.given[].url]) as $unused
           | ([.brief | scan("\\[([0-9]+)\\]") | .[0] | tonumber] | unique) as $used
-          | {used: $used, unknown: ($used - $ok), cited_any: ($used | length > 0)}
+          | {used: $used, unknown: ($used - $ok), cited_any: ($used | length > 0), unused: $unused,
+             note: (if $unused == [] then "" else "\n\nNot used, for want of an answer or of a passage on the question: \($unused | join(", "))\n" end)}
 
   admit_cites:
     with:
@@ -198,7 +199,7 @@ tasks:
     when: ${{ with.c != null && with.c.cited_any == true && size(with.c.unknown) == 0 }}
     invoke:
       tool: "nika:write"
-      args: { path: "${{ inputs.out }}/brief.md", content: "${{ with.b }}", create_dirs: true, overwrite: true }
+      args: { path: "${{ inputs.out }}/brief.md", content: "${{ with.b }}${{ with.c.note }}", create_dirs: true, overwrite: true }
 
   save_sources:
     with:
@@ -209,7 +210,7 @@ tasks:
       tool: "nika:write"
       args:
         path: "${{ inputs.out }}/sources.json"
-        content: { question: "${{ inputs.question }}", sources: "${{ with.g }}", cited: "${{ with.c.used }}" }
+        content: { question: "${{ inputs.question }}", sources: "${{ with.g }}", cited: "${{ with.c.used }}", unused: "${{ with.c.unused }}" }
         create_dirs: true
         overwrite: true
 

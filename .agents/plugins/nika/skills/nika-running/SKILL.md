@@ -66,15 +66,18 @@ asked: do not offer to lift one.
    user can answer. Show that reading, ask only those questions, and keep
    the file with `--write`. A `model` question is yours, not theirs: answer
    it with the model id rule 3's script prints when it is given no file, and
-   ask it only when the script prints no model id. Write by hand only when
-   the engine cannot read the sentence (exit 3), and then say that the
+   ask it only when the script prints no model id. When the engine cannot
+   read the sentence (exit 3), do not rephrase it: write the file from the
+   nearest recipe, and say that the
    mapping from words to steps is yours, not the engine's. If an instruction
    lost a verb of the request, the helper names it: put it back.
 1. **Plain verdict, three to six lines.** Before any run, say what the
    file reads, what it can reach, which model sees the data, what it can
    cost, whether it asks first, and whether it is ready. Use
    `"${CLAUDE_PLUGIN_ROOT}/scripts/nika-verdict.py" <file>`; it reads
-   `nika check --json` and invents nothing. No raw check output, no `NIKA-…` code unless asked.
+   `nika check --json` and invents nothing. Before a first real run on
+   private files, say in your own words who receives them, how long they are
+   kept and whether they train a model. No raw check output, no `NIKA-…` code unless asked.
 2. **A ceiling, not a question.** Every run carries a spending cap, said as
    a number and passed as `--max-cost-usd <n>`. Take it, in this order, from
    the number the person named, the `ceiling:` of the project's `nika.yaml`,
@@ -106,7 +109,7 @@ asked: do not offer to lift one.
    cost, and wait for the person's own answer. Then resume at once, with the
    same flags as the first run (its `--model` or `--access` route among
    them: a resume that drops it is refused, exit 3) and the same `--var`
-   values: an answer is accepted for 15 minutes after the pause. You never answer a gate yourself, never pass `--answer` on your
+   values: a `nika:prompt` answer is accepted for 15 minutes after the pause. You never answer a gate yourself, never pass `--answer` on your
    own initiative, and permission to run is not an answer.
    The gate rule is stated once, in the `nika-authoring` skill's
    `references/job-anatomy.md` under « Approve once, then let it run ». A
@@ -129,8 +132,7 @@ and tell you when it ends. Say the ceiling, say you will come back when the
 run ends or asks something, and carry on with what the person asked next.
 When it ends, the exit code comes first: 0 it settled, 4 it waits for an
 answer, 2 or 3 it was refused before anything ran, 1 or 130 it stopped.
-Where the host cannot run in the background, run it in the foreground:
-nothing else changes.
+Where the host cannot, run it in the foreground.
 
 ## A run that was refused, a run that stopped
 

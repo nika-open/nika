@@ -230,9 +230,7 @@ impl ServiceExecutionDriver {
             captures: captures.clone(),
             values,
         };
-        let mut outcome = self
-            .run_in(Arc::clone(&fs), plan.clone(), lent, model)
-            .await?;
+        let mut outcome = Box::pin(self.run_in(Arc::clone(&fs), plan.clone(), lent, model)).await?;
         if let Some(captures) = &captures {
             let screen = replay::screen(&self.workflow, captures);
             let order: Vec<String> = (self.workflow.tasks.iter())

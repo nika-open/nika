@@ -11,12 +11,18 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use nika_check::Hint;
+use nika_display::render::escape_controls;
 use nika_schema::raw::{RawAction, RawWorkflow};
 
+/// The code a run refuses an MCP call with when the project's pins cannot be trusted, whatever
+/// its approval. The run's refusal opens with it, in brackets.
+pub(super) const UNTRUSTED_PINS: &str = "NIKA-MCP-004";
+
 /// Why a run would refuse `tool` of `server` for the project at `root` although the project's
-/// pins hold it, its approval not being on record; `None` for a tool the pins do not hold, an
-/// unregistered server, or an approval on record. It reads files only: it makes no folder,
-/// writes nothing and contacts no server.
+/// pins hold it, its approval not being on record, or, when the pins cannot be trusted, the run's
+/// own refusal, which opens with its code (`[NIKA-MCP-004] …`); `None` for a tool the pins do
+/// not hold, an unregistered server, or an approval on record. It reads files only: it makes no
+/// folder, writes nothing and contacts no server.
 pub type ApprovalLookup = Arc<dyn Fn(&Path, &str, &str) -> Option<String> + Send + Sync>;
 
 static LOOKUP: OnceLock<ApprovalLookup> = OnceLock::new();
@@ -28,7 +34,8 @@ pub fn install_approval_lookup(lookup: ApprovalLookup) -> bool {
 }
 
 /// One `mcp-pins` hint per task and server whose named tool the project at `root` pins, but
-/// whose approval a run would not find on record, through the installed lookup. With no lookup
+/// whose approval a run would not find on record, and one per task and server whose pins cannot
+/// be trusted, which carries that refusal's code, through the installed lookup. With no lookup
 /// installed (a library, a test, an embedder) it adds nothing.
 #[must_use]
 pub fn approval_hints(wf: &RawWorkflow, root: &Path) -> Vec<Hint> {
@@ -52,17 +59,41 @@ pub(crate) fn hints_with(
         let Some(why) = lookup(root, &server, &tool) else {
             continue;
         };
-        hints.push(Hint::mcp_pins(
-            &task,
-            format!(
-                "MCP server `{server}` is pinned in `.nika/mcp_pins.json`, but a run reaches it \
-                 only while its approval is on record for this project, and {why}: `nika mcp \
-                 approve {server}` records it again (a run refuses it, NIKA-MCP-006)"
-            ),
-        ));
+        hints.push(untrusted_pins(&task, &server, &why).unwrap_or_else(|| {
+            Hint::mcp_pins(
+                &task,
+                format!(
+                    "MCP server `{server}` is pinned in `.nika/mcp_pins.json`, but a run reaches \
+                     it only while its approval is on record for this project, and {why}: `nika \
+                     mcp approve {server}` records it again (a run refuses it, NIKA-MCP-006)"
+                ),
+            )
+        }));
         advised.insert((task, server));
     }
     hints
+}
+
+/// The hint of pins that cannot be trusted, when `why` is the run's refusal of them: the cause in
+/// its first line, and what repairs it, which `nika mcp approve` does not.
+fn untrusted_pins(task: &str, server: &str, why: &str) -> Option<Hint> {
+    let refusal = why
+        .strip_prefix('[')?
+        .strip_prefix(UNTRUSTED_PINS)?
+        .strip_prefix(']')?;
+    let cause = refusal.lines().next().unwrap_or_default().trim();
+    let mut hint = Hint::mcp_pins(
+        task,
+        // The cause quotes the file.
+        escape_controls(&format!(
+            "a run refuses the tools of `{server}`, and `nika mcp approve` refuses too: {cause}. \
+             Restore `.nika/mcp_pins.json` from version control, or delete it and approve every \
+             server again"
+        ))
+        .into_owned(),
+    );
+    hint.code = Some(UNTRUSTED_PINS);
+    Some(hint)
 }
 
 /// `(task, server, tool)` for each MCP tool a task names exactly: an `invoke:` target or an
@@ -145,6 +176,34 @@ mod tests {
                 .iter()
                 .all(|(at, _, tool)| at == root && tool != "*"),
             "the root is the door's, and a glob is never asked"
+        );
+    }
+
+    /// Pins that cannot be trusted are refused with another code, and no approval repairs them:
+    /// the hint carries the code, the cause in one line and the two repairs that work.
+    #[test]
+    fn pins_that_cannot_be_trusted_are_said_with_their_own_code_and_repair() {
+        let wf = workflow("  find:\n    invoke:\n      tool: mcp:abench/find\n");
+        let hints = hints_with(&wf, Path::new("/p"), &|_: &Path, _: &str, _: &str| {
+            Some(
+                "[NIKA-MCP-004] the MCP pin lockfile cannot be trusted: not valid \u{1b}[2J \
+                 JSON\n  file: /p/.nika/mcp_pins.json\n  then re-approve"
+                    .to_owned(),
+            )
+        });
+        let [hint] = hints.as_slice() else {
+            unreachable!("one hint: {hints:?}");
+        };
+        assert_eq!(
+            (hint.kind, hint.task.as_str(), hint.code),
+            ("mcp-pins", "find", Some("NIKA-MCP-004"))
+        );
+        assert_eq!(
+            hint.advice,
+            "a run refuses the tools of `abench`, and `nika mcp approve` refuses too: the MCP pin \
+             lockfile cannot be trusted: not valid \\u{1b}[2J JSON. Restore \
+             `.nika/mcp_pins.json` from version control, or delete it and approve every server \
+             again"
         );
     }
 

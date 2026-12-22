@@ -149,6 +149,8 @@ where
         seams: (&RunLedger, ToolRunStart),
         started: std::time::Instant,
     ) -> super::SettleAs {
+        // The cleanups read the parent's error before it settles.
+        ran.result.mask_errors_with(|| scope.guarded());
         let witness = std::sync::Arc::new(crate::witness::PermitWitness::new());
         let finally = self.run_finally(task, wf, scope, &ran, integrity, &witness, seams);
         ran.cleanup_declassified =

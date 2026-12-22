@@ -101,6 +101,40 @@ fn check_and_run_refuse_a_connection_workflow_alike() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+/// A project file above the workflow that does not read, called from a folder that is not the
+/// project's: the check refuses it as the run does, both name the file and the line, and the run
+/// never calls the person's file a breach of the engine.
+#[test]
+fn check_and_run_refuse_a_broken_project_file_above_the_workflow_alike() {
+    let root = world("broken-above", false);
+    std::fs::write(root.join("flows/hello.nika"), "nika: hello\npermits: { tools: [\"nika:jq\"] }\ntasks:\n  one:\n    invoke: { tool: \"nika:jq\", args: { input: 1, expression: \".\" } }\n").unwrap();
+    std::fs::write(root.join("flows/nika.yaml"), "nika: p\nceiling: \"0.50\"\n").unwrap();
+    let (empty, own) = (root.join("empty"), root.join("own"));
+    for caller in [&empty, &own] {
+        std::fs::create_dir_all(caller).unwrap();
+    }
+    std::fs::write(own.join("nika.yaml"), "nika: own\nceiling: 0.25\n").unwrap();
+    for caller in [&empty, &own] {
+        let check = nika(caller, &["check", "../flows/hello.nika"]);
+        let said = text(&check);
+        assert_eq!(check.status.code(), Some(3), "check: {said}");
+        assert!(
+            said.contains("flows/nika.yaml:2") && said.contains("project.bad-value"),
+            "{said}"
+        );
+        assert!(!said.contains("run ready"), "{said}");
+        let run = nika(caller, &["run", "../flows/hello.nika"]);
+        let said = text(&run);
+        assert_eq!(run.status.code(), Some(3), "run: {said}");
+        assert!(
+            said.contains("NIKA-AUTH-012 · the project file") && said.contains("(line 2 · "),
+            "{said}"
+        );
+        assert!(!said.contains("contract breach"), "{said}");
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 /// The arm registry of a project whose one beat is the connection workflow, with or without the
 /// `connections:` block that declares `api`.
 fn armed(name: &str, with_connections: bool) -> PathBuf {

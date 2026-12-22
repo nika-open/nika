@@ -356,11 +356,43 @@ fn plan_why(marked: &[&Value], expected: impl Fn(&Value) -> bool) -> Option<Stri
     )
 }
 
+/// The receipt keys that name the whole entry a sent reference stands for.
+const STANDS_FOR: [&str; 3] = ["one_line_of", "contract_of", "first_line_only"];
+
+/// What one call read of the library, from its own receipts: how many entries went whole, how many
+/// as one line, and their bytes. `None` when the call keeps no receipt.
+fn sent(call: &Value) -> Option<Value> {
+    let rows = call["references"].as_array()?;
+    let line = |row: &&Value| row["kind"] == "line" || row.get("first_line_only").is_some();
+    let lines = rows.iter().filter(line).count();
+    let bytes: u64 = rows.iter().filter_map(|row| row["bytes"].as_u64()).sum();
+    Some(json!({"whole": rows.len() - lines, "one_line": lines, "bytes": bytes}))
+}
+
+/// Whether `call` carried `pack`: its door digest and every reference's receipt on that very call,
+/// never the round's. The reference went whole, or as what the receipt says stands for it, by the
+/// whole entry's digest: its line, a builtin's contract under the builtin's own name, or its first
+/// line when the call's opening was fitted to what one request carries.
+fn carries(call: &Value, pack: &AuthoringKnowledge, digest: &str) -> bool {
+    let refs = call["references"].as_array().map_or(&[][..], Vec::as_slice);
+    call["semantic_context"]["pack_sha256"].as_str() == Some(digest)
+        && pack.references.iter().all(|r| {
+            let sha = sha256_hex(r.text.as_bytes());
+            let builtin = r.id.strip_prefix("callable:");
+            refs.iter().any(|row| {
+                let id = row["id"].as_str();
+                (id == Some(r.id.as_str()) || (id.is_some() && id == builtin))
+                    && (row["sha256"] == sha
+                        || STANDS_FOR.iter().any(|key| row[key]["sha256"] == sha))
+            })
+        })
+}
+
 /// The session's record of the pack it attached to one call: the pinned
 /// identity, the builder, the pack's digest, every reference (kind · id ·
 /// bytes · sha256), whether the compiler's native door presented it to the
 /// seat (its own record names the same pack digest) and, when it did, the
-/// instruction digest of every call that carried it.
+/// instruction digest of every call that carried it, with what it read (`sent`).
 #[must_use]
 pub fn composed_record(
     pin: &KnowledgePin,
@@ -384,30 +416,24 @@ pub fn composed_record(
         .authoring
         .as_ref()
         .map_or(&[][..], |receipt| receipt.context.as_slice());
-    // The Plan calls prepared with a semantic context, and which of them carried this pack:
-    // its door digest and every reference's receipt on that very call, never the round's — the
-    // reference whole, or by its first line when the call's opening was fitted to what one
-    // request carries (the receipt keeps the whole entry's digest).
+    // The Plan calls prepared with a semantic context, and which of them carried this pack.
     let marked: Vec<&Value> = context
         .iter()
         .filter(|call| call.get("semantic_context").is_some())
         .collect();
-    let expected = |call: &Value| {
-        let refs = call["references"].as_array().map_or(&[][..], Vec::as_slice);
-        call["semantic_context"]["pack_sha256"].as_str() == Some(digest.as_str())
-            && pack.references.iter().all(|r| {
-                let sha = sha256_hex(r.text.as_bytes());
-                refs.iter().any(|row| {
-                    row["id"] == r.id
-                        && (row["sha256"] == sha || row["first_line_only"]["sha256"] == sha)
-                })
-            })
-    };
+    let expected = |call: &Value| carries(call, pack, &digest);
     let plan: Vec<&Value> = (marked.iter().copied())
         .filter(|call| expected(call) && returned(call))
         .collect();
     let presented = native || !plan.is_empty();
-    let row = |call: &Value| json!({"call": call["call"], "instruction_sha256": call["instruction_sha256"]});
+    let row = |call: &Value| {
+        let mut row =
+            json!({"call": call["call"], "instruction_sha256": call["instruction_sha256"]});
+        if let Some(sent) = sent(call) {
+            row["sent"] = sent;
+        }
+        row
+    };
     let mut calls: Vec<Value> = if native {
         let reads = |call: &&Value| call["call"].as_str().is_some_and(reads_knowledge);
         context.iter().filter(reads).map(row).collect()
@@ -557,7 +583,7 @@ pub fn knowledge_lines(record: &Value, text: &mut String) {
     // The digest is the manifest's own claim; the manifest and rows digests are computed.
     let _ = write!(
         text,
-        "\n  knowledge: {} · declared digest {} · manifest {} · rows {} · {} reference{} · {bytes} B · {}\n  pack sha256 {}",
+        "\n  knowledge: {} · declared digest {} · manifest {} · rows {} · {} reference{} recalled · {bytes} B · {}\n  pack sha256 {}",
         identity["version"].as_str().unwrap_or("unversioned"),
         digest(&identity["digest"]),
         digest(&identity["manifest_sha256"]),
@@ -600,6 +626,14 @@ pub fn knowledge_lines(record: &Value, text: &mut String) {
                 call["call"].as_str().unwrap_or("?"),
                 call["instruction_sha256"].as_str().unwrap_or("none")
             );
+            let sent = &call["sent"];
+            if let Some(bytes) = sent["bytes"].as_u64() {
+                let _ = write!(
+                    text,
+                    " · read {} entries whole and {} as one line, {bytes} B",
+                    sent["whole"], sent["one_line"]
+                );
+            }
         }
         seat_line(&knowledge["seat"], text);
     } else {

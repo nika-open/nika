@@ -606,7 +606,7 @@ fn compile_lists_exact_skeletons_as_a_success() {
 }
 
 #[test]
-fn compile_keeps_gibberish_incomplete_and_names_discovery() {
+fn compile_keeps_gibberish_incomplete_and_names_what_reads_it() {
     let room = tempfile::tempdir().expect("room");
     let dest = room.path().join("never-written.nika");
     let out = compile::run(&compile::CompileArgs {
@@ -615,8 +615,12 @@ fn compile_keeps_gibberish_incomplete_and_names_discovery() {
         ..compile_args()
     });
     assert_eq!(out.code, exit::FILE);
-    assert!(out.text.contains("no substitute workflow"));
-    assert!(out.text.contains("nika compile --list"));
+    assert!(out.text.contains("no workflow was written"));
+    assert!(
+        out.text
+            .contains("I could not read this sentence without a model")
+    );
+    assert!(out.text.contains("--authoring-model"));
     assert!(!dest.exists());
 }
 

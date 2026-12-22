@@ -312,6 +312,30 @@ fn type_misfit_refused() {
     assert!(msg.contains("does not fit"), "{msg}");
 }
 
+/// The reference judges a refined string on its kind and its length, and leaves its pattern to
+/// the declaration (`type_core.fits`): the same evidence is accepted, and refused, here.
+#[test]
+fn a_string_outside_its_pattern_is_judged_as_the_reference_judges_it() {
+    let bundle = json!({ "evidence_schema": { "code": {
+        "type": { "string": { "pattern": "^[0-9]+$", "max_len": 4 } }, "required": true
+    } } });
+    let judged = |value: Value| {
+        let snapshot = snap(vec![ev("code", value)]);
+        super::validate_snapshot(
+            bundle.as_object().expect("a bundle"),
+            snapshot.as_object().expect("a snapshot"),
+        )
+    };
+    for value in ["42", "zed"] {
+        let missing = judged(json!(value)).expect("the reference accepts it");
+        assert!(missing.is_empty(), "{value}: {missing:?}");
+    }
+    for value in [json!("zedzed"), json!(7)] {
+        let refused = judged(value).expect_err("another length, another kind");
+        assert!(matches!(refused, DecideError::Snapshot(_)), "{refused:?}");
+    }
+}
+
 #[test]
 fn unauthorized_source_refused() {
     let msg = refuses_snapshot(&snap(vec![

@@ -55,8 +55,8 @@ jobs:
       # layer job never means "the scripts exit 0 for another reason".
       - name: The two gates are proven to go red
         run: bash scripts/hygiene/tests/layer-discipline.test.sh
-      # A member of the runtime unit is a dependency of the runtime alone.
-      - name: Runtime unit members
+      # A member of the runtime unit, or the CLI's guard, is a dependency of its own unit alone.
+      - name: Unit members
         run: bash scripts/ci/check-unit-members.sh
       - name: The member gate is proven to go red
         run: bash scripts/hygiene/tests/unit-members.test.sh

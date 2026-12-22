@@ -20,7 +20,7 @@ use nika_kernel::ai::provider::{
 use nika_kernel::http::{HttpPostDyn, HttpRequest};
 use serde_json::Value;
 
-use super::{ToolNameMap, gen_ai_system, map_http_err, status_error};
+use super::{ToolNameMap, gen_ai_system, map_http_err};
 use crate::registry::ResolvedProvider;
 
 fn refused(message: &str) -> ProviderError {
@@ -65,12 +65,7 @@ pub(super) async fn infer<H: HttpPostDyn + Send + Sync + 'static>(
         return Err(refused("transport endpoint changed; result not accepted"));
     }
     if !(200..300).contains(&response.status) {
-        return Err(status_error(
-            response.status,
-            &response.body,
-            response.headers.get("retry-after").map(String::as_str),
-            rp.key.as_ref(),
-        ));
+        return Err(super::answered_error(rp, &response));
     }
     let value = parse(&response.body)?;
     if value.get("done").and_then(Value::as_bool) != Some(true) {
@@ -118,7 +113,8 @@ pub(super) async fn infer_stream<H: HttpPostDyn + Send + Sync + 'static>(
         return Err(refused("stream endpoint changed; result not accepted"));
     }
     if !(200..300).contains(&response.status) {
-        return Err(super::stream_status_error(response, rp.key.as_ref()).await);
+        let refused = super::stream_status_error(response, rp.key.as_ref()).await;
+        return Err(super::naming_the_key(rp, refused));
     }
     Ok(Box::pin(stream::NativeStream::new(response.body, names)))
 }

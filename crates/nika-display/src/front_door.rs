@@ -267,11 +267,18 @@ fn local_provider_lines(s: &mut String, probe: &MachineView, theme: Theme) {
         // MACHINE has. Say the count and the probe, and the row stops
         // claiming a server that is not there — `nika catalog` still
         // names them, where naming them is true.
+        // The command also sends each key to its provider: it says so, on the
+        // hanging line, where both halves fit eighty columns.
         let _ = writeln!(
             s,
             "  local      {} keyless engines supported {}",
             probe.local_providers,
-            theme.paint(Role::Dim, "· none probed → nika doctor --ping"),
+            theme.paint(Role::Dim, "· none probed"),
+        );
+        let _ = writeln!(
+            s,
+            "{EDITOR_HANG}{}",
+            theme.paint(Role::Dim, "→ nika doctor --ping (it also checks your keys)"),
         );
     }
     for (id, endpoint, locus) in &probe.endpoints {

@@ -7,13 +7,29 @@
 //! Both evaluate on the guarded stack every jq evaluation of the engine runs on
 //! (`nika_dataflow::jq::guarded`): a seat's program whose terms recurse past it is a refusal the
 //! seat repairs from, where it used to end the process that asked.
+//!
+//! The guard sees neither a program that never ends nor one that ends the process as its values
+//! are dropped. Where the process registered an isolation (`nika compile` and `nika serve` do), a
+//! seat's program is therefore evaluated in a helper process first, on the same input
+//! ([`returns`]): one that gives no answer there within [`WITHIN`] is a refusal and never runs
+//! here. One that answers, a value or an error, is then read here in the words a seat is told.
+//!
+//! Whatever runs here, a probe's copy of a program included, enters at most [`MAX_STEPS`] terms:
+//! a copy whose relations answer otherwise than the program's own can loop where the program
+//! ends, and no helper has the natives it calls.
 
 use super::Refusal;
+use jaq_core::load::parse::{BinaryOp, Def, Term};
 use jaq_core::load::{Arena, Error as LoadError, File, Loader};
 use jaq_core::{Compiler, Vars};
 use jaq_json::{Val, read};
-use nika_dataflow::jq::{Guarded, Segment, check_input, guarded, natives, render, render_error};
-use serde_json::Value;
+use nika_cap::JqNoAnswer;
+use nika_dataflow::jq::{
+    Guarded, JqCancel, Segment, Steps, answer_isolated, check_input, guarded, is_isolated, natives,
+    render, render_error,
+};
+use serde_json::{Value, json};
+use std::time::Duration;
 
 /// The engine's data: JSON values, and a lookup table whose every read checks the stack left.
 pub(super) type Data = Guarded;
@@ -22,10 +38,65 @@ pub(super) type Data = Guarded;
 /// larger; an example is small by construction).
 const MAX_OUTPUT_BYTES: usize = 65_536;
 
+/// The most terms one verification may enter, whoever asks for it and whether a helper process
+/// answered first: a second or two of work, over a handful of records.
+const MAX_STEPS: u64 = 10_000_000;
+
+/// The name jaq's native `range` has here, which no program can spell.
+const NATIVE_RANGE: &str = "range (native)";
+
+/// jaq's one generator that loops inside a native, `range(from; to; by)`, through a term for each
+/// number it gives (`native | .`): every other loop of the language enters one already.
+fn counted_range() -> Def<&'static str> {
+    let arguments = ["from", "to", "by"];
+    let given = arguments.map(|name| Term::Call(name, Vec::new()));
+    let native = Term::Call(NATIVE_RANGE, given.into());
+    Def {
+        name: "range",
+        args: arguments.into(),
+        body: Term::BinOp(Box::new(native), BinaryOp::Pipe(None), Box::new(Term::Id)),
+    }
+}
+
+/// How long a seat's program may run on one example: a handful of records it wrote itself.
+const WITHIN: Duration = Duration::from_secs(10);
+
+/// The run-start instant every verification reads, in nanoseconds since the epoch: the second
+/// [`run_on`] binds.
+const RUN_START_NS: i64 = 1_700_000_000_000_000_000;
+
 /// Run `program` over `input` exactly as the runtime builtin would, with the run-start
 /// clock bound to a fixed instant: the one value it emits, or the reason it cannot.
 pub(super) fn run(program: &str, input: &Value) -> Result<Value, Refusal> {
+    returns(program, input)?;
     run_with(program, input, [])
+}
+
+/// Hold that `program` over `input` gives an answer, whatever it says, in a helper process of the
+/// isolation this process registered. Nothing is held where none is registered (a library use,
+/// a test binary).
+fn returns(program: &str, input: &Value) -> Result<(), Refusal> {
+    if !is_isolated() {
+        return Ok(());
+    }
+    let request = nika_builtin::data::jq_request_bytes(
+        &json!({"expression": program, "input": input}),
+        RUN_START_NS,
+    );
+    match JqCancel::bounded(WITHIN).scope(|| answer_isolated(&request)) {
+        Some(Err(why)) => Err(Refusal(match why {
+            JqNoAnswer::TimedOut { seconds } => {
+                format!("the program does not end on the example within {seconds} s")
+            }
+            JqNoAnswer::NotStarted => {
+                "the program was not verified: no jq helper process could start".to_owned()
+            }
+            _ => "the program ends the process that runs it on the example: it must build no \
+                  value nested without limit"
+                .to_owned(),
+        })),
+        Some(Ok(_)) | None => Ok(()),
+    }
 }
 
 /// The same language with `extra` natives chained after the capability filter: only a
@@ -66,12 +137,20 @@ fn run_on(
         .ok_or_else(|| Refusal("internal: the jq std corrections do not parse".to_owned()))?;
     let clock = jaq_core::load::parse(nika_cap::JQ_CLOCK_DEFS, |p| p.defs())
         .ok_or_else(|| Refusal("internal: the jq clock definitions do not parse".to_owned()))?;
-    let defs = jaq_core::defs()
+    // First: `range` of one or two arguments, defined next, calls the one of three.
+    let defs = std::iter::once(counted_range())
+        .chain(jaq_core::defs())
         .chain(jaq_std::defs().filter(|d| nika_cap::install_jq_definition(d.name)))
         .chain(jaq_json::defs())
         .chain(corrections)
         .chain(clock);
-    let funs = natives().chain(extra);
+    let funs = natives()
+        .map(|(name, arguments, run)| match name {
+            "range" => (NATIVE_RANGE, arguments, run),
+            _ => (name, arguments, run),
+        })
+        .chain(extra);
+    let steps = Steps::new(MAX_STEPS);
     let arena = Arena::default();
     let modules = Loader::new(defs)
         .load(
@@ -99,9 +178,10 @@ fn run_on(
                 render_compile(&errs)
             ))
         })?;
-    let ctx = segment.ctx(
+    let ctx = segment.ctx_within(
         &filter.lut,
         Vars::new(std::iter::once(Val::from(1_700_000_000_isize)).chain(vals)),
+        &steps,
     );
     let mut single: Option<Value> = None;
     for result in filter.id.run((ctx, val)) {
@@ -208,7 +288,12 @@ fn render_compile<U>(errs: &[(File<&str, ()>, Vec<(&str, U)>)]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Refusal, run, run_with};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use nika_dataflow::jq::{JqCancel, JqIsolation, isolate};
+
+    use super::{JqNoAnswer, Refusal, run, run_with};
     use serde_json::json;
 
     /// The variable that tells this test binary it runs as a test's child.
@@ -375,6 +460,161 @@ mod tests {
         let deepest = (0..127).fold(json!(1), |inner, _| json!([inner]));
         assert_eq!(run(".", &deepest), Ok(deepest.clone()));
         assert_eq!(run("tojson | fromjson", &deepest), Ok(deepest));
+    }
+
+    /// The helper processes a process registers, scripted: a program that names no end gets no
+    /// answer in its time, one whose value nests without limit ends its helper, one is asked
+    /// where no helper starts, and every other is answered by the runtime builtin's own door.
+    /// What each request was given is kept.
+    #[derive(Default)]
+    struct Helpers(Mutex<Vec<Option<Duration>>>);
+
+    const ENDLESS: &str = "last(repeat(1))";
+    const TOO_DEEP_TO_DROP: &str = "reduce range(1e6) as $_ (null; [.]) | 1";
+    const NO_HELPER: &str = "3";
+
+    impl JqIsolation for Helpers {
+        fn answer(&self, request: &[u8], cancel: &JqCancel) -> Result<Vec<u8>, JqNoAnswer> {
+            self.0.lock().expect("the times").push(cancel.within());
+            let header = request
+                .split(|byte| *byte == b'\n')
+                .next()
+                .expect("a header");
+            let header: serde_json::Value = serde_json::from_slice(header).expect("JSON");
+            match header["args"]["expression"].as_str().expect("a program") {
+                ENDLESS => Err(JqNoAnswer::TimedOut { seconds: 10 }),
+                TOO_DEEP_TO_DROP => Err(JqNoAnswer::Closed),
+                NO_HELPER => Err(JqNoAnswer::NotStarted),
+                _ => Ok(nika_builtin::data::jq_request(request)),
+            }
+        }
+    }
+
+    /// Where the process registered jq helpers, a seat's program that gets no answer from one is
+    /// a refusal the seat repairs from and never runs in this process, where the first of these
+    /// would hold it for good and the second would end it. Any program a helper answers reads
+    /// exactly as it does with none: its value, its error, its variables and its clock. Each is
+    /// given ten seconds.
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "the test binary starts itself as a child and reads the one variable it set"
+    )]
+    fn a_program_no_helper_answers_is_a_refusal_and_never_runs_here() {
+        if std::env::var_os(CHILD).is_none() {
+            let path = concat!(
+                module_path!(),
+                "::a_program_no_helper_answers_is_a_refusal_and_never_runs_here"
+            );
+            let name = path.split_once("::").map_or(path, |(_, name)| name);
+            let child = std::process::Command::new(std::env::current_exe().expect("the binary"))
+                .args(["--exact", name, "--nocapture", "--test-threads=1"])
+                .env(CHILD, "1")
+                .output()
+                .expect("the child starts");
+            let said = String::from_utf8_lossy(&child.stderr);
+            assert!(
+                child.status.success()
+                    && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+                "a seat's program reached the child ({}): {said:.2000}",
+                child.status
+            );
+            return;
+        }
+        let rows = json!({"records": [{"qty": "40"}, {"qty": "2"}]});
+        let ordinary = [
+            "$records | map(.qty | tonumber) | add",
+            ".records | map(.qty | tonumber) | sort",
+            "now | floor",
+            ".records[]",
+            ".records | .qty",
+            "env",
+            ".records | (",
+        ];
+        let without: Vec<_> = ordinary.iter().map(|p| run(p, &rows)).collect();
+        assert_eq!(without[0], Ok(json!(42)));
+        assert_eq!(without[2], Ok(json!(1_700_000_000)));
+
+        let helpers = Arc::new(Helpers::default());
+        assert!(
+            isolate(helpers.clone()),
+            "the child registers the first one"
+        );
+        let with: Vec<_> = ordinary.iter().map(|p| run(p, &rows)).collect();
+        assert_eq!(with, without, "an answered program reads as it did");
+        for (program, says) in [
+            (
+                ENDLESS,
+                "the program does not end on the example within 10 s",
+            ),
+            (
+                TOO_DEEP_TO_DROP,
+                "the program ends the process that runs it on the example: it must build no \
+                 value nested without limit",
+            ),
+            (
+                NO_HELPER,
+                "the program was not verified: no jq helper process could start",
+            ),
+        ] {
+            assert_eq!(
+                run(program, &rows),
+                Err(Refusal(says.to_owned())),
+                "{program}"
+            );
+        }
+        let given = helpers.0.lock().expect("the times").clone();
+        assert_eq!(
+            given,
+            vec![Some(Duration::from_secs(10)); ordinary.len() + 3]
+        );
+    }
+
+    /// A program that never ends is refused with no helper process to stop it, whether its loop
+    /// enters a term or stays inside a native; `range` keeps its three forms, its order and its
+    /// words; and a program that reads a thousand rows against each other still answers.
+    #[test]
+    fn a_program_without_end_is_refused_where_no_helper_stops_it() {
+        for program in [
+            "last(repeat(1))",
+            "last(range(0; infinite))",
+            "[range(0; 1; 0)] | length",
+            "first(range(infinite) | select(. < 0))",
+            "def f: f; f",
+        ] {
+            let refused = run(program, &json!(null)).expect_err(program);
+            assert!(
+                refused.0.starts_with(
+                    "the program fails on the example: jq evaluation stopped — the program took \
+                     more than 10000000 steps"
+                ),
+                "{program}: {}",
+                refused.0
+            );
+        }
+        for (program, expected) in [
+            ("[range(3)]", json!([0, 1, 2])),
+            ("[range(1; 3)]", json!([1, 2])),
+            ("[range(5; 0; -2)]", json!([5, 3, 1])),
+            ("[range(0, 1; 2, 3)]", json!([0, 1, 0, 1, 2, 1, 1, 2])),
+        ] {
+            assert_eq!(run(program, &json!(null)), Ok(expected), "{program}");
+        }
+        assert!(
+            run("path(range(2))", &json!(null))
+                .expect_err("a number is no path")
+                .0
+                .starts_with("the program fails on the example: ")
+        );
+        let rows: Vec<_> = (0..1000).map(|n| json!({ "email": n % 500 })).collect();
+        assert_eq!(
+            run(
+                "[.[] as $r | select(any(.[]; .email == $r.email))] | length",
+                &json!(rows[..300])
+            ),
+            Ok(json!(300))
+        );
     }
 
     /// One language: the verifier's runner and the extensible builder with no natives answer

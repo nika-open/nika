@@ -218,15 +218,16 @@ stays real: tools, writes and fetches.
 
 ## Antigravity: Nika reads the image from the session's folder
 
-The `antigravity` seat (after v0.126.1: check that `nika run --help` lists it
-among the seats) draws with Antigravity's own `image-generator` subagent. Its
-ACP session carries no image bytes: Antigravity writes the file in a folder
-that holds that session's files alone. For a task that declares `images:`,
-a build that reads that folder (after v0.126.1) takes the image from there
-once the turn has ended, so `agent.images.save` works with a `.jpg` path
-(spec 02 §Harness images). On v0.126.1 the session delivers nothing and a
-`save:` fails `NIKA-AGENT-007`. Nika accepts a PNG, JPEG or WebP; measured
-on Antigravity CLI 1.5.22, nine live renders, 3 December 2026:
+The `antigravity` seat draws with Antigravity's own `image-generator`
+subagent. Its ACP session carries no image bytes: Antigravity writes the file
+in a folder that holds that session's files alone. For a task that declares
+`images:`, Nika takes the image from there once the turn has ended (0.127.0
+and later), so `agent.images.save` works with a `.jpg` path (spec 02 §Harness
+images). A check that says a seat of this page « names neither an access class
+nor a known agentic CLI » comes from an older binary, the first `nika` on
+`PATH` for the editor's hook and the oracle: read `nika --version`, update it,
+leave the file alone. Nika accepts a PNG, JPEG or WebP; measured on
+Antigravity CLI 1.5.22, nine live renders, 3 December 2026:
 
 - **Where the file lands.** `~/.gemini/antigravity-cli/brain/<session id>/`
   as `<name>_<epoch ms>.jpg`. The folder is the ACP session id, the parent
@@ -262,8 +263,7 @@ The recipe: the agent retries a capacity error inside its session, and Nika
 reads the image from the session's folder after the turn and writes it at
 the `save:` path. The folder read needs no `fs.read` grant and consults
 none; the save writes inside `permits.fs.write`. Checked clean under
-`--native-strict` on a build with the seat; the folder read itself ships
-after v0.126.1.
+`--native-strict`.
 
 ```yaml
 nika: antigravity-image

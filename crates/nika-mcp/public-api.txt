@@ -978,6 +978,7 @@ pub fn nika_mcp::session::StdioSession::tools_list(&mut self) -> core::result::R
 pub fn nika_mcp::session::StdioSession::tools_list_until(&mut self, _stop: &nika_types::cancel::CancelCtx) -> core::result::Result<alloc::vec::Vec<nika_mcp::pin::McpToolDef>, nika_mcp::pin::PinError>
 pub fn nika_mcp::session::StdioSession::unconfined_note(&self) -> core::option::Option<alloc::string::String>
 #[non_exhaustive] pub enum nika_mcp::McpError
+pub nika_mcp::McpError::Http(core::io::error::Error)
 pub nika_mcp::McpError::Transport(core::io::error::Error)
 impl core::convert::From<core::io::error::Error> for nika_mcp::McpError
 pub fn nika_mcp::McpError::from(source: core::io::error::Error) -> Self

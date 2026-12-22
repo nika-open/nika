@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Vector 53: a member of the runtime unit (nika-runtime-laws, nika-runtime-guard)
-# is a dependency of the runtime alone; every other crate reaches its items
-# through nika-runtime's re-exports. The logic lives in
+# is a dependency of the runtime alone, and nika-cli-guard of nika-cli alone;
+# every other crate reaches their items through the operator crate's
+# re-exports. The logic lives in
 # scripts/ci/check-unit-members.sh; this wrapper gives the hygiene dashboard
 # its summary line.
 #

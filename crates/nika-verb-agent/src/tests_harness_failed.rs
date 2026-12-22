@@ -556,7 +556,7 @@ async fn a_turn_that_failed_after_only_an_ask_or_an_image_is_one_call() {
         .enumerate()
     {
         let mut input = permitted(AgentInput::new("audit"));
-        input.gate_answer = Some(json!(false));
+        input.gate_answer = Some(crate::GateAnswer::to_any_ask(false));
         let dead = Beat::Died("transport: the agent closed its output");
         let (err, reports) = failed(input, vec![beat, dead]).await;
         assert_eq!(err.spec_code(), "NIKA-INFER-001", "case {n}");

@@ -87,6 +87,8 @@ pub struct InferInput {
                                         // enabled:true → Some(budget) — the
                                         // upstream task parser owns the fold
                                         // (ratified at Gate 11 · W1)
+    pub thinking: Option<bool>,         // spec thinking.enabled as written ·
+                                        // None without the block (2026-12-22)
 }
 
 #[non_exhaustive]
@@ -124,6 +126,13 @@ cut answer is never the output, and a re-ask under the same cap would be cut
 again. The record's `details` carry `partial_output` and the provider's
 `stop_reason`; the message says whether the task set `max_tokens` or the
 provider default applied. A blank cut answer stays `EmptyAnswer`.
+
+An answer the API could not hold to its schema (`schema_enforcement_failed`, on
+Anthropic's models later than 5.5) is discarded: under `schema:` the same
+request goes again on the schema re-ask budget, with nothing of that answer in
+the conversation. Once the budget is spent the task reports the interruption
+(`AnswerInterrupted`, NIKA-INFER-001), never the text. The final re-ask of a
+typed `agent:` does the same on its repair allowance (`TurnInterrupted`).
 
 NIKA_437–439 stay reserved for the verb's future (vision staging · streaming
 passthrough). Range registered in the kernel range-registry hub at admission.

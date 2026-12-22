@@ -455,7 +455,8 @@ pub(crate) fn scenario(name: &str) -> Scenario {
         "folder_line" => folder_line(),
         "failed_run_repaired" => failed_run_repaired(),
         "complaint_after_success" => complaint_after_success(),
-        "doubted_candidate" => doubted_candidate(),
+        "doubted_candidate" => doubted_candidate(false),
+        "doubted_candidate_kept" => doubted_candidate(true),
         "trial_offset" => tried("raw", OFFSET_BROKEN, OFFSET_FIXED),
         "essays_tried" => trials::essays_tried(),
         "essays_past_the_room" => trials::essays_past_the_room(),
@@ -508,6 +509,10 @@ pub(crate) fn scenario(name: &str) -> Scenario {
         "spend_asked" => session_facts::spend_asked(),
         "failing_check" => failing_checks::failing_check(),
         "claimed_after_refusal" => failing_checks::claimed_after_refusal(),
+        "refused_choices" => failing_checks::refused_choices(),
+        "refused_schedule" => failing_checks::refused_schedule(),
+        "refused_without_a_draft" => failing_checks::refused_without_a_draft(),
+        "held_then_failing" => failing_checks::held_then_failing(),
         "claimed_beside_a_pending_proposal" => failing_checks::claimed_beside_a_pending_proposal(),
         "kept_defaults" => kept_defaults::kept_defaults(),
         "kept_defaults_other_zone" => kept_defaults::kept_defaults_other_zone(),
@@ -516,8 +521,9 @@ pub(crate) fn scenario(name: &str) -> Scenario {
 }
 
 /// A candidate its judge rejects as a whole, locating nothing: held, never proposed; the
-/// author verifies the same bytes again, then says it repairs.
-fn doubted_candidate() -> Scenario {
+/// author verifies the same bytes again, then says it repairs. `history` keeps the
+/// conversation under the home, as an installed Session does.
+fn doubted_candidate(history: bool) -> Scenario {
     let write = json!({"source": COUNT, "resolutions": [],
         "summary": "compte les lignes de ./data/ventes.csv"});
     Scenario {
@@ -525,7 +531,7 @@ fn doubted_candidate() -> Scenario {
             "data/ventes.csv",
             "date,montant\n2026-10-01,12\n2026-10-02,30\n",
         )],
-        history: false,
+        history,
         preparing: false,
         acts: vec![Act::Turn(COUNT_REQUEST)],
         script: Script {

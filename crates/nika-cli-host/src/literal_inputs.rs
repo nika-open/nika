@@ -103,7 +103,7 @@ pub fn validate(
                         "declared input type could not be resolved",
                     )
                 })?;
-            if let Some(misfit) = nika_types::types::first_misfit(value, &ty, &BTreeMap::new()) {
+            if let Some(misfit) = nika_schema::types::first_misfit(value, &ty, &BTreeMap::new()) {
                 return Err(Refusal::new("input_type_mismatch", misfit.for_input(name)));
             }
         }

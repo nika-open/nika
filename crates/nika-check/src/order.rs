@@ -82,9 +82,10 @@ pub(crate) fn net_effecting(action: &RawAction) -> bool {
 /// that holds `${{ }}` anywhere, or a value that is not a string. The effect
 /// table leaves such a call unclassified (the run resolves the channel), but
 /// the run may resolve it to the webhook, and an unconditional law cannot let
-/// a run value choose: the order law counts it as the webhook (fail-closed).
+/// a run value choose: the order law, the three-legs law and the inferred
+/// boundary count it as the webhook (fail-closed).
 /// A literal channel other than `webhook` stays no source.
-fn notify_channel_is_not_a_literal(args: Option<&serde_json::Value>) -> bool {
+pub(crate) fn notify_channel_is_not_a_literal(args: Option<&serde_json::Value>) -> bool {
     args.and_then(|a| a.get("channel"))
         .is_some_and(|c| c.as_str().is_none_or(|s| s.contains("${{")))
 }

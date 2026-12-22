@@ -78,7 +78,10 @@ pub(super) fn copies(program: &str) -> Option<(String, String)> {
 
 /// Run `program` over `input` in the verifier's one jq language ([`run_with`]: the same stack,
 /// capability filter, runtime shadows, variables and fixed clock), with the probe's two natives
-/// added, which only the canonical copy calls.
+/// added, which only the canonical copy calls. A helper process has no such natives, so the copy
+/// runs here only: on inputs the seat's own program already answered in one ([`super::run`]).
+/// Its relations answer otherwise than the program's, so it can loop where the program ends: the
+/// steps of one run are bounded, and a copy stopped there answers nothing.
 pub(super) fn run(program: &str, input: &Value) -> Result<Value, Refusal> {
     run_with(program, input, natives())
 }
@@ -509,5 +512,47 @@ mod tests {
     fn a_definition_shadowing_a_relation_has_no_canonical_copy() {
         let program = "def test(x): true; .records | map(select(.status | test(\"a\"))) | length";
         assert!(copies(program).is_none());
+    }
+
+    /// A program that ends on the file's rows, and whose relation-canonical copy never does:
+    /// there the two spellings are equal, which takes the branch the program does not.
+    const LOOPS_CANONICAL: &str = "if \"R\u{e9}union\" == \"Re\u{301}union\" then last(repeat(1)) \
+         else (.records | map(select(.city == \"R\u{e9}union\"))) end";
+
+    /// The copy that never ends is stopped by its steps, with or without a helper process: the
+    /// probe has no answer, and the law says it could not judge.
+    #[test]
+    fn a_copy_that_never_ends_is_stopped_and_the_law_does_not_judge() {
+        let rows = json!({"records": [{"city": "Re\u{301}union"}]});
+        assert_eq!(super::super::run(LOOPS_CANONICAL, &rows), Ok(json!([])));
+        let (identity, canonical) = copies(LOOPS_CANONICAL).expect("two copies");
+        assert_eq!(run(&identity, &rows), Ok(json!([])));
+        let stopped = run(&canonical, &rows).expect_err("the copy never ends");
+        assert!(
+            stopped.0.contains("more than 10000000 steps"),
+            "{}",
+            stopped.0
+        );
+
+        let spelled = super::super::Spelled {
+            values: serde_json::Map::new(),
+            bound: vec![super::super::Bound {
+                column: "city".to_owned(),
+                stated: "R\u{e9}union".to_owned(),
+                observed: "Re\u{301}union".to_owned(),
+                unstated: None,
+            }],
+            clause: "keep the rows of R\u{e9}union".to_owned(),
+        };
+        let proposed: super::super::ProposedTransform = serde_json::from_value(json!({
+            "jq": LOOPS_CANONICAL, "columns_read": ["city"],
+            "example_input": [{"city": "Re\u{301}union"}], "expected_output": []
+        }))
+        .expect("a proposal");
+        let unjudged = spelled
+            .judge(&proposed)
+            .expect("no refusal, and it returns");
+        let why: Vec<_> = unjudged.iter().map(|(_, _, why)| why.code()).collect();
+        assert_eq!(why, ["relation_inconclusive"]);
     }
 }

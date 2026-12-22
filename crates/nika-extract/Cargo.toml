@@ -13,12 +13,18 @@ publish                = false  # Internal L1.5 transformation layer.
 [dependencies]
 nika-types   = { path = "../nika-types", version = "0.129.0" }   # ExtractMode — the ONE closed vocabulary
 htmd         = { workspace = true }   # markdown|article — HTML→Markdown (Apache-2.0)
+markup5ever_rcdom = { workspace = true }   # markdown|article — the node kinds of the tree htmd hands its table handler
+html5ever     = { workspace = true }   # every mode over a DOM — scraper's parser, fed under a budget
+html5ever_038 = { workspace = true }   # markdown|article — the same for the tree htmd converts
+stacker      = { workspace = true }   # markdown|article — the conversion's own stack segment, on the SAME thread (memory only, no spawn)
 dom_smoothie = { workspace = true }   # article — Readability (MIT)
 scraper      = { workspace = true }   # text|selector|metadata|links — CSS-select DOM (ISC)
+selectors    = { workspace = true }   # selector — scraper's matching, one element at a time
+cssparser    = { workspace = true }   # selector — the input it parses
 ego-tree     = { workspace = true }   # scraper tree traversal (text-mode walk)
 feed-rs      = { workspace = true }   # feed — RSS/Atom/JSON-Feed normalize (MIT)
-quick-xml    = { workspace = true }   # sitemap — urlset + sitemapindex parse (MIT)
-url          = { workspace = true }   # links — relative→absolute resolution
+quick-xml    = { workspace = true }   # sitemap — urlset + sitemapindex parse · feed — what it would take, counted before it is read (MIT)
+url          = { workspace = true }   # links · web_link — relative→absolute resolution · robots — the address a rule is matched on
 serde_json   = { workspace = true }
 thiserror    = { workspace = true }
 miette       = { workspace = true }

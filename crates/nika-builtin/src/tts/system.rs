@@ -45,8 +45,6 @@ const SAY_DATA_FORMAT: &str = "--data-format=LEI16@22050";
 /// Both synthesizers' default speaking rate (words per minute) — `speed`
 /// scales it.
 const DEFAULT_WPM: u32 = 175;
-/// How much of the synthesizer's stderr a failure carries.
-const STDERR_CAP: usize = 400;
 /// The most audio one call keeps: the exec runner's per-stream capture cap,
 /// so `say`'s scratch file and `espeak-ng`'s stream share one bound.
 const MAX_AUDIO_BYTES: u64 = 64 * 1024 * 1024;
@@ -403,7 +401,7 @@ fn exit_ok(result: &ShellResult, program: &Path) -> Result<(), BuiltinFailure> {
         return Ok(());
     }
     let stderr = String::from_utf8_lossy(result.stderr_octets());
-    let said: String = stderr.trim().chars().take(STDERR_CAP).collect();
+    let said = nika_cap::jq_error_within_bound(stderr.trim());
     Err(BuiltinFailure::new(
         C_REQUEST,
         format!(

@@ -165,6 +165,7 @@ async fn rows_of<F: FsReadDyn>(
     let rows_json: &Vec<serde_json::Value> = match data {
         serde_json::Value::Array(rows) => rows,
         serde_json::Value::Object(o) => {
+            known_keys(o, "data", &["path"])?;
             let path = o
                 .get("path")
                 .and_then(serde_json::Value::as_str)
@@ -204,6 +205,26 @@ async fn rows_of<F: FsReadDyn>(
         .collect()
 }
 
+/// Refuse a key the chart does not read, with the one it looks like.
+fn known_keys(
+    map: &serde_json::Map<String, serde_json::Value>,
+    under: &str,
+    keys: &[&str],
+) -> Result<(), BuiltinFailure> {
+    let Some(unknown) = map.keys().find(|key| !keys.contains(&key.as_str())) else {
+        return Ok(());
+    };
+    let near = nika_types::suggest::did_you_mean(unknown, keys.iter().copied());
+    let near = near.map_or(String::new(), |near| format!(" — did you mean `{near}`?"));
+    Err(BuiltinFailure::new(
+        C_SPEC,
+        format!(
+            "`{under}.{unknown}:` is not a key of `{under}:`{near} (the keys: {})",
+            keys.join(" | ")
+        ),
+    ))
+}
+
 /// Build the `ChartSpec` from `chart:` + `semantics:`.
 use nika_chart::spec::ChartType;
 
@@ -212,6 +233,7 @@ fn spec_of(args: &Args) -> Result<nika_chart::spec::ChartSpec, BuiltinFailure> {
         .get("chart")
         .and_then(serde_json::Value::as_object)
         .ok_or_else(|| BuiltinFailure::new(C_SPEC, "`chart:` object is required"))?;
+    known_keys(chart, "chart", &nika_cap::CHART_KEYS)?;
     let semantics = args.get("semantics").and_then(serde_json::Value::as_object);
     let type_name = chart
         .get("type")
@@ -479,6 +501,28 @@ mod tests {
         call.insert("data".into(), serde_json::json!([]));
         let e = render((&fs, &fs), &call).await.expect_err("must fail");
         assert_eq!(e.code, "NIKA-BUILTIN-CHART-001");
+    }
+
+    #[tokio::test]
+    async fn an_unknown_key_is_refused_with_the_one_it_looks_like() {
+        let fs = MockFs::default();
+        let mut call = bar_args("out/chart.svg");
+        call["chart"]["titel"] = serde_json::json!("x");
+        let e = render((&fs, &fs), &call).await.expect_err("must fail");
+        assert_eq!(e.code, "NIKA-BUILTIN-CHART-004");
+        assert!(
+            e.message.contains("`chart.titel:`") && e.message.contains("did you mean `title`?"),
+            "{}",
+            e.message
+        );
+        let mut call = bar_args("out/chart.svg");
+        call["data"] = serde_json::json!({ "path": "rows.json", "format": "csv" });
+        let e = render((&fs, &fs), &call).await.expect_err("must fail");
+        assert!(e.message.contains("`data.format:`"), "{}", e.message);
+        assert!(
+            !fs.exists(Path::new("out/chart.svg")).await,
+            "nothing is written"
+        );
     }
 
     #[tokio::test]

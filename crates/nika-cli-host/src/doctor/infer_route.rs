@@ -18,6 +18,10 @@
 //! neither, or one the host switch keeps absent, gets none: its runtime
 //! row already says it is not installed or was not looked for.
 //!
+//! A refused route names the seat's other one, `infer:` over ACP, when that
+//! one would admit this machine (`AdapterProbeRow::way_out`). A seat with no
+//! `codex` names none: the ACP route needs the application too.
+//!
 //! A reason is carried as every other harness reason is
 //! (`public_reason`): one line, no path, bounded.
 
@@ -71,11 +75,11 @@ pub(super) fn placed(runtime: Vec<Finding>, probed: &[AdapterProbeRow]) -> Vec<F
         .enumerate()
         .find(|(_, ask)| *ask != Ask::Nothing);
     match asked {
-        Some((at, Ask::Attest)) => under(
-            runtime,
-            at,
-            told(&nika_harness::infer::codex_preflight_sync()),
-        ),
+        Some((at, Ask::Attest)) => {
+            let read = nika_harness::infer::codex_preflight_sync();
+            let way = probed.get(at).and_then(AdapterProbeRow::way_out);
+            under(runtime, at, told(&read, way.as_deref()))
+        }
         Some((at, Ask::NoProgram)) => under(runtime, at, no_program()),
         Some((_, Ask::Nothing)) | None => runtime,
     }
@@ -88,8 +92,8 @@ fn under(mut runtime: Vec<Finding>, at: usize, row: Finding) -> Vec<Finding> {
     runtime
 }
 
-/// The row of one attestation.
-fn told(read: &Result<(u32, u32), InferGradeError>) -> Finding {
+/// The row of one attestation, `way` the seat's other route on this machine.
+fn told(read: &Result<(u32, u32), InferGradeError>, way: Option<&str>) -> Finding {
     match read {
         Ok((major, minor)) => row(
             Level::Ok,
@@ -101,10 +105,10 @@ fn told(read: &Result<(u32, u32), InferGradeError>) -> Finding {
         Err(InferGradeError::Refused { witness }) => row(
             Level::Warn,
             &format!("refused: {}", public_reason(witness)),
-            Some(
-                "give `infer:` tasks another access, or install a codex-cli minor the refusal \
-                 names as measured",
-            ),
+            Some(format!(
+                "{}, or install a codex-cli minor the refusal names as measured",
+                way.unwrap_or("give `infer:` tasks another access")
+            )),
         ),
         // Not made is not refused: a binary that did not start or a probe
         // that did not answer observed nothing about the route.
@@ -121,11 +125,14 @@ fn no_program() -> Finding {
     row(
         Level::Warn,
         "no `codex` on PATH: the ACP speaker is another program, and `infer:` does not ride it",
-        Some("install Codex itself for `infer:` on this seat, or give those tasks another access"),
+        Some(
+            "install Codex itself for `infer:` on this seat, or give those tasks another access"
+                .to_owned(),
+        ),
     )
 }
 
-fn row(level: Level, words: &str, fix: Option<&str>) -> Finding {
+fn row(level: Level, words: &str, fix: Option<String>) -> Finding {
     let display = nika_types::access::HarnessRuntime::lookup(SEAT).map_or(SEAT, |rt| rt.display);
     Finding {
         level,
@@ -133,7 +140,7 @@ fn row(level: Level, words: &str, fix: Option<&str>) -> Finding {
         detail: format!(
             "{SEAT} — {display} · `infer:` rides `codex exec` · {words} · `--access {SEAT}`"
         ),
-        fix: fix.map(str::to_owned),
+        fix,
     }
 }
 
@@ -184,7 +191,7 @@ mod tests {
 
     #[test]
     fn an_open_route_names_the_version_it_was_read_on() {
-        let finding = told(&Ok((0, 174)));
+        let finding = told(&Ok((0, 174)), None);
         assert_eq!(finding.level, Level::Ok);
         assert_eq!(finding.label, "runtime");
         assert_eq!(
@@ -200,7 +207,7 @@ mod tests {
         let witness = "codex-cli 0.175 has no measured pre-execution empty-tools profile \
                        (measured on 0.160, 0.162, 0.174); tool disabling is not attested for \
                        this version, so no prompt is sent; no provider fallback";
-        let finding = told(&refused(witness));
+        let finding = told(&refused(witness), None);
         assert_eq!(finding.level, Level::Warn);
         assert!(
             finding.detail.contains(&format!("refused: {witness}")),
@@ -221,6 +228,23 @@ mod tests {
         assert!(fix.contains("another access"), "{fix}");
     }
 
+    /// The seat's other route, when this machine would admit it, comes before the repair of the
+    /// refused one, which stays.
+    #[test]
+    fn a_refused_route_names_the_other_one_before_its_own_repair() {
+        let refusal = refused("codex-cli 0.175 is not measured");
+        let repair = "or install a codex-cli minor the refusal names as measured";
+        for (way, fix) in [
+            (Some("write this"), format!("write this, {repair}")),
+            (
+                None,
+                format!("give `infer:` tasks another access, {repair}"),
+            ),
+        ] {
+            assert_eq!(told(&refusal, way).fix, Some(fix));
+        }
+    }
+
     /// A reading that was not made is unknown: never a warning about a
     /// route nobody judged, and never a way out of a refusal nobody gave.
     #[test]
@@ -230,7 +254,7 @@ mod tests {
             detail: "spawn-time attestation of `codex`: `--version` did not answer in 30s"
                 .to_owned(),
         });
-        let finding = told(&unanswered);
+        let finding = told(&unanswered, None);
         assert_eq!(finding.level, Level::Unknown);
         assert!(
             finding
@@ -247,9 +271,12 @@ mod tests {
     /// reason never breaks the row in two.
     #[test]
     fn a_reason_shows_no_path_and_stays_on_one_line() {
-        let finding = told(&refused(
-            "spawn-time attestation of `/Users/someone/bin/codex`: the profile\nwas refused",
-        ));
+        let finding = told(
+            &refused(
+                "spawn-time attestation of `/Users/someone/bin/codex`: the profile\nwas refused",
+            ),
+            None,
+        );
         assert!(!finding.detail.contains("/Users"), "{}", finding.detail);
         assert!(!finding.detail.contains('\n'), "{}", finding.detail);
         assert!(
@@ -259,19 +286,23 @@ mod tests {
         );
     }
 
+    /// The ACP route refuses without the application (« Codex is not installed »), so this row
+    /// never sends a person there.
     #[test]
     fn a_seat_with_its_speaker_alone_is_told_the_route_has_no_program() {
         let finding = no_program();
         assert_eq!(finding.level, Level::Warn);
-        assert!(
-            finding
-                .detail
-                .starts_with("codex — Codex · `infer:` rides `codex exec` · no `codex` on PATH"),
-            "{}",
-            finding.detail
+        assert_eq!(
+            finding.detail,
+            "codex — Codex · `infer:` rides `codex exec` · no `codex` on PATH: the ACP speaker is \
+             another program, and `infer:` does not ride it · `--access codex`"
         );
-        let fix = finding.fix.as_deref().expect("a way out");
-        assert!(fix.contains("install Codex itself"), "{fix}");
+        assert_eq!(
+            finding.fix.as_deref(),
+            Some(
+                "install Codex itself for `infer:` on this seat, or give those tasks another access"
+            )
+        );
     }
 
     #[test]

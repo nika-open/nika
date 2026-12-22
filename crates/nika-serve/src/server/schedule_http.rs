@@ -381,6 +381,12 @@ fn workflow_error_response(error: &nika_execution::ExecutionError) -> Response<R
             "schedule_workflow_corrupt",
             "workflow capture failed integrity validation",
         ),
+        // The check read the file: its finding is the reason, never a guess at one.
+        nika_execution::ExecutionError::CheckFailed { .. } => json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "schedule.workflow",
+            &super::error::diagnose_capture(error).1,
+        ),
         _ => json_error(
             StatusCode::UNPROCESSABLE_ENTITY,
             "schedule.workflow",

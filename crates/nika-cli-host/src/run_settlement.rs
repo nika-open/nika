@@ -282,6 +282,10 @@ struct RunSettledFrame<'a, T> {
     /// settlement so a continuation renders as one — absent on a fresh run.
     #[serde(skip_serializing_if = "Option::is_none")]
     resumed_from: Option<&'a str>,
+    /// The workflow file changed since the continued run paused: said only
+    /// then, absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workflow_changed: Option<bool>,
     /// #2285 · what the trace collection at this run's start did, on every
     /// local frame: `ran`, the folder, and every trace `removed` (empty when
     /// it removed nothing or did not run).
@@ -320,6 +324,7 @@ pub fn write_run_settlement<T: Serialize>(
             receipt,
             access_plan: None,
             resumed_from: None,
+            workflow_changed: None,
             trace_gc: None,
         },
     )
@@ -329,7 +334,9 @@ pub fn write_run_settlement<T: Serialize>(
 }
 
 /// Project the typed local execution identity into its terminal envelope.
-/// `gc` is what the trace collection at the run's start did (#2285).
+/// `resumed_from` is the trace this leg continued, and whether the workflow
+/// file changed since that run paused. `gc` is what the trace collection at
+/// the run's start did (#2285).
 ///
 /// # Errors
 /// Returns the writer or serialization error.
@@ -342,7 +349,7 @@ pub fn write_local_run_settlement<T: Serialize, W: Write>(
     snapshot_digest: &str,
     evidence: LocalEvidence<'_>,
     access_plan: Option<&[serde_json::Value]>,
-    resumed_from: Option<&str>,
+    resumed_from: Option<(&str, bool)>,
     gc: &crate::retention::RunStartGc,
 ) -> std::io::Result<()> {
     let execution_id = execution.to_string();
@@ -371,7 +378,8 @@ pub fn write_local_run_settlement<T: Serialize, W: Write>(
         outputs,
         receipt,
         access_plan,
-        resumed_from,
+        resumed_from: resumed_from.map(|(trace, _)| trace),
+        workflow_changed: (resumed_from.is_some_and(|(_, changed)| changed)).then_some(true),
         trace_gc: Some(TraceGcFact {
             ran: gc.ran,
             dir: (gc.dir.as_deref())
@@ -870,35 +878,39 @@ mod tests {
         );
     }
     /// #1462 · a resumed leg's settlement names the trace it continued
-    /// (`resumed_from`); a fresh run's frame carries no such key — absent,
-    /// never null.
+    /// (`resumed_from`) and says when the workflow file changed since it
+    /// paused; a fresh run's frame carries no such key — absent, never null.
     #[test]
     fn a_continuation_names_the_trace_it_resumed() {
         let settlement = RunSettlement::new(RunState::Succeeded, RunCause::Normal);
-        let mut out = Vec::new();
-        {
-            let mut writer = nika_dap::journal::JsonSink::new(&mut out);
-            write_local_run_settlement(
-                &mut writer,
-                &settlement,
-                &json!({}),
-                nika_types::id::ExecutionId::nil(),
-                "snapshot",
-                LocalEvidence::None,
-                None,
-                Some("c0ffee"),
-                &crate::retention::RunStartGc::default(),
-            )
-            .expect("settlement writes");
+        for changed in [false, true] {
+            let mut out = Vec::new();
+            {
+                let mut writer = nika_dap::journal::JsonSink::new(&mut out);
+                write_local_run_settlement(
+                    &mut writer,
+                    &settlement,
+                    &json!({}),
+                    nika_types::id::ExecutionId::nil(),
+                    "snapshot",
+                    LocalEvidence::None,
+                    None,
+                    Some(("c0ffee", changed)),
+                    &crate::retention::RunStartGc::default(),
+                )
+                .expect("settlement writes");
+            }
+            let value: serde_json::Value = serde_json::from_slice(&out).expect("valid JSON");
+            assert_eq!(value["resumed_from"], "c0ffee", "{value}");
+            let said = value.get("workflow_changed");
+            assert_eq!(said, changed.then_some(&json!(true)), "{value}");
         }
-        let value: serde_json::Value = serde_json::from_slice(&out).expect("valid JSON");
-        assert_eq!(value["resumed_from"], "c0ffee", "{value}");
 
         let mut fresh = Vec::new();
         write_run_settlement(&mut fresh, &settlement, &json!({}), None).expect("writes");
         let value: serde_json::Value = serde_json::from_slice(&fresh).expect("valid JSON");
         assert!(
-            value.get("resumed_from").is_none(),
+            value.get("resumed_from").is_none() && value.get("workflow_changed").is_none(),
             "a fresh run continues nothing: {value}"
         );
     }

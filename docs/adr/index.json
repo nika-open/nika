@@ -1203,7 +1203,7 @@
       "affects_layers": ["L4"],
       "supersedes": [],
       "superseded_by": [],
-      "related": ["ADR-022","ADR-023","ADR-024","ADR-135","ADR-160"],
+      "related": ["ADR-022","ADR-023","ADR-024","ADR-135","ADR-160","ADR-162"],
       "requires": [],
       "enables": [],
       "amends": []
@@ -1934,7 +1934,7 @@
       "affects_layers": ["L0","L0.5","L1","L2","L3","L4"],
       "supersedes": [],
       "superseded_by": [],
-      "related": ["ADR-160"],
+      "related": ["ADR-160","ADR-162"],
       "requires": [],
       "enables": [],
       "amends": ["ADR-004","ADR-023","ADR-143"]
@@ -2036,7 +2036,7 @@
       "affects_layers": ["L3"],
       "supersedes": [],
       "superseded_by": [],
-      "related": ["ADR-127","ADR-154","ADR-110"],
+      "related": ["ADR-127","ADR-154","ADR-110","ADR-162"],
       "requires": ["ADR-110"],
       "enables": [],
       "amends": []
@@ -2057,6 +2057,23 @@
       "requires": [],
       "enables": [],
       "amends": ["ADR-081","ADR-083","ADR-094"]
+    }
+    ,
+    {
+      "id": "ADR-162",
+      "title": "nika-cli member split: the guard descends to nika-cli-guard",
+      "status": "accepted",
+      "date": "2026-12-22",
+      "filename": "adr-162-nika-cli-guard-member-split.md",
+      "tags": ["architecture","crates","split","size-cap","guard"],
+      "affects_crates": ["nika-cli","nika-cli-guard"],
+      "affects_layers": ["L4"],
+      "supersedes": [],
+      "superseded_by": [],
+      "related": ["ADR-110","ADR-154","ADR-160"],
+      "requires": ["ADR-110"],
+      "enables": [],
+      "amends": []
     }
   ]
 }

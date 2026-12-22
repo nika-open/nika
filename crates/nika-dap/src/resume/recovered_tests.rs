@@ -71,6 +71,14 @@ fn normal(value: &Value) -> Value {
     json!({"class": "success", "cause": "normal", "payload": {"attempts": 1, "value": value}})
 }
 
+/// The mark the fold reads on `event`, whose recorded value is `output`.
+fn mark_over(event: &Event, output: &Value) -> PriorRecovery {
+    let mut kept = HeldValues::default();
+    super::recovered::mark(event, &[], &[], output, &mut kept)
+        .expect("held")
+        .expect("a mark")
+}
+
 /// One `items` row of a fan-out.
 fn row(index: usize, status: &str) -> Value {
     json!({"index": index, "item": format!("i{index}"), "status": status})
@@ -251,12 +259,12 @@ fn a_withheld_recovered_value_stays_a_mark_that_holds_no_value() {
     assert!(fold.plan.is_empty());
     assert_eq!(fold.withheld, 1);
 
-    let mark = super::recovered::mark(&event, &[], &[], &withheld).expect("a mark");
+    let mark = mark_over(&event, &withheld);
     assert!(
         !mark.output_held,
         "the record keeps only a length and a digest"
     );
-    let held = super::recovered::mark(&event, &[], &[], &json!("v")).expect("a mark");
+    let held = mark_over(&event, &json!("v"));
     assert!(held.output_held);
 }
 
@@ -284,7 +292,7 @@ fn a_recovered_record_without_output_is_a_mark_that_holds_no_value() {
     ];
     let fold = fold_plan(&events);
     let prior = &fold.plan["risky"];
-    assert_eq!(prior.output, Value::Null);
+    assert_eq!(*prior.output, Value::Null);
     let mark = prior.recovery.clone().expect("a mark");
     assert!(!mark.output_held);
     assert_eq!(mark.recovered_from, boom());
@@ -376,7 +384,7 @@ fn a_parked_row_plans_a_mark_that_holds_no_value() {
     let fold = fold_plan(std::slice::from_ref(&paused));
     let prior = &fold.plan["risky"];
     assert_eq!((prior.def_hash.len(), prior.input_hash.len()), (64, 64));
-    assert_eq!(prior.output, Value::Null);
+    assert_eq!(*prior.output, Value::Null);
     let mark = prior.recovery.clone().expect("a mark");
     assert_eq!(mark.recovered_from, boom());
     assert_eq!(mark.attempts, 2);
@@ -448,7 +456,7 @@ fn refused(task: &str, attempts: u32, extra: Vec<KeyValue>) -> Event {
 fn fold_plans_a_refused_recovery_as_a_mark_with_no_value() {
     let fold = fold_plan(&[refused("risky", 2, Vec::new())]);
     let prior = &fold.plan["risky"];
-    assert_eq!(prior.output, Value::Null);
+    assert_eq!(*prior.output, Value::Null);
     assert_eq!((prior.def_hash.len(), prior.input_hash.len()), (64, 64));
     let mark = prior.recovery.as_ref().expect("a mark");
     assert!(mark.failed && !mark.output_held);

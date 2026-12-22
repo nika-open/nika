@@ -13,7 +13,7 @@ children: []
 knobs: [retry.on_codes, on_error.skip, on_error.on_codes, infer.model on the fallback, group]
 pack_examples: [12-failure-routing, 24-recover-optional-file]
 template: 
-checked: nika 0.128.0, nika check --json --native-strict, clean
+checked: nika 0.129.0, nika check --json --native-strict, clean
 rehearsal: passes: route A becomes the mock and answers, the fallback is cancelled; route B's pin is called for real only when route A fails
 measured: no live run yet: only the rehearsal above
 provenance: written for the plugin on 2026-12-16

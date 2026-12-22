@@ -279,7 +279,7 @@ fn a_templated_mode_is_read_as_a_choice() {
 /// is tested through a derived stage, so the gate is credited before all
 /// three effects.
 const WATCH_BLOCK: &str = include_str!(
-    "../../../nika-onboard-knowledge/assets/knowledge-release-0.123.0-r3.5-foundry-20261016/blocks/watch-api-state-notify.nika"
+    "../../../nika-onboard-knowledge/assets/knowledge-release-0.129.0-r3.6-foundry-20261222/blocks/watch-api-state-notify.nika"
 );
 
 fn credited(r: &crate::CheckReport) -> Vec<(&str, &str)> {
@@ -402,7 +402,7 @@ fn an_input_gate_counts_where_the_effect_tests_or_only_sends_its_answer() {
 /// edits the draft in an input gate, and `write_dossier` writes exactly the
 /// text typed there.
 const BLOCKING_GATE_BLOCK: &str = include_str!(
-    "../../../nika-onboard-knowledge/assets/knowledge-release-0.123.0-r3.5-foundry-20261016/blocks/trifecta-blocking-gate.nika"
+    "../../../nika-onboard-knowledge/assets/knowledge-release-0.129.0-r3.6-foundry-20261222/blocks/trifecta-blocking-gate.nika"
 );
 
 /// The `write_dossier` task of [`BLOCKING_GATE_BLOCK`].

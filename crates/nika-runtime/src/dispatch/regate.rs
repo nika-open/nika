@@ -20,7 +20,9 @@
 //!   path-shaped value re-gates on the lexical canonical fold
 //!   ([`lexically_normalize`]) against `fs.read`. `argv[0]` is the
 //!   program — already matched on its RESOLVED value by
-//!   `check_exec_permits`. `cwd` re-gates as a path.
+//!   `check_exec_permits`. `cwd` re-gates as a path. An option the author
+//!   wrote (`--file=${{ … }}`) is judged by (b) and (c) on what follows its
+//!   `=`.
 //! - **`mcp:*` invoke args** — the tool id is static (gated before
 //!   rendering); the rendered args were never re-gated: the grant of the
 //!   tool IS the boundary, and a server-side path/host slipped through.
@@ -149,6 +151,7 @@ pub(super) fn regate_exec_cwd(
         note,
         &source,
         "exec.cwd",
+        rendered,
         rendered,
         &fs_globs(permits, false),
     ))
@@ -302,10 +305,17 @@ fn regate_value(
             ),
         ));
     }
+    // An option the author wrote (`--file=${{ … }}`) hands its program what
+    // follows the `=`: that part is the path or the address, never the
+    // option's name.
+    let judged = match plane {
+        Plane::Exec => option_value(template, rendered),
+        Plane::Mcp => rendered,
+    };
     // (b) URL-shaped → the HOST axis. WHATWG extraction (the same parser
     //     the static twin and the http effect read — a string split
     //     disagrees on `\`/userinfo/case, and that gap is a bypass).
-    if let Some(host) = url_host(rendered) {
+    if let Some(host) = url_host(judged) {
         if permits.allows_host(&host) {
             return None;
         }
@@ -321,9 +331,9 @@ fn regate_value(
     // (c) Path-shaped → the FS axis on the lexical canonical fold (the
     //     SAME normalization `allows_path` matches against — message and
     //     verdict cannot disagree).
-    if looks_like_path(rendered) {
-        let covered = permits.allows_path(rendered, false)
-            || (plane == Plane::Mcp && permits.allows_path(rendered, true));
+    if looks_like_path(judged) {
+        let covered = permits.allows_path(judged, false)
+            || (plane == Plane::Mcp && permits.allows_path(judged, true));
         if covered {
             return None;
         }
@@ -335,23 +345,42 @@ fn regate_value(
                 fs_globs(permits, true)
             ),
         };
-        return Some(path_refusal(note, source, sink, rendered, &globs));
+        return Some(path_refusal(note, source, sink, rendered, judged, &globs));
     }
     // (d) Plain data — no permit axis carries a shape to match.
     None
 }
 
+/// The part of an authored option its program reads as a value: what follows
+/// the last `=` the author wrote before the first `${{ }}`. Any other argument
+/// is its own value.
+fn option_value<'a>(template: &str, rendered: &'a str) -> &'a str {
+    template
+        .split_once("${{")
+        .filter(|(authored, _)| authored.starts_with('-'))
+        .and_then(|(authored, _)| Some(&authored[..=authored.rfind('=')?]))
+        .and_then(|name| rendered.strip_prefix(name))
+        .unwrap_or(rendered)
+}
+
 /// The path-escape refusal (`NIKA-SEC-004`): taint path source-first,
-/// then the resolved value, its canonical form, and the bound it escaped
-/// (NEP-0004 law 3 — the check-time `NIKA-AUTH-008` speaks the same
-/// shape).
-fn path_refusal(note: &str, source: &str, sink: &str, rendered: &str, globs: &str) -> Dispatched {
+/// then the resolved argument, the canonical form of the path in it
+/// (`judged`), and the bound it escaped (NEP-0004 law 3 — the check-time
+/// `NIKA-AUTH-008` speaks the same shape).
+fn path_refusal(
+    note: &str,
+    source: &str,
+    sink: &str,
+    rendered: &str,
+    judged: &str,
+    globs: &str,
+) -> Dispatched {
     Dispatched::security_err(
         note,
         format!(
             "tainted argument under permit · taint path: {source} -> {sink} · \
              resolved {rendered:?} · canonical {:?} ∉ fs.read {globs}",
-            lexically_normalize(rendered)
+            lexically_normalize(judged)
         ),
     )
 }
@@ -614,6 +643,110 @@ mod tests {
             )
             .is_none(),
             "an in-permit host runs"
+        );
+    }
+
+    /// The refusal of one `argv[1]` written as `template` and rendered as `rendered`, `None`
+    /// when it runs.
+    fn regated(permits: &str, template: &str, rendered: &str) -> Option<String> {
+        let (taint, records) = tainted(template);
+        let element = |text: &str| Spanned::new(text.to_owned(), nika_schema::Span::default());
+        let denial = regate_exec_argv(
+            &permits_of(permits),
+            "exec · tool",
+            &[element("tool"), element(template)],
+            &["tool".to_owned(), rendered.to_owned()],
+            &taint,
+            &records,
+            &PermitWitness::new(),
+        )?;
+        let record = denial.result.err().expect("a refusal").record;
+        assert_eq!(record.code, "NIKA-SEC-004");
+        Some(record.message)
+    }
+
+    /// The path an authored `--name=<value>` hands its program is what follows the `=`: the
+    /// permit judges that part, in both directions. The option's own name is no folder.
+    #[test]
+    fn an_authored_option_is_judged_on_the_path_after_its_equals_sign() {
+        let any = "permits: { exec: [\"tool\"], fs: { read: [\"./**\"] } }";
+        let data = "permits: { exec: [\"tool\"], fs: { read: [\"./data/**\"] } }";
+        let absolute = "permits: { exec: [\"tool\"], fs: { read: [\"/srv/data/**\"] } }";
+        let written =
+            "permits: { exec: [\"tool\"], fs: { read: [\"./**\"], write: [\"/srv/out/**\"] } }";
+        let file = "--file=${{ tasks.dl.output }}";
+        for (permits, template, rendered) in [
+            (any, file, "--file=notes/a.txt"),
+            (
+                data,
+                "--dir=./data/${{ tasks.dl.output }}",
+                "--dir=./data/x",
+            ),
+            (absolute, file, "--file=/srv/data/a.txt"),
+            (
+                absolute,
+                "--out=/srv/data/${{ tasks.dl.output }}",
+                "--out=/srv/data/b/c",
+            ),
+            (
+                data,
+                "--bind=type=ro,src=${{ tasks.dl.output }}",
+                "--bind=type=ro,src=data/x",
+            ),
+            // A plain word is data, as it is without the option.
+            (data, file, "--file=report.csv"),
+        ] {
+            assert_eq!(regated(permits, template, rendered), None, "{rendered}");
+        }
+        for (permits, template, rendered, canonical) in [
+            (any, file, "--file=../outside/a", "../outside/a"),
+            (any, file, "--file=/etc/hosts", "/etc/hosts"),
+            (any, file, "--file=..", ".."),
+            (absolute, file, "--file=/srv/data/../b", "/srv/b"),
+            (absolute, file, "--file=/srv/other/a", "/srv/other/a"),
+            (
+                written,
+                "--out=${{ tasks.dl.output }}",
+                "--out=/srv/out/a",
+                "/srv/out/a",
+            ),
+            (
+                data,
+                "--dir=./data/${{ tasks.dl.output }}",
+                "--dir=./data/../b/c",
+                "./b/c",
+            ),
+            (
+                any,
+                "--bind=type=ro,src=${{ tasks.dl.output }}",
+                "--bind=type=ro,src=../a",
+                "../a",
+            ),
+        ] {
+            let message = regated(permits, template, rendered).expect(rendered);
+            assert!(
+                message.contains(&format!("resolved {rendered:?}"))
+                    && message.contains(&format!("canonical {canonical:?} ∉ fs.read")),
+                "the whole argument and the path the permit judged: {message}"
+            );
+        }
+    }
+
+    /// The same for an address: `--url=<address>` re-gates on the host, never as a path.
+    #[test]
+    fn an_authored_option_is_judged_on_the_host_after_its_equals_sign() {
+        let permits = "permits: { exec: [\"tool\"], fs: { read: [\"./**\"] }, net: { http: \
+                       [\"api.example.com\"] } }";
+        let template = "--url=${{ tasks.dl.output }}";
+        assert_eq!(
+            regated(permits, template, "--url=https://api.example.com/v1"),
+            None
+        );
+        let message = regated(permits, template, "--url=https://other.example/x")
+            .expect("a host outside the permit");
+        assert!(
+            message.contains("host \"other.example\" ∉ net.http [\"api.example.com\"]"),
+            "{message}"
         );
     }
 

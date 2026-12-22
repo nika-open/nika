@@ -4,7 +4,8 @@
 //! A conversation's candidate, tried before it is proposed. Each public GET source the candidate
 //! names is observed once through the host's observer (by default the guarded one,
 //! [`crate::observe::capture`]: no credentials, no private address, bounded) and kept for the
-//! conversation. The observed room is lent those captures as a replay trial
+//! conversation, except one that stands after a person's answer or whose answer nothing uses
+//! (`replay::sources`). The observed room is lent those captures as a replay trial
 //! (`nika_service_execution::replay`): a GET of exactly a captured address is answered with it,
 //! nothing leaves the room, and a step the trial cannot exercise (a model step, a request other
 //! than GET, an effect outside the room) is named, never run as itself. The trial is accounted
@@ -79,8 +80,13 @@ pub fn prepare(
         } else {
             (clock.elapsed() > OBSERVING).then(|| "the trial's observing time ran out".to_owned())
         };
+        // The line a person reads repeats no key an address carries, in its reason either.
+        let line = |why: &str| {
+            let why = crate::observe::without_values(why);
+            format!("{} ({why})", crate::observe::shown(&url))
+        };
         if let (Some(why), false) = (&bound, held.contains_key(&url)) {
-            unobserved.push(format!("{url} ({why})"));
+            unobserved.push(line(why));
             continue;
         }
         if !held.contains_key(&url) {
@@ -88,13 +94,13 @@ pub fn prepare(
                 Ok(page) => {
                     held.insert(url.clone(), page);
                 }
-                Err(why) => unobserved.push(format!("{url} ({why})")),
+                Err(why) => unobserved.push(line(&why)),
             }
         }
         if let Some(page) = held.get(&url)
             && let Err(refused) = captures.insert(page.clone())
         {
-            unobserved.push(format!("{url} ({refused})"));
+            unobserved.push(line(&refused.to_string()));
         }
     }
     let screen = workflow

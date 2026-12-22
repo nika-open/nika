@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use nika_cap::ExecPermit;
 use nika_check::{CheckReport, EndpointLocus, UnboundedReason};
 use nika_event::{Event, EventKind};
-use nika_schema::raw::{RawAction, RawInvokeTarget, RawWorkflow};
+use nika_schema::raw::{RawAction, RawInvokeTarget, RawTask, RawWorkflow};
 use nika_types::resource::Value as FieldValue;
 
 /// Whether a second run of a workflow can repeat an effect outside the
@@ -97,39 +97,51 @@ pub fn effects_class(wf: &RawWorkflow, report: &CheckReport) -> EffectsClass {
     if permits.partial.any() || runs_programs || writes_files {
         return EffectsClass::External;
     }
-    let mut agent = false;
+    let mut class = EffectsClass::Contained;
     for task in &wf.tasks {
-        let contained = match &task.value.action {
-            RawAction::Infer(_) => true,
-            RawAction::Invoke(invoke) => match &invoke.target {
-                RawInvokeTarget::Tool(tool) if tool.value == FETCH => {
-                    fetch_only_reads(invoke.args.as_ref().map(|args| &args.value))
-                }
-                RawInvokeTarget::Tool(tool) => reads_or_computes(&tool.value),
-                // A child workflow's effects are its own: this check does
-                // not derive them.
-                RawInvokeTarget::Workflow(_) => false,
-            },
-            RawAction::Agent(action) => {
-                agent = true;
-                // A model chooses a fetch's method at run time: no literal
-                // exists to read, so an agent holding the tool is not contained.
-                action
-                    .tools
-                    .iter()
-                    .filter(|tool| !tool.value.starts_with('!'))
-                    .all(|tool| reads_or_computes(&tool.value))
-            }
-            _ => false,
-        };
-        if !contained {
-            return EffectsClass::External;
+        match action_class(&task.value.action) {
+            EffectsClass::Contained => {}
+            EffectsClass::ContainedOffHarness => class = EffectsClass::ContainedOffHarness,
+            EffectsClass::External => return EffectsClass::External,
         }
     }
-    if agent {
-        EffectsClass::ContainedOffHarness
-    } else {
-        EffectsClass::Contained
+    class
+}
+
+/// The class of what one task does, as its literal text states it.
+fn action_class(action: &RawAction) -> EffectsClass {
+    let contained = match action {
+        RawAction::Infer(_) => true,
+        RawAction::Invoke(invoke) => match &invoke.target {
+            RawInvokeTarget::Tool(tool) if tool.value == FETCH => {
+                fetch_only_reads(invoke.args.as_ref().map(|args| &args.value))
+            }
+            RawInvokeTarget::Tool(tool) => reads_or_computes(&tool.value),
+            // A child workflow's effects are its own: this check does
+            // not derive them.
+            RawInvokeTarget::Workflow(_) => false,
+        },
+        // A model chooses a fetch's method at run time: no literal
+        // exists to read, so an agent holding the tool is not contained.
+        RawAction::Agent(action) => (action.tools.iter())
+            .filter(|tool| !tool.value.starts_with('!'))
+            .all(|tool| reads_or_computes(&tool.value)),
+        _ => false,
+    };
+    match (contained, action) {
+        (false, _) => EffectsClass::External,
+        (true, RawAction::Agent(_)) => EffectsClass::ContainedOffHarness,
+        (true, _) => EffectsClass::Contained,
+    }
+}
+
+/// Whether running `task` a second time can repeat an effect outside the engine, in a run whose
+/// journal is `events`.
+pub(crate) fn repeats_an_effect(task: &RawTask, events: &[Event]) -> bool {
+    match action_class(&task.action) {
+        EffectsClass::Contained => false,
+        EffectsClass::ContainedOffHarness => rode_harness(events),
+        EffectsClass::External => true,
     }
 }
 

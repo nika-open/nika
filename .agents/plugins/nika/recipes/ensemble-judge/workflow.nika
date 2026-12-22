@@ -148,17 +148,18 @@ tasks:
   # The winner is computed, never taken from the judge's prose.
   verdict:
     with:
+      p: ${{ tasks.plan.output }}
       c: ${{ tasks.candidates.output }}
       j: ${{ tasks.judge.output }}
     when: ${{ with.j != null }}
     invoke:
       tool: "nika:jq"
       args:
-        input: { c: "${{ with.c }}", j: "${{ with.j }}" }
+        input: { p: "${{ with.p }}", c: "${{ with.c }}", j: "${{ with.j }}" }
         expression: >-
           (.c | map(.label)) as $asked
           | (.j.scores | map(. + {total: (.fidelity + .specificity + .clarity)})) as $s
-          | {asked: $asked,
+          | {asked: $asked, missing: ([.p[].label] - $asked),
              complete: (($asked | sort) == ($s | map(.label) | sort)),
              ranked: ($s | sort_by(-.total)),
              winner: (($s | max_by(.total) | .label) as $w | .c[] | select(.label == $w)),
@@ -183,10 +184,11 @@ tasks:
       tool: "nika:write"
       args:
         path: "${{ inputs.out }}/verdict.json"
-        content: { brief: "${{ inputs.brief }}", winner: "${{ with.v.winner }}", ranked: "${{ with.v.ranked }}", candidates: "${{ with.c }}", why: "${{ with.v.why }}" }
+        content: { brief: "${{ inputs.brief }}", winner: "${{ with.v.winner }}", ranked: "${{ with.v.ranked }}", candidates: "${{ with.c }}", missing: "${{ with.v.missing }}", why: "${{ with.v.why }}" }
         create_dirs: true
         overwrite: true
 
 outputs:
   winner: ${{ tasks.verdict.output.winner }}
+  missing: ${{ tasks.verdict.output.missing }}
   ranked: ${{ tasks.verdict.output.ranked }}

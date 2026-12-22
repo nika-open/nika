@@ -311,7 +311,21 @@ fn a_stated_webhook_is_the_endpoint_and_a_gate_naming_the_action_gates_it() {
 
 #[test]
 fn an_ungated_post_is_a_real_post_with_no_review_and_a_recurring_head_is_carried() {
-    let doc = ready("Read ./report.md and post it to https://hooks.example.com/notify");
+    let posted = |intent: &str, model: Option<&str>| {
+        let mut request =
+            CompileRequest::create(intent).answer("effect.send.approval", "\"automatic\"");
+        if let Some(model) = model {
+            request = request.answer("model", model);
+        }
+        let out = compile(&request).expect("compile");
+        assert_eq!(out.provenance.strategy, Some(Strategy::Hot), "{out:#?}");
+        assert_eq!(out.status, CompileStatus::Ready, "{out:#?}");
+        document(&out)
+    };
+    let doc = posted(
+        "Read ./report.md and post it to https://hooks.example.com/notify",
+        None,
+    );
     assert_eq!(doc["tasks"]["publish"]["invoke"]["tool"], "nika:notify");
     assert!(doc["tasks"].get("publish_review").is_none(), "{doc:#}");
     assert!(doc["tasks"]["publish"].get("when").is_none(), "{doc:#}");
@@ -320,14 +334,18 @@ fn an_ungated_post_is_a_real_post_with_no_review_and_a_recurring_head_is_carried
         "${{ tasks.read_source.output }}"
     );
     // "the report" after "./report.md" is that file, carried as it is.
-    let doc = ready("Read ./report.md and post the report to https://hooks.example.com/notify");
+    let doc = posted(
+        "Read ./report.md and post the report to https://hooks.example.com/notify",
+        None,
+    );
     assert_eq!(
         doc["tasks"]["publish"]["with"]["content"],
         "${{ tasks.read_source.output }}"
     );
     // A drafted reply is carried too, as the draft's body.
-    let doc = hot_with_model(
+    let doc = posted(
         "Read ./inbox/a.md, draft a reply, and send the reply to https://hooks.example.com/notify",
+        Some(r#""mock/echo""#),
     );
     assert_eq!(doc["tasks"]["send"]["invoke"]["tool"], "nika:notify");
     assert_eq!(

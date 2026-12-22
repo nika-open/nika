@@ -98,9 +98,10 @@ where
     );
     crate::retry::record(call, route.as_ref(), None, None);
     if let Some(refused) = system_one::refusal(resp.status, &resp.body) {
-        return Err(refusal_error(
-            refused,
-            resp.headers.get("retry-after").map(String::as_str),
+        let retry_after = resp.headers.get("retry-after").map(String::as_str);
+        return Err(super::naming_the_key(
+            rp,
+            refusal_error(refused, retry_after),
         ));
     }
     let response = answer(&resp.body)?;

@@ -199,14 +199,18 @@ session does not list, lists only in its legacy list or does not confirm is a
 row state, and the efforts and tiers are then left `unobserved` rather than
 read from another model's configuration. A session that gives no offer is a
 row with `status: "unavailable"`, the engine's code (`NIKA-1803`, `NIKA-1804`,
-`NIKA-1805`) and a reason with no path in it.
+`NIKA-1805`) and a reason with no path in it. An adapter that started and did
+not answer in time is `NIKA-1804`, transient, whichever step was slow;
+`NIKA-1803` is a start that failed, an exit before an answer or a version
+outside the pin.
 
 A row is an observation with a time (`observed_at`, `fresh_until`): it is kept
 60 s, 15 s when unavailable, and served again meanwhile, to any workflow on
 the same seat, shape and model. One reading runs at a time; the door holds at
 most eight requests and refuses the next one 503 `access_offer_busy`, and one
 request reads at most eight sessions (`routes_omitted` counts the rest). The
-door applies its own 90 s deadline, each session its own 30 s.
+door applies its own deadline: a session has the probe deadline (30 s, or
+`NIKA_HARNESS_PROBE_SECS`), a request 90 s or three such waits.
 
 An offer authorizes nothing. `POST /v1/jobs` admits and runs as before: the
 run selects, reads back and refuses on its own session, whatever an offer said
@@ -367,7 +371,11 @@ place below the held project root with no link at any component, refuses an arti
 `artifact_changed`), keeping each 256 KiB chunk's digest. Each streamed chunk is sent only when
 it hashes to its kept digest, so every byte that leaves is a byte of the recorded file. The
 manifest answers within the request deadline; a download, like an event stream, is not bounded
-by it. At most four journal verifications and pre-download hash passes run at once (503
+by it, but a response its caller stopped reading ends the connection once nothing of it was taken
+for two minutes (`stall.rs`): such callers used to keep every place of the connection limit. The
+kernel reports what a slow caller took in steps of about a megabyte, so the time is far past what
+a caller at 50 KB/s needs for one.
+At most four journal verifications and pre-download hash passes run at once (503
 `artifact_capacity`); a stream holds no slot and is bounded by the connection limit. An
 interrupted run never sealed its journal, so its job answers 409.
 Apart from a recorded artifact's bytes and its project-relative path, no route returns the
@@ -768,6 +776,14 @@ unrelated shape, project or lease refusal. The one shared `bound_message`
 (`server/error.rs`, used by job records too) keeps this server's exact closed
 route literals (`/v1/cost-reviews`, `/v2/cost-reviews`, `/v1/jobs`) once
 trailing punctuation is trimmed; every other path-like token is still dropped.
+The bound itself is `nika_service_execution::bounded_message` (#2422): a message
+of at most 1,024 bytes is whole; a longer one ends on a whole word, says
+that it was cut and, when the run failed with a journal behind it, names the trace
+and the failed task that hold the rest.
+A job's text is stored once (`job/store/diagnosis.rs`): the record holds it whole,
+its terminal event and the settlement in it keep the first 240 bytes, and a read of
+the job or of that frame gives each whole again. The event of an attempt that a retry
+closed keeps the short form.
 
 ### The standing cost policy (2026-11-11)
 
@@ -1048,7 +1064,7 @@ members of `nika.yaml`: they describe one process, not the project.
 | `--max-queued-per-owner <N>` | none | jobs one owner has waiting | `429 owner_queue_full` + `Retry-After` |
 | `--max-concurrent-per-owner <N>` | none | jobs one owner runs at once | its others wait; free workers serve other owners |
 | `--max-jobs <N>` | 10,000 | jobs the store keeps | `507 job_capacity` |
-| `--shutdown-grace <DURATION>` | `30s` | the drain at a stop | running jobs settle `interrupted` |
+| `--shutdown-grace <DURATION>` | `30s` | the drain at a stop | running jobs settle `interrupted`; the process ends once an `extract:` still computing stops, within 5 minutes, and a second signal does not hasten it |
 | `--provider-concurrency <PROVIDER=N>` | none | model calls in flight on one provider, all jobs together | the others wait their turn |
 
 A count is a whole number of at least 1. `--max-concurrent-jobs` stops at
@@ -1254,7 +1270,18 @@ the new attempt starts, with the lanes that run resolves, before any cost is
 committed. A journal that does not pass when the resident decides leaves
 the job `interrupted` with `resume_refused`; the resident never falls back
 to `restart` on its own. A task that was in flight runs again: a resume is
-at least once per task.
+at least once per task. A finished task whose result the journal cannot give
+back is judged as `nika run --resume` judges it (ADR-099 §7). Where no task
+left to run reads that result, it is done and does not run again, a read that
+returned bytes excepted. Where one
+does, a task that only reads or computes runs again, and so does an `exec:`
+whose output holds a secret; any other that acted on the world, or one whose
+value is past what a resume holds (4 GiB of the values kept beside a journal,
+each distinct one counted once), refuses the resume before any task runs. The
+refusal says which task, why, and which finished tasks a retry in mode
+`restart` does again; its words are the message of the `409`, of the
+`interrupted` event, or of the failed job. The resident says on stderr which
+finished tasks are done without their value, and which `exec:` runs again.
 
 **What is written.** The store makes the decision durable in the write that
 records the loss. A job that is started again goes from `running` to

@@ -957,6 +957,83 @@ async fn a_full_set_of_artifact_slots_refuses_the_next_read() {
     server.stop().await.expect("clean stop");
 }
 
+/// Callers that stop reading a large artifact hold every connection the listener serves at
+/// once: each ends once its response made no progress for the time a silent caller is given, and
+/// the next caller is answered.
+#[tokio::test(flavor = "multi_thread")]
+async fn callers_that_stop_reading_do_not_keep_the_listener() {
+    const CONNECTIONS: usize = 2;
+    let world = TestWorld::new();
+    let key = test_key(&world);
+    // Far past what the two sockets' buffers hold.
+    let left = leave(&world, vec![b'x'; 16 * 1024 * 1024]);
+    let limits = ServerLimits::new(
+        1024,
+        Duration::from_secs(2),
+        Duration::from_secs(2),
+        Duration::from_secs(10),
+        4,
+        16,
+        CONNECTIONS,
+        32,
+    )
+    .with_silent_caller(Duration::from_secs(2));
+    let (server, id, _state) = settled_holding(&world, &left, Some(&key), limits).await;
+    let mut stalled = Vec::new();
+    for _ in 0..CONNECTIONS {
+        let mut stream = tokio::net::TcpStream::connect(server.address)
+            .await
+            .expect("connect");
+        stream
+            .write_all(get(&format!("/v1/jobs/{id}/artifacts/file/out/chart.svg")).as_bytes())
+            .await
+            .expect("the request is written");
+        // The response began, so the connection holds its place, and nothing more is read.
+        let mut began = [0_u8; 15];
+        stream.read_exact(&mut began).await.expect("a response");
+        assert_eq!(&began, b"HTTP/1.1 200 OK");
+        stalled.push(stream);
+    }
+    let health = "GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    let answered = tokio::time::timeout(Duration::from_secs(30), server.request(health))
+        .await
+        .expect("the listener answers although nobody read those responses");
+    assert_eq!(answered.status, 200);
+    drop(stalled);
+    server.stop().await.expect("clean stop");
+}
+
+/// A caller that reads 50 KB each second and never pauses is served for as long as it reads,
+/// under the limits a server starts with: past a minute, its response is still coming.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_caller_that_keeps_reading_is_served() {
+    const EACH: usize = 50 * 1024 / 20;
+    let world = TestWorld::new();
+    let key = test_key(&world);
+    let left = leave(&world, vec![b'x'; 40 * 1024 * 1024]);
+    let (server, id, _state) =
+        settled_holding(&world, &left, Some(&key), ServerLimits::default()).await;
+    let mut stream = tokio::net::TcpStream::connect(server.address)
+        .await
+        .expect("connect");
+    stream
+        .write_all(get(&format!("/v1/jobs/{id}/artifacts/file/out/chart.svg")).as_bytes())
+        .await
+        .expect("the request is written");
+    let began = tokio::time::Instant::now();
+    let mut every = tokio::time::interval(Duration::from_millis(50));
+    let (mut taken, mut chunk) = (0_usize, [0_u8; EACH]);
+    while began.elapsed() < Duration::from_secs(75) {
+        every.tick().await;
+        let read = stream.read(&mut chunk).await.expect("the response goes on");
+        assert_ne!(read, 0, "cut after {taken} bytes and {:?}", began.elapsed());
+        taken += read;
+    }
+    assert!(taken > 3_000_000, "{taken} bytes in 75 s at 50 KB/s");
+    drop(stream);
+    server.stop().await.expect("clean stop");
+}
+
 /// A paused job may resume: its observation ended, but it has not settled, so it has no
 /// artifacts yet.
 #[tokio::test(flavor = "multi_thread")]

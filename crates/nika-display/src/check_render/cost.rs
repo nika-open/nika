@@ -273,7 +273,7 @@ fn cost_media_rows(out: &mut String, report: &CheckReport, t: Theme) {
             out,
             "   {}  {}  {verdict}",
             call.task,
-            t.paint(Role::Dim, &callee)
+            t.paint(Role::Dim, &escape_controls(&callee))
         );
     }
 }
@@ -293,13 +293,14 @@ fn cost_task_rows(out: &mut String, report: &CheckReport, t: Theme) {
     let le = crate::vocab::at_most(t.ascii);
     for c in &report.cost.tasks {
         let model = c.model.as_deref().unwrap_or("?");
+        let shown = escape_controls(model);
         match (&c.usd, &c.unbounded_reason) {
             (Some(worst), _) => {
                 let _ = writeln!(
                     out,
                     "   {}  {}  {le}{} tk  ${}",
                     c.task,
-                    t.paint(Role::Dim, model),
+                    t.paint(Role::Dim, &shown),
                     c.max_tokens.unwrap_or(0),
                     crate::vocab::usd(*worst),
                 );
@@ -317,7 +318,7 @@ fn cost_task_rows(out: &mut String, report: &CheckReport, t: Theme) {
                     out,
                     "   {}  {}  {} {}",
                     c.task,
-                    t.paint(Role::Dim, model),
+                    t.paint(Role::Dim, &shown),
                     t.paint(Role::Warn, "UNBOUNDED"),
                     t.paint(Role::Dim, &format!("— {why}")),
                 );
@@ -845,6 +846,19 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("paid media"), "{text}");
+    }
+
+    /// A media row quotes the model the file writes: its special characters are shown escaped.
+    #[test]
+    fn a_media_row_shows_the_model_escaped() {
+        let text = media_card(
+            "nika: m\npermits: { tools: [\"nika:image_generate\"] }\ntasks:\n  draw:\n    invoke: { tool: \"nika:image_generate\", args: { provider: openai, model: \"gp\\x1b[31mt\\nx\", prompt: a star, output_dir: ./out } }\n",
+        );
+        assert!(
+            text.contains("nika:image_generate · openai gp\\u{1b}[31mt\\u{a}x"),
+            "{text:?}"
+        );
+        assert!(!text.contains('\u{1b}'), "{text:?}");
     }
 
     /// The keyless host voice bills no provider, so it is no paid media call

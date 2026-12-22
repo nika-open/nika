@@ -911,6 +911,48 @@ tasks:
     );
 }
 
+/// #2282 · A file that declares a seat, for the run or in one task, is not offered the mock run
+/// its own declaration refuses: the line says what rehearses it.
+#[test]
+fn a_declared_seat_is_never_offered_the_mock_run_it_refuses() {
+    for (name, run_access, task_access) in [
+        (
+            "seat-run",
+            "run:\n  access: { via: codex, protocol: acp }\n",
+            "",
+        ),
+        (
+            "seat-task",
+            "",
+            "      access: { via: codex, protocol: acp }\n",
+        ),
+    ] {
+        let file = tmp(
+            name,
+            &format!(
+                "nika: {name}\nmodel: openai/gpt-4o-mini\n{run_access}tasks:\n  ask:\n    \
+                 agent:\n      prompt: hi\n      max_turns: 1\n{task_access}"
+            ),
+        );
+        let path = file.to_str().expect("utf8").to_owned();
+        let out = run(&path, false, false);
+        std::fs::remove_file(&file).ok();
+        assert_eq!(out.code, exit::OK, "{name}: {}", out.text);
+        assert!(
+            !out.text
+                .contains(&format!("nika run {path} --model mock/echo")),
+            "{name}: a refused command:\n{}",
+            out.text
+        );
+        assert!(
+            out.text
+                .contains("run a copy without its `access:` on `--model mock/echo`"),
+            "{name}: what rehearses it:\n{}",
+            out.text
+        );
+    }
+}
+
 /// A seat already on the mock, in any letter case, needs no rehearsal
 /// line: the provider registry reads `Mock/echo` as it reads `mock/echo`.
 #[test]

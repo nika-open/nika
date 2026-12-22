@@ -325,6 +325,253 @@ tasks:
     assert!(text.contains("`name`"), "{text}");
 }
 
+/// LAW 2 on an argument only the run knows: a child input's declared `pattern:` judges the value
+/// the parent hands over, before any task of the child runs. The refusal names the input, the
+/// place in it and the pattern, never the value (an argument can carry a secret).
+#[test]
+fn a_child_argument_outside_its_declared_pattern_is_refused_before_the_child_runs() {
+    let dir = tmp_dir("comp-pattern");
+    let child = r#"
+nika: held-child
+inputs:
+  card: { type: { object: { code: { string: { pattern: "^[0-9]{4}$" } } } }, required: true }
+permits: { exec: ["touch", "echo"], fs: { write: ["./ran/"] } }
+tasks:
+  mark: { exec: { command: ["touch", "ran/mark"] } }
+  say: { after: { mark: success }, exec: { command: ["echo", "${{ inputs.card.code }}"] } }
+outputs:
+  said: { value: "${{ tasks.say.output }}", type: string }
+"#;
+    let parent = r#"
+nika: held-parent
+inputs:
+  code: { type: string, required: true }
+permits: { exec: ["touch", "echo"], fs: { write: ["./ran/"] } }
+tasks:
+  call:
+    invoke:
+      workflow: "./child.nika"
+      args: { card: { code: "${{ inputs.code }}" } }
+outputs:
+  said: { value: "${{ tasks.call.output.said }}", type: string }
+"#;
+    write_fixture(&dir, "child.nika", child);
+    let pp = write_fixture(&dir, "parent.nika", parent);
+    let pp = pp.to_str().expect("utf8");
+    let ran = dir.join("ran/mark");
+
+    let (code, text) = run_in(&dir, &["run", pp, "--var", "code=wxyz9"]);
+    assert_ne!(code, 0, "{text}");
+    assert!(text.contains("NIKA-COMP-004"), "{text}");
+    assert!(
+        text.contains("`card`") && text.contains("`code`") && text.contains("^[0-9]{4}$"),
+        "the input, the place and the pattern: {text}"
+    );
+    assert!(!ran.exists(), "no task of the child ran: {text}");
+
+    let (code, text) = run_in(&dir, &["run", pp, "--var", "code=0042"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(ran.exists(), "{text}");
+}
+
+/// A child whose input is bounded, leaving `ran/mark` once it starts.
+const BOUNDED_CHILD: &str = r#"
+nika: bounded-child
+inputs:
+  n: { type: { integer: { min: 1, max: 10 } }, default: 5 }
+permits: { exec: ["touch", "echo"], fs: { write: ["./ran/"] } }
+tasks:
+  mark: { exec: { command: ["touch", "ran/mark"] } }
+  say: { after: { mark: success }, exec: { command: ["echo", "n is ${{ inputs.n }}"] } }
+outputs:
+  said: { value: "${{ tasks.say.output }}", type: string }
+"#;
+
+/// LAW 2 on a value only the run knows, whatever the child declares: `nika run child.nika --var
+/// n=99` and a parent that hands over 99 are refused alike, before any task of the child runs. A
+/// text inside the bounds is the integer the child declares, as it is for `--var`.
+#[test]
+fn a_child_argument_is_judged_as_var_judges_it() {
+    let dir = tmp_dir("comp-bounded");
+    let parent = r#"
+nika: bounded-parent
+inputs:
+  n: { type: string, required: true }
+permits: { exec: ["touch", "echo"], fs: { write: ["./ran/"] } }
+tasks:
+  call:
+    invoke: { workflow: "./child.nika", args: { n: "${{ inputs.n }}" } }
+outputs:
+  said: { value: "${{ tasks.call.output.said }}", type: string }
+"#;
+    let child = write_fixture(&dir, "child.nika", BOUNDED_CHILD);
+    let parent = write_fixture(&dir, "parent.nika", parent);
+    let (child, parent) = (
+        child.to_str().expect("utf8"),
+        parent.to_str().expect("utf8"),
+    );
+    let expects = r#"expects `{"integer":{"max":10,"min":1}}`"#;
+    let ran = dir.join("ran/mark");
+    for (value, found) in [
+        ("n=99", "found a number outside that range"),
+        ("n=many", "found string"),
+    ] {
+        let (code, by_hand) = run_in(&dir, &["run", child, "--var", value]);
+        assert_eq!(code, 3, "{by_hand}");
+        assert!(by_hand.contains(expects), "{by_hand}");
+        let (code, text) = run_in(&dir, &["run", parent, "--var", value]);
+        assert_eq!(code, 1, "{text}");
+        assert!(text.contains("NIKA-COMP-004"), "{text}");
+        assert!(
+            text.contains("task `call`")
+                && text.contains("input `n` is declared integer from 1 to 10")
+                && text.contains(found)
+                && text.contains(expects),
+            "the task, the input, what it declares and what it found: {text}"
+        );
+        assert!(
+            !text.contains("mock model"),
+            "no model answers here: {text}"
+        );
+        assert!(!ran.exists(), "no task of the child ran: {text}");
+    }
+    let (code, text) = run_in(&dir, &["run", parent, "--var", "n=10"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("n is 10") && ran.exists(), "{text}");
+}
+
+/// A child whose input is a text and which counts what it holds: a list turned into text would
+/// count its characters.
+const COUNTING_CHILD: &str = r#"
+nika: counting-child
+inputs:
+  x: { type: string, required: true }
+permits: { tools: ["nika:jq"] }
+tasks:
+  count: { invoke: { tool: "nika:jq", args: { input: ["${{ inputs.x }}"], expression: ".[0] | length" } } }
+outputs:
+  counted: { value: "${{ tasks.count.output }}", type: integer }
+"#;
+
+/// A list given to a text input is refused the same way whether it is written in the file, which
+/// `nika check` reads, or computed, which only the run can know.
+#[test]
+fn a_child_refuses_a_computed_list_as_check_refuses_the_written_one() {
+    let dir = tmp_dir("comp-list-text");
+    let parent = |given: &str, expression: &str| {
+        format!(
+            r#"
+nika: listing-parent
+permits: {{ tools: ["nika:jq"] }}
+tasks:
+  list: {{ invoke: {{ tool: "nika:jq", args: {{ input: ["a", "b"], expression: "{expression}" }} }} }}
+  call:
+    with: {{ l: "${{{{ tasks.list.output }}}}" }}
+    invoke: {{ workflow: "./child.nika", args: {{ x: {given} }} }}
+outputs:
+  counted: {{ value: "${{{{ tasks.call.output.counted }}}}", type: integer }}
+"#
+        )
+    };
+    write_fixture(&dir, "child.nika", COUNTING_CHILD);
+    let written = write_fixture(&dir, "written.nika", &parent(r#"["a", "b"]"#, "."));
+    let (code, text) = run_in(&dir, &["check", written.to_str().expect("utf8")]);
+    assert_eq!(code, 2, "{text}");
+    assert!(text.contains("NIKA-COMP-004"), "{text}");
+
+    let computed = write_fixture(&dir, "computed.nika", &parent(r#""${{ with.l }}""#, "."));
+    let computed = computed.to_str().expect("utf8");
+    let (code, text) = run_in(&dir, &["check", computed]);
+    assert_eq!(code, 0, "check cannot know what the task gives: {text}");
+    let (code, text) = run_in(&dir, &["run", computed]);
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("NIKA-COMP-004") && text.contains("is declared string, found array"),
+        "{text}"
+    );
+
+    // The way to hand its text over: `["a","b"]`, nine characters.
+    let as_text = write_fixture(&dir, "text.nika", &parent(r#""${{ with.l }}""#, "tojson"));
+    let (code, text) = run_in(&dir, &["run", as_text.to_str().expect("utf8")]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains('9'), "{text}");
+}
+
+/// On a rehearsal, the text of a mock model reaches a typed input of a child and is refused: the
+/// refusal says where that text comes from, and the way out it offers works.
+#[test]
+fn a_child_refusing_a_mock_answer_says_it_is_a_mock_answer() {
+    let dir = tmp_dir("comp-mock");
+    let parent = |returns: &str| {
+        format!(
+            r#"
+nika: mocked-parent
+model: mock/echo
+permits: {{ exec: ["touch", "echo"], fs: {{ write: ["./ran/"] }} }}
+tasks:
+  pick:
+    infer: {{ prompt: "Pick a number.", max_tokens: 32 }}
+{returns}  call:
+    with: {{ n: "${{{{ tasks.pick.output }}}}" }}
+    invoke: {{ workflow: "./child.nika", args: {{ n: "${{{{ with.n }}}}" }} }}
+outputs:
+  said: {{ value: "${{{{ tasks.call.output.said }}}}", type: string }}
+"#
+        )
+    };
+    write_fixture(&dir, "child.nika", BOUNDED_CHILD);
+    let untyped = write_fixture(&dir, "untyped.nika", &parent(""));
+    let (code, text) = run_in(&dir, &["run", untyped.to_str().expect("utf8")]);
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("NIKA-COMP-004")
+            && text.contains(
+                "this run answers with a mock model, whose text does not follow a type: give the \
+                 task a `returns:` or rehearse with a real model"
+            ),
+        "{text}"
+    );
+    let returns = "    returns: { integer: { min: 1, max: 10 } }\n";
+    let typed = write_fixture(&dir, "typed.nika", &parent(returns));
+    let (code, text) = run_in(&dir, &["run", typed.to_str().expect("utf8")]);
+    assert_eq!(code, 0, "{text}");
+}
+
+/// The same on a resume: the value a child is given after the answer is judged like any other.
+#[test]
+fn a_resumed_run_judges_what_it_gives_a_child() {
+    let dir = tmp_dir("comp-bounded-resume");
+    let parent = r#"
+nika: bounded-gate
+inputs:
+  n: { type: string, required: true }
+permits: { exec: ["touch", "echo"], tools: ["nika:prompt"], fs: { write: ["./ran/"] } }
+tasks:
+  ok:
+    invoke: { tool: "nika:prompt", args: { mode: "confirm", message: "Go on?" } }
+  call:
+    with: { go: "${{ tasks.ok.output }}" }
+    when: "${{ with.go == true }}"
+    invoke: { workflow: "./child.nika", args: { n: "${{ inputs.n }}" } }
+outputs:
+  said: { value: "${{ tasks.call.output.said }}", type: string }
+"#;
+    write_fixture(&dir, "child.nika", BOUNDED_CHILD);
+    let parent = write_fixture(&dir, "parent.nika", parent);
+    let parent = parent.to_str().expect("utf8");
+    let ran = dir.join("ran/mark");
+    for (value, fits) in [("n=99", false), ("n=10", true)] {
+        let (code, text) = run_in(&dir, &["run", parent, "--var", value]);
+        assert_eq!(code, 4, "the parent pauses: {text}");
+        let trace = resume_trace(&text, &["--answer ok="]);
+        let answer = ["--resume", &trace, "--answer", "ok=true", "--var", value];
+        let (code, text) = run_in(&dir, &[&["run", parent], &answer[..]].concat());
+        assert_eq!(code, i32::from(!fits), "{text}");
+        assert_eq!(text.contains("NIKA-COMP-004"), !fits, "{text}");
+        assert_eq!(ran.exists(), fits, "{text}");
+    }
+}
+
 /// The `NIKA-SEC-003` backstop on REAL nesting: a 10-deep ACYCLIC chain
 /// passes the static check (no cycle to refuse) but the run refuses
 /// FAIL-CLOSED at the recursion bound — the deepest refusal's code
@@ -415,11 +662,11 @@ tasks:
     );
     assert_eq!(code, 2, "a refusal to START, not a failure:\n{text}");
     assert!(
-        text.contains("refusing to start") && text.contains("cost floor"),
+        text.contains("refusing to start") && text.contains("at its declared limits"),
         "the refusal names the floor:\n{text}"
     );
     let floor = text
-        .split("cost floor ")
+        .split("spends at least ")
         .nth(1)
         .and_then(|s| s.split_whitespace().next())
         .expect("the floor figure")
@@ -1078,6 +1325,8 @@ outputs:
 fn resume_trace(text: &str, answers: &[&str]) -> String {
     let line = text
         .lines()
+        // The card teaches the same command with `TRACE` where this line names the journal.
+        .filter(|line| !line.contains("--resume TRACE "))
         .find(|line| line.contains("--resume") && answers.iter().all(|a| line.contains(a)))
         .unwrap_or_else(|| panic!("one resume line answers {answers:?}:\n{text}"));
     let mut words = line
@@ -1147,4 +1396,151 @@ fn a_question_inside_each_child_of_a_fan_pauses_its_parent_once() {
         ],
     );
     assert_eq!(code, 0, "one resume answers both:\n{text}");
+}
+
+/// #2452 · Until a question inside a child pauses its caller: a run that always comes to one is
+/// not ready, the check says where to ask it instead, and the run that fails there says the same
+/// and no longer offers an `--answer` or a `--resume` that bind to nothing.
+#[test]
+fn check_and_run_say_a_question_inside_a_child_cannot_be_answered_from_its_caller() {
+    let dir = tmp_dir("comp-child-question-said");
+    write_fixture(&dir, "ask-child.nika", ASK_CHILD);
+    let parent = write_fixture(&dir, "ask-parent.nika", ASK_PARENT);
+    let parent = parent.to_str().expect("utf8");
+    let (code, text) = run_in(&dir, &["check", parent, "--json"]);
+    assert_eq!(code, 0, "the file itself is clean:\n{text}");
+    let report: serde_json::Value = serde_json::from_str(&text).expect("the report");
+    assert_eq!(report["verdicts"]["run_ready"], false, "{text}");
+    let [blocker] = report["verdicts"]["blockers"]
+        .as_array()
+        .expect("blockers")
+        .as_slice()
+    else {
+        panic!("one blocker names the question:\n{text}");
+    };
+    let blocker = blocker.as_str().expect("a sentence");
+    assert!(
+        blocker.starts_with(
+            "NIKA-BUILTIN-PROMPT-001 · task `call` calls a child that always asks a question (`ok` \
+             in `"
+        ) && blocker.ends_with(
+            "take it out of the child, or give it a `default:`, and ask it in this file, in a \
+             `nika:prompt` task before `call`, which then runs on the answer (`when:`)"
+        ),
+        "{blocker}"
+    );
+    // One call per item may be no call at all: the hint, and the file stays ready.
+    let each = write_fixture(&dir, "ask-parent-each.nika", ASK_PARENT_EACH);
+    let (_, text) = run_in(&dir, &["check", each.to_str().expect("utf8"), "--json"]);
+    let report: serde_json::Value = serde_json::from_str(&text).expect("the report");
+    assert_eq!(report["verdicts"]["run_ready"], true, "{text}");
+    let said: Vec<&serde_json::Value> = (report["hints"].as_array().into_iter().flatten())
+        .filter(|hint| hint["kind"] == "headless-prompt")
+        .collect();
+    let [hint] = said.as_slice() else {
+        panic!("one hint names the question:\n{text}");
+    };
+    assert_eq!(hint["task"], "call");
+    let advice = hint["advice"].as_str().expect("advice");
+    assert!(
+        advice.contains("asks a question in `ok`")
+            && advice.contains("the call fails there")
+            && advice.contains(
+                "Take it out of the child, or give it a `default:`, and ask it in this file, in a \
+                 `nika:prompt` task before `call`: let `call` run on the answer (`when:`)"
+            ),
+        "{advice}"
+    );
+    let (code, text) = run_in(&dir, &["run", parent]);
+    assert_eq!(code, 1, "the call fails:\n{text}");
+    assert!(
+        text.contains("task `ok`")
+            && text.contains(
+                "take it out of the child, or give it a `default:`, and ask it in the workflow \
+                 that calls the child, before the call, which then runs on the answer"
+            )
+            && !text.contains("--answer <task>")
+            && !text.contains("--resume <trace>"),
+        "{text}"
+    );
+}
+
+/// A child that goes on without a question.
+const NO_ASK_CHILD: &str = r#"
+nika: ask-child
+permits:
+  tools: ["nika:jq"]
+tasks:
+  ok:
+    invoke:
+      tool: nika:jq
+      args: { input: true, expression: "." }
+outputs:
+  ok: ${{ tasks.ok.output }}
+"#;
+
+/// A parent that asks before the call, which comes after the question.
+const ASK_THEN_CALL: &str = r#"
+nika: ask-then-call
+permits:
+  tools: ["nika:prompt", "nika:jq"]
+tasks:
+  q:
+    invoke:
+      tool: nika:prompt
+      args: { mode: confirm, message: "Go on?" }
+  call:
+    after: { q: success }
+    invoke:
+      workflow: "./ask-child.nika"
+"#;
+
+/// #2452 · The advice typed as it is printed repairs the file: the question taken out of the
+/// child, or given a `default:`, and asked in the caller before the call, which waits for it or
+/// runs on its answer (`when:`). The file is ready, the run pauses on its own question and a yes
+/// ends it green. Asked in the caller alone, the call still fails: the sentence says both halves.
+#[test]
+fn the_advice_for_a_question_inside_a_child_ends_green_once_followed() {
+    let on_the_answer = ASK_THEN_CALL.replace(
+        "    after: { q: success }\n",
+        "    with: { yes: \"${{ tasks.q.output }}\" }\n    when: \"${{ with.yes == true }}\"\n",
+    );
+    let with_a_default = ASK_CHILD.replace("\"Go on?\" }", "\"Go on?\", default: true }");
+    assert_ne!(
+        (on_the_answer.as_str(), &*with_a_default),
+        (ASK_THEN_CALL, ASK_CHILD)
+    );
+    let dir = tmp_dir("comp-child-question-repaired");
+    let parent = dir.join("ask-then-call.nika");
+    let parent = parent.to_str().expect("utf8");
+    let ready = || {
+        let (code, text) = run_in(&dir, &["check", parent, "--json"]);
+        assert_eq!(code, 0, "{text}");
+        let report: serde_json::Value = serde_json::from_str(&text).expect("the report");
+        report["verdicts"]["run_ready"]
+            .as_bool()
+            .expect("a verdict")
+    };
+    for child in [NO_ASK_CHILD, &with_a_default] {
+        write_fixture(&dir, "ask-child.nika", child);
+        for caller in [ASK_THEN_CALL, &on_the_answer] {
+            write_fixture(&dir, "ask-then-call.nika", caller);
+            assert!(ready(), "{caller}{child}");
+            let (code, text) = run_in(&dir, &["run", parent]);
+            assert_eq!(code, 4, "its own question pauses the run:\n{text}");
+            let trace = resume_trace(&text, &["--answer q="]);
+            let resumed = ["run", parent, "--resume", &trace, "--answer", "q=true"];
+            for answered in [&resumed[..], &["run", parent, "--answer", "q=true"]] {
+                let (code, text) = run_in(&dir, answered);
+                assert_eq!(code, 0, "a yes ends it green:\n{caller}{child}{text}");
+            }
+        }
+    }
+    write_fixture(&dir, "ask-child.nika", ASK_CHILD);
+    for (caller, is_ready) in [(ASK_THEN_CALL, false), (&*on_the_answer, true)] {
+        write_fixture(&dir, "ask-then-call.nika", caller);
+        assert_eq!(ready(), is_ready, "{caller}");
+        let (code, text) = run_in(&dir, &["run", parent, "--answer", "q=true"]);
+        assert_eq!(code, 1, "the child still asks:\n{text}");
+    }
 }

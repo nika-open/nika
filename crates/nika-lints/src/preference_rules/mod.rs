@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Value, json};
 
 use nika_schema::expression::{Expr, NamespaceRef, TemplateIsland, expr_refs, scan_templates};
-use nika_schema::raw::{RawAction, RawTask, RawWorkflow};
+use nika_schema::raw::{ForEachValue, RawAction, RawTask, RawWorkflow};
 use nika_schema::source::Span;
 use nika_schema::types::OnErrorAction;
 
@@ -98,13 +98,13 @@ pub fn one_obvious_way(wf: &RawWorkflow) -> Vec<Lint> {
     lints
 }
 
-/// `one-obvious-way/008` — an interpolated value in a STRING `exec.command`
-/// that needs no shell (spec `02-verbs.md` §exec Security). The array form
-/// passes the value as ONE argv token (injection-safe); the string form
-/// shell-parses it. Fires ONLY when the LITERAL command parts carry no shell
-/// metacharacter — a genuine pipeline/redirect/glob legitimately keeps the
-/// string form (`/bin/sh -c` is exactly what it is for), so the rule must
-/// not flag it (the low-false-positive contract).
+/// `one-obvious-way/008` — an interpolated value in a `shell:` line (spec
+/// `02-verbs.md` §exec Security): the shell parses the value with the line.
+/// Two forms, each with its own way out. A line that needs no shell takes the
+/// array form, where the value is ONE argv token. A genuine pipeline, redirect
+/// or glob keeps its line (`/bin/sh -c` is exactly what it is for) and reads
+/// the value on `stdin:`; there a value the author wrote (`const:`, or a
+/// `with:` that reads nothing else) is the line itself and stays silent.
 fn rule_008_interpolated_string_command(tasks: &[&RawTask], lints: &mut Vec<Lint>) {
     for task in tasks {
         let RawAction::Exec(e) = &task.action else {
@@ -116,22 +116,80 @@ fn rule_008_interpolated_string_command(tasks: &[&RawTask], lints: &mut Vec<Lint
         let Ok(islands) = scan_templates(command) else {
             continue; // a malformed template is the analyzer's error, not ours
         };
-        if islands.is_empty() || literal_parts_use_shell(command, &islands) {
-            // no interpolation, OR a genuine shell line (pipe/redirect/glob).
+        if islands.is_empty() {
             continue;
         }
+        let (message, suggestion) = if !literal_parts_use_shell(command, &islands) {
+            (
+                "an interpolated value lands in a string `command` that needs no \
+                 shell — it is shell-parsed (the command-injection surface)",
+                "use the array form `command: [prog, \"${{ … }}\", …]` — each element \
+                 is one literal argv token, so the value cannot break out (spec §exec)",
+            )
+        } else if islands
+            .iter()
+            .all(|island| author_wrote(task, &island.expr))
+        {
+            continue;
+        } else {
+            (
+                "an interpolated value lands in a `shell:` line — the shell parses \
+                 it with the line (the command-injection surface)",
+                "hand the value to the line on `stdin: \"${{ … }}\"`, or give it to its \
+                 program as one argument, `command: [prog, \"${{ … }}\"]`, in a task of \
+                 its own: the shell parses neither (spec §exec)",
+            )
+        };
         lints.push(Lint::new(
             "one-obvious-way/008",
             task.id.value.clone(),
             task.id.span,
-            "an interpolated value lands in a string `command` that needs no \
-             shell — it is shell-parsed (the command-injection surface)"
-                .to_string(),
-            "use the array form `command: [prog, \"${{ … }}\", …]` — each element \
-             is one literal argv token, so the value cannot break out (spec §exec)"
-                .to_string(),
+            message.to_owned(),
+            suggestion.to_owned(),
         ));
     }
+}
+
+/// Whether an expression reads only what the author wrote: a `const:`, an item
+/// of a list they wrote (or its position), or a `with:` binding whose own value
+/// reads nothing else.
+fn author_wrote(task: &RawTask, expr: &Expr) -> bool {
+    let is_const = |reference: &NamespaceRef| matches!(reference, NamespaceRef::Const(_));
+    let listed = || {
+        (task.for_each.as_ref()).is_some_and(|each| match &each.value {
+            ForEachValue::Expression(text) => text_reads(text, &is_const),
+            ForEachValue::List(items) => value_reads(items, &is_const),
+            _ => false,
+        })
+    };
+    let written = |reference: &NamespaceRef| match reference {
+        NamespaceRef::Const(_) | NamespaceRef::Index => true,
+        NamespaceRef::Item => listed(),
+        _ => false,
+    };
+    expr_refs(expr).iter().all(|reference| match reference {
+        NamespaceRef::With(name) => (task.with.iter())
+            .find(|(key, _)| key.value == *name)
+            .is_some_and(|(_, bound)| value_reads(&bound.value, &written)),
+        other => written(other),
+    })
+}
+
+/// Whether every `${{ }}` a value holds, at any depth, reads only what `allows` takes.
+fn value_reads(value: &Value, allows: &dyn Fn(&NamespaceRef) -> bool) -> bool {
+    match value {
+        Value::String(text) => text_reads(text, allows),
+        Value::Array(items) => items.iter().all(|item| value_reads(item, allows)),
+        Value::Object(members) => members.values().all(|member| value_reads(member, allows)),
+        _ => true,
+    }
+}
+
+/// [`value_reads`] for one text.
+fn text_reads(text: &str, allows: &dyn Fn(&NamespaceRef) -> bool) -> bool {
+    scan_templates(text).is_ok_and(|islands| {
+        (islands.iter()).all(|island| expr_refs(&island.expr).iter().all(allows))
+    })
 }
 
 /// `one-obvious-way/010` — an `after: {a: terminal}` beside a VALUE
@@ -224,7 +282,7 @@ fn ends_in_bare_iterator(program: &str) -> bool {
 /// carry a shell metacharacter — i.e. the author genuinely needs `/bin/sh
 /// -c` (a pipe, redirect, sub-shell, glob, shell variable, …). When they do,
 /// the string form is correct and [`rule_008_interpolated_string_command`]
-/// must not fire.
+/// steers the value, never the line.
 fn literal_parts_use_shell(command: &str, islands: &[TemplateIsland]) -> bool {
     const SHELL_META: &[char] = &[
         '|', '&', ';', '<', '>', '(', ')', '$', '`', '*', '?', '{', '}',

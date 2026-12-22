@@ -7,10 +7,11 @@
 //! own, a signature that did not mint). Only where no key was handed over is
 //! custody read, and then quietly ([`nika_dap::seal::quiet_custody`]:
 //! configuration, file metadata and the keychain item's attributes, never its
-//! data, never a prompt). Beside a keychain key the fix is never
-//! `nika key init`, which would mint a second identity; where the keychain was
-//! not asked or did not answer, the note never says « on this machine » and
-//! names both commands with the condition for each.
+//! data, never a prompt). Beside a keychain key this process does not open,
+//! the fix is the command that mints a key in the files, since the bare
+//! `nika key init` refuses there; where the keychain was not asked or did not
+//! answer, the note never says « on this machine » and names, for Linux, the
+//! command that copies the keychain's key as well.
 
 use std::path::PathBuf;
 
@@ -53,9 +54,9 @@ const KEYCHAIN_NOT_OPENED: &str = "keychain-not-opened";
 const KEY_REFUSED: &str = "key-refused";
 const NOT_MINTED: &str = "not-minted";
 const KEY_INIT: &str = "nika key init";
-/// `nika key align` opens the keychain only from a signed release on a
-/// terminal, as `nika doctor` says.
-const KEY_ALIGN: &str = "nika key align from a signed release, on a terminal";
+/// Mints a key in the 0600 files whatever the keychain holds, and never
+/// replaces one that is there: it works on every copy.
+const KEY_FILES: &str = "NIKA_KEYCHAIN=off nika key init";
 /// The 0600 fallback's secret file, named from the home whatever it is.
 const FALLBACK_KEY: &str = "~/.nika/keys/run-signing.key";
 /// The explicit pair's secret file, named by its variable.
@@ -133,7 +134,7 @@ fn keychain_note(keychain: KeychainUse, holds: Option<bool>) -> UnsealedNote {
         (Some(true), false) => UnsealedNote::new(
             KEYCHAIN_NOT_OPENED,
             "the run key is in the OS keychain, which this process does not open",
-            KEY_ALIGN,
+            format!("{KEY_FILES} (a new key in ~/.nika/keys, the keychain's left as it is)"),
         ),
         (Some(true), true) => UnsealedNote::new(
             KEY_REFUSED,
@@ -143,7 +144,9 @@ fn keychain_note(keychain: KeychainUse, holds: Option<bool>) -> UnsealedNote {
         (None, false) => UnsealedNote::new(
             NO_KEY,
             "no run key this process reads, and it does not open the OS keychain",
-            format!("{KEY_INIT}, or {KEY_ALIGN}, when the OS keychain holds one"),
+            format!(
+                "{KEY_FILES}, or, on Linux, nika key align on a terminal when the OS keychain holds one"
+            ),
         ),
         (None, true) => UnsealedNote::new(
             NO_KEY,
@@ -209,8 +212,9 @@ mod tests {
 
     /// Each row's custody gives that `why` and `fix`, in the closed set, on
     /// one human line, with no absolute path; a keychain not known to be
-    /// empty is never « on this machine » nor `nika key init` alone, and a
-    /// keychain known to hold the key is never sent to `key init`.
+    /// empty is never « on this machine » nor the bare `nika key init`, which
+    /// refuses beside a keychain key, and nothing sends the person to another
+    /// copy: the published macOS release does not open the keychain either.
     fn check(rows: Vec<(&str, Custody, &str, &str)>) {
         let closed = [NO_KEY, KEYCHAIN_NOT_OPENED, KEY_REFUSED, NOT_MINTED];
         for (row, held, why, fix) in rows {
@@ -230,22 +234,24 @@ mod tests {
                 assert!(!note.words.contains("on this machine"), "{row}: {note:?}");
                 assert_ne!(note.fix, KEY_INIT, "never key init alone: {row}");
             }
+            assert!(!note.fix.contains("signed release"), "{row}: {note:?}");
             if held.keychain_key == Some(true) {
-                assert!(!note.fix.contains("key init"), "{row}: {note:?}");
+                assert!(!note.fix.contains("key align"), "{row}: {note:?}");
             }
         }
     }
 
     /// No key file and no explicit pair: a keychain known to be empty is
     /// the only « on this machine » and the only bare `nika key init`; one
-    /// known to hold the key is `nika key align` from a signed release, on a
-    /// terminal; one not asked (keychain off, a test binary, a resident, no
-    /// probe off macOS) or that did not answer (a locked keychain) names
-    /// both commands with the condition.
+    /// known to hold a key this process does not open is the command that mints
+    /// one in the files; one not asked (keychain off, a test binary, a resident,
+    /// no probe off macOS) or that did not answer (a locked keychain) names
+    /// that command and, for Linux, the one that copies the keychain's key.
     #[test]
     fn a_keychain_not_known_to_be_empty_is_never_told_key_init_alone() {
         use KeychainUse::{AdHoc, NoTerminal, Off, Opened, Resident, TestBinary};
-        let both = "nika key init, or nika key align from a signed release, on a terminal, when the OS keychain holds one";
+        let files = "NIKA_KEYCHAIN=off nika key init (a new key in ~/.nika/keys, the keychain's left as it is)";
+        let both = "NIKA_KEYCHAIN=off nika key init, or, on Linux, nika key align on a terminal when the OS keychain holds one";
         let unlock = "nika key init, or unlock the OS keychain when it holds one";
         let unread = "unlock the OS keychain and let nika read it";
         check(vec![
@@ -265,13 +271,13 @@ mod tests {
                 "ad-hoc, held",
                 holding(AdHoc, Some(true)),
                 KEYCHAIN_NOT_OPENED,
-                KEY_ALIGN,
+                files,
             ),
             (
                 "piped, held",
                 holding(NoTerminal, Some(true)),
                 KEYCHAIN_NOT_OPENED,
-                KEY_ALIGN,
+                files,
             ),
             ("keychain off", holding(Off, None), NO_KEY, both),
             (

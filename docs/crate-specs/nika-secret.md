@@ -36,7 +36,7 @@ through:
 
 The **scrub half** stays in `nika-runtime::secret`: `RedactingSink`,
 `scrub_outputs`, `scrub_value`, and the two constants that tune them
-(`WIDE_SCRUB_MIN`, `PAYLOAD_FIELDS`). Those are event-shaped — they wrap the
+(`WIDE_SCRUB_MIN`, `fields::PAYLOAD`). Those are event-shaped — they wrap the
 runtime's `EventSink` and know which frame fields can carry a value — so
 they belong to the crate that owns the event lane, not to the vocabulary.
 

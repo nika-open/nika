@@ -52,4 +52,22 @@ mod tests {
             "{comfortable:?}"
         );
     }
+
+    /// #2587 · a `thinking:` line the route is not sent rides `hints[]` too, the file stays
+    /// clean, `nika explain` has its row, and a route that is sent it draws none.
+    #[test]
+    fn a_thinking_line_the_route_is_not_sent_rides_hints_and_stays_clean() {
+        let kinds = |model: &str| {
+            let hints = hints_of(&format!(
+                "nika: w\nmodel: {model}\npermits: {{}}\ntasks:\n  draft:\n    infer:\n      \
+                 prompt: hi\n      max_tokens: 4096\n      thinking: {{ enabled: false }}\n"
+            ));
+            (hints.into_iter().filter(|h| h.task == "draft"))
+                .map(|h| h.kind)
+                .collect::<Vec<_>>()
+        };
+        assert!(kinds("openai/gpt-6.1-terra").contains(&"thinking-not-sent"));
+        assert!(!kinds("deepseek/deepseek-flash").contains(&"thinking-not-sent"));
+        assert!(crate::hint_help("thinking-not-sent").is_some());
+    }
 }

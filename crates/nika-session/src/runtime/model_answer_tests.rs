@@ -20,7 +20,7 @@ use crate::reasoner::Reply;
 use crate::work::{AnswerAct, Answered, ValueSource};
 
 const DRAFT: &str = "Read ./notes/brief.md, draft a 3-bullet summary of it and write the summary to ./out/summary.md";
-const OFFERED: &str = "anthropic/claude-sonnet-5-5";
+const OFFERED: &str = "anthropic/claude-sonnet-5-6";
 
 /// Canned readings in order; every prompt sent where the test reads it.
 struct Reader {

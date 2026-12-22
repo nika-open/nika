@@ -98,7 +98,10 @@ fn a_dead_runs_own_files_move_and_the_persons_stay() {
     assert_eq!(fold["crashed"], STAMP);
     assert_eq!(
         fold["outputs"],
-        serde_json::json!([{ "path": "report.md", "quarantined_to": format!("{dir}/report.md") }])
+        serde_json::json!([{
+            "path": "report.md", "quarantined_to": format!("{dir}/report.md"),
+            "written_sha256": sha("the report"),
+        }])
     );
     assert_eq!(
         fold["kept"],
@@ -157,7 +160,11 @@ fn a_file_changed_since_the_crash_stays_in_place() {
     assert_eq!(
         folds[0]["kept"],
         serde_json::json!([
-            { "path": "report.md", "action": "kept_in_place", "reason": "you changed it since" },
+            {
+                "path": "report.md",
+                "action": "kept_in_place",
+                "reason": "it differs from what the last run wrote",
+            },
             {
                 "path": "draft.md",
                 "action": "kept_in_place",
@@ -194,11 +201,13 @@ fn a_live_or_unjudged_run_is_never_touched() {
     assert_eq!(settle_crashed(root).len(), 1, "dead now: settled");
 }
 
-/// A run killed during its own teardown already has its quarantine dir:
-/// its staging is left as it is, never half merged, and the fold says so.
+/// A run killed during its own teardown already has its quarantine dir, and so
+/// has one whose settlement was cut short by a later kill: its staging is left as
+/// it is, never half merged, and the fold says so of both, with the dir that
+/// holds what had been moved.
 #[cfg(unix)]
 #[test]
-fn a_run_whose_teardown_had_begun_is_left_as_it_is() {
+fn a_run_stopped_while_its_files_were_put_away_is_left_as_it_is() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let root = tmp.path();
     dead_journal(root);
@@ -211,7 +220,11 @@ fn a_run_whose_teardown_had_begun_is_left_as_it_is() {
 
     let folds = settle_crashed(root);
 
-    assert_eq!(folds[0]["reason"], "its teardown had begun");
+    assert_eq!(
+        folds[0]["reason"],
+        "a run stopped while it put those files away"
+    );
+    assert_eq!(folds[0]["dir"], format!(".nika/quarantine/{STAMP}"));
     assert_eq!(
         folds[0]["staging_left"],
         serde_json::json!(format!(".nika/originals/exe-{UUID}"))
@@ -220,6 +233,56 @@ fn a_run_whose_teardown_had_begun_is_left_as_it_is() {
         read(root, &staged.join("1-notes.md").to_string_lossy()),
         "a draft note"
     );
+}
+
+/// A crashed run settled once whose staging still holds a copy no record names: the next run says
+/// why the copy is still there, and claims no teardown that never began.
+#[cfg(unix)]
+#[test]
+fn a_run_settled_before_is_not_said_to_have_begun_its_teardown() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path();
+    dead_journal(root);
+    std::fs::write(root.join("report.md"), "the report").expect("created");
+    let staged = staging(
+        root,
+        &[("7-notes.md", "a draft note")],
+        &[created(root, "report.md", "the report")],
+    );
+
+    let first = settle_crashed(root);
+    let next = settle_crashed(root);
+
+    assert_eq!(first[0]["outputs"].as_array().map(Vec::len), Some(1));
+    assert_eq!(first[0].get("reason"), None);
+    assert_eq!(
+        next[0]["reason"],
+        "an earlier run settled it, and the copies there are originals of files it changed"
+    );
+    assert_eq!(next[0]["dir"], format!(".nika/quarantine/{STAMP}"));
+    assert!(staged.join("7-notes.md").exists(), "never deleted");
+}
+
+/// A run killed while it wrote a record leaves the file that write was to put in place: it is no
+/// copy, so it neither keeps the staging directory nor is said to be somebody's original.
+#[cfg(unix)]
+#[test]
+fn a_record_the_crash_cut_short_keeps_no_staging_directory() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path();
+    dead_journal(root);
+    std::fs::write(root.join("report.md"), "the report").expect("created");
+    let staged = staging(
+        root,
+        &[(".nika-tmp.0123456789abcdef", "{\"path\":")],
+        &[created(root, "report.md", "the report")],
+    );
+
+    let folds = settle_crashed(root);
+
+    assert_eq!(folds[0]["outputs"].as_array().map(Vec::len), Some(1));
+    assert_eq!(folds[0].get("staging_left"), None);
+    assert!(!staged.exists(), "released");
 }
 
 /// Only a path inside the project is ever moved; a copy the records do
@@ -293,4 +356,240 @@ fn a_dead_runs_file_moves_only_while_it_is_the_same_file() {
     );
     assert_eq!(read(root, "report.md"), "the report");
     assert_eq!(read(root, "draft.md"), "the draft");
+}
+
+/// One frame of a journal, as the engine writes it.
+fn frame(kind: &str, fields: &[(&str, serde_json::Value)]) -> String {
+    let fields: Vec<_> = (fields.iter())
+        .map(|(key, value)| serde_json::json!({ "key": key, "value": value }))
+        .collect();
+    serde_json::json!({
+        "kind": kind,
+        "execution": { "uuid": UUID },
+        "id": { "uuid": "01a1309c-17d4-7362-90dc-9bd0f733d249" },
+        "timestamp": 1,
+        "run": null,
+        "correlation": null,
+        "fields": fields,
+    })
+    .to_string()
+}
+
+/// The frames of `task` that settled, `kind` telling a write from one served, its `tool` having
+/// answered `output`: what each call was allowed, then the task's end. A list is a fan-out's, whose
+/// note names no tool.
+fn settled(kind: &str, task: &str, tool: &str, output: &serde_json::Value) -> String {
+    let rows = output.as_array().map_or(1, Vec::len);
+    let note = match (kind, output) {
+        ("task_cache_hit", _) => "cache hit".to_owned(),
+        (_, serde_json::Value::Array(_)) => format!("for_each · {rows} items"),
+        _ => format!("invoke · {tool}"),
+    };
+    let access = if tool == "nika:read" { "read" } else { "write" };
+    let paths = (output.as_array()).map_or_else(|| vec![output], |rows| rows.iter().collect());
+    let mut frames = Vec::new();
+    for path in paths.iter().filter(|_| kind != "task_cache_hit") {
+        let path = path.as_str().expect("a path");
+        for (plane, gate) in [
+            ("tool", tool.to_owned()),
+            ("fs", format!("permits.fs.{access} {path}")),
+        ] {
+            let fields = [
+                ("task", task.into()),
+                ("plane", plane.into()),
+                ("gate", gate.into()),
+                ("decision", "allow".into()),
+                ("why", "the permit covers it".into()),
+            ];
+            frames.push(frame("permit_checked", &fields));
+        }
+    }
+    frames.push(frame(
+        kind,
+        &[
+            ("task", task.into()),
+            ("note", note.into()),
+            ("def_hash", "d".into()),
+            ("input_hash", "i".into()),
+            ("output", output.to_string().into()),
+        ],
+    ));
+    frames.join("\n")
+}
+
+/// A dead run's journal that holds `frames` after its first one.
+fn dead_journal_of(root: &Path, frames: &[String]) -> PathBuf {
+    let path = dead_journal(root);
+    let mut lines = vec![frame("workflow_started", &[("workflow", "w".into())])];
+    lines.extend_from_slice(frames);
+    std::fs::write(&path, lines.join("\n") + "\n").expect("journal");
+    path
+}
+
+/// A power failure may take a record the run did not wait for: missing, empty, torn, or naming no
+/// path. The file it named is the run's by the journal alone, so it is never moved, the fold names
+/// it with its task, and the resume finds nothing of it to put back. The other files settle as ever.
+#[cfg(unix)]
+#[test]
+fn a_file_whose_record_is_missing_or_torn_is_named_and_never_moved() {
+    for torn in [
+        None,
+        Some(""),
+        Some(r#"{"path":"lost.md","origin":"crea"#),
+        Some(r#"{"path":null,"origin":"created"}"#),
+    ] {
+        for stands in [true, false] {
+            let case = format!("{torn:?} {stands}");
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let root = tmp.path();
+            let write = |task: &str, path: &str| {
+                settled("task_completed", task, "nika:write", &path.into())
+            };
+            let journal =
+                dead_journal_of(root, &[write("one", "known.md"), write("two", "lost.md")]);
+            std::fs::write(root.join("known.md"), "the run's").expect("created");
+            if stands {
+                std::fs::write(root.join("lost.md"), "whose?").expect("created");
+            }
+            let staged = staging(root, &[], &[created(root, "known.md", "the run's")]);
+            if let Some(torn) = torn {
+                std::fs::write(staged.join("2.json"), torn).expect("torn");
+            }
+
+            let folds = settle_crashed(root);
+
+            assert_eq!(folds.len(), 1, "{case}");
+            assert_eq!(
+                folds[0]["unrecorded"],
+                serde_json::json!([{ "path": "lost.md", "task": "two", "stands": stands }]),
+                "{case}"
+            );
+            assert_eq!(
+                folds[0].get("torn_records"),
+                torn.map(|_| serde_json::json!(1)).as_ref(),
+                "{case}"
+            );
+            let outputs = folds[0]["outputs"].as_array().expect("outputs");
+            assert_eq!(outputs.len(), 1, "{case}: only the recorded file moves");
+            assert_eq!(outputs[0]["path"], "known.md", "{case}");
+            assert_eq!(root.join("lost.md").exists(), stands, "{case}");
+            assert_eq!(folds[0].get("kept"), None, "{case}");
+            assert_eq!(folds[0].get("unfinished"), None, "{case}: every task ended");
+
+            let restored = super::super::restore_at(root, &journal).expect("the manifest");
+            assert_eq!(
+                restored["restored"].as_array().map(Vec::len),
+                Some(1),
+                "{case}: nothing is put back in its name"
+            );
+            assert_eq!(restored["restored"][0]["path"], "known.md", "{case}");
+            assert_eq!(root.join("lost.md").exists(), stands, "{case}");
+        }
+    }
+}
+
+/// The file a child workflow changed is recorded with its caller's, while what the child was
+/// allowed is in the child's own journal: once every task ended, such a record does not say that
+/// the run stopped inside one. The same record without the mark does.
+#[cfg(unix)]
+#[test]
+fn the_record_of_a_childs_file_says_nothing_of_a_task_cut_short() {
+    for (child, unfinished) in [(true, None), (false, Some(true))] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = tmp.path();
+        dead_journal_of(
+            root,
+            &[settled(
+                "task_completed",
+                "one",
+                "nika:write",
+                &"own.md".into(),
+            )],
+        );
+        std::fs::write(root.join("own.md"), "own").expect("the run's");
+        std::fs::write(root.join("childs.md"), "the child's").expect("changed");
+        staging(
+            root,
+            &[("2-childs.md", "a person's")],
+            &[
+                created(root, "own.md", "own"),
+                serde_json::json!({
+                    "path": "childs.md", "origin": "existed", "original": "2-childs.md",
+                    "child": child,
+                }),
+            ],
+        );
+
+        let folds = settle_crashed(root);
+
+        let said = unfinished.map(serde_json::Value::from);
+        assert_eq!(folds[0].get("unfinished"), said.as_ref(), "{child}");
+        assert_eq!(folds[0]["kept"][0]["path"], "childs.md", "{child}");
+        assert_eq!(
+            read(
+                root,
+                &format!(".nika/quarantine/{STAMP}/originals/childs.md")
+            ),
+            "a person's",
+            "{child}"
+        );
+    }
+}
+
+/// Only what this run wrote is named: each row of a fan-out, never the value a recovery gave, a
+/// file an earlier leg wrote and this one was served, or another tool's answer. A record that
+/// names the path settles it; one no task that ended was allowed to write says that the run
+/// stopped inside a task, of which the journal holds nothing.
+#[test]
+fn only_a_file_the_dead_run_wrote_itself_is_named_for_want_of_a_record() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path();
+    let recovered = serde_json::json!({
+        "class": "success", "cause": "recovered",
+        "payload": { "attempts": 1, "recovered_from": { "code": "NIKA-X-001", "message": "m" } },
+    });
+    let fallback = settled(
+        "task_completed",
+        "fallback",
+        "nika:write",
+        &"mine.md".into(),
+    );
+    let (allowed, end) = fallback.rsplit_once('\n').expect("its calls, then its end");
+    let mut fallback: serde_json::Value = serde_json::from_str(end).expect("a frame");
+    let outcome = serde_json::json!({ "key": "outcome", "value": recovered.to_string() });
+    (fallback["fields"].as_array_mut().expect("fields")).push(outcome);
+    let rows = serde_json::json!(["out/a.md", "out/b.md"]);
+    dead_journal_of(
+        root,
+        &[
+            settled("task_cache_hit", "served", "nika:write", &"old.md".into()),
+            settled("task_completed", "rows", "nika:write", &rows),
+            settled("task_completed", "edits", "nika:edit", &"note.md".into()),
+            settled("task_completed", "reads", "nika:read", &"read.md".into()),
+            allowed.to_owned(),
+            fallback.to_string(),
+        ],
+    );
+    staging(
+        root,
+        &[],
+        &[
+            serde_json::json!({ "path": "out/a.md", "origin": "created" }),
+            serde_json::json!({ "path": "gone.md", "origin": "created" }),
+        ],
+    );
+
+    let folds = settle_crashed(root);
+
+    assert_eq!(
+        folds[0]["unrecorded"],
+        serde_json::json!([
+            { "path": "out/b.md", "task": "rows", "stands": false },
+            { "path": "note.md", "task": "edits", "stands": false },
+        ])
+    );
+    assert_eq!(
+        folds[0]["unfinished"], true,
+        "no task that ended wrote gone.md"
+    );
 }

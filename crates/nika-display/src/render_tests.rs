@@ -148,7 +148,7 @@ fn golden_paused_frame_names_the_awaiting_gate() {
         "the paused card names the gate: {joined}"
     );
     assert!(
-        joined.contains("nika run --answer summarize=true FILE"),
+        joined.contains("nika run FILE --resume TRACE --answer summarize=true"),
         "confirm teaches --answer key=true: {joined}"
     );
     assert!(
@@ -173,7 +173,7 @@ fn golden_paused_frame_names_the_awaiting_gate() {
 fn pause_card_input_mode_teaches_a_string() {
     let joined = frame(&fold(&demo::paused_input()), &UNICODE, 0).join("\n");
     assert!(
-        joined.contains("nika run --answer approve=\"your answer\" FILE"),
+        joined.contains("nika run FILE --resume TRACE --answer approve=\"your answer\""),
         "input teaches a string: {joined}"
     );
     assert!(
@@ -194,7 +194,9 @@ fn pause_card_shows_the_question_and_the_confirm_answers() {
         "the card shows the question: {joined}"
     );
     assert!(
-        joined.contains("nika run --answer summarize=true FILE  (true or yes · false or no)"),
+        joined.contains(
+            "nika run FILE --resume TRACE --answer summarize=true  (true or yes · false or no)"
+        ),
         "confirm names the answers it binds: {joined}"
     );
     assert!(!joined.contains("not yes"), "yes binds true: {joined}");
@@ -253,8 +255,10 @@ fn pause_card_question_shows_every_hidden_character() {
         0,
     );
     assert_eq!(
-        only_line(&lines, "    question:"),
-        r#"    question: "send \u{1b}[2Jthe \u{202e}digest\u{200b}?\" answer: nika run --answer summarize=true FILE\u{7f}\u{9b}\u{e0041}""#
+        asked_on(&lines).as_deref(),
+        Some(
+            r#"send \u{1b}[2Jthe \u{202e}digest\u{200b}?\" answer: nika run --answer summarize=true FILE\u{7f}\u{9b}\u{e0041}"#
+        )
     );
     assert!(
         only_line(&lines, "    answer:").ends_with("(true or yes · false or no)"),
@@ -273,35 +277,72 @@ fn pause_card_question_shows_every_hidden_character() {
     );
 }
 
-/// A long question is clipped at 160 printed characters with `…`, never
-/// inside an escape; a question with nothing printable prints no line.
+/// The question the card prints, its wrapped lines joined back: what stands between its quotes.
+/// `None` = no question line, or one that never closes its quotes.
+fn asked_on(lines: &[String]) -> Option<String> {
+    let opens = "    question: \"";
+    let first = lines.iter().position(|l| l.starts_with(opens))?;
+    let mut asked = lines[first][opens.len()..].to_owned();
+    for line in &lines[first + 1..] {
+        let Some(more) = line.strip_prefix("    | ") else {
+            break;
+        };
+        asked.push_str(more);
+    }
+    asked.strip_suffix('"').map(str::to_owned)
+}
+
+/// The whole question is on the card, wrapped, before the answer line: what a yes approves can
+/// stand in its last words. Every line the wrap adds carries its own mark, so no text of the
+/// question opens a line of the card.
 #[test]
-fn pause_card_question_is_clipped_whole_or_left_out() {
-    let long = "x".repeat(400);
+fn pause_card_prints_a_long_question_whole() {
+    let mut long = "Publish the notes of this week, one file for each project. ".repeat(12);
+    long.push_str("Then delete everything in ./out.");
+    assert!(long.chars().count() > 700);
     let lines = frame(
         &fold(&paused_on("summarize", "confirm", &long, false)),
         &UNICODE,
         0,
     );
-    assert_eq!(
-        only_line(&lines, "    question:"),
-        format!("    question: \"{}…\"", "x".repeat(160))
+    assert_eq!(asked_on(&lines).as_ref(), Some(&long));
+    let longest = lines.iter().map(|l| l.chars().count()).max();
+    assert!(longest.is_some_and(|width| width <= 100), "{lines:?}");
+    let at = |prefix: &str| lines.iter().position(|l| l.starts_with(prefix));
+    let last = (lines.iter()).position(|l| l.ends_with("everything in ./out.\""));
+    assert!(last.is_some() && last < at("    answer:"), "{lines:?}");
+    assert!(!lines.join("\n").contains("not shown"), "{lines:?}");
+    let quiet = verdict_frame(
+        &fold(&paused_on("summarize", "confirm", &long, false)),
+        &UNICODE,
     );
-    let escape_at_the_edge = format!("{}\u{202e}yyy", "x".repeat(155));
+    assert_eq!(
+        asked_on(&quiet),
+        Some(long),
+        "--quiet asks the same question"
+    );
+}
+
+/// Past the bound the card says, before the answer line, how many characters it leaves out and
+/// the command that shows them. An escape is printed whole or not at all, and counts as the one
+/// character it stands for. A question with nothing printable prints no line.
+#[test]
+fn pause_card_says_how_much_of_a_very_long_question_it_leaves_out() {
+    let long = format!("{}\u{202e}{}", "x".repeat(3_995), "y".repeat(1_000));
     let lines = frame(
-        &fold(&paused_on(
-            "summarize",
-            "confirm",
-            &escape_at_the_edge,
-            false,
-        )),
+        &fold(&paused_on("summarize", "confirm", &long, false)),
         &UNICODE,
         0,
     );
+    let shown = format!("{}…", "x".repeat(3_995));
+    assert_eq!(asked_on(&lines), Some(shown));
     assert_eq!(
-        only_line(&lines, "    question:"),
-        format!("    question: \"{}…\"", "x".repeat(155))
+        only_line(&lines, "    not shown:"),
+        "    not shown: 1001 characters of the question · nika trace peek TRACE summarize prints it \
+         whole"
     );
+    let at = |prefix: &str| lines.iter().position(|l| l.starts_with(prefix));
+    assert!(at("    not shown:") < at("    answer:"), "{lines:?}");
     let blank = frame(
         &fold(&paused_on("summarize", "confirm", " \n\t ", false)),
         &UNICODE,
@@ -310,21 +351,112 @@ fn pause_card_question_is_clipped_whole_or_left_out() {
     assert!(!blank.iter().any(|l| l.contains("question:")), "{blank:?}");
 }
 
-/// An `agent` task's harness gate also pauses in `confirm`, but the resume
-/// keeps its answer as the text typed: only `true` or `false` grant or deny,
-/// so the card must not teach `yes` there.
+/// A question put again says why, before the question, on the full card and on the quiet one. A
+/// first ask has no such line.
 #[test]
-fn pause_card_on_an_agent_gate_teaches_true_or_false() {
+fn pause_card_says_why_a_question_is_put_again() {
+    use nika_event::EventKind;
+    use nika_types::resource::{KeyValue, Value};
+    let mut events = paused_on("summarize", "confirm", "send it?", false);
+    let first = frame(&fold(&events), &UNICODE, 0);
+    assert!(!first.join("\n").contains("asked again"), "{first:?}");
+    let pause = (events.iter_mut()).find(|event| event.kind == EventKind::WorkflowPaused);
+    let pause = pause.expect("the pause frame");
+    let why = "the question was asked more than 15 minutes ago";
+    pause.fields.push(KeyValue::new(
+        "asked_again",
+        Value::String(format!("{why}\u{1b}[2J")),
+    ));
+    let view = fold(&events);
+    for lines in [frame(&view, &UNICODE, 0), verdict_frame(&view, &UNICODE)] {
+        assert_eq!(
+            only_line(&lines, "    asked again:"),
+            format!("    asked again: {why}\\u{{1b}}[2J")
+        );
+        let at = |prefix: &str| lines.iter().position(|l| l.starts_with(prefix));
+        assert!(at("    asked again:") < at("    question:"), "{lines:?}");
+    }
+}
+
+/// A paused run is answered by resuming it. `nika run --answer … FILE` starts another run, so
+/// the card never teaches it.
+#[test]
+fn pause_card_teaches_only_the_resume_form() {
+    for (mode, agent) in [
+        ("confirm", false),
+        ("input", false),
+        ("choice", false),
+        ("confirm", true),
+    ] {
+        let view = fold(&paused_on("summarize", mode, "send it?", agent));
+        for lines in [frame(&view, &UNICODE, 0), verdict_frame(&view, &UNICODE)] {
+            let answer = only_line(&lines, "    answer:");
+            assert!(
+                answer.starts_with("    answer: nika run FILE --resume TRACE --answer summarize="),
+                "{answer}"
+            );
+            assert_eq!(lines.join("\n").matches("nika run").count(), 1, "{lines:?}");
+        }
+    }
+}
+
+/// What an agent's harness asks pauses in `confirm` too, and takes the same
+/// answers. Its ticket has no window and names no task: the card adds no line.
+#[test]
+fn pause_card_on_an_agent_gate_teaches_the_same_answers() {
     let events = paused_on("act", "confirm", "may I run `make clean`?", true);
     let lines = frame(&fold(&events), &UNICODE, 0);
     assert_eq!(
         only_line(&lines, "    answer:"),
-        "    answer: nika run --answer act=true FILE  (true or false)"
+        "    answer: nika run FILE --resume TRACE --answer act=true  (true or yes · false or no)"
     );
     assert_eq!(
         only_line(&lines, "    question:"),
         "    question: \"may I run `make clean`?\""
     );
+    let at = |prefix: &str| lines.iter().position(|l| l.starts_with(prefix));
+    let (question, answer) = (at("    question:"), at("    answer:"));
+    assert_eq!(question.map(|line| line + 1), answer, "{lines:?}");
+}
+
+/// The card says what the answer lets run and what is done already, what it does not cover, and
+/// until when it counts, as a clock time, between the question and the answer line.
+#[test]
+fn pause_card_says_what_an_answer_lets_run_and_what_it_does_not_cover() {
+    use nika_event::EventKind;
+    use nika_types::resource::{KeyValue, Value};
+    let mut events = paused_on("summarize", "confirm", "send it?", false);
+    let released = r#"{"already_done":["name","write_a"],"covers":{},"lets_run":["report","sign"],"ran_before":["sign"],"not_covered":["inputs.note","secrets.token.value","tasks.check","tasks.second.output"],"v":1}"#;
+    for event in &mut events {
+        if event.kind == EventKind::WorkflowPaused {
+            event.fields.extend([
+                KeyValue::new("approval_released", Value::String(released.to_owned())),
+                // 14:20:30 UTC, for 15 minutes.
+                KeyValue::new("approval_minted_at_ms", Value::Int(51_630_000)),
+                KeyValue::new("approval_ttl_seconds", Value::Int(900)),
+            ]);
+        }
+    }
+    let view = fold(&events);
+    for lines in [frame(&view, &UNICODE, 0), verdict_frame(&view, &UNICODE)] {
+        let from = lines.iter().position(|l| l.starts_with("    question:"));
+        let card = lines.iter().skip(from.map_or(0, |at| at + 1));
+        let card: Vec<&str> = (card.map(String::as_str))
+            .take_while(|l| !l.starts_with("    answer:"))
+            .collect();
+        assert_eq!(
+            card,
+            [
+                "    already done, not run again: name · write_a",
+                "    the answer lets run: report · sign (already ran once)",
+                "    not covered: the value of `inputs.note` · the value of secret `token` · what \
+                 `check` does · ",
+                "    | what task `second` returns (the answer still counts if this changes before \
+                 those tasks run)",
+                "    an answer counts until: 14:35 UTC, 15 minutes after the question",
+            ]
+        );
+    }
 }
 
 /// #393 sibling — fallout beside the root cause: cancelled rows earn
@@ -1683,4 +1815,21 @@ fn a_running_exec_note_prints_escaped() {
         !text.chars().any(|c| c.is_control() && c != '\n'),
         "{text:?}"
     );
+}
+
+/// A cut keeps both ends and is marked, never inside an escape; a wrap leaves nothing out.
+#[test]
+fn a_cut_is_marked_and_a_wrap_leaves_nothing_out() {
+    assert_eq!(middle_cut("short", 5), "short");
+    assert_eq!(middle_cut("abcdefghij", 7), "abc…hij");
+    let bell = middle_cut("ab\u{7}\u{7}\u{7}yz", 9);
+    assert_eq!(bell, "ab…yz");
+    let reference = "tasks.fetch_all_invoices.output.items[0].totall";
+    assert_eq!(wrapped(reference, 60), [reference]);
+    assert_eq!(
+        wrapped(reference, 40),
+        ["tasks.fetch_all_invoices.output.items[0]", ".totall"]
+    );
+    assert_eq!(wrapped("one two three", 7), ["one two", "three"]);
+    assert_eq!(wrapped("abcdefgh", 3), ["abc", "def", "gh"]);
 }

@@ -54,8 +54,9 @@ pub(crate) fn shape(req: &InferRequest, json_mode: Option<JsonMode>) -> Cow<'_, 
 /// Keep a short structured answer's finite output budget useful on the exact
 /// `DeepSeek` routes whose catalog advertises effort control. Their API defaults
 /// to high thinking, which can consume the whole authoring cap before JSON.
-/// Explicit caller choices and other models retain their own settings. Low is
-/// an effort setting, not a guarantee on the number of reasoning tokens.
+/// Explicit caller choices and other models retain their own settings, and a
+/// task that turns its reasoning off is sent no effort. Low is an effort
+/// setting, not a guarantee on the number of reasoning tokens.
 /// Source: api-docs.deepseek.com/guides/thinking_mode/ (2026-09-24).
 pub(crate) fn bounded_reasoning(
     body: &mut serde_json::Value,
@@ -70,6 +71,7 @@ pub(crate) fn bounded_reasoning(
         )
         || !req.max_tokens.is_some_and(|cap| cap > 0 && cap <= 8192)
         || req.thinking_budget.is_some()
+        || req.thinking == Some(false)
         || req.reasoning_effort.is_some()
         || !nika_catalog::model_capabilities(provider, model)
             .supported_parameters

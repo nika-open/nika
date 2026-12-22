@@ -166,6 +166,16 @@ impl ComposedCall {
     }
 }
 
+impl crate::hints::Hint {
+    /// The `headless-prompt` hint a door that reads the child workflows composes (#2452): the
+    /// child that `task` calls, or one below it, asks a question the run cannot pause for.
+    /// [`crate::check`] reads no child and never mints it.
+    #[must_use]
+    pub fn child_question(task: &str, advice: String) -> Self {
+        crate::hints::hint("headless-prompt", task, advice)
+    }
+}
+
 /// Which order facts of a [`ComposedCall`] stand for a workflow the check
 /// could not resolve.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -895,16 +905,20 @@ fn held_grants(caller: Option<&Permits>, reach: &Reach) -> Permits {
         let kept: Vec<String> = globs
             .iter()
             .filter(|g| {
-                needs
-                    .tools
-                    .iter()
-                    .flatten()
-                    .any(|t| single_tool(g).covers_tool_pattern(t))
-                    || meets(&single_tool(g), bound, |p| p.tools.as_ref().map(Vec::len))
+                // A `!` line keeps denying what it denies in the caller's list.
+                g.starts_with('!')
+                    || needs
+                        .tools
+                        .iter()
+                        .flatten()
+                        .any(|t| single_tool(g).covers_tool_pattern(t))
+                    || meets(&single_tool(g), bound, |p| {
+                        p.tools.as_deref().map(granting_lines)
+                    })
             })
             .cloned()
             .collect();
-        (!kept.is_empty()).then_some(kept)
+        (granting_lines(&kept) > 0).then_some(kept)
     });
     held.net = caller.net.as_ref().and_then(|net| {
         let kept: Vec<String> = net
@@ -926,6 +940,11 @@ fn held_grants(caller: Option<&Permits>, reach: &Reach) -> Permits {
         (!read.is_empty() || !write.is_empty()).then(|| FsPermits::new(read, write))
     });
     held
+}
+
+/// How many lines of a `tools` list grant something: a `!` line only denies.
+fn granting_lines(tools: &[String]) -> usize {
+    (tools.iter()).filter(|line| !line.starts_with('!')).count()
 }
 
 /// Whether the single-entry boundary `one` meets `bound` in the category

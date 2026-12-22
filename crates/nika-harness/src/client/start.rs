@@ -232,15 +232,23 @@ where
         else {
             return self.await_response(ID_INITIALIZE, "initialize").await;
         };
-        let bound = start_timeout().min(self.idle);
+        let (probe, idle) = (start_timeout(), self.idle);
         let answer = self.await_response::<Value>(ID_INITIALIZE, "initialize");
-        let value = match tokio::time::timeout(bound, answer).await {
+        let value = match tokio::time::timeout(probe.min(idle), answer).await {
+            Err(_) if probe <= idle => {
+                return Err(crate::probe::unanswered(&format!(
+                    "adapter `{}`: the initialize handshake",
+                    start.adapter
+                )));
+            }
+            // The call's own deadline came first (#2305): whichever timer fires, the start ends
+            // on that deadline, never on the probe's.
             Err(_) => {
                 return Err(HarnessError::Session {
                     reason: format!(
-                        "adapter `{}`: the initialize handshake did not answer in {}s",
-                        start.adapter,
-                        bound.as_secs()
+                        "transport: the agent did not answer `initialize` within {}s (idle \
+                         deadline) — the session is abandoned",
+                        idle.as_secs_f32()
                     ),
                 });
             }

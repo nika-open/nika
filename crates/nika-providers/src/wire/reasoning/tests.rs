@@ -277,3 +277,165 @@ async fn a_level_never_rides_beside_a_budget_or_a_raw_reasoning_key() {
         }
     }
 }
+
+/// The local servers, resolved with no key.
+const LOCAL: [&str; 5] = ["ollama", "lmstudio", "llamacpp", "localai", "vllm"];
+
+/// The body `model`'s own wire hands the HTTP effect for a one-line text request that `set`
+/// completes; `None` when the wire refused it before anything was sent.
+async fn body_with(model: &str, set: impl FnOnce(&mut InferRequest)) -> Option<Value> {
+    let fake = FakeHttp::with_json(200, "{}");
+    let id = model.split('/').next().unwrap_or_default();
+    let key = if LOCAL.contains(&id) { "" } else { "fixture" };
+    let route = resolved_with(&fake, model, key);
+    let mut req = InferRequest::new(model, vec![Message::text(Role::User, "x")]);
+    req.max_tokens = Some(8000);
+    set(&mut req);
+    // The body is what is judged: whether `{}` reads as an answer is each dialect's own.
+    drop(route.infer(req).await);
+    sent(&fake).into_iter().next()
+}
+
+/// #2587 · the catalog says which route is sent a task's `thinking:` and the wires send exactly
+/// that: on every provider and dialect the body changes if and only if the catalog says the
+/// switch or the budget is carried. `nika check` names what is not sent from the same answer, so
+/// no part of the block is dropped without a word.
+#[tokio::test]
+async fn a_body_carries_the_thinking_block_exactly_where_the_catalog_says() {
+    let chat = |id: &&str| !matches!(*id, "mock" | "typesafe");
+    let any = (crate::profile::CANONICAL_IDS.into_iter())
+        .filter(chat)
+        .map(|id| format!("{id}/a-model"));
+    let named = [
+        "deepseek/deepseek-flash",
+        "deepseek/deepseek-v4-pro",
+        "gemini/gemini-2.5-flash",
+        "gemini/gemini-2.5-pro",
+        "gemini/gemini-3.5-flash-lite",
+        "gemini/gemini-3.8-flash",
+        "groq/openai/gpt-oss-120b",
+        "anthropic/claude-sonnet-5-5",
+        "anthropic/claude-sonnet-4-5-20250929",
+        "openai/gpt-6.1-terra",
+    ];
+    for model in any.chain(named.map(str::to_owned)) {
+        let (provider, name) = model.split_once('/').expect("a provider and a model");
+        let plain = body_with(&model, |_| {}).await.expect("a body");
+        for enabled in [false, true] {
+            let body = body_with(&model, |r| r.thinking = Some(enabled)).await;
+            assert_eq!(
+                body.expect("a body") != plain,
+                nika_catalog::carries_thinking_switch(provider, name, enabled),
+                "{model}: enabled {enabled}"
+            );
+        }
+        // The Claude 5 models refuse a budget and Ollama takes none: neither sends anything.
+        let budget = body_with(&model, |r| r.thinking_budget = Some(2048)).await;
+        let refused = provider == "ollama" || nika_catalog::refuses_thinking_budget(provider, name);
+        assert_eq!(budget.is_none(), refused, "{model}");
+        if let Some(budget) = budget {
+            assert_eq!(
+                budget != plain,
+                nika_catalog::carries_thinking_budget(provider),
+                "{model}: a budget"
+            );
+        }
+    }
+}
+
+/// #2587 · a typed answer on `DeepSeek` under each reading of `thinking:`, on both doors: off is
+/// sent the documented switch and no effort (an effort asks the model to reason), unset keeps the
+/// bytes of before, on names the switch. The answer stays JSON under the caller's cap throughout.
+#[tokio::test]
+async fn a_typed_answer_rides_deepseek_with_thinking_off_unset_and_on() {
+    let effort_of = |body: &Value| body.get("reasoning_effort").cloned();
+    for (thinking, switch, effort) in [
+        (Some(false), Some(json!({"type": "disabled"})), None),
+        (None, None, Some(json!("low"))),
+        (
+            Some(true),
+            Some(json!({"type": "enabled"})),
+            Some(json!("low")),
+        ),
+    ] {
+        let asked = || {
+            let mut req = request(2048, None);
+            req.thinking = thinking;
+            req
+        };
+        let fake = FakeHttp::with_json(200, ANSWER);
+        let answer = resolved_with(&fake, FLASH, "fixture").infer(asked()).await;
+        assert!(answer.is_ok(), "{thinking:?}: {answer:?}");
+        let door = FakeHttp::with_stream(200, STREAM, 7);
+        let route = resolved_with(&door, FLASH, "fixture");
+        let events = collect(route.infer_stream(asked()).await.expect("opens")).await;
+        assert!(events.iter().all(Result::is_ok), "{events:?}");
+        for body in [sent(&fake), sent(&door)].concat() {
+            assert_eq!(
+                body.get("thinking"),
+                switch.as_ref(),
+                "{thinking:?}: {body}"
+            );
+            assert_eq!(effort_of(&body), effort, "{thinking:?}: {body}");
+            assert_eq!(body["response_format"], json!({"type": "json_object"}));
+            assert_eq!(body["max_tokens"], 2048, "{thinking:?}");
+        }
+    }
+}
+
+/// `DeepSeek` cuts an answer with no `max_tokens` at 8K tokens once the reasoning is off, where it
+/// gives 64K with it on: that 64K rides with the off switch, on every model, and with nothing else.
+/// The task's own cap and a raw one of the caller's are kept.
+#[tokio::test]
+async fn an_uncapped_deepseek_answer_keeps_its_room_when_the_reasoning_is_off() {
+    let uncapped = |model: &'static str, thinking: Option<bool>| async move {
+        let body = body_with(model, |r| {
+            r.max_tokens = None;
+            r.thinking = thinking;
+        });
+        body.await.expect("a body").get("max_tokens").cloned()
+    };
+    for model in [FLASH, "deepseek/deepseek-v4-pro", "deepseek/a-later-model"] {
+        assert_eq!(uncapped(model, Some(false)).await, Some(json!(65_536)));
+        assert_eq!(uncapped(model, None).await, None, "{model}: unset");
+        assert_eq!(uncapped(model, Some(true)).await, None, "{model}: on");
+    }
+    let llama = uncapped("llamacpp/a-model", Some(false)).await;
+    assert_eq!(llama, None, "DeepSeek's rule alone");
+
+    let own = body_with(FLASH, |r| r.thinking = Some(false)).await;
+    assert_eq!(own.expect("a body")["max_tokens"], 8000);
+    let raw = body_with(FLASH, |r| {
+        r.max_tokens = None;
+        r.thinking = Some(false);
+        (r.extra.params).insert("max_tokens".to_owned(), json!(300));
+    });
+    assert_eq!(raw.await.expect("a body")["max_tokens"], 300);
+}
+
+/// llama.cpp's own word for off is the effort `none`; `DeepSeek`'s switch is never sent there.
+/// An explicit effort and a raw key of the caller's are kept over the switch.
+#[tokio::test]
+async fn the_switch_is_each_providers_own_word_and_never_replaces_the_callers() {
+    let llama = body_with("llamacpp/a-model", |r| r.thinking = Some(false)).await;
+    let llama = llama.expect("a body");
+    assert_eq!(llama["reasoning_effort"], "none");
+    assert!(llama.get("thinking").is_none(), "{llama}");
+
+    let effort = body_with(FLASH, |r| {
+        r.thinking = Some(false);
+        r.reasoning_effort = Some(ReasoningEffort::Low);
+    });
+    let effort = effort.await.expect("a body");
+    assert_eq!(effort["thinking"], json!({"type": "enabled"}));
+    assert_eq!(effort["reasoning_effort"], "low");
+
+    let raw = body_with(FLASH, |r| {
+        r.thinking = Some(false);
+        r.extra
+            .params
+            .insert("thinking".to_owned(), json!({"type": "enabled"}));
+    });
+    let raw = raw.await.expect("a body");
+    assert_eq!(raw["thinking"], json!({"type": "enabled"}));
+}

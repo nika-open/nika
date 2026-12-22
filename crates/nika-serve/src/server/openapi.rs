@@ -418,7 +418,7 @@ mod builder {
                 "status": {"type": "string", "enum": ["observed", "unavailable"], "description": "observed: the session answered. unavailable: it gave no offer; `code` and `reason` say why, as a run on the route would meet it before its prompt"},
                 "observed_at": {"type": "string", "format": "date-time", "description": "When this row was read. A row is served again until `fresh_until` (60 s after an observed reading, 15 s after an unavailable one)"},
                 "fresh_until": {"type": "string", "format": "date-time"},
-                "code": {"type": "string", "description": "With unavailable: NIKA-1803 (adapter absent, silent or outside its pin), NIKA-1804 (session death) or NIKA-1805 (refused)"},
+                "code": {"type": "string", "description": "With unavailable: NIKA-1803 (the adapter cannot be started, ends before it answers or is outside its pin), NIKA-1804 (it started and did not answer in time, or its session died) or NIKA-1805 (refused)"},
                 "reason": {"type": "string", "maxLength": 240, "description": "With unavailable: the engine's sentence, no path in it"},
                 "adapter": {
                     "type": "object", "additionalProperties": false,

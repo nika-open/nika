@@ -657,6 +657,26 @@ mod tests {
         );
     }
 
+    /// An alternative asks its own route, never the declared one, and knows its place in the
+    /// list; a place past the end asks nothing.
+    #[test]
+    fn an_alternative_route_is_the_one_written_at_its_place() {
+        let declared = AccessRequirement::new()
+            .with_via(Some("codex".into()))
+            .written_in(SelectionSite::Infer, SelectionSite::Run)
+            .with_alternatives(alloc::vec![
+                AccessAlternative::new("claude-code").with_protocol(Some(AccessProtocol::Acp)),
+                AccessAlternative::new("openrouter").with_protocol(Some(AccessProtocol::Api)),
+            ]);
+        let second = declared.alternative_route(1).expect("a second alternative");
+        assert_eq!(second.via.as_deref(), Some("openrouter"));
+        assert_eq!(second.protocol, Some(AccessProtocol::Api));
+        assert_eq!(second.access_site, SelectionSite::Infer);
+        assert_eq!(second.alternative, Some(1));
+        assert_eq!(declared.alternative_route(2), None);
+        assert_eq!(AccessRequirement::new().alternative_route(0), None);
+    }
+
     #[cfg(feature = "serde")]
     #[test]
     fn the_requirement_receipt_names_only_the_authored_words() {

@@ -510,6 +510,55 @@ fn a_delegated_activation_answer_takes_the_shown_defaults() {
     );
 }
 
+/// A last run that cost little does not say what the next may cost: when the workflow's declared
+/// limits need more, no amount every scheduled launch would refuse is offered, and « choose for
+/// me » takes the recommended one, never less.
+#[test]
+fn a_scheduled_ceiling_is_never_one_every_launch_refuses() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = saved(dir.path(), "Every Tuesday at 9");
+    let name = workflow_name(dir.path());
+    let file = (std::fs::read_dir(dir.path()).unwrap().flatten())
+        .map(|entry| entry.path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "nika"))
+        .expect("the saved workflow");
+    let costly = format!(
+        "nika: {name}\nmodel: deepseek/deepseek-v4-pro\ntasks:\n  draft:\n    infer: {{ prompt: \"Write one line about lighthouses.\", max_tokens: 100000 }}\n"
+    );
+    std::fs::write(&file, costly).unwrap();
+    ran(dir.path(), &name, 0.02);
+    for line in ["activate", "Europe/Paris", "1"] {
+        let out = session.turn(line);
+        assert!(
+            matches!(out, TurnOutcome::Question { .. }),
+            "{line}: {out:?}"
+        );
+    }
+    let refused = |amount: &str| {
+        nika_session_intelligence::ceilings::over_at_launch(
+            dir.path(),
+            &file,
+            None,
+            amount.parse().expect("an amount"),
+        )
+    };
+    assert!(
+        refused("0.10").is_some(),
+        "three times the last run is not enough"
+    );
+    let (_, _, options, _) = session.waiting_activation_choices().expect("rows");
+    for option in &options {
+        assert_eq!(refused(&option.key), None, "offered: {}", option.label);
+    }
+    let shown = (options.iter().find(|option| option.recommended)).expect("one recommended");
+    let out = session.turn("choisis pour moi");
+    let TurnOutcome::Proposal { preview, .. } = out else {
+        panic!("{out:?}")
+    };
+    let bound = format!("ceiling · ${} per scheduled run", shown.key);
+    assert!(preview.contains(&bound), "{bound}: {preview}");
+}
+
 /// « Active-le » with its cadence declares that cadence, the person's words read as they speak
 /// (live gauntlet r02/r05/r08, 2026-10-16): a city for the zone, a sentence for the missed run,
 /// a delegation after another clause for the ceiling.

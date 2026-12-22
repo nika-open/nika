@@ -172,6 +172,8 @@ fn answer_is_one_bounded_line_without_the_target() {
     let said = answer(400, wordy.as_bytes(), &slack).unwrap_or_default();
     assert!(said.ends_with('…'));
     assert!(said.chars().count() <= 401);
+    let said = answer(400, "word ".repeat(200).as_bytes(), &slack).unwrap_or_default();
+    assert!(said.ends_with("… (999 characters in full)"), "{said}");
 }
 
 #[test]

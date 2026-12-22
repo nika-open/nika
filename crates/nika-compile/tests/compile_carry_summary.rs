@@ -22,7 +22,8 @@ fn a_carried_summary_is_posted_as_its_json_text() {
     let out = compile(
         &CompileRequest::create(INTENT)
             .with_plan(plan)
-            .answer("model", r#""mock/echo""#),
+            .answer("model", r#""mock/echo""#)
+            .answer("effect.send.approval", r#""automatic""#),
     )
     .unwrap();
     let source = out.candidate.as_deref().expect("a candidate is assembled");

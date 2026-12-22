@@ -511,8 +511,10 @@ fn the_mirror_greets_each_adoption_rung_with_its_own_cta() {
     lan.providers[0].readiness.execution_locus = ExecutionLocus::Lan;
     let detected = render_human(&lan, glance, counts(), plain());
     assert!(
-        detected
-            .contains("state      ollama detected · unproven — start it, then nika doctor --ping"),
+        detected.contains(
+            "state      ollama detected · unproven — start it, then nika doctor --ping \
+             (checks keys too)"
+        ),
         "LocalDetected names the engine and the ping hand-off:\n{detected}"
     );
 
@@ -1393,8 +1395,9 @@ mod front_door_oracle {
     }
 
     /// `(group, cases, sha256)` captured from the pre-move code; never recomputed by the code under test.
-    /// A human case is hashed once its repository link is mapped back to the pre-move one
-    /// ([`with_the_pre_move_repository`]), so every other byte is still compared with it.
+    /// A human case is hashed once its repository link and its `--ping` offer are mapped back to
+    /// the pre-move ones ([`with_the_pre_move_repository`], [`with_the_pre_move_ping`]), so every
+    /// other byte is still compared with it.
     const EXPECTED: &[(&str, usize, &str)] = &[
         (
             "synthetic/empty",
@@ -1485,12 +1488,36 @@ mod front_door_oracle {
         text.replace(now, before)
     }
 
+    /// The offer of `nika doctor --ping` as the pre-move code wrote it: on the `local` row, and
+    /// without the keys it checks too (#2568). The offer is written once per case, in the glyphs
+    /// and the ink of its theme, and is mapped back in the same ones.
+    fn with_the_pre_move_ping(name: &str, text: &str) -> String {
+        let painted = Theme::new(true, false, false).paint(crate::display::theme::Role::Dim, "|");
+        let (open, close) = painted.split_once('|').expect("one mark");
+        let mut out = text.to_owned();
+        let mut mapped = 0;
+        for (dot, arrow) in [("·", "→"), ("-", "->")] {
+            for (open, close) in [("", ""), (open, close)] {
+                let now = format!(
+                    "{dot} none probed{close}\n             {open}{arrow} nika doctor --ping \
+                     (it also checks your keys)"
+                );
+                mapped += out.matches(&now).count();
+                let before = format!("{dot} none probed {arrow} nika doctor --ping");
+                out = out.replace(&now, &before);
+            }
+        }
+        assert_eq!(mapped, 1, "{name}: one offer, naming both jobs:\n{text}");
+        out
+    }
+
     #[test]
     fn the_front_door_renders_the_pre_move_bytes() {
         let mut cases: Vec<(String, String)> = human_cases(&human)
             .into_iter()
             .map(|(name, text)| {
                 let text = with_the_pre_move_repository(&name, &text);
+                let text = with_the_pre_move_ping(&name, &text);
                 (name, text)
             })
             .collect();

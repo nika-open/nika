@@ -174,6 +174,49 @@ fn an_altered_or_missing_value_is_never_read_back() {
     }
 }
 
+/// A journal of many lines that cite one kept value reads it back once, then again until the
+/// repeats reach their bound: past it a field keeps its digest and is named with the reason, and
+/// a value cited for the first time still comes back. The verifier, which holds no value, finds
+/// every one of them whole.
+#[test]
+fn a_value_cited_again_is_read_back_within_a_bound() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let value = page(1_500_000);
+    let (path, raw) = journal(tmp.path(), &run_of(&value));
+    let mut lines = raw.lines();
+    let (_, cited) = (lines.next(), lines.next().expect("the line that cites"));
+    let many = [cited; 40].join("\n");
+    let size = u64::try_from(serde_json::to_string(&value).expect("text").len()).expect("size");
+    // Each line cites two values, `output` and `outcome`: two are read back once, and the
+    // repeats of both stop once they hold more than six of the smaller one.
+    let read = || -> Vec<Event> {
+        (many.lines())
+            .map(|line| serde_json::from_str(line).expect("an event"))
+            .collect()
+    };
+    let mut bounded = read();
+    let report = super::rehydrate_within(&mut bounded, &path, 6 * size, |_, _| true);
+    assert_eq!(report.restored, 2 + 6, "{:?}", report.unresolved.first());
+    assert_eq!(report.unresolved.len(), 80 - 8);
+    let entry = report.unresolved.last().expect("one past the bound");
+    assert!(
+        entry.starts_with("task_completed.")
+            && entry.ends_with(" (cited again past what one journal may repeat)"),
+        "{entry}"
+    );
+    let left = bounded[39].str_field("output").expect("the field stays");
+    assert!(left.starts_with("sha256:") && left.len() == 71, "{left}");
+    assert!(
+        bounded[39].str_field(SPILLED_FIELDS).is_some(),
+        "still named"
+    );
+    // The bound a reader has admits all of them, and the verifier reads each value once.
+    assert_eq!(super::MAX_REPEATED_BYTES, 512 * 1024 * 1024);
+    let mut whole = read();
+    assert_eq!(rehydrate(&mut whole, &path).restored, 80);
+    assert!(unresolved_values(&many, &path).is_empty());
+}
+
 /// The bound still holds where no value can move: a line that stays over
 /// it is refused, the journal keeps its prefix and stops there.
 #[test]

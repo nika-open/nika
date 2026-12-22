@@ -271,6 +271,27 @@ pub(crate) fn refuse_interrupted(response: &InferResponse) -> Result<(), VerbAge
     })
 }
 
+/// Whether the API gave up holding the answer to the request's schema (Anthropic's models later
+/// than 5.5): the same request, sent again, can succeed.
+pub(crate) fn schema_not_held(response: &InferResponse) -> bool {
+    response.stop_reason == StopReason::Interrupted
+        && response.finish_reason_raw.as_deref() == Some("schema_enforcement_failed")
+}
+
+/// The final turn as the schema re-ask shows it back, without its tool-call blocks; `None` when
+/// nothing else is left (the dispatched tools and their results already carry the conversation).
+///
+/// A result-less `nika:done` (or any terminal tool call) rides the turn as an UNANSWERED
+/// `ToolUse`, and the re-ask is a tools-OFF turn that never responds to it: re-sending it to a
+/// strict provider (openai) is a 400 ("`tool_call_ids` did not have response messages").
+pub(crate) fn prose_of(final_response: &InferResponse) -> Option<Message> {
+    let prose: Vec<ContentBlock> = (final_response.content.iter())
+        .filter(|block| !matches!(block, ContentBlock::ToolUse { .. }))
+        .cloned()
+        .collect();
+    (!prose.is_empty()).then(|| Message::new(Role::Assistant, prose))
+}
+
 /// The ids of the calls a message cut at the output limit carries, when it carries any: none of
 /// them is dispatched, whatever its arguments look like (the finish field decides, never the
 /// text).

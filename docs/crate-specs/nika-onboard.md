@@ -38,7 +38,8 @@ keeps the hand · the proof inside the first minute):
   CREATED settings.json, never string-spliced), and the trace cover
   (`gitignore` — adds-only: create when absent · one marked section
   appended when the human's file lacks it · never a duplicate, so a
-  founded repo cannot commit its own `.nika/traces/` journals; a
+  founded repo cannot commit its own `.nika/traces/` journals nor the files
+  its runs keep under `.nika/quarantine/` and `.nika/originals/`; a
   `.gitignore` that is a link to a file inside the project is read, never
   written, and its row names the entries to add).
 - **`wizard`** — the founding conversation on the clack rail (recipe ·
@@ -104,11 +105,14 @@ shared by CLI,
 Session and Serve. Its text recall reads informative words (builder v8), a
 family's by their light French stem (« importées » meets « importer »): a row
 that shares only a stopword with the request (« the », « with ») is not
-recalled, and every row it does reach is still presented whole, with no count or
-byte quota. The build embeds the current release, the r3.5 Foundry
-release (`knowledge-0.123.0-r3.5-foundry-20261016`, profile r2, `policy-r2`,
+recalled. Every row it does reach is in the pack, with no count or byte quota; the
+pack also states the line that stands for each row that is not among the closest to
+the request (builder v9), which an author with no decision seat reads in its place.
+The build embeds the current release, the r3.6 Foundry
+release (`knowledge-0.129.0-r3.6-foundry-20261222`, profile r2, `policy-additive-1`,
 embedded whole from its directory and admitted against its issued snapshot), and
-retains the r3.2 release it replaced (`8d52df01…`, whole), the r2 release before it
+retains the r3.5 release it replaced (`b9406fa6…`, kept as what differs from it and
+rebuilt byte for byte), the r3.2 release (`8d52df01…`, whole), the r2 release before it
 (`1be7d610…`, whole), a8 and R3 for earlier pins
 (`knowledge::bundled`); a pin naming a release this build does not embed meets
 the strict door of its own profile, so its refusal names the identity. A current release
@@ -163,7 +167,8 @@ gate); the reader grants nothing.
 
 The Meaning view of an outcome's obligation ledger sat here as `compile::meaning` from
 2026-09-28 (moved from `nika-session`) until 2026-10-07, when it moved back to its only reader,
-`nika_session::meaning`, this crate then standing at its 15k prod-LOC wall. Its contract is
+`nika_session::meaning` (owned by `nika-session-change` since 2026-12-22), this crate then
+standing at its 15k prod-LOC wall. Its contract is
 written in `docs/crate-specs/nika-session.md`. This crate keeps the two verdict readings the view
 shares with the session, public: `compile::reading::judged_not_accepted` (the verifier answered
 the candidate and did not accept it) and `compile::round::last_verification` (the last semantic

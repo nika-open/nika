@@ -70,7 +70,7 @@ use nika_kernel::ai::provider::{
     ResponseFormat, Role, StopReason, TokenUsage,
 };
 use nika_kernel::http::HttpPostDyn;
-use nika_providers::{ProviderRegistry, TransportReport};
+use nika_providers::{ProviderRegistry, ResolvedProvider, TransportReport};
 
 pub use classify::{Classification, Classified};
 pub use errors::VerbInferError;
@@ -101,9 +101,10 @@ pub struct InferInput {
     pub schema: Option<serde_json::Value>,
     /// Extended-thinking token budget (spec `thinking.budget_tokens`).
     pub thinking_budget: Option<u32>,
-    /// Whether the task declares `thinking:` at all, enabled or not: a decision model refuses
-    /// it whatever it says (spec 02 §Decision models).
-    pub thinking: bool,
+    /// What the task's `thinking:` says of reasoning (its `enabled:`), sent where the provider
+    /// takes a switch; `None` without the block. A decision model refuses the block whatever it
+    /// says (spec 02 §Decision models).
+    pub thinking: Option<bool>,
     /// `classify:` — a bounded classification, its options rendered (spec 02 §Classification).
     pub classify: Option<Classification>,
     /// Whether the reply is judged as the model wrote it, with no rescue pass: set by the
@@ -141,7 +142,7 @@ impl InferInput {
             max_tokens: None,
             schema: None,
             thinking_budget: None,
-            thinking: false,
+            thinking: None,
             classify: None,
             exact: false,
             reasoning_effort: None,
@@ -472,7 +473,18 @@ impl<H> InferVerb<H> {
             .with_schema(input.schema.clone())
             .with_timeout(input.timeout)
             .with_effort(effort.clone());
-        let outcome = seat.run(request).await.map_err(direct_failure)?;
+        let outcome = match seat.run(request).await {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                let way = match &err {
+                    nika_harness::InferGradeError::Refused { .. } => {
+                        seat.way_out(way_out_wait(input.timeout)).await
+                    }
+                    _ => None,
+                };
+                return Err(direct_failure(with_way_out(err, way)));
+            }
+        };
         debug_assert_eq!(outcome.requested_model, requested_model);
         debug_assert!(outcome.usage_observed);
         let evidence = input
@@ -574,18 +586,20 @@ where
         }
     }
 
+    /// The provider that serves `model`.
+    fn resolved(&self, model: &str) -> Result<ResolvedProvider<H>, VerbInferError> {
+        (self.registry.resolve(model)).map_err(|source| VerbInferError::ModelResolution {
+            model: model.to_owned(),
+            source,
+        })
+    }
+
     /// The text or `schema:` lane: one model asked, its answer validated.
     async fn run_plain(&self, input: InferInput) -> Result<InferOutput, VerbInferError> {
         validate_params(&input)?;
         let validator = compiled_schema(&input)?;
         let model = input.model.as_deref().unwrap_or(&self.default_model);
-        let provider =
-            self.registry
-                .resolve(model)
-                .map_err(|source| VerbInferError::ModelResolution {
-                    model: model.to_owned(),
-                    source,
-                })?;
+        let provider = self.resolved(model)?;
         // B-5: a silent/mute local server refuses HERE — before any wire call.
         refuse_unlive_local(&self.registry, model)?;
         let wire = schema_wire(
@@ -634,6 +648,12 @@ where
             // R3-F1 (2026-07-29 audit · run 3 · the agent loop's own
             // `NIKA-AGENT-005` sibling): the usage-absence gate.
             refuse_unusable_response(&response, model, incurred(&usage_total, &transport_total))?;
+            // An answer the API could not hold to the schema is discarded and never shown back:
+            // the same request goes again, on the re-ask budget. The last one is the interruption.
+            let may_reask = attempts <= u32::from(self.schema_retry_budget);
+            if validator.is_some() && may_reask && schema_not_held(&response) {
+                continue;
+            }
             let text = response_text(&response);
             // A cut answer is never the output, never validated (NIKA-INFER-005).
             let spend = incurred(&usage_total, &transport_total);
@@ -657,7 +677,7 @@ where
                 }
                 structured::Validation::Invalid(errors) => {
                     let truncated = matches!(response.stop_reason, StopReason::MaxTokens);
-                    if truncated || attempts > u32::from(self.schema_retry_budget) {
+                    if truncated || !may_reask {
                         return Err(schema_failure(
                             attempts,
                             &errors,
@@ -927,6 +947,13 @@ fn refuse_cut_answer(
     })
 }
 
+/// Whether the API gave up holding the answer to the request's schema (Anthropic's models later
+/// than 5.5): the same request, sent again, can succeed.
+fn schema_not_held(response: &InferResponse) -> bool {
+    response.stop_reason == StopReason::Interrupted
+        && response.finish_reason_raw.as_deref() == Some("schema_enforcement_failed")
+}
+
 /// An answer the provider interrupted on its side (`StopReason::Interrupted`) is never the
 /// output: a provider call that failed (`NIKA-INFER-001`), transient, so the author's `retry:`
 /// decides. It carries no `partial_output`, which is the output cap's contract (NIKA-INFER-005).
@@ -1049,6 +1076,7 @@ fn build_request(
     request.temperature = input.temperature;
     request.max_tokens = input.max_tokens;
     request.thinking_budget = input.thinking_budget;
+    request.thinking = input.thinking;
     request.reasoning_effort = input.reasoning_effort;
     // The task `timeout:` rides every round-trip of this task (schema
     // retries included) — the OUTER attempt-loop budget still enforces
@@ -1120,15 +1148,51 @@ fn response_text(response: &InferResponse) -> String {
         .join("")
 }
 
+/// How long the seat's programs are asked who they are before a refusal is said without its
+/// other route: a quarter of the task's own `timeout:` at most, so the refusal is still told.
+#[cfg(feature = "access-harness")]
+fn way_out_wait(timeout: Option<std::time::Duration>) -> std::time::Duration {
+    const LONGEST: std::time::Duration = std::time::Duration::from_secs(10);
+    timeout.map_or(LONGEST, |limit| LONGEST.min(limit / 4))
+}
+
+/// A refused direct one-shot followed by the seat's other route, `way`, when this machine would
+/// admit it: what a person writes to take it. The refusal stays a refusal: no route is changed.
+#[cfg(feature = "access-harness")]
+fn with_way_out(
+    err: nika_harness::InferGradeError,
+    way: Option<String>,
+) -> nika_harness::InferGradeError {
+    match (err, way) {
+        (nika_harness::InferGradeError::Refused { witness }, Some(way)) => {
+            nika_harness::InferGradeError::Refused {
+                witness: format!("{witness} · {way}"),
+            }
+        }
+        (err, _) => err,
+    }
+}
+
 /// A direct one-shot's failure as the task's: an attestation that did not answer in time is
 /// unknown, never a refusal, so it is the transient session class (`NIKA-1804`) a task's
-/// `retry:` replays (NIK-385); every other failure is the harness access miss it was.
+/// `retry:` replays. A typed answer out of turns is a turn the seat served and did not finish,
+/// with no tool to call: a failed turn at its limit, never an access miss, which `retry:`
+/// replays too (#2576). Every other failure is the harness access miss it was.
 #[cfg(feature = "access-harness")]
 fn direct_failure(err: nika_harness::InferGradeError) -> VerbInferError {
+    use nika_kernel::ai::harness::{HarnessError, TurnFailureCategory};
     match err {
         nika_harness::InferGradeError::Unanswered { .. } => VerbInferError::Harness {
-            source: nika_kernel::ai::harness::HarnessError::Session {
+            source: HarnessError::Session {
                 reason: err.to_string(),
+            },
+        },
+        nika_harness::InferGradeError::Unfinished { .. } => VerbInferError::Harness {
+            source: HarnessError::TurnFailed {
+                category: TurnFailureCategory::Limit,
+                retry_offered: true,
+                reason: err.to_string(),
+                quota: None,
             },
         },
         err => VerbInferError::HarnessAccess {

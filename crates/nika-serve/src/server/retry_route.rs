@@ -18,10 +18,11 @@ use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
 use serde_json::Value;
 
-use super::error::{ApiError, ResponseBody};
+use super::error::{ApiError, ResponseBody, json_error};
+use super::retry::RefusedRetry;
 use super::route::{admission_error, collect_body, json_response};
 use super::{AppState, ServerError};
-use crate::job::{Retried, RetryAsk, RetryRefusal, is_replay, retryable};
+use crate::job::{Retried, RetryAsk, is_replay, retryable};
 use crate::{JobId, JobRecord, JobStoreError};
 
 /// Answer one retry request.
@@ -68,7 +69,7 @@ async fn retry(
         tokio::task::spawn_blocking(move || judge.retried(&record, world.as_deref(), &ask))
             .await
             .map_err(|_| ApiError::internal().into_response())?;
-    let retried = decided.map_err(refused)?;
+    let retried = decided.map_err(|refusal| refused(&refusal))?;
     let place = state
         .coordinator
         .place(owner.as_deref())
@@ -141,8 +142,8 @@ fn not_retryable() -> Response<ResponseBody> {
 }
 
 /// A decision that refuses the request, by its own word.
-fn refused(refusal: RetryRefusal) -> Response<ResponseBody> {
-    ApiError::new(StatusCode::CONFLICT, refusal.code(), refusal.message()).into_response()
+fn refused(refusal: &RefusedRetry) -> Response<ResponseBody> {
+    json_error(StatusCode::CONFLICT, refusal.code(), refusal.message())
 }
 
 fn store_error(error: &ServerError) -> Response<ResponseBody> {

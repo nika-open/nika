@@ -12,7 +12,7 @@
 //! percent-encoded, a space as `+` and as `%20`; hex in either case; and base64, standard and
 //! URL-safe, after 0, 1 and 2 preceding bytes. A raw, hex or base64 form is also found wrapped
 //! across lines, written as line breaks or as JSON `\n` escapes. A partial encoding is found by
-//! decoding the response, view by view over the whole text ([`views`]: percent, double percent,
+//! decoding the response, view by view over the whole text ([`nika_extract::echo_views`]: percent, double percent,
 //! JSON, both compositions, HTML entities), each decoded byte tied to the span it came from, a
 //! credential of hex digits looked for in either case. Object keys are scanned as well as
 //! values. Each hit becomes `***`, and the call's warning names the connection, the count and
@@ -27,12 +27,12 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+use nika_extract::echo_views as views;
 use nika_kernel::http::HttpResponse;
 use nika_kernel::io::http::RedirectHop;
 
 use crate::{BuiltinFailure, BuiltinOutcome};
 
-mod views;
 #[cfg(test)]
 mod views_tests;
 

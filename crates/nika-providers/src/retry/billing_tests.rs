@@ -419,3 +419,132 @@ fn a_complete_claude_reply_is_priced_at_its_admission_tariff() {
     assert_eq!(silent.known_estimate(), None);
     assert!(!silent.usage_complete);
 }
+
+/// A reply that spells the route's model in another way is that model's: a `models/` prefix,
+/// another letter case, a release number or date. Any other name keeps the call unknown, and so
+/// does the route's own name at another endpoint.
+#[test]
+fn another_spelling_of_the_model_prices_as_its_row() {
+    let good = route(OFFICIAL);
+    let answered = |named: &str, route: &BillingRoute| {
+        let mut r = response();
+        r.gen_ai.response_model = Some(named.into());
+        let call = observe(Some(route), Some(&r), None);
+        assert_eq!(call.response_model.as_deref(), Some(named));
+        assert_eq!(call.route.as_ref().expect("route").model, "deepseek-v4-pro");
+        call.known_estimate()
+    };
+    for named in [
+        "deepseek-v4-pro",
+        "DeepSeek-V4-Pro",
+        "models/deepseek-v4-pro",
+        "Models/DeepSeek-V4-Pro-0813",
+        "deepseek-v4-pro-001",
+        "deepseek-v4-pro-0813",
+        "deepseek-v4-pro-20260813",
+        "deepseek-v4-pro-2026-08-13",
+    ] {
+        assert_eq!(answered(named, &good), Some(Cost::new(69_520)), "{named}");
+    }
+    let gateway = route("https://gateway.example/v1/chat/completions");
+    assert_eq!(answered("deepseek-v4-pro-0813", &gateway), None);
+    for named in [
+        "",
+        "models/",
+        "deepseek-v4",
+        "deepseek-v4-flash",
+        "deepseek-v4-pro-lite",
+        "deepseek-v4-pro-latest",
+        "deepseek-v4-pro-08",
+        "deepseek-v4-pro-08135",
+        "deepseek-v4-pro0813",
+        "deepseek-v4-pro-0813-fast",
+        "deepseek-v4-pro-2026-8-013",
+        "deepseek-v4-pro-2026_08_13",
+        "deepseek-v4-prö",
+        "vendor/deepseek-v4-pro",
+    ] {
+        assert_eq!(answered(named, &good), None, "{named}");
+    }
+}
+
+/// A dated name the catalogue also prices counts at the dearer of the two rows: `gpt-4o` is
+/// $2.50 and $10 per million, its first release $5 and $15, in any letter case.
+#[test]
+fn a_dated_name_with_a_row_of_its_own_counts_at_the_dearer_price() {
+    let openai = "https://api.openai.com/v1/chat/completions";
+    let route = |model: &str| {
+        BillingRoute::new("openai".into(), model.into(), openai.into()).expect("route")
+    };
+    let first = "gpt-4o-2024-05-13";
+    for (named, cost, priced) in [
+        ("gpt-4o", 100 * 2_500 + 10 * 10_000, "gpt-4o"),
+        ("gpt-4o-2024-08-06", 100 * 2_500 + 10 * 10_000, "gpt-4o"),
+        (first, 100 * 5_000 + 10 * 15_000, first),
+        ("GPT-4o-2024-05-13", 100 * 5_000 + 10 * 15_000, first),
+    ] {
+        let mut r = response();
+        r.usage.cache_read_tokens = None;
+        r.gen_ai.response_model = Some(named.into());
+        let call = observe(Some(&route("gpt-4o")), Some(&r), None);
+        assert_eq!(call.known_estimate(), Some(Cost::new(cost)), "{named}");
+        let pricing: serde_json::Value =
+            serde_json::from_str(call.pricing.as_deref().expect("pricing")).expect("JSON");
+        assert_eq!(pricing["route"]["model"], priced, "{named}");
+        assert_eq!(pricing["kind"], "catalog_estimate_not_invoice", "{named}");
+    }
+}
+
+/// Past 272,000 input tokens `OpenAI` bills the whole request of a model with a window of
+/// 1,050,000 at twice the input and one and a half times the output, and Google its Pro models
+/// past 200,000. A row the catalogue holds no longer tier for gives no price there, whether the
+/// reply dates the model or not: 9.18 dollars for a call of 18.27 would pass a cap of 10. A model
+/// without a longer tier keeps its price.
+#[test]
+fn a_prompt_past_the_vendors_threshold_has_no_price() {
+    let tools = "gemini-3.1-pro-preview-customtools";
+    let google = "https://generativelanguage.googleapis.com/v1beta/models";
+    let estimate = |asked: &str, named: &str, input: u64| {
+        let (provider, endpoint) = if asked == tools {
+            ("gemini", format!("{google}/{tools}:generateContent"))
+        } else {
+            let openai = "https://api.openai.com/v1/chat/completions";
+            ("openai", openai.to_owned())
+        };
+        let route = BillingRoute::new(provider.into(), asked.into(), endpoint).expect("route");
+        let mut r = response();
+        r.usage = TokenUsage::new(input, 1_000);
+        r.gen_ai.response_model = Some(named.into());
+        let call = observe(Some(&route), Some(&r), None);
+        assert!(call.usage_complete, "{named}: the usage is kept");
+        let pricing: serde_json::Value =
+            serde_json::from_str(call.pricing.as_deref().expect("pricing")).expect("JSON");
+        let kind = if call.known_estimate().is_some() {
+            "catalog_estimate_not_invoice"
+        } else {
+            "unknown"
+        };
+        assert_eq!(pricing["kind"], kind, "{named} at {input}");
+        call.known_estimate()
+    };
+    // The nano-dollars of one input token and of one output token.
+    for (asked, named, input, output) in [
+        ("gpt-5.4", "gpt-5.4-2026-03-05", 2_500, 15_000),
+        ("gpt-5.4-pro", "gpt-5.4-pro-2026-03-05", 30_000, 180_000),
+        ("gpt-5.5-pro", "gpt-5.5-pro-2026-04-23", 30_000, 180_000),
+        ("gpt-5.4", "gpt-5.4", 2_500, 15_000),
+        ("gpt-5.6-terra", "gpt-5.6-terra", 2_000, 12_000),
+        ("gpt-5.6-luna", "gpt-5.6-luna", 200, 1_200),
+        (tools, tools, 2_000, 12_000),
+    ] {
+        let threshold = if asked == tools { 200_000 } else { 272_000 };
+        let within = Cost::new(i128::from(threshold) * input + 1_000 * output);
+        assert_eq!(estimate(asked, named, threshold), Some(within), "{named}");
+        for past in [threshold + 1, 300_000] {
+            assert_eq!(estimate(asked, named, past), None, "{named} at {past}");
+        }
+    }
+    let flat = Cost::new(300_000 * 2_000 + 1_000 * 8_000);
+    let priced = estimate("gpt-4.1", "gpt-4.1-2025-04-14", 300_000);
+    assert_eq!(priced, Some(flat));
+}

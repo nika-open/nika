@@ -357,6 +357,7 @@ fn run_with(
     let (mut ok, mut hits, mut sink) = (true, Vec::new(), VecSink::new());
     crate::settle::settle(
         finish,
+        bags,
         &mut settled,
         &mut ok,
         &mut hits,

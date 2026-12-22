@@ -25,6 +25,9 @@ pub(crate) enum LostVerdict {
     /// The job stays `interrupted`. A reason, when there is one to state,
     /// is the `code` of its `execution.interrupted` event.
     Stay(Option<RetryRefusal>),
+    /// The job stays `interrupted`, and its event says these words in the
+    /// place of the reason's own.
+    StayWith(RetryRefusal, String),
     /// A new attempt is queued.
     Queue {
         /// How the new attempt runs.
@@ -98,7 +101,12 @@ impl JobStore {
                     job.queue_next_attempt(mode, spend, bound, generations, &now)?;
                 }
                 LostVerdict::Stay(refusal) => {
-                    job.interrupt_lost(refusal, generations, &now)?;
+                    let said = refusal.map(|why| (why, why.message()));
+                    job.interrupt_lost(said, generations, &now)?;
+                    interrupted += 1;
+                }
+                LostVerdict::StayWith(why, words) => {
+                    job.interrupt_lost(Some((why, &words)), generations, &now)?;
                     interrupted += 1;
                 }
             }
@@ -143,7 +151,13 @@ impl JobStore {
             LostVerdict::Queue { mode, spend, bound } => {
                 job.queue_next_attempt(mode, spend, bound, None, &now)?;
             }
-            LostVerdict::Stay(refusal) => job.interrupt_lost(refusal, None, &now)?,
+            LostVerdict::Stay(refusal) => {
+                let said = refusal.map(|why| (why, why.message()));
+                job.interrupt_lost(said, None, &now)?;
+            }
+            LostVerdict::StayWith(why, words) => {
+                job.interrupt_lost(Some((why, &words)), None, &now)?;
+            }
         }
         let record = job.record.clone();
         self.persist(&state)?;
@@ -212,10 +226,11 @@ impl StoredJob {
         Ok(())
     }
 
-    /// The lost run stays what it is: evidence. The job is `interrupted`.
+    /// The lost run stays what it is: evidence. The job is `interrupted`,
+    /// and its event states the reason given with its words.
     fn interrupt_lost(
         &mut self,
-        refusal: Option<RetryRefusal>,
+        said: Option<(RetryRefusal, &str)>,
         generations: Option<(u64, Option<u64>)>,
         at: &EventInstant,
     ) -> Result<(), JobStoreError> {
@@ -230,9 +245,9 @@ impl StoredJob {
             })
         };
         name_generations(&mut payload, generations);
-        if let Some(refusal) = refusal {
+        if let Some((refusal, words)) = said {
             payload["code"] = Value::from(refusal.code());
-            payload["message"] = Value::from(refusal.message());
+            payload["message"] = Value::from(words);
         }
         let batch = ValidatedEventBatch::for_transition(std::slice::from_ref(&payload))?;
         self.record.status = JobStatus::Interrupted;

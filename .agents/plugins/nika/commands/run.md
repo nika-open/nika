@@ -30,8 +30,10 @@ and the secret stores are enforced, never asked: do not offer to lift one.
 **1 · Say what it will do, in plain words.** Run
 `"${CLAUDE_PLUGIN_ROOT}/scripts/nika-verdict.py" <file>` and show its
 lines as they are: what it reads, what it can reach, the model, the cost,
-whether it asks first, the verdict. If the script is unavailable, build
-the same lines yourself from `nika check <file> --json`. Never paste the
+whether it asks first, the verdict. Before the first real run on private
+files, say the model line again in your own words: who receives them, how
+long they are kept, whether they train a model. If the script is
+unavailable, build the same lines yourself from `nika check <file> --json`. Never paste the
 raw check output, and keep `NIKA-…` codes out of the message unless the
 user asks for the detail.
 
@@ -113,8 +115,9 @@ from step 1, and wait for the user's own answer. Then resume at once, giving
 again yourself the flags and every `--var` you passed (a resume that leaves
 one out is refused, exit 3, and names it):
 `nika run <file> <same flags and vars> --resume <trace_path> --answer <task>=<their answer>`.
-An answer is accepted for 15 minutes after the pause; when a background
-run paused longer ago than that, say that resuming will ask again.
+The card says until when an answer counts: 15 minutes after the pause for a
+`nika:prompt` question, no limit for a call an agent asks about. Past that
+time, say that resuming will ask again.
 **Never answer a question yourself**: permission to run is not an answer to
 a gate. Never pass `--answer` on your own initiative. If this gate stands
 on none of the grounds the gate rule gives (the authoring skill's

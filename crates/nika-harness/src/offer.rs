@@ -314,12 +314,13 @@ pub fn cut_on_char_boundary(text: &mut String, max: usize) {
 ///
 /// # Errors
 ///
-/// What a run on the same route meets before its prompt: the adapter is
-/// absent, silent or outside its pin ([`HarnessError::Unavailable`]), its
-/// identity or the completion profile is refused, or the session dies. A
-/// model, an effort or a tier the session does not list is never an error
-/// here: it is the answer ([`ModelOffer`], [`EffortOffer`],
-/// [`ServiceTierOffer`]).
+/// What a run on the same route meets before its prompt: the adapter cannot
+/// be started, ends before it answers or is outside its pin
+/// ([`HarnessError::Unavailable`]), its identity or the completion profile is
+/// refused, or the session dies or does not answer in time, whichever step
+/// was slow ([`HarnessError::Session`]). A model, an effort or a tier the
+/// session does not list is never an error here: it is the answer
+/// ([`ModelOffer`], [`EffortOffer`], [`ServiceTierOffer`]).
 pub async fn session_offer(
     seat: &str,
     profile: OfferProfile,
@@ -336,6 +337,34 @@ pub async fn session_offer(
         OfferProfile::Agent => harness,
     };
     harness.offer(model, timeout).await
+}
+
+/// How long the reading of one session's offer may take, the adapter's start included: the
+/// probe deadline, 30 seconds unless the machine sets `NIKA_HARNESS_PROBE_SECS` (#2486). The
+/// callers of [`session_offer`] pass it as their `timeout`, so that one variable governs every
+/// step before a prompt.
+#[must_use]
+pub fn reading_deadline() -> Duration {
+    crate::probe::deadline()
+}
+
+/// The failure of a reading whose deadline passed. The adapter started and did not answer in
+/// time: whichever step was slow (its `--version`, its profile listings, `initialize`, the
+/// offer), it is unknown and transient like every probe past its deadline (#2486). The variable
+/// that sets the wait is named when the wait is the one it sets.
+pub(crate) fn unreported(adapter: &str, timeout: Duration) -> HarnessError {
+    let remedy = if timeout == reading_deadline() {
+        format!("; {}", crate::probe::DEADLINE_REMEDY)
+    } else {
+        String::new()
+    };
+    HarnessError::Session {
+        reason: format!(
+            "adapter `{adapter}`: the session did not report its offer in {}s; it was \
+             ended{remedy}",
+            timeout.as_secs_f32()
+        ),
+    }
 }
 
 /// How a reading that had a deadline ends. `outcome` is what the reading
@@ -474,7 +503,7 @@ mod tests {
     }
 
     fn deadline_passed() -> HarnessError {
-        HarnessError::Unavailable {
+        HarnessError::Session {
             reason: "the session did not report its offer in 30s; it was ended".to_owned(),
         }
     }
@@ -501,12 +530,12 @@ mod tests {
     #[test]
     fn a_reading_that_fails_at_or_after_its_deadline_ends_as_the_deadline() {
         // A late poll saw the transport's idle bound before the reading's own deadline (a CI
-        // run did on 2026-11-10). A silent adapter is unavailable whichever timer was seen.
+        // run did on 2026-11-10). A silent adapter reads the same whichever timer was seen.
         let settled = settle_reading(Some(Err(idle_bound())), true, deadline_passed);
         assert!(
             matches!(
                 &settled,
-                Err(HarnessError::Unavailable { reason })
+                Err(HarnessError::Session { reason })
                     if reason == "the session did not report its offer in 30s; it was ended"
             ),
             "{settled:?}"
@@ -526,11 +555,39 @@ mod tests {
         );
     }
 
+    /// #2486 · past the reading's deadline an adapter is slow, not absent: transient. The remedy
+    /// is named on the wait it governs, and a wait below one second is never printed as `0s`.
+    #[test]
+    fn a_reading_past_its_deadline_is_transient_and_names_the_wait_it_had() {
+        let wait = reading_deadline();
+        let words = format!(
+            "adapter `codex`: the session did not report its offer in {}s; it was ended; \
+             `NIKA_HARNESS_PROBE_SECS` sets this wait, up to 600 seconds",
+            wait.as_secs()
+        );
+        let slow = unreported("codex", wait);
+        assert!(slow.is_transient(), "{slow:?}");
+        assert!(
+            matches!(&slow, HarnessError::Session { reason } if *reason == words),
+            "{slow:?}"
+        );
+        let short = unreported("codex", Duration::from_millis(600));
+        assert!(
+            matches!(&short, HarnessError::Session { reason } if reason
+                == "adapter `codex`: the session did not report its offer in 0.6s; it was ended"),
+            "{short:?}"
+        );
+    }
+
     #[test]
     fn a_reading_that_never_returned_ends_as_the_deadline() {
         let settled = settle_reading(None, true, deadline_passed);
         assert!(
-            matches!(&settled, Err(HarnessError::Unavailable { .. })),
+            matches!(
+                &settled,
+                Err(HarnessError::Session { reason })
+                    if reason == "the session did not report its offer in 30s; it was ended"
+            ),
             "{settled:?}"
         );
     }

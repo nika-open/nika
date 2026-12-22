@@ -361,6 +361,36 @@ tasks:
 
 // ─── typed outputs: the contract is enforced at run end (NIKA-VAR-009) ──────
 
+/// `$` is the end of the text: a file read with its last newline is not the digits its output
+/// declares, and the run says so at its end. The same text without the newline fits.
+#[tokio::test]
+async fn a_typed_output_is_judged_on_its_pattern_newline_included() {
+    let yaml = r#"
+nika: typed-out-pattern
+permits: { tools: ["nika:read"], fs: { read: ["./n.txt"] } }
+tasks:
+  n:
+    invoke: { tool: "nika:read", args: { path: "./n.txt" } }
+outputs:
+  count:
+    value: ${{ tasks.n.output }}
+    type: { string: { pattern: "^[0-9]+$" } }
+"#;
+    for (text, fits) in [("42", true), ("42\n", false)] {
+        let tools = MockToolExecutor::new().enqueue_ok(ToolResult::success("n", text));
+        let (outcome, events) =
+            run_to_events(yaml, MockShell::new(), tools, MockProvider::new("mock")).await;
+        assert_eq!(outcome.ok, fits, "{text:?}");
+        let refused = events.iter().find(|e| e.kind == EventKind::WorkflowFailed);
+        let detail = refused.and_then(|frame| str_field(frame, "detail"));
+        assert_eq!(
+            detail.is_some_and(|d| d.contains("NIKA-VAR-009") && d.contains("^[0-9]+$")),
+            !fits,
+            "{detail:?}"
+        );
+    }
+}
+
 /// Spec 01 §engine-MUST rule 6: a typed `outputs:` value that does not match
 /// its declared `type:` FAILS the run (the output half of the callable
 /// contract). The task succeeds (a number), but the output declares `string`

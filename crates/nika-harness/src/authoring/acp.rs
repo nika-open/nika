@@ -52,16 +52,20 @@ fn safe_error(error: &HarnessError) -> String {
 pub(crate) const MAX_ANSWER: usize = 512 * 1024;
 const NAME: &str = "@agentclientprotocol/claude-agent-acp";
 
-/// The claude-agent-acp releases the profile was measured on, newest first, each with whether a
-/// Session conversation (Nika's tool server mounted) was measured on it. 0.81.1 (2026-09 to
-/// 2026-12): every role. 0.118.1 (it bundles Claude Code 2.1.347, measured 2026-12-17 on a
-/// signed-in subscription): the one-shots, whose options (no tools, strict MCP, no settings,
+/// The claude-agent-acp releases the profile was measured on, the recommended one first, each
+/// with whether a Session conversation (Nika's tool server mounted) was measured on it. 0.81.1
+/// (2026-09 to 2026-12): every role. 0.118.1 (it bundles Claude Code 2.1.347, measured 2026-12-17
+/// on a signed-in subscription): the one-shots, whose options (no tools, strict MCP, no settings,
 /// one turn, nothing persisted) reach Claude Code as on 0.81.1 and whose turns send only the
 /// updates `judge_update` admits; and a conversation, whose MCP tool asks name the server and no
-/// tool, read by the call's announcement (`conversation::claude_update_ask`).
-const CLAUDE_MEASURED: [(&str, bool); 2] = [("0.118.1", true), ("0.81.1", true)];
+/// tool, read by the call's announcement (`conversation::claude_update_ask`). 0.119.0 (Claude
+/// Code 2.1.353, measured 2026-12-22 beside 0.118.1): every role, as on 0.118.1 (the same
+/// command lines, the same asks, no tool, no write and no instruction of the person in a
+/// one-shot). It sends a thought whole, when it ends, so it is admitted and not recommended
+/// (`HarnessBoundary::CLAUDE_AGENT_ACP_119`).
+const CLAUDE_MEASURED: [(&str, bool); 3] = [("0.118.1", true), ("0.119.0", true), ("0.81.1", true)];
 
-/// The newest claude-agent-acp release the profile was measured on.
+/// The claude-agent-acp release the profile names: the recommended one.
 const VERSION: &str = CLAUDE_MEASURED[0].0;
 
 /// Which role the audited profile serves. Only the words of a refusal differ: the identity
@@ -93,7 +97,7 @@ impl Completion {
 /// proven at spawn, and a read-only session mode).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Profile {
-    /// claude-agent-acp 0.118.1 and 0.81.1 ([`CLAUDE_MEASURED`]).
+    /// claude-agent-acp 0.118.1, 0.119.0 and 0.81.1 ([`CLAUDE_MEASURED`]).
     ClaudeCode,
     /// codex-acp 2.16.1 (codex 0.178.0) and 1.13.1 (codex 0.156.1).
     Codex,
@@ -124,12 +128,12 @@ impl Profile {
         }
     }
 
-    /// The newest adapter version the profile was audited on.
+    /// The adapter version the profile names, one it was audited on.
     pub(crate) const fn version(self) -> &'static str {
         self.identity().1
     }
 
-    /// Every adapter version the profile was audited on for `role`, newest first: a
+    /// Every adapter version the profile was audited on for `role`, the one it names first: a
     /// conversation only where one was measured.
     pub(crate) fn versions(self, role: Completion) -> Vec<&'static str> {
         match self {
@@ -200,7 +204,7 @@ impl OneShot {
         }
     }
 
-    /// The newest adapter version the profile was audited on.
+    /// The adapter version the profile names, one it was audited on.
     pub(crate) const fn version(self) -> &'static str {
         self.profile.version()
     }

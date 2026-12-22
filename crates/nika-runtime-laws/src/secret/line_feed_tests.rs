@@ -17,14 +17,14 @@ use serde_json::{Value, json};
 use super::*;
 
 /// The run's secrets, each under a name of its own.
-fn resolved(values: &[&str]) -> BTreeMap<String, Value> {
+pub(super) fn resolved(values: &[&str]) -> BTreeMap<String, Value> {
     (values.iter().enumerate())
         .map(|(n, value)| (format!("s{n}"), Value::String((*value).to_owned())))
         .collect()
 }
 
 /// The text of the field `key` once one event carrying `text` there crossed the sink.
-fn sunk(values: &[&str], key: &'static str, text: &str) -> String {
+pub(super) fn sunk(values: &[&str], key: &'static str, text: &str) -> String {
     let event = Event::new(
         EventId::new(uuid::Uuid::nil()),
         Timestamp::from_unix_ms(0),
@@ -44,14 +44,14 @@ fn sunk(values: &[&str], key: &'static str, text: &str) -> String {
 }
 
 /// `text` as a returned value once the run's `outputs:` scrub went over it.
-fn returned(values: &[&str], text: &str) -> Value {
+pub(super) fn returned(values: &[&str], text: &str) -> Value {
     let mut outputs = BTreeMap::from([("v".to_owned(), json!(text))]);
     scrub_outputs(&mut outputs, &resolved(values));
     outputs.remove("v").expect("the value")
 }
 
 /// A key of twenty bytes, wider than the bound under which only the payload fields are scrubbed.
-const KEY: &str = "sk-live-7c3a9e1f5b2d";
+pub(super) const KEY: &str = "sk-live-7c3a9e1f5b2d";
 
 /// Line feeds between a secret's bytes, in a plain text: the secret is masked from its first
 /// byte to its last, the line feeds inside included, in a payload field, in any other field and

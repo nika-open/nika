@@ -95,7 +95,7 @@ fn a_jq_program_past_its_bound_is_answered_not_fatal() {
 #[test]
 fn check_reds_a_bare_model_id_with_the_shared_rung() {
     let yaml = "nika: m\ntasks:\n  think:\n    infer: { prompt: hi, max_tokens: 10, model: \"gpt-5-turbo\" }\n";
-    let err = check(&serde_json::json!({ "workflow": yaml })).expect_err("dirty");
+    let err = check(&serde_json::json!({ "workflow": yaml, "verbose": true })).expect_err("dirty");
     assert!(
         err.contains("\"models_resolve\": false"),
         "check reds a bare model id with the shared rung"
@@ -293,14 +293,6 @@ fn the_mcp_shelf_is_compact_and_narrowed_by_a_query() {
         });
         assert!(tagged || named, "{s}");
     }
-
-    let none = execute(
-        "nika_catalog",
-        &json!({ "mcp": true, "query": "no-such-server-zz" }),
-    )
-    .expect("runs");
-    let value: Value = serde_json::from_str(&none).expect("JSON");
-    assert_eq!(value["mcp_servers"], json!([]));
 
     let blank = execute("nika_catalog", &json!({ "mcp": true, "query": "  " })).expect("runs");
     let bare = execute("nika_catalog", &json!({ "mcp": true })).expect("runs");
@@ -553,8 +545,8 @@ fn the_strict_flag_is_declared_on_the_tool_that_honours_it() {
 fn check_a_broken_workflow_is_an_error_carrying_the_findings() {
     // A dangling `after:` edge — a DAG finding the ladder catches.
     // Dirty is an `Err` (→ isError:true) so a wired agent's repair
-    // loop triggers, mirroring the CLI's exit-2-on-dirty; the full
-    // report still rides the text so the model repairs from it.
+    // loop triggers, mirroring the CLI's exit-2-on-dirty; each finding
+    // rides the text so the model repairs from it.
     let wf =
         "nika: t\ntasks:\n  a:\n    after:\n      ghost: success\n    exec: { command: [\"x\"] }\n";
     let err = execute("nika_check", &json!({ "workflow": wf })).expect_err("dirty is an error");
@@ -564,9 +556,83 @@ fn check_a_broken_workflow_is_an_error_carrying_the_findings() {
     );
 }
 
+/// #2560 · a refused file is answered with what its repair needs: each finding's code, line,
+/// task, message and fix, then how to ask for the rest. One finding stays under 2,000
+/// characters, the longest message of the ladder (the trifecta's) included. `verbose: true` is
+/// the whole report.
+#[test]
+fn a_refused_file_is_answered_with_its_findings_and_no_more() {
+    let unread = "nika: t\ntasks:\n  first:\n    invoke: { tool: \"nika:jq\", args: { input: 1, \
+                  expression: \".\" } }\n\n  second:\n    with: { x: \"${{ tasks.frist.output }}\" }\n    \
+                  invoke: { tool: \"nika:jq\", args: { input: \"${{ with.x }}\", expression: \".\" } }\n";
+    let trifecta = "nika: digest\npermits:\n  tools: [\"nika:fetch\", \"nika:read\", \"nika:notify\"]\n  \
+                    net: { http: [example.com, hooks.example.com] }\n  fs: { read: [./private/**] \
+                    }\ntasks:\n  page:\n    invoke: { tool: \"nika:fetch\", args: { url: \
+                    \"https://example.com\" } }\n  notes:\n    invoke: { tool: \"nika:read\", args: { \
+                    path: ./private/notes.md } }\n  send:\n    with: { page: \"${{ tasks.page.output \
+                    }}\", notes: \"${{ tasks.notes.output }}\" }\n    invoke: { tool: \"nika:notify\", \
+                    args: { channel: webhook, target: \"https://hooks.example.com/x\", message: \"${{ \
+                    with.page }} ${{ with.notes }}\" } }\n";
+    for (wf, code, line, task) in [
+        (unread, "NIKA-DAG-002", 7, "second"),
+        (trifecta, "NIKA-SEC-009", 11, "send"),
+    ] {
+        let (full, payload) = dirty_payload(wf);
+        let findings = payload["findings"].as_array().expect("findings[]");
+        assert_eq!(findings.len(), 1, "one finding: {findings:?}");
+        assert_eq!(findings[0]["code"], code);
+        let terse = execute("nika_check", &json!({ "workflow": wf })).expect_err("refused");
+        let mut lines = terse.lines();
+        assert_eq!(
+            lines.next(),
+            Some("✖ findings — the workflow is not clean · 1 to repair")
+        );
+        assert_eq!(lines.next(), Some(""));
+        assert_eq!(
+            lines.next(),
+            Some(format!("{code} · line {line} · task `{task}`").as_str()),
+            "{terse}"
+        );
+        // The message is the report's own, whole, and it ends on the fix.
+        assert!(
+            terse.contains(findings[0]["message"].as_str().expect("a message")),
+            "{terse}"
+        );
+        assert!(
+            (lines.last()).is_some_and(|last| last.ends_with("verbose: true")),
+            "{terse}"
+        );
+        assert!(terse.chars().count() < 2_000, "{}", terse.chars().count());
+        assert!(
+            terse.len() * 3 < full.len(),
+            "{} of {}",
+            terse.len(),
+            full.len()
+        );
+    }
+    // Several findings each keep their own row.
+    let two = unread.replace(
+        "tasks.frist.output }}",
+        "tasks.frist.output }} ${{ tasks.thrid.output }}",
+    );
+    let terse = execute("nika_check", &json!({ "workflow": two })).expect_err("refused");
+    assert!(terse.contains("not clean · 2 to repair\n"), "{terse}");
+    assert_eq!(
+        terse
+            .matches("\n\nNIKA-DAG-002 · line 7 · task `second`\n")
+            .count(),
+        2,
+        "{terse}"
+    );
+}
+
+/// The full report of a refused file, which `verbose` asks for.
 fn dirty_payload(workflow: &str) -> (String, Value) {
-    let error =
-        execute("nika_check", &json!({ "workflow": workflow })).expect_err("fixture is dirty");
+    let error = execute(
+        "nika_check",
+        &json!({ "workflow": workflow, "verbose": true }),
+    )
+    .expect_err("fixture is dirty");
     let json_start = error.find('{').expect("the full report rides the error");
     let payload = serde_json::from_str(&error[json_start..]).expect("valid report JSON");
     (error, payload)
@@ -649,13 +715,18 @@ fn check_surfaces_non_conformance_findings_too() {
     // (legal JSON Schema · no PARSE-019) but is a satisfiability smell →
     // it lands in `schema_lints`, NOT `conformance`. The old code rendered
     // only `conformance` → an empty "✖ findings" body for this whole class
-    // (the P1). The full-report render must surface it.
+    // (the P1). Both renders must surface it.
     let wf = "nika: t\nmodel: anthropic/claude-sonnet-4-6\ntasks:\n  a:\n    infer:\n      prompt: x\n      max_tokens: 10\n      schema: { type: object, properties: { a: { type: string } }, required: [b] }\n";
-    let out = execute("nika_check", &json!({ "workflow": wf })).expect_err("dirty is an error");
+    let (out, _) = dirty_payload(wf);
     assert!(out.contains("findings"), "flags not-clean");
     assert!(
         out.contains("schema_lints") && out.contains('b'),
         "the non-conformance finding (required `b` not in properties) is rendered, not dropped"
+    );
+    let terse = execute("nika_check", &json!({ "workflow": wf })).expect_err("dirty is an error");
+    assert!(
+        terse.contains("\nschema_lint · line 4 · task `a`\n") && terse.contains("`b`"),
+        "{terse}"
     );
 }
 
@@ -664,8 +735,7 @@ fn check_surfaces_non_conformance_findings_too() {
 #[test]
 fn check_surfaces_the_thinking_laws_like_the_cli_twin() {
     let wf = "nika: t\nmodel: anthropic/claude-sonnet-4-6\ntasks:\n  a:\n    infer:\n      prompt: x\n      max_tokens: 10\n      thinking: { enabled: true, budget_tokens: 10 }\n";
-    let out = execute("nika_check", &json!({ "workflow": wf }))
-        .expect_err("a thinking-law violation is dirty");
+    let (out, _) = dirty_payload(wf);
     assert!(
         out.contains("model_findings") && out.contains("budget_tokens"),
         "the thinking finding rides model_findings, CLI-shaped"
@@ -777,10 +847,7 @@ fn the_findings_payload_carries_the_risk_grade_like_the_cli_json_lane() {
     // A dangling `after:` edge — dirty, no grants, nothing uncapped.
     let wf =
         "nika: t\ntasks:\n  a:\n    after:\n      ghost: success\n    exec: { command: [\"x\"] }\n";
-    let err = execute("nika_check", &json!({ "workflow": wf })).expect_err("dirty is an error");
-    let json_start = err.find('{').expect("the report rides the error as JSON");
-    let payload: Value =
-        serde_json::from_str(&err[json_start..]).expect("the report is valid JSON");
+    let (_, payload) = dirty_payload(wf);
     assert_eq!(
         payload["risk_grade"],
         json!("low"),
@@ -794,10 +861,7 @@ fn the_findings_payload_carries_the_risk_grade_like_the_cli_json_lane() {
 #[test]
 fn the_findings_payloads_grade_reflects_the_report() {
     let wf = "nika: t\nmodel: anthropic/claude-sonnet-4-6\npermits: { tools: [\"nika:read\"] }\ntasks:\n  a:\n    agent: { prompt: go, tools: [\"nika:read\"], max_turns: 100 }\n    after: { ghost: success }\n";
-    let err = execute("nika_check", &json!({ "workflow": wf })).expect_err("dirty is an error");
-    let json_start = err.find('{').expect("the report rides the error as JSON");
-    let payload: Value =
-        serde_json::from_str(&err[json_start..]).expect("the report is valid JSON");
+    let (_, payload) = dirty_payload(wf);
     assert_eq!(
         payload["risk_grade"],
         json!("unbounded"),

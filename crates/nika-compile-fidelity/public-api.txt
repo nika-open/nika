@@ -335,15 +335,17 @@ pub fn nika_compile_fidelity::fidelity::asked_readings(intent: &str, doc: core::
 pub fn nika_compile_fidelity::fidelity::clarified_sources(answers: &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> alloc::vec::Vec<alloc::string::String>
 pub fn nika_compile_fidelity::fidelity::covers(entry: &str, path: &str) -> bool
 pub fn nika_compile_fidelity::fidelity::depends_on(doc: &serde_json::value::Value, task: &str, roots: &[alloc::string::String]) -> bool
-pub fn nika_compile_fidelity::fidelity::dropped_effects(plan: &nika_compile_reader::plan::Plan, doc: &serde_json::value::Value, out: &mut alloc::vec::Vec<nika_compile_fidelity::fidelity::Diagnostic>)
+pub fn nika_compile_fidelity::fidelity::dropped_effects(intent: &str, plan: &nika_compile_reader::plan::Plan, doc: &serde_json::value::Value, out: &mut alloc::vec::Vec<nika_compile_fidelity::fidelity::Diagnostic>)
 pub fn nika_compile_fidelity::fidelity::effect_and_gate_tasks(doc: &serde_json::value::Value) -> (alloc::vec::Vec<alloc::string::String>, alloc::vec::Vec<alloc::string::String>)
+pub fn nika_compile_fidelity::fidelity::files_per_item(plan: &nika_compile_reader::plan::Plan) -> impl core::iter::traits::iterator::Iterator<Item = &nika_compile_reader::plan::Effect>
 pub fn nika_compile_fidelity::fidelity::invented(intent: &str, literals: &[alloc::string::String], allowed: &[alloc::string::String], out: &mut alloc::vec::Vec<nika_compile_fidelity::fidelity::Diagnostic>)
-pub fn nika_compile_fidelity::fidelity::invented_except(intent: &str, literals: &[alloc::string::String], (allowed, covered): (&[alloc::string::String], &[alloc::string::String]), out: &mut alloc::vec::Vec<nika_compile_fidelity::fidelity::Diagnostic>)
+pub fn nika_compile_fidelity::fidelity::invented_except(intent: &str, literals: &[alloc::string::String], (allowed, covered, name): (&[alloc::string::String], &[alloc::string::String], &str), out: &mut alloc::vec::Vec<nika_compile_fidelity::fidelity::Diagnostic>)
 pub fn nika_compile_fidelity::fidelity::invented_gates(plan: &nika_compile_reader::plan::Plan, doc: &serde_json::value::Value, out: &mut alloc::vec::Vec<nika_compile_fidelity::fidelity::Diagnostic>)
 pub fn nika_compile_fidelity::fidelity::laws(intent: &str, plan: &nika_compile_reader::plan::Plan, doc: &serde_json::value::Value, allowed: &[alloc::string::String], waived: &[alloc::string::String], clarified: &[alloc::string::String], out: &mut alloc::vec::Vec<nika_compile_fidelity::fidelity::Diagnostic>)
 pub fn nika_compile_fidelity::fidelity::laws_answered(intent: &str, plan: &nika_compile_reader::plan::Plan, doc: &serde_json::value::Value, (answers, covered): (&alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>, &[alloc::string::String]), world: core::option::Option<&serde_json::value::Value>, out: &mut alloc::vec::Vec<nika_compile_fidelity::fidelity::Diagnostic>)
 pub fn nika_compile_fidelity::fidelity::laws_observed(intent: &str, plan: &nika_compile_reader::plan::Plan, doc: &serde_json::value::Value, allowed: &[alloc::string::String], waived: &[alloc::string::String], clarified: &[alloc::string::String], world: core::option::Option<&serde_json::value::Value>, out: &mut alloc::vec::Vec<nika_compile_fidelity::fidelity::Diagnostic>)
 pub fn nika_compile_fidelity::fidelity::laws_resolved(intent: &str, plan: &nika_compile_reader::plan::Plan, doc: &serde_json::value::Value, (allowed, covered): (&[alloc::string::String], &[alloc::string::String]), waived: &[alloc::string::String], clarified: &[alloc::string::String], world: core::option::Option<&serde_json::value::Value>, out: &mut alloc::vec::Vec<nika_compile_fidelity::fidelity::Diagnostic>)
+pub fn nika_compile_fidelity::fidelity::local_deletes<'a>(intent: &'a str, plan: &'a nika_compile_reader::plan::Plan) -> impl core::iter::traits::iterator::Iterator<Item = &'a nika_compile_reader::plan::Effect>
 pub fn nika_compile_fidelity::fidelity::prohibitions(plan: &nika_compile_reader::plan::Plan, doc: &serde_json::value::Value, out: &mut alloc::vec::Vec<nika_compile_fidelity::fidelity::Diagnostic>)
 pub fn nika_compile_fidelity::fidelity::quoted_open_name(intent: &str, words: &str) -> core::option::Option<nika_compile_fidelity::fidelity::OpenName>
 pub fn nika_compile_fidelity::fidelity::raw_text_as_records(doc: &serde_json::value::Value, out: &mut alloc::vec::Vec<nika_compile_fidelity::fidelity::Diagnostic>)
@@ -354,6 +356,9 @@ pub fn nika_compile_fidelity::fidelity::stated_routes(intent: &str, doc: &serde_
 pub fn nika_compile_fidelity::fidelity::strings(value: &serde_json::value::Value, out: &mut alloc::vec::Vec<alloc::string::String>)
 pub fn nika_compile_fidelity::fidelity::tool_of<'a>(doc: &'a serde_json::value::Value, task: &str) -> &'a str
 pub fn nika_compile_fidelity::fidelity::unbound_final_gate(plan: &nika_compile_reader::plan::Plan) -> bool
+pub fn nika_compile_fidelity::fidelity::ungated_removals(doc: &serde_json::value::Value) -> alloc::vec::Vec<alloc::string::String>
+pub fn nika_compile_fidelity::fidelity::ungated_sends(doc: &serde_json::value::Value) -> alloc::vec::Vec<alloc::string::String>
+pub fn nika_compile_fidelity::fidelity::unheeded(doc: &serde_json::value::Value) -> alloc::vec::Vec<alloc::string::String>
 pub fn nika_compile_fidelity::fidelity::unsettled_performed(plan: &nika_compile_reader::plan::Plan, doc: &serde_json::value::Value) -> alloc::vec::Vec<alloc::string::String>
 pub mod nika_compile_fidelity::grounding
 pub mod nika_compile_fidelity::grounding::semantic
@@ -480,7 +485,7 @@ pub fn nika_compile_fidelity::grounding::seen(row: core::option::Option<&serde_j
 pub fn nika_compile_fidelity::grounding::seen_in(world: core::option::Option<&serde_json::value::Value>, row: core::option::Option<&serde_json::value::Value>) -> core::option::Option<nika_compile_fidelity::grounding::Seen>
 pub mod nika_compile_fidelity::literal
 pub mod nika_compile_fidelity::literal::answered
-pub fn nika_compile_fidelity::literal::answered::grant_host(after: &mut serde_json::value::Value, slug: &str, value: &serde_json::value::Value) -> bool
+pub fn nika_compile_fidelity::literal::answered::grant_host(after: &mut serde_json::value::Value, slug: &str, value: &serde_json::value::Value) -> core::option::Option<alloc::string::String>
 pub fn nika_compile_fidelity::literal::answered::grant_paths(after: &mut serde_json::value::Value, side: &str, keys: &[&str], introduced: &[alloc::string::String]) -> bool
 pub fn nika_compile_fidelity::literal::fill_slot(node: &mut serde_json::value::Value, answer: serde_json::value::Value) -> bool
 pub fn nika_compile_fidelity::literal::has_expression(value: &serde_json::value::Value) -> bool

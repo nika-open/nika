@@ -58,6 +58,19 @@ pub enum ServerError {
     /// The held workflow registry could not be opened.
     #[error("workflow registry could not be opened: {0}")]
     WorkflowRoot(io::ErrorKind),
+    /// The served folder is not inside the resident's project; nothing was bound.
+    #[error(
+        "the served folder (--workflows) is outside the project root: move it into the project, \
+         or start `nika serve` in the project that holds it"
+    )]
+    WorkflowRootOutsideProject,
+    /// The served folder's place cannot be read, or its name is not UTF-8, so
+    /// no workflow under it has a name; nothing was bound.
+    #[error(
+        "the served folder (--workflows) cannot be named from the project root: its path must be \
+         readable and UTF-8"
+    )]
+    WorkflowRootUnnamed,
     /// Durable job state refused startup or mutation.
     #[error("durable job state refused: {0}")]
     JobStore(#[from] JobStoreError),
@@ -314,7 +327,9 @@ const ROUTES: [&str; 3] = ["/v1/cost-reviews", "/v2/cost-reviews", "/v1/jobs"];
 
 /// The one public-message bound (job records use it too): path-like tokens
 /// are dropped, except an exact route literal once trailing punctuation is
-/// trimmed; at most 240 bytes, cut on a character boundary.
+/// trimmed; past the service's bound the text ends on a word and says it was
+/// cut ([`nika_service_execution::bounded_message`], which leaves a message
+/// the run already bounded as it is).
 pub(crate) fn bound_message(raw: &str) -> String {
     let mut out = String::new();
     for token in raw.split_whitespace() {
@@ -326,12 +341,8 @@ pub(crate) fn bound_message(raw: &str) -> String {
             out.push(' ');
         }
         out.push_str(token);
-        if out.len() >= 240 {
-            nika_service_execution::offer::cut_on_char_boundary(&mut out, 240);
-            break;
-        }
     }
-    out
+    nika_service_execution::bounded_message(out, None)
 }
 
 #[cfg(test)]
@@ -362,15 +373,27 @@ mod bound_tests {
         assert_eq!(bound_message(r"at C:\Users\x now"), "at now");
     }
 
-    /// A reason is cut on a character boundary: a character across byte 240 is dropped whole.
+    /// A sentence of a few hundred bytes is whole (#2422). Past the bound it ends on a whole
+    /// word and says so, and one oversized word is cut on a character boundary.
     #[test]
-    fn a_reason_is_cut_on_a_character_boundary() {
-        // 239 ASCII bytes, then `€` (3 bytes) spans bytes 239 to 241.
-        let raw = format!("{}€ tail", "a".repeat(239));
-        assert_eq!(bound_message(&raw), "a".repeat(239));
-        let wide = "€".repeat(200);
-        let cut = bound_message(&wide);
-        assert!(cut.len() <= 240, "{}", cut.len());
-        assert_eq!(cut, "€".repeat(80));
+    fn a_reason_is_whole_up_to_the_bound_and_a_cut_one_says_so() {
+        let sentence = format!(
+            "NIKA-CAP-001: the file {} is not served",
+            "names it ".repeat(60)
+        );
+        let sentence = sentence.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(sentence.len() > 500, "{}", sentence.len());
+        assert_eq!(bound_message(&sentence), sentence);
+
+        let cut = bound_message(&"word ".repeat(400));
+        assert!(cut.len() <= 1_024, "{}", cut.len());
+        assert!(cut.ends_with(" word … [cut]"), "{cut}");
+        assert_eq!(bound_message(&cut), cut, "a second pass changes nothing");
+
+        let wide = bound_message(&"€".repeat(600));
+        let kept = wide.strip_suffix(" … [cut]").expect("the marker ends it");
+        assert!(wide.len() <= 1_024, "{}", wide.len());
+        assert!(kept.chars().all(|c| c == '€'), "{kept}");
+        assert!(kept.len() > 1_000, "the room is used: {}", kept.len());
     }
 }

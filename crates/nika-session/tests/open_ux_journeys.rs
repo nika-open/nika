@@ -60,13 +60,13 @@ mod shown_result_journeys;
 mod two_output_journeys;
 
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use peer::{Kind, Peer, Seen};
 use scenarios::{
-    ACCEPT, ALGOLIA, ALREADY, CODE, CODE_REQUEST, DEFLECT, DELEGATION, DIGEST, EMPTY,
+    ACCEPT, ALGOLIA, ALREADY, CODE, CODE_REQUEST, COUNT, DEFLECT, DELEGATION, DIGEST, EMPTY,
     FIX_AFTER_DISCARD, FOLLOWED, HACKER_NEWS, LE_MONDE, LE_MONDE_WORDS, OUTPUT_WORDS, RENAMED,
     REPAIRING, REQUEST, SAVE_AND_RUN, STEER_B, STEERED, STILL_HERE, STILL_THERE, TEAM_HOOK,
     TECHCRUNCH, THEN_C, THEN_STOP, TRIED_ON, UNRESOLVED, WHY, YC_BLOG, scenario,
@@ -1153,7 +1153,7 @@ fn a_candidate_its_judge_doubts_goes_back_to_the_author_and_is_not_asked_again()
     assert_eq!(
         step["outcome"]["text"],
         format!(
-            "{REPAIRING}\n\nRien n'a été proposé, enregistré ni lancé pendant ce tour : la vérification de Nika a refusé le brouillon."
+            "{REPAIRING}\n\nRien n'a été proposé, enregistré ni lancé pendant ce tour : le brouillon passe `nika check`, mais Nika n'a pas pu confirmer qu'il fait ce que vous avez demandé. Le brouillon reste dans cette conversation."
         ),
         "{step}"
     );
@@ -1175,6 +1175,30 @@ fn a_candidate_its_judge_doubts_goes_back_to_the_author_and_is_not_asked_again()
         0,
         "the same bytes ask the judge nothing"
     );
+}
+
+/// The draft a verification held although its own check is clean is not lost: the person is
+/// told so, and where the exact bytes are kept, outside their project.
+#[test]
+fn a_draft_that_passes_its_check_is_named_to_the_person_when_it_is_held() {
+    let journey = run("doubted_candidate_kept");
+    let step = journey.step(0);
+    assert_eq!(step["outcome"]["kind"], "reply", "{step}");
+    let said = step["outcome"]["text"].as_str().unwrap();
+    assert!(
+        said.contains("le brouillon passe `nika check`, mais Nika n'a pas pu confirmer"),
+        "{said}"
+    );
+    let kept = (said.split("Le brouillon est gardé dans `").nth(1))
+        .and_then(|rest| rest.split('`').next())
+        .unwrap_or_else(|| panic!("the kept draft is named: {said}"));
+    assert!(said.ends_with("`, hors de votre projet."), "{said}");
+    assert_eq!(
+        std::fs::read_to_string(kept).unwrap(),
+        COUNT,
+        "the exact bytes the check passed"
+    );
+    assert!(!Path::new(kept).starts_with(journey.dir.path().join("project")));
 }
 
 /// The author's request after its `n`-th tool call returned: what that call answered.

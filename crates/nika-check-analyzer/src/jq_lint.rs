@@ -134,7 +134,8 @@ fn compile(program: &str, vars: &[String]) -> Result<(), Refusal> {
     let funs = jaq_core::funs::<JustLut<Val>>()
         .chain(jaq_std::funs())
         .chain(jaq_json::funs())
-        .filter(|f| nika_cap::install_jq_native(f.0));
+        .filter(|f| nika_cap::install_jq_native(f.0))
+        .chain(engine_natives());
     let arena = Arena::default();
     let modules = Loader::new(defs)
         .load(
@@ -153,6 +154,16 @@ fn compile(program: &str, vars: &[String]) -> Result<(), Refusal> {
         .compile(modules)
         .map(|_| ())
         .map_err(|errs| Refusal::Undefined(undefined_names(&errs)))
+}
+
+/// The engine's own natives, by name and arity: a program is compiled here and never run.
+fn engine_natives() -> impl Iterator<Item = jaq_core::native::Fun<JustLut<Val>>> {
+    use jaq_core::native::{bome, run, v};
+    nika_cap::JQ_ENGINE_NATIVES.iter().map(|(name, arity)| {
+        run((*name, v(*arity), |_| {
+            bome(Err(jaq_core::Error::str("the checker runs no program")))
+        }))
+    })
 }
 
 /// The std shadows the runtime chains after jaq-json ([`nika_cap::JQ_STD_SHADOWS`]), parsed as

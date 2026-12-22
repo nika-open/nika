@@ -9,7 +9,7 @@
 //! loop calls them during a turn, an ACP agent reaches them over MCP on the tool server's
 //! thread, and between turns no call reaches a capability.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use nika_compile_fidelity::fidelity::resolution::Resolution;
@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 
 use nika_session_agent::conversation::{Acts, Citations, Conversation, Pick, edited};
 
+use super::held::Held;
 use super::proof::{Judged, Shown};
 use crate::runtime::schedule::scheduled;
 
@@ -73,6 +74,11 @@ pub(crate) trait Desk: Send {
     ) -> Vec<String>;
     /// What this machine's inventory says of `model` as a run's model; none when it offers none.
     fn model_facts(&mut self, model: &str) -> Option<ModelFacts>;
+    /// What stopped the draft the last `verify` did not confirm, taken once; none when it
+    /// confirmed it, or refused it before its own check.
+    fn held(&mut self) -> Option<Held> {
+        None
+    }
 }
 
 /// What a run decided that the Session acts on after it: a proposal shown, the acts an author
@@ -89,9 +95,11 @@ pub(crate) struct Decided {
     pub(crate) trigger: Option<TriggerRequirement>,
     /// The revision proposed again under the verdict the person was shown, judging nothing.
     pub(crate) reused: Option<u64>,
-    /// A proposal this turn asked for was refused (its check, its verification or its
-    /// rehearsal), and none was shown since: what the turn did, whatever its words claim.
-    pub(crate) refused: bool,
+    /// What stopped the proposal this turn asked for last, when none was shown since: what the
+    /// turn did, whatever its words claim.
+    pub(crate) held: Option<Held>,
+    /// The public pages the turn opened with `observe`, which gives none of their text.
+    pub(crate) observed: BTreeSet<String>,
 }
 
 /// A question's identity, from the context it was asked in.
@@ -150,6 +158,17 @@ impl Toolbox {
         let mut state = self.state();
         state.turn = Some((desk, mint));
         state.decided = Decided::default();
+    }
+
+    /// What `observe` answered of one page: a page opened is kept by its final address, once
+    /// however often it is opened, so that the turn's own words say its text was not given.
+    fn looked(&self, seen: Result<Value, String>) -> ToolReply {
+        if let Ok(page) = &seen {
+            let address = page["final_url"].as_str().unwrap_or_default();
+            let page = address.split('#').next().unwrap_or_default();
+            self.state().decided.observed.insert(page.to_owned());
+        }
+        reply(seen.map(|seen| seen.to_string()))
     }
 
     /// The turn ended: what it decided. No call reaches a capability until the next turn.
@@ -223,7 +242,7 @@ impl SessionTools for Toolbox {
                 return ToolReply::error(NO_TURN);
             }
             let url = call.arguments["url"].as_str().unwrap_or_default();
-            return reply(nika_session_intelligence::observe::observe(url).map(|s| s.to_string()));
+            return self.looked(nika_session_intelligence::observe::observe(url));
         }
         let mut state = self.state();
         let State {
@@ -481,8 +500,10 @@ impl Parts<'_> {
     /// Judge the candidate with the choices it shows (`open`, read first), then show it; with
     /// the person's words, the acts they authorize.
     fn propose(&mut self, args: &Value, call: Option<&str>) -> ToolReply {
-        // Every return before the proposal is shown is a refusal of it.
-        self.decided.refused = true;
+        // Every return before the proposal is shown is a refusal of it, by what is read there;
+        // what stopped an earlier verification did not stop this draft.
+        let _ = self.desk.held();
+        self.decided.held = Some(Held::Choices);
         let citations = self.citations();
         let open = {
             let (mint, desk) = (&mut *self.mint, &mut *self.desk);
@@ -494,6 +515,7 @@ impl Parts<'_> {
             Ok(open) => open,
             Err(refused) => return ToolReply::error(refused),
         };
+        self.decided.held = Some(Held::Schedule);
         // The schedule the person asked for rides beside the candidate: their words read as the
         // compiler reads a request's, in a zone they see.
         let said = match self.conversation.schedule(&citations, args, &open) {
@@ -516,7 +538,10 @@ impl Parts<'_> {
         let consents = args["acts"].as_array().is_some_and(|acts| !acts.is_empty());
         let (judged, reused) = match self.proposal_judgment(&open, consents, beside.as_ref()) {
             Ok(judged) => judged,
-            Err(findings) => return ToolReply::error(findings),
+            Err(findings) => {
+                self.decided.held = Some(self.desk.held().unwrap_or(Held::Unchecked));
+                return ToolReply::error(findings);
+            }
         };
         let revision = self.conversation.candidate().map(|c| c.number);
         let shown: Vec<Value> = (open.iter())
@@ -541,7 +566,8 @@ impl Parts<'_> {
             cited,
             trigger,
             reused: revision.filter(|_| reused),
-            refused: false,
+            held: None,
+            observed: std::mem::take(&mut self.decided.observed),
         };
         let said = match (&authorized, acts) {
             (_, Some(acts)) if acts.run => {

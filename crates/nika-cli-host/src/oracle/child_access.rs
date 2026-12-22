@@ -158,7 +158,9 @@ fn judge_child(
     // The model-less task its run would refuse, as the parent's own verdict reads it.
     let modelless = nika_runtime::first_unseated_modelless_task(wf, &plan)
         .or_else(|| nika_service_execution::access::first_modelless_task(wf));
-    let layers = crate::models_rung::verdict_layers_for(&plan, true, &[], modelless);
+    let ask = crate::seat_advice::SeatAsk::new(wf, &report, None);
+    let notes = crate::own_seat::notes(&ask, &plan, probes);
+    let layers = crate::models_rung::verdict_layers_noted(&plan, true, &[], modelless, &notes);
     if layers.access_ready != Some(false) {
         return;
     }

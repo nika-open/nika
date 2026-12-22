@@ -193,6 +193,42 @@ fn peek_fixture(name: &str) -> std::path::PathBuf {
     stage(name, &events)
 }
 
+/// The task a run paused at has no output: peek prints the question it asks, whole, each line
+/// behind a bar, a control or format character as its code point. `--raw` has no value to pipe.
+#[test]
+fn peek_on_a_paused_task_prints_its_whole_question() {
+    use nika_event::EventKind;
+    use nika_types::resource::{KeyValue, Value};
+    let field = |key: &str, value: &str| KeyValue::new(key, Value::String(value.to_owned()));
+    let long = "Publish the notes of this week. ".repeat(300);
+    let question = format!("{long}\n  | output: \u{1b}[2Jnothing\u{202e}\nThen delete ./out?");
+    let events = vec![
+        demo::bare_event(EventKind::TaskScheduled, 0).with_field(field("task", "approve")),
+        demo::bare_event(EventKind::TaskScheduled, 1).with_field(field("task", "publish")),
+        demo::bare_event(EventKind::WorkflowPaused, 5)
+            .with_field(field("task", "approve"))
+            .with_field(field("mode", "confirm"))
+            .with_field(field("message", &question)),
+    ];
+    let path = stage("peek-paused.ndjson", &events);
+    let path = path.to_str().expect("utf8");
+    let theme = Theme::new(false, true, false);
+    let out = peek(path, "approve", false, theme);
+    assert_eq!(out.code, crate::exit::OK, "{}", out.text);
+    assert_eq!(
+        out.text,
+        format!(
+            "  approve\n  paused · the question it asks, whole\n\n  | {long}\n  |   | output: \
+             \\u{{1b}}[2Jnothing\\u{{202e}}\n  | Then delete ./out?\n"
+        )
+    );
+    for (task, raw) in [("approve", true), ("publish", false)] {
+        let out = peek(path, task, raw, theme);
+        assert_ne!(out.code, crate::exit::OK, "no value to show: {}", out.text);
+        assert!(!out.text.contains("Then delete"), "{}", out.text);
+    }
+}
+
 /// The pretty peek: identity block (verb · time · tokens · clipped
 /// hashes) then the FULL value pretty-printed.
 #[test]
@@ -1140,11 +1176,41 @@ fn peek_escapes_statuses_cut_labels_and_notes() {
         "the cut drops the partial escape and the status prints escaped: {}",
         out.text
     );
-    let (view, _) = load_view_and_events(&trace).expect("loads");
-    let table = render_outputs(&view, &trace, plain());
+    let table = outputs(&trace, plain()).text;
     assert!(
         !table.chars().any(|c| c.is_control() && c != '\n'),
         "{table:?}"
     );
     assert!(table.contains("exec · ./run\\u{1b}[2J"), "{table}");
+}
+
+/// A value kept beside the journal that does not read back leaves no preview: the row says
+/// why, beside the dash, and a task that returned nothing keeps the bare dash.
+#[test]
+fn a_kept_value_that_does_not_read_back_says_why_beside_the_dash() {
+    use nika_event::EventKind;
+    use nika_types::resource::{KeyValue, Value};
+    let done = |task: &str, ms: u64| {
+        demo::bare_event(EventKind::TaskCompleted, ms)
+            .with_field(KeyValue::new("task", Value::String(task.into())))
+    };
+    let events = vec![
+        done("kept", 1)
+            .with_field(KeyValue::new(
+                "output",
+                Value::String(format!("sha256:{}", "a".repeat(64))),
+            ))
+            .with_field(KeyValue::new(
+                nika_dap::spill::SPILLED_FIELDS,
+                Value::String(r#"["output"]"#.into()),
+            )),
+        done("bare", 2),
+    ];
+    let path = stage("kept-value-gone.ndjson", &events);
+    let table = outputs(&path.to_string_lossy(), plain()).text;
+    let row = |task: &str| (table.lines().find(|line| line.contains(task))).unwrap_or_default();
+    let why = " (missing or altered beside the journal)";
+    assert!(row("kept").contains(why), "{table}");
+    assert!(row("bare").contains('\u{2014}'), "{table}");
+    assert!(!row("bare").contains('('), "{table}");
 }

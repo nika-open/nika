@@ -38,10 +38,12 @@
 //! - The crate must unwind: built with `panic = "abort"` the stop would end the process, so
 //!   that build does not compile.
 //!
-//! What it checks is the stack left at the entry of each term, and nothing else. A program can
-//! still end the process by building a structure nested deeper than the stack can release;
-//! evaluation time and memory are not bounded here either.
+//! What it checks is the stack left at the entry of each term, and the [`Steps`] left where the
+//! caller gives some ([`Segment::ctx_within`]). A program can still end the process by building
+//! a structure nested deeper than the stack can release; the time one native takes and memory
+//! are not bounded here either.
 
+use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
 use jaq_core::data::HasLut;
@@ -84,15 +86,59 @@ impl DataT for Guarded {
 /// [`Segment`] builds one.
 #[derive(Clone, Copy)]
 #[non_exhaustive]
-pub struct GuardedLut<'a>(&'a Lut<Guarded>);
+pub struct GuardedLut<'a> {
+    lut: &'a Lut<Guarded>,
+    steps: Option<&'a Steps>,
+}
 
 impl<'a> HasLut<'a, Guarded> for GuardedLut<'a> {
     #[inline]
     fn lut(&self) -> &'a Lut<Guarded> {
-        if spent(stacker::remaining_stack()) {
-            stop();
+        check_stack();
+        if let Some(steps) = self.steps {
+            steps.take();
         }
-        self.0
+        self.lut
+    }
+}
+
+/// The terms one evaluation may enter, which stops when it enters one more: the bound a caller
+/// gives work it does on its own account ([`Segment::ctx_within`]). It counts terms, never time,
+/// so one program over one input ends the same way on every machine.
+#[derive(Debug)]
+pub struct Steps {
+    left: Cell<u64>,
+    most: u64,
+}
+
+impl Steps {
+    /// `most` terms.
+    #[must_use]
+    pub const fn new(most: u64) -> Self {
+        Self {
+            left: Cell::new(most),
+            most,
+        }
+    }
+
+    /// Take one, or unwind to the guard when none is left.
+    #[inline]
+    fn take(&self) {
+        match self.left.get().checked_sub(1) {
+            Some(left) => self.left.set(left),
+            None => stop(JqEvalBound::TooLong { steps: self.most }),
+        }
+    }
+}
+
+/// Stop the evaluation here when it has spent its stack: at every read of the lookup table, and
+/// at every level of a native that recurses on a value.
+#[inline]
+pub(super) fn check_stack() {
+    if spent(stacker::remaining_stack()) {
+        stop(JqEvalBound::TooDeep {
+            stack_bytes: EVAL_STACK_BYTES,
+        });
     }
 }
 
@@ -107,13 +153,13 @@ const fn spent(left: Option<usize>) -> bool {
 
 /// What the guard unwinds with. No other code can name it, so nothing else can raise it and the
 /// guard answers for nothing else.
-struct Stopped;
+struct Stopped(JqEvalBound);
 
 /// Unwind to the guard. `resume_unwind` calls no panic hook: the stop prints nothing.
 #[cold]
 #[inline(never)]
-fn stop() -> ! {
-    resume_unwind(Box::new(Stopped))
+fn stop(bound: JqEvalBound) -> ! {
+    resume_unwind(Box::new(Stopped(bound)))
 }
 
 /// The stack segment one evaluation runs on. [`guarded`] lends it for the call; what it builds
@@ -126,7 +172,19 @@ impl Segment {
     /// as the compiler's global variables.
     #[must_use]
     pub fn ctx<'a>(&'a self, lut: &'a Lut<Guarded>, vars: Vars<Val>) -> Ctx<'a, Guarded> {
-        Ctx::new(GuardedLut(lut), vars)
+        Ctx::new(GuardedLut { lut, steps: None }, vars)
+    }
+
+    /// [`Self::ctx`], of an evaluation that enters at most `steps` terms.
+    #[must_use]
+    pub fn ctx_within<'a>(
+        &'a self,
+        lut: &'a Lut<Guarded>,
+        vars: Vars<Val>,
+        steps: &'a Steps,
+    ) -> Ctx<'a, Guarded> {
+        let steps = Some(steps);
+        Ctx::new(GuardedLut { lut, steps }, vars)
     }
 }
 
@@ -140,8 +198,9 @@ impl Segment {
 /// # Errors
 ///
 /// [`JqEvalBound::TooDeep`] when an evaluation inside `work` entered a term with less than the
-/// red zone of stack left; [`JqEvalBound::Unmeasured`], before `work` runs, when the stack left
-/// cannot be measured on this segment.
+/// red zone of stack left; [`JqEvalBound::TooLong`] when it entered one past the [`Steps`] it was
+/// given; [`JqEvalBound::Unmeasured`], before `work` runs, when the stack left cannot be measured
+/// on this segment.
 ///
 /// # Panics
 ///
@@ -156,10 +215,10 @@ pub fn guarded<R>(work: impl FnOnce(&Segment) -> R) -> Result<R, JqEvalBound> {
     });
     match ended {
         Ok(outcome) => outcome,
-        Err(payload) if payload.is::<Stopped>() => Err(JqEvalBound::TooDeep {
-            stack_bytes: EVAL_STACK_BYTES,
-        }),
-        Err(payload) => resume_unwind(payload),
+        Err(payload) => match payload.downcast::<Stopped>() {
+            Ok(stopped) => Err(stopped.0),
+            Err(payload) => resume_unwind(payload),
+        },
     }
 }
 

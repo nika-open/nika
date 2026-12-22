@@ -566,3 +566,25 @@ fn proposal_verification_keeps_its_full_records_beside_the_wire_excerpt() {
             .contains("original request")
     );
 }
+
+/// A line whose op is not one of the contract's is told the ops there are, so that a caller
+/// that guessed one reads the right word in the refusal.
+#[test]
+fn an_unknown_op_is_told_the_ops_there_are() {
+    let text = format!(r#"{{"contract":"{CONTRACT}","op":"message","command":"c"}}"#);
+    let why = Command::parse(text.as_bytes()).expect_err("no such op");
+    assert!(why.starts_with("unknown op `message`"), "{why}");
+    for op in [
+        "submit",
+        "answer",
+        "delegate",
+        "stop",
+        "steer",
+        "follow_up",
+        "close",
+        "snapshot",
+        "details",
+    ] {
+        assert!(why.contains(&format!("`{op}`")), "{op}: {why}");
+    }
+}

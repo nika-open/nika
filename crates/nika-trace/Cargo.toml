@@ -11,7 +11,7 @@ homepage.workspace     = true
 publish                = false  # Internal member of the nika-cli unit (the binary ships, the lib doesn't).
 
 [dependencies]
-nika-dap      = { path = "../nika-dap", version = "0.129.0" }      # the trace-forensics plane (chain · anchor · recover · reproduce · store · stats · seal) — the compute this member renders
+nika-dap      = { path = "../nika-dap", version = "0.129.0" }      # the trace-forensics plane (chain · anchor · recover · store · seal) — the compute this member renders
 nika-cli-host = { path = "../nika-cli-host", version = "0.129.0" } # VerbOutput/exit + the retention config (the unit's host member · ADR-110)
 nika-display  = { path = "../nika-display", version = "0.129.0" }  # Theme · RunView · frame — render = pure function of the event stream
 nika-event    = { path = "../nika-event", version = "0.129.0" }    # the Event taxonomy the journals record
@@ -31,5 +31,6 @@ tokio         = { workspace = true }                               # the anchor 
 workspace = true
 
 [dev-dependencies]
+proptest = { workspace = true }  # stats totality (quantile_h7 over arbitrary finite samples)
 minisign = { workspace = true }  # the verify tier tests' keypair fixtures (custody lives in nika-dap)
 uuid     = { workspace = true }  # the journal fixtures mint EventIds

@@ -10,323 +10,55 @@
 //! definition of every task the answer unleashes: a paused answer never
 //! carries over to one of those tasks edited after the question, and a
 //! decision the trace journaled never carries over to one edited after it.
+//! The ticket also names, a digest each, what those tasks read from elsewhere
+//! and the permits each can use ([`Released`]): neither an answer nor a
+//! journaled decision carries over to another value.
+//!
+//! A resume never runs a finished task again because of a gate. A decision the
+//! trace journaled is served while nothing it still lets run changed, and
+//! wherever nothing is left to run; otherwise the gate asks again, for what is
+//! left alone, and what is done is served to it.
+//!
+//! An ask of an agent's harness is held to the same laws: the answer binds the
+//! one call it was given to, over the task and the items it was asked over, once.
 //!
 //! A gate may also take its decision from a standing consent record the run
 //! was handed ([`standing`]): that decision is attested as such, never as a
 //! fresh one.
 
+mod ask;
+mod released;
 pub mod standing;
 
+pub use nika_runtime_laws::approval::{
+    APPROVAL_CODE, APPROVAL_MAX_TICKETS_PER_RUN, APPROVAL_TTL_SECONDS, ApprovalDecision,
+    ApprovalTicket, PausedApproval, Released,
+};
+pub(crate) use nika_runtime_laws::approval::{
+    ApprovalAttestation, compose_operator, is_prompt_task, prompt_fields,
+};
+pub(crate) use released::Leg;
+
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io;
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nika_schema::raw::{LiftLaw, RawAction, RawTask, RawWorkflow};
+use nika_runtime_laws::approval::{
+    ClaimError, SAME_FILE, answer_shape_error, ask::PausedAsk, asks_its_own_question, changed,
+    consume, effect_classes_of, prompt_default, prompt_task_with_default,
+    prompt_task_without_default, recorded_file,
+};
+use nika_schema::raw::{RawAction, RawTask, RawWorkflow};
 use serde_json::{Value, json};
 
 use crate::expr::{self, Scope};
-use crate::record::TaskRecord;
-use crate::resume::ResumeContext;
-
-/// Fresh-consent window (NEP-0013 law 2).
-pub const APPROVAL_TTL_SECONDS: u32 = 15 * 60;
-
-/// Per-run prompt-storm bound (NEP-0013 law 3).
-pub const APPROVAL_MAX_TICKETS_PER_RUN: u32 = 5;
-
-/// Wire code for non-transient approval-capability refusals.
-pub const APPROVAL_CODE: &str = "NIKA-SEC-010";
+use crate::resume::{PriorSuccess, ResumeContext, ResumePlan};
 
 /// Bump when the canonical shown-content shape changes. A ticket minted under
 /// another recipe carries another content hash, so its answer meets
 /// `approval.content_mismatch`: recipe 2 named each effectful descendant by id
 /// and class only, recipe 3 binds every descendant's definition.
 const CONTENT_RECIPE_VERSION: u32 = 3;
-
-/// The ticket digest's own recipe (its mint fields). It does not move with the
-/// content recipe: the digest a pause frame journaled stays the digest its
-/// refusal signs.
-const TICKET_DIGEST_VERSION: u32 = 2;
-
-/// What a ticket resolved to (NEP-0013 law 4 · the wire vocabulary).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum ApprovalDecision {
-    /// Minted, not yet answered (the `workflow_paused` frame carries
-    /// this state).
-    Pending,
-    /// The gate resolved to proceed.
-    Allow,
-    /// The gate resolved to refuse (a confirm answered false · an
-    /// engine refusal — the event's `why` names the law applied).
-    Deny,
-    /// Legacy wire value retained for historical trace readers.
-    Dedup,
-}
-
-impl ApprovalDecision {
-    /// The wire word.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Pending => "pending",
-            Self::Allow => "allow",
-            Self::Deny => "deny",
-            Self::Dedup => "dedup",
-        }
-    }
-}
-
-/// One bounded-approval capability, minted before the prompt runs.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct ApprovalTicket {
-    /// blake3 hex over the JCS canonical shown content (law 1).
-    pub content_hash: String,
-    /// The run's identity — its `workflow_started` event id (law 2).
-    pub run_nonce: String,
-    /// The prompt task this ticket was minted at.
-    pub step: String,
-    /// Mint time from the run's injected clock, in Unix milliseconds.
-    pub minted_at_ms: i64,
-    /// The TTL the mint carries ([`APPROVAL_TTL_SECONDS`] today).
-    pub ttl_seconds: u32,
-    /// The decision state — a fresh mint is [`ApprovalDecision::Pending`].
-    pub decision: ApprovalDecision,
-}
-
-impl ApprovalTicket {
-    /// Mint (INV-019 · `new()` on every `#[non_exhaustive]` struct).
-    #[must_use]
-    pub fn new(
-        content_hash: String,
-        run_nonce: String,
-        step: String,
-        minted_at_ms: i64,
-        ttl_seconds: u32,
-    ) -> Self {
-        Self {
-            content_hash,
-            run_nonce,
-            step,
-            minted_at_ms,
-            ttl_seconds,
-            decision: ApprovalDecision::Pending,
-        }
-    }
-
-    /// JCS + blake3 over the mint fields; the later decision is excluded.
-    #[must_use]
-    pub fn digest(&self) -> Option<String> {
-        crate::resume::jcs_blake3_hex(&json!({
-            "v": TICKET_DIGEST_VERSION,
-            "ticket": {
-                "content_hash": self.content_hash,
-                "run_nonce": self.run_nonce,
-                "step": self.step,
-                "minted_at_ms": self.minted_at_ms,
-                "ttl_seconds": self.ttl_seconds,
-            },
-        }))
-    }
-
-    /// Law 2 — the consent is stale at the boundary (`sudo timestamp`
-    /// semantics: valid strictly inside the window).
-    #[must_use]
-    pub fn is_expired(&self, now_ms: i64) -> bool {
-        self.ttl_remaining_seconds(now_ms) == 0
-    }
-
-    /// Seconds of freshness left at `now_ms` (saturating at 0).
-    #[must_use]
-    pub fn ttl_remaining_seconds(&self, now_ms: i64) -> i64 {
-        let ttl_ms = i64::from(self.ttl_seconds).saturating_mul(1000);
-        let left_ms = self.minted_at_ms.saturating_add(ttl_ms) - now_ms;
-        (left_ms.max(0)) / 1000
-    }
-}
-
-/// A journaled ticket folded from a paused trace with that trace's run nonce.
-#[derive(Clone)]
-#[non_exhaustive]
-pub struct PausedApproval {
-    /// The ticket the paused run journaled on its `workflow_paused` frame.
-    pub ticket: ApprovalTicket,
-    /// The run identity of the trace the ticket was folded FROM.
-    pub trace_nonce: String,
-    claim: Arc<ApprovalClaim>,
-}
-
-impl PausedApproval {
-    /// Construct (INV-019).
-    #[must_use]
-    pub fn new(ticket: ApprovalTicket, trace_nonce: String) -> Self {
-        Self {
-            ticket,
-            trace_nonce,
-            claim: Arc::new(ApprovalClaim::ephemeral()),
-        }
-    }
-
-    /// Bind the ticket to one more create-once claim store: consumed in each, refused by any (N5).
-    ///
-    /// # Errors
-    /// Returns an error when the owned claim directory cannot be opened.
-    pub fn with_durable_claim_root(self, root: &Path) -> io::Result<Self> {
-        let store = nika_fs::OwnedDir::create(root, &[".nika", "approval-claims"])?;
-        self.claim.stores()?.push(store);
-        Ok(self)
-    }
-
-    fn consume(&self) -> Result<(), ClaimError> {
-        if self.claim.consumed.swap(true, Ordering::AcqRel) {
-            return Err(ClaimError::Consumed);
-        }
-        let dirs = self.claim.stores().map_err(|_| ClaimError::Unavailable)?;
-        if dirs.is_empty() {
-            return Ok(());
-        }
-        let digest = self.ticket.digest().ok_or(ClaimError::Unavailable)?;
-        let name = format!(".nika-approval-{digest}.claimed");
-        let write = |dir: &nika_fs::OwnedDir| dir.write_once(&name, &format!("{digest}\n"));
-        match dirs.iter().map(write).find_map(Result::err) {
-            None => Ok(()),
-            Some(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(ClaimError::Consumed),
-            Some(_) => Err(ClaimError::Unavailable),
-        }
-    }
-}
-
-impl std::fmt::Debug for PausedApproval {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PausedApproval")
-            .field("ticket", &self.ticket)
-            .field("trace_nonce", &self.trace_nonce)
-            .finish_non_exhaustive()
-    }
-}
-
-impl PartialEq for PausedApproval {
-    fn eq(&self, other: &Self) -> bool {
-        self.ticket == other.ticket && self.trace_nonce == other.trace_nonce
-    }
-}
-
-impl Eq for PausedApproval {}
-
-struct ApprovalClaim {
-    consumed: AtomicBool,
-    dirs: Mutex<Vec<nika_fs::OwnedDir>>,
-}
-
-impl ApprovalClaim {
-    fn ephemeral() -> Self {
-        Self {
-            consumed: AtomicBool::new(false),
-            dirs: Mutex::new(Vec::new()),
-        }
-    }
-
-    fn stores(&self) -> io::Result<std::sync::MutexGuard<'_, Vec<nika_fs::OwnedDir>>> {
-        self.dirs.lock().map_err(|_| io::ErrorKind::Other.into())
-    }
-}
-
-enum ClaimError {
-    Consumed,
-    Unavailable,
-}
-
-/// Payload for the settle spine's `approval_decided` frame.
-pub(crate) struct ApprovalAttestation {
-    pub task: String,
-    pub mode: String,
-    pub decision: &'static str,
-    /// Provenance: `resume`, `cli`, `policy`, `builtin`, `engine`, or
-    /// `standing` (a standing consent record, [`standing::SOURCE`]).
-    pub source: &'static str,
-    pub shown_hash: String,
-    pub digest: Option<String>,
-    pub run_nonce: String,
-    pub ttl_seconds: u32,
-    pub ttl_remaining_seconds: i64,
-    /// The law applied on an engine refusal.
-    pub why: Option<&'static str>,
-    /// WHO answered (#1284 · additive): `NIKA_OPERATOR` when declared,
-    /// else declared `user@host` — informational, never authentication.
-    pub operator: String,
-    /// WHAT was asked — the gate's resolved `message` (secret-marker
-    /// scope · the same text the shown-hash binds). `None` when the
-    /// prompt declared none.
-    pub question: Option<String>,
-    /// WHAT was answered — the decided value, rendered (spec 04 value
-    /// rendering). `None` on a refusal (nothing was decided).
-    pub answer: Option<String>,
-    /// The standing consent record an allow was taken from: its own
-    /// `consent_reused` frame rides beside this one.
-    pub standing: Option<standing::StandingHit>,
-    /// Where the bound answer was typed, when known: `terminal` for the answer the terminal
-    /// ask read after showing the question (spec 10, standing consent (a)). Only such an
-    /// answer can be kept as a standing consent.
-    pub answered: Option<&'static str>,
-}
-
-impl ApprovalAttestation {
-    /// The frame fields (additive · older readers ignore them).
-    pub(crate) fn fields(&self) -> Vec<(&'static str, nika_types::resource::Value)> {
-        let mut fields = vec![
-            ("task", crate::s(&self.task)),
-            ("mode", crate::s(&self.mode)),
-            ("decision", crate::s(self.decision)),
-            ("source", crate::s(self.source)),
-            ("shown_hash", crate::s(&self.shown_hash)),
-            ("run_nonce", crate::s(&self.run_nonce)),
-            ("ttl_seconds", crate::i(i64::from(self.ttl_seconds))),
-            (
-                "ttl_remaining_seconds",
-                crate::i(self.ttl_remaining_seconds),
-            ),
-        ];
-        if let Some(digest) = &self.digest {
-            fields.push(("digest", crate::s(digest)));
-        }
-        if let Some(why) = self.why {
-            fields.push(("why", crate::s(why)));
-        }
-        fields.push(("operator", crate::s(&self.operator)));
-        if let Some(question) = &self.question {
-            fields.push(("question", crate::s(question)));
-        }
-        if let Some(answer) = &self.answer {
-            fields.push(("answer", crate::s(answer)));
-        }
-        if let Some(answered) = self.answered {
-            fields.push(("answered", crate::s(answered)));
-        }
-        fields
-    }
-}
-
-/// The operator attribution (#1284) — pure and total: a non-empty
-/// `NIKA_OPERATOR` declaration wins whole; else `user@host`; an absent
-/// piece reads `unknown`, never a guess.
-#[must_use]
-pub(crate) fn compose_operator(
-    declared: Option<String>,
-    user: Option<String>,
-    host: Option<String>,
-) -> String {
-    if let Some(operator) = declared.filter(|d| !d.is_empty()) {
-        return operator;
-    }
-    let piece = |v: Option<String>| {
-        v.filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "unknown".into())
-    };
-    format!("{}@{}", piece(user), piece(host))
-}
 
 /// The gate's verdict (pipeline-facing).
 pub(crate) enum Gate {
@@ -347,13 +79,13 @@ pub(crate) struct Refusal {
     pub attestation: ApprovalAttestation,
 }
 
-/// What a resume may serve for a gate its trace already decided.
-pub(crate) enum Journaled {
-    /// Not a direct `invoke: nika:prompt`: the journal serves it unchanged.
-    NotPrompt,
-    /// The gate binds the content the decision bound: its hash, carried on.
-    Bound(String),
-    /// The decision does not bind the gate as this run defines it.
+/// What a resume does with a gate its trace already decided.
+pub(crate) enum Decided {
+    /// The decision stands: the journal serves it.
+    Stands,
+    /// What it still lets run is unknown or changed: the gate asks again.
+    AskAgain,
+    /// A task it still lets run has no identity, so no answer could name it.
     Refused(Box<Refusal>),
 }
 
@@ -384,6 +116,11 @@ impl Closure {
         (self.gated.iter())
             .find(|gated| gated.definition.is_none())
             .map(|gated| gated.task.as_str())
+    }
+
+    /// The gated tasks, by id.
+    fn tasks(&self) -> impl Iterator<Item = &str> {
+        self.gated.iter().map(|gated| gated.task.as_str())
     }
 }
 
@@ -425,6 +162,22 @@ struct BookInner {
     resumed: bool,
     /// Whether the answer bound to the paused ticket was typed at the terminal ask.
     terminal_answer: bool,
+    /// Gate → what its answer releases on this leg, computed before it is
+    /// admitted ([`released::Leg::released`]).
+    released: BTreeMap<String, Released>,
+    /// Gate → why a question a person was already asked is put again.
+    asked_again: BTreeMap<String, String>,
+    /// The tasks finished behind a gate this leg decides again: the journal
+    /// serves them whatever its answer is, and none runs again.
+    done: BTreeSet<String>,
+    /// The tasks an earlier leg ran to their end: one a question lets run is said to run again.
+    ran: BTreeSet<String>,
+    /// The paused ask of an agent's harness, held for its answer.
+    ask: Option<Arc<PausedAsk>>,
+    /// The digests the paused run recorded of its workflow file.
+    paused_file: Vec<String>,
+    /// Whether this run holds another workflow file than the paused one did.
+    file_changed: bool,
 }
 
 /// Per-run approval state shared across concurrent task pipelines.
@@ -503,12 +256,16 @@ impl ApprovalBook {
     }
 
     /// Stamp the nonce and bind each prompt's closure over the definitions
-    /// this run executes (a resumed run recomputes them from its own files).
+    /// this run executes (a resumed run recomputes them from its own files);
+    /// hold the ask of an agent the resumed trace paused on.
     pub(crate) fn begin_run(&self, wf: &RawWorkflow, nonce: String, ctx: &ResumeContext) {
         let gated = gated_closures(wf, ctx);
-        let mut inner = self.lock();
-        inner.nonce = nonce;
-        inner.gated = gated;
+        {
+            let mut inner = self.lock();
+            inner.nonce = nonce;
+            inner.gated = gated;
+        }
+        self.hold_ask(wf);
     }
 
     /// Say that the answer bound to the paused ticket was typed at the terminal ask.
@@ -520,7 +277,55 @@ impl ApprovalBook {
     pub(crate) fn set_paused(&self, paused: Option<PausedApproval>) {
         let mut inner = self.lock();
         inner.resumed |= paused.is_some();
+        inner.paused_file =
+            (paused.as_ref()).map_or_else(Vec::new, |paused| recorded_file(paused).to_vec());
+        let asked = (paused.as_ref()).and_then(|paused| paused.ticket.released.clone());
+        inner
+            .ran
+            .extend(asked.iter().flat_map(Released::ran_before).cloned());
         inner.paused = paused;
+    }
+
+    /// Say which tasks an earlier leg `ran` to their end.
+    pub(crate) fn set_ran(&self, ran: BTreeSet<String>) {
+        self.lock().ran.extend(ran);
+    }
+
+    /// Judge the workflow file this run holds, by its digests, against the one
+    /// the paused run recorded. A digest neither side has is no claim.
+    pub(crate) fn judge_file(&self, digests: [Option<&str>; 2]) {
+        let mut inner = self.lock();
+        let held: Vec<&str> = digests.into_iter().flatten().collect();
+        inner.file_changed = !held.is_empty()
+            && !inner.paused_file.is_empty()
+            && !(inner.paused_file.iter()).any(|recorded| held.contains(&recorded.as_str()));
+    }
+
+    /// Whether the workflow file changed since the run this one resumes paused.
+    pub(crate) fn file_changed(&self) -> bool {
+        self.lock().file_changed
+    }
+
+    /// Say what the answer to `step` releases on this leg, before it is
+    /// admitted, and which tasks behind it are `finished`.
+    fn set_released(&self, step: &str, released: Released, finished: BTreeSet<String>) {
+        let mut inner = self.lock();
+        let released = released.having_run(&inner.ran);
+        inner.released.insert(step.to_owned(), released);
+        inner.done.extend(finished);
+    }
+
+    /// Say why the question of `step`, which was decided, is put again.
+    fn ask_again(&self, step: &str, why: String) {
+        self.lock().asked_again.insert(step.to_owned(), why);
+    }
+
+    /// Why the question of `step`, which a person was already asked, is put
+    /// again. `None` = it is asked for the first time.
+    pub(crate) fn asked_again(&self, step: &str) -> Option<String> {
+        let inner = self.lock();
+        let ask = (inner.ask.as_ref()).filter(|ask| ask.is_for(step));
+        (inner.asked_again.get(step).cloned()).or_else(|| ask.and_then(|ask| ask.refused()))
     }
 
     /// Whether resume authority was ever folded into this run (a resumed run,
@@ -563,59 +368,68 @@ impl ApprovalBook {
         )
     }
 
-    /// Judge a decision the resumed trace journaled for `step`: it carries
-    /// over only when it bound `shown_hash`, the content the gate binds now,
-    /// over a closure the engine names whole. `None` = it binds.
-    fn journaled_refusal(
+    /// `plan` as a leg that ends hands it on, asking `asked`: that question is
+    /// open, so the decision the plan holds for the gate is withdrawn, and
+    /// what it already let run stays known. An agent's ask holds no record.
+    pub(crate) fn handed_on<'p>(
         &self,
-        step: &str,
-        mode: &str,
-        shown_hash: &str,
-        journaled: Option<&str>,
-    ) -> Option<Refusal> {
-        let inner = self.lock();
-        let retry = format!(
-            "nothing that waits on the gate starts; resume with `--from {step}` to ask it \
-             again, or start a new run ({APPROVAL_CODE})"
-        );
-        let refused = |why: &'static str, detail: String| {
-            refusal(&inner, step, mode, shown_hash, None, 0, why, detail)
+        plan: &'p ResumePlan,
+        asked: Option<&str>,
+    ) -> Cow<'p, ResumePlan> {
+        let mut plan = Cow::Borrowed(plan);
+        let Some(asked) = asked.filter(|asked| plan.contains_key(*asked)) else {
+            return plan;
         };
-        let Some(decided) = journaled else {
-            return Some(refused(
-                "approval.content_mismatch",
-                format!(
-                    "task '{step}' · approval.content_mismatch — the resumed trace journals no \
-                     content hash for the decision of this gate (an earlier engine recorded it), \
-                     so nothing ties that decision to the gate and the tasks behind it as they \
-                     are now: {retry}"
-                ),
-            ));
-        };
-        if decided != shown_hash {
-            return Some(refused(
-                "approval.content_mismatch",
-                format!(
-                    "task '{step}' · approval.content_mismatch — the decision the resumed trace \
-                     journaled for this gate bound content `{decided}`, not the content \
-                     `{shown_hash}` it binds now: the gate or a task behind it changed since \
-                     that decision, which does not carry over: {retry}"
-                ),
-            ));
+        if self.lock().gated.contains_key(asked) {
+            crate::resume::withdraw(plan.to_mut(), asked);
+        } else {
+            plan.to_mut().remove(asked);
         }
-        let unnamed = match inner.gated.get(step) {
-            Some(closure) => closure.unbound(step)?,
-            None => step,
-        };
-        Some(refused(
+        plan
+    }
+
+    /// Whether `task` is finished behind a gate this leg decides again.
+    pub(crate) fn is_done(&self, task: &str) -> bool {
+        self.lock().done.contains(task)
+    }
+
+    /// The refusal of a decision that would still let a task with no identity
+    /// run: nothing ties it to what that task is now, and no answer could be.
+    fn unnamed_decision(&self, step: &str, unnamed: &str) -> Refusal {
+        refusal(
+            &self.lock(),
+            step,
+            "",
+            "",
+            None,
+            0,
             "approval.content_unhashable",
             format!(
                 "task '{step}' · approval.content_unhashable — the engine holds no definition \
-                 identity for task `{unnamed}`, which the decision the resumed trace journaled \
-                 for this gate would unleash: a journaled decision never carries over to a task \
-                 it cannot name: {retry}"
+                 identity for task `{unnamed}`, which the decision recorded for this gate would \
+                 still let run, and a decision never carries over to a task it cannot name: \
+                 nothing that waits on the gate starts; start a new run ({APPROVAL_CODE})"
             ),
-        ))
+        )
+    }
+
+    /// The refusal of a gate the trace records as recovered by its
+    /// `on_error:`: no one decided it, and nothing waiting on it starts.
+    pub(crate) fn recovered(&self, step: &str) -> Refusal {
+        refusal(
+            &self.lock(),
+            step,
+            "",
+            "",
+            None,
+            0,
+            "approval.content_mismatch",
+            format!(
+                "task '{step}' · approval.content_mismatch — the resumed run recovered this gate \
+                 with its `on_error:`, so no one decided it and it holds no approval: nothing \
+                 that waits on the gate starts; start a new run ({APPROVAL_CODE})"
+            ),
+        )
     }
 
     /// Admit or refuse this step under the ticket state machine.
@@ -703,6 +517,7 @@ impl ApprovalBook {
             answer: Some(answer_text),
             standing: standing.filter(|_| decision == ApprovalDecision::Allow),
             answered,
+            released: ticket.released,
         })
     }
 }
@@ -757,17 +572,22 @@ fn admit_resumed(
             ticket.digest(),
             ticket.ttl_remaining_seconds(now_ms),
             "approval.content_mismatch",
-            format!(
-                "task '{step}' · approval.content_mismatch — the resolved content hash \
-                 `{shown_hash}` ≠ the shown hash `{}`: the answer signs content the \
-                 human was never shown ({APPROVAL_CODE})",
-                ticket.content_hash
-            ),
+            mismatch_sentence(inner, step, ticket.released.as_ref()),
         )));
     }
-    if ticket.is_expired(now_ms) {
-        // Expired authority re-mints without binding the stale answer.
+    if let Some(refused) = released_refusal(inner, step, mode, shown_hash, &ticket, now_ms) {
+        return Some(refused);
+    }
+    let again = if ticket.released.is_none() {
+        Some(UNNAMED_TICKET.to_owned())
+    } else {
+        ticket.is_expired(now_ms).then(|| expired_sentence(&ticket))
+    };
+    if let Some(again) = again {
+        // Authority that expired, or that never named what it releases,
+        // re-mints without binding the answer: the gate asks once more.
         inner.paused = None;
+        inner.asked_again.insert(step.to_owned(), again);
         return Some(mint(
             inner, step, mode, shown_hash, now_ms, None, source, question,
         ));
@@ -775,21 +595,8 @@ fn admit_resumed(
     if let Some(refused) = unnamed_refusal(inner, step, mode, shown_hash, &ticket, now_ms) {
         return Some(refused);
     }
-    if let Err(error) = paused.consume() {
-        let (why, detail) = match error {
-            ClaimError::Consumed => (
-                "approval.replayed",
-                format!(
-                    "task '{step}' · approval.replayed — this paused approval was already consumed; a resume answer is single-use ({APPROVAL_CODE})"
-                ),
-            ),
-            ClaimError::Unavailable => (
-                "approval.claim_unavailable",
-                format!(
-                    "task '{step}' · approval.claim_unavailable — the engine could not durably consume this paused approval and refused to run ({APPROVAL_CODE})"
-                ),
-            ),
-        };
+    if let Err(error) = consume(&paused) {
+        let (why, detail) = unclaimed(step, error);
         return Some(Admit::refused(refusal(
             inner,
             step,
@@ -807,6 +614,98 @@ fn admit_resumed(
     Some(Admit::Run {
         bind: Some(answer.clone()),
     })
+}
+
+/// Why a paused ticket cannot be spent: the reason's code and its sentence.
+fn unclaimed(step: &str, error: ClaimError) -> (&'static str, String) {
+    match error {
+        ClaimError::Consumed => (
+            "approval.replayed",
+            format!(
+                "task '{step}' · approval.replayed — this paused approval was already consumed; a resume answer is single-use ({APPROVAL_CODE})"
+            ),
+        ),
+        // `Unavailable`, or a reason this engine does not know: refused alike.
+        _ => (
+            "approval.claim_unavailable",
+            format!(
+                "task '{step}' · approval.claim_unavailable — the engine could not durably consume this paused approval and refused to run ({APPROVAL_CODE})"
+            ),
+        ),
+    }
+}
+
+/// Why a gate whose pause an earlier engine journaled is asked again.
+const UNNAMED_TICKET: &str = "an earlier version of Nika paused here and did not record what \
+     the answer would let run, so the answer given to that question was not used";
+
+/// Why a gate whose decision an earlier engine journaled is asked again.
+const UNNAMED_DECISION: &str = "an earlier version of Nika recorded this decision without \
+     recording what it let run, so it was not used again";
+
+/// Why a gate whose decision counts for no resumed run is asked again.
+const WITHDRAWN: &str = "the decision recorded for this gate does not count in this resume (the \
+     gate was asked again since, a standing consent took it, or the trace is not verified), so it \
+     was not used again";
+
+/// Why an answer given after its ticket expired is asked for again.
+fn expired_sentence(ticket: &ApprovalTicket) -> String {
+    let minutes = ticket.ttl_seconds / 60;
+    format!(
+        "the question was asked more than {minutes} minutes ago, so the answer given to it was \
+         not used"
+    )
+}
+
+/// What a refusal adds when the workflow file itself changed while the run waited.
+fn file_note(inner: &BookInner) -> &'static str {
+    if inner.file_changed {
+        " (the workflow file changed since the run paused)"
+    } else {
+        ""
+    }
+}
+
+/// Why an answer does not bind: what is not as it was when the question was
+/// asked, over the names `asked` holds, and the command that asks again.
+fn mismatch_sentence(inner: &BookInner, step: &str, asked: Option<&Released>) -> String {
+    let what = asked
+        .zip(inner.released.get(step))
+        .and_then(|(asked, now)| changed(asked, now))
+        .unwrap_or_else(|| "the question, or a task the answer lets run, has changed".to_owned());
+    format!(
+        "task '{step}' · approval.content_mismatch — {what} since the question was asked{}: the \
+         answer does not carry over, nothing that waits on the gate starts; run the same command \
+         without `--answer` to be asked again. {SAME_FILE} ({APPROVAL_CODE})",
+        file_note(inner)
+    )
+}
+
+/// Refuse to bind a paused answer once something it releases changed: the
+/// question was asked over other values. A leg that computed nothing to
+/// compare refuses too.
+fn released_refusal(
+    inner: &BookInner,
+    step: &str,
+    mode: &str,
+    shown_hash: &str,
+    ticket: &ApprovalTicket,
+    now_ms: i64,
+) -> Option<Admit> {
+    let asked = ticket.released.as_ref()?;
+    if (inner.released.get(step)).is_some_and(|now| changed(asked, now).is_none()) {
+        return None;
+    }
+    Some(Admit::refused(refusal(
+        inner,
+        step,
+        mode,
+        shown_hash,
+        ticket.digest(),
+        ticket.ttl_remaining_seconds(now_ms),
+        "approval.content_mismatch",
+        mismatch_sentence(inner, step, Some(asked)),
+    )))
 }
 
 /// Refuse to bind a paused answer over a closure the ticket could not name
@@ -912,7 +811,8 @@ fn mint(
         step.to_owned(),
         now_ms,
         APPROVAL_TTL_SECONDS,
-    );
+    )
+    .with_released(inner.released.get(step).cloned());
     inner.minted.insert(
         shown_hash.to_owned(),
         MintedApproval {
@@ -977,53 +877,9 @@ fn refusal(
             answer: None,
             standing: None,
             answered: None,
+            released: None,
         },
     }
-}
-
-/// Is this task a direct `invoke: nika:prompt` (the gate's only subject)?
-pub(crate) fn is_prompt_task(task: &RawTask) -> bool {
-    matches!(
-        &task.action,
-        RawAction::Invoke(invoke)
-            if invoke.tool().map(|t| t.value.as_str()) == Some("nika:prompt")
-    )
-}
-
-/// Bind an answer as `default:` after the gate has validated its ticket.
-pub(crate) fn prompt_task_with_default(task: &RawTask, answer: &Value) -> RawTask {
-    let mut bound = task.clone();
-    let RawAction::Invoke(invoke) = &mut bound.action else {
-        return bound; // unreachable — the gate only calls for a prompt
-    };
-    if let Some(args) = invoke.args.as_mut() {
-        // Preserve non-object args for the builtin's own validation.
-        if let Value::Object(map) = &mut args.value {
-            map.insert("default".to_owned(), answer.clone());
-        }
-    } else {
-        // Bind even without args; the builtin still validates required fields.
-        let span = task.id.span;
-        invoke.args = Some(nika_schema::Spanned::new(
-            serde_json::json!({ "default": answer }),
-            span,
-        ));
-    }
-    bound
-}
-
-/// The task's coarse effect classes, sorted for canonical content.
-fn effect_classes_of(task: &RawTask) -> Vec<&'static str> {
-    let tool = match &task.action {
-        RawAction::Invoke(invoke) => invoke.tool().map(|t| t.value.as_str()),
-        _ => None,
-    };
-    let mut names: Vec<&'static str> = nika_cap::EffectClass::classify(task.action.verb(), tool)
-        .iter()
-        .map(|c| c.as_str())
-        .collect();
-    names.sort_unstable();
-    names
 }
 
 /// A task's definition as a ticket binds it: the definition hash its settled
@@ -1033,42 +889,29 @@ fn effect_classes_of(task: &RawTask) -> Vec<&'static str> {
 /// leaves out. It reads no value the run produces and no span, so a comment or
 /// a layout edit keeps it. `None` = the engine holds no identity for the task.
 fn bound_definition(task: &RawTask, ctx: &ResumeContext) -> Option<Value> {
-    let lift = (task.lift.iter())
-        .map(|door| {
-            let law = match door.law.value {
-                LiftLaw::Taint => "taint",
-                LiftLaw::DataAsCode => "data-as-code",
-                _ => return None, // a door this recipe does not know
-            };
-            Some(json!({
-                "because": door.because.value,
-                "from": door.from.as_ref().map(|from| &from.value),
-                "law": law,
-            }))
-        })
-        .collect::<Option<Vec<Value>>>()?;
-    Some(json!({
-        "def_hash": crate::resume::definition_digest(task, ctx)?,
-        "group": task.group.as_ref().map(|group| &group.value),
-        "lift": lift,
-        "returns": task.returns.as_ref().map(|returns| &returns.value),
-    }))
+    let mut bound = crate::resume::authored_beside(task)?;
+    bound["def_hash"] = json!(crate::resume::definition_digest(task, ctx)?);
+    Some(bound)
 }
 
-/// Each task's direct readers: who names it in a `with:` reference, an
-/// `after:` edge or a `tasks.<id>` read, and who folds a group it belongs to.
+/// The tasks `task` waits for or reads: what a `with:` reference, an `after:`
+/// edge or a `tasks.<id>` read names, and the members of a group it folds.
+pub(crate) fn upstreams_of(task: &RawTask, ctx: &ResumeContext) -> BTreeSet<String> {
+    let mut folds = Vec::new();
+    for (_key, value) in &task.with {
+        nika_check::analyzer::edges::group_refs_in_value(&value.value, &mut folds);
+    }
+    let folded = folds.iter().filter_map(|name| ctx.groups().get(name));
+    (crate::resume::referenced_upstreams(task).into_iter())
+        .chain(folded.flatten().cloned())
+        .collect()
+}
+
+/// Each task's direct readers ([`upstreams_of`]).
 fn readers_of(wf: &RawWorkflow, ctx: &ResumeContext) -> BTreeMap<String, Vec<String>> {
     let mut readers: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for task in &wf.tasks {
-        let mut reads = crate::resume::referenced_upstreams(&task.value);
-        let mut folds = Vec::new();
-        for (_key, value) in &task.value.with {
-            nika_check::analyzer::edges::group_refs_in_value(&value.value, &mut folds);
-        }
-        for members in folds.iter().filter_map(|name| ctx.groups().get(name)) {
-            reads.extend(members.iter().cloned());
-        }
-        for read in reads {
+        for read in upstreams_of(&task.value, ctx) {
             let reader = task.value.id.value.clone();
             readers.entry(read).or_default().push(reader);
         }
@@ -1160,42 +1003,17 @@ fn over_prompt_scope<R>(task: &RawTask, base: &Scope<'_>, then: impl FnOnce(&Sco
     then(&base.with_task_context(with_ns.as_ref(), None, None, None))
 }
 
-/// The prompt's shown fields in rendered `args:` — `mode` (default
-/// `confirm`) · `message` · the string `choices` — read ONE way for the
-/// approval's canonical content AND the pause payload.
-pub(crate) fn prompt_fields(rendered: &Value) -> (String, Option<String>, Vec<String>) {
-    let mode = rendered
-        .get("mode")
-        .and_then(Value::as_str)
-        .unwrap_or("confirm")
-        .to_owned();
-    let message = rendered
-        .get("message")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let choices = rendered
-        .get("choices")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
-    (mode, message, choices)
-}
-
 /// Canonical bound content (NEP-0013 law 1): the question as shown, over the
 /// secret-marker scope, then the gate as written and each task its answer
 /// unleashes — by id, effect classes and definition. A value those tasks read
 /// from elsewhere (a constant, an input, the output of a task outside the
-/// closure) is bound only where the question shows it.
-fn canonical_content(task: &RawTask, closure: &Closure, scope: &Scope<'_>) -> (String, Value) {
+/// closure) enters it only where the question shows it; the ticket names it
+/// beside this content ([`released`]), so that a standing consent, whose
+/// record holds this content's hash alone, keeps its own rules.
+fn canonical_content(task: &RawTask, closure: &Closure, scope: &Scope<'_>) -> Shown {
     let RawAction::Invoke(invoke) = &task.action else {
         // The gate guarantees invoke; keep this helper total regardless.
-        return ("confirm".to_owned(), Value::Null);
+        return Shown::default();
     };
     let rendered = render_prompt_args(task, invoke.args.as_ref().map(|a| &a.value), scope);
     let (mode, message, choices) = prompt_fields(&rendered);
@@ -1215,7 +1033,31 @@ fn canonical_content(task: &RawTask, closure: &Closure, scope: &Scope<'_>) -> (S
             "step": task.id.value,
         },
     });
-    (mode, content)
+    let question = json!({ "args": rendered, "definition": closure.gate });
+    Shown {
+        mode,
+        content,
+        question,
+    }
+}
+
+/// A gate as this run asks it, its secrets as markers.
+#[derive(Default)]
+struct Shown {
+    mode: String,
+    /// The content the ticket hashes ([`canonical_content`]).
+    content: Value,
+    /// The gate alone: as written, and its rendered `args:` whole.
+    question: Value,
+}
+
+/// The gate `task` as `leg` asks it: the question resolved over the
+/// secret-marker scope, the closure as this run's files define it.
+fn shown(task: &RawTask, closure: &Closure, leg: Leg<'_>) -> Shown {
+    let markers = leg.ctx.markers();
+    let base = Scope::workflow_with_value_authorities(leg.frozen, leg.inputs, leg.consts, markers)
+        .with_run(leg.ctx.run_value());
+    canonical_content(task, closure, &base)
 }
 
 impl<S, T, H, P, D, C> crate::Runtime<S, T, H, P, D, C>
@@ -1231,51 +1073,63 @@ where
             .unwrap_or(0)
     }
 
-    /// The gate's canonical bound content this run ([`canonical_content`]):
-    /// the question resolved over the secret-marker scope, the closure as
-    /// this run's files define it.
-    fn bound_content(
+    /// `pause` with its ticket naming what the answer releases on `leg`, whose
+    /// wave settled: an output that settled beside the gate is covered too. An
+    /// agent's ask names its task and items here first.
+    pub(crate) fn released_at_pause(
         &self,
-        task: &RawTask,
-        records: &BTreeMap<String, TaskRecord>,
-        inputs: &BTreeMap<String, Value>,
-        consts: &BTreeMap<String, Value>,
-        resume_ctx: &crate::resume::ResumeContext,
-    ) -> (String, Value) {
-        // Hash the resolved question, but keep secrets as markers.
-        let base =
-            Scope::workflow_with_value_authorities(records, inputs, consts, resume_ctx.markers())
-                .with_run(resume_ctx.run_value());
-        let closure = self.approvals.closure_for(task.id.value.as_str());
-        canonical_content(task, &closure, &base)
+        mut pause: crate::WorkflowPause,
+        leg: Leg<'_>,
+    ) -> crate::WorkflowPause {
+        let asked = pause.approval.as_mut();
+        let asked = asked.and_then(|ticket| Some((leg.task(&ticket.step)?, ticket)));
+        if let Some((task, ticket)) = asked {
+            if !is_prompt_task(task) {
+                ticket.released = leg.ask(task);
+            } else if ticket.released.is_some() {
+                let closure = self.approvals.closure_for(&ticket.step);
+                let question = shown(task, &closure, leg).question;
+                if let Some(released) = leg.released(&ticket.step, &closure, &question) {
+                    ticket.released = Some(released.having_run(&self.approvals.lock().ran));
+                }
+            }
+        }
+        pause
     }
 
-    /// Judge the decision a resumed trace journaled for a gate before the
-    /// journal serves it (NEP-0013 law 1): `journaled`, the content hash that
-    /// decision bound, must be the content the gate binds from this run's
-    /// files, the closure included. A resume never replays a decision over a
-    /// gate or a gated task edited since.
-    pub(crate) fn journaled_decision(
+    /// Judge the decision `prior` the resumed trace journaled for the gate
+    /// `task` (NEP-0013 law 1). Where every task it let run is settled in the
+    /// trace, it stands, whatever changed since: nothing is left to ask for.
+    /// Otherwise it stands only while the question, and what the tasks it
+    /// still lets run are and read, is what the decision bound.
+    pub(crate) fn judge_decided(
         &self,
         task: &RawTask,
-        journaled: Option<&str>,
-        records: &BTreeMap<String, TaskRecord>,
-        inputs: &BTreeMap<String, Value>,
-        consts: &BTreeMap<String, Value>,
-        resume_ctx: &crate::resume::ResumeContext,
-    ) -> Journaled {
-        if !is_prompt_task(task) {
-            return Journaled::NotPrompt;
-        }
+        prior: &PriorSuccess,
+        leg: Leg<'_>,
+    ) -> Decided {
         let step = task.id.value.as_str();
-        let (mode, content) = self.bound_content(task, records, inputs, consts, resume_ctx);
-        let Some(shown_hash) = crate::resume::jcs_blake3_hex(&content) else {
-            return Journaled::Refused(Box::new(self.approvals.uncanonical(step, &mode)));
-        };
-        match (self.approvals).journaled_refusal(step, &mode, &shown_hash, journaled) {
-            Some(refused) => Journaled::Refused(Box::new(refused)),
-            None => Journaled::Bound(shown_hash),
+        let closure = self.approvals.closure_for(step);
+        if !leg.leaves_any(&closure) {
+            return Decided::Stands;
         }
+        if let Some(unnamed) = closure.unbound(step) {
+            let refused = self.approvals.unnamed_decision(step, unnamed);
+            return Decided::Refused(Box::new(refused));
+        }
+        let question = shown(task, &closure, leg).question;
+        let now = leg.released(step, &closure, &question);
+        let bound = prior.approval_released.as_ref().zip(now.as_ref());
+        let why = match bound {
+            _ if prior.withdrawn => WITHDRAWN.to_owned(),
+            None => UNNAMED_DECISION.to_owned(),
+            Some((then, now)) => match changed(then, now) {
+                None => return Decided::Stands,
+                Some(what) => format!("{what} since this gate was decided"),
+            },
+        };
+        self.approvals.ask_again(step, why);
+        Decided::AskAgain
     }
 
     /// A resumed run: a leg that continues a recorded trace, a resume plan,
@@ -1289,35 +1143,42 @@ where
             || self.approvals.is_resumed()
     }
 
-    /// Apply the bounded approval gate before a prompt runs.
+    /// Apply the bounded approval gate before a prompt runs, `prior` being the
+    /// decision the resumed trace holds for it, if any.
     pub(crate) fn approval_gate(
         &self,
-        (task, wf): (&RawTask, &nika_schema::raw::RawWorkflow),
-        records: &BTreeMap<String, TaskRecord>,
-        inputs: &BTreeMap<String, Value>,
-        consts: &BTreeMap<String, Value>,
-        resume_ctx: &crate::resume::ResumeContext,
+        task: &RawTask,
+        prior: Option<&PriorSuccess>,
+        leg: Leg<'_>,
     ) -> Gate {
+        let step = task.id.value.as_str();
         if !is_prompt_task(task) {
+            // An agent whose ask a person was put: the answer holds for that task and its items.
+            if let Some(asked) = leg.ask(task) {
+                self.approvals.set_released(step, asked, BTreeSet::new());
+            }
             return Gate::NotPrompt;
         }
-        let step = task.id.value.as_str();
-        let (mode, content) = self.bound_content(task, records, inputs, consts, resume_ctx);
-        let question = content["approval"]["message"].as_str().map(str::to_owned);
-        let Some(shown_hash) = crate::resume::jcs_blake3_hex(&content) else {
+        let closure = self.approvals.closure_for(step);
+        let shown = shown(task, &closure, leg);
+        let (mode, content) = (shown.mode, shown.content);
+        let message = content["approval"]["message"].as_str().map(str::to_owned);
+        let released = leg.released(step, &closure, &shown.question);
+        let (Some(shown_hash), Some(released)) =
+            (crate::resume::jcs_blake3_hex(&content), released)
+        else {
             // The content shape is canonicalizable; still fail closed.
             return Gate::Refused(Box::new(self.approvals.uncanonical(step, &mode)));
         };
+        (self.approvals).set_released(step, released, leg.finished(&closure));
         let supplied = self.prompt_answers.get(step);
-        let defaulted = matches!(
-            &task.action,
-            RawAction::Invoke(invoke)
-                if invoke
-                    .args
-                    .as_ref()
-                    .and_then(|args| args.value.get("default"))
-                    .is_some()
-        );
+        // A `default:` that is not what was decided would undo a person's
+        // decision: that person is asked.
+        let policy = &shown.question["args"]["default"];
+        let asks = prior.is_some_and(|prior| !policy.is_null() && *policy != *prior.output);
+        let asking = (asks && supplied.is_none()).then(|| prompt_task_without_default(task));
+        let task = asking.as_ref().unwrap_or(task);
+        let defaulted = prompt_default(task).is_some();
         // A standing consent record is asked only where a person would be:
         // a confirm gate with no supplied answer, no `default:` and no cleanup
         // of its own, in a run that is not resumed. A supplied answer, a
@@ -1326,14 +1187,14 @@ where
             (Some(standing), None, false)
                 if mode == "confirm"
                     && task.for_each.is_none()
-                    && crate::task::unwind_tasks_of(wf, step).is_empty()
+                    && crate::task::unwind_tasks_of(leg.wf, step).is_empty()
                     && !self.is_resumed_run() =>
             {
                 // A record applies only to a run whose reads are held to it, and only while every
                 // read so far agreed with its inventory: a difference before this gate drops it,
                 // and the gate asks. Offering the record to the gate passes it, so a difference
                 // found later stops the run.
-                standing.hit(step, &shown_hash).filter(|_| {
+                standing::standing_hit(standing, step, &shown_hash).filter(|_| {
                     (self.config.standing_world.as_ref())
                         .is_some_and(|world| world.holds_a_record() && world.try_pass())
                 })
@@ -1355,7 +1216,7 @@ where
             self.now_unix_ms(),
             answer,
             source,
-            question.as_deref(),
+            message.as_deref(),
         );
         if let (Admit::Run { .. }, Some(hit)) = (&verdict, held) {
             self.approvals.take_standing(step, hit);
@@ -1371,24 +1232,6 @@ where
             },
             Admit::Refused(r) => Gate::Refused(r),
         }
-    }
-}
-
-/// The answer-shape law (#1284): what a gate MODE accepts — `None` = it
-/// fits (unknown modes stay un-judged; the builtin owns them).
-fn answer_shape_error(mode: &str, choices: &Value, answer: &Value) -> Option<&'static str> {
-    match mode {
-        "confirm" if !answer.is_boolean() => Some("a confirm gate takes true or false"),
-        "input" if !answer.is_string() => Some("an input gate takes a string (quote it)"),
-        "choice"
-            if !answer.is_string()
-                || choices
-                    .as_array()
-                    .is_some_and(|items| !items.contains(answer)) =>
-        {
-            Some("a choice gate takes one of its declared choices as a string")
-        }
-        _ => None,
     }
 }
 

@@ -13,7 +13,7 @@ children: []
 knobs: [inputs.urls, permits.net.http (exact hosts), for_each.max_parallel, retry, infer.max_tokens]
 pack_examples: [deep-research-brief, 05-fetch-chain, competitor-radar]
 template: website-brief
-checked: nika 0.128.0, nika check --json --native-strict, clean
+checked: nika 0.129.0, nika check --json --native-strict, clean
 rehearsal: the fetches are real (3 pages in 0.8 s, one wave); on mock, enough refuses the stub notes and every later step is skipped, by design
 measured: no live run yet: only the rehearsal above
 provenance: written for the plugin on 2026-12-16

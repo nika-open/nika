@@ -601,9 +601,10 @@ pub(crate) fn provider_http() -> Result<ProviderHttp, String> {
 const KEY_CHECK_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Check `provider`'s API key, only when a person asks (« Test the key »): one free GET of a
-/// listing that authenticates the key, on the endpoint a run would use ([`nika_providers::check_key`],
-/// `NIKA_<ID>_BASE_URL` honored), through the provider plane's client with no retry and no
-/// redirect; no model runs, so no token is spent, and the key is never logged or returned.
+/// listing that authenticates the key, at the provider's own address ([`nika_providers::check_key`];
+/// where `NIKA_<ID>_BASE_URL` sets another one, nothing is sent and the key is not judged), through
+/// the provider plane's client with no retry and no redirect; no model runs, so no token is spent,
+/// and the key is never logged or returned.
 ///
 /// # Errors
 ///

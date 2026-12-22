@@ -186,7 +186,8 @@ const MAX_TOOL_NAME_LEN: usize = 256;
 
 use io::TurnBudget;
 pub use io::{
-    AgentDraw, AgentImages, AgentInput, AgentOutput, AgentValue, AgentVisionImage, SeatReport,
+    AgentDraw, AgentImages, AgentInput, AgentOutput, AgentValue, AgentVisionImage, AskTicket,
+    GateAnswer, SeatReport,
 };
 
 /// The multi-turn agentic loop — the `agent` verb executor.
@@ -872,34 +873,23 @@ where
         // The answer does not conform yet. Each repair spends a provider
         // request, so BOTH the repair allowance and token budget govern it.
         // An already valid answer returned above keeps terminal precedence.
-        //
-        // STRIP any tool-call blocks from the final turn first: a result-less
-        // `nika:done` (or any terminal tool call) rides `final_response.content`
-        // as an UNANSWERED `ToolUse`, and the re-ask is a tools-OFF turn that
-        // never responds to it — re-sending it to a strict provider (openai)
-        // is a 400 ("tool_call_ids did not have response messages"). Only the
-        // model's prose is context here; if there is none, append nothing (the
-        // dispatched tools + their results already carry the conversation).
-        let final_prose: Vec<ContentBlock> = final_response
-            .content
-            .iter()
-            .filter(|block| !matches!(block, ContentBlock::ToolUse { .. }))
-            .cloned()
-            .collect();
-        if !final_prose.is_empty() {
-            st.messages.push(Message::new(Role::Assistant, final_prose));
-        }
+        st.messages.extend(turn::prose_of(final_response));
         let native = self.provider.supports_response_format();
         // The done-result candidate and routing fallback can differ from this
         // terminal message. Preserve its text, including an empty message.
         let mut partial_output = joined_text(&final_response.content);
+        // The last answer, when the API could not hold it to the schema: it is discarded,
+        // never judged and never shown back, and the same request goes again.
+        let mut not_held: Option<InferResponse> = None;
         while st.repairs < self.schema_retry_budget {
             turn::token_budget_gate(input.max_tokens_total, st.total_tokens, &partial_output)?;
             st.repairs = st.repairs.saturating_add(1);
-            st.messages.push(Message::text(
-                Role::User,
-                shape::reask_message(Some(&rejection.detail()), schema),
-            ));
+            if not_held.take().is_none() {
+                st.messages.push(Message::text(
+                    Role::User,
+                    shape::reask_message(Some(&rejection.detail()), schema),
+                ));
+            }
             let request = schema_request(model, st.messages.clone(), input, schema, native);
             let response = self
                 .infer_turn(
@@ -912,6 +902,10 @@ where
                     input,
                 )
                 .await?;
+            if turn::schema_not_held(&response) {
+                not_held = Some(response);
+                continue;
+            }
             let text = joined_text(&response.content);
             match shape::validate_text(&text, &validator, schema) {
                 Ok(value) => {
@@ -926,6 +920,9 @@ where
             }
         }
         // The spend is decorated at the return seam.
+        if let Some(response) = &not_held {
+            turn::refuse_interrupted(response)?;
+        }
         let detail =
             (st.repair_budget(self.schema_retry_budget)).exhausted_detail(&rejection.detail());
         Err(rejection.into_error(detail, partial_output))
@@ -1759,8 +1756,11 @@ fn feedback_text(err: &VerbInvokeError) -> String {
 
 /// The security-boundary refusal a tool error carries, when it carries
 /// one: the declared `permits:` boundary (`NIKA-SEC-004`), the SSRF floor
-/// (`NIKA-SEC-005`), a credential store or the engine's own folder
-/// (`NIKA-AUTH-012`), or the state folder law (`NIKA-AUTH-013`). The code rides the tool's error-metadata
+/// (`NIKA-SEC-005`), a law of a project connection (`NIKA-SEC-017`: the
+/// request left it · `018`: a header kept for the operator · `019`: the
+/// answer carried its credential), a credential store or the engine's own
+/// folder (`NIKA-AUTH-012`), or the state folder law (`NIKA-AUTH-013`). The
+/// code rides the tool's error-metadata
 /// channel end-to-end (`BuiltinFailure.code` → `ToolErrorMeta.spec_code`
 /// → `VerbInvokeError::ToolReportedError::spec_code` — the BUG-D seam, or
 /// the detailed variant's meta when the failure also carries typed facts,
@@ -1772,7 +1772,13 @@ fn security_boundary_code(err: &VerbInvokeError) -> Option<&str> {
     reported_code(err).filter(|code| {
         matches!(
             *code,
-            "NIKA-SEC-004" | "NIKA-SEC-005" | "NIKA-AUTH-012" | "NIKA-AUTH-013"
+            "NIKA-SEC-004"
+                | "NIKA-SEC-005"
+                | "NIKA-SEC-017"
+                | "NIKA-SEC-018"
+                | "NIKA-SEC-019"
+                | "NIKA-AUTH-012"
+                | "NIKA-AUTH-013"
         )
     })
 }

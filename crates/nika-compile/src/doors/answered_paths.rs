@@ -119,7 +119,7 @@ pub fn native_answered_paths(
         .then_some(paths)
 }
 
-fn inferred(value: &nika_check::InferredPermits, write: bool) -> BTreeSet<String> {
+pub(super) fn inferred(value: &nika_check::InferredPermits, write: bool) -> BTreeSet<String> {
     value
         .permits
         .fs

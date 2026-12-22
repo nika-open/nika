@@ -894,7 +894,7 @@ async fn status_only<H: HttpPostDyn>(
 /// SSRF floor NIKA-SEC-005, a connection's request off its origin
 /// NIKA-SEC-017, a header the transport keeps NIKA-SEC-018. Each is refused
 /// before any contact and is never transient. `None` for any other failure.
-fn net_refusal(server: &str, err: &HttpError) -> Option<PinError> {
+pub(super) fn net_refusal(server: &str, err: &HttpError) -> Option<PinError> {
     let (code, why) = match err {
         HttpError::HostNotAllowed { host } => (
             "NIKA-SEC-004",
@@ -905,11 +905,18 @@ fn net_refusal(server: &str, err: &HttpError) -> Option<PinError> {
         ),
         HttpError::SsrfBlocked { url } => (
             "NIKA-SEC-005",
-            format!(
-                "`{}` resolves to a loopback, private, link-local or metadata address (the \
-                 SSRF floor)",
-                shown(url)
-            ),
+            match err.blocked_scheme() {
+                Some(scheme) => format!(
+                    "`{}` has the scheme `{}`, not `http` or `https`",
+                    shown(url),
+                    shown(scheme)
+                ),
+                None => format!(
+                    "`{}` resolves to a loopback, private, link-local or metadata address (the \
+                     SSRF floor)",
+                    shown(url)
+                ),
+            },
         ),
         HttpError::ConnectionLeftOrigin { .. } => (
             "NIKA-SEC-017",

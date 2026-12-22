@@ -352,6 +352,60 @@ pub fn nika_session_intelligence::authoring::seat_cannot_author(seat: &str) -> c
 pub fn nika_session_intelligence::authoring::session_policy(model: &str, harness: bool, strategy: nika_compile::types::NativeMode) -> nika_compile::types::AuthoringPolicy
 pub fn nika_session_intelligence::authoring::verify_in(seat: &nika_session_intelligence::authoring::AuthoringSeat, context: &nika_session_intelligence::authoring::AuthoringContext, (stated, answers, original): (&str, &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>, core::option::Option<&str>), (candidate, selections): (&str, (&[nika_compile_fidelity::fidelity::resolution::Resolution], &[nika_compile_fidelity::fidelity::resolution::Resolution])), declined: alloc::vec::Vec<serde_json::value::Value>, account: core::option::Option<&nika_providers::admission::InferenceAdmission>, host: core::option::Option<&dyn nika_compile_seats::rehearse::Rehearse>) -> core::result::Result<nika_compile::types::CompileOutcome, nika_session_intelligence::authoring::AuthoringError>
 pub fn nika_session_intelligence::authoring::verify_presented_in(seat: &nika_session_intelligence::authoring::AuthoringSeat, context: &nika_session_intelligence::authoring::AuthoringContext, said: (&str, &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>, core::option::Option<&str>), (candidate, selections, presentation): (&str, (&[nika_compile_fidelity::fidelity::resolution::Resolution], &[nika_compile_fidelity::fidelity::resolution::Resolution]), &serde_json::value::Value), declined: alloc::vec::Vec<serde_json::value::Value>, account: core::option::Option<&nika_providers::admission::InferenceAdmission>, host: core::option::Option<&dyn nika_compile_seats::rehearse::Rehearse>) -> core::result::Result<nika_compile::types::CompileOutcome, nika_session_intelligence::authoring::AuthoringError>
+pub mod nika_session_intelligence::ceilings
+#[non_exhaustive] pub enum nika_session_intelligence::ceilings::Evidence
+pub nika_session_intelligence::ceilings::Evidence::Floor(f64)
+pub nika_session_intelligence::ceilings::Evidence::LastRun(f64)
+impl nika_session_intelligence::ceilings::Evidence
+pub fn nika_session_intelligence::ceilings::Evidence::cost(self) -> f64
+impl core::clone::Clone for nika_session_intelligence::ceilings::Evidence
+pub fn nika_session_intelligence::ceilings::Evidence::clone(&self) -> nika_session_intelligence::ceilings::Evidence
+impl core::cmp::PartialEq for nika_session_intelligence::ceilings::Evidence
+pub fn nika_session_intelligence::ceilings::Evidence::eq(&self, other: &nika_session_intelligence::ceilings::Evidence) -> bool
+impl core::fmt::Debug for nika_session_intelligence::ceilings::Evidence
+pub fn nika_session_intelligence::ceilings::Evidence::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for nika_session_intelligence::ceilings::Evidence
+impl core::marker::StructuralPartialEq for nika_session_intelligence::ceilings::Evidence
+impl<D> owo_colors::OwoColorize for nika_session_intelligence::ceilings::Evidence
+impl<T, U> core::convert::Into<U> for nika_session_intelligence::ceilings::Evidence where U: core::convert::From<T>
+pub fn nika_session_intelligence::ceilings::Evidence::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_session_intelligence::ceilings::Evidence where U: core::convert::Into<T>
+pub type nika_session_intelligence::ceilings::Evidence::Error = core::convert::Infallible
+pub fn nika_session_intelligence::ceilings::Evidence::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_session_intelligence::ceilings::Evidence where U: core::convert::TryFrom<T>
+pub type nika_session_intelligence::ceilings::Evidence::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_session_intelligence::ceilings::Evidence::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_session_intelligence::ceilings::Evidence where T: core::clone::Clone
+pub type nika_session_intelligence::ceilings::Evidence::Owned = T
+pub fn nika_session_intelligence::ceilings::Evidence::clone_into(&self, target: &mut T)
+pub fn nika_session_intelligence::ceilings::Evidence::to_owned(&self) -> T
+impl<T> core::any::Any for nika_session_intelligence::ceilings::Evidence where T: 'static + ?core::marker::Sized
+pub fn nika_session_intelligence::ceilings::Evidence::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_session_intelligence::ceilings::Evidence where T: ?core::marker::Sized
+pub fn nika_session_intelligence::ceilings::Evidence::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_session_intelligence::ceilings::Evidence where T: ?core::marker::Sized
+pub fn nika_session_intelligence::ceilings::Evidence::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_session_intelligence::ceilings::Evidence where T: core::clone::Clone
+pub unsafe fn nika_session_intelligence::ceilings::Evidence::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_session_intelligence::ceilings::Evidence
+pub fn nika_session_intelligence::ceilings::Evidence::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_session_intelligence::ceilings::Evidence where T: core::clone::Clone
+pub fn nika_session_intelligence::ceilings::Evidence::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_session_intelligence::ceilings::Evidence where T: 'static
+pub fn nika_session_intelligence::ceilings::Evidence::as_any(&self) -> &(dyn core::any::Any + 'static)
+impl<T> outref::AsOut<T> for nika_session_intelligence::ceilings::Evidence where T: core::marker::Copy
+pub fn nika_session_intelligence::ceilings::Evidence::as_out(&mut self) -> outref::Out<'_, T>
+impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_session_intelligence::ceilings::Evidence where T: ?core::marker::Sized
+pub fn nika_session_intelligence::ceilings::Evidence::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+pub fn nika_session_intelligence::ceilings::Evidence::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
+impl<T> tracing::instrument::Instrument for nika_session_intelligence::ceilings::Evidence
+impl<T> tracing::instrument::WithSubscriber for nika_session_intelligence::ceilings::Evidence
+impl<T> typenum::type_operators::Same for nika_session_intelligence::ceilings::Evidence
+pub type nika_session_intelligence::ceilings::Evidence::Output = T
+pub fn nika_session_intelligence::ceilings::floor(root: &std::path::Path, workflow: &std::path::Path) -> core::option::Option<f64>
+pub fn nika_session_intelligence::ceilings::offered(evidence: core::option::Option<nika_session_intelligence::ceilings::Evidence>, floor: core::option::Option<f64>, lang: nika_session_change::lang::Lang) -> alloc::vec::Vec<(alloc::string::String, core::option::Option<alloc::string::String>)>
+pub fn nika_session_intelligence::ceilings::over_at_launch(root: &std::path::Path, workflow: &std::path::Path, pin: core::option::Option<&str>, ceiling: f64) -> core::option::Option<(f64, f64)>
+pub fn nika_session_intelligence::ceilings::recommended(offered: &[(alloc::string::String, core::option::Option<alloc::string::String>)]) -> core::option::Option<&str>
 pub mod nika_session_intelligence::intelligence
 pub use nika_session_intelligence::intelligence::DataLocus
 #[non_exhaustive] pub enum nika_session_intelligence::intelligence::IntelligenceKind
@@ -659,6 +713,8 @@ pub fn nika_session_intelligence::intelligence::seat_answers_here(seat: &str) ->
 pub mod nika_session_intelligence::observe
 pub fn nika_session_intelligence::observe::capture(url: &str) -> core::result::Result<nika_service_execution::rehearsal::replay::Capture, alloc::string::String>
 pub fn nika_session_intelligence::observe::observe(url: &str) -> core::result::Result<serde_json::value::Value, alloc::string::String>
+pub mod nika_session_intelligence::priced
+pub fn nika_session_intelligence::priced::calls(hook: nika_display::activity::ActivityHook) -> nika_display::activity::ActivityHook
 pub mod nika_session_intelligence::reasoner
 pub mod nika_session_intelligence::reasoner::agent_model
 pub struct nika_session_intelligence::reasoner::agent_model::AgentModel

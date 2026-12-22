@@ -381,16 +381,16 @@ fn access_code_help(num: u16) -> &'static str {
             "The `--access` token is neither an access class (local · api · harness · oauth · mock) nor a known agentic CLI (antigravity · claude-code · codex · copilot · gemini-cli · grok-build · kimi-code · opencode · qwen-code). `nika doctor` lists every path."
         }
         1803 => {
-            "That agentic CLI is not installed (or this nika was built without adapters), or the app reported that its sign-in expired or was revoked, or refused the account for a reason a new sign-in does not heal (a plan that does not include the app, or a client the service no longer serves). Gemini CLI is no longer served to a personal Google account (Google, 2026-06-18): it runs on a company licence (Gemini Code Assist Standard or Enterprise) or an API key in its own home, and a personal account works on Antigravity instead (`--access antigravity`). Install Antigravity, Claude Code, Codex, GitHub Copilot CLI, Gemini CLI, Grok Build, Kimi Code, OpenCode or Qwen Code, or sign in again in the app itself (nika never holds its credential), or check in the app that the account's plan includes it, or choose an API key or a local engine instead (`nika doctor --verbose` lists them). A probe of the CLI that started but did not answer in time (a loaded machine) is not this code: it is NIKA-1804, transient, and a task's `retry:` covers it; `NIKA_HARNESS_PROBE_SECS` raises the 30 s probe deadline. A run refused before its first task carries this code, and so does a task that calls a child workflow refused that way. A task that meets it at run fails `NIKA-INFER-001`, the code `retry.on_codes` and `on_error.on_codes` can name: there this number is a diagnostic, and under a declared `run.access` the task's record keeps it at `error.details.access.diagnostic`, beside the class `unavailable`."
+            "That agentic CLI is not installed or cannot be started (or this nika was built without adapters), it ended before it answered, its version is outside the range this nika drives, or the app reported that its sign-in expired or was revoked, or refused the account for a reason a new sign-in does not heal (a plan that does not include the app, or a client the service no longer serves). Gemini CLI is no longer served to a personal Google account (Google, 2026-06-18): it runs on a company licence (Gemini Code Assist Standard or Enterprise) or an API key in its own home, and a personal account works on Antigravity instead (`--access antigravity`). Install Antigravity, Claude Code, Codex, GitHub Copilot CLI, Gemini CLI, Grok Build, Kimi Code, OpenCode or Qwen Code, or sign in again in the app itself (nika never holds its credential), or check in the app that the account's plan includes it, or choose an API key or a local engine instead (`nika doctor --verbose` lists them). A CLI that started but did not answer in time (a loaded machine) is not this code, whichever step was slow: it is NIKA-1804, transient, and a task's `retry:` covers it; `NIKA_HARNESS_PROBE_SECS` raises the 30 s probe deadline. A run refused before its first task carries this code, and so does a task that calls a child workflow refused that way. A task that meets it at run fails `NIKA-INFER-001`, the code `retry.on_codes` and `on_error.on_codes` can name: there this number is a diagnostic, and under a declared `run.access` the task's record keeps it at `error.details.access.diagnostic`, beside the class `unavailable`."
         }
         1804 => {
-            "The harness session died mid-run (process exit or wire breakdown), a probe of the CLI started but did not answer in time (a loaded machine: its `--version`, its profile listings or its `initialize`), or the harness reported a failed turn it offers to retry (a 429 rate limit or retry limit, a lost connection, an overloaded service, a provider error it cannot name). Transient: a task's `retry:` replays it, and if it repeats read the adapter's own message and logs; on a machine that stays loaded, `NIKA_HARNESS_PROBE_SECS` raises the 30 s probe deadline. A rejected model arrives as such a provider error, and a retry cannot heal it: choose a model the harness serves. This number is a diagnostic, never a task's code: the task fails `NIKA-INFER-001`, the code `retry.on_codes` and `on_error.on_codes` can name, and under a declared `run.access` its record keeps this number at `error.details.access.diagnostic`, beside the class (`session`, or `turn_failed` for a turn the harness reported as failed)."
+            "The harness session died mid-run (process exit or wire breakdown), the CLI started but did not answer in time, whichever step was slow (a loaded machine: its `--version`, its profile listings, its `initialize` or the offer of a session it opened), or the harness reported a failed turn it offers to retry (a 429 rate limit or retry limit, a lost connection, an overloaded service, a provider error it cannot name). Transient: a task's `retry:` replays it, and if it repeats read the adapter's own message and logs; on a machine that stays loaded, `NIKA_HARNESS_PROBE_SECS` raises the 30 s probe deadline. A rejected model arrives as such a provider error, and a retry cannot heal it: choose a model the harness serves. This number is a diagnostic, never a task's code: the task fails `NIKA-INFER-001`, the code `retry.on_codes` and `on_error.on_codes` can name, and under a declared `run.access` its record keeps this number at `error.details.access.diagnostic`, beside the class (`session`, or `turn_failed` for a turn the harness reported as failed)."
         }
         1805 => {
             "The harness refused the request in its own words, or reported a failed turn it offers no retry for (a limit it reached, which it does not tell apart: a quota or a budget, a full context, a turn limit; a bad request; a policy denial), or ended a turn as finished without running it (Antigravity, whose turn without counts did not run: its notice is quoted, never taken as the answer), or its auth is absent on ITS side. Read its message: wait for the quota, start a new session, fix the request, or sign in to the harness itself — nika never holds its credential. This number is a diagnostic, never a task's code: the task fails `NIKA-INFER-001`, the code `retry.on_codes` and `on_error.on_codes` can name, and under a declared `run.access` its record keeps this number at `error.details.access.diagnostic`, beside the class (`refused`, `selection`, or `turn_failed` for a turn the harness reported as failed or ended without running, whose `category` and `retry_offered` sit beside it)."
         }
         1806 => {
-            "The harness asked for an action the workflow's `permits:` grants do not cover, so the run PAUSED for a human answer (a gate question is never auto-answered). Resume with `nika run --resume <trace> --answer <task>=true` to grant it once, `=false` to deny — or widen the permits block."
+            "The harness asked you to approve a call to one of its own MCP tools, so the run PAUSED for a human answer (a gate question is never auto-answered). It is the one ask that pauses: `permits.tools` names the workflow's MCP tools, not the harness's, so no grant settles it. Any other action outside the `permits:` grants is refused, never paused: the harness is told no, and the trace's `permit_checked` event says why. Resume with `nika run --resume <trace> --answer <task>=true` to allow the call once, `=false` to deny it."
         }
         1807 => {
             "The resume's access moved: the trace rode one path for a model and this machine now resolves another. Resume with `--access <recorded>` to keep the recorded path (the refusal names it), or `--access <new>` to name the change explicitly — a silent switch never happens."
@@ -431,7 +431,7 @@ fn run_code_help(num: u16) -> &'static str {
             "A `required: true` input has neither a declared `default:` nor a `--var` override — the run refuses at admission, before any task spends. Supply each named input with `nika run <file> --var <name>=<value>` (or declare a `default:`)."
         }
         1709 => {
-            "The workflow's unavoidable cost floor already exceeds the budget it was launched under (cheapest static path · gates closed · first-try) — raise the budget, trim the workflow, or read the envelope with `nika check`. Under composition the budget is inherited (`min(parent remaining, child declared)` · spec 14 law 6): the parent's remaining at call time was already too small for the child's floor."
+            "At its declared limits the workflow spends more than the budget it was launched under, even on its cheapest path. The figure multiplies the items (`max_items`, or the list's length) by the token limit of each call (`max_tokens`, `max_tokens_total`), with every gate closed and each call made once: a gate that opens or a second try adds to it, and a run that stays under its limits spends less. Lower the limit the refusal names to what the job needs, or raise the budget; `nika check` shows what each task adds. Under composition the budget is inherited (`min(parent remaining, child declared)` · spec 14 law 6): the parent's remaining at call time was already too small for the child's floor."
         }
         1710 => {
             "The sandbox policy requires OS confinement this host cannot provide: a `permits:`-declaring workflow with `exec:` children refuses to run unjailed, and an MCP server is not started (`nika mcp approve`, or the `nika run` call that reaches it). Install the backend (Debian/Ubuntu: `apt install bubblewrap`), or waive explicitly with `NIKA_SANDBOX=off` — the waiver is attested on the journal's opening frame."
@@ -647,7 +647,7 @@ fn builtin_contract_help(name: &str, num: &str) -> Option<&'static str> {
              Data that does not match the schema returns `{valid: false, errors}` \
              instead of this decoding error.\n",
         ),
-        ("read" | "remove_file", _) => file_help(name, num),
+        ("read" | "edit" | "remove_file", _) => file_help(name, num),
         ("prompt", "001") => Some(
             "  The gate asked a human (`confirm` · `input` · `choice`) where no \
              human can answer and no `default:` is declared. The engine never \
@@ -671,12 +671,18 @@ fn builtin_contract_help(name: &str, num: &str) -> Option<&'static str> {
              the intent) · a `null` `content:` (almost always a missing \
              upstream value — an unset var, a skipped task — refused loudly \
              because silently writing the bytes `null` is data corruption) · \
-             a plain IO failure (disk · permission), named verbatim.\n\n  \
+             a plain IO failure (disk · permission), named verbatim · on a resumed run, \
+             a file that holds something the run does not recognise, which may be your \
+             own work, while no copy of it can be kept: the file is left as it is.\n\n  \
              exits (pick one):\n    \
              · create the parent:          args: { …, create_dirs: true }\n    \
              · a null content: check the producing task in the trace — \
              `nika trace peek <trace> <task>` shows what it actually \
              handed over (to write the literal word, quote it: \"null\")\n    \
+             · a resumed run left your file as it is: the message gives the reason no \
+             copy could be made and the way out. Take it, then `nika run <file> --resume \
+             <trace>` with the trace of the run that was refused, named at its end (not the \
+             paused one it answered: an answer is used once)\n    \
              · the path exists + `overwrite: false` is its own code — \
              `nika explain NIKA-BUILTIN-WRITE-002`.\n",
         ),
@@ -709,8 +715,8 @@ fn builtin_contract_help(name: &str, num: &str) -> Option<&'static str> {
     }
 }
 
-/// The `nika:read` and `nika:remove_file` codes the stdlib documents, each
-/// with its cause: which number means « no file there » is what an author
+/// The `nika:read`, `nika:edit` and `nika:remove_file` codes, each with its
+/// cause: which number means « no file there » is what an author
 /// needs to know before writing an `on_codes:` recovery.
 fn file_help(name: &str, num: &str) -> Option<&'static str> {
     match (name, num) {
@@ -759,6 +765,21 @@ fn file_help(name: &str, num: &str) -> Option<&'static str> {
              file larger than the room's byte bound. `binary: true` does not \
              read those: the same read then fails as `NIKA-BUILTIN-READ-002`.\n",
         ),
+        ("edit", "002") => Some(
+            "  `nika:edit` found its arguments sound and could not read the file \
+             or write it back: a missing file, a directory, a permission, a \
+             full disk, named by the runtime message. On a resumed run, this is \
+             also the code of a file that holds something the run does not \
+             recognise, which may be your own work, while no copy of it can be \
+             kept: the file is left as it is.\n\n  \
+             exits (pick one):\n    \
+             · the file is missing: create it first, or correct the path\n    \
+             · a resumed run left your file as it is: the message gives the \
+             reason no copy could be made. Fix that, then `nika run <file> \
+             --resume <trace>` with the trace of the run that was refused, \
+             named at its end (not the paused one it answered: an answer is \
+             used once). The file has to stay at its path: the edit reads it.\n",
+        ),
         ("remove_file", "001") => Some(
             "  `nika:remove_file` refused its resolved arguments before any \
              effect: no `path:` or one that is not a string, an argument other \
@@ -776,7 +797,13 @@ fn file_help(name: &str, num: &str) -> Option<&'static str> {
              entry that is not a regular file (a directory, a symlink, a FIFO: \
              no builtin removes a directory), a symbolic link among its parent \
              directories, a backend that cannot confine the removal, or an \
-             ordinary OS error. The runtime message names which. A refusal by \
+             ordinary OS error. On a resumed run, this is also the code of a \
+             file that holds something the run does not recognise, which may be \
+             your own work, while no copy of it can be kept: the file stays and \
+             the message gives the reason. Once that is fixed, `nika run <file> \
+             --resume <trace>` goes on, with the trace of the run that was \
+             refused, named at its end (not the paused one it answered: an \
+             answer is used once). The runtime message names which. A refusal by \
              `permits.fs` is never this code: it is `NIKA-SEC-004`.\n\n  \
              exit, when a missing file is fine: on the task, \
              `on_error: { on_codes: [NIKA-BUILTIN-REMOVE_FILE-002], recover: <value> }`. \
@@ -895,12 +922,16 @@ pub fn spec_contract_help(code: &str) -> Option<&'static str> {
              reasoning trace and the visible answer is blank. `nika check` \
              refuses a catalog-known reasoning seat under 256 tokens \
              (Gemini 2.5 Flash thinks by default — no `thinking:` block \
-             required). Raise `max_tokens` to at least 256, declare \
+             required), and hints it on Gemini 3. Raise `max_tokens` to at least 256, declare \
              `thinking:`, or seat a no-think variant.\n",
         ),
         "NIKA-INFER-001" => Some(
-            "  The run could not reach that model. Key presence does not prove \
-             validity: nika does not probe present keys before the inference request. \
+            "  The run could not reach that model. When the provider answers \
+             401 or 403, it refused the key: the message names the variable \
+             the key came from, and `nika doctor --ping` asks each provider \
+             whether it accepts its key, without a model call, and probes the \
+             local servers. Key presence does not prove validity: nika does \
+             not probe present keys before the inference request.\n\n  \
              `--model` / envelope \
              `model:` is envelope-only: a per-task `model:` pin stays live \
              and metered (it does not inherit a parent `--model mock/echo` \
@@ -917,7 +948,11 @@ pub fn spec_contract_help(code: &str) -> Option<&'static str> {
              `timeout:` gives the call that long. A connection that \
              delivers nothing for 600s is closed whatever the task states: \
              there a `timeout:` above 600s changes nothing, and a smaller \
-             non-reasoning model answers sooner.\n",
+             non-reasoning model answers sooner. On an agent seat \
+             (`--access <seat>`), a check of the application comes before the \
+             call, and one that does not answer in time is transient \
+             (`retry:` replays it): `NIKA_HARNESS_PROBE_SECS` sets that wait \
+             in whole seconds, 30 unless set, 600 at most.\n",
         ),
         "NIKA-PROVIDER" => Some(
             "  `model:` is `<provider>/<model>` — a pasteable id \
@@ -1241,14 +1276,19 @@ mod tests {
         );
     }
 
-    /// NIK-385 · a probe that did not answer in time is the third case a reader of NIKA-1803
-    /// meets: the help names it, sends it to the transient NIKA-1804 that `retry:` covers,
-    /// and names the deadline's knob; NIKA-1804 names the probe among its causes.
+    /// NIK-385, #2486 · one rule on both pages: a CLI that started and did not answer in time is
+    /// the transient NIKA-1804 that `retry:` covers, whichever step was slow, and NIKA-1803 keeps
+    /// a start that failed, an exit and a version outside the range. Both name the deadline's knob.
     #[test]
     fn an_unanswered_probe_is_taught_as_transient_not_unavailable() {
         let unavailable = access_code_help(1803);
         assert!(
-            unavailable.contains("did not answer in time")
+            unavailable.contains("started but did not answer in time")
+                && unavailable.contains("is not this code, whichever step was slow")
+                && unavailable.contains(
+                    "cannot be started (or this nika was built without adapters), it ended before \
+                     it answered, its version is outside the range this nika drives"
+                )
                 && unavailable
                     .contains("it is NIKA-1804, transient, and a task's `retry:` covers it")
                 && unavailable.contains("`NIKA_HARNESS_PROBE_SECS` raises the 30 s probe deadline"),
@@ -1256,10 +1296,43 @@ mod tests {
         );
         let session = access_code_help(1804);
         assert!(
-            session.contains("a probe of the CLI started but did not answer in time")
-                && session.contains("a task's `retry:` replays it"),
+            session.contains(
+                "the CLI started but did not answer in time, whichever step was slow (a loaded \
+                 machine: its `--version`, its profile listings, its `initialize` or the offer of \
+                 a session it opened)"
+            ) && session.contains("a task's `retry:` replays it")
+                && session.contains("`NIKA_HARNESS_PROBE_SECS` raises the 30 s probe deadline"),
             "{session}"
         );
+    }
+
+    /// #2507 · the failure a person reads carries the spec's code, so that lesson names the
+    /// variable that sets the wait of a seat's check too, with its default and its bound.
+    #[test]
+    fn a_seat_check_past_its_wait_is_taught_where_its_failure_sends_the_reader() {
+        let help = spec_contract_help("NIKA-INFER-001").expect("teaches");
+        let last = help.trim_end().rsplit("\n\n").next().expect("a paragraph");
+        assert!(
+            last.contains("`NIKA_HARNESS_PROBE_SECS` sets that wait")
+                && last.contains("30 unless set, 600 at most")
+                && last.contains("`retry:` replays it"),
+            "{help}"
+        );
+    }
+
+    /// One ask pauses a run: the approval of one of the harness's own MCP tools. An action
+    /// outside the grants is refused, and the lesson never says that it pauses.
+    #[test]
+    fn the_harness_gate_is_taught_as_the_one_ask_that_pauses() {
+        let gate = access_code_help(1806);
+        assert!(
+            gate.contains("one of its own MCP tools")
+                && gate.contains("the one ask that pauses")
+                && gate.contains("outside the `permits:` grants is refused, never paused")
+                && gate.contains("--answer <task>=true"),
+            "{gate}"
+        );
+        assert!(!gate.contains("widen the permits block"), "{gate}");
     }
 
     /// The one-voice namespace teaching both explain surfaces consume:
@@ -1416,8 +1489,9 @@ mod tests {
     /// printed the namespace text, the same as for a number no builtin
     /// emits, so an author could not tell which code meant « file not
     /// found » without a probe. The codes the stdlib documents for
-    /// `nika:read` and `nika:remove_file` each teach their causes, and a
-    /// number without a lesson says so.
+    /// `nika:read` and `nika:remove_file` each teach their causes, as does
+    /// the one a refused `nika:edit` sends its reader to, and a number
+    /// without a lesson says so.
     #[test]
     fn read_and_remove_file_codes_teach_their_cause() {
         for (code, name, lessons) in [
@@ -1454,7 +1528,20 @@ mod tests {
                     "a missing file is this code",
                     "a directory",
                     "a symbolic link among its parent directories",
+                    "a file that holds something the run does not recognise",
+                    "the file stays",
+                    "with the trace of the run that was refused",
                     "is never this code: it is `NIKA-SEC-004`",
+                ][..],
+            ),
+            (
+                "NIKA-BUILTIN-EDIT-002",
+                "edit",
+                &[
+                    "a missing file",
+                    "a file that holds something the run does not recognise",
+                    "with the trace of the run that was refused",
+                    "The file has to stay at its path",
                 ][..],
             ),
         ] {
@@ -1545,6 +1632,8 @@ mod tests {
             "the permit IS the intent",
             "`null` `content:`",
             "trace peek",
+            "a file that holds something the run does not recognise",
+            "with the trace of the run that was refused",
             "NIKA-BUILTIN-WRITE-002",
         ] {
             assert!(help.contains(lesson), "missing `{lesson}` in:\n{help}");
@@ -1791,34 +1880,37 @@ mod tests {
         assert_eq!(spec_contract_help("NIKA-SEC-999"), None);
     }
 
-    /// An authentication failure prints the first paragraph of this lesson
-    /// and nothing after it (`nika-kernel-ai`): reaching the model and its
-    /// key end there, and the deadline of a buffered call has a paragraph of
-    /// its own.
+    /// The lesson reads in the order a person needs it (#2568): the refused
+    /// key and the command that checks it, then the pins and aliases, which
+    /// an authentication failure prints alone (`nika-kernel-ai`), then the
+    /// deadline of a buffered call.
     #[test]
-    fn infer_001_keeps_reach_and_deadline_in_two_paragraphs() {
+    fn infer_001_teaches_the_refused_key_then_pins_then_the_deadline() {
         let help = spec_contract_help("NIKA-INFER-001").expect("teaches");
-        let (reach, deadline) = help.split_once("\n\n").expect("two paragraphs");
-        assert!(
-            reach.contains("The run could not reach that model"),
-            "{reach}"
-        );
-        assert!(
-            reach.ends_with("that seat's key (`XAI_API_KEY`)."),
-            "{reach}"
-        );
+        let parts: Vec<String> = help
+            .split("\n\n")
+            .map(|part| part.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect();
+        assert_eq!(parts.len(), 3, "the key, the pins, the deadline: {help}");
+        let (key, pins, deadline) = (&parts[0], &parts[1], &parts[2]);
+        for words in [
+            "The run could not reach that model",
+            "answers 401 or 403, it refused the key",
+            "the message names the variable the key came from",
+            "`nika doctor --ping`",
+            "nika does not probe present keys before the inference request",
+        ] {
+            assert!(key.contains(words), "misses `{words}`: {key}");
+        }
+        assert!(pins.starts_with("`--model` / envelope"), "{pins}");
+        assert!(pins.ends_with("that seat's key (`XAI_API_KEY`)."), "{pins}");
         for word in ["timeout", "600s", "deadline"] {
-            assert!(!reach.contains(word), "`{word}` in the reach part: {reach}");
+            assert!(!key.contains(word), "`{word}` in the key part: {key}");
+            assert!(!pins.contains(word), "`{word}` in the pins part: {pins}");
         }
         assert!(
-            deadline
-                .trim_start()
-                .starts_with("A buffered inference call has one total deadline"),
+            deadline.starts_with("A buffered inference call has one total deadline"),
             "{deadline}"
-        );
-        assert!(
-            !deadline.contains("\n\n"),
-            "two paragraphs, no more: {deadline}"
         );
     }
 

@@ -54,6 +54,16 @@ async fn run_with_secrets(
     shell: MockShell,
     resolver: Arc<dyn WorkflowSecretResolver>,
 ) -> (RunOutcome, Vec<nika_event::Event>) {
+    run_with_tools(yaml, shell, MockToolExecutor::new(), resolver).await
+}
+
+/// [`run_with_secrets`], over `tools`.
+async fn run_with_tools(
+    yaml: &str,
+    shell: MockShell,
+    tools: MockToolExecutor,
+    resolver: Arc<dyn WorkflowSecretResolver>,
+) -> (RunOutcome, Vec<nika_event::Event>) {
     let wf = parse(yaml, FileId::new(0), ParseMode::Strict).expect("fixture parses");
     let report = check(&wf);
     assert!(
@@ -61,7 +71,7 @@ async fn run_with_secrets(
         "fixture passes the static ladder: {report:?}"
     );
     let registry = Arc::new(ProviderRegistry::without_http(ProvidersConfig::default()));
-    let invoke = Arc::new(InvokeVerb::new(Arc::new(MockToolExecutor::new())));
+    let invoke = Arc::new(InvokeVerb::new(Arc::new(tools)));
     let runtime = Runtime::new(
         ExecVerb::new(Arc::new(shell)),
         Arc::clone(&invoke),
@@ -382,4 +392,231 @@ tasks:
         "an unbound secret is the unresolved-reference class · wire code \
          NIKA-VAR-001, never the engine-internal NIKA-1702 (spec 05 §142)"
     );
+}
+
+/// The value of the secret in the outcomes below, in characters no other text of them has.
+const HELD: &str = "Zq7%Xw9@Jk3\"Vb5\\Yh8";
+
+/// The outcome of `tasks` over `shell`, in a run that holds the secret `value`.
+async fn outcome_of(
+    tasks: &str,
+    shell: MockShell,
+    value: &str,
+) -> (RunOutcome, Vec<nika_event::Event>) {
+    let yaml = format!(
+        "nika: words\npermits: {{ exec: true }}\nsecrets:\n  token: {{ source: env, key: MY_TOKEN \
+         }}\ntasks:\n{tasks}"
+    );
+    let resolver = MapSecrets(BTreeMap::from([("token".to_owned(), value.to_owned())]));
+    run_with_secrets(&yaml, shell, Arc::new(resolver)).await
+}
+
+/// The tasks of a file whose task `show` prints a text the program `extract` cannot read.
+fn shown(extract: &str) -> String {
+    format!("  show:\n    exec: {{ command: [\"show\"] }}\n    extract: {{ n: \"{extract}\" }}\n")
+}
+
+/// The words the failed task `show` leaves: one text on the settlement, the record and the
+/// terminal frame.
+fn same_words(outcome: &RunOutcome, events: &[nika_event::Event]) -> String {
+    assert!(!outcome.ok);
+    let settled = outcome.settlement.error.as_ref();
+    let settled = settled.expect("the settlement names the failure");
+    let record = outcome.records["show"].error.as_ref().expect("on record");
+    assert_eq!(settled.task.as_deref(), Some("show"));
+    assert_eq!(settled.message, record.message, "the settlement's words");
+    let closed = events.last().expect("a terminal frame");
+    assert_eq!(
+        closed.str_field("error_message"),
+        Some(settled.message.as_str()),
+        "the frame's words"
+    );
+    settled.message.clone()
+}
+
+/// [`same_words`], with no three characters of `value` in a row, as written or in a JSON text.
+fn words_of(outcome: &RunOutcome, events: &[nika_event::Event], value: &str) -> String {
+    let words = same_words(outcome, events);
+    let told = serde_json::to_string(&words).expect("JSON");
+    let near: Vec<char> = value.chars().collect();
+    for part in near.windows(3).map(|part| part.iter().collect::<String>()) {
+        assert!(!words.contains(&part), "{part}: {told}");
+        assert!(!told.contains(&part), "{part}: {told}");
+    }
+    assert!(words.contains("***"), "{told}");
+    words
+}
+
+/// The outcome of a task that prints `printed`, which its `extract:` cannot read.
+async fn outcome_printing(extract: &str, printed: &str) -> (RunOutcome, Vec<nika_event::Event>) {
+    let shell = MockShell::new().enqueue_ok(printed);
+    outcome_of(&shown(extract), shell, HELD).await
+}
+
+/// The outcome of a task that prints [`HELD`] between `before` and `after` other characters, too
+/// many of them for the failure's message to keep whole.
+async fn outcome_within(before: usize, after: usize) -> (RunOutcome, Vec<nika_event::Event>) {
+    let printed = [&"~".repeat(before), HELD, &"~".repeat(after)].concat();
+    let (outcome, events) = outcome_printing(".total", &printed).await;
+    let record = outcome.records["show"].error.as_ref().expect("on record");
+    assert!(
+        record.message.contains(" characters in full)"),
+        "{record:?}"
+    );
+    (outcome, events)
+}
+
+/// The failure of an `extract:` is one text everywhere.
+#[tokio::test]
+async fn an_extract_that_fails_leaves_the_journals_words_on_the_outcome() {
+    let (outcome, events) = outcome_printing(".total", HELD).await;
+    assert_eq!(
+        words_of(&outcome, &events, HELD),
+        "output binding `n` \u{b7} jq runtime error: cannot index \"***\" with \"total\""
+    );
+}
+
+/// `tonumber` quotes the text in a JSON text of its own.
+#[tokio::test]
+async fn a_number_that_does_not_parse_leaves_the_journals_words_on_the_outcome() {
+    let (outcome, events) = outcome_printing("tonumber", HELD).await;
+    let words = words_of(&outcome, &events, HELD);
+    assert!(
+        words.contains("cannot parse \\\"***\\\" as JSON"),
+        "{words}"
+    );
+}
+
+/// A long message keeps its first 200 characters: `cannot index "` and 186 of the text.
+#[tokio::test]
+async fn the_beginning_kept_of_a_long_failure_is_in_the_journals_words() {
+    for before in 186 - HELD.len()..=186 - 3 {
+        let (outcome, events) = outcome_within(before, 300).await;
+        let words = words_of(&outcome, &events, HELD);
+        assert!(words.contains("~***\u{2026}~"), "{before}: {words}");
+    }
+}
+
+/// And its last 40: 26 of the text and `" with "total"`.
+#[tokio::test]
+async fn the_end_kept_of_a_long_failure_is_in_the_journals_words() {
+    for after in 26 - HELD.len()..=26 - 3 {
+        let (outcome, events) = outcome_within(300, after).await;
+        let words = words_of(&outcome, &events, HELD);
+        assert!(words.contains("~\u{2026}***~"), "{after}: {words}");
+    }
+}
+
+/// A failure's words, and what they are for a text of 1100 characters, [`HELD`] and `after`
+/// others, whose last 1024 bytes a failed task keeps after `before`: three characters of the value
+/// are masked there, and two stay.
+fn of_the_end(before: &str, after: usize) -> String {
+    let there = HELD.len().min(1024_usize.saturating_sub(after));
+    let value = if there < 3 {
+        &HELD[HELD.len() - there..]
+    } else {
+        "***"
+    };
+    let others = "~".repeat(1024_usize.saturating_sub(after + there));
+    format!(
+        "{before}\u{2026}{others}{value}{}",
+        "~".repeat(after.min(1024))
+    )
+}
+
+/// [`HELD`] between 1100 characters and `after` others.
+fn long_text(after: usize) -> String {
+    [&"~".repeat(1100), HELD, &"~".repeat(after)].concat()
+}
+
+/// A command that fails keeps the end of what it wrote, wherever the value stands in it.
+#[tokio::test]
+async fn the_end_kept_of_a_failed_command_is_in_the_journals_words() {
+    for after in 1022 - HELD.len()..=1026 {
+        let shell = MockShell::new().enqueue_fail(3, long_text(after));
+        let tasks = "  show:\n    exec: { command: [\"show\"] }\n";
+        let (outcome, events) = outcome_of(tasks, shell, HELD).await;
+        let words = of_the_end("command exited with status 3: ", after);
+        assert_eq!(same_words(&outcome, &events), words, "{after}");
+        assert_no_event_carries(&events, &HELD[HELD.len() - 3..]);
+    }
+}
+
+/// So does a tool that reports an error.
+#[tokio::test]
+async fn the_end_kept_of_a_failed_tool_is_in_the_journals_words() {
+    let yaml = "nika: words\npermits: { tools: [\"nika:log\"] }\nsecrets:\n  token: { source: env, \
+                key: MY_TOKEN }\ntasks:\n  show:\n    invoke: { tool: \"nika:log\", args: { \
+                message: hello } }\n";
+    for after in 1022 - HELD.len()..=1026 {
+        let failed = nika_kernel::tool_executor::ToolResult::error("log", long_text(after));
+        let tools = MockToolExecutor::new().enqueue_ok(failed);
+        let resolver = MapSecrets(BTreeMap::from([("token".to_owned(), HELD.to_owned())]));
+        let (outcome, events) =
+            run_with_tools(yaml, MockShell::new(), tools, Arc::new(resolver)).await;
+        let words = of_the_end("tool `nika:log` reported an error: ", after);
+        assert_eq!(same_words(&outcome, &events), words, "{after}");
+        assert_no_event_carries(&events, &HELD[HELD.len() - 3..]);
+    }
+}
+
+/// A task that runs a command for the one item `item`.
+fn over(item: &serde_json::Value) -> String {
+    format!("  show:\n    for_each: {{ items: [{item}] }}\n    exec: {{ command: [\"show\"] }}\n")
+}
+
+/// The words of a failed iteration over the one item `item`, in a run that holds `value`.
+async fn item_words(item: &serde_json::Value, value: &str) -> String {
+    let shell = MockShell::new().enqueue_fail(3, "no such place");
+    let (outcome, events) = outcome_of(&over(item), shell, value).await;
+    words_of(&outcome, &events, value)
+}
+
+/// An item names its iteration's failure in the journal's words.
+#[tokio::test]
+async fn an_item_that_fails_leaves_the_journals_words_on_the_outcome() {
+    let words = item_words(&serde_json::json!(HELD), HELD).await;
+    assert!(words.starts_with("for_each item [0] ***: "), "{words}");
+    let words = item_words(&serde_json::json!({ "k": HELD }), HELD).await;
+    let named = "for_each item [0] {\"k\":\"***\"}: ";
+    assert!(words.starts_with(named), "{words}");
+}
+
+/// The name of an item keeps 80 characters of it.
+#[tokio::test]
+async fn a_long_item_that_fails_leaves_the_journals_words_on_the_outcome() {
+    let long = "Zq7%Xw9@Jk3".repeat(9);
+    let words = item_words(&serde_json::json!(long), &long).await;
+    assert!(words.starts_with("for_each item [0] ***: "), "{words}");
+}
+
+/// What `tell` reads of the failure of `show`, whose `after:` it joins by `joined`.
+async fn told(show: &str, shell: MockShell, joined: &str) -> (String, String) {
+    let tasks = format!(
+        "{show}  tell:\n    after: {{ show: {joined} }}\n    with: {{ why: \"${{{{ \
+         tasks.show.error.message }}}}\" }}\n    exec: {{ command: [\"tell\"], stdin: \"${{{{ \
+         with.why }}}}\" }}\n"
+    );
+    let shell = shell.enqueue_ok("told");
+    let (outcome, events) = outcome_of(&tasks, shell.clone(), HELD).await;
+    let ran = shell.executed_commands();
+    assert_eq!(ran.len(), 2, "{joined}: the reader ran");
+    let read = ran[1].stdin.clone().expect("a text");
+    (read, words_of(&outcome, &events, HELD))
+}
+
+/// What a later task reads of the failure is what its record says.
+#[tokio::test]
+async fn a_later_task_reads_a_failure_in_its_records_words() {
+    let shell = MockShell::new().enqueue_ok(HELD);
+    let (read, words) = told(&shown(".total"), shell, "failure").await;
+    assert_eq!(read, words);
+}
+
+/// What a cleanup reads of the failure is what its record says.
+#[tokio::test]
+async fn a_cleanup_reads_a_failure_in_its_records_words() {
+    let shell = MockShell::new().enqueue_fail(3, "no such place");
+    let (read, words) = told(&over(&serde_json::json!(HELD)), shell, "unwind").await;
+    assert_eq!(read, words);
 }

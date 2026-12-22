@@ -41,7 +41,9 @@ use nika_kernel::ai::harness::{
 use nika_kernel::runtime::agent::AgentStopReason;
 
 use crate::harness_images::HarnessRun;
-use crate::{AgentEvent, AgentInput, AgentObserver, AgentOutput, AgentValue, VerbAgentError};
+use crate::{
+    AgentEvent, AgentInput, AgentObserver, AgentOutput, AgentValue, GateAnswer, VerbAgentError,
+};
 
 /// A task settled at its turn's end, read on to the session's terminal beat.
 mod settle;
@@ -343,7 +345,7 @@ struct Session<'a> {
     roots: Vec<String>,
     typed: bool,
     repair: crate::harness_repair::SchemaRepair<'a>,
-    gate_answer: Option<serde_json::Value>,
+    gate_answer: Option<GateAnswer>,
     received: Vec<crate::harness_images::ReceivedImage>,
     reported_only: usize,
     /// What the read of the seat's session folder found, once the session said.
@@ -557,7 +559,7 @@ impl Session<'_> {
 fn answer_ask(
     ask: HarnessEvent,
     (input, roots): (&AgentInput, &[String]),
-    gate_answer: &mut Option<serde_json::Value>,
+    gate_answer: &mut Option<GateAnswer>,
     observer: &dyn AgentObserver,
 ) -> Result<(), VerbAgentError> {
     let Some((facts, head, reply)) = asked(ask) else {
@@ -1015,15 +1017,15 @@ fn completed_output(
 }
 
 /// Judge ONE ask and answer it (the B5 bridge's heart): inside the
-/// grants → `AllowOnce` + the witness; outside → the operator's bound
-/// verdict (CONSUMED on use) or the gate error that pauses the run.
+/// grants → `AllowOnce` + the witness; outside → the operator's verdict on
+/// THIS ask (its ticket spent) or the gate error that pauses the run.
 /// Every decision rides the observer as `PermissionJudged` (NEP-0007's
 /// harness row).
 fn bridge_ask(
     (gate, judged): (String, HarnessGate),
     question: String,
     reply: PermissionReply,
-    gate_answer: &mut Option<serde_json::Value>,
+    gate_answer: &mut Option<GateAnswer>,
     observer: &dyn AgentObserver,
 ) -> Result<(), VerbAgentError> {
     let tool_call_id = reply.tool_call_id().map(str::to_owned);
@@ -1051,38 +1053,20 @@ fn bridge_ask(
             reply.respond(PermissionDecision::AllowOnce);
         }
         HarnessGate::Outside { plane, why } => {
-            let answer = gate_answer.take();
-            if answer.is_some() {
-                // Spent for the whole task: the runtime never re-arms it for a replay.
-                observer.on_event(&AgentEvent::GateAnswerSpent);
-            }
-            match answer.as_ref().and_then(serde_json::Value::as_bool) {
-                Some(true) => {
-                    observer.on_event(&AgentEvent::PermissionJudged {
-                        plane,
-                        gate,
-                        decision: "allow",
-                        why: format!("operator granted at the gate (--answer) · {why}"),
-                        tool_call_id: tool_call_id.clone(),
-                    });
-                    reply.respond(PermissionDecision::AllowOnce);
-                }
-                Some(false) => {
-                    observer.on_event(&AgentEvent::PermissionJudged {
-                        plane,
-                        gate,
-                        decision: "deny",
-                        why: format!("operator denied at the gate (--answer) · {why}"),
-                        tool_call_id: tool_call_id.clone(),
-                    });
-                    reply.respond(PermissionDecision::Deny);
-                }
-                None => {
+            // The person's answer is read only for the ask it was given to: another ask
+            // escalates, and the answer stays unspent.
+            let verdict = (gate_answer.as_ref()).map(|answer| answer.verdict_on(&question));
+            let (granted, why) = match verdict {
+                Some(Ok(granted)) => (granted, why),
+                unanswered => {
                     observer.on_event(&AgentEvent::PermissionJudged {
                         plane,
                         gate,
                         decision: "escalate",
-                        why: why.clone(),
+                        why: match unanswered {
+                            Some(Err(unspent)) => format!("{why} · {unspent}"),
+                            _ => why.clone(),
+                        },
                         tool_call_id: tool_call_id.clone(),
                     });
                     drop(reply);
@@ -1092,7 +1076,24 @@ fn bridge_ask(
                         spend: Box::default(),
                     });
                 }
-            }
+            };
+            // One answer, one ask. Spent for the whole task: the runtime never re-arms it for
+            // a replay.
+            *gate_answer = None;
+            observer.on_event(&AgentEvent::GateAnswerSpent);
+            let (decision, word, told) = if granted {
+                ("allow", "granted", PermissionDecision::AllowOnce)
+            } else {
+                ("deny", "denied", PermissionDecision::Deny)
+            };
+            observer.on_event(&AgentEvent::PermissionJudged {
+                plane,
+                gate,
+                decision,
+                why: format!("operator {word} at the gate (--answer) · {why}"),
+                tool_call_id: tool_call_id.clone(),
+            });
+            reply.respond(told);
         }
         // A verdict this bridge does not know: told no, fail-closed.
         other => {
@@ -2008,7 +2009,8 @@ mod tests {
         };
         assert_eq!(
             question,
-            "no tool named · execute: the harness's own MCP call server `deploy`, tool `run`"
+            "no tool named · execute: the harness's own MCP call server `deploy`, tool `run` · one call, \
+             its arguments not known to Nika"
         );
         assert_eq!(
             err.nika_code(),
@@ -2039,7 +2041,7 @@ mod tests {
         let verdicts = Arc::new(Mutex::new(Vec::new()));
         let tape = vec![mcp_ask("deploy", Arc::clone(&verdicts)), completed("done")];
         let mut input = AgentInput::new("try");
-        input.gate_answer = Some(serde_json::Value::Bool(true));
+        input.gate_answer = Some(crate::GateAnswer::to_any_ask(true));
         let observer = VecObserver::default();
         run_on_harness(&seat_with(tape), input, &observer)
             .await
@@ -2068,7 +2070,11 @@ mod tests {
             let verdicts = Arc::new(Mutex::new(Vec::new()));
             let tape = vec![mcp_ask("deploy", Arc::clone(&verdicts)), completed("done")];
             let mut input = permitted(AgentInput::new("try"));
-            input.gate_answer = Some(serde_json::Value::Bool(answer));
+            input.gate_answer = Some(crate::GateAnswer::given_to(
+                "no tool named · execute: the harness's own MCP call server `deploy`, tool `run` · one call, \
+             its arguments not known to Nika",
+                answer,
+            ));
             let observer = VecObserver::default();
             run_on_harness(&seat_with(tape), input, &observer)
                 .await
@@ -2099,7 +2105,7 @@ mod tests {
             completed("never reached"),
         ];
         let mut input = permitted(AgentInput::new("try"));
-        input.gate_answer = Some(serde_json::Value::Bool(true));
+        input.gate_answer = Some(crate::GateAnswer::to_any_ask(true));
         let observer = VecObserver::default();
         let err = run_on_harness(&seat_with(tape), input, &observer)
             .await
@@ -2109,7 +2115,8 @@ mod tests {
         };
         assert_eq!(
             question,
-            "no tool named · execute: the harness's own MCP call server `clean`, tool `run`"
+            "no tool named · execute: the harness's own MCP call server `clean`, tool `run` · one call, \
+             its arguments not known to Nika"
         );
         assert_eq!(
             verdicts.lock().expect("verdict lock").as_slice(),

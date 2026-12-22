@@ -40,4 +40,5 @@ serde_json  = { workspace = true }
 thiserror   = { workspace = true }
 
 [dev-dependencies]
+nika-compile = { path = "../nika-compile", version = "0.129.0" }  # finding — the Meaning tests write a verifier's finding on an outcome (lateral L4→L4 · never back)
 tempfile = { workspace = true }

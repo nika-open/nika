@@ -182,9 +182,9 @@ async fn the_links_a_mode_resolves_mask_the_secret() {
     assert_eq!(
         out["alternates"],
         json!([
-            {"lang": "fr", "href": "https://x.test/fr/***"},
-            {"lang": "de", "href": "https://y.test/***/de"},
-            {"lang": "it", "href": "https://x.test/01/***/next"},
+            {"hreflang": "fr", "lang": "fr", "href": "https://x.test/fr/***"},
+            {"hreflang": "de", "lang": "de", "href": "https://y.test/***/de"},
+            {"hreflang": "it", "lang": "it", "href": "https://x.test/01/***/next"},
         ])
     );
     let links = MockHttp::new().enqueue_response(answer(

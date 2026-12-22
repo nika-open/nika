@@ -342,6 +342,31 @@ impl CliExecutionRequest<'_> {
         )
     }
 
+    /// The launch gate's refusal of a model a resumed run still asks (#1737), said before the
+    /// money review and before the resume puts a file back. The tasks its journal completed ask
+    /// none. `None` for a fresh run: the clean gate judged the whole file.
+    fn unfinished_models_refusal(
+        &self,
+        (wf, report): (&nika_schema::raw::RawWorkflow, &CheckReport),
+        (probes, plan): (
+            &[nika_providers::probe::ProviderProbe],
+            &nika_providers::ExecutionAccessPlan,
+        ),
+        inputs: &std::collections::BTreeMap<String, serde_json::Value>,
+        setup: &ResumeSetup,
+    ) -> Option<RunVerdict> {
+        self.resume.and_then(|resume| resume.trace.as_ref())?;
+        let refusal = nika_runtime::models_refusal(
+            wf,
+            report,
+            (self.model_override, inputs),
+            (Some(probes), Some(plan)),
+            &setup.settled(),
+        )?;
+        epilogue::emit_diagnostic(&refusal.to_string(), self.json || self.output_json);
+        Some(RunVerdict::bare(exit::FILE))
+    }
+
     fn announce_model_scope(&self, report: &CheckReport) {
         if let Some(notice) = nika_display::model_scope::notice(
             report,
@@ -444,6 +469,15 @@ impl CliExecutionRequest<'_> {
         }
         let effective = (self.model_override, inputs);
         let budget = dry_run::BudgetVerdict::judge(wf, report, effective, self.max_cost_usd, plan);
+        // The rows the plan was resolved on, the seats' included (#2551). A plan with no lane
+        // read none, so no host program is asked for one here.
+        let provider_rows;
+        let probes = if plan.lanes().next().is_some() {
+            world.driver.access_probes()
+        } else {
+            provider_rows = nika_service_execution::access::provider_probes_env();
+            &provider_rows
+        };
         dry_run::lane(
             self.file,
             source,
@@ -451,8 +485,9 @@ impl CliExecutionRequest<'_> {
             report,
             world.driver.skills(),
             self.repair_target,
-            self.model_override,
-            (plan, budget.as_ref(), &children),
+            effective,
+            (plan, probes),
+            (budget.as_ref(), &children),
             self.json,
             self.theme,
             self.output_json,
@@ -731,6 +766,12 @@ fn run_admitted_context_over(
         Ok(setup) => setup,
         Err(code) => return RunVerdict::bare(code),
     };
+    let models = (probes, &plan);
+    if let Some(refused) =
+        request.unfinished_models_refusal((&wf, &report), models, &inputs.values, &setup)
+    {
+        return refused;
+    }
     let cost = match request.review_cost(&world, (source, &wf), &plan, &inputs.values) {
         Ok(cost) => cost,
         Err(code) => return RunVerdict::bare(code),

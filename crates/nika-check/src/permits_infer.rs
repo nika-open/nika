@@ -39,6 +39,7 @@ use super::permits_fit::{
     url_host,
 };
 use crate::flow::FlowFacts;
+use nika_cap::ToolGrant;
 use nika_schema::raw::{
     RawAction, RawCommand, RawExecAction, RawInvokeAction, RawTask, RawWorkflow,
 };
@@ -160,6 +161,9 @@ struct Collector {
     host_notes: Vec<(usize, String, Option<String>)>,
     reads: BTreeSet<String>,
     writes: BTreeSet<String>,
+    /// Each path outside the project a task names whole or by climbing, as `(path, written)`: a
+    /// need of the body that no printed block grants ([`reached`]).
+    outside: BTreeSet<(String, bool)>,
     notes: Vec<String>,
 }
 
@@ -172,6 +176,48 @@ struct Collector {
 // missing-variable error (the repair is one `env: [NAME]` line).
 pub(super) fn infer(wf: &RawWorkflow) -> InferredPermits {
     finish(collect_workflow(wf))
+}
+
+/// What the body of a called workflow reaches, for the files that call it to be judged on (spec
+/// 14 laws 3/4): [`infer`]'s boundary with the paths outside the project, which no block this
+/// module prints ever grants.
+pub(super) fn reached(wf: &RawWorkflow) -> Permits {
+    let mut c = collect_workflow(wf);
+    let outside = std::mem::take(&mut c.outside);
+    let mut needs = finish(c).permits;
+    if !outside.is_empty() {
+        let fs = needs
+            .fs
+            .get_or_insert_with(|| FsPermits::new(Vec::new(), Vec::new()));
+        for (path, written) in outside {
+            let list = if written { &mut fs.write } else { &mut fs.read };
+            list.push(path);
+        }
+    }
+    needs
+}
+
+/// The reads of a called body that the run opens by the names of the boundary all its files
+/// share, not by the place each file grants: the script of an interpreter, which the jail of its
+/// program opens, and the images an `agent:` shows its seat.
+pub(super) fn reads_by_met_names(wf: &RawWorkflow) -> BTreeSet<String> {
+    let mut c = Collector {
+        consts: ConstStrings::of(wf),
+        ..Collector::default()
+    };
+    for task in &wf.tasks {
+        match &task.value.action {
+            RawAction::Exec(a) => c.reads.extend(interpreter_script_read(a, &c.consts)),
+            RawAction::Agent(a) => {
+                collect_vision_reads(&mut c, &task.value.id.value, &a.vision);
+            }
+            _ => {}
+        }
+    }
+    let outside = std::mem::take(&mut c.outside);
+    (c.reads.into_iter())
+        .chain(outside.into_iter().map(|(path, _)| path))
+        .collect()
 }
 
 /// The block `nika check --infer-permits` prints: [`infer`], less every host a request would send a
@@ -255,16 +301,54 @@ fn infer_block_reaching(
         }
     }
     reword_host_notes(&mut c, &destinations);
-    let block = finish(c);
+    let mut block = finish(c);
     let mut needed = block.permits.clone();
     if !withheld.is_empty() {
         withheld.extend(needed.net.iter().flat_map(|net| net.http.iter().cloned()));
         needed.net = build_net(withheld);
     }
+    keep_denials(wf, &mut block);
     Inference {
         block,
         needed,
         partial,
+    }
+}
+
+/// Hold the inferred `tools` within what the `!` lines of the declared list leave: a tool the
+/// author denied is never granted back, and each task that asks for one gets a note. The lines
+/// that still deny a tool of the block stay in it, and those that deny a pure builtin, which needs
+/// no grant.
+fn keep_denials(wf: &RawWorkflow, block: &mut InferredPermits) {
+    let Some(declared) = (wf.permits.as_ref())
+        .map(|permits| &permits.value)
+        .filter(|permits| (permits.tools.iter().flatten()).any(|line| line.starts_with('!')))
+    else {
+        return;
+    };
+    let mut left = Permits::new();
+    left.tools = Some(
+        ["**".to_owned()]
+            .into_iter()
+            .chain(declared.tools.iter().flatten().cloned())
+            .collect(),
+    );
+    let mut inferred = Permits::new();
+    inferred.tools = block.permits.tools.take();
+    block.permits.tools = (inferred.intersect(&left).tools).filter(|lines| !lines.is_empty());
+    for task in &wf.tasks {
+        for ask in crate::tool_asks::of_action(&task.value.action) {
+            for (tool, held) in ask.refused_by(declared) {
+                if let ToolGrant::Denied(line) = held {
+                    block.notes.push(format!(
+                        "task `{}` asks for `{tool}`, which the `permits.tools` line `{line}` \
+                         denies: the block keeps that denial, so the task stays refused until its \
+                         author changes the task or the line",
+                        task.value.id.value
+                    ));
+                }
+            }
+        }
     }
 }
 
@@ -309,6 +393,17 @@ pub(super) fn exec_computed_hosts(
 }
 
 impl Collector {
+    /// Remember a path outside the project whose words say where it is. A path from the home
+    /// folder is left to the run, which alone knows that folder.
+    fn outside(&mut self, path: &str, written: bool) {
+        let from_home = ["~", "$HOME", "${HOME}", "\\"]
+            .iter()
+            .any(|home| path.starts_with(home));
+        if !from_home {
+            self.outside.insert((path.to_owned(), written));
+        }
+    }
+
     /// Push a note that tells the author to grant a host, and remember which.
     fn host_note(&mut self, id: &str, host: Option<&str>, note: String) {
         self.host_notes
@@ -380,6 +475,47 @@ pub(crate) fn task_permits(task: &RawTask) -> Vec<String> {
     out.extend(c.hosts.into_iter().map(|h| format!("net.http: {h}")));
     out.extend(c.tools.into_iter().map(|t| format!("tool: {t}")));
     out
+}
+
+/// One file or folder a task's body opens, by a path known before the run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FileNeed {
+    /// The task.
+    pub task: String,
+    /// The path as the task names it (`<folder>/**` when the call also opens what is under it).
+    pub path: String,
+    /// Written, not read.
+    pub written: bool,
+    /// An image an `agent:` shows its seat: a run judges it by the names of the grants, before
+    /// the place it leads to.
+    pub by_name: bool,
+}
+
+/// Every file the tasks of `wf` open by a path known before the run, those outside the project
+/// included, in task order.
+pub(crate) fn file_needs(wf: &RawWorkflow) -> Vec<FileNeed> {
+    let mut c = Collector {
+        consts: ConstStrings::of(wf),
+        ..Collector::default()
+    };
+    let mut needs = Vec::new();
+    for task in &wf.tasks {
+        collect_action(&mut c, &task.value);
+        let reads = std::mem::take(&mut c.reads).into_iter();
+        let writes = std::mem::take(&mut c.writes).into_iter();
+        let named = (reads.map(|path| (path, false)))
+            .chain(writes.map(|path| (path, true)))
+            .chain(std::mem::take(&mut c.outside));
+        let agent = matches!(task.value.action, RawAction::Agent(_));
+        needs.extend(named.map(|(path, written)| FileNeed {
+            task: task.value.id.value.clone(),
+            path,
+            written,
+            by_name: agent && !written,
+        }));
+    }
+    needs
 }
 
 /// The read an argv-form `exec:` needs for its own script — `None` when
@@ -503,6 +639,9 @@ fn collect_images_save(c: &mut Collector, id: &str, a: &nika_schema::raw::RawAge
     };
     match path {
         Some(path) if path_escapes_workspace(&path) => {
+            for file in nika_types::access::harness_image_paths(&path) {
+                c.outside(&file, true);
+            }
             c.partial.fs = true;
             c.notes.push(format!(
                 "task `{id}` saves its images at `{path}` — that path escapes the workspace, so \
@@ -692,9 +831,36 @@ fn collect_builtin_effect(c: &mut Collector, task: &RawTask, a: &RawInvokeAction
             }
         }
         Some(effect @ BuiltinEffect::Fs { .. }) => collect_fs_effect(c, task, a, &effect),
-        None => {}
+        None => collect_computed_channel(c, id, a),
     }
     collect_secondary_reads(c, id, a);
+}
+
+/// A `nika:notify` whose `channel:` is computed: the run may resolve it to the webhook, so the
+/// network face is incomplete and the note names what such a call reaches. No host is granted,
+/// for the call may as well stay on this machine.
+fn collect_computed_channel(c: &mut Collector, id: &str, a: &RawInvokeAction) {
+    let args = a.args.as_ref().map(|args| &args.value);
+    let notifies = a.tool().is_some_and(|tool| tool.value == "nika:notify");
+    if !notifies || !crate::order::notify_channel_is_not_a_literal(args) {
+        return;
+    }
+    c.partial.net = true;
+    let host = judgeable_arg(&c.consts, a, "target")
+        .as_deref()
+        .and_then(url_host)
+        .or_else(|| raw_arg(a, "target").and_then(templated_url_host));
+    let reached = host
+        .as_deref()
+        .map_or_else(|| "its `target`".to_owned(), |host| format!("`{host}`"));
+    c.host_note(
+        id,
+        host.as_deref(),
+        format!(
+            "task `{id}` notifies through a computed `channel`: when the run resolves it to \
+             `webhook`, the task posts to {reached}; add that host to `net.http` before running"
+        ),
+    );
 }
 
 /// The READ slots the single `path_arg` leaves out ([`nika_cap::secondary_read_slots`]: an
@@ -733,6 +899,7 @@ fn collect_vision_reads(
 fn collect_read(c: &mut Collector, id: &str, path: Option<String>) {
     match path {
         Some(path) if path_escapes_workspace(&path) => {
+            c.outside(&path, false);
             c.partial.fs = true;
             c.notes.push(format!(
                 "task `{id}` reads `{path}` — that path escapes the workspace, so no \
@@ -791,6 +958,14 @@ fn collect_fs_effect(
         // the same entry a refusal of this call names
         let entry = narrow_entry(&path, *recursive);
         if path_escapes_workspace(&entry) {
+            for (used, written) in [(*reads, false), (*writes, true)] {
+                if used {
+                    c.outside(&entry, written);
+                }
+            }
+            if let Some(sibling) = chart_vl_sibling_for(a, &path) {
+                c.outside(&sibling, true);
+            }
             c.partial.fs = true;
             c.notes.push(format!(
                 "task `{id}` reads or writes `{entry}` — that path \

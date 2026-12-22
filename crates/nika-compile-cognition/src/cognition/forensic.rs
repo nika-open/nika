@@ -349,7 +349,13 @@ fn foundry(request: &CompileRequest, out: &CompileOutcome) -> Value {
     let unseen: Vec<&str> = attached
         .iter()
         .filter_map(|r| r["id"].as_str())
-        .filter(|id| !presented.iter().any(|p| p == id))
+        // A builtin is read with the callable contracts, under its own name.
+        .filter(|id| {
+            let builtin = id.strip_prefix("callable:");
+            !presented
+                .iter()
+                .any(|p| p == id || Some(p.as_str()) == builtin)
+        })
         .collect();
     json!({
         "attached": attached,

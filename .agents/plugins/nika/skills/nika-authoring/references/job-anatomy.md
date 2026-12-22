@@ -63,8 +63,10 @@ From `release-radar`. One path on both sides: the same literal is in
       previous: ${{ tasks.previous_parsed.output }}
       entries: ${{ tasks.feed.entries }}
     invoke:
-      tool: "nika:json_diff"   # RFC 6902: the additions are what is new
-      args: { before: "${{ with.previous }}", after: "${{ with.entries }}" }
+      tool: "nika:jq"   # what is new: the entries whose link last run did not hold
+      args:
+        input: { before: "${{ with.previous }}", after: "${{ with.entries }}" }
+        expression: '(.before | map(.link)) as $seen | [.after[] | select(.link as $link | $seen | index($link) | not)]'
   save_state:
     with: { entries: "${{ tasks.feed.entries }}" }
     after: { fresh: success }
@@ -72,6 +74,14 @@ From `release-radar`. One path on both sides: the same literal is in
       tool: "nika:write"
       args: { path: "${{ const.state_path }}", content: "${{ with.entries }}", create_dirs: true, overwrite: true }
 ```
+
+Compare by a key each entry keeps (its link, its id), never by position:
+`nika:json_diff` compares arrays by position, so one entry added at the top of
+a feed reads as a change to every entry after it, and the one reported as
+added is the oldest. Use it on objects, or on records keyed by their id. The
+fetch has no `on_error:` here on purpose: a failed fetch recovered to an empty
+list would be written over the state, and the next run would report every
+entry as new.
 
 In a job that fetches, keep the state in the workflow's own state folder,
 `.nika/state/<name>/`, and keep the workflow closed: its read of that folder
@@ -604,7 +614,7 @@ const:
   releases_feed: "https://github.com/tokio-rs/tokio/releases.atom"
   state_path: ".nika/state/release-watch/seen.json"
 permits:
-  tools: ["nika:fetch", "nika:read", "nika:jq", "nika:json_diff", "nika:write"]
+  tools: ["nika:fetch", "nika:read", "nika:jq", "nika:write"]
   net:
     http: ["github.com"]
   fs:
@@ -634,8 +644,10 @@ tasks:
       previous: ${{ tasks.previous_parsed.output }}
       entries: ${{ tasks.feed.entries }}
     invoke:
-      tool: "nika:json_diff"
-      args: { before: "${{ with.previous }}", after: "${{ with.entries }}" }
+      tool: "nika:jq"
+      args:
+        input: { before: "${{ with.previous }}", after: "${{ with.entries }}" }
+        expression: '(.before | map(.link)) as $seen | [.after[] | select(.link as $link | $seen | index($link) | not)]'
   save_state:
     with: { entries: "${{ tasks.feed.entries }}" }
     after: { fresh: success }
@@ -660,7 +672,7 @@ const:
   releases_feed: "https://github.com/tokio-rs/tokio/releases.atom"
   state_path: "out/release-watch.json"
 permits:
-  tools: ["nika:prompt", "nika:fetch", "nika:read", "nika:jq", "nika:json_diff", "nika:write"]
+  tools: ["nika:prompt", "nika:fetch", "nika:read", "nika:jq", "nika:write"]
   net:
     http: ["github.com"]
   fs:
@@ -700,8 +712,10 @@ tasks:
       previous: ${{ tasks.previous_parsed.output }}
       entries: ${{ tasks.feed.entries }}
     invoke:
-      tool: "nika:json_diff"
-      args: { before: "${{ with.previous }}", after: "${{ with.entries }}" }
+      tool: "nika:jq"
+      args:
+        input: { before: "${{ with.previous }}", after: "${{ with.entries }}" }
+        expression: '(.before | map(.link)) as $seen | [.after[] | select(.link as $link | $seen | index($link) | not)]'
   save_state:
     with:
       go: ${{ tasks.approve.output }}
@@ -731,7 +745,7 @@ const:
   releases_feed: "https://github.com/tokio-rs/tokio/releases.atom"
   state_path: "out/release-watch.json"
 permits:
-  tools: ["nika:fetch", "nika:jq", "nika:prompt", "nika:read", "nika:json_diff", "nika:write"]
+  tools: ["nika:fetch", "nika:jq", "nika:prompt", "nika:read", "nika:write"]
   net:
     http: ["github.com"]
   fs:
@@ -783,8 +797,10 @@ tasks:
       previous: ${{ tasks.previous_parsed.output }}
       entries: ${{ tasks.feed.entries }}
     invoke:
-      tool: "nika:json_diff"
-      args: { before: "${{ with.previous }}", after: "${{ with.entries }}" }
+      tool: "nika:jq"
+      args:
+        input: { before: "${{ with.previous }}", after: "${{ with.entries }}" }
+        expression: '(.before | map(.link)) as $seen | [.after[] | select(.link as $link | $seen | index($link) | not)]'
   save_state:
     with:
       go: ${{ tasks.approve.output }}

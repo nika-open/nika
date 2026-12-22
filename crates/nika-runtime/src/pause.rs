@@ -22,6 +22,7 @@
 
 use std::collections::BTreeMap;
 
+use nika_runtime_laws::approval::ask::covers_items;
 use nika_schema::raw::{RawAction, RawTask, RawWorkflow};
 use serde_json::Value;
 
@@ -64,9 +65,17 @@ pub struct WorkflowPause {
     /// the ticket layer never ran (a pause synthesized outside a run —
     /// the resume then binds unvalidated, the ADR-099 contract).
     pub approval: Option<crate::approval::ApprovalTicket>,
+    /// Why a question a person was already asked is put again, as a sentence:
+    /// an earlier engine paused there, the ticket expired, or the answer was
+    /// given to another ask. `None` when the question is new.
+    pub asked_again: Option<String>,
+    /// Whether the workflow file changed since the run this one resumes
+    /// paused (the opening frame says it too).
+    pub workflow_changed: bool,
     /// The notices the paused task's seat sent before the pause: the pause frame records them,
-    /// since a paused task never settles. `None` off a seat, or when none arrived.
-    pub(crate) seat_notices: Option<crate::usage::SeatNotices>,
+    /// since a paused task never settles. `None` off a seat, or when none arrived. Boxed: the
+    /// pause travels in the futures of the whole run.
+    pub(crate) seat_notices: Option<Box<crate::usage::SeatNotices>>,
 }
 
 impl WorkflowPause {
@@ -80,6 +89,8 @@ impl WorkflowPause {
             choices,
             shown: crate::expr::Shown::default(),
             approval: None,
+            asked_again: None,
+            workflow_changed: false,
             seat_notices: None,
         }
     }
@@ -154,6 +165,8 @@ pub(crate) fn prompt_block(
     if let Some(ticket) = approvals.ticket_for(&finish.id) {
         pause = pause.with_approval(ticket);
     }
+    pause.asked_again = approvals.asked_again(&finish.id);
+    pause.workflow_changed = approvals.file_changed();
     Some(pause)
 }
 
@@ -164,29 +177,63 @@ pub(crate) fn prompt_block(
 /// `on_error:` claims it. The question rides the verb's Display
 /// (`harness gate: <question>`) and surfaces VERBATIM; mode `confirm`:
 /// `--answer <task>=true` grants the re-asked action ONCE (consumed — a
-/// second ask pauses again), `false` denies. No F-P4 ticket rides this
-/// pause (the question only exists mid-run, where the ticket layer
-/// never mints): the resume binds unvalidated per the ADR-099
-/// ticketless contract, narrowed by the consume-once law; the
-/// question-hash binding (F-P4's harness twin) defers.
-pub(crate) fn harness_gate_block(finish: &Finish, wf: &RawWorkflow) -> Option<WorkflowPause> {
+/// second ask pauses again and says so), `false` denies. The F-P4 ticket is minted here,
+/// where the question first exists: it holds the hash of the ask, so the
+/// resumed run spends the answer on that ask alone.
+pub(crate) fn harness_gate_block(
+    finish: &Finish,
+    wf: &RawWorkflow,
+    approvals: &crate::approval::ApprovalBook,
+    now_ms: i64,
+) -> Option<WorkflowPause> {
     let (task, error) = unrouted_failure(finish, wf, HARNESS_GATE_CODE)?;
     if !matches!(task.action, RawAction::Agent(_)) {
         return None; // the gate binds an agent task only
     }
-    // The verb's Display carries the question after ONE fixed prefix —
-    // strip it so the pause shows the harness's own words, untouched.
-    let question = error
-        .message
-        .strip_prefix("harness gate: ")
-        .map(str::to_owned)
-        .or(Some(error.message.clone()));
-    Some(WorkflowPause::new(
+    let (item, question) = asked_in(&error.message);
+    let ticket = approvals.mint_ask(&finish.id, question, now_ms);
+    let question = match item {
+        None => question.to_owned(),
+        Some(item) => format!("{item}{question}{}", covers_items(listed(finish))),
+    };
+    let mut pause = WorkflowPause::new(
         finish.id.clone(),
         "confirm".to_owned(),
-        question,
+        Some(question),
         Vec::new(),
-    ))
+    );
+    pause.approval = ticket;
+    pause.asked_again = approvals.asked_again(&finish.id);
+    pause.workflow_changed = approvals.file_changed();
+    Some(pause)
+}
+
+/// How many items the list of the fan-out `finish` holds, the ones it never started included.
+fn listed(finish: &Finish) -> usize {
+    let SettleAs::Ran(ran) = &finish.settle else {
+        return 0;
+    };
+    (ran.items.as_ref())
+        .and_then(|items| serde_json::from_str::<Vec<Value>>(&items.json).ok())
+        .map_or(0, |rows| rows.len())
+}
+
+/// The ask in the failure `message` of an agent task: the harness's own words,
+/// which the ticket hashes and each session puts again, after the one prefix
+/// the verb's Display gives them, and before it the item of a `for_each:`
+/// whose session asked. A message in another form is taken whole: the hash
+/// then meets no ask.
+fn asked_in(message: &str) -> (Option<&str>, &str) {
+    let (item, question) = message
+        .split_once("harness gate: ")
+        .unwrap_or(("", message));
+    if item.is_empty() {
+        (None, question)
+    } else if item.starts_with(crate::task::fan_out::ITEM_ERROR_PREFIX) {
+        (Some(item), question)
+    } else {
+        (None, message)
+    }
 }
 
 /// The task a gate rider may pause: `finish` failed with the rider's `code`
@@ -275,13 +322,18 @@ mod tests {
         }
     }
 
+    /// The harness gate judged on a fresh book, at 1 000 ms.
+    fn gated(finish: &Finish, wf: &RawWorkflow) -> Option<WorkflowPause> {
+        harness_gate_block(finish, wf, &crate::approval::ApprovalBook::new(), 1_000)
+    }
+
     const AGENT_WF: &str = "nika: g\npermits: { exec: [\"git\"] }\ntasks:\n  fix:\n    agent: { prompt: \"fix it\" }\n";
 
     #[test]
     fn the_harness_gate_pauses_an_agent_task_with_the_question_verbatim() {
         let wf = parse(AGENT_WF);
         let finish = failed_finish_msg("fix", "NIKA-1806", "harness gate: run `rm -rf /`");
-        let pause = harness_gate_block(&finish, &wf).expect("the gate branch pauses");
+        let pause = gated(&finish, &wf).expect("the gate branch pauses");
         assert_eq!(pause.task, "fix");
         assert_eq!(pause.mode, "confirm");
         assert_eq!(
@@ -290,9 +342,18 @@ mod tests {
             "the question surfaces VERBATIM — the prefix stripped, never a paraphrase"
         );
         assert!(pause.choices.is_empty(), "a confirm carries no choices");
-        assert!(
-            pause.approval.is_none(),
-            "no F-P4 ticket exists mid-run — the ticketless ADR-099 posture, documented"
+        // The ask carries a ticket: its own hash, the run, the mint and the window.
+        let ticket = pause.approval.expect("the ask is bound by a ticket");
+        assert_eq!((ticket.step.as_str(), ticket.minted_at_ms), ("fix", 1_000));
+        assert_eq!(ticket.ttl_seconds, 0, "a yes to a call has no time limit");
+        assert!(ticket.released.is_none(), "it releases the one call asked");
+        assert_eq!(pause.asked_again, None);
+        let other = failed_finish_msg("fix", "NIKA-1806", "harness gate: run `ls`");
+        let other = gated(&other, &wf).and_then(|pause| pause.approval);
+        assert_ne!(
+            other.expect("the other ask is bound too").content_hash,
+            ticket.content_hash,
+            "another question is another ticket"
         );
     }
 
@@ -301,7 +362,7 @@ mod tests {
         let wf = parse(AGENT_WF);
         // Another code on an agent task: a hard failure, never a pause.
         assert!(
-            harness_gate_block(
+            gated(
                 &failed_finish_msg("fix", "NIKA-INFER-001", "harness session failed: x"),
                 &wf
             )
@@ -311,7 +372,7 @@ mod tests {
         // lifted code string): the gate binds agent tasks only.
         let exec_wf = parse("nika: t\ntasks:\n  ask:\n    exec: { command: [\"true\"] }\n");
         assert!(
-            harness_gate_block(
+            gated(
                 &failed_finish_msg("ask", "NIKA-1806", "harness gate: x"),
                 &exec_wf
             )
@@ -324,7 +385,7 @@ mod tests {
             "nika: t\ntasks:\n  fix:\n    agent: { prompt: \"x\" }\n    on_error:\n      skip: true\n",
         );
         assert!(
-            harness_gate_block(
+            gated(
                 &failed_finish_msg("fix", "NIKA-1806", "harness gate: x"),
                 &routed
             )
@@ -340,7 +401,7 @@ mod tests {
         // surfaces WHOLE — the question is never swallowed.
         let wf = parse(AGENT_WF);
         let finish = failed_finish_msg("fix", "NIKA-1806", "a bare question");
-        let pause = harness_gate_block(&finish, &wf).expect("pauses");
+        let pause = gated(&finish, &wf).expect("pauses");
         assert_eq!(pause.message.as_deref(), Some("a bare question"));
     }
 
@@ -835,10 +896,13 @@ tasks:
                 };
                 // A gate's record names the content its decision bound.
                 let approval = str_field(event, fields::APPROVAL_SHOWN_HASH).map(str::to_owned);
+                let released = str_field(event, fields::APPROVAL_RELEASED)
+                    .and_then(crate::approval::Released::from_json);
                 plan.insert(
                     task.to_owned(),
                     PriorSuccess::new(def.to_owned(), input.to_owned(), output)
-                        .with_approval_shown_hash(approval),
+                        .with_approval_shown_hash(approval)
+                        .with_approval_released(released),
                 );
             }
             plan

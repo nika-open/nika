@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 use hyper::StatusCode;
 use nika_dap::attempt::{EffectsClass, effects_class, interrupted_spend, rode_harness};
-use nika_dap::continuation::ResumeAsk;
+use nika_dap::continuation::{RefusedWhy, ResumeAsk, ResumeRefusal};
 use nika_execution::{AdmittedExecution, ExecutionService, ExecutionSnapshot, SnapshotLimits};
 use serde_json::Value;
 
@@ -165,15 +165,18 @@ impl LostRunJudge {
         job: &JobRecord,
         world: Option<&str>,
         ask: &RetryAsk,
-    ) -> Result<RetriedAttempt, RetryRefusal> {
+    ) -> Result<RetriedAttempt, RefusedRetry> {
         let policy = self.policy.for_job(job.retry.as_ref());
         if job.attempt() >= policy.max_attempts() {
-            return Err(RetryRefusal::Exhausted);
+            return Err(RetryRefusal::Exhausted.into());
         }
         let admitted = self.workflow(job, world);
         let fired = job.origin() != &JobOrigin::Manual;
-        if ask.mode == AttemptMode::Resume && (fired || !self.resumable(job, admitted.as_ref())) {
-            return Err(RetryRefusal::ResumeRefused);
+        if ask.mode == AttemptMode::Resume {
+            if fired {
+                return Err(RetryRefusal::ResumeRefused.into());
+            }
+            self.resume_judged(job, admitted.as_ref())?;
         }
         let (retried, _) = self.lost_attempt(job, admitted.as_ref());
         let spent: Vec<Spend> = job
@@ -184,8 +187,8 @@ impl LostRunJudge {
             .collect();
         let budget = ask.request.budget().or_else(|| retry_budget(job));
         match remaining(job_ceiling(self.ceiling, job), budget, spent.iter()) {
-            Remaining::UnknownSpend => return Err(RetryRefusal::UnknownSpend),
-            Remaining::Exhausted => return Err(RetryRefusal::BudgetExhausted),
+            Remaining::UnknownSpend => return Err(RetryRefusal::UnknownSpend.into()),
+            Remaining::Exhausted => return Err(RetryRefusal::BudgetExhausted.into()),
             Remaining::Unbounded | Remaining::Usd(_) => {}
         }
         Ok(RetriedAttempt {
@@ -240,29 +243,50 @@ impl LostRunJudge {
     /// run --resume` judges one, with a chain required, against this
     /// project. Its access is judged when the new attempt starts, against
     /// the lanes that run resolves.
-    fn resumable(&self, job: &JobRecord, admitted: Option<&AdmittedExecution>) -> bool {
-        self.resume_judged(job, admitted).is_some()
-    }
-
-    fn resume_judged(&self, job: &JobRecord, admitted: Option<&AdmittedExecution>) -> Option<()> {
-        let admitted = admitted?;
-        let snapshot = admitted.snapshot();
-        let source = snapshot.text(snapshot.root())?;
-        let path = nika_dap::store::locate_trace(
-            self.journals.as_deref()?,
-            job.execution_id()?,
-            job.trace_id()?,
-        )?;
-        let label = path.file_name()?.to_string_lossy().into_owned();
-        let raw = nika_dap::continuation::read_journal(&path, &label).ok()?;
-        let here = nika_runtime::project_root_fingerprint(self.project.as_deref()?);
-        let engine = nika_runtime::engine_identity().engine_version();
-        let ask = ResumeAsk::new(&path, &label, admitted.workflow(), source, engine)
-            .with_project(here.as_deref())
-            .requiring_a_chain();
-        nika_dap::continuation::continue_from(&ask, &raw, &mut |_| {})
-            .ok()
-            .map(|_| ())
+    ///
+    /// # Errors
+    /// `resume_refused`, with its own words where a finished task cannot be
+    /// served: the caller chooses what to do of it.
+    fn resume_judged(
+        &self,
+        job: &JobRecord,
+        admitted: Option<&AdmittedExecution>,
+    ) -> Result<(), RefusedRetry> {
+        let judged = || {
+            let admitted = admitted?;
+            let snapshot = admitted.snapshot();
+            let source = snapshot.text(snapshot.root())?;
+            let path = nika_dap::store::locate_trace(
+                self.journals.as_deref()?,
+                job.execution_id()?,
+                job.trace_id()?,
+            )?;
+            let label = path.file_name()?.to_string_lossy().into_owned();
+            let raw = nika_dap::continuation::read_journal(&path, &label).ok()?;
+            let here = nika_runtime::project_root_fingerprint(self.project.as_deref()?);
+            let engine = nika_runtime::engine_identity().engine_version();
+            let ask = ResumeAsk::new(&path, &label, admitted.workflow(), source, engine)
+                .with_project(here.as_deref())
+                .requiring_a_chain();
+            Some(nika_dap::continuation::continue_from(
+                &ask,
+                &raw,
+                &mut |_| {},
+            ))
+        };
+        match judged() {
+            Some(Ok(_)) => Ok(()),
+            Some(Err(ResumeRefusal::Unserved {
+                message,
+                others,
+                repeats,
+                ..
+            })) => Err(RefusedRetry {
+                why: RetryRefusal::ResumeRefused,
+                words: Some(unserved_words(&message, &others, &repeats)),
+            }),
+            Some(Err(_)) | None => Err(RetryRefusal::ResumeRefused.into()),
+        }
     }
 
     /// The workflow the job ran, readmitted from its captured world. A world
@@ -276,6 +300,50 @@ impl LostRunJudge {
             .readmit_snapshot_with_model_override_over(snapshot, None, &super::admission_probes())
             .ok()
     }
+}
+
+/// Why a retry request is refused: its reason, and the words that name a
+/// task where the reason's own do not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct RefusedRetry {
+    why: RetryRefusal,
+    words: Option<String>,
+}
+
+impl RefusedRetry {
+    pub(super) const fn code(&self) -> &'static str {
+        self.why.code()
+    }
+
+    pub(super) fn message(&self) -> &str {
+        self.words.as_deref().unwrap_or_else(|| self.why.message())
+    }
+}
+
+impl From<RetryRefusal> for RefusedRetry {
+    fn from(why: RetryRefusal) -> Self {
+        Self { why, words: None }
+    }
+}
+
+/// What a job says of a resume that cannot serve a finished task: why, and
+/// the way out this API has, with what that way out does a second time. A
+/// failed job keeps 240 bytes of it ([`super::error::bound_message`]): the
+/// other tasks come last.
+pub(super) fn unserved_words(message: &str, others: &str, repeats: &str) -> String {
+    let again = match repeats {
+        "" => String::new(),
+        tasks => format!(", the finished {tasks} included"),
+    };
+    format!("{message} · a retry with mode `restart` runs every task again{again}{others}")
+}
+
+/// What a job says when its resumed attempt stopped before a finished effect it cannot serve: the
+/// runtime's reason, then the way out of [`unserved_words`]. `None` for any other failure.
+pub(super) fn unserved_at_its_turn(code: &str, message: &str) -> Option<String> {
+    let why = RefusedWhy::EffectNotServed.code();
+    let reason = message.split(" · the resume does not do").next()?;
+    (code == why).then(|| unserved_words(reason, "", ""))
 }
 
 /// The interrupted attempt a queued one resumes, by its execution and
@@ -326,13 +394,24 @@ impl LostOwnerJudge for LostRunJudge {
             budget: retry_budget(job),
             spent: &every_attempt,
         };
-        match decide(&lost, || self.resumable(job, admitted.as_ref())) {
+        let mut words = None;
+        let resumable = || match self.resume_judged(job, admitted.as_ref()) {
+            Ok(()) => true,
+            Err(refused) => {
+                words = refused.words;
+                false
+            }
+        };
+        match decide(&lost, resumable) {
             Ok(mode) => LostVerdict::Queue {
                 mode,
                 spend,
                 bound: policy.max_attempts(),
             },
-            Err(refusal) => LostVerdict::Stay(refusal),
+            Err(refusal) => match refusal.zip(words) {
+                Some((why, words)) => LostVerdict::StayWith(why, words),
+                None => LostVerdict::Stay(refusal),
+            },
         }
     }
 }

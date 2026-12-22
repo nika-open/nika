@@ -268,6 +268,10 @@ impl ResolveRefusal {
 /// The spec half (#761): a missing or unknown canonical prefix is the
 /// FORM law and carries [`PREFIX_REFUSAL_CODE`]. A cataloged vendor this
 /// binary cannot drive stays engine-local (`code` is `None`).
+///
+/// This is the name law alone: a model its provider retired still has a
+/// name. What the provider still serves is judged on the route that asks it
+/// ([`launch_refusals_per_task`]).
 #[must_use]
 pub fn resolve_refusal(model: &str) -> Option<ResolveRefusal> {
     resolve_refusal_at(model, None)
@@ -361,22 +365,25 @@ pub fn resolve_refusal_over(
     model: &str,
     probes: &[crate::probe::ProviderProbe],
 ) -> Option<ResolveRefusal> {
+    resolve_refusal_at(model, direct_endpoint(model, probes))
+}
+
+/// The endpoint `probes` give the provider of `model` on its direct API or local row.
+fn direct_endpoint<'p>(model: &str, probes: &'p [crate::probe::ProviderProbe]) -> Option<&'p str> {
     use nika_types::access::AccessClass;
 
-    let endpoint = model.split_once('/').and_then(|(provider, _)| {
-        let canonical = canonical_provider(provider);
-        probes
-            .iter()
-            .find(|probe| {
-                probe.id == canonical
-                    && matches!(
-                        probe.readiness.access,
-                        AccessClass::Api | AccessClass::Local
-                    )
-            })
-            .map(|probe| probe.endpoint.as_str())
-    });
-    resolve_refusal_at(model, endpoint)
+    let (provider, _) = model.split_once('/')?;
+    let canonical = canonical_provider(provider);
+    probes
+        .iter()
+        .find(|probe| {
+            probe.id == canonical
+                && matches!(
+                    probe.readiness.access,
+                    AccessClass::Api | AccessClass::Local
+                )
+        })
+        .map(|probe| probe.endpoint.as_str())
 }
 
 /// Judge ownership using the transport the frozen plan selects for ONE task:
@@ -396,15 +403,7 @@ pub fn resolve_refusal_on_route(
     probes: &[crate::probe::ProviderProbe],
     route: Option<&crate::RoutePlan>,
 ) -> Option<ResolveRefusal> {
-    use nika_types::access::AccessClass;
-
-    let direct = route.is_none_or(|route| {
-        route.seat_for(model).is_none()
-            && route.lane(model).is_none_or(|lane| {
-                matches!(lane.plan.chosen, AccessClass::Api | AccessClass::Local)
-            })
-    });
-    if direct {
+    if rides_direct(model, route) {
         resolve_refusal_over(model, probes)
     } else if seat_names(model, probes, route) {
         None
@@ -425,8 +424,54 @@ pub fn resolve_refusals_per_task(
     probes: &[crate::probe::ProviderProbe],
     plan: Option<&crate::ExecutionAccessPlan>,
 ) -> Vec<(ResolveRefusal, Vec<String>)> {
+    refused_per_task(model, tasks, plan, |model, route| {
+        resolve_refusal_on_route(model, probes, route)
+    })
+}
+
+/// [`resolve_refusals_per_task`], and what each provider still serves (#1737): on the provider's
+/// own route, a model whose name it no longer answers is refused with the replacement it names.
+/// A check and a run's launch gate ask here, where the route is known: another origin and an
+/// agent application serve models of their own, and a retired name the provider still answers
+/// runs ([`lifecycle_note`] says so).
+#[must_use]
+pub fn launch_refusals_per_task(
+    model: &str,
+    tasks: &[String],
+    probes: &[crate::probe::ProviderProbe],
+    plan: Option<&crate::ExecutionAccessPlan>,
+) -> Vec<(ResolveRefusal, Vec<String>)> {
+    refused_per_task(model, tasks, plan, |model, route| {
+        resolve_refusal_on_route(model, probes, route).or_else(|| {
+            (rides_direct(model, route))
+                .then(|| gone_refusal(model, direct_endpoint(model, probes)))
+                .flatten()
+        })
+    })
+}
+
+/// Whether `route` asks `model` of its provider's own API or engine, not of a seat. True without
+/// a route.
+fn rides_direct(model: &str, route: Option<&crate::RoutePlan>) -> bool {
+    use nika_types::access::AccessClass;
+
+    route.is_none_or(|route| {
+        route.seat_for(model).is_none()
+            && route.lane(model).is_none_or(|lane| {
+                matches!(lane.plan.chosen, AccessClass::Api | AccessClass::Local)
+            })
+    })
+}
+
+/// The tasks `judge` refuses on every route `plan` gives them, grouped by refusal.
+fn refused_per_task(
+    model: &str,
+    tasks: &[String],
+    plan: Option<&crate::ExecutionAccessPlan>,
+    judge: impl Fn(&str, Option<&crate::RoutePlan>) -> Option<ResolveRefusal>,
+) -> Vec<(ResolveRefusal, Vec<String>)> {
     let Some(plan) = plan else {
-        return (resolve_refusal_on_route(model, probes, None))
+        return (judge(model, None))
             .map(|refusal| (refusal, tasks.to_vec()))
             .into_iter()
             .collect();
@@ -435,7 +480,7 @@ pub fn resolve_refusals_per_task(
     for task in tasks {
         let mut first = None;
         let none_runs_it = (plan.task_routes_with_models(task)).all(|(route, own)| {
-            let refusal = resolve_refusal_on_route(own.unwrap_or(model), probes, Some(route));
+            let refusal = judge(own.unwrap_or(model), Some(route));
             let blocks = refusal.is_some();
             first = first.take().or(refusal);
             blocks
@@ -511,9 +556,16 @@ pub fn seat_namespace(model: &str) -> bool {
 }
 
 fn custom_compat_endpoint(provider: &str, effective: Option<&str>) -> bool {
+    let other_wire = (CATALOG_WIRED.iter())
+        .any(|(id, wire, _)| *id == provider && *wire != WireFormat::OpenAiCompat);
+    !other_wire && another_origin(provider, effective)
+}
+
+/// Whether `effective` names another origin than `provider`'s own endpoint.
+fn another_origin(provider: &str, effective: Option<&str>) -> bool {
     let default = CATALOG_WIRED
         .iter()
-        .find(|(id, wire, _)| *id == provider && *wire == WireFormat::OpenAiCompat)
+        .find(|(id, _, _)| *id == provider)
         .map(|(_, _, endpoint)| *endpoint)
         .or_else(|| {
             LOCAL
@@ -634,25 +686,86 @@ pub fn catalog_warning(model: &str) -> Option<String> {
 /// The provider's published retirement floor for the model `model` names
 /// (a nickname or a wire id), with the successor it names: advice beside the
 /// green line, never a refusal and never a silent switch. The catalogue
-/// records the floor as a fact (schema `@1.2`); the author decides.
+/// records the floor as a fact (schema `@1.2`); the author decides. The words
+/// hold on any day, before the floor and after it: this reads no clock
+/// (#2511). For a model the provider already retired (schema `@1.5`) they say
+/// so: which model answers its name, at its own price, or that the name no
+/// longer answers, which the provider's own route refuses
+/// ([`launch_refusals_per_task`]).
 #[must_use]
 pub fn lifecycle_note(model: &str) -> Option<String> {
     let (provider, name) = model.split_once('/')?;
-    let row = nika_catalog::find_provider(canonical_provider(provider))?;
-    let entry = row
-        .models
-        .iter()
-        .find(|m| m.id == name || m.model == name)?;
-    let life = nika_catalog::model_facts(row.id, entry.model)?.lifecycle?;
-    let named = if entry.model == name {
+    let (row, wire, life) = lifecycle_of(canonical_provider(provider), name)?;
+    let named = if wire == name {
         format!("`{model}`")
     } else {
-        format!("`{model}` resolves to {}", entry.model)
+        format!("`{model}` resolves to {wire}")
+    };
+    if let Some(answers) = life.redirects_to {
+        return Some(format!(
+            "{named} ({}: retired, its API answers this name with {answers} at that model's \
+             price, read {}); write `{}/{}`",
+            row.name, life.as_of, row.id, life.successor
+        ));
+    }
+    let fact = if life.retired {
+        format!("retired from its own API, read {}", life.as_of)
+    } else {
+        format!("may retire it from {} on", life.retires_not_before)
     };
     Some(format!(
-        "{named} ({}: not retired before {}); {} is available: name it to switch",
-        row.name, life.retires_not_before, life.successor
+        "{named} ({}: {fact}); {} is available: name it to switch",
+        row.name, life.successor
     ))
+}
+
+/// The catalogue row, the wire id and the lifecycle fact of the model `name`
+/// (a nickname or a wire id) under `canonical`, when its row records one.
+fn lifecycle_of(
+    canonical: &str,
+    name: &str,
+) -> Option<(
+    &'static nika_catalog::Provider,
+    &'static str,
+    nika_catalog::ModelLifecycle,
+)> {
+    let row = nika_catalog::find_provider(canonical)?;
+    let entry = (row.models.iter()).find(|m| m.id == name || m.model == name)?;
+    let life = nika_catalog::model_facts(row.id, entry.model)?.lifecycle?;
+    Some((row, entry.model, life))
+}
+
+/// Whether the provider `canonical` retired the model `name`, as its page says.
+pub(crate) fn retired(canonical: &str, name: &str) -> bool {
+    lifecycle_of(canonical, name).is_some_and(|(_, _, life)| life.retired)
+}
+
+/// The model that answers the name of the retired `name` of `canonical`, as its page says.
+pub(crate) fn redirect(canonical: &str, name: &str) -> Option<&'static str> {
+    lifecycle_of(canonical, name)?.2.redirects_to
+}
+
+/// Why the provider's own route at `effective_endpoint` no longer runs `model`: the catalogue
+/// records, from the provider's page, that it retired the model and answers its name with no
+/// other (schema `@1.5`). The author chose a model, so the replacement is named and never taken.
+/// Another origin serves models of its own.
+fn gone_refusal(model: &str, effective_endpoint: Option<&str>) -> Option<ResolveRefusal> {
+    let (provider, name) = model.split_once('/')?;
+    let canonical = canonical_provider(provider);
+    let (row, wire, life) = lifecycle_of(canonical, name)?;
+    if !life.retired || life.redirects_to.is_some() || another_origin(canonical, effective_endpoint)
+    {
+        return None;
+    }
+    let named = if wire == name {
+        format!("`{model}` is retired")
+    } else {
+        format!("`{model}` resolves to {wire}, which is retired")
+    };
+    Some(ResolveRefusal::new(format!(
+        "{named}: {} no longer serves it ({}, read {}); write `{}/{}`, its replacement",
+        row.name, life.source, life.as_of, row.id, life.successor
+    )))
 }
 
 /// When `name` is uniquely served by a different canonical provider,
@@ -1319,7 +1432,7 @@ mod tests {
                 lifecycle_note(wire).as_deref(),
                 Some(
                     format!(
-                        "`{wire}` (Anthropic Claude: not retired before 2026-10-15); \
+                        "`{wire}` (Anthropic Claude: may retire it from 2026-10-15 on); \
                          claude-haiku-5-5 is available: name it to switch"
                     )
                     .as_str()
@@ -1336,6 +1449,111 @@ mod tests {
         ] {
             assert_eq!(lifecycle_note(quiet), None, "{quiet}");
         }
+    }
+
+    /// What the provider's own route answers for `model`, with no plan: the first refusal.
+    fn refused_at_launch(model: &str, endpoint: Option<&str>) -> Option<ResolveRefusal> {
+        let probe = |endpoint| {
+            let provider = canonical_provider(model.split_once('/').expect("a prefix").0);
+            endpoint_probe(provider, nika_types::access::AccessClass::Api, endpoint)
+        };
+        let probes = Vec::from_iter(endpoint.map(probe));
+        let refused = launch_refusals_per_task(model, &["t".to_owned()], &probes, None);
+        refused.into_iter().next().map(|(refusal, _)| refusal)
+    }
+
+    /// #1737 · #2511 · #2514: a model whose name its provider no longer answers is refused on
+    /// the provider's own route, before any call, with the replacement to write: by wire id and
+    /// by provider alias. The replacement itself resolves.
+    #[test]
+    fn a_name_nothing_answers_is_refused_with_the_replacement_to_write() {
+        for (model, write) in [
+            ("openai/gpt-5-mini", "openai/gpt-6.1-terra"),
+            (
+                "openrouter/stepfun/step-5-preview",
+                "openrouter/stepfun/step-5",
+            ),
+            ("openrouter/tencent/hy4-preview", "openrouter/tencent/hy4"),
+        ] {
+            let refusal = refused_at_launch(model, None).unwrap_or_else(|| panic!("{model}"));
+            assert!(
+                refusal.why.starts_with(&format!("`{model}` is retired: "))
+                    && refusal.why.contains("no longer serves it (https://")
+                    && refusal.why.contains(", read 2026-12-21)")
+                    && (refusal.why).ends_with(&format!("write `{write}`, its replacement")),
+                "{model}: {}",
+                refusal.why
+            );
+            assert_eq!(refusal.code, None, "{model}: an engine-local fact");
+            assert_eq!(refused_at_launch(write, None), None, "{write}");
+            assert_eq!(catalog_warning(write), None, "{write}");
+            // The name law alone still reads the name: admission knows neither the route nor
+            // what a resumed run already holds.
+            assert_eq!(resolve_refusal(model), None, "{model}");
+            assert_eq!(resolve_refusal_over(model, &[]), None, "{model}");
+        }
+    }
+
+    /// #1737 · #2511: a retired name its provider still answers with another model runs, and the
+    /// advice says who retired it, which model answers and bills, and the name to write.
+    #[test]
+    fn a_retired_name_another_model_answers_runs_and_says_which() {
+        for (model, named, answers, write) in [
+            (
+                "xai/grok-3",
+                "`xai/grok-3`",
+                "grok-4.3",
+                "write `xai/grok-4.3`",
+            ),
+            (
+                "gemini/flash-25",
+                "`gemini/flash-25` resolves to gemini-2.5-flash",
+                "gemini-3.5-flash-lite",
+                "write `gemini/gemini-3.5-flash-lite`",
+            ),
+            (
+                "google/gemini-2.5-pro",
+                "`google/gemini-2.5-pro`",
+                "gemini-3.8-flash",
+                "write `gemini/gemini-3.8-flash`",
+            ),
+            (
+                "gemini/gemini-4-argon",
+                "`gemini/gemini-4-argon`",
+                "gemini-4-carbon",
+                "write `gemini/gemini-4-carbon`",
+            ),
+        ] {
+            assert_eq!(refused_at_launch(model, None), None, "{model}");
+            let note = lifecycle_note(model).unwrap_or_else(|| panic!("{model}"));
+            let says = format!("retired, its API answers this name with {answers} at that model's");
+            assert!(note.starts_with(named), "{model}: {note}");
+            assert!(
+                note.contains(&says) && note.ends_with(write),
+                "{model}: {note}"
+            );
+            // The run accepts that answer, so the advice announces no refusal.
+            assert!(!note.contains("refused"), "{model}: {note}");
+        }
+        // No page of xAI names the end of this one: nothing is said of it, and it is offered.
+        for model in ["xai/mini", "xai/grok-3-mini-fast"] {
+            assert_eq!(refused_at_launch(model, None), None, "{model}");
+            assert_eq!(lifecycle_note(model), None, "{model}");
+        }
+        // A floor that passed is no retirement.
+        let floor = "anthropic/claude-haiku-4-5-20251001";
+        assert_eq!(refused_at_launch(floor, None), None);
+    }
+
+    /// A retirement is a fact of the provider's own service. An endpoint of another origin
+    /// serves its own models; the provider's own origin under another path does not escape it.
+    #[test]
+    fn another_origin_serves_a_model_its_provider_retired() {
+        let model = "openai/gpt-5-mini";
+        let own = "https://api.openai.com/v1/projects/p/chat/completions";
+        assert!(refused_at_launch(model, Some(own)).is_some());
+        let other = "https://gateway.example/v1/chat/completions";
+        assert_eq!(refused_at_launch(model, Some(other)), None);
     }
 
     /// Models the catalog lists today resolve without the catalog warning and

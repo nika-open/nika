@@ -10,7 +10,8 @@
 //! reach stdout / stderr / a trace — alignment Rule 1). No network BY
 //! DEFAULT; `collect(ping: true)` probes local ports and the effective
 //! local-protocol model-list endpoints, with bounded bodyless GET requests.
-//! No inference, download, auth headers or cloud-profile request.
+//! No inference, download, auth headers or cloud-profile request: the check
+//! of the cloud keys is the doctor's own (`doctor::keys`).
 
 use std::path::{Path, PathBuf};
 
@@ -24,7 +25,7 @@ use crate::clients_registry::{self, RegistryCoverage};
 use crate::retention::RetentionConfig;
 use serde_json::Value;
 
-mod local_models;
+pub(crate) mod local_models;
 
 /// The injected environment facts `diagnose` reasons over — PURE · testable.
 /// The CLI fills it from the real env; tests pass synthetic probes.
@@ -1071,7 +1072,7 @@ impl AdoptionState {
     pub const fn cta(self) -> &'static str {
         match self {
             Self::Installed => "proof → nika try 01-hello",
-            Self::LocalDetected => "start it, then nika doctor --ping",
+            Self::LocalDetected => "start it, then nika doctor --ping (checks keys too)",
             Self::LocalReachable => "point a run at it",
             Self::KeyPresent => "ready for a real run",
             Self::SeatReady => "runs on the plan you pay for",

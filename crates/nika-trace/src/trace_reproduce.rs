@@ -5,10 +5,8 @@
 //! Compares a RECORDED journal against a FRESH one of the same
 //! workflow and classifies every recorded task by WHY it did or did
 //! not reproduce — the ADR-099 stamps make the taxonomy total (the
-//! eight verdict classes live with the comparison in the forensics
-//! crate: `nika_dap::reproduce` · the 2026-07-09 W0 trace descent).
-//! This file is the SHIM (the `trace_verify` pattern): the file
-//! plumbing, the renderer and the exit mapping.
+//! eight verdict classes live with the comparison, in [`compare`]).
+//! This file is the renderer and the exit mapping.
 //!
 //! Exit codes: 0 = every comparable task reproduced · 2 (FILE) = any
 //! divergence. Unverifiable tasks never fail the verdict — stated,
@@ -18,33 +16,26 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use nika_dap::reproduce::{Report, Verdict};
-
 use super::VerbOutput;
+
+pub mod compare;
+
+use compare::{Report, Verdict};
 
 #[must_use]
 pub fn reproduce(recorded: &str, fresh: &str) -> VerbOutput {
     // The plumbing (read · recover · the identity guard · the honesty
-    // warnings · the compare) lives in the forensics crate
-    // (nika_dap::reproduce::compare_journals — the 15k descent); this
-    // shim keeps the renderer and the exit mapping.
-    let compared = match nika_dap::reproduce::compare_journals(recorded, fresh) {
+    // warnings · the compare) lives in `compare`; the renderer and the
+    // exit mapping stay here.
+    let compared = match compare::compare_journals(recorded, fresh) {
         Ok(compared) => compared,
-        Err(nika_dap::reproduce::CompareRefusal::Unreadable(msg)) => {
+        Err(compare::CompareRefusal::Unreadable(msg)) => {
             return VerbOutput::env(msg);
         }
-        Err(nika_dap::reproduce::CompareRefusal::DifferentWorkflows { recorded, fresh }) => {
+        Err(compare::CompareRefusal::DifferentWorkflows { recorded, fresh }) => {
             return VerbOutput::env(format!(
                 "the two journals record DIFFERENT workflows — recorded `{recorded}` vs fresh `{fresh}`: nothing to compare (reproduce pairs runs of the same workflow)"
             ));
-        }
-        // The refusal is #[non_exhaustive] — a newer class is an era
-        // answer, never a guessed divergence.
-        Err(_) => {
-            return VerbOutput::env(
-                "the reproduce path cannot classify this pair — the forensics library is newer than this CLI"
-                    .to_owned(),
-            );
         }
     };
     let mut out = String::new();
@@ -87,13 +78,6 @@ fn render(report: &Report) -> String {
             Verdict::Unverifiable => ("unverifiable", String::new()),
             Verdict::Missing => ("MISSING", " — absent from the fresh run".to_owned()),
             Verdict::Added => ("ADDED", " — absent from the recorded run".to_owned()),
-            // The verdict is #[non_exhaustive]: a NEWER forensics crate
-            // may learn classes this CLI cannot name — say so, never
-            // mis-file one (it still counts as divergence dap-side).
-            _ => (
-                "UNKNOWN",
-                " — a verdict class newer than this CLI".to_owned(),
-            ),
         };
         *counts.entry(tag).or_default() += 1;
         let _ = writeln!(
@@ -132,7 +116,7 @@ fn render(report: &Report) -> String {
 
 #[cfg(test)]
 mod tests {
-    use nika_dap::reproduce::compare;
+    use super::compare::compare;
     use nika_event::EventKind;
     use nika_types::resource::{KeyValue, Value};
 

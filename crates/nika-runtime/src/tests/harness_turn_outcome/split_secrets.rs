@@ -4,8 +4,9 @@
 //! Each run secret said across two messages of a seat's turn, at each character boundary inside
 //! it, a tool call between the two: the line break Nika places between the messages stands
 //! inside the secret, and every text the run keeps of the whole turn masks it whole. That is the
-//! seat transcript of a completed task without and with `schema:`, the received text of the
-//! failure frame of a stopped turn, and that text as a later task reads it.
+//! seat transcript of a completed task without and with `schema:`, the value its frame records
+//! without one (the second message), the received text of the failure frame of a stopped turn,
+//! and that text as a later task reads it.
 
 use nika_kernel::tool_executor::ToolResult;
 
@@ -96,6 +97,13 @@ async fn every_split_secret_is_masked_in_every_text_the_run_keeps() {
         assert!(outcome.ok, "case {n}: completes");
         let done = terminal(&events, EventKind::TaskCompleted);
         assert_eq!(done.str_field("seat_transcript"), Some(KEPT), "case {n}");
+        let settled: Value =
+            serde_json::from_str(done.str_field("outcome").expect("an outcome")).expect("JSON");
+        assert_eq!(
+            settled["payload"]["value"],
+            json!("*** after."),
+            "case {n}: the value, whose head is the secret's tail"
+        );
 
         let (outcome, events) = run_seat(SCHEMA, said(split, "end_turn", true)).await;
         assert!(outcome.ok, "case {n}: completes under a schema");
@@ -135,7 +143,8 @@ async fn every_split_secret_is_masked_in_every_text_the_run_keeps() {
 
 /// A turn of one message, no tool call, holding a run secret with the writer's own line feed
 /// between two of its bytes: the completed frame carries the value as JSON text, where that line
-/// feed is the escape `\n`, and masks the secret whole there.
+/// feed is the escape `\n`, and masks the secret whole there. It records nothing a resume could
+/// serve in its place.
 #[tokio::test]
 async fn a_secret_the_writer_broke_with_a_line_feed_is_masked_in_the_completed_frame() {
     let (head, tail) = SECRET.split_at(12);
@@ -146,6 +155,8 @@ async fn a_secret_the_writer_broke_with_a_line_feed_is_masked_in_the_completed_f
     let kept = json!({"cause": "normal", "class": "success",
         "payload": {"attempts": 1, "value": "Key: *** loaded."}});
     assert_eq!(done.str_field("outcome"), Some(kept.to_string().as_str()));
-    assert_eq!(done.str_field("output"), Some("\"Key: *** loaded.\""));
+    for recorded in ["output", "def_hash", "input_hash"] {
+        assert_eq!(done.str_field(recorded), None, "{recorded}");
+    }
     assert_eq!(done.str_field("seat_transcript"), None);
 }

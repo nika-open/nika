@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
-//! The agent tool whitelist: default-deny, gitignore-style globs (spec
-//! `02-verbs.md` §Tool whitelist, a **portability invariant**: a
-//! v0.1-compliant engine MUST implement these semantics canonically).
+//! A list of tools: default-deny, gitignore-style globs (spec `02-verbs.md`
+//! §Tool whitelist, a **portability invariant**: a v0.1-compliant engine MUST
+//! implement these semantics canonically).
 //!
-//! ONE matcher, read by the runtime (the `agent:` verb admits each tool call
-//! through it) and by the check (the order and trifecta laws read what an
-//! agent can call through it), so the two cannot disagree on what a list
-//! admits. It lives here, at L0, because both sides depend on this crate.
+//! ONE matcher for the two lists a workflow writes, an agent's `tools:` and
+//! the grants of `permits.tools`, read by the runtime (the `agent:` verb
+//! admits each tool call through it, the dispatch gate each tool) and by the
+//! check, so the two cannot disagree on what a list admits. It lives here, at
+//! L0, because both sides depend on this crate.
 //!
 //! Match rules (canonical, verbatim from the spec):
 //! - `*` matches any sequence EXCEPT the path separator `/`, so
@@ -26,9 +27,11 @@
 //! TOTAL (any pattern × any candidate, never panics, O(n·m), property-tested:
 //! the candidate is MODEL-controlled input).
 //!
-//! The `permits.tools` grant matcher ([`crate::glob_matches`]) reads each
-//! pattern the same way, except the bare `*`, which a grant reads as every
-//! tool; a whitelist adds order and negation over a rule list.
+//! A grant list ([`ToolWhitelist::of_grants`]) reads each line, the order and
+//! the `!` the same way, except the bare `*`, which a grant reads as every
+//! tool. Where two grant lists compose, [`lists`] keeps what either denies.
+
+pub(crate) mod lists;
 
 /// One parsed rule: a glob pattern and its negation flag.
 #[derive(Debug, Clone)]
@@ -37,7 +40,7 @@ struct Rule {
     negated: bool,
 }
 
-/// A compiled agent tool whitelist (default-deny, last match wins).
+/// A compiled list of tools (default-deny, last match wins).
 #[derive(Debug, Clone)]
 pub struct ToolWhitelist {
     rules: Vec<Rule>,
@@ -47,6 +50,22 @@ impl ToolWhitelist {
     /// Compile from the spec `tools:` list (empty = deny everything).
     #[must_use]
     pub fn new<S: AsRef<str>>(patterns: impl IntoIterator<Item = S>) -> Self {
+        Self::read(patterns, compile)
+    }
+
+    /// Compile from the spec `permits.tools` list: the same rules, a bare `*` read as every tool.
+    #[must_use]
+    pub fn of_grants<S: AsRef<str>>(patterns: impl IntoIterator<Item = S>) -> Self {
+        // Kept as the "every tool" grant until nika-open/nika-spec#463 decides.
+        Self::read(patterns, |body| {
+            compile(if body == "*" { "**" } else { body })
+        })
+    }
+
+    fn read<S: AsRef<str>>(
+        patterns: impl IntoIterator<Item = S>,
+        tokens: impl Fn(&str) -> Vec<Tok>,
+    ) -> Self {
         let rules = patterns
             .into_iter()
             .map(|raw| {
@@ -56,7 +75,7 @@ impl ToolWhitelist {
                     None => (false, raw),
                 };
                 Rule {
-                    tokens: compile(body),
+                    tokens: tokens(body),
                     negated,
                 }
             })
@@ -69,14 +88,18 @@ impl ToolWhitelist {
     /// = denied (default-deny).
     #[must_use]
     pub fn admits(&self, tool: &str) -> bool {
+        self.last_match(tool).is_some_and(|rule| !rule.negated)
+    }
+
+    /// Whether a `!` rule decides this tool id: the list says no, where a list that names it
+    /// nowhere says nothing.
+    pub(crate) fn denies(&self, tool: &str) -> bool {
+        self.last_match(tool).is_some_and(|rule| rule.negated)
+    }
+
+    fn last_match(&self, tool: &str) -> Option<&Rule> {
         let candidate: Vec<char> = tool.chars().collect();
-        let mut verdict = false;
-        for rule in &self.rules {
-            if glob_match(&rule.tokens, &candidate) {
-                verdict = !rule.negated;
-            }
-        }
-        verdict
+        (self.rules.iter().rev()).find(|rule| glob_match(&rule.tokens, &candidate))
     }
 
     /// True when the list is empty (the pure-conversation agent).
@@ -156,7 +179,8 @@ pub(crate) fn star_admits(c: char) -> bool {
     c != '/' && c != ':'
 }
 
-/// Whether the one glob `pattern` admits the tool id `id` (02's reading, the grant's too).
+/// Whether the one glob `pattern` admits the tool id `id` in 02's reading.
+#[cfg(test)]
 pub(crate) fn pattern_admits(pattern: &str, id: &str) -> bool {
     let id: Vec<char> = id.chars().collect();
     glob_match(&compile(pattern), &id)

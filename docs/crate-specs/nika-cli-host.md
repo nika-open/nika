@@ -36,7 +36,8 @@ what is wired, what is honestly active":
 
 This is the third 15k-wall descent (display 2026-07-10 · run composer
 2026-07-22): compute descends, the operator crate keeps the bin, the
-dispatch, and the run/guard authority path.
+dispatch, and the run authority path; the guard is the unit's own member,
+`nika-cli-guard` (ADR-162).
 
 ## 2. Surface law
 
@@ -83,7 +84,7 @@ completes the `.gitignore` of the destination's folder through
 `nika_onboard::project_file::protect_traces` (#2286). What that did is said in
 both forms: the JSON document's `also_written` is always present, a list empty
 when no other file was written, else one `{path, change, entries}` object
-(`change` is `created` or `appended`, `entries` the three lines it holds); the
+(`change` is `created` or `appended`, `entries` the five lines it holds); the
 human text adds one line between `wrote` and `next`.
 
 The operator's words carry its money (R4 B15). `build_request` marks the
@@ -498,6 +499,67 @@ file atomically in the same self-ignoring directory; a write that fails is named
 verdicts not kept · `<path>` · `<error>` · a later round could ask a judge again on bytes it
 rejected ») and carried in the machine document's `declined_record_error`.
 
+`compile::next` owns the last lines a person reads, over the outcome the core already decided; it
+changes no status, question, candidate or byte written. When an INCOMPLETE creation carries a
+clause nobody read (an `unknown · intent` finding) and no `--authoring-model` was given, the next
+action is that flag: the command typed, quoted for a shell, with the first model ready here
+(`compile::next::reach`). The order is a signed-in agent seat (every default's order), a model
+server that lists its models at an address of this machine, a provider whose key is set at its own
+endpoint, with its strongest catalogued model, then a model a local server passes on to its own
+cloud; the others are named on one line. To know it, the door asks this machine only, everything at
+once: each present seat's own sign-in command (3 s at most) and `GET /v1/models` on the loopback
+model servers (1 s at most), so the wait is the slowest answer's. The door itself sends nothing off
+the machine and reads no key value. A sign-in that did not answer in time, or whose file cannot say
+whether the service still serves the account (Gemini CLI), is said not checked, and proposed only
+when nothing surer is here; an application whose ACP speaker is missing is said with its install
+line; a local provider the operator put at an address that is not loopback is said not asked, and a
+server whose models only embed, rank or decide (told by their names) is said to write no text. The
+lines also say who pays and what the model is sent, read in the request itself
+(`CompileRequest::knowledge`, from `compile::observe`): the sentence and, of each file observed for
+it, named one by one (those of a named folder too), the column names (a CSV's first line, whatever
+it holds) or the key names, a few short values, the size, the kinds of the values and a digest of
+its first 64 KiB. The same line says what can follow: the verdict on the workflow comes after a
+trial run on copies of the files, whose texts (64 KiB of each at most) its judge is sent. A single
+ASCII word no longer than a skeleton name keeps the `nika compile --list` line; a contradiction or
+a change of a workflow in words keeps its own findings; two triggers for one workflow, which a
+model's reading leaves open, end on keeping one of them. The machine document carries that next
+action, and only then, as an additive field:
+
+| `next_action` | value |
+|---|---|
+| `kind` | `authoring_model`, the one kind |
+| `message` | the sentences the screen shows |
+| `authoring_model` | the model named (`<provider>/<model>` or `<seat>/default`), null when none is ready here |
+| `command` | the complete command to paste, null when none is ready here |
+
+The human text of a question shows the answer it takes by example. The `model` question proposes
+the `--authoring-model` of the command (a seat's own `<seat>/default` as the default model of the
+provider it serves), or with none the default model of the first provider ready here that a run can
+use; it says where the task data goes (`nika_display::journey_words`, the words `nika check`
+prints), then its list price. « Stays on this machine » is said only of a local provider at its own
+address with a model its name does not place in that provider's cloud: an endpoint the operator put
+in a provider's place is named with its address, and a server on this machine may send the data on,
+so where it goes is said unknown. With no key set, a run goes through the signed-in seat that
+serves the provider, so that seat is named, its terms unknown, never the terms of the API: before
+the answer and after `wrote` alike.
+
+An authoring that made a call ends with the calls that left (`backend.authority.invocations.sent`;
+a seat whose program did not start was sent nothing), their tokens and list price from
+`provenance.authoring`: unpriced on a seat, on an endpoint the operator put in the provider's
+place, and when a call reported no usage. When the last call got no answer, the last line is one
+thing to do: the missing ACP speaker's install line, the sign-in, the key variable to set, a model
+the provider serves (HTTP 404), the payment its account asks for (HTTP 402, a spent quota), or the
+same command again. After `wrote`, the same data words, unless this machine keeps the data, then
+`nika check` before `nika run` when the preview's journey says data can leave
+(`nika_display::journey_leaves`). The rounds of an authoring conversation stay in
+`provenance.decision.native`; the screen shows only the last refusal of one that failed, each
+message whole.
+
+A compile that would call a model refuses a destination that exists, without `--force`, before the
+first request (`destination exists; pass --force to overwrite`, exit 3): the write would refuse it
+after the calls were paid for. A command the screen teaches then writes a free name
+(`out-2.nika`). A compile that calls no model still answers and leaves that destination in place.
+
 `compile::typesafe` is a re-export of the size-cap member `nika-cli-host-typesafe` since
 2026-10-11 (see its crate spec and the ADR-110 amendment): every path below stays.
 `compile::typesafe::session` owns the operator-selected typed decision adapter
@@ -532,7 +594,7 @@ is removed. Explicit CLI Compile and workflow limits are unchanged.
 `doctor --ping` keeps TCP reachability separate from a compatible model list. The
 opt-in probe makes one GET to each effective local-protocol base plus `/models`,
 with a one-second request timeout, 256-KiB response bound, no redirects or retries,
-no credentials, inference, download or cloud-profile probe. URL userinfo, query
+no credentials, inference or download. URL userinfo, query
 and fragment are removed. Responses use the provider-owned strict listing decoder.
 An empty compatible list, incompatible protocol and failed observation are distinct
 from advertised models. JSON exposes `local_model_probes` and `inference_tested:false`;
@@ -547,13 +609,40 @@ account (`USER is not set and the system names no account for this process`), is
 check that answers stays as it was: signed in is `ok`, signed out a warning that teaches the
 sign-in.
 
+## Doctor key checks
+
+`doctor --ping` also asks each provider whether it accepts its key (#2568). Every
+present cloud key gets one `nika_providers::check_key`: one free GET of a listing that
+authenticates the key, at the provider's own address, with no model, redirect or retry.
+Where an operator's `NIKA_<ID>_BASE_URL` sets another address, nothing is sent: a server
+that accepts anything would prove nothing. The checks run together, each within five
+seconds. The provider's answer outranks what the key looks like, and the row names the
+variable that supplied it:
+
+| Row | Level | When |
+|---|---|---|
+| `configured (key accepted)` | ok | HTTP 200 |
+| `key refused (<status>)` | warn | 401, 403, or Gemini's 400 `API_KEY_INVALID`; the fix exports the same variable |
+| `configured (key present · not checked: <why>)` | unknown | an operator's address (named in the row), a key whose value ends with or holds a line break or a space, a 401 or 403 that says the key lacks a scope or a permission for the listing, no answer in time, another status, or a provider without a free request that judges a key |
+
+So `--ping` moves a refused key from `summary.ok` to `summary.warn`, and a key nothing
+judged from `summary.ok` to `summary.unknown`. `summary.fail` does not count either: the
+exit code is the one of the offline doctor. The key, its length and the provider's words
+about it are printed nowhere. JSON adds `key_checks` (`provider`, `key_from`, `endpoint`
+as the scheme, host and port a call uses, `result` as `accepted`, `refused` or
+`not_checked`, `http_status` of a refusal, `reason` of a key not checked), only with
+`--ping`; the census, the cascade and the adoption state keep reading presence. Without
+`--ping` no request is sent, and the first present key's row names the command. Every
+sentence that offers `--ping` says both of its jobs, the local servers and the keys.
+
 ## Doctor seat offers
 
 `doctor --seats [SEAT]` (#2018) reads what each detected, signed-in harness seat offers
 now. Detected means in its pin; signed in means `AdapterProbeRow::authenticated` is
 `Some(true)`, so a sign-in check that did not answer is not read. The read goes through
-`nika_harness::session_offer` with `OfferProfile::Agent`, no model and a 30-second bound,
-which is the same door `nika serve` answers `/v1/access-offers` with. Seats are read
+`nika_harness::session_offer` with `OfferProfile::Agent`, no model and the bound of
+`reading_deadline()` (30 seconds unless `NIKA_HARNESS_PROBE_SECS` sets another), which is
+the same door `nika serve` answers `/v1/access-offers` with. Seats are read
 concurrently on one current-thread runtime and their rows keep the registry's order. Each
 session ends before any prompt: no turn is spent, but the application may keep the empty
 session in its own history. Plain `doctor` opens no session, and clap refuses `--seats`

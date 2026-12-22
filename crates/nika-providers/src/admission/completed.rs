@@ -123,6 +123,7 @@ fn validate(observation: &Value) -> Option<()> {
     for key in ["candidate", "invocation", "provider", "model", "origin"] {
         choice[key].as_str().filter(|s| !s.is_empty())?;
     }
+    let redirected = redirected(choice);
     let attempts = observation["unknown_attempts"].as_array()?;
     if attempts.len() as u64 > requests {
         return None;
@@ -131,7 +132,8 @@ fn validate(observation: &Value) -> Option<()> {
         if attempt["id"].as_u64() != u64::try_from(id).ok()
             || attempt["choice"] != *choice
             || attempt["sent"] != true
-            || attempt["response_model"] != choice["model"]
+            || (attempt["response_model"] != choice["model"]
+                && redirected.is_none_or(|answers| attempt["response_model"] != answers))
             || attempt["usage"]["output_tokens"].as_u64()? > output
             || !matches!(
                 attempt["note"].as_str(),
@@ -142,6 +144,15 @@ fn validate(observation: &Value) -> Option<()> {
         }
     }
     Some(())
+}
+
+/// The model the provider's page says answers this choice's retired name (#1737), when the
+/// choice names the provider's own origin.
+fn redirected(choice: &Value) -> Option<&'static str> {
+    let provider = choice["provider"].as_str()?;
+    let own = (crate::profile::seed().into_iter()).find(|p| p.id == provider)?;
+    let answers = crate::profile::redirect(provider, choice["model"].as_str()?)?;
+    (choice["origin"].as_str() == crate::route_origin(own.base_url).as_deref()).then_some(answers)
 }
 
 #[cfg(test)]

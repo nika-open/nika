@@ -405,8 +405,11 @@ fn priced_image_builtin_floor_exceeds_a_tiny_cap() {
     assert_eq!(err.spec_code(), "NIKA-1709");
     let msg = err.to_string();
     assert!(msg.contains("refusing to start"));
-    assert!(msg.contains("$0.020000"), "catalog floor must ride");
-    assert!(msg.contains("$0.001000"), "cap must ride");
+    assert!(
+        msg.contains("spends at least $0.02 on"),
+        "catalog floor must ride"
+    );
+    assert!(msg.contains("--max-cost-usd $0.001 "), "cap must ride");
     assert!(
         !msg.contains("spent $"),
         "preflight must not report post-spend state"
@@ -698,8 +701,14 @@ fn a_seated_run_under_a_cap_still_refuses_the_media_it_cannot_afford_or_price() 
         .expect_err("a $0.02 image floor refuses a $0.01 cap on any access");
     assert_eq!(err.spec_code(), "NIKA-1709");
     let msg = err.to_string();
-    assert!(msg.contains("$0.020000"), "the catalog floor rides: {msg}");
-    assert!(msg.contains("$0.010000"), "the cap rides: {msg}");
+    assert!(
+        msg.contains("spends at least $0.02 on"),
+        "the catalog floor rides: {msg}"
+    );
+    assert!(
+        msg.contains("--max-cost-usd $0.01 "),
+        "the cap rides: {msg}"
+    );
 
     let unpriced = with_image("model: gpt-image-1.5");
     let err = launch_under_a_cap(&unpriced, Some(&plan))
@@ -735,8 +744,11 @@ fn a_seated_run_is_not_refused_by_the_api_price_of_its_seated_model() {
         .expect_err("on a key, the model's API price is the floor");
     assert_eq!(err.spec_code(), "NIKA-1709");
     let msg = err.to_string();
-    assert!(msg.contains("unavoidable cost floor"), "{msg}");
-    assert!(msg.contains("$0.010000"), "the cap rides: {msg}");
+    assert!(msg.contains("at its declared limits"), "{msg}");
+    assert!(
+        msg.contains("--max-cost-usd $0.01 "),
+        "the cap rides: {msg}"
+    );
 }
 
 /// The same law at dispatch, for a model only the run decides: a call a harness seat serves is
@@ -1667,6 +1679,31 @@ fn a_decision_model_a_value_gives_is_refused_on_every_route() {
         assert!(
             detail.contains("`think` · NIKA-INFER-008: agent.model `typesafe/jev-1.14.0`"),
             "{detail}"
+        );
+    }
+}
+
+/// #1737 · #2511 · a task a resumed journal settled is served from it and asks no model: a model
+/// retired since that run refuses nothing. The same task still to run is refused before anything
+/// starts, with the name to write.
+#[test]
+fn a_settled_task_outlives_the_retirement_of_its_model() {
+    let wf = parse(
+        "nika: w\npermits: {}\ntasks:\n  draft:\n    infer: { model: openai/gpt-5-mini, prompt: hi, max_tokens: 64 }\n  log:\n    after: { draft: success }\n    infer: { model: mock/echo, prompt: hi, max_tokens: 64 }\n",
+    );
+    let report = nika_check::check(&wf);
+    let launch = |settled: &[&str]| {
+        let settled = settled.iter().map(|task| (*task).to_owned()).collect();
+        let effective = (None, &BTreeMap::new());
+        models_refusal(&wf, &report, effective, (Some(&[]), None), &settled)
+            .map(|refusal| refusal.to_string())
+    };
+    assert_eq!(launch(&["draft"]), None);
+    for settled in [&[][..], &["log"]] {
+        let refusal = launch(settled).expect("`draft` still asks the retired model");
+        assert!(
+            refusal.contains("write `openai/gpt-6.1-terra`"),
+            "{settled:?}: {refusal}"
         );
     }
 }

@@ -1115,7 +1115,13 @@ async fn a_pack_past_the_request_capacity_still_opens_the_door() {
 }
 
 mod construction;
+/// A workflow that remembers between runs, its memory where the check proposes it.
+mod memory;
 /// An open name asked through the document door and answered on its recorded document.
 mod open_extent;
+/// A stated delete of local files, removed once the person says yes.
+mod removal;
+/// One file per item in a stated folder, and a condition on a duration.
+mod stated;
 /// Why the door ended with no document accepted.
 mod stopped;

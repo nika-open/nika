@@ -673,15 +673,15 @@ fn a_stop_during_a_slow_listing_ends_the_call_and_the_run_at_once() {
 /// another revision never is (the same request gets the same answer).
 #[test]
 fn a_failed_connect_keeps_its_class() {
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
-    let gone = format!("http://{}/mcp", closed.local_addr().expect("its address"));
-    drop(closed);
+    // Port 1: privileged, so no test ever holds it, where the port of a dropped listener can be
+    // handed to `other` right after (#2355).
+    let gone = "http://127.0.0.1:1/mcp";
     let other = TestServer::start(|seen| match seen.rpc_method() {
         Some("initialize") => json_reply(200, &rpc_result(seen, initialize_result("2025-06-18"))),
         _ => status(202, &[]),
     });
     let elsewhere = other.url("/mcp");
-    let entries = [("gone", gone.as_str()), ("other", elsewhere.as_str())];
+    let entries = [("gone", gone), ("other", elsewhere.as_str())];
     let dir = project_with("classes", &entries);
     for (name, url) in entries {
         let config = McpServerConfig::remote(name, url);

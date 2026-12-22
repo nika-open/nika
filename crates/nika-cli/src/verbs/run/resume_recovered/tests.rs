@@ -279,21 +279,26 @@ async fn private_first_leg() -> Leg {
 
 /// The resumed leg of an edit that no longer reads the private value: the
 /// recovered task is evaluated again and never brings that value back, and
-/// its action never runs again.
+/// its action never runs again. The answer given while the run waited was given
+/// over the old value, so it sends nothing; asked again, the gate decides over
+/// the new one.
 #[tokio::test]
 async fn an_edited_referent_reevaluates_the_recovery() {
     let first = private_first_leg().await;
     let public = PRIVATE.replace(READ, PUBLIC);
+    let shell = MockShell::new().enqueue_ok("public\n");
+    let prior = Some(first.events.as_slice());
+    let refused = leg(&public, shell, vec![], 2, prior, &["ask"]).await;
+    let error = refused.outcome.records["ask"].error.as_ref();
+    let message = &error.expect("the answer is refused").message;
+    assert!(
+        message.contains("the output of task `risky` has changed since the question was asked"),
+        "{message}"
+    );
+    assert_eq!(refused.ran("send"), 0);
+
     let shell = MockShell::new().enqueue_ok("public\n").enqueue_ok("sent\n");
-    let second = leg(
-        &public,
-        shell,
-        vec![yes("ask")],
-        2,
-        Some(&first.events),
-        &["ask"],
-    )
-    .await;
+    let second = leg(&public, shell, vec![yes("ask")], 2, prior, &[]).await;
 
     assert!(second.outcome.ok, "the resumed leg settles");
     assert_eq!(
@@ -671,17 +676,11 @@ async fn a_constant_recover_is_served_when_equal_and_settles_when_changed() {
         "equal: the journaled value is served"
     );
 
+    // Another value reaches the gated task: its gate asks again.
     let first = private_first_leg().await;
     let shell = MockShell::new().enqueue_ok("sent\n");
-    let second = leg(
-        &constant,
-        shell,
-        vec![yes("ask")],
-        2,
-        Some(&first.events),
-        &["ask"],
-    )
-    .await;
+    let prior = Some(first.events.as_slice());
+    let second = leg(&constant, shell, vec![yes("ask")], 2, prior, &[]).await;
     assert!(second.outcome.ok);
     assert_eq!(
         second.ran("boom"),

@@ -31,7 +31,11 @@ re-exported by its `trigger` module).
 
 ## 2. Surface
 
-- `phrase_words(folded) -> Vec<&str>`: the words of a folded phrase, a clock keeping its `:`.
+- `phrase_words(folded) -> Vec<&str>`: the words of a folded phrase, a clock keeping its `:`,
+  without the durations that bound a condition (`duration`, private, since 2026-12-22): a count
+  of a calendar unit beside a comparison, EN and FR (« more than 5 days late », « depuis moins de
+  2 semaines »). A counted period a quantifier opens (« every 5 days ») or that places a day in
+  a longer period (« the last 2 days of every month », « every month on the last 3 days ») stays.
 - `stated_cadence(words) -> (Option<&'static str>, Option<String>)`: the coarsest cadence label
   (`weekdays`, `weekly`, `monthly`, `daily`, `hourly`, `minutely`) and the time of day `HH:MM`.
 - `time_of_day(words)`: the time after an introducer or by name, with the words it consumed.
@@ -47,7 +51,8 @@ The cadence tables the reader reads itself (`DAILY`, `WEEKDAYS`, `WEEKLY`, `MONT
 
 The reading states what the words state and nothing they do not: no default hour or day, no
 narrowed period, no guessed cron. A phrase with neither a cadence nor a time of day is not a
-schedule; a multiple keeps no coarse label; a phrase the fields cannot state whole proposes
-none. The binding of what is read (the questions, the answers, the zone, the policies, the
+schedule; a duration beside a comparison is a condition on the items, in every reading and in
+the form of the clause; a multiple keeps no coarse label; a phrase the fields cannot state whole
+proposes none. The binding of what is read (the questions, the answers, the zone, the policies, the
 ceiling) stays in `nika-compile`, and `nika-cadence` alone validates and executes a bound
 expression.

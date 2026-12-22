@@ -8,4 +8,4 @@
 
 **Limits.** no race construct: both routes in one wave plus a preference fold pays for both. Seats need one child per seat (see image-series).
 
-**Evidence.** `nika check --json --native-strict` clean on nika 0.128.0. Rehearsal: passes: route A becomes the mock and answers, the fallback is cancelled; route B's pin is called for real only when route A fails. Measured: no live run yet.
+**Evidence.** `nika check --json --native-strict` clean. Rehearsal: passes: route A becomes the mock and answers, the fallback is cancelled; route B's pin is called for real only when route A fails. Measured: no live run yet.

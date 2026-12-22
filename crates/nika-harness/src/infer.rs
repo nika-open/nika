@@ -82,7 +82,8 @@ impl StructuredOutputGrade {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct InferGradeAttestation {
-    /// Exactly one turn is accepted.
+    /// One request gets one terminal answer. Claude Code may take more turns to repair a typed
+    /// one (`--json-schema`), with no tool to call.
     pub single_turn: bool,
     /// Tool-bearing event items fail the call.
     pub no_implicit_tools: bool,
@@ -101,7 +102,7 @@ impl InferGradeAttestation {
             no_implicit_tools: true,
             structured_output: StructuredOutputGrade::JsonSchema,
             model_identity_observable: true,
-            proof: "measured codex-cli 0.160.1 and 0.162.1 pre-execution empty-tools profile (no command, web or file tool ran; code-mode exec refused at the router) · measured codex-cli 0.174.0 profile with its model catalog made neutral (no tool shown, none routed) · spawn-time --version identity on a measured minor · effective features list · scripted fake codex · one turn · tool-event refusal · schema argv · terminal usage",
+            proof: "measured codex-cli 0.160.1 and 0.162.1 pre-execution empty-tools profile (no command, web or file tool ran; code-mode exec refused at the router) · measured codex-cli 0.174.0, 0.178.0 and 0.179.0 profile with its model catalog made neutral (no tool shown, none routed) · spawn-time --version identity on a measured minor · effective features list · scripted fake codex · one turn · tool-event refusal · schema argv · terminal usage",
         }
     }
 
@@ -151,6 +152,16 @@ pub enum InferGradeError {
         /// The probe and the deadline it missed.
         detail: String,
     },
+    /// The application stopped at the turn limit of the call before a typed answer was
+    /// complete (#2576). No tool could run, so nothing happened: the `infer:` verb reports it as
+    /// a transient failed turn, which a task's `retry:` replays.
+    #[error("infer-grade seat `{seat}`: {detail}")]
+    Unfinished {
+        /// Seat id.
+        seat: &'static str,
+        /// The limit the typed answer did not fit in.
+        detail: String,
+    },
 }
 
 impl InferGradeError {
@@ -159,7 +170,9 @@ impl InferGradeError {
     pub fn witness(&self) -> &str {
         match self {
             Self::Refused { witness } => witness,
-            Self::Execution { detail, .. } | Self::Unanswered { detail, .. } => detail,
+            Self::Execution { detail, .. }
+            | Self::Unanswered { detail, .. }
+            | Self::Unfinished { detail, .. } => detail,
         }
     }
 }
@@ -169,13 +182,14 @@ impl nika_error::traits::NikaErrorCode for InferGradeError {
         match self {
             Self::Refused { .. } => nika_error::codes::NIKA_1800,
             Self::Execution { .. } => nika_error::codes::NIKA_430,
-            Self::Unanswered { .. } => nika_error::codes::NIKA_1804,
+            Self::Unanswered { .. } | Self::Unfinished { .. } => nika_error::codes::NIKA_1804,
         }
     }
 
-    /// Only the unanswered attestation may heal on retry: a refusal or a failed child never does.
+    /// An unanswered attestation and a typed answer out of turns may heal on retry: a refusal or
+    /// a failed child never does.
     fn is_transient(&self) -> bool {
-        matches!(self, Self::Unanswered { .. })
+        matches!(self, Self::Unanswered { .. } | Self::Unfinished { .. })
     }
 }
 
@@ -447,9 +461,10 @@ impl CodexExec {
             .map_err(|_| InferGradeError::Unanswered {
                 seat: "codex",
                 detail: format!(
-                    "spawn-time attestation of `{}`: `{what}` did not answer in {}s",
+                    "spawn-time attestation of `{}`: `{what}` did not answer in {}s; {}",
                     self.command.display(),
-                    crate::probe::deadline().as_secs()
+                    crate::probe::deadline().as_secs(),
+                    crate::probe::DEADLINE_REMEDY
                 ),
             })?
             .map_err(|e| execution(format!("{what} probe wait: {e}")))?;
@@ -573,16 +588,34 @@ async fn hand_prompt(
 }
 
 /// The failure of a `codex exec` that exited non-zero. The seat's OWN refusal is the witness:
-/// in `--json` mode codex writes it as an `error` event on stdout and leaves stderr empty
-/// (measured on 0.118.7: « The 'gpt-4o-mini' model is not supported when using Codex with a
-/// `ChatGPT` account » rode a 400 the run rendered as `exited 1 · `).
+/// in `--json` mode codex writes it on stdout (measured on 0.118.7: « The 'gpt-4o-mini' model is
+/// not supported when using Codex with a `ChatGPT` account » rode a 400 the run rendered as
+/// `exited 1 · `). A `turn.failed` is the end of the turn and speaks alone; an `error` event may
+/// be a hitch the turn passed (« Reconnecting... 1/5 »), so the last error of stderr, and what
+/// follows it there, comes before it. Stderr may also hold a warning that has nothing to do with
+/// the failure (0.178.0 prints one about approvals on every run, #2451), so it is quoted whole
+/// only when nothing names an error.
 fn failed_exit(output: &std::process::Output) -> InferGradeError {
+    use crate::quote::quoted;
     let stderr = String::from_utf8_lossy(&output.stderr);
-    let witness = crate::quote::quoted(&match stderr.trim() {
-        "" => refusal_from_events(&output.stdout).unwrap_or_default(),
-        said => said.to_owned(),
-    });
+    let said = stderr.trim();
+    let lines: Vec<&str> = said.lines().collect();
+    let last = lines.iter().rposition(|line| names_an_error(line));
+    let error = (last.and_then(|at| lines.get(at..))).map(|from| quoted(&from.join("\n")));
+    let witness = match (refusal_from_events(&output.stdout), error) {
+        (Some((event, false)), Some(error)) => format!("{error} · {}", quoted(&event)),
+        (Some((event, _)), _) => quoted(&event),
+        (None, Some(error)) => error,
+        (None, None) => quoted(said),
+    };
     execution(format!("codex exec exited {} · {witness}", output.status))
+}
+
+/// Whether a line of stderr is an error of the application: a log line at that level, or one that
+/// opens with the word.
+fn names_an_error(line: &str) -> bool {
+    line.contains("ERROR")
+        || (line.trim_start().get(..6)).is_some_and(|word| word.eq_ignore_ascii_case("error:"))
 }
 
 /// What the spawn-time attestation established: the version, the form of
@@ -675,6 +708,42 @@ impl InferGradeSeat {
         self.attestation
     }
 
+    /// The model name this one-shot hands the application for `requested` (`provider/name`), or
+    /// `None` when it hands none: the application then answers with a default of its own.
+    #[must_use]
+    pub fn model_sent<'m>(&self, requested: &'m str) -> Option<&'m str> {
+        match &self.adapter {
+            Adapter::Codex(_) => codex_model_arg(requested),
+            Adapter::OneShot(one_shot) => crate::oneshot::model_arg(one_shot.cli(), requested),
+        }
+    }
+
+    const fn seat(&self) -> &'static str {
+        match &self.adapter {
+            Adapter::Codex(_) => "codex",
+            Adapter::OneShot(one_shot) => one_shot.cli().seat(),
+        }
+    }
+
+    /// What to write to ask this seat over ACP, for a run its direct one-shot just refused. The
+    /// attestation a run makes before its prompt is made again: `None` unless it refuses the
+    /// application installed here, whatever is asked of it, and an `infer:` over ACP admits the
+    /// adapter installed beside it. `None` too when they do not answer `within`.
+    pub async fn way_out(&self, within: Duration) -> Option<String> {
+        let refused = async {
+            let attested = match &self.adapter {
+                Adapter::Codex(codex) => match control_dir() {
+                    Ok(control) => codex.probe_identity(control.path()).await.map(|_| ()),
+                    Err(unread) => Err(unread),
+                },
+                Adapter::OneShot(one_shot) => one_shot.probe_identity().await.map(|_| ()),
+            };
+            matches!(attested, Err(InferGradeError::Refused { .. }))
+        };
+        let named = crate::way_out::here(self.seat(), refused);
+        tokio::time::timeout(within, named).await.ok().flatten()
+    }
+
     /// Execute the admitted one-shot.
     ///
     /// # Errors
@@ -688,11 +757,7 @@ impl InferGradeSeat {
         // #2372 · an effort rides the one-shot whose CLI takes an effort flag, refused here
         // for one whose CLI takes none: never dropped.
         if let Some(effort) = &request.effort {
-            let seat = match &self.adapter {
-                Adapter::Codex(_) => "codex",
-                Adapter::OneShot(one_shot) => one_shot.cli().seat(),
-            };
-            one_shot_effort(seat, effort)?;
+            one_shot_effort(self.seat(), effort)?;
         }
         match &self.adapter {
             Adapter::Codex(codex) => codex.run(request).await,
@@ -820,15 +885,16 @@ fn write_private(path: &Path, bytes: &[u8], what: &str) -> Result<(), InferGrade
 /// The seat's refusal text from its JSONL stdout — the LAST `error`
 /// event's message (or `turn.failed`'s), with the backend's nested JSON
 /// unwrapped to its `error.message` when it parses; `None` when no
-/// event carried one.
-fn refusal_from_events(stdout: &[u8]) -> Option<String> {
+/// event carried one. Beside it, whether the turn failed on it.
+fn refusal_from_events(stdout: &[u8]) -> Option<(String, bool)> {
     let text = std::str::from_utf8(stdout).ok()?;
     let mut last = None;
     for line in text.lines().filter(|line| !line.trim().is_empty()) {
         let Ok(event) = serde_json::from_str::<Value>(line) else {
             continue;
         };
-        let message = match event.get("type").and_then(Value::as_str) {
+        let kind = event.get("type").and_then(Value::as_str);
+        let message = match kind {
             Some("error") => event.get("message").and_then(Value::as_str),
             Some("turn.failed") => event
                 .get("error")
@@ -837,7 +903,7 @@ fn refusal_from_events(stdout: &[u8]) -> Option<String> {
             _ => None,
         };
         if let Some(message) = message {
-            last = Some(unwrap_nested_message(message));
+            last = Some((unwrap_nested_message(message), kind == Some("turn.failed")));
         }
     }
     last
@@ -1644,7 +1710,7 @@ exit 1
             "{witness}"
         );
         assert!(!witness.ends_with("· "), "never a blank witness: {witness}");
-        // stderr still wins when the seat speaks there.
+        // With no event on stdout, stderr is the witness.
         let (_dir2, loud) = scripted_codex("IFS= read -r _p\necho 'unauthorized' >&2\nexit 2");
         let seat = meet_with_adapter(
             "codex",
@@ -1661,6 +1727,60 @@ exit 1
                 .contains("exited exit status: 2 · unauthorized"),
             "{err}"
         );
+    }
+
+    /// #2451 · what codex-cli 0.178.0 answers to a schema its service refuses (measured
+    /// 2026-12-22): the error is an event on stdout, and stderr holds a warning about approvals
+    /// it prints on every run. The error is the witness, and an error line of stderr is one
+    /// before the warning above it. An `error` event the turn passed never hides the error the
+    /// process died of: both are said, that one first.
+    #[tokio::test]
+    async fn the_seats_own_error_wins_over_a_warning_printed_before_it() {
+        let warning = "WARNING: This thread is configured to ask a human for approval. `codex \
+                       exec` runs non-interactively and immediately rejects approval requests.";
+        let event = r#"printf '%s\n' '{"type":"turn.failed","error":{"message":"{\"type\":\"error\",\"error\":{\"message\":\"Invalid schema: Missing colour.\",\"code\":\"invalid_json_schema\"},\"status\":400}"}}'"#;
+        let passed = r#"printf '%s\n' '{"type":"error","message":"Reconnecting... 1/5"}'"#;
+        let died = "echo 'ERROR codex_core: the session was closed' >&2";
+        let passed_then_died = format!("{passed}\n{died}");
+        let failed_beside_a_log = format!("{event}\n{died}");
+        for (said, witness) in [
+            (event, "Invalid schema: Missing colour."),
+            (
+                failed_beside_a_log.as_str(),
+                "Invalid schema: Missing colour.",
+            ),
+            (
+                passed_then_died.as_str(),
+                "ERROR codex_core: the session was closed · Reconnecting... 1/5",
+            ),
+            (passed, "Reconnecting... 1/5"),
+            (died, "ERROR codex_core: the session was closed"),
+            (
+                "echo 'Error: the stream was cut' >&2",
+                "Error: the stream was cut",
+            ),
+            (
+                "echo 'error: the stream was cut' >&2",
+                "error: the stream was cut",
+            ),
+        ] {
+            let (_dir, bin) = scripted_codex(&format!(
+                "IFS= read -r _p\nprintf '%s\\n' '{warning}' >&2\n{said}\nexit 1"
+            ));
+            let seat = meet_with_adapter(
+                "codex",
+                StructuredOutputGrade::JsonSchema,
+                Adapter::Codex(CodexExec::with_command(bin)),
+            )
+            .expect("meet");
+            let err = seat.run(request()).await.expect_err("exit 1 refuses");
+            assert_eq!(
+                err.to_string(),
+                format!(
+                    "infer-grade seat `codex` failed: codex exec exited exit status: 1 · {witness}"
+                )
+            );
+        }
     }
 
     #[tokio::test]

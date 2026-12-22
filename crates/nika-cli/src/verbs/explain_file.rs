@@ -454,7 +454,9 @@ fn render_human(
         super::forecast::render::forecast_section(&mut s, fc);
     }
     if failure.is_none() {
-        run_section(&mut s, path, report, crate::verbs::run::declared_hosts(wf));
+        let seated = nika_dap::drift::declares_harness_access(wf);
+        let hosts = crate::verbs::run::declared_hosts(wf);
+        run_section(&mut s, path, report, hosts, seated);
     }
     recorder_section(&mut s, traces);
     s
@@ -817,7 +819,8 @@ fn mock_rehearsal_note(hosts: &[String]) -> String {
 }
 
 /// Run it — plus the mock rehearsal when the workflow bills real models.
-fn run_section(s: &mut String, path: &str, report: &CheckReport, hosts: &[String]) {
+/// `seated`: the file declares a seat, which no flag of a run replaces.
+fn run_section(s: &mut String, path: &str, report: &CheckReport, hosts: &[String], seated: bool) {
     let _ = writeln!(s, "\nrun it");
     let _ = writeln!(s, "  nika run {path}");
     // A seat's provider is read as the provider registry reads it, under any
@@ -828,6 +831,15 @@ fn run_section(s: &mut String, path: &str, report: &CheckReport, hosts: &[String
             .is_some_and(|(provider, _)| nika_providers::canonical_provider(provider) == "mock")
     });
     if !report.requirements.models.is_empty() && !all_mock {
+        // The run refuses the mock beside a seat the file declares (#2282), so
+        // that line would open on a refusal.
+        if seated {
+            let _ = writeln!(
+                s,
+                "  # the file declares a seat, which no `--model` or `--access` replaces; to rehearse, run a copy without its `access:` on `--model mock/echo`"
+            );
+            return;
+        }
         // A task-level `model:` pin is envelope-only at the CLI override:
         // `--model mock/echo` would leave the pinned seat live and metered
         // (the `envelope-model` hint says so two lines above). Printing the

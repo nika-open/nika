@@ -52,6 +52,16 @@ pub enum RuntimeError {
         detail: String,
     },
 
+    /// NIKA-AUTH-012 · a project file above the run exists but cannot be read or parsed, so the
+    /// credential stores it declares are unknown and cannot be withheld (ADR-157). A launch
+    /// refusal the person clears by fixing that file, never a breach between check and run.
+    #[error("NIKA-AUTH-012 · {detail}")]
+    #[diagnostic(code(nika::runtime::project_file_unread))]
+    ProjectFileUnread {
+        /// The file, the line when its text carries one, why it was not read, and the fix.
+        detail: String,
+    },
+
     /// NIKA-1713 · the project file or an MCP state file the run started with changed while it
     /// ran: created, removed, rewritten, replaced, given another hard link, or no longer readable.
     /// Every terminal frame the run writes settles `failed` · `refused` with this code in place of
@@ -279,7 +289,9 @@ impl RuntimeError {
             Self::ContractViolation { .. } => "NIKA-TYPE-101".to_owned(),
             // The authority plane's code: the run's own judgment of what check judged by
             // spelling (the engine-internal identity is the report-mismatch family's).
-            Self::CredentialStoreReached { .. } => "NIKA-AUTH-012".to_owned(),
+            Self::CredentialStoreReached { .. } | Self::ProjectFileUnread { .. } => {
+                "NIKA-AUTH-012".to_owned()
+            }
             // DirtyReport · ReportMismatch · WaveOutOfBounds ·
             // MissingRequiredInputs are launch refusals / invariant
             // breaches that abort the run before the task pipeline
@@ -330,7 +342,9 @@ impl NikaErrorCode for RuntimeError {
     fn nika_code(&self) -> codes::NikaCode {
         match self {
             Self::DirtyReport => codes::NIKA_1700,
-            Self::ReportMismatch { .. } | Self::CredentialStoreReached { .. } => codes::NIKA_1707,
+            Self::ReportMismatch { .. }
+            | Self::CredentialStoreReached { .. }
+            | Self::ProjectFileUnread { .. } => codes::NIKA_1707,
             Self::GuardedFileChanged { .. } => codes::NIKA_1713,
             Self::WaveOutOfBounds { .. } => codes::NIKA_1701,
             Self::MissingRequiredInputs { .. } => codes::NIKA_1708,
@@ -442,6 +456,22 @@ mod tests {
         assert!(msg.contains("re-check the file"), "{msg}");
         assert!(msg.contains("task `leak`"), "the finding is named: {msg}");
         assert!(!err.is_transient(), "a forged report never retries");
+    }
+
+    /// A project file that cannot be read keeps the codes its refusal always had, in words that
+    /// name no breach: the person fixes the file.
+    #[test]
+    fn an_unread_project_file_is_the_persons_to_fix() {
+        let err = RuntimeError::ProjectFileUnread {
+            detail: "the project file `/p/nika.yaml` above this run cannot be read".into(),
+        };
+        assert_eq!(err.spec_code(), "NIKA-AUTH-012");
+        assert_eq!(err.nika_code(), codes::NIKA_1707);
+        assert_eq!(
+            err.to_string(),
+            "NIKA-AUTH-012 · the project file `/p/nika.yaml` above this run cannot be read"
+        );
+        assert!(!err.is_transient());
     }
 
     #[test]

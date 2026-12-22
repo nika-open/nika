@@ -17,8 +17,10 @@
 //! [`JqCancel::scope`] and holds [`JqCancel::on_drop`]: the helper running it is then closed, or
 //! its wait for a helper released, and the next evaluation gets a new one. Outside any scope the
 //! current cancellation is one nothing can cancel ([`JqCancel::is_cancellable`]): an `extract:`
-//! binding, evaluated after its task's attempt outside any region a cancellation interrupts,
-//! runs to its end as before, and an isolation never makes it wait for a helper.
+//! binding, evaluated after its task's attempt outside any region a cancellation interrupts. An
+//! isolation never makes it wait for a helper, and closes its helper once it ran
+//! [`UNHELD_WITHIN`] ([`JqCancel::within`]): with no caller left to abandon it, a program that
+//! never ends would hold its thread, and the run, for good.
 //!
 //! The bytes between this process and a helper are frames: a payload's length in 8 bytes,
 //! big-endian, then the payload. A helper writes its ready line ([`jq_helper_ready`]), naming the
@@ -27,18 +29,20 @@
 use std::cell::RefCell;
 use std::io::{self, Read, Write};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
 
 use nika_cap::JqNoAnswer;
 
 /// A place that answers jq evaluation requests in a process of its own.
 pub trait JqIsolation: Send + Sync {
     /// Answer `request` in a helper process: the bytes the helper answered. A cancellation of
-    /// `cancel` meanwhile closes the helper, or releases the wait for one.
+    /// `cancel` meanwhile closes the helper, or releases the wait for one; so does the end of
+    /// the time `cancel` gives the evaluation ([`JqCancel::within`]).
     ///
     /// # Errors
     ///
-    /// Why no answer came: no helper could start, the helper gave none, or `cancel` was
-    /// cancelled.
+    /// Why no answer came: no helper could start, the helper gave none, `cancel` was cancelled
+    /// or its time passed.
     fn answer(&self, request: &[u8], cancel: &JqCancel) -> Result<Vec<u8>, JqNoAnswer>;
 }
 
@@ -67,11 +71,17 @@ pub fn answer_isolated(request: &[u8]) -> Option<Result<Vec<u8>, JqNoAnswer>> {
 
 // ─── cancellation ───────────────────────────────────────────────────────
 
+/// How long an evaluation outside any scope may run: nothing can cancel it, so this is what ends
+/// a program that never does. Far past what a binding over a task's output takes; the time a
+/// task gives its own `nika:jq` program is its `timeout:`.
+const UNHELD_WITHIN: Duration = Duration::from_secs(300);
+
 /// The cancellation one evaluation listens to. Clones share it.
 #[derive(Clone)]
 pub struct JqCancel {
     watch: Arc<Mutex<Watch>>,
     cancellable: bool,
+    within: Option<Duration>,
 }
 
 /// What a cancellation holds: whether it happened, and how to close the evaluation in flight.
@@ -86,6 +96,7 @@ impl std::fmt::Debug for JqCancel {
         let watch = self.lock();
         f.debug_struct("JqCancel")
             .field("cancellable", &self.cancellable)
+            .field("within", &self.within)
             .field("cancelled", &watch.cancelled)
             .field("watching", &watch.stop.is_some())
             .finish_non_exhaustive()
@@ -110,15 +121,25 @@ impl JqCancel {
         Self {
             watch: Arc::default(),
             cancellable: true,
+            within: None,
         }
     }
 
-    /// The cancellation current outside any scope: nothing holds it, so nothing cancels it.
-    fn unheld() -> Self {
+    /// For an evaluation its caller waits for on its own thread: nothing cancels it, and an
+    /// isolation closes its helper once it ran `within`.
+    #[must_use]
+    pub fn bounded(within: Duration) -> Self {
         Self {
             watch: Arc::default(),
             cancellable: false,
+            within: Some(within),
         }
+    }
+
+    /// The cancellation current outside any scope: nothing holds it, so nothing cancels it, and
+    /// [`UNHELD_WITHIN`] ends it.
+    fn unheld() -> Self {
+        Self::bounded(UNHELD_WITHIN)
     }
 
     fn lock(&self) -> MutexGuard<'_, Watch> {
@@ -130,6 +151,13 @@ impl JqCancel {
     #[must_use]
     pub fn is_cancellable(&self) -> bool {
         self.cancellable
+    }
+
+    /// How long an isolation lets the evaluation run before it closes its helper: set for one
+    /// nothing can cancel, `None` for one its holder may cancel.
+    #[must_use]
+    pub fn within(&self) -> Option<Duration> {
+        self.within
     }
 
     /// Cancel: the evaluation in flight is closed now, and none starts under this cancellation

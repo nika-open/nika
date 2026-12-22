@@ -116,7 +116,7 @@ fn push_tool_findings(
         ));
     }
     for a in &report.unknown_args {
-        if a.tool == "nika:read" && a.invalid_value.is_some() {
+        if a.invalid_value.is_some() {
             continue; // the unified value diagnostic below owns this finding
         }
         let mut msg = format!(
@@ -137,7 +137,7 @@ fn push_tool_findings(
         ));
     }
     for f in &report.findings {
-        if f.kind == "unknown_arg" && f.code.as_deref() == Some("NIKA-INVOKE-002") {
+        if f.kind == "unknown_arg" && f.code.as_deref() != Some("NIKA-BUILTIN-001") {
             diags.push(error_diag(
                 task_range(index, task_spans, f.task.as_deref().unwrap_or_default()),
                 f.code.clone(),
@@ -361,6 +361,27 @@ mod tests {
             diags
                 .iter()
                 .any(|d| d.message.contains("has no arg `encoding`"))
+        );
+    }
+
+    /// A value the check refuses is shown as the checker words it: the argument exists, and what
+    /// is wrong is what it holds (#2428).
+    #[test]
+    fn a_refused_value_is_never_shown_as_an_unknown_argument() {
+        let yaml = "nika: w\npermits: { tools: [\"nika:assert\"] }\ntasks:\n  a:\n    invoke: { tool: \"nika:assert\", args: { condition: \"1 == 1\" } }\n";
+        let refused: Vec<_> = (diags_of(yaml).into_iter())
+            .filter(|d| d.severity == Some(DiagnosticSeverity::ERROR))
+            .collect();
+        let [diag] = refused.as_slice() else {
+            panic!("one diagnostic, not {refused:?}");
+        };
+        let code = NumberOrString::String("NIKA-BUILTIN-ASSERT-001".to_owned());
+        assert_eq!(diag.code, Some(code));
+        assert!(
+            diag.message.contains("write `condition: ${{ 1 == 1 }}`")
+                && !diag.message.contains("has no arg"),
+            "{}",
+            diag.message
         );
     }
 

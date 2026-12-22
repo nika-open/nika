@@ -31,6 +31,16 @@ fn current() -> Snapshot {
     bundled::admit(Some(&bundled::identity().unwrap())).unwrap()
 }
 
+/// The retained r3.5 release, whose target binary ran the recorded worlds.
+fn r3_5() -> Snapshot {
+    let identity = crate::TrustedIdentity::r2(
+        "b9406fa6606b4c9656f72e9fe5d5898dc3842b7cf13804ad9a9f053a2568b004",
+        "policy-r2",
+        "fb070b7ac25066c86c3fe41d4253d25741565b8c494908658661b868d1ae5764",
+    );
+    bundled::admit(Some(&identity.unwrap())).unwrap()
+}
+
 /// The pack's references, by kind and id.
 fn held(pack: &AuthoringKnowledge) -> Vec<(String, String)> {
     (pack.references.iter())
@@ -186,11 +196,11 @@ fn the_french_seed_reaches_the_feeds_block_through_its_family_and_pack() {
     reaches(FRENCH_SEED, "family:scheduled-digest", FEEDS);
 }
 
-/// From r3.1: the two run-qualified blocks claim their outcome proof, each receipt bound to its
-/// worlds, every world judged correct.
+/// From r3.1 to r3.5: the two run-qualified blocks claim their outcome proof, each receipt bound
+/// to its worlds, every world judged correct.
 #[test]
-fn the_qualified_blocks_claim_their_outcome_proof() {
-    let snapshot = current();
+fn the_qualified_blocks_claimed_their_outcome_proof_on_r3_5() {
+    let snapshot = r3_5();
     for block in [FEEDS, THRESHOLD] {
         let row = snapshot.row(block).unwrap();
         assert_eq!(row["proof_level"], "OUTCOME_PROVEN", "{block}");
@@ -200,6 +210,37 @@ fn the_qualified_blocks_claim_their_outcome_proof() {
         assert!(worlds > 0, "{block}");
         assert_eq!(receipt["correct"].as_u64(), Some(worlds), "{block}");
         assert!(receipt["runs"].as_u64().unwrap() >= worlds, "{block}");
+    }
+}
+
+/// Red when a proof is lowered in silence: r3.6 names another binary than the one that ran the
+/// recorded worlds, so its rows are checked, and each still states the worlds, the oracle and the
+/// binary its proof was made on.
+#[test]
+fn a_block_proven_on_the_former_binary_is_checked_and_still_states_its_worlds() {
+    let (former, now) = (r3_5(), current());
+    let proven: Vec<&serde_json::Value> = (former.rows("blocks").iter())
+        .filter(|row| row["proof_level"] == "OUTCOME_PROVEN")
+        .collect();
+    assert_eq!(proven.len(), 17);
+    for before in proven {
+        let id = before["id"].as_str().unwrap();
+        let row = now.row(id).unwrap();
+        assert_eq!(row["proof_level"], "CHECKED", "{id}");
+        assert!(row["outcome_receipt"].is_null(), "{id}");
+        assert_eq!(
+            row["pin"], before["pin"],
+            "{id}: the binary it was proven on"
+        );
+        let outcome = &row["guarantees"]["outcome"];
+        assert_eq!(outcome, &before["guarantees"]["outcome"], "{id}");
+        assert_eq!(outcome["level"], "MEASURED", "{id}");
+        let worlds = before["outcome_receipt"]["worlds"].as_u64().unwrap();
+        let said = outcome["evidence"][0].as_str().unwrap();
+        assert!(
+            said.starts_with(&format!("{worlds}/{worlds} recorded worlds")),
+            "{id}: {said}"
+        );
     }
 }
 

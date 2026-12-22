@@ -21,8 +21,8 @@ pub const CHAIN_GENESIS: &[u8] = b"nika-trace-v1";
 /// The walk's verdict over one raw journal text.
 #[non_exhaustive]
 pub enum Verdict {
-    /// Every line chained, and the last one CLOSES the run's lifecycle
-    /// — `head` is the last line's sha256.
+    /// Every line chained, and the run's lifecycle is CLOSED at the last
+    /// one — `head` is the last line's sha256.
     #[non_exhaustive]
     Intact {
         /// Verified event-line count.
@@ -91,7 +91,8 @@ pub enum Verdict {
 /// The kinds that CLOSE a run's lifecycle: the four terminal events
 /// (spec 13 · `EventKind::is_terminal`), the seal that rides after one,
 /// and the machine stream's terminal settlement envelope. A journal whose
-/// last complete line carries any of these reached
+/// last complete line carries any of these, or one of
+/// [`RECORDED_AFTER_TERMINAL`] behind them, reached
 /// an attested end; anything else means the run died mid-flight (kill ·
 /// crash · power) — the walk names that [`Verdict::Incomplete`], never
 /// `Intact` (F-P2 · LOT-1).
@@ -111,6 +112,18 @@ const LIFECYCLE_TERMINAL: &[&str] = &[
 pub(crate) fn is_lifecycle_terminal(kind: &str) -> bool {
     LIFECYCLE_TERMINAL.contains(&kind)
 }
+
+/// The kinds the engine records once a run ended, before the seal when a key
+/// signs one: the files the run quarantined, the word a pause sent out and the
+/// memory entries it rejected. After a line that closes the lifecycle they
+/// leave it closed; anywhere else they close nothing.
+const RECORDED_AFTER_TERMINAL: &[&str] = &[
+    "quarantine_recorded",
+    "notify_delivered",
+    "notify_failed",
+    "memory_entry_rejected",
+    "memory_rejections_summary",
+];
 
 /// Maximum bytes per journal LINE the walk parses (F-P1 · NEP-0012) —
 /// the same 1 MiB grain as [`crate::bounded::MAX_ARTIFACT_BYTES`]: a
@@ -148,7 +161,7 @@ pub fn walk(raw: &str) -> Verdict {
     }
     let mut expected = sha256_hex(CHAIN_GENESIS);
     let mut verified = 0usize;
-    let mut last_closes = false;
+    let mut closed = false;
     for (pos, &(lineno, line)) in numbered.iter().enumerate() {
         let is_last = pos + 1 == numbered.len();
         // The fortress line bound (F-P1) — refused BEFORE the parse, so
@@ -199,12 +212,12 @@ pub fn walk(raw: &str) -> Verdict {
         }
         expected = sha256_hex(line.as_bytes());
         verified += 1;
-        last_closes = value
-            .get("kind")
-            .and_then(|k| k.as_str())
-            .is_some_and(is_lifecycle_terminal);
+        let kind = value.get("kind").and_then(|k| k.as_str());
+        closed = kind.is_some_and(|kind| {
+            is_lifecycle_terminal(kind) || (closed && RECORDED_AFTER_TERMINAL.contains(&kind))
+        });
     }
-    if last_closes {
+    if closed {
         Verdict::Intact {
             events: verified,
             head: expected,
@@ -409,6 +422,44 @@ mod tests {
         // A mid-flight kind anywhere but last never flips the class.
         let finished = chained(&[ev("task_started"), ev("workflow_completed")]);
         assert!(matches!(walk(&finished), Verdict::Intact { .. }));
+    }
+
+    /// What the engine records once a run ended (the files it quarantined, the word it sent out,
+    /// the memory entries it rejected) follows the terminal frame of a journal no key seals: the
+    /// run is finished. Without a terminal frame before them, the same lines close nothing.
+    #[test]
+    fn a_frame_recorded_after_the_terminal_one_leaves_the_journal_finished() {
+        let after = [
+            "quarantine_recorded",
+            "notify_delivered",
+            "notify_failed",
+            "memory_entry_rejected",
+            "memory_rejections_summary",
+        ];
+        for terminal in ["workflow_failed", "workflow_paused"] {
+            for kind in after {
+                let raw = chained(&[ev("workflow_started"), ev(terminal), ev(kind)]);
+                assert!(
+                    matches!(walk(&raw), Verdict::Intact { events: 3, .. }),
+                    "{kind} after {terminal}"
+                );
+            }
+        }
+        let mut every = vec![ev("workflow_started"), ev("workflow_failed")];
+        every.extend(after.map(ev));
+        assert!(matches!(
+            walk(&chained(&every)),
+            Verdict::Intact { events: 7, .. }
+        ));
+        for kind in after {
+            let raw = chained(&[ev("workflow_started"), ev("task_failed"), ev(kind)]);
+            assert!(
+                matches!(walk(&raw), Verdict::Incomplete { events: 3, .. }),
+                "{kind} alone closes nothing"
+            );
+        }
+        let resumed = chained(&[ev("workflow_failed"), ev("task_started"), ev(after[0])]);
+        assert!(matches!(walk(&resumed), Verdict::Incomplete { .. }));
     }
 
     #[test]

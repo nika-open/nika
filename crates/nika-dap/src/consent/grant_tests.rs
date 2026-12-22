@@ -173,6 +173,22 @@ fn a_typed_yes_on_an_unchanged_world_is_granted() {
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 }
 
+/// The answered leg kept aside bytes its served read never saw: its journal says so between the
+/// end of the run and the seal, and the run still ran to its end.
+#[test]
+fn a_leg_that_kept_a_changed_original_is_granted_as_completed() {
+    let (dir, sha, _) = traces("kept");
+    let mut legs = chain(&sha, r#"{"out/report.md":"aa"}"#);
+    let seal = legs[1].events.pop().expect("the seal");
+    (legs[1].events).push(event(EventKind::QuarantineRecorded, NOW - 600, &[]));
+    legs[1].events.push(seal);
+
+    let (grant, _) = prepare(&ask(&legs, &dir)).expect("granted");
+
+    assert_eq!(grant.workflow, "flows/g.nika");
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
 /// A file written back to the bytes its inventory held stays in the world.
 #[test]
 fn a_file_written_back_to_its_inventory_bytes_stays_bound() {

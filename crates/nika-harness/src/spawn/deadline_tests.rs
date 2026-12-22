@@ -7,6 +7,9 @@
 use super::*;
 use nika_error::traits::NikaErrorCode as _;
 
+/// What every unanswered probe says to do about its wait (#2507).
+const REMEDY: &str = "`NIKA_HARNESS_PROBE_SECS` sets this wait, up to 600 seconds";
+
 /// The probe of the bundled codex that never answers.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Hangs {
@@ -95,8 +98,9 @@ async fn a_codex_profile_listing_past_the_deadline_is_unanswered_and_transient()
         "{reason}"
     );
     assert!(
-        reason
-            .ends_with("codex.js -c features.plugins=false mcp list --json` did not answer in 30s"),
+        reason.ends_with(&format!(
+            "codex.js -c features.plugins=false mcp list --json` did not answer in 30s; {REMEDY}"
+        )),
         "{reason}"
     );
 }
@@ -118,7 +122,9 @@ async fn a_codex_version_probe_past_the_deadline_is_unanswered_and_transient() {
         "{reason}"
     );
     assert!(
-        reason.ends_with("codex.js --version` did not answer in 30s"),
+        reason.ends_with(&format!(
+            "codex.js --version` did not answer in 30s; {REMEDY}"
+        )),
         "{reason}"
     );
     assert!(
@@ -143,7 +149,10 @@ async fn a_version_probe_and_a_handshake_past_the_deadline_are_unanswered() {
         .expect_err("--version never answers");
     assert_eq!(
         unanswered(&error, started),
-        "adapter `slow`: version probe `/bin/sh -c exec sleep 600` did not answer in 30s"
+        format!(
+            "adapter `slow`: version probe `/bin/sh -c exec sleep 600` did not answer in 30s; \
+             {REMEDY}"
+        )
     );
     let handshake = HarnessAdapter::new("slow", "/bin/sh")
         .expect("id")
@@ -156,7 +165,7 @@ async fn a_version_probe_and_a_handshake_past_the_deadline_are_unanswered() {
         .expect_err("initialize never answers");
     assert_eq!(
         unanswered(&error, started),
-        "adapter `slow`: the initialize handshake did not answer in 30s"
+        format!("adapter `slow`: the initialize handshake did not answer in 30s; {REMEDY}")
     );
 }
 

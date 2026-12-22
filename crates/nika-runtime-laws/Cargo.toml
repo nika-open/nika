@@ -23,11 +23,15 @@ nika-cel         = { path = "../nika-cel", version = "0.129.0" }
 nika-kernel      = { path = "../nika-kernel", version = "0.129.0" }
 nika-fs          = { path = "../nika-fs", version = "0.129.0" }      # OwnedDir · RootedFs · EffectLedger — the received-image room
 nika-blob        = { path = "../nika-blob", version = "0.129.0" }    # FsBlobStore over that room
+nika-verb-infer  = { path = "../nika-verb-infer", version = "0.129.0" }   # samples.rs: `conforms`, the structured lane's own validator judges a sample
+base64           = { workspace = true }   # secret/encoded.rs: the base64 texts a run secret is masked in
 bytes            = { workspace = true }
 nika-sandbox-seatbelt = { path = "../nika-sandbox-seatbelt", version = "0.129.0" }
 nika-sandbox-landlock = { path = "../nika-sandbox-landlock", version = "0.129.0" }
 serde            = { workspace = true }
 serde_json       = { workspace = true }
+blake3           = { workspace = true }   # canonical.rs: the digest of the run's records
+serde_json_canonicalizer = { workspace = true }   # canonical.rs: its RFC 8785 bytes
 thiserror        = { workspace = true }
 miette           = { workspace = true }
 stacker          = { workspace = true }   # stack.rs: a nested run's guaranteed stack, grown on the SAME thread (no executor · no spawn)

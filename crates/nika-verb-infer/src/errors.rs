@@ -156,7 +156,7 @@ pub enum VerbInferError {
         /// The model whose answer was interrupted (`provider/name`).
         model: String,
         /// The provider's own word for the stop (`insufficient_system_resource` · `aborted` ·
-        /// `error` · `pause_turn`).
+        /// `error` · `pause_turn` · `schema_enforcement_failed`).
         stop_reason: String,
         /// The spend of the round-trips that ran, the interrupted one included.
         spend: Box<SpendOnFailure>,

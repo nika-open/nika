@@ -165,8 +165,9 @@ impl RunCertificate {
                 wf.tasks.len()
             ));
         }
-        for (task, row) in wf.tasks.iter().zip(&self.derivation) {
-            check_row(&task.value, row)?;
+        let producers = crate::analyzer::edges::producers(&wf.tasks);
+        for ((task, deps), row) in wf.tasks.iter().zip(&producers).zip(&self.derivation) {
+            check_row(&task.value, deps, row)?;
         }
         let refolded = fold_rows(&self.derivation);
         if refolded.task_attempts != self.task_attempts
@@ -187,12 +188,15 @@ impl RunCertificate {
 }
 
 /// Row ↔ workflow structural equality (the LOCAL half of the checker).
-fn check_row(t: &nika_schema::raw::RawTask, row: &TaskContribution) -> Result<(), String> {
+fn check_row(
+    t: &nika_schema::raw::RawTask,
+    deps: &[String],
+    row: &TaskContribution,
+) -> Result<(), String> {
     let id = t.id.value.as_str();
     if row.task != id {
         return Err(format!("row names `{}` but the task is `{id}`", row.task));
     }
-    let deps: Vec<String> = crate::analyzer::edges::producer_ids(t);
     if row.deps != deps {
         return Err(format!("`{id}`: dependency list mismatch"));
     }
@@ -254,8 +258,9 @@ pub enum FanOut {
 pub struct TaskContribution {
     /// The task id.
     pub task: String,
-    /// The task's dependencies (by id) — the DAG edges the span bound
-    /// re-folds over (witness-complete: `audit` re-checks them).
+    /// The task's dependencies (by id · a group's members where the task
+    /// folds it) — the DAG edges the span bound re-folds over
+    /// (witness-complete: `audit` re-checks them).
     pub deps: Vec<String>,
     /// `retry: max_attempts` (1 when absent).
     pub attempts: u64,
@@ -387,10 +392,9 @@ fn action_spend_micros(action: &RawAction, default_model: Option<&str>) -> Resul
 /// on foreign certificates).
 pub(crate) fn certify(wf: &RawWorkflow) -> RunCertificate {
     let default_model = wf.model.as_ref().map(|m| m.value.as_str());
-    let derivation: Vec<TaskContribution> = wf
-        .tasks
-        .iter()
-        .map(|task| contribution(&task.value, default_model))
+    let derivation: Vec<TaskContribution> = (wf.tasks.iter())
+        .zip(crate::analyzer::edges::producers(&wf.tasks))
+        .map(|(task, deps)| contribution(&task.value, deps, default_model))
         .collect();
     let mut cert = fold_rows(&derivation);
     cert.derivation = derivation;
@@ -410,7 +414,11 @@ fn effects_of(wf: &RawWorkflow) -> CertEffects {
 }
 
 /// One task's witness row.
-fn contribution(t: &nika_schema::raw::RawTask, default_model: Option<&str>) -> TaskContribution {
+fn contribution(
+    t: &nika_schema::raw::RawTask,
+    deps: Vec<String>,
+    default_model: Option<&str>,
+) -> TaskContribution {
     let attempts = t
         .retry
         .as_ref()
@@ -439,7 +447,7 @@ fn contribution(t: &nika_schema::raw::RawTask, default_model: Option<&str>) -> T
     let finally_spend_micros = Some(0u64);
     TaskContribution {
         task: t.id.value.clone(),
-        deps: crate::analyzer::edges::producer_ids(t),
+        deps,
         attempts,
         fanout,
         main_llm,
@@ -1118,6 +1126,23 @@ mod tests {
     // (1 LLM · 1500 µ$). Correct totals: llm_calls=4, usd=10500. `+`→`-`
     // would yield 2 and 7500 — both nonzero, no saturation masking — so
     // the exact-total assertions catch the flip.
+
+    /// A `group.<name>` fold depends on every member of the group, in its row and in the span:
+    /// the member `after:` names, and the longer one it does not.
+    #[test]
+    fn a_group_fold_depends_on_every_member() {
+        let yaml = wf(
+            "  a:\n    group: legs\n    retry: { max_attempts: 3 }\n    exec: { command: [\"true\"] }\n  sum:\n    after: { a: success }\n    with: { all: \"${{ group.legs }}\" }\n    exec: { command: [\"echo\", \"${{ with.all }}\"] }\n  b:\n    group: legs\n    retry: { max_attempts: 5 }\n    exec: { command: [\"true\"] }\n",
+        );
+        let parsed = parse(&yaml, FileId::new(0), ParseMode::Strict).expect("parse");
+        let c = certify(&parsed);
+        assert_eq!(c.derivation[1].deps, ["a", "b"]);
+        assert_eq!(c.span_attempts, 6, "the longest chain runs through b");
+        assert!(c.audit(&parsed).is_ok());
+        let mut cut = c;
+        cut.derivation[1].deps = vec!["a".to_owned()];
+        assert!(cut.audit(&parsed).is_err(), "a member left out is seen");
+    }
 
     // `span_of_rows` cursor guard `*cursor < deps.len()` (certificate.rs:
     // 445). Tasks are declared in REVERSE dependency order (c, b, a) so

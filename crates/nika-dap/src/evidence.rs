@@ -21,13 +21,19 @@
 //! - `journal.ndjson` — the run journal, in one of TWO disclosure
 //!   classes (T9 · the SLSA/in-toto posture: an attestation carries
 //!   the payload's HASH, never the payload):
-//!   - **redacted** (the default) — the projection: payload fields
-//!     (model outputs · tool results · file contents · failure
-//!     details · streamed chunks · shown prompts) ride as sha256
-//!     placeholders, structural fields ride verbatim. The pack proves
-//!     the run's INTEGRITY, not its CONTENT — two different asks, and
-//!     content disclosure is a separate, operator-side gesture
-//!     (VERIFY.md teaches both).
+//!   - **redacted** (the default) — the projection: every field that
+//!     can hold the run's text (the runtime's list,
+//!     `resume::fields::content`: model outputs · tool results · file
+//!     contents · the run's outputs · failure details · streamed
+//!     chunks · what a gate showed and what was answered · a seat's
+//!     words, tool calls and session · the paths, programs and hosts a
+//!     permit was judged on · the files the run wrote or moved aside ·
+//!     a condition or a reason as the file writes it), and every field
+//!     this version does not know, rides as a sha256 placeholder;
+//!     structural fields ride verbatim. The pack proves the run's
+//!     INTEGRITY, not its CONTENT: two different asks, and content
+//!     disclosure is a separate, operator-side gesture (VERIFY.md
+//!     teaches both).
 //!   - **full** (`--full`) — the exact bytes, copied, never
 //!     re-serialized (the chain hashes over those bytes). The manifest
 //!     SAYS the class: a silent full pack is the leak wearing a new
@@ -45,7 +51,7 @@
 //! An UNSEALED journal packs too: `seal.present: false` and VERIFY.md
 //! says what that means (tamper-EVIDENT chain only). Never a faked seal.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
@@ -709,7 +715,7 @@ fn assemble(
     let manifest = json!({
         "evidence_format": EVIDENCE_FORMAT,
         "trace": trace,
-        "seal": seal_json(seal),
+        "seal": seal_json(seal, class),
         "workflow": {
             "name": started.workflow,
             "semantic_hash": semantic.0,
@@ -764,8 +770,8 @@ fn disclosure_of(raw: &str, class: &Class) -> Disclosure {
                 journal: cut.projection,
                 redaction: json!({
                     "class": "redacted",
-                    "policy": "payload fields ride as sha256 placeholders over the field's own bytes",
-                    "fields": redact::PAYLOAD_KEYS,
+                    "policy": "every field that can hold the run's text, and every field this version does not know, rides as a sha256 placeholder over the field's own bytes",
+                    "fields": cut.fields,
                     "placeholders": cut.placeholders,
                     "posture": "this pack proves the run's INTEGRITY (chain · head · seal over the ORIGINAL journal the operator keeps) — not its CONTENT; disclosure is a separate, operator-side gesture (VERIFY.md)",
                 }),
@@ -992,16 +998,22 @@ fn receipt_field(
 }
 
 /// The seal section of the manifest — `verifies: null` ALWAYS carries
-/// its reason (key unavailable is null, never silent).
-fn seal_json(seal: &SealFacts) -> Value {
+/// its reason (key unavailable is null, never silent). The redacted class
+/// leaves out of `covers` what its journal leaves out; the grade beside it
+/// was taken over the original.
+fn seal_json(seal: &SealFacts, class: &Class) -> Value {
     if !seal.present {
         return json!({ "present": false });
+    }
+    let mut covers = seal.covers.clone();
+    if let (Some(covers), Class::Redacted) = (&mut covers, class) {
+        redact::redact_covers(covers, &mut BTreeSet::new());
     }
     let mut obj = json!({
         "present": true,
         "key_id": seal.key_id,
         "alg": seal.alg,
-        "covers": seal.covers,
+        "covers": covers,
         "covers_chain": seal.covers_chain,
         "verifies": seal.verifies,
     });
@@ -1197,11 +1209,34 @@ fn render_verify_redacted(seal_section: &str) -> String {
         r#"# VERIFY — this evidence pack (REDACTED)
 
 This pack proves the run's INTEGRITY, not its CONTENT — those are two
-different asks. The payload fields (model outputs · tool results ·
-file contents · failure details · streamed chunks · shown prompts)
-ride as sha256 placeholders; the raw journal never left the operator's
-machine. What the run DID is attested here; what the run SAID is a
-separate, operator-side disclosure (§3).
+different asks. Every field of the journal that can hold the run's text
+rides as a sha256 placeholder:
+
+- model outputs · tool results · file contents · the run's outputs ·
+  failure details · streamed chunks;
+- what a gate showed (prompt · choices · values), what was asked there
+  and what was answered;
+- a seat's words, tool calls, images and session;
+- the path, program or host each permit was judged on, and the files the
+  run read, wrote or moved aside;
+- a condition (`when:`) or a reason (`because:`), as the workflow's file
+  writes it.
+
+`pack.json → redaction.fields` names them all. A field the exporting
+version does not know is redacted and named there too.
+
+What stays readable: the kind of each event · ids · timestamps · hashes ·
+chain links · durations · counts · costs · error classes · the engine, the
+platform and the sandbox · the names the workflow declares (its own, its
+tasks, inputs, tools, stores, environment variables and the workflows it
+calls) and its `permits:` boundary · models, providers, seats and routes ·
+who answered a gate (`operator`) · the host a notification went to · in
+`receipt.json`, the paths, programs and hosts the workflow's file writes out.
+
+A sha256 is not encryption: whoever guesses a short or predictable value
+can hash the guess and compare. This pack carries the journal's
+projection, never the journal: what the run SAID is a separate,
+operator-side disclosure (§3).
 
 Everything here checks offline, from this directory.
 
@@ -1216,16 +1251,17 @@ redacted field reads
 
 — the sha256 over the field's OWN bytes (the string verbatim · the
 compact JSON for a non-string), the `unavailable` naming why.
-Structural fields — kind · ids · timestamps · hashes · chain links ·
-durations · counts · error classes — are verbatim, and a line with no
-payload field is byte-identical to the operator's line.
+Every other field is verbatim, and a line with no redacted field is
+byte-identical to the operator's line.
 
 The `chain` fields and `pack.json → trace.head` describe the ORIGINAL
 journal: they do not re-walk over this projection (the placeholders
 change the bytes the chain hashes — that is the construction, not a
 tamper), so do not run `nika trace verify` here; it reports broken by
 design. `pack.json → trace.chain` is the verdict the export computed
-over the original bytes.
+over the original bytes, and so is `seal.verifies`: when `covers` holds a
+placeholder (the files a failed run moved aside), its signature cannot be
+recomputed from this pack.
 
 {seal_section}
 ## 3 · content disclosure — the operator's separate gesture
@@ -1261,5 +1297,7 @@ boundary, the trifecta verdict and the receipt).
     )
 }
 
+#[cfg(test)]
+mod journal_fields_tests;
 #[cfg(test)]
 mod tests;

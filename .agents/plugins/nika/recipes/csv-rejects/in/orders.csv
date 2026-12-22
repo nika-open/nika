@@ -1,0 +1,10 @@
+id,customer,amount
+1,Morel,10
+2,Karim,20,extra
+3,"Dupont, Jean",30
+4,Li
+5,"two
+lines",50
+
+6,"say ""hi""",abc
+7,Ada,70

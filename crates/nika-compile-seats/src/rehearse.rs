@@ -27,6 +27,7 @@ mod judged;
 #[cfg(test)]
 mod judged_tests;
 mod observed;
+mod partial;
 mod pinned;
 #[cfg(test)]
 mod pinned_tests;
@@ -38,6 +39,7 @@ pub use observed::{
     Bounds, CopyReceipt, Digest, FailureRecord, FinalReceipt, FinalState, Held, LedgerFacts,
     Observation, RecordedCause, Refusal, Spent,
 };
+pub use partial::{Partial, plain};
 pub use pinned::{PinnedTool, judged_tools};
 pub use shown::{trial_receipts, trial_shown, trial_whole};
 
@@ -240,6 +242,9 @@ pub struct RehearsalReport {
     /// (amended 2026-10-10): carried into the judged run and shown to the judge with it, and a
     /// passing trial's flow for a host's card. Empty when the host counted nothing.
     pub flow: Vec<StepFlow>,
+    /// The tasks the host could rehearse when others need a denied effect, and the others: beside
+    /// the outcome of the whole candidate, never in its place. `None` when no part was considered.
+    pub partial: Option<Partial>,
 }
 
 impl RehearsalReport {
@@ -260,7 +265,15 @@ impl RehearsalReport {
             admitted_digest: String::new(),
             observation: Observation::none(),
             flow: Vec::new(),
+            partial: None,
         }
+    }
+
+    /// The same report with what the host showed of the part of the candidate it could run.
+    #[must_use]
+    pub fn with_partial(mut self, partial: Partial) -> Self {
+        self.partial = Some(partial);
+        self
     }
 
     /// The same report with what each task received and returned.

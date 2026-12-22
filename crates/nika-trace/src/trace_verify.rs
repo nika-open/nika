@@ -1404,8 +1404,8 @@ mod tests {
         // ran it, so both commands are named, never `key init` alone.
         assert!(
             out.text.contains(
-                "a run key makes later runs seal (`nika key init`, or `nika key align` \
-                 from a signed release when the OS keychain holds one)"
+                "a run key makes later runs seal (`NIKA_KEYCHAIN=off nika key init`, or, on \
+                 Linux, `nika key align` on a terminal when the OS keychain holds one)"
             ),
             "{}",
             out.text

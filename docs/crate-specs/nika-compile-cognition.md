@@ -9,7 +9,7 @@
 | | |
 |---|---|
 | Status | **MEMBER** — implemented size-cap split of the admitted `nika-onboard` unit under the authorized V7 consolidation, ADR-140 and D-2026-07-09-N1 |
-| Layer | L4; production edges to core, Reader and Fidelity, never a core-to-cognition edge |
+| Layer | L4; production edges to core, Reader, Fidelity, `nika-dataflow` and `nika-builtin` (the jq runtime and its request form), never a core-to-cognition edge |
 | Design | Explicit seat orchestration: COLD proposals, bounded decisions, native/revision/sketch authoring, verified transforms and knowledge recall |
 | LOC budget | ≤15k production lines per crate; ≤1500/file; existing function-length ratchets follow their moved functions |
 | Version / edition / license | Workspace version / 2024 / Apache-2.0 |
@@ -245,7 +245,17 @@ and a program that names one does not compile in the verifier. Both run on the g
 every jq evaluation of the engine is given (`nika_dataflow::jq::guarded`, the one edge to that
 crate): a seat's program whose recursion spends it is refused with `the program fails on the
 example: jq evaluation stopped — …`, which the seat repairs from, where it used to end the
-process that asked.
+process that asked. The guard sees neither a program that never ends nor one that ends the
+process as its values are dropped. Where the process registered an isolation (the `nika` binary
+does at start), `run` therefore sends the program and its input to a helper process first, for
+ten seconds at most, in the request form `nika-builtin` owns
+(`nika_builtin::data::jq_request_bytes`): a program that gets no answer there is refused and
+never runs in process, and any answered one is evaluated in process as before, in the same
+words. The probe's instrumented copies name natives a helper does not have; they run in process
+only, on inputs the seat's own program already answered in a helper. Every evaluation in process,
+a copy's or a program's where no helper is registered, enters at most ten million terms
+(`nika_dataflow::jq::Steps`): past them the program is refused, and a copy answers nothing, so
+the law says `relation_inconclusive`.
 
 Agreement across unrelated pairs is not required: a special case of the synthetic probe must
 not hide a drop exposed by the observed stand-in and its companion. A text named by the program
@@ -544,6 +554,13 @@ candidate, with the observation instructions first; its record retains the run's
 A partial observation is never attached to the whole-request question. A resumed verdict
 whose earlier whole-request answer read the bytes alone keeps that answer: the run then
 waits for the questions over it, preserving the existing read-back contract.
+
+A part of the request made only of the words kept outside the bytes
+(`judge::kept_outside`: what starts a run, recorded as `requested_trigger`, #2419) is settled by
+that record, over the bytes and over a run: never asked, never offered as the place of a doubt,
+and stated as an engine fact of the verdict (`settled: beside_candidate`). It accepts nothing:
+the whole-request question and every other part are asked as before, and a doubt they leave still
+holds the candidate.
 
 - No observation decides nothing: « no trial run of these exact bytes exists in this compile ».
 - An observation that proves no whole output decides nothing either: « the trial run wrote
@@ -1397,7 +1414,12 @@ they typed). Its findings go through `resolution::selection_remedies`, so an unw
 destination or an invented literal names the selection that answers it before any question. A
 file the request asks for without naming it is derived and stated, asked only when the
 person's words leave its name to them. The prelude reads the callable contracts that
-`nika_compile_seats::shelf::builtins_for` selects over the reader's plan. A build with the
+`nika_compile_seats::shelf::contracts` selects over the reader's plan. Amended 2026-12-22: beside
+a knowledge pack that states a line for its rows, the author reads whole the close rows, the
+everyday contracts and those a row read whole or the edited file uses, and every other recalled
+row and builtin as one line; the receipt of a line says which entry it stands for, its bytes and
+digest, and why (`foundry::brief`). A pack a decision seat judged is read whole; an edit's pack is
+never judged. A build with the
 prompt trims (`unstable-prompt-trims` on `nika-compile-seats`, off by default, amended
 2026-10-10) narrows them to the plan's typed reach and shows the schema without its
 descriptions; a default build sends the whole prompt.

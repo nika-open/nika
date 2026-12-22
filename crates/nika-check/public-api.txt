@@ -8,6 +8,7 @@ pub use nika_check::ConnectionMap
 pub use nika_check::ConnectionOffer
 pub use nika_check::ERROR_DOCS_BASE
 pub use nika_check::EndpointLocus
+pub use nika_check::ExecFloorFinding
 pub use nika_check::JourneySeat
 pub use nika_check::MIN_REASONING_MAX_TOKENS
 pub use nika_check::McpCalls
@@ -17,10 +18,14 @@ pub use nika_check::McpCostClass
 pub use nika_check::McpPriceData
 pub use nika_check::ModelEndpoint
 pub use nika_check::REASONING_COMFORT_MAX_TOKENS
+pub use nika_check::RetrySafetyFinding
+pub use nika_check::RunDeclFinding
+pub use nika_check::STATUS_VOCAB
 pub use nika_check::SchemaLintFinding
 pub use nika_check::SchemaTypeFinding
 pub use nika_check::SeatRef
 pub use nika_check::SeatTerms
+pub use nika_check::SinkFinding
 pub use nika_check::StateFolderFinding
 pub use nika_check::ThinkingFinding
 pub use nika_check::UnverifiableOutputRef
@@ -873,8 +878,9 @@ pub nika_check::CheckReport::consent_findings: alloc::vec::Vec<nika_check::Conse
 pub nika_check::CheckReport::cost: nika_check::CostCeiling
 pub nika_check::CheckReport::data_journey: nika_check::DataJourney
 pub nika_check::CheckReport::energy: nika_check::EnergyReading
-pub nika_check::CheckReport::exec_floor_findings: alloc::vec::Vec<nika_check::ExecFloorFinding>
+pub nika_check::CheckReport::exec_floor_findings: alloc::vec::Vec<nika_check_analyzer::exec_floor::ExecFloorFinding>
 pub nika_check::CheckReport::failure_plan: alloc::vec::Vec<nika_check::FailurePlanEntry>
+pub nika_check::CheckReport::file_grants_in_use: nika_cap::permits::FsPermits
 pub nika_check::CheckReport::findings: alloc::vec::Vec<nika_check::UnifiedFinding>
 pub nika_check::CheckReport::gate_findings: alloc::vec::Vec<nika_check::GateFinding>
 pub nika_check::CheckReport::hints: alloc::vec::Vec<nika_check::Hint>
@@ -888,13 +894,13 @@ pub nika_check::CheckReport::permits: nika_check::EffectivePermits
 pub nika_check::CheckReport::project_files: alloc::vec::Vec<nika_check::ProjectFileFinding>
 pub nika_check::CheckReport::report_version: u32
 pub nika_check::CheckReport::requirements: nika_check::Requirements
-pub nika_check::CheckReport::retry_safety_findings: alloc::vec::Vec<nika_check::RetrySafetyFinding>
-pub nika_check::CheckReport::run_decl_findings: alloc::vec::Vec<nika_check::RunDeclFinding>
+pub nika_check::CheckReport::retry_safety_findings: alloc::vec::Vec<nika_check_analyzer::retry_safety::RetrySafetyFinding>
+pub nika_check::CheckReport::run_decl_findings: alloc::vec::Vec<nika_check_analyzer::run_decl::RunDeclFinding>
 pub nika_check::CheckReport::schema_findings: alloc::vec::Vec<nika_check_analyzer::schema_typing::SchemaTypeFinding>
 pub nika_check::CheckReport::schema_lints: alloc::vec::Vec<nika_check_analyzer::authored_schema::SchemaLintFinding>
 pub nika_check::CheckReport::secret_egresses: alloc::vec::Vec<nika_check::SecretEgress>
 pub nika_check::CheckReport::secret_leaks: alloc::vec::Vec<nika_check::SecretLeak>
-pub nika_check::CheckReport::sink_findings: alloc::vec::Vec<nika_check::SinkFinding>
+pub nika_check::CheckReport::sink_findings: alloc::vec::Vec<nika_check_analyzer::data_sink::SinkFinding>
 pub nika_check::CheckReport::slot_findings: alloc::vec::Vec<nika_check::slots::SlotFinding>
 pub nika_check::CheckReport::state_folder_findings: alloc::vec::Vec<nika_check_analyzer::state_folder::StateFolderFinding>
 pub nika_check::CheckReport::trifecta_findings: alloc::vec::Vec<nika_cap::trifecta::TrifectaViolation>
@@ -908,6 +914,7 @@ pub nika_check::CheckReport::write_conflicts: alloc::vec::Vec<nika_check::WriteC
 impl nika_check::CheckReport
 pub fn nika_check::CheckReport::extra_conformance_codes(&self) -> alloc::vec::Vec<nika_schema::error::spec_code::SpecCode>
 pub fn nika_check::CheckReport::is_clean(&self) -> bool
+pub fn nika_check::CheckReport::note_places(&mut self, hints: alloc::vec::Vec<nika_check::Hint>, in_use: nika_cap::permits::FsPermits)
 impl core::clone::Clone for nika_check::CheckReport
 pub fn nika_check::CheckReport::clone(&self) -> nika_check::CheckReport
 impl core::fmt::Debug for nika_check::CheckReport
@@ -1243,6 +1250,8 @@ pub nika_check::CostCeiling::media: alloc::vec::Vec<nika_check::MediaCost>
 pub nika_check::CostCeiling::min_path_total_usd: f64
 pub nika_check::CostCeiling::tasks: alloc::vec::Vec<nika_check::TaskCost>
 impl nika_check::CostCeiling
+pub fn nika_check::CostCeiling::floor_refusal_in(&self, wf: &nika_schema::raw::workflow::RawWorkflow, floor: f64, budget: f64, start: core::option::Option<&'_ dyn core::ops::function::Fn(&nika_check::TaskCost) -> core::option::Option<usize>>) -> core::option::Option<alloc::string::String>
+impl nika_check::CostCeiling
 pub fn nika_check::CostCeiling::min_path_from(&self, start: impl core::ops::function::Fn(&nika_check::TaskCost) -> core::option::Option<usize>) -> f64
 pub fn nika_check::CostCeiling::zero_budget_refusal(&self, budget: f64) -> core::option::Option<alloc::string::String>
 impl core::clone::Clone for nika_check::CostCeiling
@@ -1552,53 +1561,6 @@ impl<T> dyn_clone::DynClone for nika_check::EnergyTask where T: core::clone::Clo
 pub fn nika_check::EnergyTask::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
 impl<T> nika_error::traits::AsAny for nika_check::EnergyTask where T: 'static
 pub fn nika_check::EnergyTask::as_any(&self) -> &(dyn core::any::Any + 'static)
-#[non_exhaustive] pub struct nika_check::ExecFloorFinding
-pub nika_check::ExecFloorFinding::detail: alloc::string::String
-pub nika_check::ExecFloorFinding::fix: alloc::string::String
-pub nika_check::ExecFloorFinding::task: alloc::string::String
-impl nika_check::ExecFloorFinding
-pub fn nika_check::ExecFloorFinding::wire_code(&self) -> &'static str
-impl core::clone::Clone for nika_check::ExecFloorFinding
-pub fn nika_check::ExecFloorFinding::clone(&self) -> nika_check::ExecFloorFinding
-impl core::cmp::Eq for nika_check::ExecFloorFinding
-impl core::cmp::PartialEq for nika_check::ExecFloorFinding
-pub fn nika_check::ExecFloorFinding::eq(&self, other: &nika_check::ExecFloorFinding) -> bool
-impl core::fmt::Debug for nika_check::ExecFloorFinding
-pub fn nika_check::ExecFloorFinding::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for nika_check::ExecFloorFinding
-impl serde_core::ser::Serialize for nika_check::ExecFloorFinding
-pub fn nika_check::ExecFloorFinding::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<D> owo_colors::OwoColorize for nika_check::ExecFloorFinding
-impl<Q, K> equivalent::Equivalent<K> for nika_check::ExecFloorFinding where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_check::ExecFloorFinding::equivalent(&self, key: &K) -> bool
-impl<Q, K> hashbrown::Equivalent<K> for nika_check::ExecFloorFinding where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_check::ExecFloorFinding::equivalent(&self, key: &K) -> bool
-impl<T, U> core::convert::Into<U> for nika_check::ExecFloorFinding where U: core::convert::From<T>
-pub fn nika_check::ExecFloorFinding::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_check::ExecFloorFinding where U: core::convert::Into<T>
-pub type nika_check::ExecFloorFinding::Error = core::convert::Infallible
-pub fn nika_check::ExecFloorFinding::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_check::ExecFloorFinding where U: core::convert::TryFrom<T>
-pub type nika_check::ExecFloorFinding::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_check::ExecFloorFinding::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_check::ExecFloorFinding where T: core::clone::Clone
-pub type nika_check::ExecFloorFinding::Owned = T
-pub fn nika_check::ExecFloorFinding::clone_into(&self, target: &mut T)
-pub fn nika_check::ExecFloorFinding::to_owned(&self) -> T
-impl<T> core::any::Any for nika_check::ExecFloorFinding where T: 'static + ?core::marker::Sized
-pub fn nika_check::ExecFloorFinding::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_check::ExecFloorFinding where T: ?core::marker::Sized
-pub fn nika_check::ExecFloorFinding::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_check::ExecFloorFinding where T: ?core::marker::Sized
-pub fn nika_check::ExecFloorFinding::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_check::ExecFloorFinding where T: core::clone::Clone
-pub unsafe fn nika_check::ExecFloorFinding::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_check::ExecFloorFinding
-pub fn nika_check::ExecFloorFinding::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_check::ExecFloorFinding where T: core::clone::Clone
-pub fn nika_check::ExecFloorFinding::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_check::ExecFloorFinding where T: 'static
-pub fn nika_check::ExecFloorFinding::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_check::FailurePlanEntry
 pub nika_check::FailurePlanEntry::code: alloc::string::String
 pub nika_check::FailurePlanEntry::message: alloc::string::String
@@ -1647,6 +1609,50 @@ impl<T> dyn_clone::DynClone for nika_check::FailurePlanEntry where T: core::clon
 pub fn nika_check::FailurePlanEntry::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
 impl<T> nika_error::traits::AsAny for nika_check::FailurePlanEntry where T: 'static
 pub fn nika_check::FailurePlanEntry::as_any(&self) -> &(dyn core::any::Any + 'static)
+#[non_exhaustive] pub struct nika_check::FileNeed
+pub nika_check::FileNeed::by_name: bool
+pub nika_check::FileNeed::path: alloc::string::String
+pub nika_check::FileNeed::task: alloc::string::String
+pub nika_check::FileNeed::written: bool
+impl core::clone::Clone for nika_check::FileNeed
+pub fn nika_check::FileNeed::clone(&self) -> nika_check::FileNeed
+impl core::cmp::Eq for nika_check::FileNeed
+impl core::cmp::PartialEq for nika_check::FileNeed
+pub fn nika_check::FileNeed::eq(&self, other: &nika_check::FileNeed) -> bool
+impl core::fmt::Debug for nika_check::FileNeed
+pub fn nika_check::FileNeed::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_check::FileNeed
+impl<D> owo_colors::OwoColorize for nika_check::FileNeed
+impl<Q, K> equivalent::Equivalent<K> for nika_check::FileNeed where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check::FileNeed::equivalent(&self, key: &K) -> bool
+impl<Q, K> hashbrown::Equivalent<K> for nika_check::FileNeed where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_check::FileNeed::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_check::FileNeed where U: core::convert::From<T>
+pub fn nika_check::FileNeed::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_check::FileNeed where U: core::convert::Into<T>
+pub type nika_check::FileNeed::Error = core::convert::Infallible
+pub fn nika_check::FileNeed::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_check::FileNeed where U: core::convert::TryFrom<T>
+pub type nika_check::FileNeed::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_check::FileNeed::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_check::FileNeed where T: core::clone::Clone
+pub type nika_check::FileNeed::Owned = T
+pub fn nika_check::FileNeed::clone_into(&self, target: &mut T)
+pub fn nika_check::FileNeed::to_owned(&self) -> T
+impl<T> core::any::Any for nika_check::FileNeed where T: 'static + ?core::marker::Sized
+pub fn nika_check::FileNeed::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_check::FileNeed where T: ?core::marker::Sized
+pub fn nika_check::FileNeed::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_check::FileNeed where T: ?core::marker::Sized
+pub fn nika_check::FileNeed::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_check::FileNeed where T: core::clone::Clone
+pub unsafe fn nika_check::FileNeed::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_check::FileNeed
+pub fn nika_check::FileNeed::from(t: T) -> T
+impl<T> dyn_clone::DynClone for nika_check::FileNeed where T: core::clone::Clone
+pub fn nika_check::FileNeed::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
+impl<T> nika_error::traits::AsAny for nika_check::FileNeed where T: 'static
+pub fn nika_check::FileNeed::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_check::FlowFacts
 impl nika_check::FlowFacts
 pub fn nika_check::FlowFacts::effect_leak(&self, task: usize) -> core::option::Option<&nika_check::TaintTrace>
@@ -1738,6 +1744,9 @@ pub fn nika_check::Hint::codex_project(advice: alloc::string::String) -> Self
 pub fn nika_check::Hint::harness(task: &str, advice: alloc::string::String) -> Self
 pub fn nika_check::Hint::is_paid_run(&self) -> bool
 pub fn nika_check::Hint::mcp_pins(task: &str, advice: alloc::string::String) -> Self
+pub fn nika_check::Hint::permits(task: &str, advice: alloc::string::String) -> Self
+impl nika_check::Hint
+pub fn nika_check::Hint::child_question(task: &str, advice: alloc::string::String) -> Self
 impl core::clone::Clone for nika_check::Hint
 pub fn nika_check::Hint::clone(&self) -> nika_check::Hint
 impl core::cmp::Eq for nika_check::Hint
@@ -2444,53 +2453,6 @@ impl<T> dyn_clone::DynClone for nika_check::RetentionFact where T: core::clone::
 pub fn nika_check::RetentionFact::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
 impl<T> nika_error::traits::AsAny for nika_check::RetentionFact where T: 'static
 pub fn nika_check::RetentionFact::as_any(&self) -> &(dyn core::any::Any + 'static)
-#[non_exhaustive] pub struct nika_check::RetrySafetyFinding
-pub nika_check::RetrySafetyFinding::detail: alloc::string::String
-pub nika_check::RetrySafetyFinding::fix: alloc::string::String
-pub nika_check::RetrySafetyFinding::task: alloc::string::String
-impl nika_check::RetrySafetyFinding
-pub fn nika_check::RetrySafetyFinding::wire_code(&self) -> &'static str
-impl core::clone::Clone for nika_check::RetrySafetyFinding
-pub fn nika_check::RetrySafetyFinding::clone(&self) -> nika_check::RetrySafetyFinding
-impl core::cmp::Eq for nika_check::RetrySafetyFinding
-impl core::cmp::PartialEq for nika_check::RetrySafetyFinding
-pub fn nika_check::RetrySafetyFinding::eq(&self, other: &nika_check::RetrySafetyFinding) -> bool
-impl core::fmt::Debug for nika_check::RetrySafetyFinding
-pub fn nika_check::RetrySafetyFinding::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for nika_check::RetrySafetyFinding
-impl serde_core::ser::Serialize for nika_check::RetrySafetyFinding
-pub fn nika_check::RetrySafetyFinding::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<D> owo_colors::OwoColorize for nika_check::RetrySafetyFinding
-impl<Q, K> equivalent::Equivalent<K> for nika_check::RetrySafetyFinding where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_check::RetrySafetyFinding::equivalent(&self, key: &K) -> bool
-impl<Q, K> hashbrown::Equivalent<K> for nika_check::RetrySafetyFinding where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_check::RetrySafetyFinding::equivalent(&self, key: &K) -> bool
-impl<T, U> core::convert::Into<U> for nika_check::RetrySafetyFinding where U: core::convert::From<T>
-pub fn nika_check::RetrySafetyFinding::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_check::RetrySafetyFinding where U: core::convert::Into<T>
-pub type nika_check::RetrySafetyFinding::Error = core::convert::Infallible
-pub fn nika_check::RetrySafetyFinding::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_check::RetrySafetyFinding where U: core::convert::TryFrom<T>
-pub type nika_check::RetrySafetyFinding::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_check::RetrySafetyFinding::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_check::RetrySafetyFinding where T: core::clone::Clone
-pub type nika_check::RetrySafetyFinding::Owned = T
-pub fn nika_check::RetrySafetyFinding::clone_into(&self, target: &mut T)
-pub fn nika_check::RetrySafetyFinding::to_owned(&self) -> T
-impl<T> core::any::Any for nika_check::RetrySafetyFinding where T: 'static + ?core::marker::Sized
-pub fn nika_check::RetrySafetyFinding::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_check::RetrySafetyFinding where T: ?core::marker::Sized
-pub fn nika_check::RetrySafetyFinding::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_check::RetrySafetyFinding where T: ?core::marker::Sized
-pub fn nika_check::RetrySafetyFinding::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_check::RetrySafetyFinding where T: core::clone::Clone
-pub unsafe fn nika_check::RetrySafetyFinding::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_check::RetrySafetyFinding
-pub fn nika_check::RetrySafetyFinding::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_check::RetrySafetyFinding where T: core::clone::Clone
-pub fn nika_check::RetrySafetyFinding::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_check::RetrySafetyFinding where T: 'static
-pub fn nika_check::RetrySafetyFinding::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_check::RunCertificate
 pub nika_check::RunCertificate::derivation: alloc::vec::Vec<nika_check::certificate::TaskContribution>
 pub nika_check::RunCertificate::effect_calls: nika_check::Bound
@@ -2544,55 +2506,6 @@ impl<T> dyn_clone::DynClone for nika_check::RunCertificate where T: core::clone:
 pub fn nika_check::RunCertificate::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
 impl<T> nika_error::traits::AsAny for nika_check::RunCertificate where T: 'static
 pub fn nika_check::RunCertificate::as_any(&self) -> &(dyn core::any::Any + 'static)
-#[non_exhaustive] pub struct nika_check::RunDeclFinding
-pub nika_check::RunDeclFinding::code: &'static str
-pub nika_check::RunDeclFinding::detail: alloc::string::String
-pub nika_check::RunDeclFinding::fix: alloc::string::String
-pub nika_check::RunDeclFinding::source: &'static str
-pub nika_check::RunDeclFinding::task: alloc::string::String
-impl nika_check::RunDeclFinding
-pub fn nika_check::RunDeclFinding::wire_code(&self) -> &'static str
-impl core::clone::Clone for nika_check::RunDeclFinding
-pub fn nika_check::RunDeclFinding::clone(&self) -> nika_check::RunDeclFinding
-impl core::cmp::Eq for nika_check::RunDeclFinding
-impl core::cmp::PartialEq for nika_check::RunDeclFinding
-pub fn nika_check::RunDeclFinding::eq(&self, other: &nika_check::RunDeclFinding) -> bool
-impl core::fmt::Debug for nika_check::RunDeclFinding
-pub fn nika_check::RunDeclFinding::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for nika_check::RunDeclFinding
-impl serde_core::ser::Serialize for nika_check::RunDeclFinding
-pub fn nika_check::RunDeclFinding::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<D> owo_colors::OwoColorize for nika_check::RunDeclFinding
-impl<Q, K> equivalent::Equivalent<K> for nika_check::RunDeclFinding where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_check::RunDeclFinding::equivalent(&self, key: &K) -> bool
-impl<Q, K> hashbrown::Equivalent<K> for nika_check::RunDeclFinding where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_check::RunDeclFinding::equivalent(&self, key: &K) -> bool
-impl<T, U> core::convert::Into<U> for nika_check::RunDeclFinding where U: core::convert::From<T>
-pub fn nika_check::RunDeclFinding::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_check::RunDeclFinding where U: core::convert::Into<T>
-pub type nika_check::RunDeclFinding::Error = core::convert::Infallible
-pub fn nika_check::RunDeclFinding::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_check::RunDeclFinding where U: core::convert::TryFrom<T>
-pub type nika_check::RunDeclFinding::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_check::RunDeclFinding::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_check::RunDeclFinding where T: core::clone::Clone
-pub type nika_check::RunDeclFinding::Owned = T
-pub fn nika_check::RunDeclFinding::clone_into(&self, target: &mut T)
-pub fn nika_check::RunDeclFinding::to_owned(&self) -> T
-impl<T> core::any::Any for nika_check::RunDeclFinding where T: 'static + ?core::marker::Sized
-pub fn nika_check::RunDeclFinding::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_check::RunDeclFinding where T: ?core::marker::Sized
-pub fn nika_check::RunDeclFinding::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_check::RunDeclFinding where T: ?core::marker::Sized
-pub fn nika_check::RunDeclFinding::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_check::RunDeclFinding where T: core::clone::Clone
-pub unsafe fn nika_check::RunDeclFinding::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_check::RunDeclFinding
-pub fn nika_check::RunDeclFinding::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_check::RunDeclFinding where T: core::clone::Clone
-pub fn nika_check::RunDeclFinding::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_check::RunDeclFinding where T: 'static
-pub fn nika_check::RunDeclFinding::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_check::SecretEgress
 pub nika_check::SecretEgress::carrier: core::option::Option<alloc::string::String>
 pub nika_check::SecretEgress::output: alloc::string::String
@@ -2782,56 +2695,6 @@ impl<T> dyn_clone::DynClone for nika_check::SecretUse where T: core::clone::Clon
 pub fn nika_check::SecretUse::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
 impl<T> nika_error::traits::AsAny for nika_check::SecretUse where T: 'static
 pub fn nika_check::SecretUse::as_any(&self) -> &(dyn core::any::Any + 'static)
-#[non_exhaustive] pub struct nika_check::SinkFinding
-pub nika_check::SinkFinding::class: &'static str
-pub nika_check::SinkFinding::detail: alloc::string::String
-pub nika_check::SinkFinding::ext: &'static str
-pub nika_check::SinkFinding::fix: alloc::string::String
-pub nika_check::SinkFinding::task: alloc::string::String
-pub nika_check::SinkFinding::url: alloc::string::String
-impl nika_check::SinkFinding
-pub fn nika_check::SinkFinding::wire_code(&self) -> &'static str
-impl core::clone::Clone for nika_check::SinkFinding
-pub fn nika_check::SinkFinding::clone(&self) -> nika_check::SinkFinding
-impl core::cmp::Eq for nika_check::SinkFinding
-impl core::cmp::PartialEq for nika_check::SinkFinding
-pub fn nika_check::SinkFinding::eq(&self, other: &nika_check::SinkFinding) -> bool
-impl core::fmt::Debug for nika_check::SinkFinding
-pub fn nika_check::SinkFinding::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for nika_check::SinkFinding
-impl serde_core::ser::Serialize for nika_check::SinkFinding
-pub fn nika_check::SinkFinding::serialize<__S>(&self, __serializer: __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<D> owo_colors::OwoColorize for nika_check::SinkFinding
-impl<Q, K> equivalent::Equivalent<K> for nika_check::SinkFinding where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_check::SinkFinding::equivalent(&self, key: &K) -> bool
-impl<Q, K> hashbrown::Equivalent<K> for nika_check::SinkFinding where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_check::SinkFinding::equivalent(&self, key: &K) -> bool
-impl<T, U> core::convert::Into<U> for nika_check::SinkFinding where U: core::convert::From<T>
-pub fn nika_check::SinkFinding::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_check::SinkFinding where U: core::convert::Into<T>
-pub type nika_check::SinkFinding::Error = core::convert::Infallible
-pub fn nika_check::SinkFinding::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_check::SinkFinding where U: core::convert::TryFrom<T>
-pub type nika_check::SinkFinding::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_check::SinkFinding::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_check::SinkFinding where T: core::clone::Clone
-pub type nika_check::SinkFinding::Owned = T
-pub fn nika_check::SinkFinding::clone_into(&self, target: &mut T)
-pub fn nika_check::SinkFinding::to_owned(&self) -> T
-impl<T> core::any::Any for nika_check::SinkFinding where T: 'static + ?core::marker::Sized
-pub fn nika_check::SinkFinding::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_check::SinkFinding where T: ?core::marker::Sized
-pub fn nika_check::SinkFinding::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_check::SinkFinding where T: ?core::marker::Sized
-pub fn nika_check::SinkFinding::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_check::SinkFinding where T: core::clone::Clone
-pub unsafe fn nika_check::SinkFinding::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_check::SinkFinding
-pub fn nika_check::SinkFinding::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_check::SinkFinding where T: core::clone::Clone
-pub fn nika_check::SinkFinding::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_check::SinkFinding where T: 'static
-pub fn nika_check::SinkFinding::as_any(&self) -> &(dyn core::any::Any + 'static)
 #[non_exhaustive] pub struct nika_check::SlotFinding
 pub nika_check::SlotFinding::hint: alloc::string::String
 pub nika_check::SlotFinding::path: alloc::string::String
@@ -3194,7 +3057,6 @@ pub fn nika_check::WriteConflict::as_any(&self) -> &(dyn core::any::Any + 'stati
 pub const nika_check::MARKER_OPEN: &str
 pub const nika_check::PAID_RUN_KINDS: &[&str]
 pub const nika_check::REPORT_VERSION: u32
-pub const nika_check::STATUS_VOCAB: [&str; 4]
 pub fn nika_check::action_effect_fields(action: &nika_schema::raw::action::RawAction) -> alloc::vec::Vec<&str>
 pub fn nika_check::check(wf: &nika_schema::raw::workflow::RawWorkflow) -> nika_check::CheckReport
 pub fn nika_check::check_composed(wf: &nika_schema::raw::workflow::RawWorkflow, root: &str, read: &mut dyn core::ops::function::FnMut(&str) -> core::result::Result<alloc::string::String, alloc::string::String>) -> nika_check::CheckReport
@@ -3204,6 +3066,7 @@ pub fn nika_check::check_project_connected(wf: &nika_schema::raw::workflow::RawW
 pub fn nika_check::compiled(hints: &[nika_check::Hint]) -> bool
 pub fn nika_check::connection_lane(wf: &nika_schema::raw::workflow::RawWorkflow, map: &nika_vocab::project::connection_map::ConnectionMap) -> nika_check::ConnectionLane
 pub fn nika_check::connection_lane_reaching(wf: &nika_schema::raw::workflow::RawWorkflow, map: &nika_vocab::project::connection_map::ConnectionMap, reaches: &[nika_check::McpReach]) -> nika_check::ConnectionLane
+pub fn nika_check::file_needs(wf: &nika_schema::raw::workflow::RawWorkflow) -> alloc::vec::Vec<nika_check::FileNeed>
 pub fn nika_check::floor_refusal(floor: f64, budget: f64) -> core::option::Option<alloc::string::String>
 pub fn nika_check::infer_permits(wf: &nika_schema::raw::workflow::RawWorkflow) -> nika_check::InferredPermits
 pub fn nika_check::infer_permits_with(wf: &nika_schema::raw::workflow::RawWorkflow, read: &mut dyn core::ops::function::FnMut(&str) -> core::result::Result<alloc::string::String, alloc::string::String>) -> nika_check::InferredPermits

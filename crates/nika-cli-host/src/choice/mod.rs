@@ -289,8 +289,8 @@ fn key_rung(key_row: Option<&KeyRow>) -> Rung {
         available: key_row.is_some(),
         ready: key_row.is_some(),
         reason: match key_row {
-            // Set, not checked: nothing on this path dials the vendor, and
-            // `doctor --ping` probes only local ports (#1619).
+            // Set, not checked: nothing on this path dials the vendor (#1619).
+            // `doctor --ping` alone asks it, on its own provider rows (#2568).
             Some(k) => format!(
                 "{} is set · not checked until the first call · billed per run",
                 k.env

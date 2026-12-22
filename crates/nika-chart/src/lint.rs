@@ -59,7 +59,7 @@ pub fn advisories(spec: &ChartSpec, rows: &[Row]) -> Vec<String> {
     // chart-categorical-color-budget (§3ter · Okabe-Ito ceiling).
     if let Some(ch) = &spec.color
         && spec.chart != ChartType::Heatmap
-        && let Ok(cats) = data::string_column(rows, &ch.field)
+        && let Ok(cats) = crate::render::series_column(rows, &ch.field)
     {
         let n = uniq_count(&cats);
         if n > CATEGORY_BUDGET {
@@ -69,6 +69,9 @@ pub fn advisories(spec: &ChartSpec, rows: &[Row]) -> Vec<String> {
             ));
         }
     }
+
+    // Names left out under a row of bands (#2436).
+    out.extend(crate::render::labels_note(spec, rows));
 
     // decimation notice (LTTB fires above 2×plot-width points · line only).
     if spec.chart == ChartType::Line {

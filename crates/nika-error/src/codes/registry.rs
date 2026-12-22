@@ -944,7 +944,7 @@ pub const NIKA_1708: NikaCode = NikaCode {
     severity: Severity::Error,
     slug: "runtime-missing-required-input",
 };
-/// NIKA-1709: The run's unavoidable cost floor already exceeds the budget
+/// NIKA-1709: The run's exposure at its declared limits already exceeds the budget
 /// it was launched under (`--max-cost-usd`, or an inherited
 /// `min(parent remaining, child declared)` under composition · spec 14
 /// law 6). The ADMISSION form of the budget law — refuse BEFORE the
@@ -1087,11 +1087,12 @@ pub const NIKA_1805: NikaCode = NikaCode {
     severity: Severity::Error,
     slug: "access-harness-refused",
 };
-/// NIKA-1806: The harness asked for authority the workflow's `permits:`
-/// grants do not cover — the run PAUSES for the operator (the durable
-/// human gate · ADR-099's harness twin), never an auto-grant. The gate
-/// question rides the pause verbatim; `--resume --answer <task>=true`
-/// grants it once, `false` denies.
+/// NIKA-1806: The harness asked to approve a call to one of its own MCP
+/// tools, which no `permits:` grant settles — the run PAUSES for the
+/// operator (the durable human gate · ADR-099's harness twin), never an
+/// auto-grant. Any other ask outside the grants is refused, never paused.
+/// The gate question rides the pause verbatim; `--resume --answer
+/// <task>=true` grants it once, `false` denies.
 pub const NIKA_1806: NikaCode = NikaCode {
     num: 1806,
     category: Category::Access,

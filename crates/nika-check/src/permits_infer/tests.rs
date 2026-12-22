@@ -614,6 +614,45 @@ fn non_webhook_notify_is_not_a_net_effect() {
     );
 }
 
+/// A `channel:` the check cannot read may resolve to the webhook at run, so
+/// the network face is incomplete and a note says which host the call names.
+/// Nothing is granted: no host is pasted for a call that may stay local.
+#[test]
+fn a_notify_with_a_computed_channel_leaves_the_net_face_partial() {
+    let notify = |channel: &str, target: &str| {
+        infer_of(&format!(
+            "nika: w\nconst: {{ ch: webhook }}\ninputs:\n  ch: {{ type: string, required: true }}\n  \
+             url: {{ type: string, required: true }}\ntasks:\n  ping:\n    invoke: {{ tool: \
+             \"nika:notify\", args: {{ channel: \"{channel}\", target: \"{target}\", message: \"hi\" }} }}\n"
+        ))
+    };
+    for channel in ["${{ inputs.ch }}", "${{ const.ch }}"] {
+        let named = notify(channel, "https://hooks.example.com/x");
+        assert!(named.partial.net, "`{channel}`");
+        assert!(named.permits.net.is_none(), "`{channel}`: nothing granted");
+        assert_eq!(named.notes.len(), 1, "{:?}", named.notes);
+        assert!(
+            named.notes[0].contains("task `ping`")
+                && named.notes[0].contains("`channel`")
+                && named.notes[0].contains("hooks.example.com"),
+            "{:?}",
+            named.notes
+        );
+        let computed = notify(channel, "${{ inputs.url }}");
+        assert!(computed.partial.net, "`{channel}`");
+        assert_eq!(computed.notes.len(), 1, "{:?}", computed.notes);
+        assert!(
+            computed.notes[0].contains("`target`"),
+            "{:?}",
+            computed.notes
+        );
+    }
+    // A literal channel that is not the webhook leaves the face complete.
+    let desktop = notify("desktop", "me");
+    assert!(!desktop.partial.net);
+    assert!(desktop.notes.is_empty(), "{:?}", desktop.notes);
+}
+
 #[test]
 fn rendered_yaml_round_trips_through_the_parser() {
     // The inferred block must itself parse AND admit the workflow.

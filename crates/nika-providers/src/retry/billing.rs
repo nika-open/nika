@@ -3,6 +3,7 @@
 //! Project existing tariff ownership into immutable per-dispatch observations.
 use super::BillingRoute;
 use crate::admission::DeclaredTariff;
+use nika_catalog::types::ModelPricing;
 use nika_kernel::ai::provider::{InferResponse, TokenUsage, UsageCompleteness};
 use nika_types::cost::{Cost, InferenceCall, InferenceRoute};
 
@@ -35,98 +36,143 @@ pub(crate) fn observe(
     let Some(route) = route else {
         return call;
     };
-    let tariff = route.tariff();
-    let served = tariff.map_or(&[][..], |t| t.served_models);
-    call.route = Some(
-        InferenceRoute::new(
-            route.provider.clone(),
-            route.model.clone(),
-            route.endpoint.clone(),
-        )
-        .with_served_models(served.iter().map(|m| (*m).to_owned()).collect()),
+    let answered = response.and_then(|r| r.gen_ai.response_model.as_deref());
+    // A retired name its provider answers with another model: that model prices the call (#1737).
+    let redirected = (route.replacement())
+        .filter(|other| answered.is_some_and(|name| spells(name, &other.model)));
+    let observed = identity(route, answered, redirected.is_some());
+    // The route answered when the reply names its model or one that answers for it.
+    let answers = answered.is_some_and(|name| observed.answered_by(name));
+    call.route = Some(observed);
+    // A declared tariff is the written name's: it prices no other model.
+    let declared = declared.filter(|d| {
+        redirected.is_none() && d.matches_route(&route.provider, &route.model, &route.endpoint)
+    });
+    let named = redirected.as_ref().unwrap_or(route);
+    call.pricing = Some(
+        declared
+            .map_or_else(|| named.observation(), DeclaredTariff::observation)
+            .to_string(),
     );
-    call.pricing = Some(route.observation().to_string());
-    let declared =
-        declared.filter(|d| d.matches_route(&route.provider, &route.model, &route.endpoint));
-    if let Some(d) = declared {
-        call.pricing = Some(d.observation().to_string());
-    }
-    let Some(usage) = &call.usage else {
+    let Some(meters) = call.usage.as_ref().and_then(meters) else {
         return call;
     };
-    let Some(written) = cache_writes(usage) else {
-        return call;
-    };
-    let (input, output, cached) = (
-        usage.input_tokens,
-        usage.output_tokens,
-        usage.cache_read_tokens.unwrap_or(0),
-    );
-    // The route answered when the reply names its model or one its tariff serves.
-    let answered = call
-        .route
-        .as_ref()
-        .zip(call.response_model.as_deref())
-        .is_some_and(|(observed, model)| observed.answered_by(model));
-    if !call.usage_complete
-        || !answered
-        || cached
-            .checked_add(written)
-            .is_none_or(|subsets| subsets > input)
-    {
+    if !call.usage_complete || !answers {
         return call;
     }
     if let Some(charge) =
-        reported.filter(|_| official(&route.provider, &route.model, &route.endpoint))
+        reported.filter(|_| official(&named.provider, &named.model, &named.endpoint))
     {
         // The provider's own account charge for complete usage settles the call:
         // it outranks every catalog or declared estimate, cache writes included.
         call.estimated_usd = Some(charge);
-        call.pricing = Some(crate::wire::admission::reported_charge_observation(route).to_string());
+        call.pricing = Some(crate::wire::admission::reported_charge_observation(named).to_string());
         return call;
     }
     if let Some(d) = declared {
         // A declared tariff states no cache-write rate: a call that wrote stays unknown.
+        let (input, output, cached, written) = meters;
         if written == 0 {
             call.estimated_usd = d
                 .price_native(input, output, cached)
                 .filter(|_| d.currency() == "USD")
                 .map(Cost::new);
         }
-    } else if let Some(tariff) = tariff {
-        // An admission tariff prices a write only at the write rate it states, and only an
-        // input within the context it admits: a longer prompt may bill at another tier
-        // (Claude Haiku 5.5 above 100,000 tokens), so its charge stays unknown.
-        call.estimated_usd = tariff
-            .price_written(input, output, cached, written)
-            .filter(|_| input <= tariff.context_tokens);
-    } else {
-        catalog_estimate(&mut call, route, (input, output, cached, written));
+        return call;
     }
+    // A route's own name may be billed at another row too: the dearer one counts.
+    let dearer = (redirected.is_none())
+        .then(|| route.dearer(answered, meters))
+        .flatten();
+    let billed = dearer.as_ref().unwrap_or(named);
+    call.estimated_usd = estimate(billed, meters);
+    call.pricing = Some(provenance(billed, call.estimated_usd.is_some()).to_string());
     call
 }
 
-/// The vendored snapshot remains the owner of other exact first-party rows; a cache write
-/// prices at the row's own write rate, the 5-minute one (the only TTL Nika asks for). The
-/// estimate names the snapshot pin it read.
-fn catalog_estimate(
-    call: &mut InferenceCall,
-    route: &BillingRoute,
-    (input, output, cached, written): (u64, u64, u64, u64),
-) {
-    call.estimated_usd = snapshot_estimate(route, input, output, cached, written);
-    if call.estimated_usd.is_some() {
-        let pin = nika_catalog::pricing_snapshot();
-        call.pricing = Some(
-            serde_json::json!({
-                "route": route, "kind": "catalog_estimate_not_invoice",
-                "currency": "USD", "source": pin.source, "as_of": pin.as_of,
-                "source_sha256_16": pin.source_sha256_16,
-                "table_schema": nika_catalog::PRICING_SCHEMA
-            })
-            .to_string(),
-        );
+/// The route as the call records it, with the names that answer it beside its own: those its
+/// tariff serves, its own in another spelling and, for a retired name, the model that answers it.
+fn identity(route: &BillingRoute, answered: Option<&str>, redirected: bool) -> InferenceRoute {
+    let (provider, model) = (route.provider.clone(), route.model.clone());
+    let served = route.tariff().map_or(&[][..], |t| t.served_models);
+    let other = answered.filter(|name| {
+        (redirected || spells(name, &route.model)) && *name != route.model && !served.contains(name)
+    });
+    let served = (served.iter().copied()).chain(other).map(str::to_owned);
+    InferenceRoute::new(provider, model, route.endpoint.clone())
+        .with_served_models(served.collect())
+}
+
+/// Whether `name`, as a reply writes it, is `model`: behind a `models/` prefix, in another letter
+/// case, or followed by its release (`-001`, `-0731`, `-20251001`, `-2024-08-06`). Any other
+/// suffix names another model.
+fn spells(name: &str, model: &str) -> bool {
+    let Some((head, release)) = bare(name).split_at_checked(model.len()) else {
+        return false;
+    };
+    head.eq_ignore_ascii_case(model)
+        && (release.is_empty() || release.strip_prefix('-').is_some_and(is_release))
+}
+
+/// `name` without the `models/` prefix of a Gemini resource name.
+fn bare(name: &str) -> &str {
+    match name.split_once('/') {
+        Some((prefix, rest)) if prefix.eq_ignore_ascii_case("models") => rest,
+        _ => name,
     }
+}
+
+/// A release number or date, as providers write one after a model's name.
+fn is_release(suffix: &str) -> bool {
+    let dashed = suffix.len() == 10;
+    (dashed || matches!(suffix.len(), 3 | 4 | 8))
+        && (suffix.bytes().enumerate()).all(|(at, byte)| match at {
+            4 | 7 if dashed => byte == b'-',
+            _ => byte.is_ascii_digit(),
+        })
+}
+
+/// The input, output, cache-read and cache-written tokens of one usage.
+type Meters = (u64, u64, u64, u64);
+
+/// The meters of `usage`; `None` when they contradict each other.
+fn meters(usage: &TokenUsage) -> Option<Meters> {
+    let (cached, written) = (usage.cache_read_tokens.unwrap_or(0), cache_writes(usage)?);
+    (cached.checked_add(written)? <= usage.input_tokens).then_some((
+        usage.input_tokens,
+        usage.output_tokens,
+        cached,
+        written,
+    ))
+}
+
+/// What the catalogue prices `meters` at on `route`. An admission tariff prices a write only at
+/// the write rate it states, and only an input within the context it admits: a longer prompt may
+/// bill at another tier (Claude Haiku 5.5 above 100,000 tokens), so its charge stays unknown.
+/// The vendored snapshot remains the owner of other exact first-party rows, within the prompt
+/// their one rate covers ([`longest_prompt`]); a cache write prices at the row's own write rate,
+/// the 5-minute one (the only TTL Nika asks for).
+fn estimate(route: &BillingRoute, meters: Meters) -> Option<Cost> {
+    let (input, output, cached, written) = meters;
+    let Some(tariff) = route.tariff() else {
+        return snapshot_estimate(route, meters);
+    };
+    (tariff.price_written(input, output, cached, written))
+        .filter(|_| input <= tariff.context_tokens)
+}
+
+/// The provenance of a catalogue price: the tariff, or the snapshot pin it read.
+fn provenance(route: &BillingRoute, priced: bool) -> serde_json::Value {
+    if !priced || route.tariff().is_some() {
+        return route.observation();
+    }
+    let pin = nika_catalog::pricing_snapshot();
+    serde_json::json!({
+        "route": route, "kind": "catalog_estimate_not_invoice",
+        "currency": "USD", "source": pin.source, "as_of": pin.as_of,
+        "source_sha256_16": pin.source_sha256_16,
+        "table_schema": nika_catalog::PRICING_SCHEMA
+    })
 }
 
 /// The tokens a call wrote to the provider's cache, in whichever meter its wire reports them
@@ -139,30 +185,101 @@ pub(crate) fn cache_writes(usage: &TokenUsage) -> Option<u64> {
 }
 
 /// Whether `endpoint` is `provider`'s own seeded endpoint for `model`, never a
-/// configured override or gateway. Two wires seed a stem and append the path they call.
+/// configured override or gateway.
 pub(crate) fn official(provider: &str, model: &str, endpoint: &str) -> bool {
+    crate::profile::seed()
+        .iter()
+        .any(|p| p.id == provider && called(p, model) == endpoint)
+}
+
+/// The URL a profile's wire calls for `model` at its seeded endpoint. Two wires seed a stem and
+/// append the path they call.
+fn called(p: &crate::profile::Profile, model: &str) -> String {
     use crate::profile::WireFormat;
-    crate::profile::seed().iter().any(|p| {
-        let stem = p.base_url.trim_end_matches('/');
-        p.id == provider
-            && match p.wire {
-                WireFormat::Gemini => endpoint == format!("{stem}/models/{model}:generateContent"),
-                WireFormat::SystemOne => endpoint == format!("{stem}{}", crate::system_one::PATH),
-                _ => p.base_url == endpoint,
-            }
-    })
+    let stem = p.base_url.trim_end_matches('/');
+    match p.wire {
+        WireFormat::Gemini => format!("{stem}/models/{model}:generateContent"),
+        WireFormat::SystemOne => format!("{stem}{}", crate::system_one::PATH),
+        _ => p.base_url.to_owned(),
+    }
+}
+
+impl BillingRoute {
+    /// This route for another `model` of its provider, on the provider's own endpoint only
+    /// (seeded, or as its wire calls it): a gateway serves models of its own.
+    fn sibling(&self, model: &str) -> Option<Self> {
+        let own = (crate::profile::seed().into_iter()).find(|p| p.id == self.provider)?;
+        let endpoint = if self.endpoint == own.base_url {
+            self.endpoint.clone()
+        } else if self.endpoint == called(&own, &self.model) {
+            called(&own, model)
+        } else {
+            return None;
+        };
+        Self::new(self.provider.clone(), model.to_owned(), endpoint)
+    }
+
+    /// The route of the model that answers this route's retired name, as its provider's page
+    /// says (#1737).
+    fn replacement(&self) -> Option<Self> {
+        self.sibling(crate::profile::redirect(&self.provider, &self.model)?)
+    }
+
+    /// The route that prices a reply naming `answered`, when this route's model is retired and
+    /// its provider's page says that `answered` answers its name (#1737). `None` for any other
+    /// name, which the route's own model and tariff judge as before.
+    pub(crate) fn redirected(&self, answered: Option<&str>) -> Option<Self> {
+        self.replacement()
+            .filter(|other| answered == Some(other.model.as_str()))
+    }
+
+    /// The route whose row prices `meters` above this one's, for a reply that names this route's
+    /// own model as `named`. The model that answers a retired name may have answered under the
+    /// old one (its page says so, the reply does not), and a dated name may have a row of its
+    /// own: a cap counts the dearer price, never the cheaper. `None` when this route's own price
+    /// is the dearest, or unknown.
+    fn dearer(&self, named: Option<&str>, meters: Meters) -> Option<Self> {
+        let own = estimate(self, meters)?;
+        // A release is digits: with it, the route's own spelling finds the row in any letter case.
+        let release = named.and_then(|name| bare(name).get(self.model.len()..));
+        let dated = release.and_then(|release| self.sibling(&format!("{}{release}", self.model)));
+        ([self.replacement(), dated].into_iter().flatten())
+            .filter_map(|other| Some((estimate(&other, meters)?, other)))
+            .filter(|(cost, _)| *cost > own)
+            .max_by_key(|(cost, _)| *cost)
+            .map(|(_, other)| other)
+    }
+
+    /// The route of the model that answers this retired name, when it prices `usage` above this
+    /// one: what a reply that keeps the old name counts at ([`Self::dearer`]).
+    pub(crate) fn dearer_replacement(&self, usage: &TokenUsage) -> Option<Self> {
+        self.dearer(None, meters(usage)?)
+    }
+}
+
+/// The longest prompt a snapshot row prices: past it the vendor bills the whole request at a
+/// higher rate than the one the row carries. As the vendors' pages say on 2026-12-22, that is
+/// 272,000 input tokens on `OpenAI`'s models with a window of 1,050,000
+/// (<https://developers.openai.com/api/docs/pricing>), and 200,000 on Google's Pro models
+/// (<https://ai.google.dev/gemini-api/docs/pricing>); models.dev, the snapshot's source, gives its
+/// Deep Research models the same two rates.
+fn longest_prompt(row: &ModelPricing) -> u64 {
+    let name = row.model_pattern;
+    match row.provider {
+        "openai" if row.context_window_tokens == Some(1_050_000) => 272_000,
+        "google" if name.contains("-pro") || name.starts_with("deep-research-") => 200_000,
+        _ => u64::MAX,
+    }
 }
 
 fn snapshot_estimate(
     route: &BillingRoute,
-    input: u64,
-    output: u64,
-    cached: u64,
-    written: u64,
+    (input, output, cached, written): Meters,
 ) -> Option<Cost> {
     let row = nika_catalog::find_pricing_scoped(&route.provider, &route.model)?;
     if !official(&route.provider, &route.model, &route.endpoint)
         || row.model_pattern != route.model
+        || input > longest_prompt(row)
         || (cached > 0 && row.cache_read_per_million.is_none())
         || (written > 0 && row.cache_write_per_million.is_none())
     {

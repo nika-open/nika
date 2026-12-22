@@ -102,7 +102,8 @@ pub struct ProviderExport {
     pub resolves: bool,
     /// Typed capability/deployment/economics tags, kebab-case.
     pub tags: Vec<&'static str>,
-    /// Known models (nickname → wire id) with resolved capabilities.
+    /// Known models (nickname → wire id) with resolved capabilities. A model
+    /// its provider retired is not one to offer, so it is left out.
     pub models: Vec<ModelExport>,
 }
 
@@ -222,8 +223,18 @@ fn provider_export(p: &Provider) -> ProviderExport {
         // No claim here — `with_resolvable` is the only setter.
         resolves: false,
         tags: p.tags.iter().map(|t| t.as_str()).collect(),
-        models: p.models.iter().map(|m| model_export(p.id, m)).collect(),
+        models: (p.models.iter())
+            .filter(|m| !is_retired(p.id, m.model))
+            .map(|m| model_export(p.id, m))
+            .collect(),
     }
+}
+
+/// A model its provider retired is recognised and refused, never offered.
+fn is_retired(provider: &str, wire: &str) -> bool {
+    crate::model_facts(provider, wire)
+        .and_then(|facts| facts.lifecycle)
+        .is_some_and(|life| life.retired)
 }
 
 /// Project one model entry — capabilities resolved against the WIRE id
@@ -333,7 +344,35 @@ mod tests {
         }
     }
 
-    /// B18 / issue 1306: the human cell prints pasteable ids (`xai/grok-3`),
+    /// #1737 · #2511: no listing offers a model its provider retired. Its row stays in the
+    /// catalogue, so its name is still recognised.
+    #[cfg(feature = "providers")]
+    #[test]
+    fn a_retired_model_is_recognised_and_never_offered() {
+        let export = catalog_export();
+        for (provider, wire) in [
+            ("xai", "grok-3"),
+            ("openai", "gpt-5-mini"),
+            ("gemini", "gemini-2.5-flash"),
+            ("gemini", "gemini-2.5-pro"),
+            ("gemini", "gemini-4-argon"),
+            ("openrouter", "stepfun/step-5-preview"),
+            ("openrouter", "tencent/hy4-preview"),
+        ] {
+            let life = crate::model_facts(provider, wire)
+                .and_then(|facts| facts.lifecycle)
+                .expect("a recorded lifecycle");
+            assert!(life.retired, "{provider}/{wire}");
+            let row = (export.providers.iter())
+                .find(|p| p.id == provider)
+                .expect("the provider is listed");
+            let offered = |name: &str| row.models.iter().any(|m| m.model == name);
+            assert!(!offered(wire), "{provider}/{wire} is offered");
+            assert!(offered(life.successor), "{provider}/{}", life.successor);
+        }
+    }
+
+    /// B18 / issue 1306: the human cell prints pasteable ids (`xai/grok-4.7`),
     /// not only a count, and gpt-4o-mini has entered the openai row.
     #[test]
     fn human_model_ids_print_the_wire_names() {
@@ -345,12 +384,12 @@ mod tests {
             .expect("xai");
         let ids = xai.human_model_ids();
         assert!(
-            ids.contains("xai/grok-3"),
+            ids.contains("xai/grok-4.7"),
             "xai prints the pasteable id, not only a count: {ids}"
         );
         assert!(
-            xai.models.iter().any(|m| m.paste_id == "xai/grok-3"),
-            "JSON/API paste_id is xai/grok-3: {:?}",
+            xai.models.iter().any(|m| m.paste_id == "xai/grok-4.7"),
+            "JSON/API paste_id is xai/grok-4.7: {:?}",
             xai.models.iter().map(|m| &m.paste_id).collect::<Vec<_>>()
         );
         let openai = export
@@ -390,6 +429,24 @@ mod tests {
             1,
             "the human listing names the aliased wire once"
         );
+    }
+
+    /// A row says how its model answers only when that is not with text.
+    #[test]
+    fn only_a_decision_model_states_its_interface() {
+        let export = catalog_export();
+        let stated = |paste_id: &str| {
+            export
+                .providers
+                .iter()
+                .flat_map(|p| &p.models)
+                .find(|m| m.paste_id == paste_id)
+                .map(|m| m.interface)
+        };
+        assert_eq!(stated("mock/decision"), Some(Some("decision")));
+        assert_eq!(stated("typesafe/jev-1.14.0"), Some(Some("decision")));
+        assert_eq!(stated("mock/echo"), Some(None));
+        assert_eq!(stated("xai/grok-4.7"), Some(None));
     }
 
     /// A strongest model is a listed wire of its provider and travels with the
@@ -435,7 +492,7 @@ mod tests {
         assert_eq!(by_id("gemini")["strongest_model"], "gemini-4-carbon");
         assert_eq!(by_id("openai")["strongest_model"], "gpt-6.3-astra");
         assert_eq!(by_id("xai")["strongest_model"], "grok-4.7");
-        assert_eq!(by_id("anthropic")["strongest_model_as_of"], "2026-12-19");
+        assert_eq!(by_id("anthropic")["strongest_model_as_of"], "2026-12-22");
         assert!(
             by_id("ollama")["strongest_model"].is_null(),
             "a local runtime names no strongest model",

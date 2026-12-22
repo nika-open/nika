@@ -204,6 +204,8 @@ pub fn nika_builtin::permits::FsBoundary::keeping(self, files: alloc::vec::Vec<n
 pub fn nika_builtin::permits::FsBoundary::reserving(self, places: alloc::vec::Vec<std::path::PathBuf>) -> Self
 pub fn nika_builtin::permits::FsBoundary::unbounded() -> Self
 pub fn nika_builtin::permits::FsBoundary::withholding(self, files: alloc::vec::Vec<nika_builtin::permits::WithheldFile>, environ: bool) -> Self
+impl nika_builtin::permits::FsBoundary
+pub fn nika_builtin::permits::FsBoundary::under(self, lineage: &nika_cap::grant_path::Lineage) -> Self
 impl core::clone::Clone for nika_builtin::permits::FsBoundary
 pub fn nika_builtin::permits::FsBoundary::clone(&self) -> nika_builtin::permits::FsBoundary
 impl core::default::Default for nika_builtin::permits::FsBoundary
@@ -492,9 +494,12 @@ impl<T> typenum::type_operators::Same for nika_builtin::write_origins::WriteOrig
 pub type nika_builtin::write_origins::WriteOrigin::Output = T
 #[non_exhaustive] pub struct nika_builtin::write_origins::CreatedFile
 pub nika_builtin::write_origins::CreatedFile::identity: nika_kernel_core::io::fs::FileIdentity
+pub nika_builtin::write_origins::CreatedFile::left: core::option::Option<[u8; 32]>
 pub nika_builtin::write_origins::CreatedFile::len: u64
 pub nika_builtin::write_origins::CreatedFile::report: core::option::Option<[u8; 32]>
 impl nika_builtin::write_origins::CreatedFile
+pub fn nika_builtin::write_origins::CreatedFile::leaving(self, sha256: &str) -> Self
+pub fn nika_builtin::write_origins::CreatedFile::left_hex(&self) -> core::option::Option<alloc::string::String>
 pub const fn nika_builtin::write_origins::CreatedFile::new(identity: nika_kernel_core::io::fs::FileIdentity, len: u64) -> Self
 pub const fn nika_builtin::write_origins::CreatedFile::with_report(self, digest: [u8; 32]) -> Self
 impl core::clone::Clone for nika_builtin::write_origins::CreatedFile
@@ -544,10 +549,19 @@ pub type nika_builtin::write_origins::CreatedFile::Output = T
 pub struct nika_builtin::write_origins::WriteOrigins
 impl nika_builtin::write_origins::WriteOrigins
 pub fn nika_builtin::write_origins::WriteOrigins::adopt(&self, path: &str, file: core::option::Option<nika_builtin::write_origins::CreatedFile>)
+pub fn nika_builtin::write_origins::WriteOrigins::adopted(&self) -> alloc::vec::Vec<alloc::string::String>
+pub fn nika_builtin::write_origins::WriteOrigins::children(&self) -> alloc::vec::Vec<alloc::string::String>
 pub fn nika_builtin::write_origins::WriteOrigins::new(staging: std::path::PathBuf) -> Self
+pub fn nika_builtin::write_origins::WriteOrigins::of_child(caller: &alloc::sync::Arc<Self>) -> Self
 pub fn nika_builtin::write_origins::WriteOrigins::origin(&self, path: &str) -> core::option::Option<nika_builtin::write_origins::WriteOrigin>
 pub fn nika_builtin::write_origins::WriteOrigins::staging(&self) -> &std::path::Path
 pub fn nika_builtin::write_origins::WriteOrigins::traced_in(self, traces: std::path::PathBuf) -> Self
+impl nika_builtin::write_origins::WriteOrigins
+pub fn nika_builtin::write_origins::WriteOrigins::copied(&self, path: &str, sha256: &str)
+pub fn nika_builtin::write_origins::WriteOrigins::resumes(&self)
+pub fn nika_builtin::write_origins::WriteOrigins::served(&self, tool: &str, args: &serde_json::value::Value, output: &serde_json::value::Value)
+pub fn nika_builtin::write_origins::WriteOrigins::uncopied(&self) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
+pub fn nika_builtin::write_origins::WriteOrigins::unseen(&self) -> alloc::vec::Vec<(alloc::string::String, std::path::PathBuf)>
 impl core::fmt::Debug for nika_builtin::write_origins::WriteOrigins
 pub fn nika_builtin::write_origins::WriteOrigins::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<D> owo_colors::OwoColorize for nika_builtin::write_origins::WriteOrigins
@@ -902,9 +916,12 @@ impl<T> typenum::type_operators::Same for nika_builtin::ConnectionEcho
 pub type nika_builtin::ConnectionEcho::Output = T
 #[non_exhaustive] pub struct nika_builtin::CreatedFile
 pub nika_builtin::CreatedFile::identity: nika_kernel_core::io::fs::FileIdentity
+pub nika_builtin::CreatedFile::left: core::option::Option<[u8; 32]>
 pub nika_builtin::CreatedFile::len: u64
 pub nika_builtin::CreatedFile::report: core::option::Option<[u8; 32]>
 impl nika_builtin::write_origins::CreatedFile
+pub fn nika_builtin::write_origins::CreatedFile::leaving(self, sha256: &str) -> Self
+pub fn nika_builtin::write_origins::CreatedFile::left_hex(&self) -> core::option::Option<alloc::string::String>
 pub const fn nika_builtin::write_origins::CreatedFile::new(identity: nika_kernel_core::io::fs::FileIdentity, len: u64) -> Self
 pub const fn nika_builtin::write_origins::CreatedFile::with_report(self, digest: [u8; 32]) -> Self
 impl core::clone::Clone for nika_builtin::write_origins::CreatedFile
@@ -959,6 +976,8 @@ pub fn nika_builtin::permits::FsBoundary::keeping(self, files: alloc::vec::Vec<n
 pub fn nika_builtin::permits::FsBoundary::reserving(self, places: alloc::vec::Vec<std::path::PathBuf>) -> Self
 pub fn nika_builtin::permits::FsBoundary::unbounded() -> Self
 pub fn nika_builtin::permits::FsBoundary::withholding(self, files: alloc::vec::Vec<nika_builtin::permits::WithheldFile>, environ: bool) -> Self
+impl nika_builtin::permits::FsBoundary
+pub fn nika_builtin::permits::FsBoundary::under(self, lineage: &nika_cap::grant_path::Lineage) -> Self
 impl core::clone::Clone for nika_builtin::permits::FsBoundary
 pub fn nika_builtin::permits::FsBoundary::clone(&self) -> nika_builtin::permits::FsBoundary
 impl core::default::Default for nika_builtin::permits::FsBoundary
@@ -1576,10 +1595,19 @@ pub type nika_builtin::permits::WithheldFile::Output = T
 pub struct nika_builtin::WriteOrigins
 impl nika_builtin::write_origins::WriteOrigins
 pub fn nika_builtin::write_origins::WriteOrigins::adopt(&self, path: &str, file: core::option::Option<nika_builtin::write_origins::CreatedFile>)
+pub fn nika_builtin::write_origins::WriteOrigins::adopted(&self) -> alloc::vec::Vec<alloc::string::String>
+pub fn nika_builtin::write_origins::WriteOrigins::children(&self) -> alloc::vec::Vec<alloc::string::String>
 pub fn nika_builtin::write_origins::WriteOrigins::new(staging: std::path::PathBuf) -> Self
+pub fn nika_builtin::write_origins::WriteOrigins::of_child(caller: &alloc::sync::Arc<Self>) -> Self
 pub fn nika_builtin::write_origins::WriteOrigins::origin(&self, path: &str) -> core::option::Option<nika_builtin::write_origins::WriteOrigin>
 pub fn nika_builtin::write_origins::WriteOrigins::staging(&self) -> &std::path::Path
 pub fn nika_builtin::write_origins::WriteOrigins::traced_in(self, traces: std::path::PathBuf) -> Self
+impl nika_builtin::write_origins::WriteOrigins
+pub fn nika_builtin::write_origins::WriteOrigins::copied(&self, path: &str, sha256: &str)
+pub fn nika_builtin::write_origins::WriteOrigins::resumes(&self)
+pub fn nika_builtin::write_origins::WriteOrigins::served(&self, tool: &str, args: &serde_json::value::Value, output: &serde_json::value::Value)
+pub fn nika_builtin::write_origins::WriteOrigins::uncopied(&self) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
+pub fn nika_builtin::write_origins::WriteOrigins::unseen(&self) -> alloc::vec::Vec<(alloc::string::String, std::path::PathBuf)>
 impl core::fmt::Debug for nika_builtin::write_origins::WriteOrigins
 pub fn nika_builtin::write_origins::WriteOrigins::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<D> owo_colors::OwoColorize for nika_builtin::write_origins::WriteOrigins

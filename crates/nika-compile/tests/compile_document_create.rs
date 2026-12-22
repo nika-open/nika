@@ -554,6 +554,7 @@ async fn an_open_endpoint_becomes_a_question_and_the_answer_round_binds_the_docu
             "const.webhook_endpoint",
             "\"https://hooks.example.org/digest\"",
         )
+        .answer("effect.send.approval", "\"automatic\"")
         .with_plan(plan);
     let done = create(&answered, &author).await;
     assert_eq!(author.count(), 2, "no author call in the answer round");
@@ -1300,8 +1301,9 @@ fn dropped() -> String {
 /// asked), with no further round.
 #[tokio::test]
 async fn a_gap_first_declared_after_a_refusal_is_told_back_once_with_its_refusal() {
-    let request =
-        CompileRequest::create(STOCK_INTENT).with_authoring_policy(policy(NativeMode::Escalate));
+    let request = CompileRequest::create(STOCK_INTENT)
+        .with_authoring_policy(policy(NativeMode::Escalate))
+        .answer("effect.send.approval", "\"automatic\"");
     let restored = stock("\"127.0.0.1\"");
     let author = Author::new(vec![written(&stock("")), dropped(), written(&restored)]);
     let out = create(&request, &author).await;

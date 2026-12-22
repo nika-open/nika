@@ -509,9 +509,12 @@ fn nothing_named_attaches_the_embedded_release_composed_for_the_intent() {
     let pack = request.authoring_knowledge.expect("attached");
     assert_eq!(
         pack.identity["snapshot_sha256"],
-        "b9406fa6606b4c9656f72e9fe5d5898dc3842b7cf13804ad9a9f053a2568b004"
+        "6793e59ef58c77850e30cb848b27fb3371b8d9290d21492ccd953fdc61328c82"
     );
-    assert_eq!(pack.identity["verification"]["policy"]["id"], "policy-r2");
+    assert_eq!(
+        pack.identity["verification"]["policy"]["id"],
+        "policy-additive-1"
+    );
     let direct = bundled::admit(Some(&bundled::identity().unwrap()))
         .unwrap()
         .pack(intent, Some("heldout"))

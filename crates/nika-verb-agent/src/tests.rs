@@ -882,6 +882,39 @@ async fn ssrf_floor_refusal_fails_the_loop_unfed_back() {
 }
 
 #[tokio::test]
+async fn a_connection_refusal_fails_the_loop_unfed_back() {
+    // The three laws of a connection request (spec 05 · `security_error`):
+    // it left its connection, set a header kept for the operator, or its
+    // answer carried the credential. The model is told none of them.
+    for code in ["NIKA-SEC-017", "NIKA-SEC-018", "NIKA-SEC-019"] {
+        let r = rig(
+            MockProvider::new("mock").enqueue_response(tool_use_response(
+                "c1",
+                "nika:fetch",
+                serde_json::json!({"connection": "crm", "path": "/notes"}),
+            )),
+            MockToolExecutor::new().enqueue_ok(
+                ToolResult::error("c1", "refused by the connection").with_error_meta(
+                    nika_kernel::runtime::tool_executor::ToolErrorMeta::new(
+                        Some(code.to_owned()),
+                        false,
+                    ),
+                ),
+            ),
+            vec![def("nika:fetch")],
+        );
+        let mut input = AgentInput::new("read the notes");
+        input.tools = vec!["nika:fetch".to_owned()];
+        let err = r.verb.run(input).await.expect_err("security stop");
+        assert!(
+            matches!(&err, VerbAgentError::SecurityBoundary { code: said, .. } if said == code),
+            "{code}: {err:?}"
+        );
+        assert_eq!(r.provider.captured_requests().len(), 1, "{code}");
+    }
+}
+
+#[tokio::test]
 async fn a_credential_store_or_state_folder_refusal_fails_the_loop_unfed_back() {
     // NIKA-AUTH-012 (a credential store, the engine's own folder) and
     // NIKA-AUTH-013 (the state folder law) are boundary codes too: the same

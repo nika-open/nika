@@ -375,12 +375,17 @@ fn till_record() -> Value {
 /// judge settles it (Q2, R4 A11).
 #[tokio::test]
 async fn a_seat_typed_rule_replays_only_as_the_law_that_admitted_it() {
-    let out = replay(TILL, till_record());
+    // Its send is answered: what is left open is the rule's own.
+    let request = |record: Value| {
+        (CompileRequest::create(TILL).with_plan(record))
+            .answer("effect.send.approval", "\"automatic\"")
+    };
+    let replay = |record: Value| compile(&request(record)).unwrap();
+    let out = replay(till_record());
     assert_eq!(out.status, CompileStatus::Incomplete, "{out:#?}");
     let open = &out.provenance.decision.as_ref().unwrap()["pending"]["open"];
     assert_eq!(open[0]["witness"], "unverified", "{open:#}");
-    let request = CompileRequest::create(TILL).with_plan(till_record());
-    let judged = judged_replay(&request).await;
+    let judged = judged_replay(&request(till_record())).await;
     assert_eq!(judged.status, CompileStatus::Ready, "{judged:#?}");
     assert_eq!(judged.candidate, out.candidate);
     let aggregation = |record: &mut Value, key: &str, value: Value| {
@@ -403,7 +408,7 @@ async fn a_seat_typed_rule_replays_only_as_the_law_that_admitted_it() {
     for (name, mutate) in forged {
         let mut record = till_record();
         mutate(&mut record);
-        let message = refused(name, &replay(TILL, record));
+        let message = refused(name, &replay(record));
         assert!(
             message.contains("the number of tickets and the sum of amount_cents"),
             "{name}: {message}"
@@ -418,7 +423,7 @@ async fn a_seat_typed_rule_replays_only_as_the_law_that_admitted_it() {
     for (key, value) in [("op", json!("max")), ("field", json!("ticket"))] {
         let mut record = till_record();
         aggregation(&mut record, key, value);
-        let out = replay(TILL, record);
+        let out = replay(record);
         assert_eq!(
             out.status,
             CompileStatus::Incomplete,

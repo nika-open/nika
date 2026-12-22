@@ -114,26 +114,41 @@ fn keychain_secret_item() -> Option<String> {
         .clone()
 }
 
-/// Whether `nika key init` would clobber a keychain item: either run-key item
-/// is there, read from attributes alone (no data, no prompt). A process that
-/// writes the keychain (a signed release) reads an unknown answer (a locked
-/// keychain) as occupied: it never overwrites what it could not see. A test
+/// Whether the keychain stops `nika key init`, which would clobber an item of
+/// it, or mint a key beside one: either run-key item is there, or the keychain
+/// did not say (locked). Read from attributes alone, never the data. A test
 /// binary, a resident and the keychain off never ask.
-pub(crate) fn keychain_may_be_occupied() -> bool {
-    let keychain = keychain_use();
-    if !matches!(
-        keychain,
-        KeychainUse::Opened | KeychainUse::AdHoc | KeychainUse::NoTerminal
-    ) {
-        return false;
+fn keychain_stops_init() -> Option<signing::InitStop> {
+    init_stop(
+        keychain_use(),
+        cfg!(target_os = "macos"),
+        signing::init_item,
+    )
+}
+
+/// [`keychain_stops_init`], pure over who this process is, its platform
+/// and what the keychain says of an item (`None`: it did not say), which is
+/// asked only where it may be. macOS answers a process that does not open its
+/// keychain; another platform's store answers only one that opens it, so
+/// without a terminal there it is not asked and the key goes to the files.
+fn init_stop(
+    keychain: KeychainUse,
+    macos: bool,
+    item: impl Fn(&str) -> Option<signing::KeychainItem>,
+) -> Option<signing::InitStop> {
+    let asks = match keychain {
+        KeychainUse::Opened => true,
+        KeychainUse::AdHoc | KeychainUse::NoTerminal => macos,
+        KeychainUse::Off | KeychainUse::TestBinary | KeychainUse::Resident => false,
+    };
+    if !asks {
+        return None;
     }
-    [KEYRING_USER, KEYRING_USER_PUB].into_iter().any(|user| {
-        match signing::keychain_item(KEYRING_SERVICE, user) {
-            Some(signing::KeychainItem::Present(_)) => true,
-            Some(signing::KeychainItem::Absent) => false,
-            None => keychain == KeychainUse::Opened,
-        }
-    })
+    let said = [KEYRING_USER, KEYRING_USER_PUB].map(item);
+    if (said.iter().flatten()).any(|item| *item != signing::KeychainItem::Absent) {
+        return Some(signing::InitStop::Key);
+    }
+    (said.iter().any(Option::is_none)).then_some(signing::InitStop::NoAnswer)
 }
 
 /// Whether the OS keychain may be consulted at all · `NIKA_KEYCHAIN=off` skips it.
@@ -914,15 +929,17 @@ pub fn key_init_placed(force: bool) -> Result<(String, KeyPlace), String> {
         )
     {
         return Err(
-            "the keychain holds a run-key, which this process does not open (a signed release on a terminal signs with it): `nika key align` from there gives every build that key; `--force` mints a second key for the builds that do not open the keychain"
+            "the keychain holds a run-key, which this process does not open: `NIKA_KEYCHAIN=off nika key init` mints a second one in ~/.nika/keys, for the runs that do not open the keychain, and leaves the first as it is"
                 .to_owned(),
         );
     }
-    if !force && key_files::occupied(explicit.as_ref()) {
-        return Err(
-            "run-signing key material already exists — inspect or restore the pair; `--force` explicitly replaces it"
-                .to_owned(),
-        );
+    if !force {
+        // An explicit pair never goes to the keychain, so it is not asked then.
+        let keychain = (explicit.is_none().then(keychain_stops_init)).flatten();
+        let files = || key_files::occupied(explicit.as_ref()).then_some(signing::InitStop::Key);
+        if let Some(stop) = keychain.or_else(files) {
+            return Err(stop.refusal().to_owned());
+        }
     }
     let pair = minisign::KeyPair::generate_encrypted_keypair(Some(key_password()))
         .map_err(|e| format!("key generation failed: {e}"))?;
@@ -1020,7 +1037,7 @@ pub fn key_align() -> Result<Alignment, String> {
     }
     if keychain_use() != KeychainUse::Opened {
         return Err(
-            "this process does not open the keychain: run `nika key align` from a signed release, on a terminal"
+            "this process does not open the keychain, so it has no key to copy (`nika doctor` says why): on Linux, run it on a terminal; anywhere, `NIKA_KEYCHAIN=off nika key init` mints a key in ~/.nika/keys"
                 .to_owned(),
         );
     }
@@ -1185,10 +1202,11 @@ pub struct SealTeardown {
     pub memory_rejected: Vec<crate::memory::RejectedEntry>,
     /// The quarantine fold (F-P14 · NEP-0017 · « obligation de fin — la
     /// dette du run »): where the failed run's semi-written outputs
-    /// moved (`{dir, outputs: [{path, quarantined_to} | {path, error,
-    /// action}]}`), pre-shaped by the caller. Rides the FAILURE lane
-    /// only — a clean or paused run attests nothing (the key stays
-    /// OUT); the saga/compensation palier is declared P2.
+    /// moved (`{dir, outputs: [{path, quarantined_to, written_sha256} |
+    /// {path, error, action}]}`), pre-shaped by the caller. Rides the FAILURE
+    /// lane, and any end of a resumed run that replaced or removed bytes it
+    /// did not know — any other run attests nothing (the key stays OUT); the
+    /// saga/compensation palier is declared P2.
     pub quarantine: Option<serde_json::Value>,
 }
 
@@ -2265,6 +2283,71 @@ mod tests {
         ] {
             assert!(!init_splits_identity(other, Some(true)), "{other:?}");
         }
+    }
+
+    /// `nika key init` over who asks, what the keychain says of the two items
+    /// and the platform. An empty keychain never stops it; an item, or no
+    /// answer, does, on macOS also for a process that does not open it. No
+    /// answer is never said to be a key, nor `--force` its repair.
+    #[test]
+    fn init_stops_at_a_keychain_key_or_no_answer_and_never_at_an_empty_keychain() {
+        use signing::InitStop;
+        use signing::KeychainItem::{self, Absent, Present};
+        let judged = |keychain, macos, secret: Option<KeychainItem>, public| {
+            init_stop(keychain, macos, |user| {
+                (if user == KEYRING_USER {
+                    &secret
+                } else {
+                    &public
+                })
+                .clone()
+            })
+        };
+        for macos in [true, false] {
+            for keychain in [
+                KeychainUse::Opened,
+                KeychainUse::AdHoc,
+                KeychainUse::NoTerminal,
+            ] {
+                let asks = macos || keychain == KeychainUse::Opened;
+                let case = format!("{keychain:?}, macOS {macos}");
+                assert_eq!(
+                    judged(keychain, macos, Some(Absent), Some(Absent)),
+                    None,
+                    "{case}"
+                );
+                for (secret, public, stop) in [
+                    (Some(Present(None)), Some(Absent), InitStop::Key),
+                    (Some(Absent), Some(Present(None)), InitStop::Key),
+                    (None, Some(Present(None)), InitStop::Key),
+                    (None, Some(Absent), InitStop::NoAnswer),
+                    (Some(Absent), None, InitStop::NoAnswer),
+                    (None, None, InitStop::NoAnswer),
+                ] {
+                    assert_eq!(
+                        judged(keychain, macos, secret, public),
+                        asks.then_some(stop),
+                        "{case}"
+                    );
+                }
+            }
+            for kept in [
+                KeychainUse::Off,
+                KeychainUse::TestBinary,
+                KeychainUse::Resident,
+            ] {
+                let asked = std::cell::Cell::new(false);
+                let stop = init_stop(kept, macos, |_| {
+                    asked.set(true);
+                    None
+                });
+                assert!(stop.is_none() && !asked.get(), "{kept:?} never asks");
+            }
+        }
+        let (key, silent) = (InitStop::Key.refusal(), InitStop::NoAnswer.refusal());
+        assert!(key.contains("already exists") && key.contains("--force"));
+        assert!(silent.contains("unlock it") && silent.contains("NIKA_KEYCHAIN=off"));
+        assert!(!silent.contains("already exists") && !silent.contains("--force"));
     }
 
     /// Every read of a keychain item's data is one of two

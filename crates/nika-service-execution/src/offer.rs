@@ -26,7 +26,7 @@ use nika_schema::raw::{RawAction, RawWorkflow};
 use nika_types::access::{AccessProtocol, AccessRequirement};
 
 pub use nika_harness::offer::{
-    MAX_OFFERED_VALUE_BYTES, cut_on_char_boundary, public_reason, token, tokens,
+    MAX_OFFERED_VALUE_BYTES, cut_on_char_boundary, public_reason, reading_deadline, token, tokens,
 };
 pub use nika_harness::{EffortOffer, ModelOffer, OfferProfile, ServiceTierOffer, SessionOffer};
 
@@ -149,9 +149,10 @@ pub fn offer_targets(wf: &RawWorkflow, report: &CheckReport) -> Vec<OfferTarget>
 ///
 /// # Errors
 ///
-/// What a run on the same route meets before its prompt: the adapter is
-/// absent, silent or outside its pin, its identity or the completion profile
-/// is refused, or the session dies.
+/// What a run on the same route meets before its prompt: the adapter cannot
+/// be started, ends before it answers or is outside its pin, its identity or
+/// the completion profile is refused, or the session dies or does not answer
+/// in time, whichever step was slow.
 pub async fn read_offer(
     seat: &str,
     target: &OfferTarget,

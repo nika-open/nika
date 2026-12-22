@@ -542,3 +542,89 @@ fn a_vision_file_and_a_secondary_read_are_told_the_same_reading() {
     }
     assert_eq!(inferred_fs(&part(&[])).read, ["./in/a.csv"]);
 }
+
+/// A read and a write of `path` under the `permits.fs` written, the document's constants above.
+fn reads_and_writes(consts: &str, fs: &str, path: &str) -> Vec<(String, Option<String>)> {
+    let yaml = format!(
+        "nika: w\n{consts}permits:\n  tools: [\"nika:read\", \"nika:write\"]\n{fs}tasks:\n  \
+         recall:\n    invoke: {{ tool: \"nika:read\", args: {{ path: {path} }} }}\n  keep:\n    \
+         invoke: {{ tool: \"nika:write\", args: {{ path: {path}, content: x }} }}\n"
+    );
+    (escapes_of(&yaml).into_iter())
+        .map(|escape| (escape.detail, escape.fix))
+        .collect()
+}
+
+/// A path that is empty names no file, so the refusal says where the empty path comes from
+/// instead of quoting nothing between two backticks, and its repair is the path to write: the
+/// boundary stated on the side changes neither.
+#[test]
+fn an_empty_path_is_refused_by_where_it_comes_from() {
+    let consts = "const:\n  memory_path: \"\"\n";
+    for fs in [
+        "",
+        "  fs: { write: [\"./out/report.md\"] }\n",
+        "  fs: { read: [\"./in/a.md\"], write: [\"./out/report.md\"] }\n",
+    ] {
+        let found = reads_and_writes(consts, fs, "\"${{ const.memory_path }}\"");
+        let said = |tool: &str, cat: &str| {
+            (
+                format!(
+                    "`{tool}` names no file: its `path` reads `const.memory_path`, which is empty"
+                ),
+                Some(format!(
+                    "write the path in `const.memory_path` and list the same path in \
+                     permits.{cat}; while that path is still a question to a person, leave \
+                     both empty (`\"\"`)"
+                )),
+            )
+        };
+        assert_eq!(
+            found,
+            [said("nika:read", "fs.read"), said("nika:write", "fs.write")],
+            "{fs}"
+        );
+    }
+    let found = reads_and_writes("", "", "\"\"");
+    let said = |tool: &str, cat: &str| {
+        (
+            format!("`{tool}` names no file: its `path` is empty"),
+            Some(format!(
+                "write the path there and list the same path in permits.{cat}"
+            )),
+        )
+    };
+    assert_eq!(
+        found,
+        [said("nika:read", "fs.read"), said("nika:write", "fs.write")]
+    );
+}
+
+/// One empty element of a collection known before the run is named as such, and the elements
+/// that name a file are judged as before.
+#[test]
+fn an_empty_element_of_a_known_collection_is_named() {
+    let found = escapes_of(
+        "nika: w\npermits:\n  tools: [\"nika:read\"]\n  fs: { read: [\"./in/a.md\"] }\ntasks:\n  \
+         each:\n    for_each: { items: [\"./in/a.md\", \"\"] }\n    invoke: { tool: \"nika:read\", \
+         args: { path: \"${{ item }}\" } }\n",
+    );
+    let said: Vec<&str> = found.iter().map(|e| e.detail.as_str()).collect();
+    assert_eq!(
+        said,
+        [
+            "`nika:read` names no file: its `path` is `${{ item }}`, and one element of the \
+          collection is empty"
+        ]
+    );
+}
+
+/// The empty path a person is still asked for stays admitted beside its empty entry: the one
+/// boundary a compile writes before the answer.
+#[test]
+fn an_empty_path_beside_its_empty_entry_is_admitted() {
+    let consts = "const:\n  memory_path: \"\"\n";
+    let fs = "  fs: { read: [\"\"], write: [\"./out/report.md\", \"\"] }\n";
+    let found = reads_and_writes(consts, fs, "\"${{ const.memory_path }}\"");
+    assert_eq!(found, []);
+}

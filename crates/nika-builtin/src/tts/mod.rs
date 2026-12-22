@@ -32,7 +32,7 @@ pub use system::{SpeechFuture, SpeechRunner, SystemSynth, SystemVoice};
 use std::path::Path;
 
 use nika_kernel::io::clock::ClockDyn;
-use nika_kernel::io::fs::{FsMetaDyn, FsReadDyn, FsWriteDyn};
+use nika_kernel::io::fs::{FsError, FsMetaDyn, FsReadDyn, FsWriteDyn};
 use nika_kernel::io::http::HttpPostDyn;
 use nika_kernel::secret::Secret;
 
@@ -159,6 +159,8 @@ where
         }),
     );
 
+    // The output folder is judged before the call is paid.
+    (boundary.enforce_output_folder(fs, &args.output_dir)).await?;
     let audio = if args.provider == Provider::System {
         system::generate(fs, planes.system, &args).await?
     } else {
@@ -507,11 +509,13 @@ async fn save_audio<F: FsReadDyn + FsWriteDyn>(
     );
     let path = Path::new(&args.output_dir).join(&filename);
     let path_str = path.to_string_lossy().into_owned();
-    boundary.enforce_output(fs, &path_str).await?;
+    (boundary.enforce_output_in(fs, &args.output_dir, &path_str)).await?;
     if !fs.exists(&path).await {
-        fs.write(&path, bytes).await.map_err(|e| {
+        let failed = |e: FsError| {
             BuiltinFailure::new(C_SAVE, format!("audio write failed for `{path_str}`: {e}"))
-        })?;
+        };
+        (boundary.make_way(fs, &path_str).await?).map_err(failed)?;
+        fs.write(&path, bytes).await.map_err(failed)?;
     }
     Ok(SavedAudio {
         path: path_str,
@@ -593,7 +597,7 @@ async fn write_manifest<F: FsReadDyn + FsWriteDyn, Em: Emitter>(
     );
     let path = Path::new(&args.output_dir).join(&filename);
     let path_str = path.to_string_lossy().into_owned();
-    boundary.enforce_output(fs, &path_str).await?;
+    (boundary.enforce_output_in(fs, &args.output_dir, &path_str)).await?;
     let pretty = serde_json::to_vec_pretty(manifest)
         .map_err(|e| BuiltinFailure::new(C_SAVE, format!("manifest serialization failed: {e}")))?;
     fs.write(&path, &pretty).await.map_err(|e| {

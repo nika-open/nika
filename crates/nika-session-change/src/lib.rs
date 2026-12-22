@@ -15,6 +15,8 @@
 //! - [`review`] — the factual review of a Ready candidate before any
 //!   consent, read from the candidate's own bytes, the compiler's requested
 //!   boundary and the set's own audit rows; no model describes a workflow.
+//! - [`meaning`] — what survived of the request, clause by clause, read from the
+//!   compiler's own obligation ledger, and what a revision changed of it.
 //! - [`outcome`] — the typed answers a host renders and a remote host
 //!   judges by identity: the proposal a consent names, the gate or question
 //!   an answer names, the class of a refusal.
@@ -48,6 +50,7 @@ pub mod consent;
 pub mod decision;
 pub mod draft;
 pub mod lang;
+pub mod meaning;
 pub mod outcome;
 pub mod rehearsal_fr;
 pub mod reply;

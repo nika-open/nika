@@ -89,9 +89,16 @@ pub fn emit(spec: &ChartSpec, rows: &[Row], data_sha256: &str) -> Option<String>
         ),
         _ => String::new(),
     };
+    // Vega-Lite stacks the series of a bar by default; the SVG sets them side by side.
+    let offset = match &spec.color {
+        Some(c) if spec.chart == ChartType::Bar && crate::render::bars_are_grouped(spec, rows) => {
+            format!(",\"xOffset\":{{\"field\":\"{}\"}}", esc(&c.field))
+        }
+        _ => String::new(),
+    };
     match spec.chart {
         ChartType::Bar => Some(format!(
-            "{{{h},\"mark\":\"bar\",\"encoding\":{{\"x\":{x},\"y\":{y}{color}}}}}"
+            "{{{h},\"mark\":\"bar\",\"encoding\":{{\"x\":{x},\"y\":{y}{color}{offset}}}}}"
         )),
         ChartType::Line => Some(format!(
             "{{{h},\"mark\":{{\"type\":\"line\",\"point\":true}},\"encoding\":{{\"x\":{x},\"y\":{y}{color}}}}}"

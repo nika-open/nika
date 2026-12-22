@@ -26,8 +26,13 @@ fn card() -> NikaType {
     }}))
 }
 
+/// A matcher for these tests: a pattern matches the text that starts with it.
+fn starts(pattern: &str, text: &str) -> bool {
+    text.starts_with(pattern)
+}
+
 fn misfit(value: &Value, t: &NikaType) -> Option<(String, String)> {
-    first_misfit(value, t, &BTreeMap::new()).map(|m| (m.path, m.why))
+    first_misfit(value, t, &BTreeMap::new(), &starts).map(|m| (m.path, m.why))
 }
 
 fn at(path: &str, why: &str) -> (String, String) {
@@ -101,14 +106,14 @@ fn a_member_the_object_does_not_declare_is_counted_never_named() {
 fn the_sentence_names_the_input_and_never_the_value() {
     let t = card();
     let wrong = json!({"name": "a", "tags": ["x"], "owner": {"name": "b", "age": "hunter2"}});
-    let deep = first_misfit(&wrong, &t, &BTreeMap::new()).expect("a misfit");
+    let deep = first_misfit(&wrong, &t, &BTreeMap::new(), &starts).expect("a misfit");
     let sentence = deep.for_input("card");
     assert_eq!(
         sentence,
         "input `card`: `owner.age` is declared number, found string"
     );
     assert!(!sentence.contains("hunter2"));
-    let root = first_misfit(&json!(7), &t, &BTreeMap::new()).expect("a misfit");
+    let root = first_misfit(&json!(7), &t, &BTreeMap::new(), &starts).expect("a misfit");
     assert_eq!(
         root.for_input("card"),
         "input `card` is declared object, found number"
@@ -118,6 +123,7 @@ fn the_sentence_names_the_input_and_never_the_value() {
         &json!({"ada@example.org": 1, "bob@example.org": "x"}),
         &scores,
         &BTreeMap::new(),
+        &starts,
     )
     .expect("a misfit");
     let sentence = keyed.for_input("scores");
@@ -174,7 +180,7 @@ fn a_named_type_is_followed_or_said_unresolved() {
     named.insert("Age".to_owned(), NikaType::Prim(Primitive::Number));
     let t = NikaType::Ref("Age".to_owned());
     let why = |value: Value, env: &BTreeMap<String, NikaType>| {
-        first_misfit(&value, &t, env).map(|m| m.why)
+        first_misfit(&value, &t, env, &starts).map(|m| m.why)
     };
     assert_eq!(
         why(json!("x"), &named).as_deref(),
@@ -193,12 +199,12 @@ fn a_named_type_is_followed_or_said_unresolved() {
     assert!(!same_kind(&json!(1), &either, &looped, 0));
 }
 
-/// A bound, a length or a list of strings that refuses a value of the right kind is told
+/// A bound, a length, a pattern or a list of strings that refuses a value of the right kind is told
 /// apart from a value of another kind, and the declared bounds are written.
 #[test]
 fn a_refused_bound_is_told_apart_from_a_wrong_kind() {
     let n = BTreeMap::new();
-    let why = |value: Value, t: &NikaType| first_misfit(&value, t, &n).map(|m| m.why);
+    let why = |value: Value, t: &NikaType| first_misfit(&value, t, &n, &starts).map(|m| m.why);
     let ranged = NikaType::BoundedInt(NumBounds::new(Some(0.0), Some(10.0)));
     assert_eq!(
         why(json!(11), &ranged).as_deref(),
@@ -234,7 +240,23 @@ fn a_refused_bound_is_told_apart_from_a_wrong_kind() {
     let digits = NikaType::RefinedStr(StrBounds::new(Some("^[0-9]+$".to_owned()), None, None));
     assert_eq!(
         why(json!(7), &digits).as_deref(),
-        Some("is declared string, found number")
+        Some("is declared string matching `^[0-9]+$`, found number")
+    );
+    let coded = NikaType::RefinedStr(StrBounds::new(Some("a\u{1b}".to_owned()), None, Some(3)));
+    assert_eq!(
+        why(json!("b"), &coded).as_deref(),
+        Some(
+            "is declared string of at most 3 characters matching `a\\u{1b}`, found a string that \
+             does not match it"
+        ),
+        "a control character of the pattern is written, never sent"
+    );
+    assert_eq!(
+        why(json!("a\u{1b}bc"), &coded).as_deref(),
+        Some(
+            "is declared string of at most 3 characters matching `a\\u{1b}`, found a string of \
+             another length"
+        )
     );
     let level = NikaType::Enum(vec!["hi".to_owned(), "lo".to_owned()]);
     assert_eq!(
@@ -322,4 +344,115 @@ fn an_optional_member_and_an_open_object_follow_the_fit() {
         additional: true,
     };
     assert_eq!(misfit(&json!({"other": 1}), &open), None);
+}
+
+/// An optional member that is absent is never what is wrong: the walk goes on to the member
+/// that is.
+#[test]
+fn an_absent_optional_member_is_never_the_misfit() {
+    let mut fields = BTreeMap::new();
+    fields.insert(
+        "byline".to_owned(),
+        Field::new(NikaType::Prim(Primitive::String), true),
+    );
+    fields.insert(
+        "title".to_owned(),
+        Field::new(NikaType::Prim(Primitive::String), false),
+    );
+    let article = NikaType::Object {
+        fields,
+        additional: false,
+    };
+    assert_eq!(
+        misfit(&json!({"title": 3}), &article),
+        Some(at("title", "is declared string, found number"))
+    );
+}
+
+/// Only a closed object speaks of a member it does not declare, and it does when that member
+/// is the only one the value holds.
+#[test]
+fn only_a_closed_object_refuses_an_undeclared_member() {
+    let object = |additional: bool| {
+        let mut fields = BTreeMap::new();
+        fields.insert(
+            "byline".to_owned(),
+            Field::new(NikaType::Prim(Primitive::String), true),
+        );
+        NikaType::Object { fields, additional }
+    };
+    assert_eq!(
+        misfit(&json!({"other": 1}), &object(false)),
+        Some(at(
+            "",
+            "has a member it does not declare, and admits no other"
+        ))
+    );
+    // `first_misfit` never walks an open object that fits, so the walk is asked directly.
+    let mut path = String::new();
+    assert_eq!(
+        descend(
+            &json!({"other": 1}),
+            &object(true),
+            &BTreeMap::new(),
+            &starts,
+            &mut path
+        ),
+        "is declared object, found object"
+    );
+}
+
+/// A union enters a named member through its definition, so a nullable named object leads to
+/// the wrong member inside it.
+#[test]
+fn a_union_enters_the_named_member_of_the_values_kind() {
+    let mut named = BTreeMap::new();
+    named.insert(
+        "Owner".to_owned(),
+        declared_type(&json!({"object": {"name": "string", "age": "number"}})),
+    );
+    let nullable = NikaType::Union(vec![
+        NikaType::Ref("Owner".to_owned()),
+        NikaType::Prim(Primitive::Null),
+    ]);
+    let wrong = first_misfit(
+        &json!({"name": "a", "age": "x"}),
+        &nullable,
+        &named,
+        &starts,
+    );
+    assert_eq!(
+        wrong.map(|m| (m.path, m.why)),
+        Some(at("age", "is declared number, found string"))
+    );
+}
+
+/// The kind check follows [`REF_DEPTH`] steps and no more. A union is a step as a reference
+/// is: a type that names itself through several members would otherwise double the work at
+/// each reference without nearing the bound.
+#[test]
+fn the_kind_check_gives_up_after_its_bound_of_steps() {
+    // `R0` names `R1`, and so on, the last one a number.
+    let chain = |references: usize, through_unions: bool| {
+        let mut named = BTreeMap::new();
+        for i in 0..references {
+            let next = if i + 1 == references {
+                NikaType::Prim(Primitive::Number)
+            } else {
+                NikaType::Ref(format!("R{}", i + 1))
+            };
+            let next = if through_unions {
+                NikaType::Union(vec![next])
+            } else {
+                next
+            };
+            named.insert(format!("R{i}"), next);
+        }
+        same_kind(&json!(1), &NikaType::Ref("R0".to_owned()), &named, 0)
+    };
+    let bound = usize::from(REF_DEPTH);
+    assert!(chain(bound, false));
+    assert!(!chain(bound + 1, false));
+    assert!(chain(bound / 2, true));
+    assert!(!chain(bound / 2 + 1, true));
 }

@@ -11,7 +11,7 @@
 //! effects are held to the guard (measured 2026-09-23: every seat that gated the send was
 //! refused « INVENTED GATE », and an ungated send met no law).
 
-use super::{Diagnostic, depends_on, effect_and_gate_tasks, tool_of};
+use super::{Diagnostic, REMOVE_FILE, depends_on, effect_and_gate_tasks, tool_of};
 use crate::lexicon::GATE_WITHOUT_EFFECT;
 use crate::plan::{EffectPolicy, Plan};
 use nika_check_analyzer::gates::{affirmed_by, human_confirm};
@@ -34,7 +34,7 @@ pub(super) fn unbound_approval(doc: &Value, out: &mut Vec<Diagnostic>) {
     let (effects, gates) = effect_and_gate_tasks(doc);
     let finals = final_effects(doc, &effects);
     if finals.is_empty() && unreadable(doc).is_empty() {
-        out.push(Diagnostic { kind: "gate", message: "UNGATED FINAL ACTION: the request asks a human before its final action, yet the candidate carries no effect (a `nika:fetch` beyond GET, a `nika:notify`, a `nika:emit`, a `nika:write`) for the approval to hold back. Realize the action the request states and gate it on a `nika:prompt`, or name it in `gaps`.".to_owned() });
+        out.push(Diagnostic { kind: "gate", message: "UNGATED FINAL ACTION: the request asks a human before its final action, yet the candidate carries no effect (a `nika:fetch` beyond GET, a `nika:notify`, a `nika:emit`, a `nika:write`, a `nika:remove_file`) for the approval to hold back. Realize the action the request states and gate it on a `nika:prompt`, or name it in `gaps`.".to_owned() });
         return;
     }
     if gates.is_empty() {
@@ -76,6 +76,20 @@ pub(super) fn final_effects(doc: &Value, effects: &[String]) -> Vec<String> {
 /// field the parser refuses elsewhere (a hole a sketch has not filled yet) neither hides an
 /// approval nor fakes one.
 pub(super) fn affirmed(doc: &Value, task: &str) -> bool {
+    waits(doc, task, blocking)
+}
+
+/// Whether nothing but a person's yes runs `task`: [`affirmed`], or the same guard on a prompt that
+/// answers « no » when nobody is there. That is no answer to an approval the request states, and
+/// no act without one either.
+pub(super) fn held(doc: &Value, task: &str) -> bool {
+    waits(doc, task, |doc, gate| {
+        blocking(doc, gate) || doc["tasks"][gate]["invoke"]["args"]["default"] == false
+    })
+}
+
+/// Whether `task` runs only on the yes of a confirm gate that `counts`.
+fn waits(doc: &Value, task: &str, counts: fn(&Value, &str) -> bool) -> bool {
     let Some(node) = doc.get("tasks").and_then(|t| t.get(task)) else {
         return false;
     };
@@ -107,7 +121,7 @@ pub(super) fn affirmed(doc: &Value, task: &str) -> bool {
     raw.is_some_and(|t| {
         parsed
             .iter()
-            .any(|g| human_confirm(g) && blocking(doc, &g.id.value) && affirmed_by(t, &g.id.value))
+            .any(|g| human_confirm(g) && counts(doc, &g.id.value) && affirmed_by(t, &g.id.value))
     })
 }
 
@@ -118,7 +132,7 @@ pub(super) fn affirmed(doc: &Value, task: &str) -> bool {
 /// ran to exit 0 on `decision=deny source=policy`, never asking); neither is the human's
 /// answer a stated approval waits for. Only this guard reads it: the analyzer's
 /// [`human_confirm`] keeps its public meaning, and a prompt no stated approval needs keeps its
-/// default.
+/// default ([`held`]).
 fn blocking(doc: &Value, gate: &str) -> bool {
     doc["tasks"][gate]["invoke"]["args"]
         .get("default")
@@ -153,7 +167,12 @@ fn unreadable(doc: &Value) -> Vec<String> {
             || tool.contains('*')
             || matches!(
                 tool,
-                "nika:write" | "nika:notify" | "nika:emit" | "nika:edit" | "nika:fetch"
+                "nika:write"
+                    | "nika:notify"
+                    | "nika:emit"
+                    | "nika:edit"
+                    | "nika:fetch"
+                    | REMOVE_FILE
             )
     };
     doc.get("tasks")
@@ -400,11 +419,19 @@ mod tests {
         );
     }
 
+    /// Without a stated approval a gate over a write is an invention; one over a send never is,
+    /// nor what runs after that send, since the compiler itself asks about an ungated send.
     #[test]
-    fn without_a_stated_gate_every_gate_stays_invented() {
-        // Control: no unknown, no human-first effect — Law 21 exactly as before.
-        let out = judge(&Plan::default(), &gated());
-        assert_eq!(heads(&out), ["INVENTED GATE"], "{out:?}");
+    fn without_a_stated_gate_only_a_gate_over_a_send_is_kept() {
+        let mut doc = gated();
+        doc["tasks"]["log_sent"] = serde_json::json!({"with": {"sent": "${{ tasks.send.output }}"},
+            "invoke": {"tool": "nika:write", "args": {"path": "./sent.log", "content": "${{ with.sent }}"}}});
+        let out = judge(&Plan::default(), &doc);
+        assert!(out.is_empty(), "{out:?}");
+        doc["tasks"]["send"]["invoke"] = serde_json::json!({"tool": "nika:write",
+            "args": {"path": "./final.txt", "content": "${{ with.note }}"}});
+        let out = judge(&Plan::default(), &doc);
+        assert_eq!(heads(&out), ["INVENTED GATE", "INVENTED GATE"], "{out:?}");
     }
 
     /// Law 3, bound: the approved write runs only on the yes. Red at 4a06aa3a for every

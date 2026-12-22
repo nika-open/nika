@@ -22,11 +22,14 @@
 use std::collections::BTreeMap;
 
 use nika_catalog::{all_builtins, find_builtin};
+use nika_check_analyzer::literal_args::refused_literals;
 
 use nika_schema::raw::{RawAction, RawWorkflow};
 
 use nika_types::suggest::did_you_mean;
 
+#[cfg(test)]
+mod literal_tests;
 #[cfg(test)]
 mod read_tests;
 
@@ -128,6 +131,10 @@ pub struct UnknownArg {
     /// `None` for the undeclared-key class. Additive.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub invalid_value: Option<String>,
+    /// The code the run answers for a literal it always refuses ([`collect_refused_literals`]);
+    /// [`Self::declared`] then holds the one line that says what to write.
+    #[serde(skip)]
+    pub(crate) refused_as: Option<&'static str>,
 }
 
 /// Scan every `invoke` call (main verbs AND `on_finally` cleanups) for
@@ -148,6 +155,7 @@ pub(super) fn scan_unknown_args(wf: &RawWorkflow) -> Vec<UnknownArg> {
         collect_date_op_args(id, &task.value.action, &mut findings);
         collect_date_zones(id, &task.value.action, &mut findings);
         collect_date_instants(id, &task.value.action, &mut findings);
+        collect_refused_literals(id, &task.value.action, &mut findings);
     }
     findings
 }
@@ -183,6 +191,7 @@ fn collect_args(site: &str, action: &RawAction, out: &mut Vec<UnknownArg>) {
             suggestion,
             declared: builtin.args.iter().map(|&s| s.to_owned()).collect(),
             invalid_value: None,
+            refused_as: None,
         });
     }
 }
@@ -217,6 +226,7 @@ fn collect_read_types(site: &str, action: &RawAction, out: &mut Vec<UnknownArg>)
                 suggestion: None,
                 declared: vec!["path".to_owned(), "binary".to_owned()],
                 invalid_value: Some(value.to_string()),
+                refused_as: None,
             });
         }
     }
@@ -378,6 +388,7 @@ fn collect_date_op_args(site: &str, action: &RawAction, out: &mut Vec<UnknownArg
             suggestion: None,
             declared: reads.iter().map(|&r| r.to_owned()).collect(),
             invalid_value: None,
+            refused_as: None,
         });
     }
 }
@@ -425,6 +436,7 @@ fn collect_date_zones(site: &str, action: &RawAction, out: &mut Vec<UnknownArg>)
         suggestion: None,
         declared: teaching,
         invalid_value: Some(tz.to_owned()),
+        refused_as: None,
     });
 }
 
@@ -474,7 +486,46 @@ fn collect_date_instants(site: &str, action: &RawAction, out: &mut Vec<UnknownAr
                 &value[..10]
             )],
             invalid_value: Some(value.to_owned()),
+            refused_as: None,
         });
+    }
+}
+
+/// The literals the run always refuses, judged with the parsers it reads them with
+/// ([`refused_literals`]) and under the code it answers. An argument one of the rungs above
+/// already refused keeps that finding alone.
+fn collect_refused_literals(site: &str, action: &RawAction, out: &mut Vec<UnknownArg>) {
+    let RawAction::Invoke(a) = action else {
+        return;
+    };
+    let (Some(tool), Some(args)) = (a.tool(), a.args.as_ref().and_then(|a| a.value.as_object()))
+    else {
+        return;
+    };
+    let tool = tool.value.as_str();
+    refused_literals(tool, args, &mut |arg, value, code, why| {
+        if out.iter().any(|row| row.task == site && row.arg == arg) {
+            return;
+        }
+        out.push(UnknownArg {
+            task: site.to_owned(),
+            tool: tool.to_owned(),
+            arg: arg.to_owned(),
+            suggestion: None,
+            declared: vec![why],
+            invalid_value: Some(shown(value)),
+            refused_as: Some(code),
+        });
+    });
+}
+
+/// A value as a finding quotes it: a text without its quotes, a long value by its start.
+fn shown(value: &serde_json::Value) -> String {
+    const MOST: usize = 120;
+    let text = (value.as_str()).map_or_else(|| value.to_string(), str::to_owned);
+    match text.char_indices().nth(MOST) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text,
     }
 }
 
@@ -572,6 +623,7 @@ fn collect_closed_literals(site: &str, action: &RawAction, out: &mut Vec<Unknown
                 .chain(near.map(|near| format!("did you mean `{near}`?")))
                 .collect(),
             invalid_value: Some(value.to_owned()),
+            refused_as: None,
         });
     }
 }

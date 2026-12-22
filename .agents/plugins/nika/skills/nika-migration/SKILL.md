@@ -5,9 +5,8 @@ description: Convert existing scripts, CI jobs or prompt chains into .nika workf
 
 # Migrating existing automation to Nika
 
-A workflow makes its inputs, effects and execution evidence inspectable.
-Migration re-declares the intent so the checker can see it; a clean check
-does not authorize effects or prove that the migrated behavior is correct.
+A port re-declares the intent so the checker can see it; a clean check
+does not prove that the migrated behavior is right.
 
 **What needs the person, and what never does.** Their yes is needed to run
 the port against real data or real destinations, to add an effect the source
@@ -25,9 +24,13 @@ HTTP/file/JSON steps around AI output · is repeated (cron, CI, "run
 this every release") · needs a cost bound or an audit trail · is
 handed to someone else to run.
 
-Do NOT migrate: one-shot commands · interactive debugging sessions ·
-sub-second pure-shell pipelines with zero AI and zero HTTP (a
-`Makefile` that only compiles code is already in its best form).
+Do NOT migrate: one-shot commands · interactive debugging sessions · a
+small deterministic script that already works, state file included: no
+model, no send, nobody asking for its record. Measured: 16 lines of bash
+became 115 of YAML for the same bytes out, and one 100 MB file took 16 s to
+75 s to read, against under a second. Say so and keep the script. Port it
+the day it gains a model call, a gate, a cost bound or a reader who needs
+its trace.
 
 ## The mapping table
 
@@ -56,6 +59,21 @@ sub-second pure-shell pipelines with zero AI and zero HTTP (a
 | a pipe, redirect or glob inside the command | `shell:` explicitly — `command:` has no implicit shell |
 | a crontab line, a CI `schedule:` or a timer that runs the script | an `arm:` beat in the project's `nika.yaml`: `cadence: "TZ=<IANA zone> <cron>"`, `plafond:` and `manqué:`, checked with `nika arm --json` (READY); the workflow holds no time, and activating the beat is its own effect, carried out when the person's instruction covers it (https://docs.nika.sh/reference/arm) |
 
+## Coming from n8n or Zapier
+
+| There | In a `.nika` file |
+|---|---|
+| IF, Filter, Paths | `when:` on the task; two branches are two tasks with opposite `when:` |
+| Merge | one `nika:jq` with a `with:` binding per branch; a closed branch reads `null`, so `.a // .b` |
+| Loop Over Items | `for_each: { items: "${{ with.rows }}" }`; the current one is `${{ item }}` |
+| Static data, Storage | a JSON file in `.nika/state/<name>/`, read first, written last, in a closed workflow (recipe `monitor-new`) |
+| Error workflow | none for the whole file: a task with `after: { step: failure }` handles it, one with `after: { step: terminal }` always runs; the run still fails |
+| Continue On Fail | `on_error: { recover: null }`, and `fail_fast: false` in the `for_each` |
+| Credentials | an API: `connections:` in `nika.yaml`, then `nika:fetch` with `connection:` · a webhook address or another secret value: `secrets:` with its `egress:` |
+| `{{ $json.title }}` | `${{ item.title }}` or `${{ with.title }}`; braces without the `$` in front are sent as plain text; check hints at `{{ item.title }}`, never at a name kept from n8n |
+| `$node["A"].json` | `with: { a: "${{ tasks.a.output }}" }`, then `${{ with.a }}` |
+| HTTP Request | `nika:fetch`, `mode: jq` or `raw` for an API |
+
 ## The port protocol
 
 1. **Read the source completely.** Inventory: inputs · outputs · side
@@ -64,23 +82,18 @@ sub-second pure-shell pipelines with zero AI and zero HTTP (a
 2. **Inspect an exact skeleton**: `nika compile --list` lists the embedded
    set; pick the OUTER shape (chain · fanout · gate-and-act ·
    etl-state · agent-loop · human-gated-ship) and preview with
-   `nika compile <template> --json`. Answer its stable questions explicitly,
-   then name a destination to write a Ready candidate. Unsupported migration
-   intent remains incomplete; do not substitute a nearby shape for the request.
+   `nika compile <template> --json`. Never bend the request to a nearby shape.
 3. **Map with the table.** Native-first is the law: `invoke: nika:*`
    → `invoke: mcp:<server>/<tool>` → `exec:` last. Every surviving
    `exec:` gets its ledger row (task · command · why no native path ·
    unlock that removes it).
-4. **Validate the intended model and structure**: `nika check <file>`
-   performs static checks without inference. Preserve the selected model;
-   use `mock/echo` only for a deliberate simulated rehearsal. Repair the
-   final candidate from diagnostics and require `--native-strict` readiness.
+4. **Check**: `nika check <file> --native-strict` until clean. Keep the
+   source's model; `mock/echo` is for a rehearsal only.
 5. **Declare the boundary**: `permits:` is mandatory — an effect under
    no block refuses `NIKA-AUTH-006` at check, and one a declared block
    does not grant refuses `NIKA-SEC-004`.
-   `nika check <file> --infer-permits` proposes a block;
-   review it against intended effects before applying it. The script trusted its author; the workflow trusts
-   nobody by default (a pure-compute port still declares
+   `nika check <file> --infer-permits` proposes a block; read it against the
+   intended effects before applying it (a pure-compute port still declares
    `permits: {}`).
 6. **Prove the intended parity** on controlled inputs and authorized
    destinations. Inspect the old script's effects before running it too.
@@ -88,18 +101,12 @@ sub-second pure-shell pipelines with zero AI and zero HTTP (a
    Per-task model pins are unchanged; tools, subprocesses, writes and
    secret sources remain real. Compare expected artifacts in isolated fixtures;
    do not rerun a production publish or send merely to compare behavior.
-   For a workflow requiring no network, subprocess or write effect,
-   `nika test <file> --update` can pin its outputs in a golden. That
-   simulated plane refuses those effects: an effecting port needs artifact
-   assertions and trace inspection, not a promised golden it cannot produce.
-7. **Deliver within the authorized scope**: report the workflow, the parity
-   checks that actually passed, and a golden only where applicable. Provide
-   the run line (`nika run <file> --var … --max-cost-usd <n>`) or execute it
-   when already authorized, through the normal engine and host gates.
-   Retire the old script once parity covers its intended behavior, its
-   callers are migrated and removal is authorized; do not ask again for
-   that same authorization. An unknown business decision or human-gate
-   answer still needs the user's answer.
+   `nika test <file> --update` pins a golden only for a workflow with no
+   network, subprocess or write; any other port needs its artifacts compared.
+7. **Deliver**: the workflow, the parity checks that actually passed, and
+   the run line (`nika run <file> --var … --max-cost-usd <n>`), or the run
+   itself when already authorized. Retire the old script once parity covers
+   its behavior, its callers are migrated and removal is authorized.
 
 ## Porting a pre-0.106 workflow file
 
@@ -121,11 +128,9 @@ preserving and idempotent.
 
 `--fix` is atomic-or-nothing per class: on a credential-shaped name, a
 typed-only declaration, a flow-style `vars: {…}` header or an empty
-block it leaves the file UNTOUCHED and names the reason — it never
-guesses. `env:` has NO mechanical repair by design: re-shaping a flat
-string map into typed declarations is a classification, and only you
-know whether a name is configuration, a credential, or something a
-child process needs to see.
+block it leaves the file UNTOUCHED and names the reason. `env:` has no
+mechanical repair: only you know whether a name is configuration, a
+credential, or something a child process needs to see.
 
 ## Traps
 

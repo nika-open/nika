@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use nika_check::CheckReport;
 use nika_cli_host::oracle::ChildAccess;
 use nika_providers::ExecutionAccessPlan;
+use nika_providers::probe::ProviderProbe;
 use nika_schema::raw::RawWorkflow;
 use nika_types::access::AccessClass;
 use serde_json::Value;
@@ -47,14 +48,25 @@ pub(super) fn swap(
 /// words of the run's own machine envelope (NIKA-1709), or the admission.
 pub(super) struct BudgetVerdict {
     cap: f64,
-    /// The real run's refusal; `None` admits.
-    refusal: Option<String>,
+    verdict: Judged,
+}
+
+/// The three things a real run does under a cap.
+enum Judged {
+    /// It starts: the cost floor is within the cap.
+    Admitted,
+    /// It asks once for a price the admission does not know, and is refused where nothing can
+    /// answer (#2549). A cap alone never admits it.
+    Asked(String),
+    /// It is refused, in these words.
+    Refused(String),
 }
 
 impl BudgetVerdict {
-    /// The run's own floor gate (`nika_runtime::budget_floor_refusal_remaining`, the law
-    /// `budget::plan_gate` applies) over the same plan, `--model` and bound inputs, for a
-    /// fresh run. `None` without a cap (`--max-cost-usd` or the project `ceiling:`).
+    /// The unknown-price review first, as the run holds it, then the run's own floor gate
+    /// (`nika_runtime::budget_floor_refusal_remaining`, the law `budget::plan_gate` applies),
+    /// over the same plan, `--model` and bound inputs, for a fresh run. `None` without a cap
+    /// (`--max-cost-usd` or the project `ceiling:`).
     pub(super) fn judge(
         wf: &RawWorkflow,
         report: &CheckReport,
@@ -63,6 +75,9 @@ impl BudgetVerdict {
         plan: &ExecutionAccessPlan,
     ) -> Option<Self> {
         let cap = cap?;
+        if let Some(verdict) = unknown_price(wf, effective, cap, plan) {
+            return Some(Self { cap, verdict });
+        }
         let refusal = nika_runtime::budget_floor_refusal_remaining(
             wf,
             report,
@@ -76,15 +91,18 @@ impl BudgetVerdict {
             &BTreeSet::new(),
         )
         .map(|error| super::epilogue::envelope_message(&error.to_string()).to_owned());
-        Some(Self { cap, refusal })
+        let verdict = refusal.map_or(Judged::Admitted, Judged::Refused);
+        Some(Self { cap, verdict })
     }
 
     /// The preview's `budget:` line.
     fn line(&self) -> String {
-        match &self.refusal {
-            Some(why) => format!("budget: a real run would be refused — {why}"),
-            None => format!(
-                "budget: admitted — the unavoidable cost floor is within the cap {}",
+        match &self.verdict {
+            Judged::Refused(why) => format!("budget: a real run would be refused — {why}"),
+            Judged::Asked(why) => format!("budget: not admitted by the cap — {why}"),
+            Judged::Admitted => format!(
+                "budget: admitted — at its declared limits the cheapest path of this workflow is \
+                 within the cap {}",
                 nika_display::format::fmt_cost_usd(self.cap)
             ),
         }
@@ -92,21 +110,66 @@ impl BudgetVerdict {
 
     /// The `budget` object of the JSON preview.
     fn json(&self) -> Value {
-        match &self.refusal {
-            Some(why) => serde_json::json!({
+        match &self.verdict {
+            Judged::Refused(why) | Judged::Asked(why) => serde_json::json!({
                 "cap_usd": self.cap,
                 "admitted": false,
                 "code": nika_cli_host::run_protocol::first_nika_code(why),
                 "message": why,
             }),
-            None => serde_json::json!({ "cap_usd": self.cap, "admitted": true }),
+            Judged::Admitted => serde_json::json!({ "cap_usd": self.cap, "admitted": true }),
         }
     }
 }
 
+/// What the run's unknown-price review says before any floor is judged (#2549): the order and
+/// the judges of `nika_cli_host::run_cost::prepare`, without its journal. `None` when the run
+/// needs no fresh choice, a run bounded at zero requests included.
+fn unknown_price(
+    wf: &RawWorkflow,
+    (model_override, inputs): (Option<&str>, &BTreeMap<String, Value>),
+    cap: f64,
+    plan: &ExecutionAccessPlan,
+) -> Option<Judged> {
+    use nika_service_execution::run_cost;
+    let config = nika_runtime::compose::config_from_env();
+    let unknown = match run_cost::unknown_routes(plan, &config) {
+        Ok(unknown) => unknown,
+        Err(why) => return Some(Judged::Refused(why)),
+    };
+    if unknown.is_empty() {
+        return run_cost::observes(wf, plan, &config, model_override, Some(inputs))
+            .err()
+            .map(Judged::Refused);
+    }
+    let models: Vec<&str> = unknown.iter().map(|(model, _)| model.as_str()).collect();
+    // The run's refusal opens with the same two words, then speaks of its own admission.
+    let named: Vec<String> = models.iter().map(|model| format!("`{model}`")).collect();
+    let why = format!(
+        "price unknown: this version of nika has no exact price for {}",
+        named.join(", ")
+    );
+    Some(
+        match run_cost::dispatch_bound(wf, plan, unknown.len(), inputs) {
+            Ok(bound) if bound.requests() == 0 => return None,
+            Ok(_) if cap <= 0.0 => {
+                Judged::Refused(format!("{why}; a cap of $0 refuses an unknown price"))
+            }
+            Ok(_) => Judged::Asked(format!(
+                "{why}; a real run asks you once, in a terminal, and is refused where nobody \
+                 can answer"
+            )),
+            Err(shape) => Judged::Refused(format!("{why}; {shape}")),
+        },
+    )
+}
+
 /// Preview the overridden pair, or emit the same refusal as `nika check`.
 /// `plan` is the run's frozen access plan, already resolved over the
-/// effective models (the `--model` override applied by the resolver);
+/// effective models (the `--model` override applied by the resolver), and
+/// `probes` the access rows it was resolved on, the seats' included: a model a
+/// seat serves under its own name is judged where the run judges it (#2551);
+/// `inputs` the values this invocation binds, whose lists the preview counts;
 /// `budget` is what the real run's budget gate says, under a cap; `children` what the seats of
 /// the children say (a blocked one stopped the preview before this, as it stops the run).
 #[allow(clippy::fn_params_excessive_bools, clippy::too_many_arguments)]
@@ -117,18 +180,15 @@ pub(super) fn lane(
     report: &CheckReport,
     skills: &nika_schema::ResolvedSkills,
     repair_target: nika_display::check_render::RepairTarget,
-    model_override: Option<&str>,
-    (plan, budget, children): (&ExecutionAccessPlan, Option<&BudgetVerdict>, &ChildAccess),
+    (model_override, inputs): (Option<&str>, &BTreeMap<String, Value>),
+    (plan, probes): (&ExecutionAccessPlan, &[ProviderProbe]),
+    (budget, children): (Option<&BudgetVerdict>, &ChildAccess),
     json: bool,
     theme: Theme,
     output_json: bool,
 ) -> RunVerdict {
-    let models = nika_execution::model_admission_findings_for_plan(
-        wf,
-        model_override,
-        &nika_service_execution::access::provider_probes_env(),
-        Some(plan),
-    );
+    let models =
+        nika_execution::model_admission_findings_for_plan(wf, model_override, probes, Some(plan));
     if !models.is_empty() {
         super::epilogue::emit_diagnostic(&models.join("\n"), output_json || json);
         return RunVerdict::bare(exit::FILE);
@@ -142,7 +202,8 @@ pub(super) fn lane(
                 if let Some(verdict) = seat_refusal(&wf, &report, plan, output_json || json) {
                     return verdict;
                 }
-                let shown = verdict(file, (&wf, &report), (plan, budget, children), json, theme);
+                let previewed = (&wf, &report, inputs);
+                let shown = verdict(file, previewed, (plan, budget, children), json, theme);
                 return RunVerdict::bare(shown);
             }
             Err(refused) => {
@@ -175,7 +236,7 @@ pub(super) fn lane(
     }
     RunVerdict::bare(verdict(
         file,
-        (wf, report),
+        (wf, report, inputs),
         (plan, budget, children),
         json,
         theme,
@@ -227,13 +288,24 @@ fn seat_lines(
 
 fn verdict(
     file: &str,
-    (wf, report): (&RawWorkflow, &CheckReport),
+    (wf, report, inputs): (&RawWorkflow, &CheckReport, &BTreeMap<String, Value>),
     (plan, budget, children): (&ExecutionAccessPlan, Option<&BudgetVerdict>, &ChildAccess),
     json: bool,
     theme: Theme,
 ) -> u8 {
+    // W3-F1 · the preview reads the SAME judge the run's admission reads and exits like the run
+    // would (3). W3-F13 · a model-less infer with no seat has no path, and it says so before task 1.
+    let refusal =
+        nika_runtime::plan_refusal(plan).or_else(|| nika_runtime::modelless_refusal(wf, plan));
+    // #2227 · a `for_each` over an input counts the list this invocation gave.
+    let bound = nika_check::analyzer::rendered_collections(wf, inputs);
+    let counted = bound.as_ref().unwrap_or(wf);
     if json {
-        let mut payload = project_access(nika_check::plan::payload(file, wf, report), plan);
+        // A program gets the run's own refusal and exit, never a plan that reads as admitted.
+        if let Some(err) = &refusal {
+            return super::epilogue::env_refusal(&err.to_string(), true);
+        }
+        let mut payload = project_access(nika_check::plan::payload(file, counted, report), plan);
         if let Some(budget) = budget {
             payload["budget"] = budget.json();
         }
@@ -246,17 +318,12 @@ fn verdict(
     // Wave 2 (W1 gauntlet · the seated preview hid the plan): the text
     // preview ALWAYS carries the static plan, then one access line per
     // lane — the same lines the run announces.
-    let rendered = crate::verbs::inspect::render_pair(wf, report, theme);
+    let rendered = crate::verbs::inspect::render_pair(counted, report, theme);
     if !rendered.text.is_empty() {
         println!("{}", rendered.text.trim_end());
     }
-    // W3-F1 · the pin line reads the SAME judge the run's admission
-    // reads: a refused pin is printed as refused and the preview exits
-    // like the run would (3), never « admission satisfied » for a seat
-    // this machine lacks. W3-F13 · a model-less infer with no seat has
-    // no path, and the preview says so before task 1.
-    let refusal =
-        nika_runtime::plan_refusal(plan).or_else(|| nika_runtime::modelless_refusal(wf, plan));
+    // A refused pin is printed as refused, never « admission satisfied » for a seat this machine
+    // lacks.
     if let Some(pin) = &plan.pin {
         if plan.pin_refusal().is_some()
             && let Some(err) = &refusal
@@ -293,7 +360,8 @@ fn verdict(
     for warning in &children.warnings {
         println!("access: {warning}");
     }
-    if let Some(budget) = budget {
+    // The run is refused before its budget is judged.
+    if let Some(budget) = budget.filter(|_| refusal.is_none()) {
         println!("{}", budget.line());
     }
     println!("\n  dry-run · plan only · no effects executed");
@@ -359,6 +427,10 @@ mod tests {
     use nika_providers::{ExecutionAccessPlan, LaneVerdict, ResolvedLane};
     use nika_types::access::{AccessClass, AccessPlan, BillingClass};
     use serde_json::json;
+
+    fn provider_rows() -> Vec<super::ProviderProbe> {
+        nika_service_execution::access::provider_probes_env()
+    }
 
     fn seated_plan() -> ExecutionAccessPlan {
         let lane = ResolvedLane::new(
@@ -437,8 +509,9 @@ mod tests {
                 &report,
                 &nika_schema::ResolvedSkills::default(),
                 nika_display::check_render::RepairTarget::Stdin,
-                model_override,
-                (&seated_plan(), None, &super::ChildAccess::default()),
+                (model_override, &BTreeMap::new()),
+                (&seated_plan(), &provider_rows()),
+                (None, &super::ChildAccess::default()),
                 false,
                 crate::Theme::new(false, true, false),
                 false,
@@ -525,8 +598,9 @@ mod tests {
                     &report,
                     &nika_schema::ResolvedSkills::default(),
                     nika_display::check_render::RepairTarget::Stdin,
-                    model_override,
-                    (&seated_plan(), None, &super::ChildAccess::default()),
+                    (model_override, &BTreeMap::new()),
+                    (&seated_plan(), &provider_rows()),
+                    (None, &super::ChildAccess::default()),
                     false,
                     crate::Theme::new(false, true, false),
                     false,
@@ -564,8 +638,9 @@ mod tests {
             &report,
             &nika_schema::ResolvedSkills::default(),
             nika_display::check_render::RepairTarget::Stdin,
-            None,
-            (&plan, None, &super::ChildAccess::default()),
+            (None, &BTreeMap::new()),
+            (&plan, &provider_rows()),
+            (None, &super::ChildAccess::default()),
             false,
             crate::Theme::new(false, true, false),
             false,

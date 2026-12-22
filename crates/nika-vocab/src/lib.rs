@@ -12,7 +12,10 @@
 //! scope: the project file `nika.yaml` (D-2026-08-11-N5) — project-scope
 //! config vocabulary, NOT a workflow. It lives here rather than in the
 //! schema unit so every consumer (the L2 registry gate · the L4 CLI)
-//! depends DOWN on it.
+//! depends DOWN on it. The sibling [`source_bounds`] module is the
+//! one door every YAML text the engine loads passes first, for the same
+//! reason: the workflow parser, the project file and a skill's
+//! frontmatter all depend down on it.
 //!
 //! Split out of `nika-schema` per the size-cap discipline
 //! (D-2026-07-09-N1 · one architectural unit, N workspace members · the
@@ -48,6 +51,7 @@ pub mod glossary;
 pub mod keys;
 pub mod on_error;
 pub mod output_decl;
+pub mod pattern;
 pub mod permits;
 pub mod project;
 pub mod registry_ref;
@@ -55,6 +59,7 @@ pub mod retry;
 pub mod run;
 pub mod schema_version;
 pub mod secret;
+pub mod source_bounds;
 pub mod tool_ref;
 pub mod type_expr;
 pub mod var_decl;
@@ -72,6 +77,7 @@ pub use output_decl::OutputDecl;
 // The effect vocabulary (spec 10 · W4) — home is `nika-cap`. `Policy`,
 // `Objective` and `PolicyViolation` left with the `policy:` block.
 pub use nika_cap::EffectClass;
+pub use pattern::{first_misfit, fits, unreadable_pattern};
 pub use permits::{ExecPermit, FsPermits, NetPermits, Permits};
 pub use retry::{BackoffStrategy, RetryConfig, is_valid_error_code};
 pub use run::{

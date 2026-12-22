@@ -72,15 +72,20 @@ failed on, is bounded at both places a run evaluates jq, the `nika:jq` tool and
 a task's `extract:` bindings (`nika_cap::jq_error_within_bound`).
 
 A record that withholds bytes cannot stand for its task's value, so a resume
-never serves it: a task whose value carries bytes, at any depth, runs again
-with its effects and its cost (a read, and also a child workflow, a tool call
-or a model call that hands such an object on). `resume::withholds_bytes` reads
-a journaled `output` (an object carrying `bytes_withheld`, at any depth);
-`nika-dap`'s fold leaves such a record out of the plan and counts it
-(`PlanFold.withheld`), the resume judgment says that count in a notice of its
-own (`ResumeNotice::BytesWithheld`), also when the plan ends empty, and
-`Runtime::with_resume_plan` drops any that another fold let through. A task
-that reads those bytes is still served from the journal while its input hash is
+never serves it. `resume::withholds_bytes` reads a journaled `output` (an
+object carrying `bytes_withheld`, at any depth), and `nika-dap`'s fold leaves
+such a record out of the plan and counts it (`PlanFold.withheld`). A task that
+only reads or computes runs again with its cost, and the judgment counts those
+in a notice of its own (`ResumeNotice::BytesWithheld`), also when the plan ends
+empty. Any other refuses the resume where a task left to run reads those bytes.
+Where none does, the task is done: the plan holds
+`PriorSuccess::finished` (`value_kept: false`), which settles right after its
+gate as a `task_cache_hit` with no key, before its `with:` renders
+(`task/unkept.rs`, ADR-099 §7). A finished task that read a value nobody kept
+is served there too, on its definition alone; one that runs instead fails
+before it starts (`NIKA-VAR-001`, naming the task `--from` takes), never over an
+empty value. `Runtime::with_resume_plan` drops a record that withholds bytes
+where another fold let it through. A task that reads those bytes is still served from the journal while its input hash is
 unchanged, which the same bytes give. A resume therefore fails at the read when
 the source file was deleted or moved since the first run, where an engine that
 journaled the bytes served the recorded copy. A journal that holds bytes inline
@@ -154,8 +159,9 @@ The ticket of a `nika:prompt` gate is content-bound (NEP-0013 law 1): its
   success journals on `task_completed` (ADR-099), beside the three authored
   fields that hash leaves out: `group`, `lift` (each door as `because`, `from`,
   `law`) and `returns`. `def_hash` covers the behavior-bearing fields as
-  written (the verb body, `with:`, `when:`, `after:`, `for_each:` and its
-  knobs, `retry:`, `on_error:`, `timeout:`, `extract:`); for an `infer` or
+  written (the verb body but for the three fields named in `tasks.<id>` below,
+  `with:`, `when:`, `after:`, `for_each:` and its knobs, `retry:`,
+  `on_error:`, `timeout:`, `extract:`); for an `infer` or
   `agent` task the effective default model, the access pin and the access
   lane; for an agent the texts of its skills; for an `invoke: workflow:` call
   the composer's closure digest of the child (the source text of the child and
@@ -168,19 +174,78 @@ The ticket of a `nika:prompt` gate is content-bound (NEP-0013 law 1): its
   never called `with_child_closures`, a `registry:` target, a child that does
   not resolve or parse).
 
-A resumed run recomputes this value from the files it executes. A paused
-answer is admitted in this order: the ticket's run scope
-(`approval.scope_mismatch`), its content hash (`approval.content_mismatch`),
-its expiry (an expired ticket asks again and binds nothing), the identity of
-the closure (`approval.content_unhashable` when a `definition` is `null`: the
-gate may ask, a paused answer may not bind), then single use
-(`approval.replayed`, `approval.claim_unavailable`). Each refusal fails the
-gate under `NIKA-SEC-010` and journals one engine `approval_decided` deny whose
-`digest` is the paused ticket's; no task that waits on the gate's success
-starts.
+The ticket also binds what the answer releases, beside this value: the pause
+frame journals it as `approval_released`, one compact JSON text
+`{"v":1,"covers":{"<name>":"<blake3 hex>"},"not_covered":["<name>"],"lets_run":["<task>"],"already_done":["<task>"]}`.
 
-The ticket digest keeps its own recipe (`"v": 2` over the mint fields), so the
-`approval_digest` a pause frame journaled stays the digest its refusal signs.
+- `covers` holds one digest a name:
+  - `question`: the gate as written and as shown.
+  - `tasks.<id>`: the definition of each gated task the answer may let run,
+    and of each task those still wait for or read, whether it lies behind the
+    gate or beside it (a `for_each:` list computed beside the gate included).
+    It holds every field the language gives a task, an `exec:`'s `decode:` and
+    an `agent:`'s `vision:` and `images.draw` included. A `prompt:`, a
+    `system:` or a `schema:` kept in a file is held by its text.
+    Beside it, each part of a task's identity its text does not hold:
+    `tasks.<id>.model`, `.access`, `.skills` and `.workflow`.
+  - `tasks.<id>.permits`: the entries of the file's `permits:` that task can
+    use, as sets. A relative path is named from the run's folder, so an absolute
+    entry counts where it holds that path, as written or through a link. A
+    path, a program or a host known only once the task runs counts every entry
+    of its kind; an agent and a child call count them all. The order of a list
+    and an entry no such task can use are no change.
+  - `const.<name>` and `inputs.<name>` (the resolved value) for each one those
+    tasks read, `tasks.<id>.output` for each output they read that was settled
+    when the gate asked (with the `extract:` programs of that task), and
+    `secrets.<name>` for each secret read (its declaration: store, key and
+    egress, never its value).
+- `not_covered` names what the answer does not bind: the value of a secret, a
+  constant or an input whose value carries a secret, an output that was not
+  settled when the gate asked, an output a resume would not serve again
+  (another identity, bytes the journal withheld, a value that carries a
+  secret), and a task beside the gate the engine holds no identity for
+  (`tasks.<id>`, a `null` `definition` above: `covers` then holds its text
+  alone). The card says them in words; what
+  the tasks it lets run return is one phrase there, and of the other outputs it
+  names three and counts the rest.
+- `lets_run` holds the gated tasks this answer may start, and `already_done`
+  the ones the resumed trace finished, which no answer starts again.
+- `ran_before` holds those of `lets_run` that ran to their end in an earlier leg
+  and run a second time: the task was edited, what it reads or the way it runs
+  changed, `--from` asked for it, or its record did not come back. The card
+  says « already ran once » beside each.
+- No value and no digest of a secret's value is ever written there.
+- It stays outside `approval_shown_hash`: a standing consent record binds that
+  hash alone, and no output of a run enters it.
+
+A resumed run recomputes both from the files it executes. A paused answer is
+admitted in this order: the ticket's run scope (`approval.scope_mismatch`), its
+content hash (`approval.content_mismatch`), what it releases
+(`approval.content_mismatch` again), its expiry (an expired ticket asks again
+and binds nothing), the identity of the closure (`approval.content_unhashable`
+when a `definition` is `null`: the gate may ask, a paused answer may not bind),
+then single use (`approval.replayed`, `approval.claim_unavailable`). Each
+refusal fails the gate under `NIKA-SEC-010` and journals one engine
+`approval_decided` deny whose `digest` is the paused ticket's; no task that
+waits on the gate's success starts. A content refusal names what changed (« task
+`<id>` was edited », « `const.<name>` has changed ») and the next command: the
+same one without `--answer`. It says that the file and the values it renders must
+stay the same from the question to the answer: a program that renders the file
+again at each launch, with a folder of its own in it, renders the same one for
+the resume.
+
+The ticket digest has its own recipe: `"v": 3` over the mint fields and
+`released`, and `"v": 2` over the mint fields alone for a ticket journaled
+without `approval_released`, so the `approval_digest` a pause frame journaled
+stays the digest its refusal signs.
+
+A pause journaled without `approval_released` (an engine up to 0.129.0) is
+asked again after an upgrade: its answer binds nothing, the gate asks once
+more, and the new pause frame says why in `asked_again`. The same field says
+that an expired answer was not used. An `--answer` for a gate such an engine had
+decided is left out, and the command says so: the gate asks again where a task
+is left. For a gate this engine decided it is refused before anything runs
+(`answer_settled_gate`), and the refusal says to leave that answer out.
 
 Recipe 2 bound the question and, for each effectful closure task, `classes`
 and `task` only. A pause frame records no recipe version, so a ticket minted
@@ -188,43 +253,112 @@ under recipe 2 cannot be told from an answer over edited content: its answer
 halts with `approval.content_mismatch`. Resuming that run without an answer
 asks again under a recipe 3 ticket.
 
-A decision already journaled is bound to the same content. A decided gate's
-checkpoint record (`task_completed`, and `task_cache_hit` when a resume served
-it) carries `approval_shown_hash`, the `shown_hash` its decision signed; the
-field is additive beside `def_hash`, `input_hash` and `output`, so older
-readers and the hash chain are unchanged. Before a resume serves a gate from
-its journal, it recomputes this value from the files it executes and judges,
-in this order: a record without `approval_shown_hash` (an earlier engine
-journaled the decision) or with another hash is `approval.content_mismatch`;
-an equal hash over a closure with a `null` definition is
-`approval.content_unhashable`. Each refusal fails the gate under
-`NIKA-SEC-010` and journals one engine `approval_decided` deny without a
-`digest` (no ticket was held for the gate); no task that waits on the gate's
-success starts, the next gate included. The refusal names the gate and says
-how to proceed: `nika run --resume <trace> --from <gate>` drops the gate and
-every task after it from the plan, so the gate asks again over the workflow as
-it is now; a new run asks every gate. A gate that binds the same content is
-served as before and its cache hit carries the hash on, so the next resume
-judges it the same way. A resume that waives chain verification asks every
-journaled gate again instead.
+### A decided gate on resume
+
+A task the resumed trace settled stays settled: no gate, permit, version or
+bound runs its action again. A decided gate's checkpoint record
+(`task_completed`, and `task_cache_hit` when a resume served it) carries
+`approval_shown_hash`, the `shown_hash` its decision signed, and
+`approval_released`, what it released; both are additive beside `def_hash`,
+`input_hash` and `output`, so older readers and the hash chain are unchanged.
+
+Before a resume judges a decided gate it replays the journal over the files it
+executes: each task goes through the stages before its action, and one whose
+journaled identity still holds is finished. Then:
+
+1. No gated task is left to run: the decision stands, whatever changed since.
+   The gate is served from the journal.
+2. Some are left, and everything the decision named for them is as it was: the
+   decision stands.
+3. Some are left, and what they may do is not known (a record without
+   `approval_released`, a decision a standing consent took, a trace whose chain
+   verification was waived) or is no longer what it was: the gate asks again,
+   for those tasks alone. The finished ones are named in `already_done`,
+   `asked_again` says why, and the new answer starts none of them.
+4. A task left has no identity (`null` definition): no answer could name it,
+   and the gate is refused with `approval.content_unhashable`. A gate the trace
+   records as recovered by its `on_error:` holds no approval and is refused
+   too.
+
+A leg that ends while finished tasks have not been served yet (it waits at the
+gate asked again) journals their records on its terminal frame as
+`carried_records`, so the next resume still finds them. The gate it waits at
+is among them with its earlier decision `withdrawn`: that decision lets
+nothing more run, and what it already let run stays known. `carried_tasks`
+beside it names those tasks, as a JSON array of ids. Large records are kept
+beside the journal and that list stays on the line, so a journal that lost them
+(or a record left out because a value it holds carries a secret) still says
+which tasks ran. The first frame of a resumed leg names every task finished
+before it, without their records, so a leg killed at any later frame says so
+too. On read a name on either frame counts, until the leg settles that task: a
+task that ran again and failed is finished no more.
+
+`nika run --resume <trace> --from <task>` drops that task and every task after
+it from the plan: it is the one way to run a finished task again, and the
+command names the ones that will.
 
 What neither a paused ticket nor a journaled decision binds:
 
-- A value a closure task reads from outside the closure's definitions, unless
-  the question renders it: a constant, an input (supplied or defaulted), the
-  store reference behind a `secrets.<name>`, the run's facts, the output of a
-  task outside the closure (one a gated task reads included), and the
-  membership of a group a closure task folds when the member sits outside the
-  closure.
-- Workflow-level fields beside the default model: `permits:`, `types:`,
+- What `not_covered` names, and the run's facts (a resume takes them back from
+  the trace).
+- Workflow-level fields beside the default model and `permits:`: `types:`,
   `outputs:`.
 - Below a child call, anything but workflow sources: the closure digest folds
   the text of the child workflows, not the skill texts their agents carry.
-- Whatever an effect reads when it runs (a file a command opens, a server's
-  state).
-- An answer given to a gate that holds no paused ticket (`--answer` on a fresh
-  run, or for a gate the resumed trace never asked): it binds to the workflow
-  it is supplied with.
+- Whatever a task reads when it runs: a server's state, or what a file holds.
+  The answer names a file by its path, as the task does: an image of a
+  `vision:`, a script a command opens.
+- An answer given to a `nika:prompt` gate that holds no paused ticket
+  (`--answer` on a fresh run, or for a gate the resumed trace never asked): it
+  binds to the workflow it is supplied with.
+
+### An agent's ask
+
+An `agent:` task pauses when its host asks a person and no answer was given.
+The pause frame carries the same ticket fields: `approval_shown_hash` is the
+BLAKE3 hash of the JCS form of
+`{"v":1,"ask":{"question":"<the question>","step":"<task id>","verb":"agent"}}`,
+with the run's nonce and the mint time. The ticket has no window, so the frame
+carries no `approval_ttl_seconds`.
+
+`approval_released` names what the question was asked over, as a gate names one
+task behind it: the definition of the agent task and its parts, its `permits`,
+and each constant, input, output and secret it reads. In a `for_each:` it also
+holds `tasks.<id>.items`, one digest over the list as it resolved, since the
+question names one item of it: an item that carries a secret has no digest
+(the list says one is there, and `not_covered` names the items). `lets_run`,
+`ran_before` and `already_done` are empty. The question says how many items a
+yes covers.
+
+A question about a tool of the harness's own MCP server names the server and
+the tool, and says that Nika does not know its arguments when the adapter sends
+none: the answer is then one call to that tool.
+
+`--answer <task>=…` on the resumed run is held for that ask alone; it reads
+`yes`, `no`, `true` and `false`. The host puts its ask again while the session
+replays; the answer goes to it once, in each item of the list it was asked
+over, when the ask hashes the same, everything `approval_released` names is what
+it was, the ticket is this run's and no earlier resume used it. An edited task,
+another list or a longer one, any other ask, a second one, an answer that does
+not read, an answer on a run
+that paused on no ask of that task, and a pause an engine up to 0.129.0 opened
+let nothing through: the task pauses again and `asked_again` says why. The
+session starts over on each resume, so an agent that makes two such calls in
+one session is told how to split the work.
+
+A used answer leaves a claim in the claim store, as a gate's does. A gate's claim
+(`.nika-approval-<digest>.claimed`) is removed once its ticket expired longer ago
+than traces are kept. An ask's (`.nika-ask-<digest>.claimed`) is never removed:
+its ticket never expires, and the trace it was given to may still be resumed.
+
+### The file changed since the pause
+
+A paused run journals the digests of its workflow file, and the resumed run
+compares its own. When they differ, `workflow_changed: true` goes on the
+opening frame beside `resumed_from`, on the `run_settled` line, in the JSON
+result of a run that pauses again, and in the message of a refused answer. It
+is a fact and refuses nothing by itself: a comment changes the file and no
+answer.
 
 
 ## 1 · Role
@@ -987,8 +1121,17 @@ settlement never reads `priced` while it holds unknown spend. A composed
 child's paid media, a grandchild's included, is listed under the root's
 calling task, so an unpriced one refuses at the root's launch. The prologue
 records the dated media table (`media_pricing`, beside `pricing` and
-`admission_pricing`) for the cost-replay leg. Local and mock media stay
-unmetered. The keyless `system` voice bills no provider, so no cap refuses
+`admission_pricing`) for the cost-replay leg. `admission_pricing` holds the
+dated text prices of the models the run can call: every `infer:` and `agent:`
+task's own, `--model` or the file's, and the ones a `fallback:` list names. It
+holds every row when one of them is not known as the run opens: an expression
+in a `model:`, a task that names none, a nickname a seat may read its own way,
+a provider this binary does not know, or a child workflow, whose own opening
+frame carries its own rows. `table` says which prices were in force either way:
+`rows`, how many the binary holds, and `sha256`, the digest of the same record
+with every row and without `table`, in canonical JSON (RFC 8785).
+
+Local and mock media stay unmetered. The keyless `system` voice bills no provider, so no cap refuses
 it (it is how a capped run, a beat included, keeps speech); an `invoke:` call
 of it still carries the builtin's own reason (`cost_unpriced: local_model`),
 so it settles as unpriced local work, never free.
@@ -1064,7 +1207,8 @@ absent for a turn of one message: a payload field, so every resolved
 secret in it is masked whatever its length, also where the line break between
 two messages stands inside it, then cut to its first 64 KiB like a failure's
 received text). The value of a task without `schema:` is the last message: the
-end of a secret begun in an earlier message stays in it, a known limit.
+end of a secret begun in an earlier message is masked where the run records or
+returns it, and stays in what a later task of the workflow receives.
 
 A seat task that fails after a prompt went out was asked, and its cost is
 unknown (its adapter may have failed before its model answered): its failed

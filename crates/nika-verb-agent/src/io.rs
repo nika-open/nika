@@ -6,6 +6,8 @@
 //! seat was the straw). Every public path is preserved by the `lib.rs`
 //! re-export; nothing here changed shape in the move.
 
+use std::sync::Arc;
+
 use nika_kernel::ai::provider::TokenUsage;
 use nika_kernel::runtime::agent::AgentStopReason;
 use nika_types::blame::BlamePolarity;
@@ -42,10 +44,11 @@ pub struct AgentInput {
     /// on the native path (the dispatch layer gates effects there) or
     /// under an undeclared block (zero authority · F-O8).
     pub permits: Option<nika_schema::types::Permits>,
-    /// The operator's bound `--answer` for THIS task on a resumed run
-    /// (P3 B5) — the harness gate's human verdict. `None` on a fresh
-    /// run (an out-of-grants ask then pauses for the operator).
-    pub gate_answer: Option<serde_json::Value>,
+    /// The answer a person gave to the ask the resumed run paused on (P3
+    /// B5), held to that ask ([`GateAnswer`]). `None` on a fresh run, and
+    /// where the resumed trace holds no paused ask of THIS task: an
+    /// out-of-grants ask then pauses for the operator.
+    pub gate_answer: Option<GateAnswer>,
     /// One Door · wave 1: the frozen plan routed THIS task to a
     /// provider path — run the native loop even when a seat is attached
     /// for another lane (the plan routes, never the seat's presence).
@@ -148,6 +151,82 @@ impl AgentImages {
     pub fn with_draw(mut self, draw: AgentDraw) -> Self {
         self.draw = Some(draw);
         self
+    }
+}
+
+/// The ticket of the one ask an answer was given to. The runtime holds it: the ask's identity,
+/// the run it was asked in, its expiry and its single use are the ticket's to judge.
+pub trait AskTicket: Send + Sync {
+    /// Spend the ticket on the ask `question` puts to a person, as this session words it.
+    ///
+    /// # Errors
+    /// Why the ticket does not hold for this ask, as a clause: nothing is spent then, and the
+    /// answer grants nothing.
+    fn spend(&self, question: &str) -> Result<(), String>;
+}
+
+/// The answer a person gave to one ask of a harness session, and the ticket of that ask: the
+/// answer is read only for an ask its ticket is spent on.
+#[derive(Clone)]
+#[non_exhaustive]
+pub struct GateAnswer {
+    /// What the person answered: `true` grants the ask once, `false` denies it.
+    pub value: serde_json::Value,
+    ticket: Arc<dyn AskTicket>,
+}
+
+impl GateAnswer {
+    /// Construct (INV-019).
+    #[must_use]
+    pub fn new(value: serde_json::Value, ticket: Arc<dyn AskTicket>) -> Self {
+        Self { value, ticket }
+    }
+
+    /// The verdict this answer gives the ask `question`, its ticket spent. `Err` = none, and
+    /// why: the answer is not a yes or a no, or its ticket is another ask's.
+    pub(crate) fn verdict_on(&self, question: &str) -> Result<bool, String> {
+        let Some(verdict) = self.value.as_bool() else {
+            return Err("the answer given is not `true` or `false`".to_owned());
+        };
+        self.ticket.spend(question).map(|()| verdict)
+    }
+}
+
+/// The ticket the verb's own tests hold an answer to: one question, or whatever is asked.
+#[cfg(test)]
+struct AskedOnly(Option<String>);
+
+#[cfg(test)]
+impl AskTicket for AskedOnly {
+    fn spend(&self, question: &str) -> Result<(), String> {
+        match &self.0 {
+            Some(asked) if asked != question => Err("the answer was given to another ask".into()),
+            _ => Ok(()),
+        }
+    }
+}
+
+#[cfg(test)]
+impl GateAnswer {
+    /// `verdict` given to the ask `question` alone.
+    pub(crate) fn given_to(question: &str, verdict: bool) -> Self {
+        Self::new(
+            verdict.into(),
+            Arc::new(AskedOnly(Some(question.to_owned()))),
+        )
+    }
+
+    /// `verdict` a ticket holds for whatever is asked first.
+    pub(crate) fn to_any_ask(verdict: bool) -> Self {
+        Self::new(verdict.into(), Arc::new(AskedOnly(None)))
+    }
+}
+
+impl std::fmt::Debug for GateAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GateAnswer")
+            .field("value", &self.value)
+            .finish_non_exhaustive()
     }
 }
 

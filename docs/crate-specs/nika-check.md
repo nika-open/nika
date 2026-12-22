@@ -202,8 +202,12 @@ depend on without pulling the CLI:
   whether the task runs without entering one. Not steered: the answer of a
   blocking human gate; a guard a confirm gate's refusal proves false
   (`human_confirm` and `affirmed_by`: `with.go == true && …`), where the
-  content can only cancel what a person approved; a read of `status`,
-  `error` or timings. The hint fires whether or not a gate sits upstream,
+  content can only cancel what a person approved; a read of `status` or
+  timings, or of what the engine writes in an `error` (its `code`,
+  `transient`, `details.status_code`, `details.failure`,
+  `details.challenge`, `details.access`, whether there is one), while its
+  `message` and the rest of its `details` can quote the server and are
+  judged as content. The hint fires whether or not a gate sits upstream,
   and names a confirm gate scheduled before the task the guard reads, with
   the binding that makes its approval provable. A sink `NIKA-SEC-009`
   refuses keeps no twin hint. It does NOT judge: a guard that reads only
@@ -214,7 +218,7 @@ depend on without pulling the CLI:
   (reachability only); a refusal that closes the guard through a skipped
   producer (`with.x != null` under a gated `x` is still named, an
   over-approximation). `is_clean` and the paid-run kinds ignore it.
-- **a record's status against a display word** (`hints/jq_status_word.rs`) —
+- **a record's status against a display word** (judged by `nika_check_analyzer::jq_status_word_advice`) —
   the hint `jq-status-word`, never a finding. `nika:inspect` with
   `view: records` reports each status in the closed vocabulary (`success`,
   `failure`, `skipped`, `cancelled`) while the storyboard says `failed`, so
@@ -226,7 +230,7 @@ depend on without pulling the CLI:
   known near miss (a display word, a plain inflection, a status word in
   another case) that an `==` or `!=` sets against a path ending in
   `.status`, with the vocabulary's word. The program is read by the token
-  reader the `jq-as-map` hint uses (`hints/jq_read.rs`): each byte a bounded
+  reader the `jq-as-map` hint uses (the analyzer's `jq_read.rs`): each byte a bounded
   number of times, a comment is no code, a string is code only inside its
   `\( … )`. It does NOT judge: any other input (a `.status` there is the
   author's data); an inspect task that declares `on_error:`; a program that

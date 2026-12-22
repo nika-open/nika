@@ -132,7 +132,7 @@ fn a_write_marked_keep_on_failure_stays_and_the_fold_names_it() {
     }
     let wf = parsed(&REFUSING.replace("MARK", ", keep_on_failure: true"));
 
-    let fold = attend_at(root, &wf, &refusing_outcome(), Some(&journal()), &|path| {
+    let fold = attend_origins(root, &wf, &refusing_outcome(), Some(&journal()), &|path| {
         ledger.get(path).cloned()
     })
     .expect("a failed run with writes folds");
@@ -182,7 +182,7 @@ fn without_the_mark_every_created_file_still_moves() {
     }
     let wf = parsed(&REFUSING.replace("MARK", ""));
 
-    let fold = attend_at(root, &wf, &refusing_outcome(), Some(&journal()), &|path| {
+    let fold = attend_origins(root, &wf, &refusing_outcome(), Some(&journal()), &|path| {
         ledger.get(path).cloned()
     })
     .expect("folds");
@@ -210,7 +210,7 @@ fn a_report_alone_is_named_and_nothing_moves() {
         ("threshold", refused()),
     ]);
 
-    let fold = attend_at(root, &wf, &run, Some(&journal()), &|path| {
+    let fold = attend_origins(root, &wf, &run, Some(&journal()), &|path| {
         (path == "out/report.md").then(|| made.clone())
     })
     .expect("the report is named");
@@ -235,7 +235,7 @@ fn a_report_over_a_persons_file_keeps_their_original() {
     std::fs::create_dir_all(root.join(staged.parent().expect("parent"))).expect("mkdir");
     std::fs::write(root.join(&staged), "last week's report").expect("stage");
 
-    let fold = quarantine(root, &[], &["out/report.md".to_owned()], STAMP, &|_| {
+    let fold = quarantine_paths(root, &[], &["out/report.md".to_owned()], STAMP, &|_| {
         Some(WriteOrigin::Existed {
             original: Ok(staged.clone()),
         })
@@ -351,7 +351,7 @@ fn a_marked_file_rewritten_after_its_report_is_quarantined() {
         ("threshold", refused()),
     ]);
 
-    let fold = attend_at(root, &wf, &run, Some(&journal()), &|path| {
+    let fold = attend_origins(root, &wf, &run, Some(&journal()), &|path| {
         (path == "out/report.csv").then(|| rewritten.clone())
     })
     .expect("folds");
@@ -387,7 +387,7 @@ fn a_marked_file_whose_bytes_changed_is_quarantined() {
         ("threshold", refused()),
     ]);
 
-    let fold = attend_at(root, &wf, &run, Some(&journal()), &|path| {
+    let fold = attend_origins(root, &wf, &run, Some(&journal()), &|path| {
         (path == "out/report.md").then(|| marked.clone())
     })
     .expect("folds");

@@ -36,19 +36,39 @@ pub(crate) fn list_workflows_under(
 }
 
 /// The served registry's scope (#1369): the project-relative prefix of the
-/// `--workflows` directory when it lies inside the resident's project root —
+/// `--workflows` directory, which lies inside the resident's project root;
 /// the listener exposes and schedules only what lives under it. `None` when
-/// the two roots coincide, or when the served root is not inside the project
-/// (it is then a project of its own, as before).
-pub(crate) fn registry_scope(resident: Option<&Path>, served: &Path) -> Option<String> {
-    let resident = std::fs::canonicalize(resident?).ok()?;
-    let served = std::fs::canonicalize(served).ok()?;
-    let inside = served.strip_prefix(&resident).ok()?;
-    let mut parts = Vec::new();
-    for component in inside.components() {
-        parts.push(component.as_os_str().to_str()?.to_owned());
-    }
-    (!parts.is_empty()).then(|| parts.join("/"))
+/// the two roots coincide, or when the resident was given no project root
+/// (the served one is then its project).
+///
+/// # Errors
+/// [`ServerError::WorkflowRootOutsideProject`] for a folder that is not in the
+/// project, and [`ServerError::WorkflowRootUnnamed`] for one whose place or
+/// name cannot be told: neither is ever read as the whole project.
+pub(crate) fn registry_scope(
+    resident: Option<&Path>,
+    served: &Path,
+) -> Result<Option<String>, ServerError> {
+    let Some(resident) = resident else {
+        return Ok(None);
+    };
+    let real = |path: &Path| {
+        // An empty root is the folder the resident runs in.
+        let path = if path.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            path
+        };
+        std::fs::canonicalize(path).map_err(|_| ServerError::WorkflowRootUnnamed)
+    };
+    let (resident, served) = (real(resident)?, real(served)?);
+    let inside =
+        (served.strip_prefix(&resident)).map_err(|_| ServerError::WorkflowRootOutsideProject)?;
+    let parts = (inside.components())
+        .map(|component| component.as_os_str().to_str())
+        .collect::<Option<Vec<_>>>()
+        .ok_or(ServerError::WorkflowRootUnnamed)?;
+    Ok((!parts.is_empty()).then(|| parts.join("/")))
 }
 
 /// Whether `name` (project-relative) lies under the served registry's scope.

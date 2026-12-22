@@ -6,7 +6,14 @@ One page for the plan gate, the reviewer and the hand-over. Every line is
 read off `nika check --json --native-strict` and `nika inspect --format
 json`; nothing is judged by reading the YAML. Where the binary does not say
 (it names a host, not whether a call there reads or sends), the card says
-so instead of guessing.
+so instead of guessing. What the check could not pin (an address, a path or
+a program computed at run, a workflow the file calls) is named as such: an
+effect is « no » only when the check pinned the whole file. A model in the
+cloud receives the task data, so it stands on « leaves the machine » with the
+terms the check states for its provider; while no model is chosen, or while
+the launch names it, the card says the answer depends on the model. A local
+engine whose address the environment sets to another machine (`OLLAMA_HOST`)
+receives it there: the check calls it local, `nika catalog` names the address.
 
 One more `nika check`, asked with `--model mock/echo`, names the models a
 run on the mock model would still call. The mock replaces the workflow's
@@ -50,7 +57,9 @@ if not sys.flags.isolated:
 
 import hashlib
 import json
+import re
 import subprocess
+import urllib.parse
 
 # >>> nika-clean-path: every kit Python script opens with this same block,
 # before it starts any program (a test keeps the copies identical). Hosts
@@ -100,6 +109,21 @@ TIERS = (
     ("unpriced_models", "unpriced model"),
     ("called_on_mock", "called even on a mock run"),
     ("runs_programs", "runs a program"),
+)
+CALLED_SENDS = "what a workflow it calls reaches or sends"
+RUN_MEDIA = "a media provider the run names"
+TO_A_MODEL = "task data to "
+DEPENDS = "depends on the model"
+# A local engine's row of `nika catalog`: its name, then the address it answers at when the
+# environment gives it one that is not this machine's, with the place the binary gives it.
+LOCAL_ROW = re.compile(r"^\W*([\w-]+)\s.*?(?: → (\S+) \(([\w-]+)\))?\s*$")
+EVERY_INTERFACE = ("0.0.0.0", "::")  # this machine's own, whatever the binary calls it
+# A model a template names, unless it is a plain `const.` reference (the file's own value): the
+# reading of nika-verdict.py.
+CONST_MODEL = re.compile(
+    r"^\s*\$\{\{\s*const\s*"  # ${{ const
+    r"(\.[\w-]+|\[\s*(?:'[^']*'|\"[^\"]*\")\s*\])+"  # .name or ['name'], one or more
+    r"\s*\}\}\s*$"  # }}
 )
 
 
@@ -154,9 +178,132 @@ def in_project(path):
     return not os.path.normpath(path).startswith("..")
 
 
-def effects(report):
-    """The five effect rows, each a list of evidence strings (empty = no)."""
-    needed = (report.get("permits") or {}).get("needed") or {}
+def under(what, grants, word="under"):
+    """`what`, with the grants that bound it: the run admits nothing past them."""
+    return f"{what}, {word} {', '.join(grants)}" if grants else what
+
+
+def not_pinned(permits):
+    """The effects the check could not pin, by row, read off `permits.partial`.
+
+    `needed` is then a floor, never the whole answer. A program may read, write and reach
+    anything; a workflow the file calls has effects the check states on that file's own check.
+    """
+    partial = permits.get("partial") or {}
+    declared = permits.get("declared") or {}
+    fs = declared.get("fs") or {}
+    reads = [str(r) for r in fs.get("read") or []]
+    grants = [str(w) for w in fs.get("write") or []]
+    writes = [w for w in grants if in_project(w)]
+    outside = [w for w in grants if not in_project(w)]
+    hosts = [str(h) for h in (declared.get("net") or {}).get("http") or []]
+    rows = {"reads": [], "writes_in_project": [], "leaves_the_machine": [], "runs_programs": []}
+
+    def touches(read, written):
+        rows["reads"].append(under(read, reads))
+        rows["writes_in_project"].append(under(written, writes))
+        if outside:
+            rows["leaves_the_machine"].append(under(written, outside, "outside the project under"))
+
+    if partial.get("fs") is True or partial.get("exec") is True:
+        touches("paths only the run knows", "paths only the run knows")
+    if partial.get("net") is True or partial.get("exec") is True:
+        rows["leaves_the_machine"].append(under("hosts only the run knows", hosts, "among"))
+    if partial.get("exec") is True:
+        rows["runs_programs"].append("programs only the run names")
+    if partial.get("composed") is True:
+        touches("what a workflow it calls reads", "what a workflow it calls writes")
+        rows["leaves_the_machine"].append(CALLED_SENDS)
+        if declared.get("exec"):
+            rows["runs_programs"].append("what a workflow it calls runs")
+    return rows
+
+
+def paid_media(report):
+    """The paid media calls as (name, provider, task, priced), the name None when the run decides it."""
+    calls = []
+    for call_row in (report.get("cost") or {}).get("media") or []:
+        if not isinstance(call_row, dict):
+            continue
+        provider, model, task = (call_row.get(key) for key in ("provider", "model", "task"))
+        if call_row.get("run_decided") is True:
+            calls.append((None, None, task, False))
+        else:
+            name = f"{provider}/{model}" if model else str(provider)
+            calls.append((name, provider, task, call_row.get("priced") is True))
+    return calls
+
+
+def elsewhere(provider, listing):
+    """The item of a local engine that does not answer on this machine, or None.
+
+    `listing` is what `nika catalog` printed: the binary resolves the environment as a run does,
+    so its row is the answer. An engine with no row runs inside the binary.
+    """
+    if not listing:
+        return f"{TO_A_MODEL}{provider} · the address it answers at was not read"
+    names = (provider, provider.replace("-", ""))  # `lm-studio` is listed as `lmstudio`
+    for line in listing.splitlines():
+        found = LOCAL_ROW.match(line)
+        if not found or found.group(1) not in names or not found.group(2):
+            continue
+        address = urllib.parse.urlsplit(found.group(2))
+        if address.hostname in EVERY_INTERFACE:
+            return None
+        at = address.netloc.rpartition("@")[2]
+        return f"{TO_A_MODEL}{provider} · it answers at {at} ({found.group(3)})"
+    return None
+
+
+def model_data(report, catalog):
+    """Where the model calls hand the task data, one item per provider, as the check states it.
+
+    A model on this machine keeps it, the mock included. `catalog` prints `nika catalog`, read
+    only when the check calls a model local: that word names a protocol, not a place. A call
+    through a seat is the seat's own item, never its API's terms. The check gives a task with no
+    model no endpoint, and lists only the default of a model an input names: the launch settles
+    both, so neither is « no ».
+    """
+    listing = None
+    journey = report.get("data_journey") or {}
+    seats = [seat for seat in journey.get("seats") or [] if isinstance(seat, dict)]
+    seated = {str(task) for seat in seats for task in seat.get("tasks") or []}
+    items = []
+    for end in journey.get("model_endpoints") or []:
+        provider = str(end.get("provider") or str(end.get("model")).split("/")[0])
+        if end.get("seat") or provider == "mock":
+            continue
+        if end.get("locus") == "local":
+            listing = catalog() if listing is None else listing
+            item = elsewhere(provider, listing)
+            items += [item] if item else []
+            continue
+        if end.get("locus") == "cloud":
+            kept = str(end.get("retention") or "unknown")
+            # The catalog states a number of days, or a word: a word is quoted as it is.
+            kept = f"{kept} days" if kept.isdigit() else kept
+            terms = f"retention {kept} · training {end.get('trains') or 'unknown'}"
+        else:
+            terms = "where it runs is not known to the check"
+        items.append(f"{TO_A_MODEL}{provider} · {terms}")
+    for task in (report.get("cost") or {}).get("tasks") or []:
+        if "model" not in task or str(task.get("task")) in seated:
+            continue
+        model = str(task["model"] or "")
+        if not model:
+            items.append(f"{DEPENDS}: none is chosen yet")
+        elif "${{" in model and not CONST_MODEL.match(model):
+            items.append(f"{DEPENDS} the launch names")
+    return list(dict.fromkeys(items))
+
+
+def effects(report, catalog):
+    """The five effect rows, each a list of evidence strings (empty = no).
+
+    `catalog` prints what `nika catalog` answers (:func:`model_data`).
+    """
+    permits = report.get("permits") or {}
+    needed = permits.get("needed") or {}
     fs = needed.get("fs") or {}
     journey = report.get("data_journey") or {}
     writes = [str(w) for w in fs.get("write") or []]
@@ -176,34 +323,58 @@ def effects(report):
         name = f"seat {seat_id}" if seat_id else "a seat chosen at launch"
         tasks = ", ".join(str(t) for t in seat.get("tasks") or [])
         out.append(f"{name} ({tasks})" if tasks else name)
+    media = paid_media(report)
+    # A paid media call hands its prompt to its provider, a host the permits do not name.
+    out += [f"media provider {p} ({t})" if p else f"{RUN_MEDIA} ({t})" for _, p, t, _ in media]
     paid = []
     unpriced = []
     for end in journey.get("model_endpoints") or []:
         label = f"{end.get('model')} ({end.get('task')})"
         (paid if end.get("priced") else unpriced).append(label)
+    for name, _, task, priced in media:
+        (paid if priced else unpriced).append(f"{name or RUN_MEDIA} ({task})")
+    unknown = not_pinned(permits)
     return {
-        "reads": [str(r) for r in fs.get("read") or []],
-        "writes_in_project": [w for w in writes if in_project(w)],
-        "leaves_the_machine": out,
+        "reads": [str(r) for r in fs.get("read") or []] + unknown["reads"],
+        "writes_in_project": [w for w in writes if in_project(w)] + unknown["writes_in_project"],
+        "leaves_the_machine": out + model_data(report, catalog) + unknown["leaves_the_machine"],
         "spends": paid,
         "unpriced_models": unpriced,
-        "runs_programs": programs,
+        "runs_programs": programs + unknown["runs_programs"],
+    }
+
+
+def partial_faces(report):
+    """Whether an effect of the file itself is known only at run, and whether it calls a workflow."""
+    partial = (report.get("permits") or {}).get("partial") or {}
+    return {
+        "run_decided": any(partial.get(face) is True for face in ("exec", "net", "fs")),
+        "composed": partial.get("composed") is True,
     }
 
 
 def called_on_mock(proc):
-    """Models a run on the mock model would still call, or None when the binary did not say."""
+    """Models a run on the mock model would still call, or None when the binary did not say.
+
+    The mock replaces the workflow's own model: a paid media call keeps its provider, and a
+    workflow the file calls keeps the models it pins.
+    """
     try:
-        ends = (json.loads(proc.stdout).get("data_journey") or {}).get("model_endpoints")
+        report = json.loads(proc.stdout)
+        ends = (report.get("data_journey") or {}).get("model_endpoints")
     except (ValueError, AttributeError):
         return None
     if not isinstance(ends, list):
         return None
-    return [
+    called = [
         f"{end.get('model')} ({end.get('task')})"
         for end in ends
         if isinstance(end, dict) and not str(end.get("model") or "").startswith("mock/")
     ]
+    called += [f"{name or RUN_MEDIA} ({task})" for name, _, task, _ in paid_media(report)]
+    if partial_faces(report)["composed"]:
+        called.append("the models a workflow it calls pins")
+    return called
 
 
 def depth(graph, report):
@@ -266,14 +437,24 @@ def cost(report, text):
     }
 
 
+def to_a_model(item):
+    """Whether what leaves the machine is the task data a model reads, not an effect of a task."""
+    return item.startswith((TO_A_MODEL, DEPENDS))
+
+
 def review(card):
     reasons = []
     if card["depth"]["tasks"] > REVIEW_ABOVE_TASKS:
         reasons.append(f"{card['depth']['tasks']} tasks")
-    if card["effects"]["leaves_the_machine"]:
+    leaves = card["effects"]["leaves_the_machine"]
+    if any(item != CALLED_SENDS and not to_a_model(item) for item in leaves):
         reasons.append("an effect leaves the machine")
     if card["effects"]["runs_programs"]:
         reasons.append("it runs a program")
+    if card["not_pinned"]["run_decided"]:
+        reasons.append("an effect only the run knows")
+    if card["not_pinned"]["composed"]:
+        reasons.append("it calls a workflow with effects of its own")
     return reasons
 
 
@@ -325,9 +506,11 @@ def render(card):
     pinned = eff.get("called_on_mock")
     lines.append(row("called even on mock", pinned if pinned is not None else ["this binary did not say"]))
     if pinned:
-        lines.append("    a model a task pins is called for real, and billed, under --model mock/echo:")
+        lines.append("    a model a task pins and paid media are called for real, and billed, under --model mock/echo:")
         lines.append("    read this job's plan with --dry-run, never rehearse it on the mock model")
     lines.append(row("runs programs", eff["runs_programs"]))
+    if card["not_pinned"]["composed"]:
+        lines.append("    a workflow it calls has effects of its own: draw its card too")
     lines.append("Depth     (from nika inspect)")
     lines.append(
         f"  tasks {dep['tasks']} · builtins {len(dep['builtins'])} · when: {len(dep['when'])}"
@@ -342,7 +525,9 @@ def render(card):
     if card["cost"]["unbounded"]:
         lines.append(row("no static ceiling", card["cost"]["unbounded"]))
     reasons = card["review"]
-    lines.append("Review    " + ("needed: " + ", ".join(reasons) if reasons else "optional: small and local"))
+    local = not any(to_a_model(item) for item in eff["leaves_the_machine"])
+    small = "small and local" if local else "small, and only a model may receive the task data"
+    lines.append("Review    " + ("needed: " + ", ".join(reasons) if reasons else f"optional: {small}"))
     return "\n".join(lines)
 
 
@@ -364,11 +549,17 @@ def main(argv):
     report = as_json(checked, "nika check")
     graph = as_json(call([nika, "inspect", path, "--format", "json"]), "nika inspect")
     text = call([nika, "check", path, "--native-strict", "--color", "never"]).stdout
+
+    def catalog():
+        listed = call([nika, "catalog", "--color", "never"])
+        return listed.stdout if listed.returncode == 0 else ""
+
     card = {
         "file": path,
         "workflow": graph.get("workflow") or "?",
         "verdict": verdict(report),
-        "effects": effects(report),
+        "effects": effects(report, catalog),
+        "not_pinned": partial_faces(report),
         "depth": depth(graph, report),
         "cost": cost(report, text),
     }

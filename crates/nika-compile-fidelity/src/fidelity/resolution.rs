@@ -15,6 +15,8 @@
 //! is the exact host of an address the person typed (amended 2026-10-10); a delegated value (a
 //! question the person left to Nika, « choisis toi-même », or « carte blanche pour le reste ») is
 //! carried by no effect: only a pure builtin call or a task's words hold it (amended 2026-10-15).
+//! A path in the candidate's own state folder (`own_state`) is the workflow's memory,
+//! not a value anyone chose: it is admitted as stated (amended 2026-12-22).
 //! Nothing here grants a permit, a Save or a Run, and the Check still judges the document whole.
 
 use nika_types::net;
@@ -280,6 +282,11 @@ fn refusal(
     world: Option<&Value>,
 ) -> Option<String> {
     let (value, kind) = (selection.value.as_str(), selection.kind.word());
+    // The workflow's own memory needs no words of the person, in any role: its name opens it.
+    // The two kinds only a Session states stay the Session's.
+    if (verified || !selection.kind.hosted()) && super::own_state(doc, value) {
+        return None;
+    }
     if !verified {
         if selection.kind.hosted() {
             return Some(format!(
@@ -754,7 +761,7 @@ const SPECIAL_NAMES: [&str; 5] = ["local", "internal", "home.arpa", "onion", "al
 /// documentation name (`is_documentation_host`), or a special-use name no public host carries. A
 /// public-looking name that resolves to a private address is refused at run time by the fetch
 /// effect's own guard, never here.
-fn public_address(url: &str) -> Result<(), &'static str> {
+pub(crate) fn public_address(url: &str) -> Result<(), &'static str> {
     let (scheme, rest) = url.trim().split_once("://").ok_or("no http(s) scheme")?;
     if !matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https") {
         return Err("not an http(s) address");

@@ -24,6 +24,17 @@
 #     source, as_of }: a published retirement FLOOR and the successor wire
 #     (another model of the same provider). Advice at check time, never a
 #     switch: a nickname keeps its model until it is moved here.
+#     retired = true (@1.5 · optional) says that page now reports the model
+#     as retired, and redirects_to (@1.5 · optional) names the wire the page
+#     says answers its name since. Without redirects_to its calls fail: the
+#     check and the run refuse it on the provider's own route and name the
+#     successor. With it the calls work, at the other model's price: the
+#     check says which model answers and which name to write. No listing
+#     offers either. The row stays, so its name and its nickname are still
+#     recognised. retires_not_before is then the date the provider
+#     published, or as_of when it published none. A retired model is never a
+#     default or cheap model, and neither its successor nor the wire that
+#     answers for it is retired.
 #   * two nicknames may name one wire only as aliases of one model, with
 #     identical token limits (and facts).
 #   * interface (@1.3 · optional) ∈ {generative, decision}: how the model
@@ -40,7 +51,7 @@
 #     it). Re-read the page when the provider ships a model, and move
 #     `as_of` with it.
 
-schema = "nika/llm-providers@1.4"
+schema = "nika/llm-providers@1.5"
 
 [[providers]]
 id = "anthropic"
@@ -48,15 +59,16 @@ name = "Anthropic Claude"
 aliases = ["claude"]
 env_var = "ANTHROPIC_API_KEY"
 key_prefixes = ["sk-ant-"]
-# The default is the current Sonnet, Claude Sonnet 5.5 (listed below with its
+# The default is the current Sonnet, Claude Sonnet 5.6 (listed below with its
 # sourced limits). The `sonnet`, `haiku` and `opus` nicknames and the cheap
 # model follow the latest served model of their line: moved by maintainer
-# decision on 2026-10-15 to Claude Sonnet 5.5, Haiku 5.5 and Opus 5.5.
-default_model = "claude-sonnet-5-5"
+# decision on 2026-10-15 to Claude Sonnet 5.5, Haiku 5.5 and Opus 5.5, and on
+# 2026-12-22 to Claude Sonnet 5.6 and Opus 5.6 (released 2026-12-21).
+default_model = "claude-sonnet-5-6"
 cheap_model = "claude-haiku-5-5"
 # "Anthropic's most capable model open to all customers" (Claude Mythos 5.2
 # is for verified organizations only, so it is not the row's claim).
-strongest = { model = "claude-fable-5-2", source = "https://platform.claude.com/docs/en/about-claude/models/choosing-a-model", as_of = "2026-12-19" }
+strongest = { model = "claude-fable-5-2", source = "https://platform.claude.com/docs/en/about-claude/models/choosing-a-model", as_of = "2026-12-22" }
 requires_key = true
 description = "Claude models (Opus, Sonnet, Haiku)."
 api_dialect = "anthropic"
@@ -65,24 +77,24 @@ tags = ["extended-thinking", "frontier", "function-calling", "long-context", "pr
 data_policy = { trains = "no", retention = "30", zdr = "yes", source = "https://platform.claude.com/docs/en/manage-claude/api-and-data-retention + https://privacy.claude.com/en/articles/7996866 · 2026-07-29" }
 
 # The rows run in the order the model picker lists them. Each nickname aliases
-# the row of the model it names, with the same limits and facts (decision of
-# 2026-10-15); moving a nickname again is a decision recorded here, never a
-# silent substitution.
+# the row of the model it names, with the same limits and facts (decisions of
+# 2026-10-15 and 2026-12-22); moving a nickname again is a decision recorded
+# here, never a silent substitution.
 [[providers.models]]
 id = "sonnet"
-model = "claude-sonnet-5-5"
+model = "claude-sonnet-5-6"
 context_window_tokens = 1000000
 max_output_tokens = 128000
-limits_source = "https://platform.claude.com/docs/en/about-claude/models/overview"
-as_of = "2026-10-12"
+limits_source = "https://platform.claude.com/docs/en/models/sonnet-5-6/overview"
+as_of = "2026-12-22"
 
 [[providers.models]]
 id = "opus"
-model = "claude-opus-5-5"
+model = "claude-opus-5-6"
 context_window_tokens = 1000000
 max_output_tokens = 128000
-limits_source = "https://platform.claude.com/docs/en/about-claude/models/overview"
-as_of = "2026-10-12"
+limits_source = "https://platform.claude.com/docs/en/models/opus-5-6/overview"
+as_of = "2026-12-22"
 
 [[providers.models]]
 id = "haiku"
@@ -129,6 +141,25 @@ context_window_tokens = 1000000
 max_output_tokens = 128000
 limits_source = "https://platform.claude.com/docs/en/about-claude/models/overview"
 as_of = "2026-10-12"
+
+# Claude Sonnet 5.6 and Opus 5.6 (released 2026-12-21): 1M context and 128K
+# output on their model pages. Claude Sonnet 5.5 and Opus 5.5 stay active on
+# the deprecations page (read 2026-12-22) and keep their rows.
+[[providers.models]]
+id = "claude-sonnet-5-6"
+model = "claude-sonnet-5-6"
+context_window_tokens = 1000000
+max_output_tokens = 128000
+limits_source = "https://platform.claude.com/docs/en/models/sonnet-5-6/overview"
+as_of = "2026-12-22"
+
+[[providers.models]]
+id = "claude-opus-5-6"
+model = "claude-opus-5-6"
+context_window_tokens = 1000000
+max_output_tokens = 128000
+limits_source = "https://platform.claude.com/docs/en/models/opus-5-6/overview"
+as_of = "2026-12-22"
 
 [[providers.models]]
 id = "claude-sonnet-5-5"
@@ -200,14 +231,14 @@ model = "gpt-5.2"
 context_window_tokens = 272000
 max_output_tokens = 128000
 
-# gpt-5-mini: shut down not before 2026-12-11, successor gpt-6.1-terra
-# (OpenAI deprecations page, read 2026-11-24).
+# gpt-5-mini: shut down on 2026-12-11, successor gpt-6.1-terra (OpenAI
+# deprecations page, « Past deprecations », read 2026-12-21).
 [[providers.models]]
 id = "gpt-5-mini"
 model = "gpt-5-mini"
 context_window_tokens = 272000
 max_output_tokens = 128000
-lifecycle = { retires_not_before = "2026-12-11", successor = "gpt-6.1-terra", source = "https://developers.openai.com/api/docs/deprecations.md", as_of = "2026-11-24" }
+lifecycle = { retires_not_before = "2026-12-11", successor = "gpt-6.1-terra", source = "https://developers.openai.com/api/docs/deprecations.md", as_of = "2026-12-21", retired = true }
 
 # B18 / issue 1306: gpt-4o-mini was priced and runnable but absent from
 # the 2-model openai row — the catalog is the resolver allowlist, so
@@ -465,10 +496,12 @@ tags = ["code-execution", "frontier", "function-calling", "long-context", "multi
 data_policy = { trains = "split", retention = "paid: limited (unquantified) · grounding: 30 · unpaid: unspecified", zdr = "no", source = "https://ai.google.dev/gemini-api/terms · 2026-07-29" }
 
 # Each model page (markdown, 2026-10-16): a 1,048,576-token input limit and
-# a 65,536-token output limit. The deprecations page (read 2026-11-24) gives
-# the earliest shutdown dates and the recommended replacements: Gemini 2.5
-# Flash and 2.5 Pro on 2026-12-01 (their requests then route to Gemini 3.5
-# Flash-Lite and Gemini 3.8 Flash), Gemini 3.1 Flash-Lite on 2027-05-07.
+# a 65,536-token output limit. The deprecations page gives the shutdown
+# dates and the replacements. Read 2026-12-21: since 2026-12-01 a request to
+# Gemini 2.5 Flash or 2.5 Pro is answered by Gemini 3.5 Flash-Lite or Gemini
+# 3.8 Flash, at that model's rates. Read 2026-12-22: since 2026-12-15 Gemini
+# 4 Carbon answers Gemini 4 Argon, for the projects that already called it.
+# Read 2026-11-24: Gemini 3.1 Flash-Lite, not before 2027-05-07.
 # The provider's default moves to Gemini 3.5 Flash-Lite, the replacement the
 # page names for Gemini 2.5 Flash; the cheap model keeps Gemini 3.1
 # Flash-Lite until its own date.
@@ -479,7 +512,7 @@ context_window_tokens = 1048576
 max_output_tokens = 65536
 limits_source = "https://ai.google.dev/gemini-api/docs/models/gemini-2.5-flash.md.txt"
 as_of = "2026-10-16"
-lifecycle = { retires_not_before = "2026-12-01", successor = "gemini-3.5-flash-lite", source = "https://ai.google.dev/gemini-api/docs/deprecations.md.txt", as_of = "2026-11-24" }
+lifecycle = { retires_not_before = "2026-12-01", successor = "gemini-3.5-flash-lite", source = "https://ai.google.dev/gemini-api/docs/deprecations.md.txt", as_of = "2026-12-21", retired = true, redirects_to = "gemini-3.5-flash-lite" }
 
 [[providers.models]]
 id = "flash-lite-31"
@@ -522,6 +555,7 @@ context_window_tokens = 1048576
 max_output_tokens = 65536
 limits_source = "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon.md.txt"
 as_of = "2026-10-16"
+lifecycle = { retires_not_before = "2026-12-15", successor = "gemini-4-carbon", source = "https://ai.google.dev/gemini-api/docs/deprecations.md.txt", as_of = "2026-12-22", retired = true, redirects_to = "gemini-4-carbon" }
 
 [[providers.models]]
 id = "gemini-3.8-flash"
@@ -570,7 +604,7 @@ context_window_tokens = 1048576
 max_output_tokens = 65536
 limits_source = "https://ai.google.dev/gemini-api/docs/models/gemini-2.5-pro.md.txt"
 as_of = "2026-10-16"
-lifecycle = { retires_not_before = "2026-12-01", successor = "gemini-3.8-flash", source = "https://ai.google.dev/gemini-api/docs/deprecations.md.txt", as_of = "2026-11-24" }
+lifecycle = { retires_not_before = "2026-12-01", successor = "gemini-3.8-flash", source = "https://ai.google.dev/gemini-api/docs/deprecations.md.txt", as_of = "2026-12-21", retired = true, redirects_to = "gemini-3.8-flash" }
 
 [[providers.models]]
 id = "gemini-2.5-flash-lite"
@@ -596,11 +630,14 @@ tags = ["frontier", "function-calling", "reasoning", "streaming", "structured-ou
 # No-train (enterprise ToS · de-identified-data caveat) · ZDR on team/enterprise.
 data_policy = { trains = "no", retention = "30 · indirect corroboration (primary page 403) — re-verify", zdr = "enterprise-only", source = "https://x.ai/legal/terms-of-service-enterprise (403) + https://docs.x.ai/build/enterprise · 2026-07-29" }
 
+# grok-3: retired on 2026-05-15, its requests answered by grok-4.3 at that
+# model's rates (xAI's retirement page, read 2026-12-21).
 [[providers.models]]
 id = "grok-3"
 model = "grok-3"
 context_window_tokens = 131072
 max_output_tokens = 8192
+lifecycle = { retires_not_before = "2026-05-15", successor = "grok-4.3", source = "https://docs.grok.com/developers/migration/may-15-retirement", as_of = "2026-12-21", retired = true, redirects_to = "grok-4.3" }
 
 [[providers.models]]
 id = "mini"
@@ -712,6 +749,17 @@ context_window_tokens = 1000000
 max_output_tokens = 64000
 limits_source = "https://openrouter.ai/api/v1/models/stepfun/step-5-preview-20261008/endpoints"
 as_of = "2026-10-12"
+# OpenRouter answers 404 for the two previews and no longer lists them; it
+# publishes no retirement date (read 2026-12-21).
+lifecycle = { retires_not_before = "2026-12-21", successor = "stepfun/step-5", source = "https://openrouter.ai/api/v1/models", as_of = "2026-12-21", retired = true }
+
+[[providers.models]]
+id = "stepfun/step-5"
+model = "stepfun/step-5"
+context_window_tokens = 1000000
+max_output_tokens = 64000
+limits_source = "https://openrouter.ai/api/v1/models/stepfun/step-5/endpoints"
+as_of = "2026-12-21"
 
 [[providers.models]]
 id = "tencent/hy4-preview"
@@ -720,6 +768,15 @@ context_window_tokens = 1000000
 max_output_tokens = 64000
 limits_source = "https://openrouter.ai/api/v1/models/tencent/hy4-preview-20260827/endpoints"
 as_of = "2026-10-12"
+lifecycle = { retires_not_before = "2026-12-21", successor = "tencent/hy4", source = "https://openrouter.ai/api/v1/models", as_of = "2026-12-21", retired = true }
+
+[[providers.models]]
+id = "tencent/hy4"
+model = "tencent/hy4"
+context_window_tokens = 1048576
+max_output_tokens = 65536
+limits_source = "https://openrouter.ai/api/v1/models/tencent/hy4/endpoints"
+as_of = "2026-12-21"
 
 [[providers.models]]
 id = "openai/gpt-6-luna"

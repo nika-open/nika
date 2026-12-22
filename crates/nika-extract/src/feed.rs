@@ -10,12 +10,26 @@
 //! — feed-rs would re-decode the UTF-8 bytes as Latin-1 and mojibake
 //! every non-ASCII char (review lens 2 · P3-7).
 
-use crate::ExtractError;
+use feed_rs::model::FeedType;
+use quick_xml::Reader;
+use quick_xml::events::Event;
+
+use crate::metadata::MAX_BASE;
+use crate::{ExtractError, stop};
 
 /// Cap on media objects surfaced per item — a real podcast/video item has
 /// 1-3 (the episode + maybe a thumbnail); a flood is pathological. Bounds
 /// the output like the JSON-LD/microdata caps in `metadata`.
 const MAX_MEDIA_PER_ITEM: usize = 16;
+
+/// What reading a feed may take: `feed-rs` builds an element for each of its tags, near 1 KB for
+/// an item, and gives each the whole address its `xml:base` stands for. No real feed comes near.
+const MAX_ELEMENTS: usize = 4_000_000;
+const ITEM: usize = 8;
+const MAX_ATTRIBUTES: usize = 4_096;
+const BASES_PER_BYTE: usize = 16;
+const SPARE_BASES: usize = 1024 * 1024;
+const MOST_BASES: usize = 128 * 1024 * 1024;
 
 /// One `feed-rs` `MediaContent` → `{url, type?, size?, duration_secs?}`,
 /// or `None` when it carries no URL (nothing to point at).
@@ -43,45 +57,162 @@ fn media_object(content: feed_rs::model::MediaContent) -> Option<serde_json::Val
 /// [`ExtractError::Feed`] when the bytes are not a parseable RSS /
 /// Atom / JSON feed.
 pub fn feed_from_bytes(body: &[u8]) -> Result<serde_json::Value, ExtractError> {
-    let parsed = feed_rs::parser::parse(body).map_err(|e| ExtractError::Feed {
+    if let Some(reason) = refusal(body) {
+        return Err(ExtractError::Feed { reason });
+    }
+    let parsed = parse(body).map_err(|e| ExtractError::Feed {
         reason: e.to_string(),
     })?;
+    // An RSS title carries entities or not and never says which; an Atom one says it.
+    let rss = matches!(
+        parsed.feed_type,
+        FeedType::RSS0 | FeedType::RSS1 | FeedType::RSS2
+    );
 
     let mut out = serde_json::Map::new();
     if let Some(title) = parsed.title {
-        out.insert("title".to_owned(), plain(title).into());
+        out.insert("title".to_owned(), plain(title, rss).into());
     }
     if let Some(description) = parsed.description {
         out.insert("description".to_owned(), description.content.into());
     }
-    if let Some(link) = parsed.links.first() {
-        out.insert("link".to_owned(), link.href.clone().into());
+    if let Some(link) = page_link(&parsed.links) {
+        out.insert("link".to_owned(), link.into());
     }
     if let Some(updated) = parsed.updated {
         out.insert("updated".to_owned(), updated.to_rfc3339().into());
     }
 
-    let items: Vec<serde_json::Value> = parsed.entries.into_iter().map(feed_item).collect();
+    let items: Vec<serde_json::Value> = parsed
+        .entries
+        .into_iter()
+        .map(|entry| feed_item(entry, rss))
+        .collect();
     out.insert("items".to_owned(), serde_json::Value::Array(items));
 
     Ok(serde_json::Value::Object(out))
 }
 
+/// Why a feed is not read: `feed-rs` would take far more than the feed holds. `None` for any
+/// other, whether it is one or not.
+fn refusal(body: &[u8]) -> Option<String> {
+    let most = (body.len() * BASES_PER_BYTE + SPARE_BASES).min(MOST_BASES);
+    let (mut elements, mut bases) = (0usize, 0usize);
+    let past = |what: &str| Some(format!("{what}: read it with `mode: raw`"));
+    let crowded = || past(&format!("it holds more than {MAX_ELEMENTS} elements"));
+    if body.iter().find(|byte| matches!(byte, b'<' | b'{')) == Some(&b'{') {
+        let objects = body.split(|byte| *byte == b'{').count();
+        return (objects > MAX_ELEMENTS / ITEM).then(crowded).flatten();
+    }
+    let mut reader = Reader::from_reader(body);
+    let config = reader.config_mut();
+    config.expand_empty_elements = true;
+    config.trim_markup_names_in_closing_tags = true;
+    // The bytes of the base in each open element, those of the ones around it included.
+    let mut open: Vec<usize> = Vec::new();
+    // What is not XML is for `feed-rs` to refuse.
+    while let Ok(event) = reader.read_event() {
+        match event {
+            Event::Start(tag) => {
+                if stop::asked() {
+                    return Some(stop::REASON.to_owned());
+                }
+                let (mut held, mut base) = (0usize, open.last().copied().unwrap_or(0));
+                for attribute in tag.attributes().with_checks(false).flatten() {
+                    held += 1;
+                    if (reader.decoder().decode(attribute.key.as_ref()))
+                        .is_ok_and(|key| key == "xml:base")
+                    {
+                        base += attribute.value.len();
+                    }
+                }
+                let item = matches!(tag.local_name().as_ref(), b"entry" | b"item");
+                elements += if item { ITEM } else { 1 };
+                bases += base;
+                open.push(base);
+                if held > MAX_ATTRIBUTES {
+                    return past(&format!(
+                        "one of its tags holds more than {MAX_ATTRIBUTES} attributes"
+                    ));
+                }
+                if base > MAX_BASE || bases > most {
+                    return past("its `xml:base` addresses are too long for its size");
+                }
+                if elements > MAX_ELEMENTS {
+                    return crowded();
+                }
+            }
+            Event::End(_) => {
+                open.pop();
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The feed as `feed-rs` reads it. A JSON Feed whose ids are not text is read
+/// once more with each written as text: the format's rule for a reader (JSON
+/// Feed 1.1 §items), where the parser takes strings alone and refuses the
+/// whole feed.
+fn parse(body: &[u8]) -> Result<feed_rs::model::Feed, feed_rs::parser::ParseFeedError> {
+    feed_rs::parser::parse(body).or_else(|refused| match ids_as_text(body) {
+        Some(coerced) => feed_rs::parser::parse(coerced.as_slice()),
+        None => Err(refused),
+    })
+}
+
+/// A JSON Feed with every item id that is a number or a boolean written as
+/// text; `None` for any other document and for a feed with no such id.
+fn ids_as_text(body: &[u8]) -> Option<Vec<u8>> {
+    if body.trim_ascii_start().first() != Some(&b'{') {
+        return None;
+    }
+    let mut feed: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let mut coerced = false;
+    for id in feed
+        .get_mut("items")?
+        .as_array_mut()?
+        .iter_mut()
+        .filter_map(|item| item.get_mut("id"))
+    {
+        if id.is_number() || id.is_boolean() {
+            *id = id.to_string().into();
+            coerced = true;
+        }
+    }
+    coerced.then(|| serde_json::to_vec(&feed).ok()).flatten()
+}
+
+/// The address of the page a feed or an item stands for: its first
+/// `alternate` link (a link with no `rel` is one · RFC 4287 §4.2.7.2), never
+/// the feed's own file (`self`) or its comments (`replies`) written before
+/// it. The first link of all when the source names no page.
+fn page_link(links: &[feed_rs::model::Link]) -> Option<String> {
+    let names_the_page = |link: &&feed_rs::model::Link| {
+        (link.rel.as_deref()).is_none_or(|rel| rel.eq_ignore_ascii_case("alternate"))
+    };
+    links
+        .iter()
+        .find(names_the_page)
+        .or_else(|| links.first())
+        .map(|link| link.href.clone())
+}
+
 /// One `feed-rs` entry → the spec's item object: `id` always, every other
 /// field only when the source carries it.
-fn feed_item(entry: feed_rs::model::Entry) -> serde_json::Value {
+fn feed_item(entry: feed_rs::model::Entry, rss: bool) -> serde_json::Value {
     let mut item = serde_json::Map::new();
     // feed-rs guarantees an id (Atom requires one; for RSS it
     // falls back to guid/link/title-hash) — always present.
     item.insert("id".to_owned(), entry.id.into());
     if let Some(title) = entry.title {
-        item.insert("title".to_owned(), plain(title).into());
+        item.insert("title".to_owned(), plain(title, rss).into());
     }
-    // First link only: feed-rs orders rel=alternate first, and
-    // multi-<link> channels/entries are vanishingly rare in the
-    // wild — the spec shape wants ONE link per item.
-    if let Some(link) = entry.links.first() {
-        item.insert("link".to_owned(), link.href.clone().into());
+    // The spec shape wants ONE link per item: the page's.
+    if let Some(link) = page_link(&entry.links) {
+        item.insert("link".to_owned(), link.into());
     }
     // First author's name (singular · matching `metadata` mode's
     // `author` and the first-link precedent above). Multi-author
@@ -148,13 +279,50 @@ fn feed_item(entry: feed_rs::model::Entry) -> serde_json::Value {
 /// A title as words: an HTML title (Atom `type="html"`, as The Verge writes « Bluesky&#8217;s »)
 /// keeps its text with its entities decoded and its tags dropped, never the markup a reader
 /// would see verbatim; a plain title is kept as it is. Summaries and contents stay raw.
-fn plain(text: feed_rs::model::Text) -> String {
+///
+/// An RSS title (`rss`) does not say which it is: its entities are decoded, and what looks like a
+/// tag stays (« `Vec<T>` explained » names a type).
+fn plain(text: feed_rs::model::Text, rss: bool) -> String {
     if text.content_type.to_string().starts_with("text/html") {
-        let fragment = scraper::Html::parse_fragment(&text.content);
+        // Markup that is not read is kept as the feed wrote it.
+        let Some(fragment) = crate::html::fragment(&text.content) else {
+            return text.content;
+        };
         let words: String = fragment.root_element().text().collect();
         return words.trim().to_owned();
     }
+    if rss && text.content.contains('&') {
+        return entities_decoded(&text.content);
+    }
     text.content
+}
+
+/// `text` with its HTML entities decoded and nothing else read as markup. Only
+/// a reference closed by its `;` is one: « R&D » and « AT&T » keep their `&`.
+/// One pass over the text, one parse of it.
+fn entities_decoded(text: &str) -> String {
+    /// No named reference is longer (`&CounterClockwiseContourIntegral;`).
+    const LONGEST: usize = 33;
+    let mut escaped = String::with_capacity(text.len() + 16);
+    for (at, c) in text.char_indices() {
+        match c {
+            '<' => escaped.push_str("&lt;"),
+            '&' => {
+                let name = text[at + 1..]
+                    .bytes()
+                    .take(LONGEST)
+                    .take_while(|b| b.is_ascii_alphanumeric() || *b == b'#')
+                    .count();
+                let closed = name > 0 && text.as_bytes().get(at + 1 + name) == Some(&b';');
+                escaped.push_str(if closed { "&" } else { "&amp;" });
+            }
+            c => escaped.push(c),
+        }
+    }
+    crate::html::fragment(&escaped).map_or_else(
+        || text.to_owned(),
+        |words| words.root_element().text().collect(),
+    )
 }
 
 /// The `&str` path (`extract()` API uniformity) — delegates to the

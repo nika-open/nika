@@ -41,6 +41,10 @@ follow_ups: []
 - **Opaque-bytes amendment (2026-12-01)** — §6. A journaled value records
   opaque bytes by length and digest, and a record that withholds bytes is
   never served: its task runs again.
+- **Finished-effect amendment (2026-12-22)** — §7. A finished task the
+  journal cannot serve is done when nothing left to run reads its value,
+  where §4 and §6 ran it again. When something does and the task acts on the
+  world, the resume is refused before any task runs.
 - **Surface**: CLI + trace/event vocabulary ONLY. Zero envelope change ·
   zero new YAML · the 4-verbs and `nika: v1` locks are untouched.
 - **Home**: the CANONICAL prose lives in the `nika-spec` repo's `adr/`
@@ -231,6 +235,79 @@ are moved aside as before, a gate journals the values its question shows as it
 shows them, and an error message is text, not a recorded value: a jq runtime
 error, which quotes the value it failed on, is bounded at both places a run
 evaluates jq.
+
+### 7 · A finished effect is not repeated by a resume (amendment · 2026-12-22)
+
+§4 and §6 said that a finished task the journal cannot serve runs again,
+side effects included. For a task that sends, publishes or writes, that is
+the one thing a resume must not do on its own. The law, enforced by the
+reference engine before any task runs, for `nika run --resume` and for the
+resident's retries alike. It is about a finished task whose record cannot be
+served: a value kept beside the journal is missing or altered, or past what a
+resume holds, bytes were withheld (§6), a secret is masked in what the task
+received or returned, or its record does not read back. In this order:
+
+1. **Nothing left to run reads its value: it is done.** It does not start
+   again, and one line names it. What is left to run is every task with no
+   record of success, every task `--from` runs again, the cleanups of both,
+   and the workflow's `outputs:`. Reading a value is a `with:` binding on the
+   output or one of its fields, a `${{ group.<name> }}` fold or a `recover:`;
+   an `after:` edge and a `.status` read no value. The task settles as a
+   `task_cache_hit` with no key, so the next resume judges it the same way. A
+   finished task that read such a value and whose own is there is served while
+   its definition is unchanged: nothing can compare its inputs any more. A
+   `nika:prompt` gate is never settled so: a decision is served over the
+   content it bound (NEP-0013), so a gate that has no record asks again, and
+   one that has a record reads what it shows. A task that only reads or
+   computes and returned bytes runs again whoever reads it, as §6 says: the
+   file it read may have changed.
+2. **Something left reads it, and running the task again is safe: it runs
+   again.** That is a task that only reads or computes, as §6 says, and an
+   `exec:` whose output holds a secret, which a journal never keeps. The
+   `exec:` is named before any task starts.
+3. **Otherwise the resume is refused**, and names the task, the reason
+   (`resume_effect_not_served`) and the finished tasks its ways out repeat.
+   The class is the one the resident's retries use: the task runs a program,
+   writes a file, calls a child workflow, sends anything but a `GET` or a
+   `HEAD`, or gives an agent a tool that acts. An `exec:` is in it whatever
+   its program does. A value past what a resume holds in memory refuses
+   whatever its task (`resume_value_too_large`): a bound of the reader is not
+   a reason to do any work twice. A resume holds 4 GiB of the values kept
+   beside a journal, each distinct value counted once however many tasks
+   return it.
+
+Two reasons show only while the run goes, for a finished task of that class
+whose record is whole. What the task receives holds a secret this run knows and
+the recorded one did not, so the run has no key to match it with its record. Or
+what it receives has changed because the resume itself ran a task before it
+again, and that task returned something else. The run then stops before that
+task: no task of its wave or after it starts, and the run settles `failed` ·
+`refused` with the same code, the same exit and the same way out. Its trace
+still carries the task's record, so another resume refuses again, or serves it.
+
+What the person changed is theirs, and the identity rule (§1) is unchanged for
+it: a finished task they edited, or that receives something else because they
+edited a task before it, passed another `--var` or answered a question, is
+another task, and runs. Where a task before it was both edited and lost, the run
+cannot tell, and stops. The cleanup of a task that ran again is not a repeat: it
+has something new to clean, and runs. Neither is a `nika:write` that replaces its
+file (`overwrite:` left out or `true`) and receives something else: the new
+content takes the place of the old one, so it runs. An append, a `nika:edit`, a
+command, a send, a child workflow and an agent stop the run.
+
+`--from <task>` (§3) stays the person's own way to run any of them again, and
+so is a new run.
+
+Stated limits:
+
+- A task settled by rule 1 is judged by its definition alone, and by
+  nothing where its record holds no key: the line that names it says how to
+  run it again.
+- A task that did not finish runs again whole: a `for_each` whose last row
+  failed repeats its finished rows, and a child workflow that failed inside
+  repeats its finished tasks. An `infer:` is a task that computes: a paid call
+  whose record is lost and whose value is read is paid again. A journal that
+  holds no question can be resumed twice, and each resume does what was left.
 
 ### Rider — the durable human gate (`nika:prompt` pause)
 

@@ -56,7 +56,6 @@ mod bags;
 pub mod child;
 pub mod compose;
 pub mod config;
-mod known_values;
 /// The one discovery of a workflow's project connections (ADR-157) and the credential stores a
 /// run withholds, re-exported from the `nika-runtime-guard` member (ADR-160) so every
 /// `nika_runtime::connections::…` path holds. The seams only the run calls stay crate-private.
@@ -116,8 +115,6 @@ mod retry;
 mod retry_safety_tests;
 #[cfg(test)]
 mod run_clock_tests;
-mod run_facts;
-mod samples;
 /// The ONE OS-sandbox selection (ADR-095 Layer 6 · #888) — `pub` because
 /// `nika-mcp`'s spawn confinement rides the same decision (L4→L3).
 mod settle;
@@ -128,7 +125,7 @@ mod settlement;
 pub mod simulated;
 mod task;
 mod trust;
-mod unused_answers;
+mod unresolved_outputs;
 mod usage;
 mod workflow_call;
 mod world_stop;
@@ -148,7 +145,7 @@ use nika_kernel::http::HttpPostDyn;
 use nika_kernel::process::ShellRunDyn;
 use nika_kernel::tool_executor::ToolExecuteDyn;
 use nika_schema::raw::RawWorkflow;
-use nika_schema::types::{OutputDecl, VarDecl};
+use nika_schema::types::OutputDecl;
 use nika_types::cancel::CancelCtx;
 use nika_types::resource::{KeyValue, Value as FieldValue};
 use nika_verb_agent::AgentVerb;
@@ -159,21 +156,25 @@ use serde_json::Value;
 
 // ADR-127 · the run's laws live in the member crate; every historical
 // path holds through these re-exports.
-pub(crate) use nika_runtime_laws::{contract, errors, integrity, origins, secret, stamp, witness};
+pub(crate) use nika_runtime_laws::{
+    contract, errors, integrity, known_values, origins, run_facts, secret, stamp, unused_answers,
+    witness,
+};
 pub use nika_runtime_laws::{identity, sandbox_select};
 // ADR-160 · the run's tool connections and their guard ledger live in the unit's third member;
 // the guard has no public path, and the `connections` and `guard_ledger` modules above keep theirs.
 pub(crate) use nika_runtime_guard::guard;
 
 use bags::ValueBags;
+use known_values::{EnvelopeValues, envelope_values};
 
 pub use admit::{
     TaskSeat, access_pin_refusal, budget_floor_refusal, budget_floor_refusal_bound,
     budget_floor_refusal_bound_over, budget_floor_refusal_remaining, budget_floor_refusal_seated,
     effective_workflow, first_modelless_task, first_unseated_modelless_task, floor_refusal,
-    foreign_plan_refusal, harness_agents, modelless_refusal, plan_refusal, remaining_cost,
-    required_inputs_refusal, resolve_model_expr, scope_to_task, seated_file_credential,
-    seated_on_harness, task_seats, unbounded_breakdown,
+    foreign_plan_refusal, harness_agents, modelless_refusal, models_refusal, plan_refusal,
+    remaining_cost, required_inputs_refusal, resolve_model_expr, scope_to_task,
+    seated_file_credential, seated_on_harness, task_seats, unbounded_breakdown,
 };
 pub use compose::{
     ProdRuntime, RunSeams, RuntimeCapabilities, SimRuntime, capabilities_of, production_runtime,
@@ -185,13 +186,13 @@ pub use identity::{
     EngineIdentity, MACHINE_PROTOCOL_VERSION, MACHINE_SNAPSHOT_FORMAT_VERSION, engine_identity,
 };
 pub use nika_builtin::{CreatedFile, WriteOrigin, WriteOrigins};
+pub use nika_runtime_laws::samples::{ModelSteps, SampleBook, SampleRefusal, UnusedSample};
 pub use nika_verb_invoke::{
     McpConnection, McpPlane, McpPrice, McpReading, McpRunScope, McpTransport, McpUnread,
 };
 pub use origins::{InputOrigin, input_origins};
 pub use pause::WorkflowPause;
 pub use run_facts::{MissedSlots, RunFacts, ScheduledForSource};
-pub use samples::{ModelSteps, SampleBook, SampleRefusal, UnusedSample};
 pub use unused_answers::{AnswerUnused, UNUSED_ANSWERS_FIELD};
 // Descended to `nika-dataflow` at the 15k wall — paths preserved. The three
 // modules keep their historical `crate::{expr,jq,record}` names so every
@@ -226,6 +227,11 @@ pub struct RunOutcome {
     /// whose reference no longer resolves is omitted · the verdict is
     /// unchanged · spec §3).
     pub outputs: BTreeMap<String, Value>,
+    /// The declared outputs a run that SUCCEEDED could not resolve (#2557), each with why: the
+    /// code, the reference and the keys the value does have (`details`). Empty when every output
+    /// resolved and when the run did not succeed. No frame carries it, and the verdict never
+    /// reads it.
+    pub unresolved_outputs: BTreeMap<String, TaskErrorRecord>,
     /// The task ids that settled as ADR-099 cache hits, in settle order
     /// (empty on a fresh run — feeds the `--resume` summary line).
     pub cache_hits: Vec<String>,
@@ -274,6 +280,7 @@ impl RunOutcome {
             ok,
             records,
             outputs,
+            unresolved_outputs: BTreeMap::new(),
             cache_hits: Vec::new(),
             paused: None,
             unused_answers: BTreeMap::new(),
@@ -332,6 +339,9 @@ pub struct Runtime<S, T, H, P, D, C> {
     /// child's own block is intersected with it before any dispatch, for every effect (spec 14
     /// law 4). `None` on a root run, where the file's own block is the whole boundary.
     parent_permits: Option<nika_schema::types::Permits>,
+    /// Which file grants what on a child run ([`Self::with_lineage`]): its own, and each one above
+    /// it. `None` on a root run, and on a child whose caller handed its boundary alone.
+    lineage: Option<nika_cap::Lineage>,
     /// The project and MCP files no run may change ([`Self::with_guarded_roots`]): set on a
     /// door's root run only. `None` guards nothing.
     guard: Option<guard::GuardedFiles>,
@@ -521,6 +531,7 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
             connections: connections::ConnectionMap::not_read(),
             withheld: connections::WithheldStores::default(),
             parent_permits: None,
+            lineage: None,
             guard: None,
             guard_home: None,
             var_overrides: BTreeMap::new(),
@@ -813,15 +824,57 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
         self
     }
 
+    /// Which file grants what on a child run: its own block, and the one of each file above it.
+    /// A file grant is judged by the place it leads to, a link on the way followed, against every
+    /// one of them, and a refusal names the file that lacks it. The files above stand for the
+    /// `permits.fs` of the boundary [`Self::with_parent_permits`] hands, which bounds every other
+    /// axis; a run handed that boundary alone judges its files against it whole.
+    #[must_use]
+    pub fn with_lineage(mut self, lineage: nika_cap::Lineage) -> Self {
+        self.lineage = Some(lineage);
+        self
+    }
+
+    /// Which file grants what, for a child whose own block is `own` ([`Self::with_lineage`]).
+    /// `None` on a run nothing called.
+    pub(crate) fn called(
+        &self,
+        own: &nika_schema::types::Permits,
+    ) -> Option<std::borrow::Cow<'_, nika_cap::Lineage>> {
+        use nika_cap::{FileGrants, Lineage};
+        if let Some(lineage) = &self.lineage {
+            return Some(std::borrow::Cow::Borrowed(lineage));
+        }
+        let parent = self.parent_permits.as_ref()?;
+        Some(std::borrow::Cow::Owned(Lineage::new(
+            FileGrants::new("the called workflow", own.clone()),
+            vec![FileGrants::new("the calling workflow", parent.clone())],
+        )))
+    }
+
     /// This run's effective boundary: its own `permits:` met with the caller's. A run with no
     /// caller keeps the file's own block, or none. On a child run an absent block on either side
-    /// is the empty authority (F-O8).
+    /// is the empty authority (F-O8). A file grant is kept when each file above holds it, whatever
+    /// the spelling of either ([`boundary_under`](nika_exec_runner::sandbox_spec::boundary_under)).
     fn effective_permits(&self, wf: &RawWorkflow) -> Option<nika_schema::types::Permits> {
-        let own = wf.permits.as_ref().map(|spanned| &spanned.value);
-        self.parent_permits.as_ref().map_or_else(
-            || own.cloned(),
-            |parent| Some(own.cloned().unwrap_or_default().intersect(parent)),
-        )
+        let block = wf.permits.as_ref().map(|spanned| &spanned.value);
+        let own = block.cloned().unwrap_or_default();
+        let Some(lineage) = self.called(&own) else {
+            return block.cloned();
+        };
+        let (root, home) = (self.exec_root(), self.operator_home());
+        let mut met = nika_exec_runner::sandbox_spec::boundary_under(
+            &own,
+            &lineage.callers,
+            &root,
+            home.as_deref(),
+        );
+        if let Some(parent) = &self.parent_permits {
+            let fs = met.fs.take();
+            met = met.intersect(parent);
+            met.fs = fs;
+        }
+        Some(met)
     }
 
     /// The roots whose project and MCP files no run may change: the project file (`nika.yaml`)
@@ -851,6 +904,16 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
     pub fn with_guard_home(mut self, home: Option<guard_ledger::GuardHome>) -> Self {
         self.guard_home = home;
         self
+    }
+
+    /// The run root an exec jail binds from and the folders of its write grants are made
+    /// under: the configured sandbox root, else the launch folder.
+    pub(crate) fn exec_root(&self) -> std::path::PathBuf {
+        self.config
+            .sandbox_root
+            .clone()
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_default()
     }
 
     /// The operator's home: the one the door passed ([`Self::with_guard_home`]), so the exec
@@ -905,11 +968,16 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
     /// re-runs, and so does one whose output withholds opaque bytes.
     #[must_use]
     pub fn with_resume_plan(mut self, plan: resume::ResumePlan) -> Self {
+        // What stands where it writes may be newer than what the earlier leg left there.
+        if let Some(origins) = &self.config.write_origins {
+            origins.resumes();
+        }
         self.resumed_by_plan = true;
         // A resumed run never writes a state folder (spec 10 §The state folder).
         if let Some(record) = &self.config.state_record {
             record.refuse_writes();
         }
+        self.approvals.set_ran(resume::ran_once(&plan));
         self.resume_plan = resume::servable(plan);
         self
     }
@@ -952,6 +1020,13 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
     #[must_use]
     pub fn resumed_from(&self) -> Option<&str> {
         self.resumed_from.as_deref()
+    }
+
+    /// Whether the workflow file changed since the run this one resumes
+    /// paused, once this run opened (`workflow_changed` on its opening frame).
+    #[must_use]
+    pub fn workflow_changed(&self) -> bool {
+        self.approvals.file_changed()
     }
 
     /// Enable the ADR-099 pause rider: a blocking `nika:prompt` with no
@@ -1111,19 +1186,6 @@ pub(crate) fn i(v: i64) -> FieldValue {
     FieldValue::Int(v)
 }
 
-/// The envelope's value view (the four-authority family · C2): `inputs`
-/// defaults (operator `--var` overrides win — F4 · they also give a
-/// `required: true` input without a default its value) + `config` declared
-/// fallbacks + `const` constants + the workflow name.
-struct EnvelopeValues {
-    /// `inputs.<name>` — typed input defaults + the operator overrides.
-    inputs: BTreeMap<String, Value>,
-    /// `const.<name>` — the author-fixed constants.
-    consts: BTreeMap<String, Value>,
-    /// The workflow id (the run's display + ledger name).
-    workflow_name: String,
-}
-
 /// The parked-recovery state for a run — the await table, the tasks
 /// held behind it, plus the read-only scope every park/drain resolves
 /// against (spec 05 §recover step 3 · parked on the settle spine, task-id
@@ -1145,38 +1207,6 @@ fn parked_scope<'a>(
         run_start,
     };
     (parked, resolve_scope)
-}
-
-/// Resolve the envelope's value authorities from the parsed workflow.
-fn envelope_values(wf: &RawWorkflow, overrides: &BTreeMap<String, Value>) -> EnvelopeValues {
-    // A declaration's static value: a bare literal (const) or a typed
-    // `default:` (inputs · config).
-    fn declared_value(decl: &VarDecl) -> Option<Value> {
-        match decl {
-            VarDecl::Untyped(v) => Some(v.clone()),
-            VarDecl::Typed { default, .. } => default.clone(),
-        }
-    }
-    let mut inputs: BTreeMap<String, Value> = wf
-        .inputs
-        .iter()
-        .filter_map(|(key, decl)| Some((key.value.clone(), declared_value(decl)?)))
-        .collect();
-    inputs.extend(overrides.iter().map(|(k, v)| (k.clone(), v.clone())));
-    let consts = wf
-        .consts
-        .iter()
-        .filter_map(|(key, decl)| Some((key.value.clone(), declared_value(decl)?)))
-        .collect();
-    let workflow_name = wf
-        .workflow
-        .as_ref()
-        .map_or_else(|| "workflow".to_owned(), |w| w.value.clone());
-    EnvelopeValues {
-        inputs,
-        consts,
-        workflow_name,
-    }
 }
 
 impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C>
@@ -1212,9 +1242,27 @@ where
     }
 
     /// The ledger's snapshot at the run's end, with what its standing world says then (spec 10,
-    /// standing consent (b)): whether every judged read agreed, and the writes that landed.
-    fn closing_snapshot(&self, run_ledger: &ledger::RunLedger) -> ledger::LedgerSnapshot {
+    /// standing consent (b)): whether every judged read agreed, and the writes that landed; and
+    /// with the settled tasks of the trace it resumed that it neither served nor ran again, a gate
+    /// it ends by asking (`asked`) included, its decision withdrawn. Each is named, and its record
+    /// goes with it unless it holds a secret of this run, as a settled output that does is dropped.
+    fn closing_snapshot(
+        &self,
+        run_ledger: &ledger::RunLedger,
+        (records, asked): (&BTreeMap<String, DataflowTaskRecord>, Option<&str>),
+        resume_ctx: &resume::ResumeContext,
+    ) -> ledger::LedgerSnapshot {
         let mut snapshot = run_ledger.snapshot_at(self.clock.now());
+        let mut plan = self.approvals.handed_on(&self.resume_plan, asked);
+        let settled = |task: &String| {
+            (records.get(task)).is_some_and(|record| {
+                record.status == TaskStatus::Success || record.started_at.is_some()
+            })
+        };
+        if plan.keys().any(settled) {
+            plan.to_mut().retain(|task, _| !settled(task));
+        }
+        snapshot.carried = resume::carried(&plan, &|text| resume_ctx.leaks_secret(text));
         // Only a witnessed run says how its reads and writes met its world: a run held to a
         // record is never the run another one is granted from.
         snapshot.standing = (self.config.standing_world.as_ref())
@@ -1279,14 +1327,15 @@ where
             self.config.project_root_fingerprint.as_deref(),
             &self.input_origins,
             self.resume_compat.as_deref(),
-            self.resumed_from.as_deref(),
+            (self.resumed_from.as_deref(), self.workflow_changed()),
+            resume::carried_tasks(&self.resume_plan),
             self.resume_unverified.as_ref(),
             self.config.max_cost_usd,
             self.model_override.as_deref(),
             self.boot_access_fields.clone(),
             self.spawnable_seats().as_deref(),
             (self.config.standing_admission.as_ref())
-                .map(crate::approval::standing::StandingAdmission::fields)
+                .map(crate::approval::standing::admission_fields)
                 .unwrap_or_default(),
             opening_stamp,
             run_facts,
@@ -1496,10 +1545,11 @@ where
             return Ok(self.with_model_steps(wf, outcome));
         }
         let parts = (records, ok, cache_hits);
-        let closing = (&run_ledger, sealed);
-        let outcome = self
-            .close_run(wf, parts, bags, &workflow_name, closing, stamper, sink)
+        let (reads, closing) = ((bags, &resume_ctx), (&run_ledger, sealed));
+        let mut outcome = self
+            .close_run(wf, parts, reads, &workflow_name, closing, stamper, sink)
             .await;
+        scrub.mask_tails(&mut outcome.outputs);
         Ok(self.with_model_steps(wf, outcome))
     }
 
@@ -1587,7 +1637,7 @@ where
         &self,
         wf: &RawWorkflow,
         (records, ok, cache_hits): (BTreeMap<String, DataflowTaskRecord>, bool, Vec<String>),
-        bags: ValueBags<'_>,
+        (bags, resume_ctx): (ValueBags<'_>, &resume::ResumeContext),
         workflow_name: &str,
         (run_ledger, sealed): (&ledger::RunLedger, &guard::SealedFiles),
         stamper: &mut dyn Stamper,
@@ -1596,7 +1646,7 @@ where
         let changed = self.guarded_change(sealed, None).await;
         let mut outputs = resolve_outputs(wf, &records, bags);
         crate::secret::scrub_outputs(&mut outputs, &bags.guarded());
-        let snapshot = self.closing_snapshot(run_ledger);
+        let snapshot = self.closing_snapshot(run_ledger, (&records, None), resume_ctx);
         let unused = unused_answers::of(&self.prompt_answers, wf, &records);
         let (ok, settlement) = settlement::finalize_outputs(
             wf,
@@ -1608,7 +1658,13 @@ where
             stamper,
             sink,
         );
+        let unresolved = if ok {
+            unresolved_outputs::of(wf, &outputs, bags, &records)
+        } else {
+            BTreeMap::new()
+        };
         let mut outcome = RunOutcome::new(ok, records, outputs).with_settlement(settlement);
+        outcome.unresolved_outputs = unresolved;
         outcome.cache_hits = cache_hits;
         outcome.unused_answers = unused;
         outcome
@@ -1741,6 +1797,16 @@ where
     ) -> Result<Option<RunOutcome>, RuntimeError> {
         let (wf, bags) = (resolve_scope.wf, resolve_scope.bags);
         let members = parked.admit(wave, wf);
+        // A finished effect this run cannot serve stops the leg before any task of its wave.
+        let refused = self.unserved_effect(&members, resolve_scope, records, cache_hits);
+        if let Some((refused, why)) = refused {
+            settle::settle(refused, bags, records, ok, cache_hits, stamper, sink);
+            let stop = abort::Stop::Unserved(why);
+            let (closing, held) = ((run_ledger, sealed), (records, ok, cache_hits));
+            let named = (workflow_name, resolve_scope);
+            let ended = self.end_at_stop(stop, named, closing, parked, held, (stamper, sink));
+            return Ok(Some(ended.await));
+        }
         let frozen = std::mem::take(records);
         let streamed = self
             .dispatch_settle_wave(
@@ -1764,6 +1830,9 @@ where
         }
         *records = frozen;
         let (wave_records, paused) = streamed?;
+        // What the gate's answer releases, as the whole wave left it.
+        let waves = (&*records, &wave_records);
+        let paused = paused.map(|pause| self.pause_released(pause, waves, resolve_scope));
         records.extend(wave_records);
         self.publish_inspect(records, run_ledger);
 
@@ -1774,8 +1843,9 @@ where
             let named = (wf, workflow_name);
             let closing = (run_ledger, sealed);
             let held = (&mut *records, &mut *cache_hits, &mut *parked);
+            let ctx = resolve_scope.resume_ctx;
             let outcome = self
-                .end_at_pause(p, named, held, closing, stamper, sink)
+                .end_at_pause(p, named, held, (closing, ctx), stamper, sink)
                 .await;
             return Ok(Some(outcome));
         }
@@ -1785,32 +1855,52 @@ where
         let cancelled = self.cancel.as_ref().is_some_and(CancelCtx::is_cancelled);
         let world = self.world_changed();
         if world.is_some() || run_ledger.tripped() || cancelled {
-            // Parked recoveries resolve against what RAN before the
-            // abort cancels the rest — no task is left frameless.
-            recover::resolve_at_abort(
-                resolve_scope,
-                parked,
-                records,
-                ok,
-                cache_hits,
-                stamper,
-                sink,
-            );
-            let changed = self.guarded_change(sealed, None).await;
-            let outcome = abort::abort_unran(
-                (wf, &self.kept_unwinds()),
-                workflow_name,
-                std::mem::take(records),
-                std::mem::take(cache_hits),
-                &self.prompt_answers,
-                &self.closing_snapshot(run_ledger),
-                (abort::Stop::of(world, cancelled), changed.as_ref()),
-                stamper,
-                sink,
-            );
-            return Ok(Some(outcome));
+            let stop = abort::Stop::of(world, cancelled);
+            let (closing, held) = ((run_ledger, sealed), (records, ok, cache_hits));
+            let named = (workflow_name, resolve_scope);
+            let ended = self.end_at_stop(stop, named, closing, parked, held, (stamper, sink));
+            return Ok(Some(ended.await));
         }
         Ok(None)
+    }
+
+    /// The run's end at a wave boundary that stops it ([`abort::Stop`]). Parked recoveries resolve
+    /// against what RAN before the abort cancels the rest: no task is left frameless.
+    async fn end_at_stop(
+        &self,
+        stop: abort::Stop,
+        (workflow_name, resolve_scope): (&str, &recover::ResolveScope<'_>),
+        (run_ledger, sealed): (&ledger::RunLedger, &guard::SealedFiles),
+        parked: &mut recover::ParkedRecoveries,
+        (records, ok, cache_hits): (
+            &mut BTreeMap<String, DataflowTaskRecord>,
+            &mut bool,
+            &mut Vec<String>,
+        ),
+        (stamper, sink): (&mut dyn Stamper, &mut dyn EventSink),
+    ) -> RunOutcome {
+        recover::resolve_at_abort(
+            resolve_scope,
+            parked,
+            records,
+            ok,
+            cache_hits,
+            stamper,
+            sink,
+        );
+        let changed = self.guarded_change(sealed, None).await;
+        let snapshot = self.closing_snapshot(run_ledger, (records, None), resolve_scope.resume_ctx);
+        abort::abort_unran(
+            (resolve_scope.wf, &self.kept_unwinds()),
+            workflow_name,
+            std::mem::take(records),
+            std::mem::take(cache_hits),
+            &self.prompt_answers,
+            &snapshot,
+            (stop, changed.as_ref()),
+            stamper,
+            sink,
+        )
     }
 
     /// The run's end at a human gate: its pause frame, or, when a guarded file changed, its one
@@ -1827,12 +1917,16 @@ where
             &mut Vec<String>,
             &mut recover::ParkedRecoveries,
         ),
-        (run_ledger, sealed): (&ledger::RunLedger, &guard::SealedFiles),
+        ((run_ledger, sealed), resume_ctx): (
+            (&ledger::RunLedger, &guard::SealedFiles),
+            &resume::ResumeContext,
+        ),
         stamper: &mut dyn Stamper,
         sink: &mut dyn EventSink,
     ) -> RunOutcome {
         let changed = self.guarded_change(sealed, None).await;
-        let snapshot = self.closing_snapshot(run_ledger);
+        let asked = Some(p.task.as_str());
+        let snapshot = self.closing_snapshot(run_ledger, (records, asked), resume_ctx);
         // The task the run paused at asks by pausing: its answer is not an unused one.
         let mut unused = unused_answers::of(&self.prompt_answers, wf, records);
         unused.remove(&p.task);
@@ -1952,9 +2046,12 @@ where
                     &|text: &str| resume_ctx.leaks_secret(text),
                     &self.approvals,
                 )
-                .or_else(|| pause::harness_gate_block(&finish, wf))
+                .or_else(|| {
+                    pause::harness_gate_block(&finish, wf, &self.approvals, self.now_unix_ms())
+                })
             {
-                p.seat_notices = agent_events::emit_paused_decisions(&finish, stamper, sink);
+                p.seat_notices =
+                    agent_events::emit_paused_decisions(&finish, stamper, sink).map(Box::new);
                 paused = Some(p);
                 continue;
             }
@@ -1986,7 +2083,9 @@ where
 /// only named in `withheld`). The
 /// F-P4 approval ticket rides additively (`approval_*` · NEP-0013): the
 /// pause serializes the capability the resumed run validates the
-/// `--answer` against — shown-hash · digest · nonce · mint · TTL. The
+/// `--answer` against — shown-hash · digest · nonce · mint · TTL · what the
+/// answer releases; `asked_again` says why a question already answered is put
+/// once more. The
 /// answers this leg was given and did not use ride it too, and so do the
 /// recoveries the pause left waiting (`parked`, one compact JSON text).
 fn emit_paused(
@@ -2036,7 +2135,17 @@ fn emit_paused(
         }
         fields.push(("approval_nonce", s(&ticket.run_nonce)));
         fields.push(("approval_minted_at_ms", i(ticket.minted_at_ms)));
-        fields.push(("approval_ttl_seconds", i(i64::from(ticket.ttl_seconds))));
+        // An ask of an agent has no window.
+        if ticket.ttl_seconds > 0 {
+            fields.push(("approval_ttl_seconds", i(i64::from(ticket.ttl_seconds))));
+        }
+        if let Some(released) = &ticket.released {
+            let text = released.to_json();
+            fields.push((resume::fields::APPROVAL_RELEASED, s(&text)));
+        }
+    }
+    if let Some(why) = pause.asked_again.as_deref() {
+        fields.push(("asked_again", s(why)));
     }
     // The paused task never settles: the notices its seat sent ride the pause.
     if let Some(notices) = pause.seat_notices.as_ref() {
@@ -2047,7 +2156,7 @@ fn emit_paused(
         fields.push((resume::fields::PARKED, s(rows)));
     }
     fields.extend(unused_answers::field(unused));
-    fields.extend(snapshot.standing_fields());
+    fields.extend(snapshot.closing_fields());
     // The settlement so far rides the pause too (ADR-128): the tally and
     // the spend of what ran before the gate, the state `paused`.
     let settlement = settlement::settle_run(

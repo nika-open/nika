@@ -212,6 +212,7 @@ impl ChildRunner for NestedRunner {
                 unpriced_calls: outcome.unpriced_calls,
                 trace: Some(ChildRunSummary::new(call.target.clone(), outcome.ok, row)),
                 failure,
+                stopped: false,
                 paused: None,
             })
         })

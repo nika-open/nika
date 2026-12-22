@@ -60,10 +60,11 @@ the changes you want.
   changes. A skipped settings file may still need the new hooks merged into it.
 - `workflows/README.md` indexes the scaffolded workflows with their check
   and run commands.
-- `.gitignore` keeps `.nika/traces/`, the `nika serve` token
-  (`.nika/serve.token`) and its job state (`.nika/serve/`) out of Git. Traces
-  and job state can contain prompts, outputs and sensitive context; review
-  them before sharing.
+- `.gitignore` keeps `.nika/traces/`, the files a run keeps aside
+  (`.nika/quarantine/`, `.nika/originals/`), the `nika serve` token
+  (`.nika/serve.token`) and its job state (`.nika/serve/`) out of Git. Traces,
+  kept files and job state can contain prompts, outputs and sensitive context;
+  review them before sharing.
 
 ## What to commit
 

@@ -71,6 +71,9 @@ struct SitemapParser {
     entries: Vec<serde_json::Value>,
     saw_root: bool,
     in_entry: bool,
+    /// How many elements are open under the entry: a field is the entry's
+    /// own child, so it opens at 0 (`<image:loc>` stands deeper).
+    depth: usize,
     field: Option<&'static str>,
     buf: String,
     current: serde_json::Map<String, serde_json::Value>,
@@ -82,6 +85,7 @@ impl SitemapParser {
             b"urlset" | b"sitemapindex" => self.saw_root = true,
             b"url" | b"sitemap" if self.saw_root => {
                 self.in_entry = true;
+                self.depth = 0;
                 self.current.clear();
             }
             // MUTATION (equivalent · the `in_entry` guard here is
@@ -91,9 +95,12 @@ impl SitemapParser {
             // `</url>`/`</sitemap>` End arm — which IS `in_entry`-
             // gated and tested. Dropping these guards changes no
             // output; they stay for malformed-XML robustness.
-            local if self.in_entry && field_name(local).is_some() => {
-                self.field = field_name(local);
-                self.buf.clear();
+            local if self.in_entry => {
+                if self.depth == 0 && field_name(local).is_some() {
+                    self.field = field_name(local);
+                    self.buf.clear();
+                }
+                self.depth += 1;
             }
             _ => {}
         }
@@ -116,10 +123,11 @@ impl SitemapParser {
                 self.buf.clear();
             }
             local_name => {
+                self.depth = self.depth.saturating_sub(1);
                 // Flush ONLY the matching close — a stray nested
                 // element inside a field must not steal the flush
                 // (`<loc>a<b/>c</loc>` keeps accumulating).
-                if self.field.is_some() && field_name(local_name) == self.field {
+                if self.depth == 0 && self.field.is_some() && field_name(local_name) == self.field {
                     if let Some(name) = self.field.take() {
                         self.current.insert(name.to_owned(), self.buf.trim().into());
                     }

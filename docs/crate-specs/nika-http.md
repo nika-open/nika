@@ -101,6 +101,9 @@ policy»). Diamond closes the class:
    loop; `300/304/305/306` return verbatim (304 is a normal conditional-
    GET answer, not an error). 303→GET demotes every method EXCEPT HEAD
    (RFC 9110 §15.4.4); GET-demotion also drops `Content-*` headers.
+   A followable status that names no `Location` leads nowhere: a request
+   that lists the statuses it accepts gets it as its answer, any other an
+   error. A `Location` written in raw UTF-8 is followed.
 7. **Bounded DNS + size cap**: the per-hop `lookup_host` is wrapped in a
    5s timeout (a hostile resolver can not hang the op); the response
    size cap activates the kernel's `TooLarge` (fast-fail on

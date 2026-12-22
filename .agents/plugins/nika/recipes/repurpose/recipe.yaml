@@ -3,15 +3,15 @@ recipe: repurpose
 family: ensemble-judge
 intent: Turn one article into posts for several channels, each with its own lead, every number from the article, every limit kept.
 signals: [repurpose, turn this article into posts, social posts, LinkedIn post, X thread, newsletter blurb, décline cet article, posts réseaux sociaux]
-skeleton: article → leads (editor) → pairs (jq) → drafts ×(channels × angles) (one wave) → laws (jq) → judge (as a set) → posts (jq) → save ×2
-tasks: 9
-waves: 8
+skeleton: article → source (jq) → leads (editor) → pairs (jq) → drafts ×(channels × angles) (one wave) → laws (jq) → every_channel (assert) → judge (as a set) → posts (jq) → save ×2
+tasks: 11
+waves: 10
 slow_waves: 3
-builtins: [nika:jq, nika:read, nika:write]
+builtins: [nika:assert, nika:jq, nika:read, nika:write]
 children: []
-knobs: [const.channels (rule, max, parts), const.angles, the editor's channel audiences, model (strong drafts and judge), max_parallel (seat rate limit)]
+knobs: [const.channels (rule, max, parts), const.angles, the editor's channel audiences, model (strong drafts and judge), max_parallel (seat rate limit), max_items (channels × angles), max_tokens]
 pack_examples: [23-parallel-review, model-bench]
 template: parallel-review
-checked: nika 0.128.0, nika check --json --native-strict, clean
-rehearsal: none on mock: the drafts sit on the Codex seat
-measured: Real runs on 2026-12-17, nika 0.128.0, Codex seat (gpt-6-luna editor, gpt-6-astra drafts and judge), on one public research article of 6.9 KB. Baseline: codex exec, astra, ultra, one prompt, 176 s. Judged blind by Gemini 4 Neon in both orders: V3 wins clearly in both, 91 against 70, in 158 s. V1 (two angles per channel, judge per channel) lost 66 against 83: three channels opened with the same figure. V2 (an editor gives each channel a different lead) split the judge, 75 against 82: the X thread reused the other channels' leads. V3 tells each channel which findings the others lead with. Every chosen post passed its laws; no number outside the article in either arm. provenance: written and measured for the plugin on 2026-12-16 and 2026-12-17
+checked: nika 0.129.0, nika check --json --native-strict, clean
+rehearsal: none on mock, the drafts sit on the Codex seat. Copies with fixed answers in place of the models: all drafts, green; one missing, green and said on the page; a channel with none, a stub article, no link, a pick that does not exist, each fails with its sentence and writes nothing
+measured: Real runs on 2026-12-17, nika 0.128.0, Codex seat (gpt-6-luna editor, gpt-6-astra drafts and judge), on one public research article of 6.9 KB. Baseline: codex exec, astra, ultra, one prompt, 176 s. Judged blind by Gemini 4 Neon in both orders: V3 wins clearly in both, 91 against 70, in 158 s. V1 (two angles per channel, judge per channel) lost 66 against 83: three channels opened with the same figure. V2 (an editor gives each channel a different lead) split the judge, 75 against 82: the X thread reused the other channels' leads. V3 tells each channel which findings the others lead with. Every chosen post passed its laws; no number outside the article in either arm. Second test on 2026-12-21, nika 0.129.0, API keys, the version before the present refusals, three channels and three angles, one release note (deepseek-flash editor, deepseek-v4-pro drafts and judge): against one prompt to the same model, a blind judge (the authors' own model) prefers the prompt 2 to 1 and 3 to 0, for 0.08 USD against 0.42 and 119 s against 408; one draft of nine was lost and the page did not say so; an earlier run ended green with two empty channels. provenance: written and measured for the plugin on 2026-12-16 and 2026-12-17

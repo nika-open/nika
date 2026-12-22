@@ -22,6 +22,71 @@ fn the_stderr_tail_is_bounded_and_keeps_the_end() {
     assert!(text.ends_with("npm ERR! last words\n"), "{text}");
 }
 
+/// A server's stdout that writes `line` over and over.
+struct Flood {
+    line: &'static [u8],
+    at: usize,
+}
+
+impl Read for Flood {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        for byte in buf.iter_mut() {
+            *byte = self.line[self.at];
+            self.at = (self.at + 1) % self.line.len();
+        }
+        Ok(buf.len())
+    }
+}
+
+/// Everything `pump_lines` holds of `bytes` of `line` nothing waited for: what the lines cost,
+/// and how the reading ended.
+fn held_of(line: &'static [u8], bytes: u64) -> (u64, Line) {
+    let (tx, rx) = mpsc::channel();
+    let held = Arc::new(AtomicU64::new(0));
+    let ahead = Ahead {
+        rx,
+        held: Arc::clone(&held),
+    };
+    pump_lines(Flood { line, at: 0 }.take(bytes), &tx, &held);
+    let mut cost = 0;
+    loop {
+        match ahead.next(Duration::ZERO).expect("a line or the end") {
+            Line::Text(text) => cost += line_cost(&text),
+            end => {
+                assert_eq!(
+                    held.load(Ordering::SeqCst),
+                    0,
+                    "what a wait read makes room again"
+                );
+                return (cost, end);
+            }
+        }
+    }
+}
+
+/// What a server writes while no request waits is held within a bound, empty lines included:
+/// past it the reading stops, and the next wait reads why. A server under it is read to its end.
+#[test]
+fn lines_no_request_waits_for_are_held_within_a_bound() {
+    const NOTE: &[u8] = b"{\"jsonrpc\":\"2.0\",\"method\":\"x\"}\n";
+    for (line, bytes) in [(&b"\n"[..], 4 << 20), (NOTE, 64 << 20)] {
+        let (cost, end) = held_of(line, bytes);
+        assert!(
+            cost <= MAX_AHEAD_BYTES && cost + 1024 > MAX_AHEAD_BYTES,
+            "{cost}"
+        );
+        let Line::Failed(why) = end else {
+            panic!("the whole flood was held");
+        };
+        assert_eq!(
+            why,
+            "the server wrote more than 67108864 bytes that no request waited for"
+        );
+    }
+    let (_, end) = held_of(NOTE, NOTE.len() as u64 * 10_000);
+    assert!(matches!(end, Line::Eof), "an ordinary server is read whole");
+}
+
 /// A confinement that runs the command as given: the session's own
 /// mechanics are under test here, not the sandbox.
 struct AsGiven;
@@ -459,5 +524,27 @@ fn an_allowlist_starts_the_egress_proxy_and_scopes_the_fence() {
                 .is_none()
         );
         assert_eq!(spec.net, net, "the arm is untouched");
+    }
+}
+
+/// A server that wrote more than the tail keeps is told from an ellipsis on, right before the
+/// first whole character kept, wherever the cut stands; a shorter text is told whole.
+#[test]
+fn a_cut_stderr_tail_is_told_from_an_ellipsis_on() {
+    let told_of = |stderr: &str| {
+        let tail: StderrTail = Arc::new(Mutex::new(VecDeque::new()));
+        drain_tail(stderr.as_bytes(), &tail);
+        told(tail.lock().unwrap().make_contiguous())
+    };
+    assert_eq!(told_of(" \n\n"), None);
+    assert_eq!(told_of("one\n\n  two\n").as_deref(), Some("one ⏎ two"));
+    // One, four, two and one bytes.
+    let word = "k\u{1f511}\u{e9}z";
+    for kept in 0..=word.len() {
+        let after = "~".repeat(STDERR_TAIL_BYTES - kept);
+        let end = &word[word.ceil_char_boundary(word.len() - kept)..];
+        let told = told_of(&["~", word, &after].concat()).expect("the server wrote");
+        let begins: String = told.chars().take(12).collect();
+        assert!(told == format!("…{end}{after}"), "{kept}: {begins}");
     }
 }

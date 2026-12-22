@@ -1,0 +1,18 @@
+nika: p80w-quotes-written-unchecked
+model: mock/echo
+permits:
+  tools: ["nika:glob", "nika:read", "nika:write"]
+  fs: { read: ["./docs/**"], write: ["./out/quoted-facts.md"] }
+tasks:
+  files:
+    invoke: { tool: "nika:glob", args: { pattern: "./docs/*.md" } }
+  texts:
+    with: { files: "${{ tasks.files.output }}" }
+    for_each: { items: "${{ with.files }}" }
+    invoke: { tool: "nika:read", args: { path: "${{ item }}" } }
+  report:
+    with: { files: "${{ tasks.files.output }}", texts: "${{ tasks.texts.output }}" }
+    infer: { prompt: "For each file, quote exactly the sentences that state a decision. Files: ${{ with.files }} Texts: ${{ with.texts }}" }
+  save:
+    with: { report: "${{ tasks.report.output }}" }
+    invoke: { tool: "nika:write", args: { path: "./out/quoted-facts.md", content: "${{ with.report }}", create_dirs: true, overwrite: true } }

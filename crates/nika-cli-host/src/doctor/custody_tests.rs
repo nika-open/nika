@@ -3,9 +3,10 @@
 
 //! The run-key row: one line says where the key this process would
 //! sign with comes from, its fingerprint, and why the keychain is or is not
-//! part of it; when a signed release and the other builds sign with two keys,
-//! or may, it says so and names `nika key align`. A dev build compares only
-//! through a release's record of the unchanged keychain item. A key file
+//! part of it; when the keychain holds another key than the files, or may, it
+//! says so. A copy that does not open the keychain is told only what that copy
+//! can do: no macOS copy opens it today, so none is sent to another one. It compares only through a record of the unchanged keychain
+//! item. A key file
 //! others can read fails, as ssh refuses one. The row is decided from custody
 //! facts alone: nothing here opens the keychain or asks for a password.
 
@@ -18,13 +19,26 @@ use super::*;
 /// The release's keychain key and the 0600 files' key, as fingerprints.
 const KEYCHAIN: &str = "0f1e2d3c4b5a6978";
 const FILES: &str = "a1b2c3d4e5f60718";
+/// What a copy macOS confirms no lasting signature for says of the keychain: true of a signed
+/// release as of a local build, and never the name of a build it cannot tell.
+const NOT_OPENED: &str = "the keychain is not opened by this copy of nika (macOS did not confirm \
+                          a signature that keeps a keychain grant)";
+
+/// No row of a copy that does not open the keychain names a build kind or sends the person to
+/// another copy: the published macOS release does not open it either.
+fn names_no_other_copy(row: &Finding) {
+    let said = format!("{} {}", row.detail, row.fix.as_deref().unwrap_or_default());
+    for words in ["ad-hoc", "from a signed release", "nika key align"] {
+        assert!(!said.contains(words), "`{words}` in: {said}");
+    }
+}
 
 fn key() -> PathBuf {
     PathBuf::from("/home/u/.nika/keys/run-signing.key")
 }
 
 #[test]
-fn an_ad_hoc_build_names_why_the_keychain_is_not_opened() {
+fn a_copy_that_does_not_open_the_keychain_says_so_without_guessing_its_build() {
     let none = run_key_finding(&Custody::new(
         None,
         KeychainUse::AdHoc,
@@ -32,15 +46,15 @@ fn an_ad_hoc_build_names_why_the_keychain_is_not_opened() {
     ));
     assert_eq!((none.label.as_str(), none.level), ("run-key", Level::Warn));
     assert!(
-        none.detail.contains("runs stay unsigned") && none.detail.contains("ad-hoc build"),
+        none.detail.contains("runs stay unsigned") && none.detail.contains(NOT_OPENED),
         "{}",
         none.detail
     );
     assert!(
-        none.fix
-            .as_deref()
-            .is_some_and(|fix| fix.contains("NIKA_RUN_KEY_FILE")),
-        "never `nika key init`, which would mint a second identity: {:?}",
+        none.fix.as_deref().is_some_and(|fix| {
+            fix.starts_with("NIKA_KEYCHAIN=off nika key init ") && fix.contains("NIKA_RUN_KEY_FILE")
+        }),
+        "the command that works on this copy, and the pair a variable names: {:?}",
         none.fix
     );
     let filed = run_key_finding(
@@ -59,6 +73,35 @@ fn an_ad_hoc_build_names_why_the_keychain_is_not_opened() {
         "{}",
         filed.detail
     );
+}
+
+/// Without a terminal it is this process alone that leaves the keychain closed, and on Linux nothing
+/// says whether it holds a key: minting beside one would make two identities. The row names both
+/// commands, each with the case it is for.
+#[test]
+fn without_a_terminal_the_row_says_when_to_mint_and_when_to_align() {
+    for holds in [None, Some(true)] {
+        let row = run_key_finding(
+            &Custody::new(
+                None,
+                KeychainUse::NoTerminal,
+                Some((key(), KeyFile::Absent)),
+            )
+            .with_keys(None, holds, None, None),
+        );
+        assert_eq!(row.level, Level::Warn);
+        assert!(row.detail.contains("runs stay unsigned"), "{}", row.detail);
+        assert_eq!(
+            row.fix.as_deref(),
+            Some(
+                "NIKA_KEYCHAIN=off nika key init   # when the OS keychain holds no run key: mints \
+                 a 0600 pair in ~/.nika/keys and leaves the keychain as it is · when it holds one, \
+                 nika key align on a terminal copies it to ~/.nika/keys (one identity) · or name a \
+                 pair with NIKA_RUN_KEY_FILE and NIKA_RUN_PUB_FILE"
+            ),
+            "{holds:?}"
+        );
+    }
 }
 
 #[test]
@@ -137,8 +180,8 @@ fn a_release_and_the_other_builds_signing_with_two_keys_is_said_with_its_gesture
 
 /// A dev build never reads the keychain key. Beside it, with no fresh
 /// record (none, or the item changed since a release wrote it), it names the
-/// key it signs with, says one key or two is unknown here, and sends the
-/// comparison and the gesture to a signed release.
+/// key it signs with and says one key or two is unknown here. Nothing this
+/// copy can run compares them, so it names no command.
 #[test]
 fn a_dev_build_beside_a_keychain_key_without_a_fresh_record_says_unknown() {
     let beside = run_key_finding(
@@ -152,22 +195,18 @@ fn a_dev_build_beside_a_keychain_key_without_a_fresh_record_says_unknown() {
     assert_eq!(beside.level, Level::Warn);
     assert!(
         beside.detail.starts_with(&format!(
-            "/home/u/.nika/keys/run-signing.key (0600) · signs with {FILES} · the keychain also holds a run-key, which a signed release signs with: one key or two is unknown here · "
-        )) && beside.detail.contains("ad-hoc build"),
+            "/home/u/.nika/keys/run-signing.key (0600) · signs with {FILES} · the keychain also holds a run-key, which this process does not open: one key or two is unknown here · "
+        )) && beside.detail.ends_with(NOT_OPENED),
         "{}",
         beside.detail
     );
-    assert_eq!(
-        beside.fix.as_deref(),
-        Some(
-            "run nika doctor from a signed release to compare them; nika key align there makes them one"
-        )
-    );
+    assert_eq!(beside.fix, None);
+    names_no_other_copy(&beside);
 }
 
 /// With a fresh record a dev build compares: the keychain key a release
 /// recorded is its own (one identity, after `nika key align`), or another
-/// one (two identities, with the gesture that makes them one).
+/// one (two identities, and no command of this copy makes them one).
 #[test]
 fn a_dev_build_compares_through_a_fresh_record_of_the_keychain_key() {
     let dev = |recorded: &str| {
@@ -195,23 +234,20 @@ fn a_dev_build_compares_through_a_fresh_record_of_the_keychain_key() {
     assert_eq!(two.level, Level::Warn);
     assert!(
         two.detail.contains(&format!(
-            "signs with {FILES} · a signed release signs with {KEYCHAIN}, the keychain key: two identities · "
+            "signs with {FILES} · the keychain holds another run-key, {KEYCHAIN}, as a signed release recorded it: two identities · "
         )),
         "{}",
         two.detail
     );
-    assert_eq!(
-        two.fix,
-        Some(format!(
-            "nika key align from a signed release (~/.nika/keys takes {KEYCHAIN}; {FILES} is retired, the journals it sealed stay verifiable)"
-        ))
-    );
+    assert_eq!(two.fix, None);
+    names_no_other_copy(&two);
 }
 
-/// Beside a keychain key a dev build is never told to mint one: that would
-/// be a second identity. With no key anywhere, `nika key init` is the fix.
+/// Beside a keychain key it does not open, a keyless copy is told the command
+/// that mints one in the files: `nika key init` alone refuses there, and no
+/// copy could align. With no key anywhere, `nika key init` is the fix.
 #[test]
-fn a_keyless_dev_build_is_told_to_align_beside_a_keychain_key_and_to_init_without_one() {
+fn a_keyless_copy_is_told_the_command_that_works_for_it() {
     let beside = run_key_finding(
         &Custody::new(None, KeychainUse::AdHoc, Some((key(), KeyFile::Absent))).with_keys(
             None,
@@ -220,9 +256,11 @@ fn a_keyless_dev_build_is_told_to_align_beside_a_keychain_key_and_to_init_withou
             None,
         ),
     );
+    names_no_other_copy(&beside);
     let fix = beside.fix.unwrap_or_default();
     assert!(
-        fix.contains("nika key align") && !fix.contains("nika key init"),
+        fix.starts_with("NIKA_KEYCHAIN=off nika key init ")
+            && fix.contains("leaves the keychain as it is"),
         "{fix}"
     );
     let alone = run_key_finding(

@@ -17,6 +17,7 @@
 use std::time::Duration;
 
 use super::*;
+use nika_error::traits::NikaErrorCode as _;
 use nika_kernel::ai::provider::{ResponseFormat, ToolDef};
 use nika_kernel::runtime::tool_executor::ToolResult;
 use nika_kernel_mock::{MockProvider, MockToolExecutor};
@@ -988,4 +989,86 @@ async fn the_tools_off_reask_carries_the_task_timeout_too() {
         Some(Duration::from_secs(420)),
         "the re-ask lost the task budget"
     );
+}
+
+/// An answer Anthropic's API could not hold to the schema (its models later than 5.5).
+fn not_held(text: &str) -> InferResponse {
+    let mut response = text_response(text);
+    response.stop_reason = StopReason::Interrupted;
+    response.finish_reason_raw = Some("schema_enforcement_failed".to_owned());
+    response
+}
+
+/// The final answer of a typed task that receives `answers` in order, and the requests it sent.
+async fn rated(
+    answers: Vec<InferResponse>,
+) -> (Result<AgentOutput, VerbAgentError>, Vec<InferRequest>) {
+    let provider = (answers.into_iter()).fold(MockProvider::new("mock"), |provider, answer| {
+        provider.enqueue_response(answer)
+    });
+    let r = rig(provider, MockToolExecutor::new(), Vec::new());
+    let mut input = AgentInput::new("rate it");
+    input.schema = Some(score_schema());
+    let out = r.verb.run(input).await;
+    (out, r.provider.captured_requests())
+}
+
+/// Such an answer is discarded, matching or not: the same request goes again, on the repair
+/// allowance.
+#[tokio::test]
+async fn a_reask_the_api_could_not_hold_to_the_schema_goes_again_as_it_was() {
+    let (out, sent) = rated(vec![
+        text_response("nine out of ten"),
+        not_held(r#"{"score": 1}"#),
+        text_response(r#"{"score": 9}"#),
+    ])
+    .await;
+    assert_eq!(
+        out.expect("the second re-ask conforms").output,
+        AgentValue::Structured(serde_json::json!({"score": 9}))
+    );
+    assert_eq!(sent.len(), 3);
+    assert_eq!(
+        serde_json::to_value(&sent[1].messages).expect("messages"),
+        serde_json::to_value(&sent[2].messages).expect("messages"),
+        "nothing of the discarded answer is shown back"
+    );
+}
+
+/// Once the allowance is spent the task says what happened: an interruption, never a schema the
+/// text missed, and never the text itself.
+#[tokio::test]
+async fn a_reask_never_held_to_the_schema_ends_as_an_interruption() {
+    let (out, sent) = rated(vec![
+        text_response("nine out of ten"),
+        not_held(""),
+        not_held(r#"{"score": 1}"#),
+        text_response(r#"{"score": 9}"#),
+    ])
+    .await;
+    let err = out.expect_err("the allowance is spent");
+    let VerbAgentError::TurnInterrupted { stop_reason, spend } = &err else {
+        panic!("expected TurnInterrupted, got {err:?}");
+    };
+    assert_eq!(stop_reason, "schema_enforcement_failed");
+    assert!(spend.has_signal(), "the three calls are billed");
+    assert_eq!(err.spec_code(), "NIKA-INFER-001");
+    assert_eq!(sent.len(), 3, "one call and two re-asks");
+}
+
+/// A re-ask that missed is shown back as before, and the next one still counts on it.
+#[tokio::test]
+async fn a_missed_reask_after_a_discarded_one_is_still_shown_back() {
+    let (out, sent) = rated(vec![
+        text_response("nine out of ten"),
+        not_held(""),
+        text_response(r#"{"score": "nine"}"#),
+    ])
+    .await;
+    let err = out.expect_err("the allowance is spent");
+    assert!(
+        matches!(err, VerbAgentError::SchemaValidation { .. }),
+        "the last answer missed the schema: {err:?}"
+    );
+    assert_eq!(sent.len(), 3);
 }

@@ -1,0 +1,19 @@
+# Metadata of this recipe: what it is for, its shape and its evidence. The plugin's test
+# (scripts/tests/recipes.test.sh) checks waves, builtins and children against the binary.
+recipe: folder-digest
+family: folder-digest
+intent: Read a folder every week and write one dated summary; an empty folder gets its own page.
+signals: [every monday, my notes of the week, weekly summary, read this folder, dated file, chaque lundi, mes notes, résumé de la semaine, dossier]
+skeleton: files (glob) + now → texts ×N (read) → week (jq) → summary (when a file was read) → save (always)
+tasks: 6
+waves: 5
+slow_waves: 1
+builtins: [nika:date, nika:glob, nika:jq, nika:read, nika:write]
+children: []
+knobs: [const.pattern, permits.fs.read, const.zone, the question in system, for_each.max_items]
+pack_examples: [ceo-monday-brief]
+template: fanout
+checked: nika 0.129.0, nika check --json --native-strict, clean
+rehearsal: on the mock model, the three sample notes are all in the page; an empty and a missing folder write their own page with no model call; one unreadable file of two is named
+measured: no live run yet, only the rehearsal above
+provenance: written for the plugin on 2026-12-21

@@ -67,7 +67,6 @@ mod intelligence_options;
 mod intelligence_settings;
 pub use intelligence_settings::DecisionChoice;
 mod observed;
-mod priced;
 mod protocol;
 mod question;
 mod recovery;
@@ -456,9 +455,6 @@ pub struct SessionRuntime {
     feedback: feedback::Feedback,
 }
 
-/// A door's sink for progress lines (« Working through this workflow… »);
-/// `Send` so the runtime may run a turn on a worker thread.
-pub type ProgressHook = crate::activity::TextHook;
 pub use crate::activity::ActivityHook;
 
 impl std::fmt::Debug for SessionRuntime {
@@ -872,17 +868,13 @@ impl SessionRuntime {
         ))
     }
 
-    /// Where progress lines go while the compiler works under a seat: a
-    /// door prints them; a remote host projects them. Presentation only.
-    pub fn on_progress(&mut self, hook: ProgressHook) {
-        self.progress.on_text(hook);
-    }
     /// Listen to the producer's typed phase without parsing presentation text. A finished call
     /// carries what it settled when the preparation scope knows it ([`CallCost`]).
     ///
     /// [`CallCost`]: crate::activity::CallCost
     pub fn on_activity(&mut self, hook: ActivityHook) {
-        self.progress.on_activity(priced::calls(hook));
+        self.progress
+            .on_activity(nika_session_intelligence::priced::calls(hook));
     }
 
     /// One typed activity to the door, when one listens: the door prints

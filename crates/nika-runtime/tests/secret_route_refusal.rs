@@ -190,9 +190,9 @@ async fn run_on_a_stale_report(
     run_on(&wf, &report, secrets, seams).await
 }
 
-/// The tariff table every run journals as it starts, the same whatever the workflow: it names
-/// every priced model, `gpt-4o` among them, so the scan below leaves it out (and the model
-/// witness proves it does not depend on the secret).
+/// The tariff table a run journals as it starts, whole when a `model:` is an expression, as in
+/// the model witness: it names every priced model, `gpt-4o` among them, so the scan below leaves
+/// it out (and that witness proves it does not depend on the secret).
 const TARIFF_TABLE: &str = "admission_pricing";
 
 /// The tariff table `ran` journaled.

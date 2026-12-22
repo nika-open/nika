@@ -18,6 +18,7 @@ use nika_event::{Event, EventKind};
 use nika_types::resource::Value;
 
 mod born_origin;
+mod fan_tools;
 mod harness_media;
 mod harness_tool_calls;
 mod live_clock;
@@ -279,6 +280,8 @@ pub struct RunView {
     /// The paused prompt's question, as the frame's `message` field carried
     /// it. It can hold fetched content: the card prints it scrubbed.
     pub(crate) paused_message: Option<String>,
+    /// What the pause frame says of its answer, for the card.
+    pub(crate) paused_facts: crate::pause_facts::PauseFacts,
     /// A WORKFLOW-level failure reason carried on `workflow_failed` (e.g. a
     /// run-end NIKA-VAR-009 typed-output breach) — not tied to a task row.
     pub workflow_detail: Option<String>,
@@ -301,6 +304,8 @@ pub struct RunView {
     workflow_outputs: Option<crate::run_story::Outputs>,
     harness_media: BTreeMap<String, harness_media::Images>,
     harness_tool_calls: BTreeMap<String, harness_tool_calls::ToolCalls>,
+    /// The tool each task's own permit decisions allowed: what a fan-out's note does not say.
+    fan_tools: BTreeMap<String, fan_tools::Tools>,
     blocked_by: BTreeMap<String, String>,
     /// Which skips were a task's own, and which cancellations they explain.
     skips: skip_cascade::Ledger,
@@ -388,6 +393,13 @@ impl RunView {
     fn keep_harness_media(&mut self, event: &Event) {
         harness_media::apply(&mut self.harness_media, event);
         harness_tool_calls::apply(&mut self.harness_tool_calls, event);
+        fan_tools::apply(&mut self.fan_tools, event);
+    }
+
+    /// The builtin or MCP tool every item of the fan-out `task` called, when its frames name
+    /// exactly one and no agent spoke for it.
+    pub(crate) fn fan_tool(&self, task: &str) -> Option<&str> {
+        self.fan_tools.get(task)?.only()
     }
 
     /// Keep the child relation a task's settle names. Its start (a new
@@ -577,6 +589,7 @@ impl RunView {
                 self.paused_task = Some(task);
                 self.paused_mode = str_field(event, "mode").map(str::to_owned);
                 self.paused_message = str_field(event, "message").map(str::to_owned);
+                self.paused_facts = crate::pause_facts::PauseFacts::of(event);
                 self.absorb_terminal_cost(event);
             }
             EventKind::AgentBudgetCheckpoint => self.apply_agent_checkpoint(event),

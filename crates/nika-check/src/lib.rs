@@ -141,6 +141,7 @@ mod exec_read_path;
 mod failure_plan;
 mod file_channel;
 mod findings;
+mod floor_words;
 mod flow;
 mod hints;
 mod lift;
@@ -167,6 +168,7 @@ mod skipped_read;
 pub mod slots;
 #[cfg(test)]
 mod state_folder_tests;
+mod tool_asks;
 mod tools;
 pub mod trifecta;
 mod walk;
@@ -187,9 +189,7 @@ pub use connections::{
     mcp_server_sites,
 };
 pub use consent::ConsentFinding;
-pub use cost::{
-    ComposedCost, CostCeiling, MediaCost, TaskCost, UnboundedReason, floor_refusal, route_call_usd,
-};
+pub use cost::{ComposedCost, CostCeiling, MediaCost, TaskCost, UnboundedReason, route_call_usd};
 pub use data_journey::{
     DataClassification, DataJourney, EndpointLocus, JourneyConsent, JourneyEndpoint, JourneySeat,
     ModelEndpoint, RetentionFact, SeatRef, SeatTerms, SecretUse,
@@ -201,6 +201,7 @@ pub use energy::{EnergyCounts, EnergyReading, EnergyTask};
 pub use exec_floor::ExecFloorFinding;
 pub use failure_plan::FailurePlanEntry;
 pub use findings::{UnifiedFinding, typed_renames};
+pub use floor_words::floor_refusal;
 pub use flow::{FlowFacts, TaintTrace, action_effect_fields};
 pub use hints::{
     Hint, PAID_RUN_KINDS, compiled, hint_help, paid_blockers, paid_ready, stamp_paid_ready,
@@ -213,7 +214,7 @@ pub use nika_check_analyzer::{McpCalls, McpCatalogLookup, McpCost, McpCostClass,
 pub use order::OrderFinding;
 pub use permit_taint::{PermitTaint, PermitTaintKind};
 pub use permits_fit::CapabilityEscape;
-pub use permits_infer::InferredPermits;
+pub use permits_infer::{FileNeed, InferredPermits};
 pub use project_files::{ProjectFileFinding, check_project, check_project_connected};
 pub use reach::{GateFinding, GateFindingKind, STATUS_VOCAB};
 pub use requirements::{ModelRequirement, Requirements, SecretRequirement};
@@ -576,6 +577,12 @@ pub struct CheckReport {
     /// when empty.
     #[serde(flatten)]
     pub connections: ConnectionLane,
+    /// The file grants the workflow needs on this disk although nothing in the body spells them:
+    /// where a link on a granted path leads, or the same place spelled another way in a called
+    /// workflow. Filled by a door that reads the disk ([`CheckReport::note_places`]), read by the
+    /// scan for unused grants, and never part of the JSON.
+    #[serde(skip)]
+    pub file_grants_in_use: nika_cap::FsPermits,
     /// Project files (spec 02 §Project files): what [`check_project`] could not compose. A plain
     /// [`check`] reads no files. Additive, and absent when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -614,6 +621,19 @@ pub struct CheckReport {
 }
 
 impl CheckReport {
+    /// Fold in what the disk says of the file grants: the `hints` a run would refuse, and the
+    /// grants `in_use` there although nothing spells them. The offer to narrow a list to the paths
+    /// the body spells is taken back where either says those paths are not enough.
+    pub fn note_places(&mut self, hints: Vec<Hint>, in_use: nika_cap::FsPermits) {
+        for (face, list) in [("read", &in_use.read), ("write", &in_use.write)] {
+            if !(hints.is_empty() && list.is_empty()) {
+                boundary_offer::withdraw(&mut self.hints, face);
+            }
+        }
+        self.hints.extend(hints);
+        self.file_grants_in_use = in_use;
+    }
+
     /// Whether the workflow is clean — conformant, no leaks, no
     /// egresses, no literal credentials, no capability escapes, no
     /// exec-floor refusals, no policy or consent refusals, no schema-type
@@ -904,6 +924,7 @@ fn judge(
         composed_calls,
         mcp_tool_roles: legs.roles,
         connections: legs.connections,
+        file_grants_in_use: nika_cap::FsPermits::new(Vec::new(), Vec::new()),
         project_files: Vec::new(),
         hints,
         waves: topo_waves,
@@ -1045,6 +1066,13 @@ pub fn infer_permits_with(
 #[must_use]
 pub fn task_permits(task: &nika_schema::raw::RawTask) -> Vec<String> {
     permits_infer::task_permits(task)
+}
+
+/// Every file the tasks of `wf` open by a path known before the run, those outside the project
+/// included: what a door that reads the disk judges, beside [`check`], which reads none.
+#[must_use]
+pub fn file_needs(wf: &RawWorkflow) -> Vec<FileNeed> {
+    permits_infer::file_needs(wf)
 }
 
 #[cfg(test)]

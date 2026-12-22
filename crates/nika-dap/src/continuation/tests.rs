@@ -16,6 +16,7 @@ use nika_types::timestamp::Timestamp;
 use super::*;
 
 mod inputs;
+mod unserved;
 
 const ENGINE: &str = "9.9.9";
 const HELLO: &str =
@@ -414,6 +415,17 @@ fn completed(task: &str, output: &serde_json::Value) -> Event {
     .with_field(KeyValue::new(fields::OUTPUT, text(&output.to_string())))
 }
 
+/// A journaled success of `task` with no resume identity and no output, as a
+/// run records one that a secret reached.
+fn without_a_key(task: &str) -> Event {
+    Event::new(
+        EventId::new(uuid::Uuid::nil()),
+        Timestamp::from_unix_ms(2),
+        EventKind::TaskCompleted,
+    )
+    .with_field(KeyValue::new("task", text(task)))
+}
+
 /// A record that withholds bytes is said for what it is, with its count,
 /// whatever the plan keeps: beside the records a resume serves, beside a
 /// record with no key, and when it leaves nothing to serve. A journal that
@@ -438,12 +450,8 @@ fn a_record_that_withholds_bytes_is_said_with_its_count_whatever_the_plan_keeps(
         completed("r", &withheld),
         completed("w", &serde_json::json!("./out/page.bin")),
     );
-    let keyless = Event::new(
-        EventId::new(uuid::Uuid::nil()),
-        Timestamp::from_unix_ms(2),
-        EventKind::TaskCompleted,
-    )
-    .with_field(KeyValue::new("task", text("w")));
+    // A record of the read with no key: a task that only reads runs again.
+    let keyless = without_a_key("r");
     let boot = boot("copy-bytes", COPY, ENGINE);
 
     let (kept, said) = said_of(&[boot.clone(), read.clone(), write]);
@@ -455,20 +463,87 @@ fn a_record_that_withholds_bytes_is_said_with_its_count_whatever_the_plan_keeps(
     assert!(kept.is_empty());
     assert_eq!(said, [ResumeNotice::BytesWithheld { count: 1 }]);
 
-    let (kept, said) = said_of(&[boot.clone(), read, keyless.clone()]);
-    assert!(kept.is_empty());
-    assert_eq!(
-        said,
-        [
+    // Beside a write with no key: nothing reads what it returned, so it is done.
+    let (kept, said) = said_of(&[boot.clone(), without_a_key("w"), read]);
+    assert_eq!(kept, ["w"]);
+    assert!(
+        matches!(&said[..], [
             ResumeNotice::BytesWithheld { count: 1 },
-            ResumeNotice::Keyless { count: 1 }
-        ]
+            ResumeNotice::DoneWithoutItsValue { note },
+        ] if note.starts_with("`w` is done")),
+        "{said:?}"
     );
 
     // No record withholds bytes: the notices are the ones they were.
     let (kept, said) = said_of(&[boot, keyless]);
     assert!(kept.is_empty());
     assert_eq!(said, [ResumeNotice::NoKeys]);
+}
+
+/// `--from` names every finished task it runs again, one the journal has no result to serve for
+/// included: what it did is done again all the same.
+#[test]
+fn from_names_the_finished_tasks_the_journal_cannot_serve() {
+    let wf = parsed(COPY);
+    let dir = tempfile::tempdir().expect("dir");
+    let keyless = Event::new(
+        EventId::new(uuid::Uuid::nil()),
+        Timestamp::from_unix_ms(2),
+        EventKind::TaskCompleted,
+    )
+    .with_field(KeyValue::new("task", text("w")));
+    let read = completed("r", &serde_json::json!("the bytes"));
+    let path = journal(
+        dir.path(),
+        &[boot("copy-bytes", COPY, ENGINE), read, keyless],
+    );
+    let label = path.display().to_string();
+    let named = |from: &str| {
+        let ask = ResumeAsk::new(&path, &label, &wf, COPY, ENGINE).from_task(Some(from));
+        let (result, said) = judged(&ask, &path);
+        let served = result.expect("it proceeds").plan.into_iter();
+        let served: Vec<String> = served.filter(|(_, p)| !p.reruns).map(|(t, _)| t).collect();
+        let named = said.into_iter().find_map(|notice| match notice {
+            ResumeNotice::FinishedRunAgain { tasks, .. } => Some(tasks),
+            _ => None,
+        });
+        (served, named.unwrap_or_default())
+    };
+    assert_eq!(named("w"), (vec!["r".to_owned()], vec!["w".to_owned()]));
+    assert_eq!(named("r"), (vec![], vec!["r".to_owned(), "w".to_owned()]));
+}
+
+/// Each task that succeeded and that the journal has no result to serve for is named, once, in
+/// the journal's order, whatever leaves it out of the plan: what it does happens again. A task
+/// the workflow no longer declares never runs, so it is not.
+#[test]
+fn the_completed_tasks_a_journal_cannot_serve_are_named_in_its_order() {
+    let withheld = serde_json::json!({"bytes_base64": null, "bytes_withheld": {}});
+    let read = completed("r", &withheld);
+    let write = completed("w", &serde_json::json!("./out/page.bin"));
+    let keyless = |task: &str| {
+        Event::new(
+            EventId::new(uuid::Uuid::nil()),
+            Timestamp::from_unix_ms(2),
+            EventKind::TaskCompleted,
+        )
+        .with_field(KeyValue::new("task", text(task)))
+    };
+    let wf = parsed(COPY);
+    let again_of = |finished: &[Event]| {
+        let dir = tempfile::tempdir().expect("dir");
+        let boot = [boot("copy-bytes", COPY, ENGINE)];
+        let path = journal(dir.path(), &[&boot[..], finished].concat());
+        let label = path.display().to_string();
+        let ask = ResumeAsk::new(&path, &label, &wf, COPY, ENGINE);
+        judged(&ask, &path).0.expect("it proceeds").again
+    };
+    assert!(again_of(&[]).is_empty());
+    assert!(again_of(std::slice::from_ref(&write)).is_empty());
+    assert_eq!(again_of(&[read.clone(), write]), ["r"]);
+    let twice = [keyless("removed"), read, keyless("w"), keyless("w")];
+    // Nothing reads what `w` returned: it is done (`unserved.rs`).
+    assert_eq!(again_of(&twice), ["r"]);
 }
 
 /// #2287 · [`RefusedWhy::ALL`] holds every reason once: a reason added
@@ -486,7 +561,9 @@ fn every_refusal_reason_is_listed_once_with_its_own_code() {
         | RefusedWhy::RefusedRun
         | RefusedWhy::WorldChanged
         | RefusedWhy::FromUnknown
-        | RefusedWhy::RecordUnreadable => RefusedWhy::ALL.contains(&why),
+        | RefusedWhy::RecordUnreadable
+        | RefusedWhy::ValueTooLarge
+        | RefusedWhy::EffectNotServed => RefusedWhy::ALL.contains(&why),
     };
     assert!(RefusedWhy::ALL.into_iter().all(listed));
     let codes: std::collections::BTreeSet<&str> =

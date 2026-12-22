@@ -77,9 +77,9 @@ pub(crate) fn check_url(raw: &str, net_permits: &[String]) -> Result<url::Url, H
 
     match parsed.scheme() {
         "http" | "https" => {}
-        scheme => {
+        _ => {
             return Err(HttpError::SsrfBlocked {
-                url: format!("blocked scheme {scheme}: {raw}"),
+                url: raw.to_string(),
             });
         }
     }

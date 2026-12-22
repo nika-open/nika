@@ -58,7 +58,7 @@ sysctl = "0.7"
 
 [dev-dependencies]
 tempfile = { workspace = true }   # replay fixtures on disk
-proptest = { workspace = true }   # stats totality (quantile_h7 over arbitrary finite samples)
+proptest = { workspace = true }   # a public key reads the same whatever text stands around it (seal)
 nika-kernel-mock = { path = "../nika-kernel-mock", version = "0.129.0" }   # the anchor submit path's MockHttp seam
 nika-display = { path = "../nika-display", version = "0.129.0" }   # the journal tests' demo event fixtures (test-only)
 tokio    = { workspace = true }   # the submit path's test runtime (current-thread block_on)

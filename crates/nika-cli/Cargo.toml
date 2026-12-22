@@ -15,6 +15,7 @@ default-run            = "nika" # the one public executable (ADR-135) · `cargo 
 tempfile = { workspace = true }  # each try owns a fresh room, removed after its cwd lease
 nika-event  = { path = "../nika-event", version = "0.129.0" }  # the REAL event taxonomy (the fold input)
 nika-cli-host = { path = "../nika-cli-host", version = "0.129.0" } # the host-integration member (the 15k wall · ADR-110 · one unit, two members)
+nika-cli-guard = { path = "../nika-cli-guard", version = "0.129.0" } # `nika guard`, the hook's judge (the 25k wall · ADR-162 · re-exported at verbs::guard)
 nika-session = { path = "../nika-session", version = "0.129.0", default-features = false }  # the native session (bare `nika` on a terminal · ADR-125)
 nika-session-host = { path = "../nika-session-host", version = "0.129.0", default-features = false }  # the native machine door `nika session --json` and the one reasoner factory (ADR-148 · lateral L4)
 nika-tui     = { path = "../nika-tui", version = "0.129.0" }  # the session behind the terminal renderer (`nika --tui` · ADR-139 · UX-2)
@@ -58,7 +59,7 @@ nika-catalog     = { path = "../nika-catalog", version = "0.129.0", features = [
 nika-lsp         = { path = "../nika-lsp", version = "0.129.0" }           # `nika lsp` — the language server (stdio · drives the editor extension)
 nika-display     = { path = "../nika-display", version = "0.129.0" } # the run-comprehension surface (descended 2026-07-10 · re-exported at display::)
 nika-onboard     = { path = "../nika-onboard", version = "0.129.0" } # bootstrap + stateless Compile (adapters at verbs/{init,compile}.rs)
-nika-dap         = { path = "../nika-dap", version = "0.129.0" }           # `nika dap` + the trace-forensics plane (chain · recover · otel · reproduce · store · retention — re-exported at the old verb paths)
+nika-dap         = { path = "../nika-dap", version = "0.129.0" }           # `nika dap` + the trace-forensics plane (chain · recover · otel · store · retention — re-exported at the old verb paths)
 nika-trace       = { path = "../nika-trace", version = "0.129.0" }         # the flight-recorder reader (trace verbs · evidence · receipt · forecast · the bin's trace arm — descended 2026-08-11 · re-exported at the old verb paths)
 nika-mcp         = { path = "../nika-mcp", version = "0.129.0" }           # `nika mcp` — the MCP server (stdio · exposes check/explain to Cursor/Claude Desktop)
 nika-models      = { path = "../nika-models", version = "0.129.0" }        # `nika model` — the local-models unit (ONE dir · Hub pull · serve glue · descended 2026-07-12)

@@ -989,19 +989,30 @@ fn deepseek_stream_reasoning_maps_to_thinking_before_the_answer() {
 }
 
 /// The catalog's reasoning facts for `DeepSeek`'s direct route are this wire's behavior: a plain
-/// call leaves the model its own (thinking) default, and no `.nika` control reaches the off
-/// switch the provider documents (`thinking: {type: disabled}`): a budget is never written.
-#[test]
-fn deepseek_catalog_reasoning_facts_match_this_wire() {
+/// call leaves the model its own (thinking) default, `enabled: false` is the switch the provider
+/// documents (`thinking: {type: disabled}`), and a budget is never written.
+#[tokio::test]
+async fn deepseek_catalog_reasoning_facts_match_this_wire() {
     use nika_catalog::types::model::ThinkingOff;
     let mut budget = req(vec![Message::text(Role::User, "x")]);
     budget.thinking_budget = Some(0);
     for model in ["deepseek-flash", "deepseek-v4-pro"] {
         let facts = nika_catalog::model_capabilities("deepseek", model).reasoning_facts;
         assert_eq!(facts.reasons_by_default, Some(true), "{model}");
-        assert_eq!(facts.thinking_off, Some(ThinkingOff::NotReached), "{model}");
+        assert_eq!(facts.thinking_off, Some(ThinkingOff::Disabled), "{model}");
         let body = body_of(model, &budget, false, true, "deepseek").expect("body");
         assert!(body.get("thinking").is_none(), "{model}: {body}");
+        let mut off = req(vec![Message::text(Role::User, "x")]);
+        off.thinking = Some(false);
+        let fake = FakeHttp::with_json(200, r#"{"choices":[{"message":{"content":"ok"}}]}"#);
+        let route = resolved_with(&fake, &format!("deepseek/{model}"), "sk-test");
+        nika_kernel::ai::provider::ProviderInferDyn::infer(&route, off)
+            .await
+            .expect("answers");
+        let sent = fake.captured();
+        let body: Value =
+            serde_json::from_slice(sent[0].body.as_ref().expect("body")).expect("JSON");
+        assert_eq!(body["thinking"], json!({"type": "disabled"}), "{model}");
     }
 }
 

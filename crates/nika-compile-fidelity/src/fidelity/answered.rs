@@ -83,15 +83,22 @@ pub(super) fn laws_in(
     let (said, answered) = ((waived, clarified), (allowed, native, settle));
     super::stated_paths_in(intent, doc, said, answered, world, &origins, out);
     super::approvals(gating, doc, out);
+    super::consent::removals(intent, doc, out);
+    super::consent::heeded(doc, out);
     super::invented_gates(gating, doc, out);
-    super::dropped_effects(plan, doc, out);
+    super::dropped_effects(intent, plan, doc, out);
     super::unnamed_writes(plan, doc, out);
     super::prohibitions(plan, doc, out);
     super::raw_text_as_records(doc, out);
     super::record_scope::record_laws(doc, world, out);
     // A literal a question's answer bound is the person's, never an invention.
     let exempt: Vec<String> = allowed.iter().chain(given).cloned().collect();
-    super::invented_except(intent, &literals, (&exempt, covered), out);
+    super::invented_except(
+        intent,
+        &literals,
+        (&exempt, covered, super::name_of(doc)),
+        out,
+    );
 }
 
 /// `intent` without the person's replies to a Session's questions (`answers`), each located by its

@@ -90,6 +90,10 @@ pub nika_chart::error::ChartError::InvalidSpec::reason: alloc::string::String
 pub nika_chart::error::ChartError::NonFinite
 pub nika_chart::error::ChartError::NonFinite::field: alloc::string::String
 pub nika_chart::error::ChartError::NonFinite::row: usize
+pub nika_chart::error::ChartError::NotEpochMillis
+pub nika_chart::error::ChartError::NotEpochMillis::field: alloc::string::String
+pub nika_chart::error::ChartError::NotEpochMillis::found: alloc::string::String
+pub nika_chart::error::ChartError::NotEpochMillis::row: usize
 pub nika_chart::error::ChartError::TooManyPoints
 pub nika_chart::error::ChartError::TooManyPoints::cap: usize
 pub nika_chart::error::ChartError::TooManyPoints::got: usize

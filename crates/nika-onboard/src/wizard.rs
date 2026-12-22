@@ -879,7 +879,7 @@ mod tests {
         );
         assert!(
             shown.contains(
-                "skipped .gitignore (a link · init never writes through a link, and git does not read a .gitignore that is a link) · replace it with a regular file holding .nika/traces/, .nika/serve.token and .nika/serve/"
+                "skipped .gitignore (a link · init never writes through a link, and git does not read a .gitignore that is a link) · replace it with a regular file holding .nika/traces/, .nika/quarantine/, .nika/originals/, .nika/serve.token and .nika/serve/"
             ),
             "{shown}"
         );

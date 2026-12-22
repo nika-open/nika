@@ -58,10 +58,21 @@ pub fn model_interface(model: &str) -> crate::types::ModelInterface {
     let Some(row) = find_provider(provider) else {
         return ModelInterface::Generative;
     };
-    if let Some(listed) = row.models.iter().find(|m| m.id == name || m.model == name) {
+    interface_among(row.models, name)
+}
+
+/// How `name` answers beside the rows `models` a provider lists: its own row's interface, by
+/// nickname or wire; with no row, the interface every row shares; else generative.
+#[cfg(feature = "providers")]
+fn interface_among(
+    models: &[crate::types::ProviderModel],
+    name: &str,
+) -> crate::types::ModelInterface {
+    use crate::types::ModelInterface;
+    if let Some(listed) = models.iter().find(|m| m.id == name || m.model == name) {
         return listed.interface;
     }
-    let mut interfaces = row.models.iter().map(|m| m.interface);
+    let mut interfaces = models.iter().map(|m| m.interface);
     match interfaces.next() {
         Some(first) if interfaces.all(|other| other == first) => first,
         _ => ModelInterface::Generative,
@@ -132,6 +143,26 @@ mod tests {
         assert_eq!(model_interface("anthropic/claude-unlisted"), Generative);
         assert_eq!(model_interface("nowhere/model"), Generative);
         assert_eq!(model_interface("no-slash"), Generative);
+    }
+
+    /// The shipped catalog has no decision row whose nickname is not its wire, and none listed
+    /// first under a provider whose rows differ, so these rows are written here.
+    #[test]
+    fn an_interface_is_read_by_nickname_or_wire_and_shared_only_when_every_row_agrees() {
+        use crate::types::ModelInterface::{Decision, Generative};
+        use crate::types::ProviderModel;
+        let judge = ProviderModel::new("judge", "judge-2026", 1, 1).with_interface(Decision);
+        let ranker = ProviderModel::new("ranker", "ranker-2026", 1, 1).with_interface(Decision);
+        let writer = ProviderModel::new("writer", "writer-2026", 1, 1);
+
+        let mixed = [judge, writer];
+        assert_eq!(interface_among(&mixed, "judge"), Decision);
+        assert_eq!(interface_among(&mixed, "judge-2026"), Decision);
+        assert_eq!(interface_among(&mixed, "writer"), Generative);
+        assert_eq!(interface_among(&mixed, "unlisted"), Generative);
+
+        assert_eq!(interface_among(&[judge, ranker], "unlisted"), Decision);
+        assert_eq!(interface_among(&[], "unlisted"), Generative);
     }
 
     #[test]

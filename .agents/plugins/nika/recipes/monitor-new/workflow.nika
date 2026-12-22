@@ -11,6 +11,11 @@
 # nothing. The memory is written last, after the report: when the summary or the report fails,
 # the next run finds the same entries still new, and a dead feed never erases anything.
 #
+# An entry is known by the id its feed gives, never by its place in the list. When the feed gives
+# none, `nika:fetch` makes one from the link and the title (32 hex digits), or a random one when
+# there is no link either: `extract:` then takes the link, or the title, so that a corrected title
+# is not new again.
+#
 # Why no confirmation gate: a fetch, a private read and a way out make the lethal trifecta, and
 # check then demands a gate at every run. A *closed* workflow's read of its own state folder is
 # not a private read: closed means no `inputs:` (the feed is a `const:`), every `fs.read` in
@@ -54,10 +59,14 @@ tasks:
       tool: "nika:fetch"
       args: { url: "${{ const.feed }}", mode: feed }
     extract:
-      entries: "[.items[] | {title, link}]"
+      entries: >-
+        [.items[] | {title, link, id: (
+        if (.link // "") != "" and (.id | test("^[0-9a-f]{32}$")) then .link
+        elif (.link // "") == "" and (.id | test("^[0-9a-f-]{36}$")) then (.title // .id)
+        else .id end)}]
       degraded: ".degraded // false"
     on_error:
-      on_codes: [NIKA-BUILTIN-FETCH-001]
+      on_codes: [NIKA-BUILTIN-FETCH-001, NIKA-TIMEOUT-001]
       recover: { items: [], degraded: true }
 
   # First run: no memory yet, so the read fails NIKA-BUILTIN-READ-001 and becomes [].
@@ -87,10 +96,11 @@ tasks:
         expression: >-
           .keep as $keep
           | (.seen | if type == "string" then fromjson else . end) as $seen
-          | [.entries[] | select(.link as $l | $seen | index($l) | not)] as $new
+          | (reduce .entries[] as $e ([]; if any(.[]; .id == $e.id) then . else . + [$e] end)
+             | map(select([.id, .link] | any(IN($seen[])) | not))) as $new
           | {new: $new, count: ($new | length), degraded: .degraded, at: .stamp,
              report: "\(.out)/new-\(.stamp | gsub("[^0-9]"; "") | .[0:14]).json",
-             memory: (($seen + [$new[].link]) | .[-$keep:])}
+             memory: (($seen + [$new[].id]) | .[-$keep:])}
 
   # A feed that answered but holds nothing readable is a fault, not a quiet day.
   admit_feed:

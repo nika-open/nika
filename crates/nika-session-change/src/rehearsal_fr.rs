@@ -27,6 +27,18 @@ const NEEDS: &[(&str, &str)] = &[
     ("a process", "un processus"),
     ("a request other than GET", "une requête autre que GET"),
     ("the network", "le réseau"),
+    (
+        "a web read after a person's answer",
+        "une lecture du réseau après la réponse d'une personne",
+    ),
+    (
+        "a web read after another workflow",
+        "une lecture du réseau après un autre workflow",
+    ),
+    (
+        "a web read nothing uses",
+        "une lecture du réseau dont rien ne se sert",
+    ),
     ("a crawl", "un parcours de site"),
     (
         "a web read through jq",
@@ -136,6 +148,17 @@ mod tests {
         assert_eq!(
             french,
             "Répété sur une copie de vos fichiers · rien n'a tourné sur les originaux · résultat observé de ce candidat · « oui » enregistre exactement ces octets ; lancer est une ligne à part (« lance-le »)\n  relu · `out/digest.md` · écrit par le run · texte entier observé · extrait \"# Digest\"\nessayé sur les pages observées à 10:42 UTC : https://feed.example/items (5 octets)\npas lancé : l'étape du modèle (summarize) · une requête autre que GET (post) · tout effet hors de la copie\nni ce qui les lit : shape, write_digest\n"
+        );
+    }
+
+    /// The web reads a trial holds back are said in French too.
+    #[test]
+    fn a_web_read_held_back_reads_in_french() {
+        assert_eq!(
+            lines(
+                "not run: a web read after a person's answer (promote) · a web read after another workflow (page) · a web read nothing uses (ping)"
+            ),
+            "pas lancé : une lecture du réseau après la réponse d'une personne (promote) · une lecture du réseau après un autre workflow (page) · une lecture du réseau dont rien ne se sert (ping)"
         );
     }
 

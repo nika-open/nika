@@ -47,6 +47,36 @@ fn the_profile_disables_builtins_disk_settings_and_other_mcp_before_query() {
     }
 }
 
+/// The three releases the Claude Code profile was measured on are admitted for every role, a
+/// neighbour of one is not, and the one the profile names stays 0.118.1.
+#[test]
+fn the_measured_claude_releases_are_admitted_for_every_role() {
+    assert_eq!(VERSION, "0.118.1");
+    let admitted = |role: Completion, version: &str| {
+        let init = json!({"protocolVersion":1,"agentInfo":{"name":NAME,"version":version}});
+        admit(&init, OneShot { role, ..claude() })
+    };
+    for role in [
+        Completion::Authoring,
+        Completion::Infer,
+        Completion::Conversation,
+    ] {
+        for version in ["0.81.1", "0.118.1", "0.119.0"] {
+            assert!(admitted(role, version).is_ok(), "{role:?} {version}");
+        }
+        for version in ["0.118.2", "0.119.1", "0.120.0"] {
+            let refused = admitted(role, version)
+                .expect_err("not measured")
+                .to_string();
+            assert!(
+                refused.contains("0.118.1 or 0.119.0 or 0.81.1"),
+                "{role:?} {version}: {refused}"
+            );
+        }
+    }
+    assert_eq!(conversation_note("claude-code"), None);
+}
+
 /// The exact bytes the two closed profiles send (a one-shot, a conversation): building them
 /// another way must not move one of them. Object keys serialize sorted, since the engine never
 /// enables `serde_json`'s `preserve_order`.

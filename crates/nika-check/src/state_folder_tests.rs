@@ -338,8 +338,194 @@ fn a_workflow_that_could_be_closed_is_told_its_state_folder_first() {
     assert!(detail.contains("nika explain NIKA-AUTH-013"), "{detail}");
 }
 
+/// What an author has once the advice is followed: the one file of memory lies in the workflow's
+/// state folder, in the grants and in the calls.
+fn moved(yaml: &str) -> String {
+    yaml.replace("./state/last.json", "./.nika/state/page-watch/last.json")
+}
+
+/// Every condition of a closed workflow that moving its memory does not meet, one per case, with
+/// the text of the refusal it draws.
+fn workflows_the_move_does_not_close() -> Vec<(String, &'static str)> {
+    let yaml = memory_watch();
+    let host = |entry: &str| {
+        yaml.replace(
+            r#""hooks.example.com"]"#,
+            &format!(r#""hooks.example.com", "{entry}"]"#),
+        )
+    };
+    let task = |text: &str| format!("{yaml}{text}");
+    let granted = |tool: &str, text: &str| {
+        task(text).replace(r#""nika:notify"]"#, &format!(r#""nika:notify", "{tool}"]"#))
+    };
+    vec![
+        (host("127.0.0.1"), "`net.http` entry `127.0.0.1` names a loopback host"),
+        (host("localhost"), "`net.http` entry `localhost` names a loopback host"),
+        (host("app.localhost"), "`net.http` entry `app.localhost` names a loopback host"),
+        (
+            yaml.replacen("tasks:\n", "inputs: {}\ntasks:\n", 1),
+            "it declares `inputs:`",
+        ),
+        (
+            task("  after_ping:\n    after: { ping: terminal }\n    invoke:\n      tool: \"nika:jq\"\n      args: { input: 1, expression: \".\" }\n"),
+            "task `after_ping` waits on the `nika:notify` leaf `ping`",
+        ),
+        (
+            task("  why:\n    with: { message: \"${{ tasks.page.error.message }}\" }\n    invoke:\n      tool: \"nika:jq\"\n      args: { input: \"${{ with.message }}\", expression: \".\" }\n"),
+            "task `why` reads a task's error other than its `.error.code`",
+        ),
+        (
+            granted("nika:edit", "  touch_up:\n    invoke:\n      tool: \"nika:edit\"\n      args: { path: \"./report.md\", find: a, replace: b }\n")
+                .replace(r#"write: ["./state/last.json"]"#, r#"write: ["./state/last.json", "./report.md"]"#),
+            "task `touch_up` edits a path outside its own state folder",
+        ),
+        (
+            task("  once:\n    invoke:\n      tool: \"nika:write\"\n      args: { path: \"./report.md\", content: x, overwrite: false }\n")
+                .replace(r#"write: ["./state/last.json"]"#, r#"write: ["./state/last.json", "./report.md"]"#),
+            "task `once` writes outside its own state folder with an `overwrite:`",
+        ),
+        (
+            granted("nika:hash", "  stamp:\n    invoke:\n      tool: \"nika:hash\"\n      args: { content: \"x\" }\n"),
+            "task `stamp` invokes `nika:hash`, outside the closed list of built-ins",
+        ),
+    ]
+}
+
+/// The state folder is proposed exactly where following the advice ends the refusal: each
+/// workflow is judged twice, as written and with its memory moved. Where the move is refused, the
+/// text names the reason the refusal gives, once, and leaves the gate as the repair.
+#[test]
+fn the_state_folder_is_proposed_only_where_the_check_accepts_it() {
+    let closes = memory_watch();
+    let report = crate::check(&parsed(&moved(&closes)));
+    assert!(
+        report.state_folder_findings.is_empty(),
+        "{:?}",
+        report.state_folder_findings
+    );
+    assert!(
+        report.trifecta_findings.is_empty(),
+        "{:?}",
+        report.trifecta_findings
+    );
+    assert!(proposes_the_state_folder(&closes));
+
+    for (yaml, reason) in workflows_the_move_does_not_close() {
+        let after = crate::check(&parsed(&moved(&yaml)));
+        assert_eq!(
+            after.state_folder_findings.len(),
+            1,
+            "{reason}: {:?}",
+            after.state_folder_findings
+        );
+        assert!(
+            after.state_folder_findings[0].detail.contains(reason),
+            "{:?}",
+            after.state_folder_findings
+        );
+        // As written, then for an author who moved the file already.
+        for report in [crate::check(&parsed(&yaml)), after] {
+            assert!(!report.trifecta_findings.is_empty(), "{reason}");
+            for refusal in &report.trifecta_findings {
+                let detail = &refusal.detail;
+                assert!(!detail.contains("keep it in its state folder"), "{detail}");
+                assert_eq!(
+                    detail
+                        .matches("a state folder does not replace the gate here")
+                        .count(),
+                    1,
+                    "{detail}"
+                );
+                let (why, gate) = detail
+                    .split_once("). So a blocking `invoke: nika:prompt` must dominate")
+                    .expect("the gate follows the reason");
+                assert!(why.contains(reason) && !gate.contains(reason), "{detail}");
+            }
+        }
+    }
+}
+
+/// The memory watch with a write granted in another workflow's state folder: `NIKA-AUTH-013`
+/// refuses that entry by itself, wherever the memory lies.
+fn memory_watch_with_a_reserved_entry() -> String {
+    memory_watch().replace(
+        r#"write: ["./state/last.json"]"#,
+        r#"write: ["./state/last.json", "./.nika/state/other/x.json"]"#,
+    )
+}
+
+/// A reserved entry is a refusal of its own, with its own row: it does not keep the state folder
+/// from replacing the gate, so the folder is still what the text proposes.
+#[test]
+fn a_reserved_entry_beside_the_memory_does_not_withhold_the_state_folder() {
+    let yaml = memory_watch_with_a_reserved_entry();
+    assert!(proposes_the_state_folder(&yaml));
+    let after = crate::check(&parsed(&moved(&yaml)));
+    assert!(
+        after.trifecta_findings.is_empty(),
+        "{:?}",
+        after.trifecta_findings
+    );
+    let left: Vec<&str> = (after.state_folder_findings.iter())
+        .map(|refusal| refusal.detail.as_str())
+        .collect();
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(
+        left[0].contains("entry `./.nika/state/other/x.json` reaches a `.nika/state` folder"),
+        "{left:?}"
+    );
+}
+
+/// The advice changes and the verdict does not: the codes of each workflow, as written and moved,
+/// are the ones the laws give, whatever the text proposes.
+#[test]
+fn the_state_folder_advice_moves_no_verdict() {
+    let codes = |yaml: &str| {
+        let report = crate::check(&parsed(yaml));
+        let codes: std::collections::BTreeSet<String> = (report.findings.iter())
+            .filter_map(|row| row.code.clone())
+            .collect();
+        (codes.into_iter().collect::<Vec<_>>(), report.is_clean())
+    };
+    assert_eq!(
+        codes(&memory_watch()),
+        (vec!["NIKA-SEC-009".to_owned()], false)
+    );
+    assert_eq!(codes(&moved(&memory_watch())), (vec![], true));
+    for (yaml, reason) in workflows_the_move_does_not_close() {
+        let (as_written, clean) = codes(&yaml);
+        assert!(!clean, "{reason}");
+        // Two fixtures break a law of their own beside this one: the egress floor refuses
+        // `app.localhost`, and an edit reads the file no `permits.fs.read` entry grants.
+        let mut expected = vec!["NIKA-SEC-009"];
+        if reason.contains("`app.localhost`") {
+            expected.insert(0, "NIKA-SEC-005");
+        }
+        if reason.contains("`touch_up`") {
+            expected.insert(0, "NIKA-SEC-004");
+        }
+        assert_eq!(as_written, expected, "{reason}");
+        let (after, clean) = codes(&moved(&yaml));
+        assert!(!clean, "{reason}");
+        expected.insert(0, "NIKA-AUTH-013");
+        assert_eq!(after, expected, "{reason}");
+    }
+    let reserved = memory_watch_with_a_reserved_entry();
+    assert_eq!(
+        codes(&reserved),
+        (
+            vec!["NIKA-AUTH-013".to_owned(), "NIKA-SEC-009".to_owned()],
+            false
+        )
+    );
+    assert_eq!(
+        codes(&moved(&reserved)),
+        (vec!["NIKA-AUTH-013".to_owned()], false)
+    );
+}
+
 /// The state folder is proposed to no workflow that could not be closed, nor for a person's
-/// folder: there the refusal names the gate alone.
+/// folder: there the gate is the one repair the refusal gives.
 #[test]
 fn a_workflow_that_cannot_be_closed_is_told_the_gate_alone() {
     let yaml = memory_watch();

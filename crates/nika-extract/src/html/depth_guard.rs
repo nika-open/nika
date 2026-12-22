@@ -414,11 +414,16 @@ fn is_context_marker(name: &str) -> bool {
 fn too_deep(mode: ExtractMode) -> ExtractError {
     ExtractError::Html {
         mode,
-        reason: format!(
-            "HTML nesting exceeds the {MAX_HTML_DEPTH}-level cap — refusing \
-             to parse a pathologically deep document (DoS guard)"
-        ),
+        reason: nests_too_deep(),
     }
+}
+
+/// Its words, which the count of the real tree ([`super::tree`]) says too.
+pub(super) fn nests_too_deep() -> String {
+    format!(
+        "HTML nesting exceeds the {MAX_HTML_DEPTH}-level cap — refusing \
+         to parse a pathologically deep document (DoS guard)"
+    )
 }
 
 /// Scan an ASCII tag name at `from` → `(lowercased name, index just past

@@ -105,6 +105,11 @@ on twelve, and the pack's oracle law (pack 12 §9) reads:
   only a lane key. The parity fixtures still compare `clean` and
   `findings[].code`; under strict both doors carry the
   `native-first/00N` row.
+- The short refusal (post-0.129.0 · #2560): the MCP door answers a
+  refused file with the rows of `findings[]` as text (code, line, task,
+  message and fix), and `verbose: true` returns the object of this
+  record, clean or not. The verdict is the same; the parity fixtures ask
+  for `verbose: true`.
 
 ## Follow-ups
 

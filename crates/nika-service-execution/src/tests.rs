@@ -13,7 +13,7 @@ use nika_types::resource::{KeyValue, Value as FieldValue};
 /// (`GRANTS_SHELL(&permits)`) rather than as a bare accessor.
 const GRANTS_SHELL: fn(&Permits) -> bool = Permits::allows_exec;
 
-type TestResult<T> = Result<T, Box<dyn std::error::Error>>; // box-dyn-ok(test-harness): cfg(test) fixtures use heterogeneous setup and execution failures
+pub(super) type TestResult<T> = Result<T, Box<dyn std::error::Error>>; // box-dyn-ok(test-harness): cfg(test) fixtures use heterogeneous setup and execution failures
 
 /// A probe cell already holding `rows`: planning never reads the machine.
 fn preset(
@@ -22,7 +22,7 @@ fn preset(
     Arc::new(OnceLock::from(rows))
 }
 
-fn admitted_driver(files: &[(&str, &str)]) -> TestResult<ServiceExecutionDriver> {
+pub(super) fn admitted_driver(files: &[(&str, &str)]) -> TestResult<ServiceExecutionDriver> {
     admitted_driver_with_override(files, None)
 }
 
@@ -266,7 +266,7 @@ tasks:
             .contains("/private/operator-only/secret")
     );
     let before = raw.clone();
-    let result = ServiceExecutionResult::from_runtime(outcome, Vec::new());
+    let result = ServiceExecutionResult::from_runtime(outcome, Vec::new(), None);
     assert_eq!(result.status(), ServiceExecutionStatus::Failed);
     assert!(
         !result
@@ -309,16 +309,102 @@ tasks:
     Ok(())
 }
 
+/// The path-like words of a diagnosis never leave the process, POSIX or Windows, wherever they
+/// stand in it.
 #[test]
-fn public_message_redaction_caps_unicode_on_a_character_boundary() {
-    let raw = format!(
-        "failure /private/secret C:\\private\\secret {}",
+fn public_message_redaction_drops_every_path_and_keeps_the_rest() {
+    let far = format!(
+        "failure /private/secret C:\\private\\secret {} /private/end",
         "€".repeat(100)
     );
-    let public = redact_service_message(&raw);
-    assert!(!public.contains("private"));
-    assert!(public.len() <= 240);
-    assert!(public.starts_with("failure €"));
+    assert_eq!(
+        redact_service_message(&far),
+        format!("failure {}", "€".repeat(100))
+    );
+}
+
+/// The driver's own result for a run whose one task, `check`, fails with `message`, journaled
+/// into a mirror as a resident journals it when `journaled`.
+async fn failed_with(
+    message: &str,
+    journaled: bool,
+) -> TestResult<(ServiceExecutionResult, String, RecordedChildTrace)> {
+    let root = format!(
+        "nika: root\npermits: {{ tools: [\"nika:assert\"] }}\ntasks:\n  check:\n    invoke: {{ tool: \
+         \"nika:assert\", args: {{ condition: false, message: \"{message}\" }} }}\n"
+    );
+    let driver = admitted_driver(&[("root.nika", &root)])?;
+    let trace = nika_types::id::TraceId::from(driver.execution_id()).to_string();
+    let journal = RecordedChildTrace::default();
+    let mut options = ServiceExecutionOptions::new();
+    if journaled {
+        let lane = journal.clone();
+        options = options.with_mirror(Arc::new(move || Box::new(lane.clone())));
+    }
+    let result = Box::pin(driver.execute(options)).await?;
+    assert_eq!(result.status(), ServiceExecutionStatus::Failed);
+    Ok((result, trace, journal))
+}
+
+/// #2422 · the sentence that says why a run failed is a few hundred bytes, and its end is the
+/// part that helps: the result keeps it whole, on the diagnosis and on the settlement.
+#[tokio::test]
+async fn a_failure_of_a_few_hundred_bytes_is_whole_on_the_result() -> TestResult<()> {
+    let sentence = format!(
+        "the report names {} and the total is missing from the last page",
+        ["an order without a price"; 20].join(", ")
+    );
+    assert!(sentence.len() > 500, "{}", sentence.len());
+    let (result, _, _) = failed_with(&sentence, true).await?;
+    let (_, message) = result.error().expect("a failed run says why");
+    assert!(
+        message.starts_with("task `check`: ") && message.ends_with(&sentence),
+        "{message}"
+    );
+    let settlement = result.settlement().expect("a settled run");
+    let settled = settlement.error.as_ref().expect("its failure");
+    assert!(settled.message.ends_with(&sentence), "{}", settled.message);
+    Ok(())
+}
+
+/// #2422 · past the bound the text ends on a whole word, says that it was cut, and names the
+/// trace and the task that hold the rest. Without a journal there is no such place, and the
+/// marker claims none. Paths leave the text before it is measured. The reason is just short of
+/// what `invoke:` keeps of a tool's own words (their last 1,024 bytes), so the journal has it all.
+#[tokio::test]
+async fn a_failure_past_the_bound_names_the_trace_and_the_task_that_hold_the_rest() -> TestResult<()>
+{
+    let long = format!(
+        "nothing at /private/operator-only/secret {}",
+        ["€ order"; 95].join(" ")
+    );
+    let (result, trace, journal) = failed_with(&long, true).await?;
+    let (_, message) = result.error().expect("a failed run says why");
+    let marker = format!(" … [cut: the rest is in trace `{trace}`, task `check`]");
+    assert!(message.ends_with(&marker), "{message}");
+    let kept = message.trim_end_matches(marker.as_str());
+    assert!(message.len() <= 1_024, "{}", message.len());
+    assert!(!message.contains("private"), "{message}");
+    assert!(
+        kept.contains("nothing at € order") && (kept.ends_with(" order") || kept.ends_with(" €")),
+        "whole words: {kept}"
+    );
+    let settlement = result.settlement().expect("a settled run");
+    let settled = settlement.error.as_ref().expect("its failure");
+    assert!(settled.message.ends_with(&marker), "{}", settled.message);
+    let held = journal.0.lock().expect("journal lock").iter().any(|event| {
+        event.str_field("task") == Some("check")
+            && event
+                .str_field("detail")
+                .is_some_and(|detail| detail.contains(&long))
+    });
+    assert!(held, "the journal holds the whole message on that task");
+
+    let (result, _, _) = failed_with(&long, false).await?;
+    let (_, message) = result.error().expect("a failed run says why");
+    assert!(message.ends_with(" … [cut]"), "{message}");
+    assert!(!message.contains("trace"), "{message}");
+    Ok(())
 }
 
 #[derive(Clone, Default)]

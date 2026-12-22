@@ -215,6 +215,10 @@ pub(super) fn layers_line(layers: &VerdictLayers, t: Theme) -> String {
         line.push_str(" · ");
         line.push_str(&escape_controls(first));
     }
+    // A seat's model list is read only by starting its application (#2577).
+    if run == Some(true) && !layers.seat_served.is_empty() {
+        line.push_str(" · the model is proven only by the run");
+    }
     // The ONE place `○` is defined — printed exactly where it appears,
     // for the reader who has it on screen. A persona wave (the operations sceptic): « `○` is never
     // defined. Not in the card, not in `--help` output I could reach. »
@@ -410,6 +414,27 @@ mod tests {
             ascii.contains("- = not judged here") && !ascii.contains('○'),
             "{ascii}"
         );
+    }
+
+    /// #2577 · a seat's model list is read only by starting its application: the verdict line of
+    /// a file a seat serves says so beside `run ready ✔`, and a file no seat serves, or that is
+    /// not ready, keeps its line.
+    #[test]
+    fn a_seat_served_model_is_said_to_be_proven_only_by_the_run() {
+        let plain = Theme::new(false, false, false);
+        let served = |access: bool, seats: &[&str]| {
+            let models = seats.iter().map(|&model| model.to_owned()).collect();
+            VerdictLayers::new(true, Some(access), Vec::new(), true, Vec::new())
+                .with_seat_served(models)
+        };
+        let line = layers_line(&served(true, &["gemini/gemini-3.5-flash-lite"]), plain);
+        assert!(
+            line.ends_with("run ready ✔ · the model is proven only by the run"),
+            "{line}"
+        );
+        assert!(layers_line(&served(true, &[]), plain).ends_with("run ready ✔"));
+        let refused = layers_line(&served(false, &["gemini/gemini-3.5-flash-lite"]), plain);
+        assert!(refused.ends_with("run ready ✖"), "{refused}");
     }
 
     /// MOOT is a premise, never an override: a refusal anywhere still

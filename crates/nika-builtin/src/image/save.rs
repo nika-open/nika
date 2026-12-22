@@ -159,7 +159,8 @@ async fn save_all_inner<F: FsReadDyn + FsWriteDyn>(
         };
 
         if !dir_created {
-            fs.create_dir_all(dir).await.map_err(|e| {
+            let made = boundary.make_way(fs, &path.to_string_lossy()).await?;
+            made.map_err(|e| {
                 BuiltinFailure::new(
                     C_SAVE,
                     format!("could not create output_dir `{}`: {e}", args.output_dir),
@@ -216,7 +217,7 @@ async fn resolve_collision_free<F: FsReadDyn + FsWriteDyn>(
         let candidate = dir.join(filename);
         let candidate_str = candidate.to_string_lossy().into_owned();
         // The capability boundary gates EVERY candidate before any I/O.
-        boundary.enforce_output(fs, &candidate_str).await?;
+        (boundary.enforce_output_in(fs, &dir.to_string_lossy(), &candidate_str)).await?;
         if !fs.exists(&candidate).await {
             return Ok(Resolved::Fresh(candidate));
         }

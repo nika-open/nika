@@ -2,7 +2,7 @@
 
 **Intent.** Review one pull request for real defects, each with a line of the diff as evidence.
 
-**Shape.** `diff + about → review ×4 (one wave) → grounded → referee → ranked → save_json`: 7 tasks in 6 waves, 2 slow. Four lenses (logic, contracts between files, data and security, runtime) read the whole diff at once on the strong model; jq keeps each finding's quote and marks whether it is in the diff; one strong referee refutes or merges.
+**Shape.** `diff + about → review ×4 (one wave) → grounded → referee → ranked → save_json`: 7 tasks in 6 waves, 2 slow. Four lenses (logic, contracts between files, data and security, runtime) read the whole diff at once on the strong model; jq keeps each finding's quote and marks whether it is in the diff; one strong referee refutes or merges. A lens that gave no answer is named first in the summary and in `not_reviewed`; when none answers, the run fails.
 
 **Change.** `in/pr/pr.diff` and `in/pr/pr.md` (`gh pr diff`), `const.lenses`, the model.
 

@@ -823,3 +823,36 @@ fn a_project_file_name_is_judged_in_any_letter_case() {
         assert!(!super::is_project_file_name(name), "{name:?}");
     }
 }
+
+/// A project file past the source bounds is refused by the bound as a
+/// grammar error with its line, before the loader recurses: one line
+/// opening many levels, and lines each under the line bounds whose levels
+/// add up.
+#[test]
+fn a_project_file_past_the_source_bounds_is_refused_by_the_bound() {
+    use crate::source_bounds::{MAX_COMPACT_BLOCK_RUN, MAX_DOCUMENT_DEPTH};
+    let run = format!(
+        "nika: proj\nceiling:\n{}x\n",
+        "- ".repeat(MAX_COMPACT_BLOCK_RUN + 1)
+    );
+    // The first `k:` sits in the top mapping beside `nika:`; each next one
+    // opens a level, so the 257th level opens on line 258.
+    let mut nested = String::from("nika: proj\n");
+    for i in 0..=MAX_DOCUMENT_DEPTH {
+        nested.push_str(&" ".repeat(i));
+        nested.push_str("k:\n");
+    }
+    for (text, line, opening) in [
+        (run, 3, "line 3 opens"),
+        (nested, MAX_DOCUMENT_DEPTH + 2, "line 258 nests"),
+    ] {
+        let err = parse(&text).expect_err("a source past a bound is refused");
+        assert_eq!(err.kind(), ProjectErrorKind::Grammar, "{opening}");
+        assert_eq!(err.line(), Some(line), "{opening}");
+        assert!(
+            err.detail().contains(opening) && err.detail().contains("stack-safety bound"),
+            "{opening}: {}",
+            err.detail()
+        );
+    }
+}

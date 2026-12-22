@@ -188,6 +188,10 @@ scope = { providers = ["openai"] }
 match = { kind = "exact_any", models = ["gpt-oss-120b"] }
 caps  = { reasoning = true }
 
+# [6]-[8] and [24] record that the GPT-4 models cannot reason: OpenAI sorts its models into
+#     reasoning models and « non-reasoning GPT models » (reasoning best practices) and calls
+#     GPT-4.1 its « smartest non-reasoning model », both read 2026-12-22. `by_default = false`
+#     with no `reasoning` is that record; a rule that writes neither leaves the model unknown.
 # [6] OpenAI GPT-4o family (gpt-4o, gpt-4o-mini, …). o200k tokenizer.
 #     ⚠ MUST appear BEFORE gpt-4.1 and gpt-4 rules (both have "gpt-4"
 #       prefix overlap). Wrong order = wrong tokenizer on gpt-4o.
@@ -195,7 +199,7 @@ caps  = { reasoning = true }
 name  = "openai-gpt4o-family"
 scope = { providers = ["openai", "openrouter"] }
 match = { kind = "prefix_any", prefixes = ["gpt-4o"] }
-caps  = { tokenizer = "o200k", input_modalities = ["image", "text"], output_modalities = ["text"], supported_parameters = ["parallel-tool-calls"], json_mode = "schema" }
+caps  = { tokenizer = "o200k", input_modalities = ["image", "text"], output_modalities = ["text"], supported_parameters = ["parallel-tool-calls"], json_mode = "schema", reasoning_facts = { by_default = false } }
 
 # [7] OpenAI GPT-4.1 family (gpt-4.1, gpt-4.1-mini, gpt-4.1-nano). o200k
 #     (NOT cl100k — confirmed via tiktoken maintainer + library source).
@@ -205,7 +209,7 @@ caps  = { tokenizer = "o200k", input_modalities = ["image", "text"], output_moda
 name  = "openai-gpt41-family"
 scope = { providers = ["openai", "openrouter"] }
 match = { kind = "prefix_any", prefixes = ["gpt-4.1"] }
-caps  = { tokenizer = "o200k", input_modalities = ["image", "text"], output_modalities = ["text"], supported_parameters = ["parallel-tool-calls"], json_mode = "schema" }
+caps  = { tokenizer = "o200k", input_modalities = ["image", "text"], output_modalities = ["text"], supported_parameters = ["parallel-tool-calls"], json_mode = "schema", reasoning_facts = { by_default = false } }
 
 # [8] OpenAI GPT-4 legacy (gpt-4, gpt-4-turbo, gpt-4-32k). cl100k tokenizer.
 #     ⚠ MUST appear AFTER gpt-4o and gpt-4.1 rules.
@@ -213,7 +217,7 @@ caps  = { tokenizer = "o200k", input_modalities = ["image", "text"], output_moda
 name  = "openai-gpt4-family"
 scope = { providers = ["openai", "openrouter"] }
 match = { kind = "prefix_any", prefixes = ["gpt-4"] }
-caps  = { tokenizer = "cl100k", input_modalities = ["image", "text"], output_modalities = ["text"], supported_parameters = ["parallel-tool-calls"], json_mode = "schema" }
+caps  = { tokenizer = "cl100k", input_modalities = ["image", "text"], output_modalities = ["text"], supported_parameters = ["parallel-tool-calls"], json_mode = "schema", reasoning_facts = { by_default = false } }
 
 # [8-claude-5] The Claude 5 models on Anthropic's own API (official model pages, thinking
 #      troubleshooting table and effort page, 2026-10-15): adaptive thinking only, so a
@@ -239,10 +243,15 @@ caps  = { tokenizer = "cl100k", input_modalities = ["image", "text"], output_mod
 #      `disabled` at xhigh or max) is not listed. A model no rule names is never refused:
 #      Anthropic answers. Exact ids only, and ⚠ BEFORE [8a], which they would otherwise
 #      fall into.
+#
+#      Claude Opus 5.6 and Sonnet 5.6 (released 2026-12-21; model pages, migration guides,
+#      thinking configuration, effort and define-tools pages, read 2026-12-22): the same API
+#      facts, thinking always on for both (`disabled` and `between_tools` are refused), default
+#      effort medium, and a forced tool choice refused.
 [[rules]]
 name  = "claude-5-always-thinking-on-anthropic"
 scope = { providers = ["anthropic"] }
-match = { kind = "exact_any", models = ["claude-fable-5-2", "claude-mythos-5-2", "claude-fable-5-1", "claude-mythos-5-1", "claude-opus-5-5"] }
+match = { kind = "exact_any", models = ["claude-fable-5-2", "claude-mythos-5-2", "claude-fable-5-1", "claude-mythos-5-1", "claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-5"] }
 caps  = { supports_temperature = false, reasoning = true, tokenizer = "claude-v3", input_modalities = ["image", "pdf", "text"], output_modalities = ["text"], supported_parameters = ["prompt-caching", "reasoning-effort", "streaming-thinking"], json_mode = "schema", reasoning_efforts = ["low", "high", "max"], reasoning_facts = { by_default = true, in_output_cap = true, off = "never", refuses = ["forced-tool-choice", "thinking-disabled", "thinking-between-tools"] } }
 
 [[rules]]
@@ -354,13 +363,13 @@ caps  = { supports_temperature = false, reasoning = true, tokenizer = "deepseek"
 name  = "deepseek-v4-pro-thinking"
 scope = { providers = ["deepseek"] }
 match = { kind = "exact", model = "deepseek-v4-pro" }
-caps  = { supports_temperature = false, reasoning = true, tokenizer = "deepseek", input_modalities = ["text"], output_modalities = ["text"], supported_parameters = ["reasoning-effort"], json_mode = "object", reasoning_efforts = ["low", "high", "max"], reasoning_facts = { by_default = true, in_output_cap = true, off = "not-reached" } }
+caps  = { supports_temperature = false, reasoning = true, tokenizer = "deepseek", input_modalities = ["text"], output_modalities = ["text"], supported_parameters = ["reasoning-effort"], json_mode = "object", reasoning_efforts = ["low", "high", "max"], reasoning_facts = { by_default = true, in_output_cap = true, off = "disabled" } }
 
 [[rules]]
 name  = "deepseek-current-thinking"
 scope = { providers = ["deepseek"] }
 match = { kind = "exact", model = "deepseek-flash" }
-caps  = { supports_temperature = false, reasoning = true, tokenizer = "deepseek", input_modalities = ["text"], output_modalities = ["text"], supported_parameters = ["reasoning-effort"], json_mode = "object", reasoning_efforts = ["low", "high", "max"], reasoning_facts = { by_default = true, in_output_cap = true, off = "not-reached" } }
+caps  = { supports_temperature = false, reasoning = true, tokenizer = "deepseek", input_modalities = ["text"], output_modalities = ["text"], supported_parameters = ["reasoning-effort"], json_mode = "object", reasoning_efforts = ["low", "high", "max"], reasoning_facts = { by_default = true, in_output_cap = true, off = "disabled" } }
 
 # [12] Any other DeepSeek model — loses vision (API limitation).
 #      ⚠ NO StructuredOutputNative (same json_object-only constraint).
@@ -448,6 +457,18 @@ scope = { providers = ["gemini"] }
 match = { kind = "exact_any", models = ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon"] }
 caps  = { reasoning = true, tokenizer = "gemini", input_modalities = ["audio", "image", "pdf", "text", "video"], output_modalities = ["text"], reasoning_facts = { by_default = true, off = "never" } }
 
+# The Gemini 3 text models on the Gemini API (model pages and thinking page, read 2026-12-22):
+# « Inputs Text, Image, Video, Audio, and PDF »; thinking on by default (« On (high) » on 3.1 Pro
+# and 3 Flash, « On (medium) » on 3.8 and 3.6 Flash, « On (minimal) » on the two Flash-Lite);
+# the lowest level, « minimal », is « near-off », and 3.8 Flash and 3.1 Pro do not take it, so no
+# setting turns it off; the output limit counts « thought tokens ». Exact names only: another
+# 3.x name stays unrecorded.
+[[rules]]
+name  = "gemini-3-api"
+scope = { providers = ["gemini"] }
+match = { kind = "exact_any", models = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview", "gemini-3.1-flash-lite", "gemini-3-flash-preview"] }
+caps  = { reasoning = true, tokenizer = "gemini", input_modalities = ["audio", "image", "pdf", "text", "video"], output_modalities = ["text"], reasoning_facts = { by_default = true, in_output_cap = true, off = "never" } }
+
 [[rules]]
 name             = "gemini-any-model"
 scope            = { providers = ["gemini", "vertex"] }
@@ -533,7 +554,7 @@ caps  = { reasoning = true, tokenizer = "claude-v3", input_modalities = ["image"
 name  = "azure-gpt4o"
 scope = { providers = ["azure"] }
 match = { kind = "prefix_any", prefixes = ["gpt-4o"] }
-caps  = { tokenizer = "o200k", input_modalities = ["image", "text"], output_modalities = ["text"], supported_parameters = ["parallel-tool-calls"], json_mode = "schema" }
+caps  = { tokenizer = "o200k", input_modalities = ["image", "text"], output_modalities = ["text"], supported_parameters = ["parallel-tool-calls"], json_mode = "schema", reasoning_facts = { by_default = false } }
 
 # [25] OpenRouter — Claude models via OpenRouter use "anthropic/claude-"
 #      prefix. claude-family-any-provider rule [9] (prefix "claude") does

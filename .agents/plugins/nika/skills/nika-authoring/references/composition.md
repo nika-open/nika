@@ -36,9 +36,9 @@ engine's normal admission; a compose result cannot grant or bypass it.
 
 **Four laws, all judged at check.**
 
-- **STATIC target.** A literal path or a pinned
-  `registry:owner/name@version`. A `${{ }}`-templated target refuses
-  `NIKA-COMP-001`: a call graph you cannot draw before the run is a
+- **STATIC target.** A literal path. A `${{ }}`-templated target, or a
+  `registry:` reference (the engine does not run registry children yet),
+  refuses `NIKA-COMP-001`: a call graph you cannot draw before the run is a
   call graph you cannot bound. A relative path resolves from the PARENT
   FILE's directory, not the shell's cwd.
 - **The child is READ at check time.** A path that does not resolve is

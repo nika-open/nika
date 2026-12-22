@@ -152,6 +152,33 @@ fn an_effort_the_provider_catalog_does_not_list_refuses() {
     assert!(message.contains("no effort level"), "{message}");
 }
 
+/// #2282 · The mock beside a seat the FILE declares: the refusal names the rehearsal that runs,
+/// never `--access mock`, which the same file refuses. Beside a seat the operator pinned, the
+/// flag is the fix and stays.
+#[test]
+fn the_mock_beside_a_declared_seat_never_teaches_the_refused_flag() {
+    let mock = [agent("mock/echo")];
+    let by_protocol = AccessRequirement::new().with_protocol(Some(AccessProtocol::Acp));
+    for (req, declared) in [
+        (codex_route(), "`run.access.via: codex`"),
+        (by_protocol, "`run.access.protocol: acp`"),
+    ] {
+        let (code, message) = refusal(&plan(&mock, &[], None, &req));
+        assert_eq!(code, "1801", "{message}");
+        assert!(
+            message.contains(declared)
+                && message.contains("run a copy of the file without that declaration")
+                && !message.contains("--access mock"),
+            "{message}"
+        );
+        let (code, message) = refusal(&plan(&mock, &[], Some("mock"), &req));
+        assert_eq!(code, "1801", "the flag is refused on that file: {message}");
+    }
+    let pinned = AccessRequirement::new().with_effort(Some("high".into()));
+    let (_, message) = refusal(&plan(&mock, &[], Some("codex"), &pinned));
+    assert!(message.contains("use `--access mock`"), "{message}");
+}
+
 /// A declared service tier on a provider lane refuses before task 1: no
 /// speed control is bound for an API route, and a strict selection is never
 /// dropped. The witness names the file field and the word.

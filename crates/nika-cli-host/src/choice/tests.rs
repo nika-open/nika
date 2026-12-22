@@ -133,7 +133,7 @@ fn the_lite_row_states_the_size_of_its_file() {
 }
 
 /// An Anthropic key's first-run suggestion is the provider's catalog default, Claude
-/// Sonnet 5.5: a person reaches it without typing a model id.
+/// Sonnet 5.6: a person reaches it without typing a model id.
 #[test]
 fn an_anthropic_key_suggests_its_catalog_default() {
     let table: Table = serde_yaml_bw::from_str(TABLE_YAML).expect("models.yaml parses");
@@ -141,7 +141,7 @@ fn an_anthropic_key_suggests_its_catalog_default() {
         .find(|row| row.env == "ANTHROPIC_API_KEY")
         .expect("the Anthropic key row");
     let anthropic = nika_catalog::find_provider("anthropic").expect("the anthropic row");
-    assert_eq!(row.model, "anthropic/claude-sonnet-5-5");
+    assert_eq!(row.model, "anthropic/claude-sonnet-5-6");
     assert_eq!(row.model, format!("anthropic/{}", anthropic.default_model));
 }
 
@@ -907,7 +907,7 @@ mod cascade_oracle {
             if m == "no_adapter" {
                 // The live choice: the Anthropic key's catalog default, no ready harness.
                 assert_eq!(choice.arrow, "key");
-                assert_eq!(choice.chosen_model, "anthropic/claude-sonnet-5-5");
+                assert_eq!(choice.chosen_model, "anthropic/claude-sonnet-5-6");
                 assert!(
                     choice
                         .rungs

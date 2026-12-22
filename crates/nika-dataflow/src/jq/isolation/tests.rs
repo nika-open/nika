@@ -9,6 +9,7 @@
 use std::io::Cursor;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use nika_cap::{JqClock, JqNoAnswer};
 use nika_types::timestamp::Timestamp;
@@ -108,6 +109,27 @@ fn only_a_cancellation_outside_any_scope_cannot_be_cancelled() {
         !JqCancel::current().is_cancellable(),
         "none outside a scope"
     );
+}
+
+/// An evaluation nothing can cancel carries the time it may run: five minutes for the one
+/// current outside any scope, what its caller gives for a bounded one. One its holder may cancel
+/// carries none, as its task's own timeout bounds it.
+#[test]
+fn only_an_evaluation_nothing_can_cancel_carries_the_time_it_may_run() {
+    assert_eq!(
+        JqCancel::current().within(),
+        Some(Duration::from_secs(300)),
+        "outside any scope"
+    );
+    let bounded = JqCancel::bounded(Duration::from_secs(2));
+    assert_eq!(bounded.within(), Some(Duration::from_secs(2)));
+    assert!(!bounded.is_cancellable());
+    bounded.scope(|| {
+        assert_eq!(JqCancel::current().within(), Some(Duration::from_secs(2)));
+    });
+    let held = JqCancel::new();
+    assert_eq!(held.within(), None);
+    held.scope(|| assert_eq!(JqCancel::current().within(), None));
 }
 
 #[test]

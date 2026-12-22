@@ -22,10 +22,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use nika_event::{Event, EventKind};
-use nika_runtime::approval::{ApprovalTicket, PausedApproval};
-use nika_runtime::resume::{PriorSuccess, ResumePlan, fields, referenced_upstreams};
+use nika_runtime::approval::{ApprovalTicket, PausedApproval, Released};
+use nika_runtime::resume::{
+    PriorSuccess, ResumePlan, fields, read_carried, read_carried_tasks, referenced_upstreams,
+    withdraw,
+};
 use nika_schema::raw::RawWorkflow;
 use nika_types::resource::Value as FieldValue;
+
+use crate::spill::held::{HeldValues, Unheld};
 
 mod inputs;
 mod recovered;
@@ -447,9 +452,10 @@ pub fn parse_answers(
             ));
         }
         // Persona 17: confirm prints `[yes/no]`. Bind the same boolean
-        // the TTY writes — and only then. `mode: input` (and `choice` /
-        // `agent`) keeps `yes` as the string `"yes"`; a boolean does
-        // not fill an input gate (the GATED resume e2e).
+        // the TTY writes, for a confirm gate and for the ask of an agent —
+        // and only then. `mode: input` (and `choice`) keeps `yes` as the
+        // string `"yes"`; a boolean does not fill an input gate (the GATED
+        // resume e2e).
         let value = match confirm_yes_no(&task.value, raw) {
             Some(flag) => serde_json::Value::Bool(flag),
             None => match serde_json::from_str(raw) {
@@ -480,6 +486,11 @@ pub fn parse_answers(
         // RESOLVED mode; this is the earliest honest refusal).
         if is_prompt {
             judge_answer_shape(task_id, &task.value, &value)?;
+        } else if !value.is_boolean() {
+            return Err(format!(
+                "--answer {task_id}: `{value}` — what an agent asks to do takes yes or no \
+                 (`true` or `false`)"
+            ));
         }
         answers.insert(task_id.to_owned(), value);
     }
@@ -487,10 +498,11 @@ pub fn parse_answers(
 }
 
 /// Confirm-mode `nika:prompt` (stdlib default) accepts the TTY's
-/// `yes`/`y`/`no`/`n`. Every other answerable task leaves the raw
-/// token for JSON-or-string parse.
+/// `yes`/`y`/`no`/`n`, and so does an agent's ask, which is a confirm too.
+/// Every other answerable task leaves the raw token for JSON-or-string parse.
 fn confirm_yes_no(task: &nika_schema::raw::RawTask, raw: &str) -> Option<bool> {
-    if !is_confirm_prompt(task) {
+    let agent = matches!(&task.action, nika_schema::raw::RawAction::Agent(_));
+    if !agent && !is_confirm_prompt(task) {
         return None;
     }
     match raw.trim().to_ascii_lowercase().as_str() {
@@ -537,8 +549,13 @@ fn is_confirm_prompt(task: &nika_schema::raw::RawTask) -> bool {
 
 /// A `--answer` that names a task already journaled as success in the
 /// resume plan would re-open a settled gate (#1067). Fresh runs (`plan`
-/// empty) and paused gates (the prompt never completed, so it is not in
-/// the plan) still accept answers. A decided gate stays decided.
+/// empty), paused gates (the prompt never completed, so it is not in
+/// the plan) and gates whose recorded decision does not count in this resume
+/// still accept answers. A decided gate stays decided.
+///
+/// Returns the gates an earlier engine decided without recording what their
+/// decision let run: an answer given to one with no question over what is
+/// left counts for nothing, and the run asks again where a task is left.
 ///
 /// # Errors
 ///
@@ -546,17 +563,24 @@ fn is_confirm_prompt(task: &nika_schema::raw::RawTask) -> bool {
 pub fn refuse_reopened_settled_gates(
     plan: &ResumePlan,
     answers: &BTreeMap<String, serde_json::Value>,
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
+    let mut unused = Vec::new();
     for id in answers.keys() {
-        if plan.contains_key(id) {
-            return Err(format!(
-                "--answer {id}: this gate already settled in the resumed trace · \
-                 a decided gate stays decided. Start a new run (no --resume) to \
-                 ask again"
-            ));
+        let decided = plan
+            .get(id)
+            .filter(|prior| !prior.withdrawn && !prior.reruns);
+        let Some(prior) = decided else { continue };
+        if prior.approval_shown_hash.is_some() && prior.approval_released.is_none() {
+            unused.push(id.clone());
+            continue;
         }
+        return Err(format!(
+            "--answer {id}: this gate already settled in the resumed trace · a decided gate \
+             stays decided. Run the same command without `--answer {id}`: what is done stays \
+             done, and the run goes on with what is left"
+        ));
     }
-    Ok(())
+    Ok(unused)
 }
 
 /// The parse-time shape law (#1284): a LITERAL `mode:` names the answer
@@ -707,8 +731,17 @@ pub struct PlanFold {
     /// their length and digest, never the bytes): never served, their
     /// tasks run.
     pub withheld: usize,
+    /// The tasks a frame names as finished ([`fields::CARRIED_TASKS`]) that
+    /// have no record here: the value that held it is missing or altered, it
+    /// held a secret, or the leg was killed before it came back to it. Each
+    /// ran once, and nothing can serve it.
+    pub(crate) lost: BTreeSet<String>,
+    /// Every task the trace says ran to its end, whether or not it can be
+    /// served.
+    pub(crate) finished: BTreeSet<String>,
     /// The gates a standing consent record decided (spec 10 (k)): a record applies only in a
-    /// fresh run, so their decisions leave the plan and they ask again, by task id.
+    /// fresh run, so their decisions are withdrawn and they ask again for what is left to run,
+    /// by task id.
     pub standing_asked: Vec<String>,
     /// The F-P4 resume authority (NEP-0013): the approval ticket the
     /// LAST `workflow_paused` frame serialized (`approval_*` fields)
@@ -718,6 +751,8 @@ pub struct PlanFold {
     /// hash to bind against — the `--answer` then binds unvalidated,
     /// the ADR-099 contract unchanged).
     pub paused: Option<PausedApproval>,
+    /// The finished tasks the journal has no result to serve for, by task id, and why.
+    pub(crate) unserved: BTreeMap<String, Unserved>,
 }
 
 /// Fold a trace's events into the skip plan. BOTH `task_completed` and
@@ -737,102 +772,284 @@ pub struct PlanFold {
 /// and runs. A recovery a pause left waiting is planned from its row of that
 /// frame's `parked` array, as a mark that holds no value; so is a recovered
 /// task a resume settled `failure` without running it, from the
-/// `recovered_from` its `task_failed` carries. The F-P4 paused ticket folds
-/// with the same last-wins law.
+/// `recovered_from` its `task_failed` carries. A gate the journal pauses on
+/// leaves the plan: its question is open. A task the leg did not come back to
+/// is planned from the records its frames carry on ([`fields::CARRIED`]), and
+/// so is a gate it asked again, its earlier decision withdrawn. The
+/// F-P4 paused ticket folds with the same last-wins law.
 #[must_use]
 pub fn fold_plan(events: &[Event]) -> PlanFold {
+    fold_kept(events, &mut HeldValues::default())
+}
+
+/// [`fold_plan`] over events whose large values are still beside their journal: `kept` holds
+/// them, each once. A finished task whose value it cannot hold leaves the plan, and
+/// [`PlanFold::unserved`] says why, as for any other the journal has nothing to serve for.
+pub(crate) fn fold_kept(events: &[Event], kept: &mut HeldValues) -> PlanFold {
     let mut fold = PlanFold {
         plan: ResumePlan::new(),
         keyless: 0,
         unreadable: 0,
         withheld: 0,
+        lost: BTreeSet::new(),
+        finished: BTreeSet::new(),
         paused: fold_paused_approval(events),
         standing_asked: Vec::new(),
+        unserved: BTreeMap::new(),
     };
     let mut pages = recovered::ItemPages::default();
     // The key recipe of the leg a record was written in.
     let mut recipe = 1;
     for (at, event) in events.iter().enumerate() {
-        let row_pages = pages.read(event);
-        if event.kind == EventKind::WorkflowStarted {
-            recipe = recovered::recipe(event);
+        let row_pages = pages.read(event, kept);
+        match event.kind {
+            EventKind::WorkflowStarted => recipe = recovered::recipe(event),
+            // A recovery a pause left waiting is planned from its `parked` row, and the gate
+            // the run pauses on leaves the plan: its question is open.
+            EventKind::WorkflowPaused => {
+                fold.plan.extend(recovered::parked(event, recipe));
+                str_field(event, "task").and_then(|gate| fold.plan.remove(gate));
+            }
+            // A recovered task a resume settled `failure` is planned from that frame.
+            EventKind::TaskFailed => fold.failed(event, row_pages, recipe, kept),
+            EventKind::TaskCompleted | EventKind::TaskCacheHit => {
+                fold.finished(event, &events[..at], row_pages, recipe, kept);
+            }
+            _ => {}
         }
-        // A recovery a pause left waiting is planned from its `parked` row.
-        if event.kind == EventKind::WorkflowPaused {
-            fold.plan.extend(recovered::parked(event, recipe));
-            continue;
+    }
+    // A record this trace holds of a task is newer than one it carries on.
+    let carried = (events.iter()).filter_map(|event| str_field(event, fields::CARRIED));
+    for (task, prior) in carried.flat_map(read_carried) {
+        if !fold.unserved.contains_key(&task) {
+            fold.plan.entry(task).or_insert(prior);
         }
-        // A recovered task a resume settled `failure` is planned from that frame.
-        if event.kind == EventKind::TaskFailed {
-            fold_failed(&mut fold.plan, event, &row_pages, recipe);
-            continue;
-        }
-        if !matches!(
-            event.kind,
-            EventKind::TaskCompleted | EventKind::TaskCacheHit
-        ) {
-            continue;
-        }
+    }
+    let mut lost = named_finished(events);
+    // The gate the journal waits at is no finished task: its question is open.
+    let open = (events.iter().rev()).find(|event| event.kind == EventKind::WorkflowPaused);
+    let open = open.and_then(|pause| str_field(pause, "task"));
+    fold.finished.extend(lost.iter().cloned());
+    fold.finished.retain(|task| Some(task.as_str()) != open);
+    lost.retain(|task| {
+        !fold.plan.contains_key(task)
+            && !fold.unserved.contains_key(task)
+            && Some(task.as_str()) != open
+    });
+    let nothing = |task: &String| (task.clone(), Unserved::Lost);
+    fold.unserved.extend(lost.iter().map(nothing));
+    fold.lost = lost;
+    // Every plan a journal yields obeys spec 10 (k): a decision a record took does not count.
+    fold.standing_asked = strip_standing_decisions(&mut fold.plan, events);
+    fold
+}
+
+impl PlanFold {
+    /// Plan the record `event` of a finished task, the frames of its journal before it in
+    /// `before` and the `task_items` pages of its leg in `pages`.
+    fn finished(
+        &mut self,
+        event: &Event,
+        before: &[Event],
+        pages: Result<Vec<String>, Unheld>,
+        recipe: u32,
+        kept: &mut HeldValues,
+    ) {
         let Some(task) = str_field(event, "task") else {
-            continue;
+            return;
         };
+        self.finished.insert(task.to_owned());
         let (Some(def), Some(input)) = (
             str_field(event, fields::DEF_HASH),
             str_field(event, fields::INPUT_HASH),
         ) else {
-            fold.keyless += 1;
-            continue;
+            self.keyless += 1;
+            self.unserved_unless_planned(task, Unserved::NoKey);
+            return;
         };
-        let Some((output, recovery)) = recovered::read(event, &events[..at], &row_pages) else {
-            fold.unreadable += 1;
-            continue;
+        let read = pages.and_then(|pages| recovered::read(event, before, &pages, kept));
+        let (output, recovery) = match read {
+            Ok(Some(read)) => read,
+            Ok(None) => {
+                self.unreadable += 1;
+                let why = if kept.unverified_in(event) {
+                    Unserved::Altered
+                } else {
+                    Unserved::Unreadable
+                };
+                self.unserved_unless_planned(task, why);
+                return;
+            }
+            Err(unheld) => return self.leave(task, Unserved::TooLarge(unheld)),
         };
         // A recovered record stays a mark whatever its recovered value holds:
         // its `recover:` is evaluated again, never served from bytes it
         // lacks. A value an action gave must be held whole, as any record's.
         let withholds = nika_runtime::resume::withholds_bytes(&output);
-        let kept = match &recovery {
+        let whole = match &recovery {
             Some(mark) => recovered::holds_action_rows(&output, mark),
             None => !withholds,
         };
-        if !kept {
-            if withholds {
-                fold.withheld += 1;
+        if !whole {
+            let why = if withholds {
+                self.withheld += 1;
+                Unserved::Withheld
             } else {
-                fold.unreadable += 1;
-            }
-            fold.plan.remove(task);
-            continue;
+                self.unreadable += 1;
+                Unserved::Unreadable
+            };
+            return self.leave(task, why);
         }
         // A decided gate's record names the content its decision bound; the
         // runtime serves that decision only while the gate binds it.
+        // An unreadable `approval_released` reads as none: the gate asks again.
         let approval = str_field(event, fields::APPROVAL_SHOWN_HASH).map(str::to_owned);
-        fold.plan.insert(
-            task.to_owned(),
-            PriorSuccess::new(def.to_owned(), input.to_owned(), output)
+        let released = str_field(event, fields::APPROVAL_RELEASED).and_then(Released::from_json);
+        let mut prior =
+            PriorSuccess::new(def.to_owned(), input.to_owned(), serde_json::Value::Null)
                 .with_approval_shown_hash(approval)
-                .with_recovery(recovery.map(|mark| mark.with_recipe(recipe))),
-        );
+                .with_approval_released(released)
+                .with_recovery(recovery.map(|mark| mark.with_recipe(recipe)));
+        prior.output = output;
+        self.unserved.remove(task);
+        self.plan.insert(task.to_owned(), prior);
     }
-    // Every plan a journal yields obeys spec 10 (k): a gate a record decided asks again.
-    fold.standing_asked = strip_standing_decisions(&mut fold.plan, events);
-    fold
+
+    /// Plan the `task_failed` frame `event` of a recovered task a resume settled
+    /// `failure` without running it, as a mark that holds no value. A fan-out
+    /// whose rows that were not recovered the frame cannot hold leaves the plan.
+    /// Any other failure plans nothing.
+    fn failed(
+        &mut self,
+        event: &Event,
+        pages: Result<Vec<String>, Unheld>,
+        recipe: u32,
+        kept: &mut HeldValues,
+    ) {
+        match pages.and_then(|pages| recovered::failed(event, &pages, recipe, kept)) {
+            Ok(None) => {}
+            Ok(Some((task, prior))) => {
+                let whole = (prior.recovery.as_ref())
+                    .is_some_and(|mark| recovered::holds_action_rows(&prior.output, mark));
+                if whole {
+                    self.unserved.remove(&task);
+                    self.plan.insert(task, prior);
+                } else {
+                    let altered = kept.unverified_in(event);
+                    let why = if altered {
+                        Unserved::Altered
+                    } else {
+                        Unserved::NoKey
+                    };
+                    self.leave(&task, why);
+                }
+            }
+            Err(unheld) => {
+                if let Some(task) = str_field(event, "task") {
+                    self.leave(task, Unserved::TooLarge(unheld));
+                }
+            }
+        }
+    }
+
+    /// `task` finished and leaves the plan: its last record serves nothing.
+    fn leave(&mut self, task: &str, why: Unserved) {
+        self.plan.remove(task);
+        self.unserved.insert(task.to_owned(), why);
+    }
+
+    /// `task` finished and this record serves nothing, where no earlier one serves it either.
+    fn unserved_unless_planned(&mut self, task: &str, why: Unserved) {
+        if !self.plan.contains_key(task) {
+            self.unserved.insert(task.to_owned(), why);
+        }
+    }
 }
 
-/// Plan the `task_failed` frame `event` of a recovered task a resume settled
-/// `failure` without running it, as a mark that holds no value. A fan-out
-/// whose rows that were not recovered the frame cannot hold leaves the plan:
-/// it runs. Any other failure plans nothing.
-fn fold_failed(plan: &mut ResumePlan, event: &Event, pages: &[String], recipe: u32) {
-    let Some((task, prior)) = recovered::failed(event, pages, recipe) else {
-        return;
-    };
-    let kept = (prior.recovery.as_ref())
-        .is_some_and(|mark| recovered::holds_action_rows(&prior.output, mark));
-    if kept {
-        plan.insert(task, prior);
-    } else {
-        plan.remove(&task);
+/// The tasks `events` record as completed and `plan` does not carry, in journal order, each
+/// named once: a resume runs them again (no resume identity, a secret masked in what the
+/// journal kept, an output that does not read back or that withholds opaque bytes).
+#[must_use]
+pub fn completed_outside(events: &[Event], plan: &ResumePlan) -> Vec<String> {
+    let mut again: Vec<String> = Vec::new();
+    for event in events {
+        if let (EventKind::TaskCompleted | EventKind::TaskCacheHit, Some(task)) =
+            (event.kind, str_field(event, "task"))
+            && !plan.contains_key(task)
+            && !again.iter().any(|named| named == task)
+        {
+            again.push(task.to_owned());
+        }
+    }
+    again
+}
+
+/// The tasks the frames of `events` name as finished ([`fields::CARRIED_TASKS`]): on the first
+/// frame of a resumed leg, every task finished before it; on its last one, those it did not come
+/// back to. A task the leg settles after its first frame is what that record says of it: one that
+/// ran again and failed is finished no more. One that only started stays named, and so does one
+/// that never did.
+fn named_finished(events: &[Event]) -> BTreeSet<String> {
+    let mut named = BTreeSet::new();
+    let mut started = BTreeSet::new();
+    for event in events {
+        let task = str_field(event, "task").unwrap_or_default();
+        match event.kind {
+            EventKind::TaskStarted => {
+                started.insert(task);
+            }
+            EventKind::TaskCompleted | EventKind::TaskCacheHit => {
+                named.remove(task);
+            }
+            EventKind::TaskFailed | EventKind::TaskCancelled if started.contains(task) => {
+                named.remove(task);
+            }
+            _ => {}
+        }
+        let tasks = str_field(event, fields::CARRIED_TASKS);
+        named.extend(tasks.into_iter().flat_map(read_carried_tasks));
+    }
+    named
+}
+
+/// Why a journal that says a task finished has no result to serve for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Unserved {
+    /// A value kept beside the journal is more than a resume holds.
+    TooLarge(Unheld),
+    /// A value kept beside the journal is missing or altered.
+    Altered,
+    /// The record holds bytes by their length and digest only.
+    Withheld,
+    /// The record does not read back.
+    Unreadable,
+    /// The record names no resume identity: a secret reached the task or its result, or the
+    /// task is one a journal keeps no key for.
+    NoKey,
+    /// The journal names the task as finished and its record did not come back
+    /// ([`PlanFold::lost`]).
+    Lost,
+}
+
+impl std::fmt::Display for Unserved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TooLarge(unheld) => unheld.fmt(f),
+            Self::Altered => f.write_str("its value beside the journal is missing or altered"),
+            Self::Withheld => {
+                f.write_str("the journal keeps the bytes it returned by their length and digest")
+            }
+            Self::Unreadable => f.write_str("its record in the journal does not read back"),
+            Self::Lost => f.write_str(
+                "the journal names it as finished without its result: a secret was found in it, \
+                 its value beside the journal is missing, altered or too large, or the run was \
+                 killed before it came back to it (the trace that run resumed may hold it)",
+            ),
+            Self::NoKey => f.write_str(
+                "the journal keeps no result for it, as when a secret is masked in what it \
+                 received or returned",
+            ),
+        }
     }
 }
 
@@ -840,7 +1057,10 @@ fn fold_failed(plan: &mut ResumePlan, event: &Event, pages: &[String], recipe: u
 /// fields back into the ticket, and the trace's run identity from its
 /// own `workflow_started` frame. Any absent or malformed piece yields
 /// `None` — never a guess (an unreadable ticket simply cannot validate,
-/// so the resume falls back to the unvalidated ADR-099 binding).
+/// so the resume falls back to the unvalidated ADR-099 binding). A ticket
+/// whose `approval_released` is absent or malformed names nothing of what its
+/// answer releases: the runtime asks its question again. An ask of an agent
+/// carries no window; a gate whose window is absent reads as expired.
 fn fold_paused_approval(events: &[Event]) -> Option<PausedApproval> {
     let paused = events
         .iter()
@@ -850,19 +1070,23 @@ fn fold_paused_approval(events: &[Event]) -> Option<PausedApproval> {
     let shown_hash = str_field(paused, "approval_shown_hash")?;
     let nonce = str_field(paused, "approval_nonce")?;
     let minted_at_ms = int_field(paused, "approval_minted_at_ms")?;
-    let ttl_seconds = u32::try_from(int_field(paused, "approval_ttl_seconds")?).ok()?;
-    let trace_nonce = events
-        .iter()
-        .find(|e| e.kind == EventKind::WorkflowStarted)
-        .map(|e| e.id.uuid.to_string())?;
+    let window = int_field(paused, "approval_ttl_seconds").unwrap_or(0);
+    let ttl_seconds = u32::try_from(window).ok()?;
+    let started = (events.iter()).find(|e| e.kind == EventKind::WorkflowStarted)?;
+    let trace_nonce = started.id.uuid.to_string();
+    let file = ["workflow_sha256", "workflow_sha256_lf"]
+        .into_iter()
+        .filter_map(|key| str_field(started, key).map(str::to_owned))
+        .collect();
     let ticket = ApprovalTicket::new(
         shown_hash.to_owned(),
         nonce.to_owned(),
         task.to_owned(),
         minted_at_ms,
         ttl_seconds,
-    );
-    Some(PausedApproval::new(ticket, trace_nonce))
+    )
+    .with_released(str_field(paused, fields::APPROVAL_RELEASED).and_then(Released::from_json));
+    Some(PausedApproval::new(ticket, trace_nonce).with_recorded_file(file))
 }
 
 /// Apply `--from <task_id>` (ADR-099 §3): remove the named task AND its
@@ -874,6 +1098,14 @@ fn fold_paused_approval(events: &[Event]) -> Option<PausedApproval> {
 ///
 /// A human-readable refusal naming the declared task ids.
 pub fn apply_from(plan: &mut ResumePlan, wf: &RawWorkflow, from: &str) -> Result<(), String> {
+    for id in forced_by(wf, from)? {
+        plan.remove(&id);
+    }
+    Ok(())
+}
+
+/// The tasks `--from <from>` runs again: that one, and every task after it.
+pub(crate) fn forced_by(wf: &RawWorkflow, from: &str) -> Result<BTreeSet<String>, String> {
     let ids: Vec<&str> = wf.tasks.iter().map(|t| t.value.id.value.as_str()).collect();
     if !ids.contains(&from) {
         return Err(format!(
@@ -882,10 +1114,15 @@ pub fn apply_from(plan: &mut ResumePlan, wf: &RawWorkflow, from: &str) -> Result
         ));
     }
     // downstream edges: task → the tasks that observe it (`after:` ∪
-    // `tasks.<id>` template references · over-collection is safe).
+    // `tasks.<id>` template references ∪ the members of a group it folds ·
+    // over-collection is safe).
     let mut downstream: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for task in &wf.tasks {
-        for upstream in referenced_upstreams(&task.value) {
+    for (task, producers) in
+        (wf.tasks.iter()).zip(nika_check::analyzer::edges::producers(&wf.tasks))
+    {
+        let mut upstreams = referenced_upstreams(&task.value);
+        upstreams.extend(producers);
+        for upstream in upstreams {
             downstream
                 .entry(upstream)
                 .or_default()
@@ -902,16 +1139,35 @@ pub fn apply_from(plan: &mut ResumePlan, wf: &RawWorkflow, from: &str) -> Result
             queue.extend(consumers.iter().cloned());
         }
     }
-    for id in &forced {
-        plan.remove(id);
-    }
-    Ok(())
+    Ok(forced)
 }
 
-/// Drop every recorded `nika:prompt` decision from the plan (the wave-7
+/// Run the task `from` again, with every task after it ([`apply_from`]), and
+/// keep of each finished one that it ran once: a question that lets it run
+/// says so. Returns those tasks.
+///
+/// # Errors
+///
+/// A human-readable refusal naming the declared task ids.
+pub fn run_again_from(
+    plan: &mut ResumePlan,
+    wf: &RawWorkflow,
+    from: &str,
+) -> Result<Vec<String>, String> {
+    let mut again: Vec<String> = plan.keys().cloned().collect();
+    apply_from(plan, wf, from)?;
+    again.retain(|task| !plan.contains_key(task));
+    let once = |task: &String| (task.clone(), PriorSuccess::run_again());
+    plan.extend(again.iter().map(once));
+    Ok(again)
+}
+
+/// Withdraw every recorded `nika:prompt` decision of the plan (the wave-7
 /// gauntlet · `--resume-unverified`): a recorded human decision is a
 /// credential, and a chain the operator waived no longer binds it to this
-/// run — it re-asks. Returns the task ids that will ask again.
+/// run: it lets nothing run, and the gate asks again for what is left. A
+/// recovered gate holds no decision: its record leaves the plan. Returns the
+/// task ids whose decision does not count.
 pub fn strip_gate_records(plan: &mut ResumePlan, wf: &RawWorkflow) -> Vec<String> {
     let mut asked = Vec::new();
     for task in &wf.tasks {
@@ -921,17 +1177,17 @@ pub fn strip_gate_records(plan: &mut ResumePlan, wf: &RawWorkflow) -> Vec<String
             nika_schema::raw::RawAction::Invoke(invoke)
                 if invoke.tool().map(|t| t.value.as_str()) == Some("nika:prompt")
         );
-        if is_prompt && plan.remove(id).is_some() {
+        if is_prompt && withdraw(plan, id) {
             asked.push(id.clone());
         }
     }
     asked
 }
 
-/// Drop from the plan every gate a standing consent record decided (spec 10 (k)): a record
-/// applies only in a fresh run the operator starts, never in a resumed run or a leg of one,
-/// so a decision it made is not served again and the gate asks. Returns the task ids that
-/// will ask again.
+/// Withdraw the decision of every gate a standing consent record decided (spec 10 (k)): a
+/// record applies only in a fresh run the operator starts, never in a resumed run or a leg of
+/// one, so a decision it made lets nothing run there and the gate asks again for what is left.
+/// Returns the task ids whose decision does not count.
 fn strip_standing_decisions(plan: &mut ResumePlan, events: &[Event]) -> Vec<String> {
     let decided: BTreeSet<&str> = (events.iter())
         .filter(|event| event.kind == EventKind::ApprovalDecided)
@@ -939,7 +1195,7 @@ fn strip_standing_decisions(plan: &mut ResumePlan, events: &[Event]) -> Vec<Stri
         .filter_map(|event| str_field(event, "task"))
         .collect();
     (decided.into_iter())
-        .filter(|id| plan.remove(*id).is_some())
+        .filter(|id| withdraw(plan, id))
         .map(str::to_owned)
         .collect()
 }
@@ -950,7 +1206,7 @@ pub fn summary_line(cache_hits: usize, ran_live: usize) -> String {
     format!("resumed · {cache_hits} skipped (cache hit) · {ran_live} ran live")
 }
 
-fn str_field<'a>(event: &'a Event, key: &str) -> Option<&'a str> {
+pub(crate) fn str_field<'a>(event: &'a Event, key: &str) -> Option<&'a str> {
     event.fields.iter().find(|kv| kv.key == key).and_then(|kv| {
         if let FieldValue::String(s) = &kv.value {
             Some(s.as_str())
@@ -1043,6 +1299,118 @@ mod tests {
         assert_eq!(hash("write"), None);
     }
 
+    /// What an answer releases folds back from the pause frame and from a decided gate's record;
+    /// absent or unreadable, it folds none, and the runtime asks the question again. The paused
+    /// ticket brings the digests its run recorded of its file.
+    #[test]
+    fn fold_reads_what_an_answer_released_or_nothing() {
+        let released = r#"{"already_done":["a"],"covers":{"question":"aa"},"lets_run":["b"],"not_covered":["tasks.a.output"],"ran_before":["b"],"v":1}"#;
+        let text = |key: &str, value: &str| KeyValue::new(key, FieldValue::String(value.into()));
+        let folded = |written: Option<&str>| {
+            let mut frames = [EventKind::TaskCompleted, EventKind::WorkflowPaused]
+                .map(|kind| event(kind, "ask", true))
+                .map(|e| e.with_field(text(fields::APPROVAL_SHOWN_HASH, &"a".repeat(64))));
+            if let Some(written) = written {
+                let field = |e: Event| e.with_field(text(fields::APPROVAL_RELEASED, written));
+                frames = frames.map(field);
+            }
+            let [decided, pause] = frames;
+            let record = |fold: PlanFold| fold.plan["ask"].approval_released.clone();
+            let record = record(fold_plan(std::slice::from_ref(&decided)));
+            let pause = pause
+                .with_field(text("approval_nonce", "n"))
+                .with_field(KeyValue::new("approval_minted_at_ms", FieldValue::Int(1)))
+                .with_field(KeyValue::new("approval_ttl_seconds", FieldValue::Int(900)));
+            let opening = event(EventKind::WorkflowStarted, "", false);
+            let fold = fold_plan(&[opening, decided, pause]);
+            assert!(!fold.plan.contains_key("ask"), "its question is open again");
+            let ticket = fold.paused.expect("the pause holds a ticket").ticket;
+            assert_eq!(ticket.released, record, "both frames read the same");
+            record.map(|released| released.to_json())
+        };
+        assert_eq!(folded(Some(released)).as_deref(), Some(released));
+        for unread in [
+            None,
+            Some("{"),
+            Some(r#"{"v":2,"covers":{},"not_covered":[],"lets_run":[],"already_done":[]}"#),
+            Some(r#"{"v":1,"covers":{},"not_covered":[],"lets_run":[],"already_done":[]}"#),
+        ] {
+            assert_eq!(folded(unread), None, "{unread:?}");
+        }
+    }
+
+    /// A leg that stops at a gate carries on the records it did not come back to: they are
+    /// planned like its own, and never over a record of its own.
+    #[test]
+    fn fold_plans_the_records_a_leg_carried_on() {
+        let row = |hash: &str| {
+            serde_json::json!({
+                "def_hash": hash.repeat(64), "input_hash": "i".repeat(64), "output": "sent",
+            })
+        };
+        let text = serde_json::json!({ "mail": row("a"), "step": row("b") }).to_string();
+        let paused = event(EventKind::WorkflowPaused, "ask", false)
+            .with_field(KeyValue::new(fields::CARRIED, FieldValue::String(text)));
+        let fold = fold_plan(&[event(EventKind::TaskCompleted, "step", true), paused]);
+        assert_eq!(fold.plan.keys().collect::<Vec<_>>(), ["mail", "step"]);
+        assert_eq!(fold.plan["mail"].def_hash, "a".repeat(64));
+        assert_eq!(*fold.plan["mail"].output, serde_json::json!("sent"));
+        assert_ne!(fold.plan["step"].def_hash, "b".repeat(64), "its own wins");
+        assert!(fold.lost.is_empty());
+    }
+
+    /// The finished tasks a frame names are known when their records do not come back: the value
+    /// that held them is gone, or a record stayed out. They are in no plan, and never forgotten;
+    /// the gate the journal waits at is not one of them.
+    #[test]
+    fn fold_names_the_finished_tasks_it_has_no_record_of() {
+        let text = |key: &str, value: &str| KeyValue::new(key, FieldValue::String(value.into()));
+        let paused = event(EventKind::WorkflowPaused, "ask", false)
+            .with_field(text(
+                fields::CARRIED_TASKS,
+                r#"["ask","mail","note","step"]"#,
+            ))
+            .with_field(text(fields::CARRIED, &format!("sha256:{}", "0".repeat(64))));
+        let fold = fold_plan(&[event(EventKind::TaskCompleted, "step", true), paused]);
+        assert_eq!(fold.plan.keys().collect::<Vec<_>>(), ["step"]);
+        assert_eq!(fold.lost, ["mail", "note"].map(str::to_owned).into());
+        let finished = ["mail", "note", "step"].map(str::to_owned);
+        assert_eq!(fold.finished, finished.into());
+    }
+
+    /// Cut after any of its frames, the journal of a resumed leg still says of each task finished
+    /// before it that it is served, or finished with nothing to serve. A task the leg settled
+    /// itself is what the leg says of it: `edited` ran again and failed, and is finished no more.
+    #[test]
+    fn fold_knows_a_finished_task_at_every_cut_of_a_leg() {
+        let named = |event: Event, tasks: &str| {
+            let tasks = FieldValue::String(tasks.to_owned());
+            event.with_field(KeyValue::new(fields::CARRIED_TASKS, tasks))
+        };
+        let opening = event(EventKind::WorkflowStarted, "", false);
+        let closing = event(EventKind::WorkflowFailed, "", false);
+        let leg = [
+            named(opening, r#"["edited","late","mail","note"]"#),
+            event(EventKind::TaskCacheHit, "note", true),
+            event(EventKind::TaskStarted, "edited", false),
+            event(EventKind::TaskFailed, "edited", false),
+            event(EventKind::TaskCacheHit, "mail", true),
+            event(EventKind::TaskSkipped, "late", false),
+            named(closing, r#"["late"]"#),
+        ];
+        for cut in 1..=leg.len() {
+            let fold = fold_plan(&leg[..cut]);
+            for task in ["late", "mail", "note"] {
+                let (served, lost) = (fold.plan.contains_key(task), fold.lost.contains(task));
+                assert!(served != lost, "`{task}` after frame {cut}");
+                assert!(fold.finished.contains(task), "`{task}` after frame {cut}");
+            }
+            // Started and cut there, nothing says how it ended: it finished once before.
+            assert_eq!(fold.lost.contains("edited"), cut < 4, "after frame {cut}");
+            assert_eq!(fold.finished.contains("edited"), cut < 4, "frame {cut}");
+        }
+    }
+
     #[test]
     fn fold_treats_unparseable_output_as_not_skippable() {
         let broken = event(EventKind::TaskCompleted, "a", true).with_fields(vec![
@@ -1088,6 +1456,47 @@ mod tests {
 
         let err = apply_from(&mut plan, &wf, "ghost").expect_err("unknown id refused");
         assert!(err.contains("ghost") && err.contains("solo"), "{err}");
+
+        // What runs again keeps that it ran once, however many times it is asked for.
+        for id in ["a", "b"] {
+            let prior = PriorSuccess::new("d".repeat(64), "i".repeat(64), true.into());
+            plan.insert(id.to_owned(), prior);
+        }
+        assert_eq!(
+            run_again_from(&mut plan, &wf, "b"),
+            Ok(vec!["b".to_owned()])
+        );
+        assert_eq!(
+            run_again_from(&mut plan, &wf, "a"),
+            Ok(vec!["a".to_owned(), "b".to_owned()])
+        );
+        let again = plan.iter().filter(|(_, prior)| prior.reruns);
+        let again: Vec<&str> = again.map(|(task, _)| task.as_str()).collect();
+        assert_eq!(again, ["a", "b"]);
+        assert!(!plan["solo"].reruns);
+        assert!(run_again_from(&mut plan, &wf, "ghost").is_err());
+    }
+
+    /// A task that folds `group.<name>` reads every member of the group: forcing one member
+    /// forces the fold and what reads it, and the other members keep their records.
+    #[test]
+    fn from_a_group_member_forces_the_task_that_folds_the_group() {
+        const WF: &str = "nika: t\ntasks:\n  a:\n    group: legs\n    exec: { command: [\"true\"] }\n  b:\n    group: legs\n    exec: { command: [\"true\"] }\n  sum:\n    with:\n      all: ${{ group.legs }}\n    exec: { command: [\"echo\", \"${{ with.all }}\"] }\n  last:\n    after: { sum: success }\n    exec: { command: [\"true\"] }\n";
+        let wf = nika_schema::parse(
+            WF,
+            nika_schema::FileId::new(0),
+            nika_schema::ParseMode::Strict,
+        )
+        .expect("parses");
+        let mut plan = ResumePlan::new();
+        for id in ["a", "b", "sum", "last"] {
+            plan.insert(
+                id.to_owned(),
+                PriorSuccess::new("d".repeat(64), "i".repeat(64), serde_json::json!(null)),
+            );
+        }
+        apply_from(&mut plan, &wf, "b").expect("known id");
+        assert_eq!(plan.keys().collect::<Vec<_>>(), ["a"]);
     }
 
     #[test]
@@ -1210,6 +1619,13 @@ mod tests {
         let answers = parse_answers(&["fix=false".to_owned()], &agent_wf)
             .expect("an agent task takes the gate answer");
         assert_eq!(answers["fix"], serde_json::json!(false));
+        // Its ask is a confirm: the same words answer it, and any other is refused by name.
+        for (word, bound) in [("yes", true), ("Y", true), ("no", false), ("n", false)] {
+            let answers = parse_answers(&[format!("fix={word}")], &agent_wf).expect("a yes or no");
+            assert_eq!(answers["fix"], serde_json::json!(bound), "{word}");
+        }
+        let err = parse_answers(&["fix=sure".to_owned()], &agent_wf).expect_err("neither");
+        assert!(err.contains("fix") && err.contains("yes or no"), "{err}");
         // Shape errors are loud.
         assert!(parse_answers(&["noequals".to_owned()], &wf).is_err());
         // Confirm (and the stdlib default) coerce yes/no; input keeps the
@@ -1455,6 +1871,23 @@ mod tests {
         let err = refuse_reopened_settled_gates(&plan, &answers).expect_err("settled re-open");
         assert!(err.contains("human"), "{err}");
         assert!(err.contains("stays decided"), "{err}");
+        assert!(err.contains("without `--answer human`"), "{err}");
+        assert!(!err.contains("new run"), "{err}");
+    }
+
+    /// A decision an engine up to 0.129.0 recorded says nothing of what it let run: the answer
+    /// given again counts for nothing, and refuses nothing. A task that runs again is asked.
+    #[test]
+    fn an_answer_to_a_gate_an_earlier_engine_decided_is_left_out() {
+        let decided = PriorSuccess::new("d".repeat(64), "i".repeat(64), serde_json::json!(true));
+        let earlier = decided.with_approval_shown_hash(Some("s".repeat(64)));
+        let plan = ResumePlan::from([
+            ("earlier".to_owned(), earlier),
+            ("again".to_owned(), PriorSuccess::run_again()),
+        ]);
+        let answers = ["earlier", "again"].map(|id| (id.to_owned(), serde_json::json!(true)));
+        let unused = refuse_reopened_settled_gates(&plan, &BTreeMap::from(answers));
+        assert_eq!(unused, Ok(vec!["earlier".to_owned()]));
     }
 
     #[test]
@@ -1599,10 +2032,10 @@ mod access_tests {
         );
     }
 
-    /// Spec 10 (k): a gate a standing consent record decided asks again when a run is resumed;
-    /// a decision a person made, and a computed task's record, still carry over.
+    /// Spec 10 (k): the decision a standing consent record took does not count when a run is
+    /// resumed; a decision a person made, and a computed task's record, still carry over.
     #[test]
-    fn strip_standing_decisions_drops_only_the_gates_a_record_decided() {
+    fn strip_standing_decisions_withdraws_only_what_a_record_decided() {
         let decided = |task: &str, source: &str| {
             Event::new(
                 EventId::new(uuid::Uuid::nil()),
@@ -1628,12 +2061,9 @@ mod access_tests {
         }
         let asked = super::strip_standing_decisions(&mut plan, &events);
         assert_eq!(asked, vec!["by_record".to_owned()]);
-        assert!(plan.contains_key("step") && plan.contains_key("by_person"));
-        assert!(
-            !plan.contains_key("by_record"),
-            "the record's decision is never served"
-        );
-        // Every plan a journal yields obeys it: the fold itself leaves the gate out.
+        assert!(!plan["step"].withdrawn && !plan["by_person"].withdrawn);
+        assert!(plan["by_record"].withdrawn, "it lets nothing run");
+        // Every plan a journal yields obeys it: the fold itself withdraws the decision.
         let completed = |task: &str| {
             Event::new(
                 EventId::new(uuid::Uuid::nil()),
@@ -1660,15 +2090,15 @@ mod access_tests {
             decided("by_record", "standing"),
         ];
         let fold = super::fold_plan(&journal);
-        assert!(fold.plan.contains_key("step"));
-        assert!(!fold.plan.contains_key("by_record"));
+        assert!(!fold.plan["step"].withdrawn && fold.plan["by_record"].withdrawn);
         assert_eq!(fold.standing_asked, vec!["by_record".to_owned()]);
     }
 
-    /// Under `--resume-unverified` the recorded human decisions re-ask: the
-    /// prompt's record leaves the plan, the computed tasks' records stay.
+    /// Under `--resume-unverified` a recorded human decision does not count: it lets nothing
+    /// run, and an answer given for its gate is taken. The computed tasks' records stay. A
+    /// recovered gate holds no decision, and its record leaves the plan.
     #[test]
-    fn strip_gate_records_drops_only_the_prompt_decisions() {
+    fn strip_gate_records_withdraws_only_the_prompt_decisions() {
         let wf = nika_schema::parse(
             "nika: gated\npermits: { tools: [\"nika:jq\", \"nika:prompt\"] }\ntasks:\n  step:\n    invoke: { tool: \"nika:jq\", args: { input: 1, expression: \".\" } }\n  gate:\n    invoke: { tool: \"nika:prompt\", args: { message: \"ship?\", default: \"yes\" } }\n",
             nika_schema::FileId::new(0),
@@ -1684,11 +2114,20 @@ mod access_tests {
         }
         let asked = super::strip_gate_records(&mut plan, &wf);
         assert_eq!(asked, vec!["gate".to_owned()]);
-        assert!(plan.contains_key("step"), "a computed record stays");
-        assert!(!plan.contains_key("gate"), "the decision re-asks");
+        assert!(!plan["step"].withdrawn, "a computed record stays");
+        assert!(plan["gate"].withdrawn, "the decision does not count");
+        let answer = |task: &str| super::BTreeMap::from([(task.to_owned(), true.into())]);
+        assert!(super::refuse_reopened_settled_gates(&plan, &answer("gate")).is_ok());
+        assert!(super::refuse_reopened_settled_gates(&plan, &answer("step")).is_err());
         assert!(
             super::strip_gate_records(&mut plan, &wf).is_empty(),
             "idempotent"
         );
+        let error = nika_runtime::TaskErrorRecord::new("NIKA-X", "no answer", false);
+        let mark = nika_runtime::resume::PriorRecovery::new(error, 1);
+        let recovered = plan["step"].clone().with_recovery(Some(mark));
+        plan.insert("gate".to_owned(), recovered);
+        assert_eq!(super::strip_gate_records(&mut plan, &wf), ["gate"]);
+        assert!(!plan.contains_key("gate"));
     }
 }

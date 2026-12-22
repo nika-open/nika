@@ -3,7 +3,7 @@
 //! Explicit, finite, invocation-bound unknown-cost admission. No permit or
 //! execution grant is created here. Observations cannot restore authority.
 use super::{AdmissionState, InferenceAdmission, ProviderError, denied};
-use nika_catalog::admission::InferenceTariff;
+use crate::retry::BillingRoute;
 use nika_kernel::ai::provider::{InferResponse, TokenUsage, UsageCompleteness};
 use nika_types::cost::Cost;
 use serde::Serialize;
@@ -585,30 +585,48 @@ impl UnknownAttempt {
                 )
         })
     }
-    /// Provenance of a settled reported charge on this choice's exact route.
-    fn reported_pricing(&self) -> serde_json::Value {
-        crate::retry::BillingRoute::new(
+    /// This choice's exact route.
+    fn route(&self) -> Option<BillingRoute> {
+        BillingRoute::new(
             self.choice.provider.clone(),
             self.choice.model.clone(),
             self.choice.endpoint.clone(),
         )
-        .map_or(serde_json::Value::Null, |route| {
-            crate::wire::admission::reported_charge_observation(&route)
-        })
+    }
+    /// The declared price of a reply this choice accepted, in the declared currency: a declared
+    /// tariff states no cache-write rate, so a call that wrote stays unknown.
+    fn declared_estimate(
+        &self,
+        declared: &super::DeclaredTariff,
+        r: &InferResponse,
+    ) -> Option<i128> {
+        if r.usage_completeness != UsageCompleteness::Complete
+            || r.usage.output_tokens > u64::from(self.output)
+            || r.usage.cache_write_tokens.unwrap_or(0) != 0
+            || r.usage.cache_creation_tokens.unwrap_or(0) != 0
+        {
+            return None;
+        }
+        declared.price_native(
+            r.usage.input_tokens,
+            r.usage.output_tokens,
+            r.usage.cache_read_tokens.unwrap_or(0),
+        )
     }
     pub(super) fn settle(&mut self, r: &InferResponse) -> Result<(), ProviderError> {
         if !self.sent || self.done {
             return Err(denied("attempt must be sent exactly once"));
         }
-        let tariff = InferenceTariff::new(
-            &self.choice.provider,
-            &self.choice.model,
-            &self.choice.endpoint,
-        );
+        // A retired name its provider answers with another model (#1737): that model answers, on
+        // its own route and at its own price, and a declared price stays the written name's.
+        let answered = r.gen_ai.response_model.as_deref();
+        let route = self.route();
+        let redirected = route.as_ref().and_then(|route| route.redirected(answered));
+        let tariff = (redirected.as_ref().or(route.as_ref())).and_then(BillingRoute::tariff);
         // With an exact tariff, a model it documents as served for the choice's model answers
         // too, as on every priced path; without one, only the choice's own model does.
-        let identity_ok =
-            r.gen_ai.response_model.as_deref().is_some_and(|model| {
+        let identity_ok = redirected.is_some()
+            || answered.is_some_and(|model| {
                 tariff.map_or(model == self.choice.model, |t| t.serves(model))
             });
         // A reply that reports more input tokens than the request-size bound contradicts what
@@ -635,19 +653,10 @@ impl UnknownAttempt {
             .and_then(|(t, written)| t.price_native_written(split.0, split.1, split.2, written));
         let mut currency = tariff.map(|t| t.currency.to_owned());
         let reported = self.reported_charge(r, identity_ok);
-        if let Some(declared) = &self.choice.declared_tariff {
-            native_estimate = (identity_ok
-                && r.usage_completeness == UsageCompleteness::Complete
-                && r.usage.output_tokens <= u64::from(self.output)
-                && r.usage.cache_write_tokens.unwrap_or(0) == 0
-                && r.usage.cache_creation_tokens.unwrap_or(0) == 0)
-                .then(|| {
-                    declared.price_native(
-                        r.usage.input_tokens,
-                        r.usage.output_tokens,
-                        r.usage.cache_read_tokens.unwrap_or(0),
-                    )
-                })
+        let declared = self.choice.declared_tariff.as_ref();
+        if let Some(declared) = declared.filter(|_| redirected.is_none()) {
+            native_estimate = identity_ok
+                .then(|| self.declared_estimate(declared, r))
                 .flatten();
             currency = Some(declared.currency().into());
             estimate = native_estimate
@@ -659,7 +668,12 @@ impl UnknownAttempt {
             native_estimate = Some(charge.nano_usd);
             currency = Some("USD".into());
         }
-        let pricing = reported.map(|_| self.reported_pricing());
+        let pricing = settled_pricing(
+            redirected.as_ref(),
+            route.as_ref(),
+            reported.is_some(),
+            estimate.is_some(),
+        );
         let mut s = self.account.lock()?;
         let a = &mut s.unknown_attempts[self.id];
         a.usage = Some(r.usage.clone());
@@ -713,6 +727,19 @@ impl UnknownAttempt {
         s.unknown_in_flight = s.unknown_in_flight.saturating_sub(1);
         self.done = true;
     }
+}
+/// The provenance of the amount a reply settles at: the charge its provider reported, or the
+/// route of the model that answered a retired name. `None` keeps the one of the reservation.
+fn settled_pricing(
+    redirected: Option<&BillingRoute>,
+    route: Option<&BillingRoute>,
+    reported: bool,
+    priced: bool,
+) -> Option<serde_json::Value> {
+    if reported {
+        return (redirected.or(route)).map(crate::wire::admission::reported_charge_observation);
+    }
+    redirected.filter(|_| priced).map(BillingRoute::observation)
 }
 impl Drop for UnknownAttempt {
     fn drop(&mut self) {

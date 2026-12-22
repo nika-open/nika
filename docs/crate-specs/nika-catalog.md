@@ -335,7 +335,7 @@ All unit tests inline (`#[cfg(test)] mod tests`), run with `cargo test --workspa
 | 2. TDD | ✅ | RED→GREEN verified on Session 2a rename + rule table |
 | 3. IMPL | ✅ | minimal, compiles clean, no `# TEMP` markers |
 | 4. CLIPPY 0 | ✅ | `--workspace --all-targets -D warnings` |
-| 5. MUTATION ≥ 90% | ✅ | **measured 2026-12-03** on the whole crate, the nightly's scope (`cargo mutants -p nika-catalog -- --lib`) · 620 mutants · 533 caught · 76 unviable · 11 missed · 0 timeouts · the 11 are listed with their reasons in the Gate 5 budget below. The 2026-06-10 measure covered only the hand-written logic files (60/62 viable caught) |
+| 5. MUTATION ≥ 90% | ✅ | **measured 2026-12-21** on the whole crate, the nightly's scope (`cargo mutants -p nika-catalog -- --lib`) · 759 mutants · 657 caught · 91 unviable · 11 missed · 0 timeouts · the 11 are listed with their reasons in the Gate 5 budget below. The 2026-06-10 measure covered only the hand-written logic files (60/62 viable caught) |
 | 6. PROPERTY | ✅ | proptest 10 000 cases for capabilities parity |
 | 7. BENCHMARKS | ⚠️ | **Exempt** — L0 static data, proptest + structural zero-alloc refactor is the regression guard. Criterion may be added in a future session when signal-to-noise matters. |
 | 8. DOCS | ✅ | `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps` clean |
@@ -388,6 +388,15 @@ The eight become testable without changing behaviour once the validators,
 `model_output_limit` and the dialect match take the catalog or the rules
 as an argument and are tested with synthetic ones. That would leave the
 three equivalents. Not done yet.
+
+The 2026-12-21 nightly read 31 survivors against 11: the model's stated
+interface, the shelf's line reader and the catalogue export had grown without
+a lib-test that tells 20 of their mutants apart. Tests now kill all 20.
+`model_interface` hands its rows to a private `interface_among(models, name)`,
+the seam a synthetic list of models needs; it answers as before. Measured the
+same day over the whole crate with the gate's own script (cargo-mutants 27.1.0,
+4 shards, summed): 759 mutants, 657 caught, 11 missed, 91 unviable. The eleven
+are the ones listed above, by name.
 
 `suggest.rs` `a_hit_list_is_ranked_in_bounded_time` ranks on its own
 thread under a 5 s deadline and ends the test process when the deadline
@@ -513,22 +522,41 @@ no rule records it: `reasons_by_default` (the model reasons when the request
 names no reasoning control), `counts_in_output_cap` (that reasoning is spent
 inside the request's output cap, so a cap too small leaves no answer) and
 `thinking_off` (`ThinkingOff`: how a `.nika` file turns it off on this engine,
-`ByDefault`, `BudgetZero`, `NotReached` or `Never`). A rule writes them as
+`ByDefault`, `Disabled`, `BudgetZero`, `NotReached` or `Never`). A rule writes them as
 `reasoning_facts = { by_default, in_output_cap, off }`; `[defaults]` records
 none, so an unrecorded model stays unknown rather than assumed from its name
-or its `reasoning` flag.
+or its `reasoning` flag. `by_default = false` on a rule that does not set
+`reasoning` records a model that cannot reason (2026-12-22): `nika check` refuses
+`thinking: { enabled: true }` on such a model alone.
 
 The rows recorded on 2026-10-10: DeepSeek `deepseek-flash` and
-`deepseek-v4-pro` on the direct API (reasons, counted, `NotReached`: the
-documented `thinking: {type: disabled}` is never sent), `gemini-2.5-flash` on
+`deepseek-v4-pro` on the direct API (reasons, counted, `Disabled` since
+2026-12-22: `thinking: { enabled: false }` is sent as the documented
+`thinking: {type: disabled}`), `gemini-2.5-flash` on
 the Gemini API (reasons, counted, `BudgetZero`), `gemini-2.5-pro` (reasons,
 counted, `Never`: the API floor is 128) and Claude on Anthropic's API (does not
-reason unless a budget asks, counted, `ByDefault`). Two rules carry facts for
+reason unless a budget asks, counted, `ByDefault`). The rows recorded on
+2026-12-22: the six Gemini 3 text models on the Gemini API (reasons, counted,
+`Never`: the lowest level is « near-off »; no level is sent, and `nika check`
+hints their caps under 256 tokens where it refuses other reasoning seats) and
+OpenAI's GPT-4 models, on Azure too (cannot reason). Two rules carry facts for
 one provider ahead of a broader rule, `claude-on-anthropic` and
 `gemini-2-5-flash-api`, and repeat its caps; a catalog test keeps them equal.
 nika-providers tests pin `thinking_off` and `reasons_by_default` to what each
 wire sends. Facts describe documented and observed behavior, not a guarantee
 of a given call's reasoning.
+
+`carries_thinking_switch(provider, name, enabled)` and
+`carries_thinking_budget(provider)` say what a route is sent of a task's
+`thinking:` (2026-12-22): the off switch where the provider documents one field
+for every model it serves (DeepSeek, llama.cpp, Ollama) or the model's row
+records `BudgetZero`, the on switch on DeepSeek alone, a budget on the Anthropic
+routes and Gemini. A nika-providers test holds every wire's body to these two
+answers, and the check's `thinking-not-sent` hint says the rest, so no part of
+the block is dropped without a word: a model with no recorded reasoning is
+unknown, and its line says that nothing is sent and that the model decides.
+`typed_answer_thinking_budget(provider, name)` is the budget Gemini 2.5 is sent
+unasked with a typed answer under `max_tokens`, unless the task asks to reason.
 
 ## Dated media prices (C-D3 · added 2026-10-27)
 

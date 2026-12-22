@@ -136,7 +136,7 @@ impl SessionRuntime {
                 "saved beside the workflow"
             }
             Some(MonetarySource::ProjectDefault) => "the project's default",
-            _ => "the Session's default",
+            _ => SESSION_DEFAULT,
         }
     }
 
@@ -156,8 +156,9 @@ impl SessionRuntime {
             return None;
         }
         let lang = self.language;
-        let offered =
-            super::ceilings::offered(Some(super::ceilings::Evidence::LastRun(*spent)), lang);
+        let last = Some(super::ceilings::Evidence::LastRun(*spent));
+        let floor = super::ceilings::floor(root, workflow);
+        let offered = super::ceilings::offered(last, floor, lang);
         let suggest = super::ceilings::recommended(&offered)
             .unwrap_or("0.25")
             .to_owned();
@@ -304,6 +305,8 @@ impl SessionRuntime {
             }
             Err(refused) => return refused.outcome(),
         };
+        let asked = (workflow.as_path(), access_pin.as_deref(), given.as_slice());
+        let ceiling = self.asked_over_the_default(ceiling, said, asked);
         if let Ceiling::Admitted(amount, _) = &ceiling
             && let Some(refused) = self.over_its_last_run(&workflow, *amount)
         {
@@ -472,7 +475,8 @@ impl SessionRuntime {
 }
 
 /// A run's ceiling: the one the money law admitted (its amount, and where it comes from in the
-/// person's words), or the one asked of the person because none could be proved
+/// person's words), or the one asked of the person because none could be proved, or because the
+/// Session's own default could not start the run
 /// ([`crate::work::Waiting::RunCeiling`]).
 #[derive(Clone, Debug, PartialEq)]
 enum Ceiling {
@@ -548,6 +552,9 @@ fn required_inputs_of(root: &std::path::Path, workflow: &std::path::Path) -> Vec
         .collect()
 }
 
+/// The source of a ceiling nobody stated ([`SessionRuntime::ceiling_source`]): the Session's own.
+const SESSION_DEFAULT: &str = "the Session's default";
+
 /// Where a run's ceiling comes from ([`SessionRuntime::ceiling_source`]), in French.
 fn source_fr(source: &'static str) -> &'static str {
     match source {
@@ -555,7 +562,7 @@ fn source_fr(source: &'static str) -> &'static str {
         "the one you set for its next runs" => "celui que vous avez fixé pour ses prochains runs",
         "saved beside the workflow" => "enregistré à côté du workflow, hors de son fichier",
         "the project's default" => "le défaut du projet",
-        "the Session's default" => "le défaut de la session",
+        SESSION_DEFAULT => "le défaut de la session",
         other => other,
     }
 }

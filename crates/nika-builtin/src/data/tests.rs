@@ -615,8 +615,9 @@ fn convert_round_trips_and_rejects_identity() {
 
 /// #1584 · `from: json` on a STRING input reads it as JSON text — the way
 /// every other `from:` format reads its text — so an exec/read/recover
-/// string that IS a JSON document converts; a string that is not JSON
-/// text stays the string value it always was.
+/// string that IS a JSON document converts. A string that is not JSON text is
+/// refused as every other text that does not parse (#2437): it converted as a
+/// string, so a broken document passed for a good one.
 #[test]
 fn convert_from_json_parses_json_text_input() {
     let csv = convert(&args(serde_json::json!({
@@ -630,11 +631,99 @@ fn convert_from_json_parses_json_text_input() {
     })))
     .expect("ok");
     assert_eq!(yaml, serde_json::json!("a: 1\n"));
-    let plain = convert(&args(serde_json::json!({
-        "input": "hello", "from": "json", "to": "yaml"
+    let marked = convert(&args(serde_json::json!({
+        "input": "\u{feff}{\"a\": 1}", "from": "json", "to": "yaml"
     })))
-    .expect("a non-JSON string is still a string value");
-    assert_eq!(plain, serde_json::json!("hello\n"));
+    .expect("a byte order mark is passed over");
+    assert_eq!(marked, serde_json::json!("a: 1\n"));
+    // An encoded string is the string value.
+    let value = convert(&args(serde_json::json!({
+        "input": r#""hello""#, "from": "json", "to": "yaml"
+    })))
+    .expect("a JSON string");
+    assert_eq!(value, serde_json::json!("hello\n"));
+    for broken in [r#"{"a": 1,}"#, r#"{"a": "#, "hello", "", "{} {}"] {
+        let refused = convert(&args(serde_json::json!({
+            "input": broken, "from": "json", "to": "yaml"
+        })));
+        assert!(
+            matches!(&refused, Err(f) if f.code == "NIKA-BUILTIN-CONVERT-002"
+                && f.message.starts_with("invalid JSON: ")
+                && f.message.contains("`tojson`")),
+            "{broken}: {refused:?}"
+        );
+    }
+}
+
+/// #2437 · two columns of one name are never read as one: the second cell replaced the first,
+/// with success.
+#[test]
+fn convert_csv_refuses_a_header_that_would_lose_a_column() {
+    let read = |text: &str, has_header: bool| {
+        convert(&args(serde_json::json!({
+            "input": text, "from": "csv", "to": "json", "has_header": has_header
+        })))
+    };
+    let text = "Date,Montant,Montant,Montant\n2026-01-01,10,20,30\n";
+    let refused = read(text, true);
+    assert!(
+        matches!(&refused, Err(f) if f.code == "NIKA-BUILTIN-CONVERT-002"
+            && f.message.contains("`Montant` names columns 2, 3 and 4")
+            && f.message.contains("`has_header: false`")),
+        "{refused:?}"
+    );
+    // The way out it names keeps every cell.
+    assert_eq!(
+        read(text, false).expect("rows as arrays"),
+        serde_json::json!([
+            ["Date", "Montant", "Montant", "Montant"],
+            ["2026-01-01", "10", "20", "30"]
+        ])
+    );
+    // The trailing separators of a spreadsheet export hold nothing: they still read.
+    assert_eq!(
+        read("a;b;;\n1;2;;\n", true).expect("empty columns"),
+        serde_json::json!([{"a": "1", "b": "2", "": ""}])
+    );
+    assert_eq!(
+        read("a,\n1,2\n", true).expect("one column with no name"),
+        serde_json::json!([{"a": "1", "": "2"}])
+    );
+    let refused = read("a;;\n1;;\n1;x;\n", true);
+    assert!(
+        matches!(&refused, Err(f) if f.code == "NIKA-BUILTIN-CONVERT-002"
+            && f.message.contains("columns 2 and 3 have no name")
+            && f.message.contains("column 2 holds a value in row 2")),
+        "{refused:?}"
+    );
+}
+
+/// #2437 · rows with no column are an empty text, not a line that holds `""`.
+#[test]
+fn convert_to_csv_with_no_column_is_an_empty_text() {
+    let write = |input: serde_json::Value, columns: Option<serde_json::Value>| {
+        let mut call = serde_json::json!({ "input": input, "from": "json", "to": "csv" });
+        if let Some(columns) = columns {
+            call["columns"] = columns;
+        }
+        convert(&args(call))
+    };
+    assert_eq!(
+        write(serde_json::json!([]), None).expect("no row"),
+        serde_json::json!("")
+    );
+    assert_eq!(
+        write(serde_json::json!([{}, {}]), None).expect("no key"),
+        serde_json::json!("")
+    );
+    assert_eq!(
+        write(serde_json::json!([]), Some(serde_json::json!(["a", "b"]))).expect("named columns"),
+        serde_json::json!("a,b\n")
+    );
+    assert!(
+        write(serde_json::json!([1]), None).is_err(),
+        "a row is an object"
+    );
 }
 
 #[test]

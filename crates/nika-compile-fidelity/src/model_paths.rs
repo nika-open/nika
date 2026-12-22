@@ -51,7 +51,8 @@ pub struct ModelPaths {
 }
 
 /// The tools whose call reaches the world with a result: the set the approval laws read
-/// ([`crate::fidelity::effect_and_gate_tasks`]), with a non-GET `nika:fetch`.
+/// ([`crate::fidelity::effect_and_gate_tasks`]), with a non-GET `nika:fetch`, and without
+/// `nika:remove_file`, which carries no result.
 const EFFECT_TOOLS: [&str; 4] = ["nika:write", "nika:notify", "nika:emit", "nika:edit"];
 
 /// The model steps and child calls on each result sink's data path in `source`, or `None` when

@@ -270,11 +270,11 @@ fn an_embedded_pin_reopens_from_memory_with_the_same_identity_and_record() {
     assert_eq!(pin.origin, KnowledgeOrigin::Embedded);
     assert_eq!(
         pin.manifest_sha256,
-        "b9406fa6606b4c9656f72e9fe5d5898dc3842b7cf13804ad9a9f053a2568b004"
+        "6793e59ef58c77850e30cb848b27fb3371b8d9290d21492ccd953fdc61328c82"
     );
     assert_eq!(
         pin.version.as_deref(),
-        Some("knowledge-0.123.0-r3.5-foundry-20261016")
+        Some("knowledge-0.129.0-r3.6-foundry-20261222")
     );
     let reopened = pin.reopen().expect("admitted again in memory");
     assert_eq!(pin.moved(&reopened), None, "the same release has not moved");
@@ -285,7 +285,7 @@ fn an_embedded_pin_reopens_from_memory_with_the_same_identity_and_record() {
     assert_eq!(record["source"], "embedded");
     assert!(record.get("dir").is_none(), "no path: {record}");
     assert_eq!(record["snapshot_sha256"], pin.manifest_sha256.as_str());
-    assert_eq!(record["policy"]["id"], "policy-r2");
+    assert_eq!(record["policy"]["id"], "policy-additive-1");
     assert_eq!(record["admission"], "nika-knowledge-release-profile/r2");
     assert_eq!(record["exclude_corpus"], "heldout");
     assert!(
@@ -387,43 +387,43 @@ fn the_knowledge_lines_read_each_branch_as_the_session_read_it() {
         ),
         (
             "presented_direct_usage_reported",
-            r#"{"strategy": "native", "source": "host", "knowledge": {"identity": {"version": "v1.2", "digest": "sha256:abcdef0123456789", "manifest_sha256": "0123456789abcdef0123", "rows_sha256": "fedcba9876543210fedc"}, "pack_builder": "nika-pack@1", "pack_sha256": "aaaabbbbccccddddeeeeffff0000111122223333444455556666777788889999", "references": [{"kind": "pattern", "id": "p-1", "bytes": 120, "sha256": "1111222233334444aaaa"}, {"kind": "example", "id": "e-2", "bytes": 30, "sha256": "5555666677778888bbbb"}], "repairs": 1, "presented": true, "why": null, "calls": [{"call": "native", "instruction_sha256": "9999aaaa"}, {"call": "native-repair-1", "instruction_sha256": "8888bbbb"}], "seat": {"model": "deepseek/deepseek-v4-pro", "calls": 2, "input_tokens": 300, "output_tokens": 90, "elapsed_ms": 1500, "backend": {"kind": "direct_api", "provider": "deepseek", "host": "api.deepseek.com"}}, "carried": false}}"#,
-            "\n  authoring strategy: native (host)\n  knowledge: v1.2 · declared digest sha256:abcde · manifest 0123456789ab · rows fedcba987654 · 2 references · 150 B · nika-pack@1\n  pack sha256 aaaabbbbccccddddeeeeffff0000111122223333444455556666777788889999\n    pattern p-1 · 120 B · sha256 111122223333\n    example e-2 · 30 B · sha256 555566667777\n  presented to the seat in 2 calls\n    native · instruction sha256 9999aaaa\n    native-repair-1 · instruction sha256 8888bbbb\n    by deepseek/deepseek-v4-pro · host api.deepseek.com · 2 calls in that round · 300 in / 90 out tokens · 1500 ms",
+            r#"{"strategy": "native", "source": "host", "knowledge": {"identity": {"version": "v1.2", "digest": "sha256:abcdef0123456789", "manifest_sha256": "0123456789abcdef0123", "rows_sha256": "fedcba9876543210fedc"}, "pack_builder": "nika-pack@1", "pack_sha256": "aaaabbbbccccddddeeeeffff0000111122223333444455556666777788889999", "references": [{"kind": "pattern", "id": "p-1", "bytes": 120, "sha256": "1111222233334444aaaa"}, {"kind": "example", "id": "e-2", "bytes": 30, "sha256": "5555666677778888bbbb"}], "repairs": 1, "presented": true, "why": null, "calls": [{"call": "native", "instruction_sha256": "9999aaaa", "sent": {"whole": 12, "one_line": 158, "bytes": 214876}}, {"call": "native-repair-1", "instruction_sha256": "8888bbbb"}], "seat": {"model": "deepseek/deepseek-v4-pro", "calls": 2, "input_tokens": 300, "output_tokens": 90, "elapsed_ms": 1500, "backend": {"kind": "direct_api", "provider": "deepseek", "host": "api.deepseek.com"}}, "carried": false}}"#,
+            "\n  authoring strategy: native (host)\n  knowledge: v1.2 · declared digest sha256:abcde · manifest 0123456789ab · rows fedcba987654 · 2 references recalled · 150 B · nika-pack@1\n  pack sha256 aaaabbbbccccddddeeeeffff0000111122223333444455556666777788889999\n    pattern p-1 · 120 B · sha256 111122223333\n    example e-2 · 30 B · sha256 555566667777\n  presented to the seat in 2 calls\n    native · instruction sha256 9999aaaa · read 12 entries whole and 158 as one line, 214876 B\n    native-repair-1 · instruction sha256 8888bbbb\n    by deepseek/deepseek-v4-pro · host api.deepseek.com · 2 calls in that round · 300 in / 90 out tokens · 1500 ms",
         ),
         (
             "carried_one_call_usage_unreported",
             r#"{"strategy": "native", "source": "environment", "knowledge": {"identity": {"version": "v2", "digest": "d", "manifest_sha256": "m", "rows_sha256": "r"}, "pack_builder": "nika-pack@1", "pack_sha256": "p", "references": [{"kind": "block", "id": "b-9", "bytes": 7, "sha256": "0000"}], "presented": true, "why": null, "calls": [{"call": "sketch", "instruction_sha256": "7777"}], "seat": {"model": "mistral/mistral-large-latest", "calls": 1, "input_tokens": null, "output_tokens": null, "elapsed_ms": 42, "backend": {"kind": "direct_api", "host": "api.mistral.ai"}}, "carried": true}}"#,
-            "\n  authoring strategy: native (environment)\n  knowledge: v2 · declared digest d · manifest m · rows r · 1 reference · 7 B · nika-pack@1\n  pack sha256 p\n    block b-9 · 7 B · sha256 0000\n  presented to the seat in 1 call of the round that authored this candidate (this answer round replayed it and presented the pack to no call)\n    sketch · instruction sha256 7777\n    by mistral/mistral-large-latest · host api.mistral.ai · 1 call in that round · usage not reported by the provider · 42 ms",
+            "\n  authoring strategy: native (environment)\n  knowledge: v2 · declared digest d · manifest m · rows r · 1 reference recalled · 7 B · nika-pack@1\n  pack sha256 p\n    block b-9 · 7 B · sha256 0000\n  presented to the seat in 1 call of the round that authored this candidate (this answer round replayed it and presented the pack to no call)\n    sketch · instruction sha256 7777\n    by mistral/mistral-large-latest · host api.mistral.ai · 1 call in that round · usage not reported by the provider · 42 ms",
         ),
         (
             "presented_subscription_seat",
             r#"{"strategy": "native", "source": "default", "knowledge": {"identity": {"version": "v3"}, "pack_builder": "nika-pack@1", "pack_sha256": "q", "references": [], "presented": true, "calls": [{"call": "fill-1", "instruction_sha256": null}], "seat": {"calls": 3, "backend": {"kind": "harness_infer", "adapter": "claude-code"}}, "carried": false}}"#,
-            "\n  authoring strategy: native (default)\n  knowledge: v3 · declared digest none · manifest none · rows none · 0 references · 0 B · nika-pack@1\n  pack sha256 q\n  presented to the seat in 1 call\n    fill-1 · instruction sha256 none\n    by subscription claude-code · 3 call(s) · responding identities in backend receipt · cost unknown",
+            "\n  authoring strategy: native (default)\n  knowledge: v3 · declared digest none · manifest none · rows none · 0 references recalled · 0 B · nika-pack@1\n  pack sha256 q\n  presented to the seat in 1 call\n    fill-1 · instruction sha256 none\n    by subscription claude-code · 3 call(s) · responding identities in backend receipt · cost unknown",
         ),
         (
             "presented_no_seat_no_calls",
             r#"{"strategy": "native", "source": "default", "knowledge": {"identity": {}, "presented": true, "seat": null}}"#,
-            "\n  authoring strategy: native (default)\n  knowledge: unversioned · declared digest none · manifest none · rows none · 0 references · 0 B · unknown builder\n  pack sha256 none\n  presented to the seat in 0 calls",
+            "\n  authoring strategy: native (default)\n  knowledge: unversioned · declared digest none · manifest none · rows none · 0 references recalled · 0 B · unknown builder\n  pack sha256 none\n  presented to the seat in 0 calls",
         ),
         (
             "not_presented_with_why",
             r#"{"strategy": "escalate", "source": "host", "knowledge": {"identity": {"version": "v1.2", "digest": "sha256:abcdef0123456789", "manifest_sha256": "0123456789abcdef0123", "rows_sha256": "fedcba9876543210fedc"}, "pack_builder": "nika-pack@1", "pack_sha256": "abc", "references": [{"kind": "skill", "id": "s-1", "bytes": 2048, "sha256": "cafe"}], "presented": false, "why": "the request settled on the recipe path; only the native door reads knowledge", "calls": [], "seat": null, "carried": false}}"#,
-            "\n  authoring strategy: escalate (host)\n  knowledge: v1.2 · declared digest sha256:abcde · manifest 0123456789ab · rows fedcba987654 · 1 reference · 2048 B · nika-pack@1\n  pack sha256 abc\n    skill s-1 · 2048 B · sha256 cafe\n  not presented: the request settled on the recipe path; only the native door reads knowledge",
+            "\n  authoring strategy: escalate (host)\n  knowledge: v1.2 · declared digest sha256:abcde · manifest 0123456789ab · rows fedcba987654 · 1 reference recalled · 2048 B · nika-pack@1\n  pack sha256 abc\n    skill s-1 · 2048 B · sha256 cafe\n  not presented: the request settled on the recipe path; only the native door reads knowledge",
         ),
         (
             "not_presented_without_fields",
             r#"{"strategy": "native", "source": "default", "knowledge": {"references": [{}], "presented": false}}"#,
-            "\n  authoring strategy: native (default)\n  knowledge: unversioned · declared digest none · manifest none · rows none · 1 reference · 0 B · unknown builder\n  pack sha256 none\n    ? ? · 0 B · sha256 none\n  not presented: the native door did not read it",
+            "\n  authoring strategy: native (default)\n  knowledge: unversioned · declared digest none · manifest none · rows none · 1 reference recalled · 0 B · unknown builder\n  pack sha256 none\n    ? ? · 0 B · sha256 none\n  not presented: the native door did not read it",
         ),
         (
             "direct_seat_without_fields",
             r#"{"strategy": "native", "source": "default", "knowledge": {"identity": {"digest": 42}, "presented": true, "calls": [{}], "seat": {"backend": {"kind": "direct_api"}}}}"#,
-            "\n  authoring strategy: native (default)\n  knowledge: unversioned · declared digest none · manifest none · rows none · 0 references · 0 B · unknown builder\n  pack sha256 none\n  presented to the seat in 1 call\n    ? · instruction sha256 none\n    by unknown model · host unknown · 0 calls in that round · usage not reported by the provider · 0 ms",
+            "\n  authoring strategy: native (default)\n  knowledge: unversioned · declared digest none · manifest none · rows none · 0 references recalled · 0 B · unknown builder\n  pack sha256 none\n  presented to the seat in 1 call\n    ? · instruction sha256 none\n    by unknown model · host unknown · 0 calls in that round · usage not reported by the provider · 0 ms",
         ),
         (
             "presented_absent",
             r#"{"strategy": "native", "source": "default", "knowledge": {"identity": {"version": "v4", "digest": "e", "manifest_sha256": "n", "rows_sha256": "s"}, "pack_builder": "nika-pack@1", "pack_sha256": "t", "references": [{"kind": "pattern", "id": "p-4", "bytes": 3, "sha256": "abcd"}], "calls": [{"call": "native", "instruction_sha256": "1234"}], "seat": {"model": "deepseek/deepseek-v4-pro", "calls": 1, "input_tokens": 1, "output_tokens": 2, "elapsed_ms": 3, "backend": {"host": "api.deepseek.com"}}}}"#,
-            "\n  authoring strategy: native (default)\n  knowledge: v4 · declared digest e · manifest n · rows s · 1 reference · 3 B · nika-pack@1\n  pack sha256 t\n    pattern p-4 · 3 B · sha256 abcd\n  not presented: the native door did not read it",
+            "\n  authoring strategy: native (default)\n  knowledge: v4 · declared digest e · manifest n · rows s · 1 reference recalled · 3 B · nika-pack@1\n  pack sha256 t\n    pattern p-4 · 3 B · sha256 abcd\n  not presented: the native door did not read it",
         ),
     ];
     for (name, record, words) in CASES {
@@ -472,7 +472,6 @@ const PLAN_INTENT: &str = fixture::INTENT;
 async fn planned(
     reply: Option<&'static str>,
 ) -> (KnowledgePin, AuthoringKnowledge, Value, CompileOutcome) {
-    use crate::compile::{AuthoringPolicy, NativeMode, compile_with_provider};
     let dir = tempfile::tempdir().expect("a release");
     let root = dir.path().join("release");
     Payload::minimal().write(&root).expect("written");
@@ -480,8 +479,22 @@ async fn planned(
         .identity()
         .expect("the fixture's identity");
     let pin = KnowledgePin::open(root, None, Some(identity)).expect("pinned");
+    let (pack, world, out) =
+        compiled(&pin, crate::compile::NativeMode::Off, PLAN_INTENT, reply).await;
+    (pin, pack, world, out)
+}
+
+/// One compile of `intent` through the `native` door with the pack `pin` composes for it and an
+/// observed world attached.
+async fn compiled(
+    pin: &KnowledgePin,
+    native: crate::compile::NativeMode,
+    intent: &str,
+    reply: Option<&'static str>,
+) -> (AuthoringKnowledge, Value, CompileOutcome) {
+    use crate::compile::{AuthoringPolicy, compile_with_provider};
     let pack = (pin.reopen().expect("admitted"))
-        .pack(PLAN_INTENT, None)
+        .pack(intent, None)
         .expect("composed");
     assert!(
         !pack.references.is_empty(),
@@ -490,15 +503,15 @@ async fn planned(
     let world = json!({"observed": [{"path": "./tickets.json", "state": "present", "kind": "json",
         "columns": ["id", "body"]}]});
     let policy = AuthoringPolicy::new("mock/authoring", 1024, std::time::Duration::from_secs(2))
-        .with_native(NativeMode::Off);
-    let request = CompileRequest::create(PLAN_INTENT)
+        .with_native(native);
+    let request = CompileRequest::create(intent)
         .with_authoring_policy(policy)
         .with_authoring_knowledge(pack.clone())
         .with_knowledge(world.clone());
     let out = compile_with_provider(&request, &PlanSeat { reply })
         .await
         .expect("compiles");
-    (pin, pack, world, out)
+    (pack, world, out)
 }
 
 fn plan_calls(out: &mut CompileOutcome) -> Vec<&mut Value> {
@@ -562,6 +575,46 @@ async fn a_plan_call_showing_references_by_their_first_line_still_carries_this_p
     fitted(&mut out, Some(&"0".repeat(64)));
     let record = composed_record(&pin, &pack, &out);
     assert_eq!(record["presented"], false, "{record:#}");
+}
+
+/// The release this build embeds has a line for most of its rows, and a builtin is read with the
+/// callable contracts under its own name. The Plan call that carried it is still attested, and what
+/// a person reads in the details is what the call was sent, not what the library weighs.
+#[tokio::test]
+async fn a_call_that_reads_rows_as_lines_is_recorded_as_it_was_sent() {
+    use crate::compile::NativeMode::{Off, Only};
+    let pin = KnowledgePin::embedded(None).expect("pinned");
+    for (native, call) in [(Off, "plan"), (Only, "document")] {
+        let (pack, _, out) = compiled(&pin, native, PLAN_INTENT, Some("{}")).await;
+        let record = composed_record(&pin, &pack, &out);
+        assert_eq!(record["presented"], true, "{call}: {}", record["why"]);
+        let read = &record["calls"][0];
+        assert_eq!(read["call"], call);
+        let sent = |key: &str| read["sent"][key].as_u64().expect("counted");
+        let composed = pack.references.iter().map(|r| r.text.len()).sum::<usize>();
+        let composed = u64::try_from(composed).expect("a size");
+        assert!(sent("one_line") > sent("whole"), "{read}");
+        assert!(sent("bytes") * 2 < composed, "{read} of {composed}");
+        let mut text = String::new();
+        knowledge_lines(&json!({"knowledge": record}), &mut text);
+        let words = format!(
+            " · read {} entries whole and {} as one line, {} B",
+            sent("whole"),
+            sent("one_line"),
+            sent("bytes")
+        );
+        assert!(text.contains(&words), "{text}");
+        let decision = out.provenance.decision.expect("decision");
+        let foundry = &decision["forensic"]["foundry"];
+        assert_eq!(foundry["attached_not_presented"], json!([]), "{call}");
+        if native == Only {
+            let counted = &decision["knowledge_qualification"];
+            let of = |key: &str| counted[key].as_u64().expect("counted");
+            let parts = of("shown_whole") + of("shown_as_one_line") + of("read_with_the_contracts");
+            assert_eq!(parts, of("shown"), "{counted}");
+            assert!(of("read_with_the_contracts") > 0, "{counted}");
+        }
+    }
 }
 
 /// Negatives: every mutation of the receipt that removes the attestation of this pack,

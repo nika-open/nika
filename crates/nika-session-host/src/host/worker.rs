@@ -8,13 +8,14 @@
 //! door (nothing once a Stop won: its run is not started), with that door's Stop armed while it
 //! runs, then one publication.
 
+use std::cell::{Cell, RefCell};
 use std::sync::mpsc;
 
 use nika_cli_host::display::run_story::{EventKind, RunFrame};
 use nika_cli_host::lane::RunSink;
-use nika_session::SessionRuntime;
 use nika_session::outcome::ReviewId;
 use nika_session::work::{RunEnd, Waiting};
+use nika_session::{SessionRuntime, TurnOutcome};
 
 use super::{Job, Reply, Shared, publish};
 use crate::run::{RunDoor, RunStep};
@@ -67,6 +68,8 @@ pub(super) fn serve(
             shared,
             command: &command,
             op,
+            told: RefCell::default(),
+            started: Cell::default(),
         };
         if turn.run(&mut runtime, door.as_mut(), &mut held, reply, &shown) {
             break;
@@ -82,15 +85,21 @@ struct Turn<'a> {
     shared: &'a Shared,
     command: &'a str,
     op: &'static str,
+    /// What the run's story told the person since the last observation.
+    told: RefCell<Vec<String>>,
+    /// Whether that run started: a story told before its first frame is why it did not.
+    started: Cell<bool>,
 }
 
 impl RunSink for Turn<'_> {
     fn said(&self, line: String) {
+        self.told.borrow_mut().push(line.clone());
         self.shared.activity(ActivityWire::run(line));
     }
 
     fn frame(&self, frame: RunFrame) {
         if matches!(&frame, RunFrame::Event(event) if event.kind == EventKind::WorkflowStarted) {
+            self.started.set(true);
             self.shared.run_started(self.command);
         }
     }
@@ -191,9 +200,16 @@ impl Turn<'_> {
                 let sealed = leg.as_ref().is_some_and(|leg| leg.chain_head.is_some());
                 // What the run named of itself rides the observation (its trace kept when the
                 // door names one): the Session keeps it as the run's identity.
-                let observed = match leg {
-                    Some(leg) => runtime.observe_run_leg(exit, trace.as_deref(), leg),
-                    None => runtime.observe_run(exit, trace.as_deref()),
+                // What its story told rides it too: a run refused before its first frame says
+                // why there alone, and the conversation and the person's result hear it.
+                let told = self.told.take();
+                let refused = !self.started.take() && trace.is_none() && !told.is_empty();
+                let leg = leg.unwrap_or_default();
+                let observed = match runtime.observe_run_told(exit, trace.as_deref(), leg, &told) {
+                    TurnOutcome::Facts(line) if refused => {
+                        TurnOutcome::Facts(format!("{line}\n  {}", told.join("\n  ")))
+                    }
+                    observed => observed,
                 };
                 let mut again = Vec::new();
                 project(observed, wire, &mut again);

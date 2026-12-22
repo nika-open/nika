@@ -38,6 +38,15 @@ use std::process::Command;
 #[path = "support/hostless.rs"]
 mod hostless;
 
+#[path = "resume_e2e/recorded_0129.rs"]
+mod recorded_0129;
+
+#[path = "resume_e2e/left_tasks.rs"]
+mod left_tasks;
+
+#[path = "resume_e2e/rendered_paths.rs"]
+mod rendered_paths;
+
 fn bin() -> Command {
     let home = std::env::temp_dir()
         .join("nika-resume-e2e")
@@ -838,6 +847,16 @@ fn an_answer_never_runs_a_child_workflow_swapped_after_the_question() {
     let refused = bound_leg(dir.path(), "parent.nika", &answer);
     assert_answer_refused(&paused, &refused, "call");
     assert!(
+        refused
+            .1
+            .contains("the workflow task `call` calls was edited")
+            && refused
+                .1
+                .contains("run the same command without `--answer`"),
+        "the refusal names what changed and the next command:\n{}",
+        refused.1
+    );
+    assert!(
         !refused.1.contains("goodbye composition"),
         "the swapped child never ran:\n{}",
         refused.1
@@ -851,6 +870,47 @@ fn an_answer_never_runs_a_child_workflow_swapped_after_the_question() {
         "the child asked about ran:\n{}",
         bound.1
     );
+}
+
+const BOUND_MODEL: &str = r#"
+nika: bound-model
+permits: { tools: ["nika:prompt"] }
+tasks:
+  approve:
+    invoke:
+      tool: "nika:prompt"
+      args: { mode: "confirm", message: "Draft it?" }
+  draft:
+    with: { go: "${{ tasks.approve.output }}" }
+    when: "${{ with.go == true }}"
+    infer: { prompt: "say it" }
+"#;
+
+/// The model of a gated task is part of what an answer lets run: another `--model` refuses the
+/// answer, in words a person can act on.
+#[test]
+fn an_answer_never_runs_a_gated_task_on_another_model() {
+    let dir = tempfile::tempdir().expect("owned fixture room");
+    write_in(dir.path(), "gate.nika", BOUND_MODEL);
+    let (code, paused) = bound_leg(dir.path(), "gate.nika", &["--model", "mock/echo"]);
+    assert_eq!(code, Some(4), "{paused}");
+    write_in(dir.path(), "first.ndjson", &paused);
+    let leg = |model| {
+        let answer = ["--resume", "first.ndjson", "--answer", "approve=true"];
+        let args = [&answer[..], &["--model", model]].concat();
+        bound_leg(dir.path(), "gate.nika", &args)
+    };
+    let refused = leg("mock/text");
+    assert_answer_refused(&paused, &refused, "draft");
+    assert!(
+        refused.1.contains("the model of task `draft` has changed")
+            && refused
+                .1
+                .contains("run the same command without `--answer`"),
+        "{}",
+        refused.1
+    );
+    assert_answer_bound(&paused, &leg("mock/echo"));
 }
 
 const BOUND_CHAIN: &str = r#"
@@ -924,9 +984,8 @@ fn assert_journal_reads(dir: &std::path::Path, journal: &str, completed: bool) {
 /// The operator answers the first gate, the run writes `out/a.txt` and waits
 /// at its second gate; `write_a` is then rewritten. The decision journaled for
 /// the first gate does not carry over to the rewritten task: resuming with the
-/// second answer halts typed, naming the first gate and how to ask it again,
-/// and writes nothing. `--from approve` asks the first gate again; over the
-/// workflow as it was decided, the same resume serves the decision and the
+/// second answer asks the first gate again, says why, and writes nothing. Over
+/// the workflow as it was decided, the same resume serves the decision and the
 /// cache hit carries its content hash on.
 #[test]
 fn a_journaled_decision_never_runs_a_gated_task_edited_after_it() {
@@ -965,47 +1024,27 @@ fn a_journaled_decision_never_runs_a_gated_task_edited_after_it() {
     );
     assert_ne!(edited, BOUND_CHAIN, "the fixture edits `write_a`");
     std::fs::write(&wf, &edited).expect("workflow edited");
-    let (code, refused) = bound_leg(dir.path(), "chain.nika", &resume);
-    assert_eq!(
-        code,
-        Some(1),
-        "the refused decision fails the run:\n{refused}"
-    );
-    assert!(
-        refused.contains("NIKA-SEC-010") && refused.contains("approval.content_mismatch"),
-        "the typed refusal names the law:\n{refused}"
-    );
-    assert!(
-        refused.contains("task 'approve'") && refused.contains("--from approve"),
-        "the refusal names the gate and how to ask it again:\n{refused}"
-    );
-    let deny = frame_of(&refused, "approval_decided", "approve");
-    assert_eq!(field_str(deny, "decision"), "deny");
-    assert_eq!(field_str(deny, "source"), "engine");
-    assert_eq!(field_str(deny, "why"), "approval.content_mismatch");
-    assert_ne!(field_str(deny, "shown_hash"), journaled);
-    for gated in ["write_a", "confirm_b", "write_b"] {
-        assert!(
-            events_for(&refused, "task_started", gated).is_empty(),
-            "`{gated}` never starts:\n{refused}"
-        );
-    }
-    assert!(!dir.path().join("out/elsewhere.txt").exists());
-    assert!(!dir.path().join("out/b.txt").exists());
-
-    let (code, reasked) = bound_leg(
-        dir.path(),
-        "chain.nika",
-        &["--resume", "second.ndjson", "--from", "approve"],
-    );
+    let (code, reasked) = bound_leg(dir.path(), "chain.nika", &resume);
     assert_eq!(code, Some(4), "the first gate asks again:\n{reasked}");
     let pause = frame_of(&reasked, "workflow_paused", "approve");
+    assert_eq!(
+        field_str(pause, "asked_again"),
+        "task `write_a` was edited since this gate was decided"
+    );
     assert_ne!(
         field_str(pause, "approval_shown_hash"),
         journaled,
         "the new question binds the rewritten write"
     );
+    assert!(!reasked.contains("--from"), "{reasked}");
+    for gated in ["write_a", "confirm_b", "write_b"] {
+        assert!(
+            events_for(&reasked, "task_started", gated).is_empty(),
+            "`{gated}` never starts:\n{reasked}"
+        );
+    }
     assert!(!dir.path().join("out/elsewhere.txt").exists());
+    assert!(!dir.path().join("out/b.txt").exists());
 
     std::fs::write(&wf, BOUND_CHAIN).expect("workflow restored");
     let (code, served) = bound_leg(dir.path(), "chain.nika", &resume);

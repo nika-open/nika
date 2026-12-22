@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
-//! The git-index observation behind doctor's trace-leak signal.
+//! What the project's git says of the engine's own files: the git-index
+//! observation behind doctor's trace-leak signal, and whether git ignores a
+//! copy a run kept.
 //!
 //! `.nika/traces/*.ndjson` journals carry model outputs, the file
 //! contents tasks read, and tool arguments. `nika init` now lays the
@@ -32,19 +34,8 @@ const GIT_REDIRECT_ENV: [&str; 7] = [
 
 /// Journals `dir`'s repo tracks under the trace dir — `None` when the
 /// observation was impossible (git absent · not a repo · git refused).
-// disallowed_types: `std::process::Command` — the kernel ShellExecutor
-// seam is async (tokio) and the probe layer is a SYNC one-shot read at
-// the CLI surface; the nika-mcp client.rs carve-out class.
-#[allow(clippy::disallowed_types)]
 pub(crate) fn tracked_trace_journals(dir: &Path) -> Option<usize> {
-    let mut probe = std::process::Command::new("git");
-    probe
-        .args(["ls-files", "-z", "--", nika_dap::store::TRACE_DIR])
-        .current_dir(dir);
-    for var in GIT_REDIRECT_ENV {
-        probe.env_remove(var);
-    }
-    let out = probe.output().ok()?;
+    let out = asked(dir, &["ls-files", "-z", "--", nika_dap::store::TRACE_DIR])?;
     if !out.status.success() {
         return None;
     }
@@ -57,6 +48,39 @@ pub(crate) fn tracked_trace_journals(dir: &Path) -> Option<usize> {
             .iter()
             .fold(0usize, |n, b| n + usize::from(*b == 0)),
     )
+}
+
+/// Whether the git of the repository that holds `dir` ignores `path`, a path
+/// relative to `dir`: `None` outside a repository, and when git did not say.
+#[must_use]
+pub fn ignored_by_git(dir: &Path, path: &str) -> Option<bool> {
+    crate::find_git_root(&dir.canonicalize().ok()?)?;
+    // The rules alone answer, a path already in the index included.
+    let out = asked(dir, &["check-ignore", "-q", "--no-index", "--", path])?;
+    match out.status.code()? {
+        0 => Some(true),
+        1 => Some(false),
+        _ => None,
+    }
+}
+
+/// What git answers `args` in `dir`, `None` when it could not be started. It
+/// reads: no hook of the repository runs, its file-system monitor included.
+// disallowed_types: `std::process::Command` — the kernel ShellExecutor
+// seam is async (tokio) and the probe layer is a SYNC one-shot read at
+// the CLI surface; the nika-mcp client.rs carve-out class.
+#[allow(clippy::disallowed_types)]
+fn asked(dir: &Path, args: &[&str]) -> Option<std::process::Output> {
+    let mut probe = std::process::Command::new("git");
+    probe
+        .args(["-c", "core.fsmonitor=false"])
+        .args(args)
+        .current_dir(dir)
+        .stdin(std::process::Stdio::null());
+    for var in GIT_REDIRECT_ENV {
+        probe.env_remove(var);
+    }
+    probe.output().ok()
 }
 
 #[cfg(test)]
@@ -130,6 +154,24 @@ mod tests {
             Some(1),
             "the staged journal is the tracked one"
         );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The rules speak, the index does not: a file git tracks although a rule
+    /// covers it is ignored. No repository, no answer.
+    #[test]
+    fn git_says_whether_its_rules_cover_a_path() {
+        let dir = fresh_dir("ignored");
+        let copy = ".nika/quarantine/run/originals/file.txt";
+        assert_eq!(ignored_by_git(&dir, copy), None, "no repo");
+        git(&dir, &["init", "--quiet"]);
+        assert_eq!(ignored_by_git(&dir, copy), Some(false));
+        std::fs::create_dir_all(dir.join(copy).parent().expect("folder")).expect("folders");
+        std::fs::write(dir.join(copy), "x").expect("copy");
+        git(&dir, &["add", copy]);
+        std::fs::write(dir.join(".gitignore"), ".nika/quarantine/\n").expect("rules");
+        assert_eq!(ignored_by_git(&dir, copy), Some(true));
+        assert_eq!(ignored_by_git(&dir, "/elsewhere/file.txt"), None);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

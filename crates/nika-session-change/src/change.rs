@@ -349,15 +349,18 @@ impl PendingGate {
         };
         let again = nika_trace::run_view::live_again_in(&self.trace, french)
             .map_or_else(String::new, |line| format!("\n  {line}"));
+        // Each line the message adds stands behind a bar: none reads as a line of this text.
+        let message = self.message.trim_end().lines().collect::<Vec<_>>();
+        let message = message.join("\n    | ");
         if french {
             format!(
                 "le run s'est mis en pause à `{}` et vous demande :\n  {}\n  (répondez {how} · la réponse reprend le run · rien ne répond à votre place){again}",
-                self.task, self.message
+                self.task, message
             )
         } else {
             format!(
                 "the run paused at `{}` and asks you:\n  {}\n  (answer {how} · the answer resumes the run · nothing answers for you){again}",
-                self.task, self.message
+                self.task, message
             )
         }
     }

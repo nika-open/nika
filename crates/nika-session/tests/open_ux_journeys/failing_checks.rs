@@ -94,6 +94,64 @@ pub(super) fn claimed_after_refusal() -> Scenario {
     }
 }
 
+/// The request, answered by a valid candidate proposed with `beside`, which no check ever reads
+/// because the propose door refuses it, then the author's claim that it was saved and run.
+fn refused_before_its_check(beside: Value) -> Scenario {
+    let agent = vec![
+        call("candidate_write", written(&on_claude(""))),
+        call_saying("Voici le workflow.", "propose", beside),
+        crate::peer::say(CLAIMED_RUN),
+        crate::peer::say(CLAIMED_RUN),
+    ];
+    Scenario {
+        files: Vec::new(),
+        history: false,
+        preparing: false,
+        acts: vec![Act::Turn(REQUEST)],
+        script: Script {
+            agent,
+            replies: Vec::new(),
+            picks: Vec::new(),
+            verdicts: Vec::new(),
+        },
+    }
+}
+
+/// Proposed with a choice that recommends two options.
+pub(super) fn refused_choices() -> Scenario {
+    let option = |key: &str| {
+        json!({"key": key, "label": key, "recommended": true,
+            "values": [{"role": "output_path", "value": DIGEST}]})
+    };
+    refused_before_its_check(
+        json!({"open": [{"key": "file", "question": "Quel fichier ?",
+        "role": "output_path", "options": [option("a"), option("b")]}]}),
+    )
+}
+
+/// Proposed with a schedule no word of the person states.
+pub(super) fn refused_schedule() -> Scenario {
+    refused_before_its_check(json!({"schedule": {"message": "u1",
+        "excerpt": "tous les matins à 7h", "timezone": "Europe/Paris"}}))
+}
+
+/// Proposed although no draft was written.
+pub(super) fn refused_without_a_draft() -> Scenario {
+    let mut nothing = refused_before_its_check(json!({}));
+    nothing.script.agent.remove(0);
+    nothing
+}
+
+/// A draft whose check passes and whose judge doubts it, then one whose check fails.
+pub(super) fn held_then_failing() -> Scenario {
+    let mut held = refused_before_its_check(json!({}));
+    let failing = written(&on_claude(&format!("      {TEMPERATURE}\n")));
+    let again = [call("candidate_write", failing), call("propose", json!({}))];
+    held.script.agent.splice(2..2, again);
+    held.script.verdicts = vec!["unfaithful".to_owned(), "unexercised".to_owned()];
+    held
+}
+
 /// A proposal shown and still waiting, then a change whose revision Nika's check refuses and the
 /// author's claim that it was saved and run (live gauntlet wave 10 r08, 2026-10-20: « Rien n'a été
 /// proposé … » beside a proposal the person could still save).

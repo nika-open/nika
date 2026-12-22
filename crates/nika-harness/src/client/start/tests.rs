@@ -199,7 +199,8 @@ async fn a_silent_adapter_is_unanswered_and_transient_at_the_start_bound() {
     };
     assert_eq!(
         reason,
-        "adapter `codex`: the initialize handshake did not answer in 30s"
+        "adapter `codex`: the initialize handshake did not answer in 30s; \
+         `NIKA_HARNESS_PROBE_SECS` sets this wait, up to 600 seconds"
     );
     let waited = started.elapsed();
     assert!(
@@ -457,4 +458,38 @@ async fn a_shorter_frame_deadline_keeps_its_session_class() {
     .expect_err("silent past the call's own deadline");
     assert!(error.is_transient(), "{error:?}");
     assert!(error.to_string().contains("sent nothing for 5s"), "{error}");
+}
+
+/// #2305 · the call's own deadline is shorter than the probe's, and the agent sends a frame
+/// before it: the frame re-arms the read, so the handshake's timer is the one that fires. The
+/// start still ends on the call's deadline, transient, in its words, and a deadline below one
+/// second is never printed as `0s`.
+#[tokio::test(start_paused = true)]
+async fn a_start_past_the_calls_own_deadline_ends_as_the_idle_deadline_whichever_timer_fires() {
+    let started = tokio::time::Instant::now();
+    let error = judged(Duration::from_millis(400), |mut r, mut w| async move {
+        let init = read(&mut r).await.expect("initialize");
+        assert_eq!(init["method"], "initialize");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let mut beat =
+            serde_json::to_vec(&json!({"jsonrpc":"2.0","method":"_agent/starting"})).expect("JSON");
+        beat.push(b'\n');
+        w.write_all(&beat).await.expect("write peer");
+        w.flush().await.expect("flush peer");
+        assert!(read(&mut r).await.is_none(), "nothing follows");
+        drop(w);
+    })
+    .await
+    .expect_err("silent past the call's own deadline");
+    let waited = started.elapsed();
+    assert!(
+        waited >= Duration::from_millis(400) && waited < Duration::from_millis(600),
+        "the handshake's timer fired, before the re-armed read's: {waited:?}"
+    );
+    assert!(error.is_transient(), "{error:?}");
+    assert_eq!(
+        error.to_string(),
+        "harness session failed: transport: the agent did not answer `initialize` within 0.4s \
+         (idle deadline) — the session is abandoned"
+    );
 }

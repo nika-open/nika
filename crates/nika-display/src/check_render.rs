@@ -13,7 +13,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+use nika_check::analyzer::edges::{role_of_field, task_refs_in_value};
 use nika_check::{CheckReport, ConformanceViolation, UnboundedReason};
+use nika_schema::expression::{NamespaceRef, expr_refs, scan_templates};
 use nika_schema::raw::{RawAction, RawWorkflow};
 use nika_schema::types::VarDecl;
 
@@ -70,7 +72,7 @@ fn conformance_row(out: &mut String, c: &ConformanceViolation, source: &str, pat
         mark(t, false),
         t.paint(Role::Strong, gate),
         c.code,
-        c.message
+        escape_controls(&c.message)
     );
     let _ = writeln!(
         out,
@@ -938,6 +940,9 @@ pub(crate) fn section_or_skip(
     );
 }
 
+/// One OK line when `rows` is empty, one line per finding else. A row quotes the file (a path, a
+/// tool, a type, a key), so it is printed with its special characters escaped, here for every
+/// section: a row is one line of plain text, never painted by its caller.
 pub(crate) fn section_list(
     out: &mut String,
     t: Theme,
@@ -954,16 +959,17 @@ pub(crate) fn section_list(
             " {} {} {}",
             mark(t, true),
             t.paint(Role::Strong, &padded),
-            t.paint(Role::Dim, ok_msg)
+            t.paint(Role::Dim, &escape_controls(ok_msg))
         );
         return;
     }
     for row in rows {
         let _ = writeln!(
             out,
-            " {} {} {row}",
+            " {} {} {}",
             mark(t, false),
-            t.paint(Role::Strong, &padded)
+            t.paint(Role::Strong, &padded),
+            escape_controls(&row)
         );
     }
 }
@@ -1052,8 +1058,10 @@ fn plan(out: &mut String, report: &CheckReport, wf: &RawWorkflow, t: Theme) {
 
 /// The longest chain of a file with three waves or more, as text: the tasks
 /// that set how long a run takes, what each link carries, and one row per
-/// link that carries nothing. `nika check` and the MCP `nika_check` tool
-/// both print it.
+/// link that carries nothing. No row advises dropping the order kept on a
+/// `nika:assert` or a `nika:prompt` (#2574), and the chain says « guards »
+/// only where that order stops the next task. `nika check` and the MCP
+/// `nika_check` tool both print it.
 #[must_use]
 pub fn chain_rows(report: &CheckReport, wf: &RawWorkflow) -> Vec<String> {
     let links = nika_check::analyzer::graph_advice::longest_chain(wf, &report.waves);
@@ -1078,8 +1086,20 @@ pub fn chain_rows(report: &CheckReport, wf: &RawWorkflow) -> Vec<String> {
             .filter_map(serde_json::Value::as_str)
             .map(|name| name.strip_prefix(&own).unwrap_or(name))
             .collect();
-        if carries.is_empty() {
-            let after = text(link, "after");
+        let after = text(link, "after");
+        let gate = gate_tool(wf, &from);
+        // An assert that fails stops only what waits for its success. A
+        // prompt succeeds on a « no » too, so it stops only who reads it.
+        let guards = match gate {
+            Some("nika:assert") => carries.is_empty() && after == "success",
+            Some(_) => when_reads_the_answer(wf, &to, &from),
+            None => false,
+        };
+        if guards {
+            let _ = write!(chain, " ─guards→ {to}");
+        } else if carries.is_empty() && gate.is_some() {
+            let _ = write!(chain, " → {to}");
+        } else if carries.is_empty() {
             idle.push(format!(
                 "nothing passes from `{from}` to `{to}` (`after: {{ {from}: {after} }}`): drop the \
                  entry unless that order has a reason"
@@ -1090,6 +1110,47 @@ pub fn chain_rows(report: &CheckReport, wf: &RawWorkflow) -> Vec<String> {
         }
     }
     std::iter::once(chain).chain(idle).collect()
+}
+
+/// The tool of the task `id` when it is a check of its own: an assert, or a
+/// question to a person.
+fn gate_tool<'a>(wf: &'a RawWorkflow, id: &str) -> Option<&'a str> {
+    let task = wf.tasks.iter().find(|task| task.value.id.value == id)?;
+    let RawAction::Invoke(invoke) = &task.value.action else {
+        return None;
+    };
+    (invoke.tool().map(|tool| tool.value.as_str()))
+        .filter(|tool| matches!(*tool, "nika:assert" | "nika:prompt"))
+}
+
+/// Whether the `when:` of the task `to` reads what the prompt `from` was
+/// answered.
+fn when_reads_the_answer(wf: &RawWorkflow, to: &str, from: &str) -> bool {
+    let Some(task) = wf.tasks.iter().find(|task| task.value.id.value == to) else {
+        return false;
+    };
+    let when = task
+        .value
+        .when
+        .as_ref()
+        .and_then(|when| when.value.as_expr());
+    let asked: BTreeSet<String> = (when.and_then(|when| scan_templates(when).ok()))
+        .into_iter()
+        .flatten()
+        .flat_map(|island| expr_refs(&island.expr))
+        .filter_map(|reference| match reference {
+            NamespaceRef::With(name) => Some(name),
+            _ => None,
+        })
+        .collect();
+    let mut read = Vec::new();
+    for (name, value) in &task.value.with {
+        if asked.contains(&name.value) {
+            task_refs_in_value(&value.value, &mut read);
+        }
+    }
+    read.iter()
+        .any(|(id, field)| id == from && role_of_field(field.as_deref()).carries_value())
 }
 
 /// A task's verb + dispatch target (model · tool · `argv[0]`) for the plan.
